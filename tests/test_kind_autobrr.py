@@ -275,8 +275,25 @@ async def test_every_identifying_field_is_scrubbed_from_error_text() -> None:
             "invite via PRIVMSG, NOTICE, msg, /msg and !invite failed",
         ],
     }
-    output, _ = await call(AUTOBRR, "autobrr_irc", {"/api/irc": [first, second]})
-    a, b = (n["errors"] for n in output.model_dump()["networks"])
+    third = {
+        "name": "C",
+        "pass": "p+ss(1)[x",  # regular-expression characters
+        "nick": "zed",
+        "current_nick": "a.b",
+        "preferred_nick": "abcd",
+        "bouncer_addr": "",  # empty values are not secrets
+        "invite_command": "go now",
+        "auth": {"account": "", "password": "mypass-zed"},
+        "connection_errors": [
+            "server password p+ss(1)[x rejected; pxss1 ok",
+            "nick a.b taken, axb free",
+            "account mypass-zed; zed and 2zed",
+            "abcdef wanted, a, b",
+            "invite x go now y",
+        ],
+    }
+    output, _ = await call(AUTOBRR, "autobrr_irc", {"/api/irc": [first, second, third]})
+    a, b, c = (n["errors"] for n in output.model_dump()["networks"])
     fenced = "<<untrusted:autobrr.network.error>>{}<</>>".format
     assert a == [
         # The invite bot and key, also inside a longer word.
@@ -296,6 +313,17 @@ async def test_every_identifying_field_is_scrubbed_from_error_text() -> None:
         fenced("no answer from [REDACTED] or [REDACTED] or [REDACTED]"),
         # The IRC verbs of an invite command stay readable.
         fenced("invite via PRIVMSG, NOTICE, msg, /msg and !invite failed"),
+    ]
+    assert c == [
+        # Taken literally, not as a pattern.
+        fenced("server password [REDACTED] rejected; pxss1 ok"),
+        fenced("nick [REDACTED] taken, axb free"),
+        # The password holding the nick goes first; a short value after a digit stays.
+        fenced("account [REDACTED]; [REDACTED] and 2zed"),
+        # Four characters and longer: also inside a word. Empty values change nothing.
+        fenced("[REDACTED]ef wanted, a, b"),
+        # The whole invite command, before its words.
+        fenced("invite x [REDACTED] y"),
     ]
 
 
