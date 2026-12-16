@@ -356,3 +356,40 @@ async def test_the_url_base_stays_as_it_was_at_start_until_a_restart(tmp_path: P
         moved = await c.post("/moved/mcp", json=INITIALIZE, headers=headers)
     assert kept.status_code == 200
     assert moved.status_code == 404
+
+
+async def test_the_server_process_applies_a_reload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import logging
+
+    from mcparr import cli
+    from mcparr.applog import LOGGER_NAME
+
+    port = _free_port()
+    server: dict[str, Any] = {"port": port, "allowed_hosts": ["127.0.0.1"], "log_level": "info"}
+    write_config(tmp_path, server)
+    checked: list[str] = []
+
+    def spy(runtime: Runtime, health: Health) -> None:
+        checked.append(runtime.config.server.log_level)
+        transport_health(runtime, health)
+
+    monkeypatch.setattr(cli, "transport_health", spy)
+    logger = logging.getLogger(LOGGER_NAME)
+    previous = logger.level
+    stop = anyio.Event()
+    try:
+        async with anyio.create_task_group() as group:
+            group.start_soon(lambda: serve_http(tmp_path, kinds=KINDS, env={}, stop=stop))
+            with anyio.fail_after(30):
+                while not checked:
+                    await anyio.sleep(0.05)
+                assert logger.level == logging.INFO
+                write_config(tmp_path, {**server, "log_level": "debug"})
+                while logger.level != logging.DEBUG or "debug" not in checked:
+                    await anyio.sleep(0.05)
+            stop.set()
+    finally:
+        logger.setLevel(previous)
+    assert checked == ["info", "debug"]

@@ -154,3 +154,49 @@ def test_a_process_reload_applies_the_new_log_level(tmp_path: Path) -> None:
         assert seen == ["debug", "error"]
     finally:
         logger.setLevel(previous)
+
+
+@pytest.mark.anyio
+async def test_a_stdio_process_applies_a_reload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import contextlib
+    import logging
+    from collections.abc import AsyncIterator
+    from typing import Any
+
+    import yaml
+
+    from mcparr import cli
+    from mcparr.applog import LOGGER_NAME
+
+    def write(level: str) -> None:
+        (tmp_path / "config.yaml").write_text(yaml.safe_dump({"server": {"log_level": level}}))
+
+    inputs: list[Any] = []
+
+    @contextlib.asynccontextmanager
+    async def fake_stdio() -> AsyncIterator[tuple[Any, Any]]:
+        send_in, read = anyio.create_memory_object_stream[Any](0)
+        write_out, receive_out = anyio.create_memory_object_stream[Any](10)
+        inputs.append(send_in)
+        async with send_in, read, write_out, receive_out:
+            yield read, write_out
+
+    monkeypatch.setattr(cli, "stdio_server", fake_stdio)
+    write("info")
+    logger = logging.getLogger(LOGGER_NAME)
+    previous = logger.level
+    try:
+        async with anyio.create_task_group() as group:
+            group.start_soon(lambda: cli.serve_stdio(tmp_path, kinds=FAKE_SERVICE_KINDS, env={}))
+            with anyio.fail_after(30):
+                while not inputs:
+                    await anyio.sleep(0.05)
+                assert logger.level == logging.INFO
+                write("debug")
+                while logger.level != logging.DEBUG:
+                    await anyio.sleep(0.05)
+            await inputs[0].aclose()
+    finally:
+        logger.setLevel(previous)
