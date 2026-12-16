@@ -25,7 +25,9 @@ import yaml
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Discriminator,
     Field,
+    Tag,
     ValidationError,
     field_validator,
     model_validator,
@@ -187,6 +189,8 @@ class FileReference(_Strict):
 
     @model_validator(mode="after")
     def _key_matches_format(self) -> FileReference:
+        if any(ord(c) < 0x20 or ord(c) == 0x7F for c in str(self.file)):
+            raise ValueError("a credential file path cannot hold control characters")
         if not self.file.is_absolute():
             raise ValueError("a credential file reference needs an absolute path")
         if self.format is FileFormat.RAW and self.key is not None:
@@ -215,7 +219,33 @@ class StoredCredential(_Strict):
     stored: Literal[True]
 
 
-type CredentialSource = EnvReference | FileReference | StoredCredential
+def _source_kind(value: object) -> str | None:
+    """Pick the credential source model from the one key that names it, so an error names it."""
+    if isinstance(value, Mapping):
+        for key in ("env", "file", "stored"):
+            if key in value:
+                return key
+        return None
+    for key, model in (
+        ("env", EnvReference),
+        ("file", FileReference),
+        ("stored", StoredCredential),
+    ):
+        if isinstance(value, model):
+            return key
+    return None
+
+
+type CredentialSource = Annotated[
+    Annotated[EnvReference, Tag("env")]
+    | Annotated[FileReference, Tag("file")]
+    | Annotated[StoredCredential, Tag("stored")],
+    Discriminator(
+        _source_kind,
+        custom_error_type="credential_source",
+        custom_error_message="a credential source is one of env:, file: or stored: true",
+    ),
+]
 
 
 class Instance(_Strict):
