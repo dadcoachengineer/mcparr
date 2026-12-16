@@ -112,6 +112,8 @@ async def test_an_unchanged_save_needs_no_password(site: Site) -> None:
         ({**COLLECTOR, "max_bytes": 10}, "max_bytes"),
         ({**COLLECTOR, "facility": "local9"}, "facility"),
         ({**COLLECTOR, "surprise": 1}, "surprise"),
+        ({**COLLECTOR, "tls_ca_file": "ca\u0000.pem"}, "control characters"),
+        ({**COLLECTOR, "tls_ca_file": ""}, "tls_ca_file"),
     ],
 )
 async def test_a_bad_destination_is_refused(site: Site, bad: dict[str, Any], message: str) -> None:
