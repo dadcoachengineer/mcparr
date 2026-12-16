@@ -22,7 +22,7 @@ import os
 import sqlite3
 import stat
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -97,6 +97,23 @@ class ActivityEntry:
     outcome: str
     duration_ms: int
     result_bytes: int
+
+
+@dataclass(frozen=True)
+class ActivityRecord:
+    """An :class:`ActivityEntry` as stored, with its id for paging."""
+
+    id: int
+    entry: ActivityEntry
+
+
+ACTIVITY_FILTERS: Final = ("tool", "instance", "outcome")
+_DISTINCT_ACTIVITY: Final = {
+    "tool": "SELECT DISTINCT tool FROM activity ORDER BY tool LIMIT ?",
+    "instance": "SELECT DISTINCT instance FROM activity WHERE instance IS NOT NULL"
+    " ORDER BY instance LIMIT ?",
+    "outcome": "SELECT DISTINCT outcome FROM activity ORDER BY outcome LIMIT ?",
+}
 
 
 @dataclass(frozen=True)
@@ -222,6 +239,46 @@ class Database:
                 (limit,),
             ).fetchall()
         return [ActivityEntry(*row) for row in rows]
+
+    def activity_page(
+        self,
+        *,
+        before_id: int | None = None,
+        filters: Mapping[str, str] | None = None,
+        limit: int = 100,
+    ) -> list[ActivityRecord]:
+        """Newest calls first, older than ``before_id`` if given, matching every filter exactly."""
+        given = dict(filters or {})
+        unknown = set(given) - set(ACTIVITY_FILTERS)
+        if unknown:
+            raise ValueError(f"no activity filter named {sorted(unknown)}")
+        tool, instance, outcome = (given.get(column) for column in ACTIVITY_FILTERS)
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, time, client, tool, instance, arguments, outcome, duration_ms,"
+                " result_bytes FROM activity"
+                " WHERE (:before IS NULL OR id < :before)"
+                " AND (:tool IS NULL OR tool = :tool)"
+                " AND (:instance IS NULL OR instance = :instance)"
+                " AND (:outcome IS NULL OR outcome = :outcome)"
+                " ORDER BY id DESC LIMIT :limit",
+                {
+                    "before": before_id,
+                    "tool": tool,
+                    "instance": instance,
+                    "outcome": outcome,
+                    "limit": limit,
+                },
+            ).fetchall()
+        return [ActivityRecord(row[0], ActivityEntry(*row[1:])) for row in rows]
+
+    def activity_values(self, limit: int = 500) -> dict[str, list[str]]:
+        """The distinct values of each filter column, for the page's filter lists."""
+        with self._connect() as conn:
+            return {
+                column: [row[0] for row in conn.execute(query, (limit,)).fetchall()]
+                for column, query in _DISTINCT_ACTIVITY.items()
+            }
 
     # --- application log ------------------------------------------------------------------------
 

@@ -75,6 +75,15 @@ The interface's Instances page edits `config.yaml` and the credential file for y
 - Test sends the kind's status request only, never the app's own connection test. For a kind read
   from files, it checks that the files it needs are there and readable.
 
+### Tools and Activity in the interface
+
+The Tools page lists every tool with the requests it may send: the same list its client holds, so
+the page cannot show more or less than MCParr enforces. Its switches are the `tools` section of
+`config.yaml` (`default`, and `overrides` per tool), written the same way as the Instances page.
+A tool switched on is offered only while an enabled instance of its service exists. The Activity
+page lists every tool call, with its arguments redacted, and filters by tool, instance and outcome.
+Results are not kept.
+
 ### Default port
 
 MCParr listens on **9797** by default. No Servarr app uses that port by default, for HTTP or HTTPS.
