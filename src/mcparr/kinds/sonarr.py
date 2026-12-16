@@ -1,0 +1,565 @@
+"""Sonarr (PRD sections 4 and 5): status, queue, history, missing, calendar and one series.
+
+Every request reads Sonarr's own stored state, through its v3 API with an ``X-Api-Key`` header.
+Confirmed in Sonarr's source (``src/Sonarr.Api.V3``, branch ``develop``, read 2026-12-16):
+
+- ``GET /api/v3/system/status`` and ``GET /api/v3/health``: build information, and the results
+  of Sonarr's last health checks (``Results()``, not a new check);
+- ``GET /api/v3/queue``: the tracked downloads Sonarr already holds in memory;
+- ``GET /api/v3/history``, ``GET /api/v3/wanted/missing``, ``GET /api/v3/calendar``,
+  ``GET /api/v3/series`` and ``GET /api/v3/series/{id}``: database reads.
+
+``/api/v3/series/{id:int}`` takes a whole number only, so ``/api/v3/series/lookup`` (a TVDB search)
+can never match it. No ``command``, ``release``, ``indexer`` or ``lookup`` route is on the list.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+from typing import Annotated, Any, Final, Self
+
+from pydantic import Field, model_validator
+
+from mcparr.kinds.base import ServiceKind
+from mcparr.kinds.common import (
+    InstanceInput,
+    Paged,
+    PagedInput,
+    as_dict,
+    as_list,
+    choose_instance,
+    flag,
+    message,
+    number,
+    read,
+    records,
+    text,
+    when,
+    whole,
+    word,
+)
+from mcparr.kinds.servarr import (
+    Status,
+    headers,
+    probe,
+    quality,
+    read_status,
+    schema,
+    status_messages,
+)
+from mcparr.outbound.rules import RequestList, RequestRule
+from mcparr.tools.registry import (
+    FREE_TEXT,
+    MAX_STRING_LENGTH,
+    ToolContext,
+    ToolItem,
+    ToolOutput,
+    ToolSpec,
+)
+
+KIND: Final = "sonarr"
+MAX_ITEMS: Final = 10
+
+
+SCHEMA: Final = schema(KIND)
+
+_PAGE = {"page": "1"}
+REQUESTS: Final = RequestList(
+    kind=KIND,
+    rules=(
+        RequestRule("status", "GET", "/api/v3/system/status"),
+        RequestRule("health", "GET", "/api/v3/health"),
+        RequestRule(
+            "queue",
+            "GET",
+            "/api/v3/queue",
+            fixed_query={**_PAGE, "includeSeries": "true", "includeEpisode": "true"},
+            free_query=frozenset({"pageSize"}),
+        ),
+        RequestRule(
+            "history",
+            "GET",
+            "/api/v3/history",
+            fixed_query={
+                **_PAGE,
+                "includeSeries": "true",
+                "includeEpisode": "true",
+                "sortKey": "date",
+                "sortDirection": "descending",
+            },
+            free_query=frozenset({"pageSize", "eventType"}),
+        ),
+        RequestRule(
+            "missing",
+            "GET",
+            "/api/v3/wanted/missing",
+            fixed_query={
+                **_PAGE,
+                "includeSeries": "true",
+                "monitored": "true",
+                "sortKey": "episodes.airDateUtc",
+                "sortDirection": "descending",
+            },
+            free_query=frozenset({"pageSize"}),
+        ),
+        RequestRule(
+            "calendar",
+            "GET",
+            "/api/v3/calendar",
+            fixed_query={"includeSeries": "true", "unmonitored": "false"},
+            free_query=frozenset({"start", "end"}),
+        ),
+        RequestRule("library", "GET", "/api/v3/series"),
+        RequestRule("series", "GET", "/api/v3/series/{id:int}"),
+    ),
+)
+
+
+# --- shared projections ---------------------------------------------------------------------------
+
+
+class EpisodeRef(ToolItem):
+    series: str | None
+    season: int | None
+    episode: int | None
+    title: str | None
+
+
+def _episode(record: Mapping[str, Any]) -> EpisodeRef:
+    nested = record.get("episode")
+    episode: Mapping[str, Any] = nested if isinstance(nested, dict) else record
+    series = record.get("series")
+    return EpisodeRef(
+        series=text(KIND, "series.title", series.get("title"))
+        if isinstance(series, dict)
+        else None,
+        season=whole(episode.get("seasonNumber")),
+        episode=whole(episode.get("episodeNumber")),
+        title=text(KIND, "episode.title", episode.get("title")),
+    )
+
+
+def _ref_text(ref: EpisodeRef) -> str:
+    number_text = ""
+    if ref.season is not None and ref.episode is not None:
+        number_text = f" S{ref.season:02d}E{ref.episode:02d}"
+    title = f" {ref.title}" if ref.title else ""
+    return f"{ref.series or '(unknown series)'}{number_text}{title}"
+
+
+# --- sonarr_status --------------------------------------------------------------------------------
+
+
+async def status(context: ToolContext, arguments: InstanceInput) -> Status:
+    return await read_status(context, KIND, arguments)
+
+
+# --- sonarr_queue ---------------------------------------------------------------------------------
+
+
+class QueueItem(ToolItem):
+    release: str | None
+    item: EpisodeRef
+    status: str | None
+    tracked_status: str | None
+    tracked_state: str | None
+    protocol: str | None
+    size_bytes: float | None
+    left_bytes: float | None
+    estimated_completion: str | None
+    added: str | None
+    download_client: str | None
+    indexer: str | None
+    error: str | None
+    messages: list[str]
+
+
+class Queue(Paged):
+    items: list[QueueItem]
+
+    def text(self) -> str:
+        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} queued"]
+        for q in self.items:
+            state = q.tracked_state or q.status or "?"
+            lines.append(f"{state}: {_ref_text(q.item)}")
+        return "\n".join(lines)
+
+
+async def queue(context: ToolContext, arguments: PagedInput) -> Queue:
+    instance = choose_instance(context, KIND, arguments.instance)
+    data = await read(context, instance, "queue", query={"pageSize": arguments.limit})
+    items, total = records(data, KIND, instance)
+    projected = [
+        QueueItem(
+            release=text(KIND, "queue.title", item.get("title")),
+            item=_episode(item),
+            status=word(item.get("status")),
+            tracked_status=word(item.get("trackedDownloadStatus")),
+            tracked_state=word(item.get("trackedDownloadState")),
+            protocol=word(item.get("protocol")),
+            size_bytes=number(item.get("size")),
+            left_bytes=number(item.get("sizeleft")),
+            estimated_completion=when(item.get("estimatedCompletionTime")),
+            added=when(item.get("added")),
+            download_client=text(KIND, "queue.download_client", item.get("downloadClient")),
+            indexer=text(KIND, "queue.indexer", item.get("indexer")),
+            error=message(KIND, "queue.error", item.get("errorMessage")),
+            messages=status_messages(KIND, item.get("statusMessages")),
+        )
+        for item in items[: arguments.limit]
+    ]
+    return Queue(
+        instance=instance,
+        total=total,
+        returned=len(projected),
+        truncated=total > len(projected),
+        items=projected,
+    )
+
+
+# --- sonarr_history -------------------------------------------------------------------------------
+
+
+class HistoryEvent(StrEnum):
+    """Sonarr's ``EpisodeHistoryEventType`` (src/NzbDrone.Core/History/EpisodeHistory.cs)."""
+
+    GRABBED = "grabbed"
+    SERIES_FOLDER_IMPORTED = "seriesFolderImported"
+    DOWNLOAD_FOLDER_IMPORTED = "downloadFolderImported"
+    DOWNLOAD_FAILED = "downloadFailed"
+    EPISODE_FILE_DELETED = "episodeFileDeleted"
+    EPISODE_FILE_RENAMED = "episodeFileRenamed"
+    DOWNLOAD_IGNORED = "downloadIgnored"
+
+
+_EVENT_IDS: Final = {event: n for n, event in enumerate(HistoryEvent, start=1)}
+
+
+class HistoryInput(PagedInput):
+    event: HistoryEvent | None = Field(default=None, description="Only events of this type")
+
+
+class HistoryItem(ToolItem):
+    date: str | None
+    event: str | None
+    release: str | None
+    item: EpisodeRef
+    quality: str | None
+
+
+class History(Paged):
+    items: list[HistoryItem]
+
+    def text(self) -> str:
+        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} history events"]
+        lines.extend(f"{h.date} {h.event}: {_ref_text(h.item)}" for h in self.items)
+        return "\n".join(lines)
+
+
+async def history(context: ToolContext, arguments: HistoryInput) -> History:
+    instance = choose_instance(context, KIND, arguments.instance)
+    query: dict[str, int] = {"pageSize": arguments.limit}
+    if arguments.event is not None:
+        query["eventType"] = _EVENT_IDS[arguments.event]
+    items, total = records(await read(context, instance, "history", query=query), KIND, instance)
+    projected = [
+        HistoryItem(
+            date=when(item.get("date")),
+            event=word(item.get("eventType")),
+            release=text(KIND, "history.source_title", item.get("sourceTitle")),
+            item=_episode(item),
+            quality=quality(item.get("quality")),
+        )
+        for item in items[: arguments.limit]
+    ]
+    return History(
+        instance=instance,
+        total=total,
+        returned=len(projected),
+        truncated=total > len(projected),
+        items=projected,
+    )
+
+
+# --- sonarr_missing -------------------------------------------------------------------------------
+
+
+class MissingItem(ToolItem):
+    item: EpisodeRef
+    air_date: str | None
+    last_search: str | None
+
+
+class Missing(Paged):
+    items: list[MissingItem]
+
+    def text(self) -> str:
+        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} missing episodes"]
+        lines.extend(f"{m.air_date}: {_ref_text(m.item)}" for m in self.items)
+        return "\n".join(lines)
+
+
+async def missing(context: ToolContext, arguments: PagedInput) -> Missing:
+    instance = choose_instance(context, KIND, arguments.instance)
+    data = await read(context, instance, "missing", query={"pageSize": arguments.limit})
+    items, total = records(data, KIND, instance)
+    projected = [
+        MissingItem(
+            item=_episode(item),
+            air_date=when(item.get("airDateUtc")),
+            last_search=when(item.get("lastSearchTime")),
+        )
+        for item in items[: arguments.limit]
+    ]
+    return Missing(
+        instance=instance,
+        total=total,
+        returned=len(projected),
+        truncated=total > len(projected),
+        items=projected,
+    )
+
+
+# --- sonarr_calendar ------------------------------------------------------------------------------
+
+
+class CalendarInput(PagedInput):
+    days_back: Annotated[int, Field(ge=0, le=60, description="Days before today to include")] = 0
+    days_ahead: Annotated[int, Field(ge=0, le=60, description="Days after today to include")] = 7
+
+
+class CalendarItem(ToolItem):
+    item: EpisodeRef
+    air_date: str | None
+    has_file: bool | None
+    monitored: bool | None
+
+
+class Calendar(Paged):
+    start: str
+    end: str
+    items: list[CalendarItem]
+
+    def text(self) -> str:
+        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} episodes airing"]
+        for c in self.items:
+            have = " (have it)" if c.has_file else ""
+            lines.append(f"{c.air_date}: {_ref_text(c.item)}{have}")
+        return "\n".join(lines)
+
+
+async def calendar(context: ToolContext, arguments: CalendarInput) -> Calendar:
+    instance = choose_instance(context, KIND, arguments.instance)
+    today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    start = (today - timedelta(days=arguments.days_back)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    end = (today + timedelta(days=arguments.days_ahead + 1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    data = await read(context, instance, "calendar", query={"start": start, "end": end})
+    items = [item for item in as_list(data, KIND, instance) if isinstance(item, dict)]
+    projected = [
+        CalendarItem(
+            item=_episode(item),
+            air_date=when(item.get("airDateUtc")),
+            has_file=flag(item.get("hasFile")),
+            monitored=flag(item.get("monitored")),
+        )
+        for item in items[: arguments.limit]
+    ]
+    return Calendar(
+        instance=instance,
+        start=start,
+        end=end,
+        total=len(items),
+        returned=len(projected),
+        truncated=len(items) > len(projected),
+        items=projected,
+    )
+
+
+# --- sonarr_item ----------------------------------------------------------------------------------
+
+
+class ItemInput(InstanceInput):
+    id: Annotated[int, Field(ge=1, le=2_147_483_647, description="Sonarr's series id")] | None = (
+        None
+    )
+    title: (
+        Annotated[
+            str,
+            Field(
+                min_length=1,
+                max_length=MAX_STRING_LENGTH,
+                description="Part of a series title, matched in Sonarr's own library only",
+                json_schema_extra={FREE_TEXT: True},
+            ),
+        ]
+        | None
+    ) = None
+
+    @model_validator(mode="after")
+    def _one(self) -> Self:
+        if (self.id is None) == (self.title is None):
+            raise ValueError("give either id or title")
+        return self
+
+
+class Series(ToolItem):
+    id: int | None
+    title: str | None
+    year: int | None
+    status: str | None
+    monitored: bool | None
+    network: str | None
+    tvdb_id: int | None
+    imdb_id: str | None
+    seasons: int | None
+    episodes: int | None
+    episodes_with_files: int | None
+    size_on_disk_bytes: float | None
+    added: str | None
+    next_airing: str | None
+    previous_airing: str | None
+
+
+class Items(ToolOutput):
+    instance: str
+    total: int
+    returned: int
+    truncated: bool
+    items: list[Series]
+
+    def text(self) -> str:
+        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} series"]
+        for s in self.items:
+            have = f", {s.episodes_with_files}/{s.episodes} episodes" if s.episodes else ""
+            lines.append(f"{s.id}: {s.title} ({s.year}), {s.status}{have}")
+        return "\n".join(lines)
+
+
+def _series(item: Mapping[str, Any]) -> Series:
+    nested = item.get("statistics")
+    stats: Mapping[str, Any] = nested if isinstance(nested, dict) else {}
+    return Series(
+        id=whole(item.get("id")),
+        title=text(KIND, "series.title", item.get("title")),
+        year=whole(item.get("year")),
+        status=word(item.get("status")),
+        monitored=flag(item.get("monitored")),
+        network=text(KIND, "series.network", item.get("network")),
+        tvdb_id=whole(item.get("tvdbId")),
+        imdb_id=word(item.get("imdbId")),
+        seasons=whole(stats.get("seasonCount")),
+        episodes=whole(stats.get("episodeCount")),
+        episodes_with_files=whole(stats.get("episodeFileCount")),
+        size_on_disk_bytes=number(stats.get("sizeOnDisk")),
+        added=when(item.get("added")),
+        next_airing=when(item.get("nextAiring")),
+        previous_airing=when(item.get("previousAiring")),
+    )
+
+
+def _matches(item: Mapping[str, Any], wanted: str) -> bool:
+    titles = [item.get("title"), item.get("sortTitle")]
+    alternates = item.get("alternateTitles")
+    if isinstance(alternates, list):
+        titles.extend(a.get("title") for a in alternates if isinstance(a, dict))
+    return any(isinstance(t, str) and wanted in t.casefold() for t in titles)
+
+
+async def item(context: ToolContext, arguments: ItemInput) -> Items:
+    instance = choose_instance(context, KIND, arguments.instance)
+    if arguments.id is not None:
+        one = await read(context, instance, "series", path={"id": arguments.id})
+        found = [as_dict(one, KIND, instance)]
+    else:
+        wanted = (arguments.title or "").casefold()
+        library = as_list(await read(context, instance, "library"), KIND, instance)
+        found = [s for s in library if isinstance(s, dict) and _matches(s, wanted)]
+    projected = [_series(s) for s in found[:MAX_ITEMS]]
+    return Items(
+        instance=instance,
+        total=len(found),
+        returned=len(projected),
+        truncated=len(found) > len(projected),
+        items=projected,
+    )
+
+
+TOOLS: Final = (
+    ToolSpec(
+        name="sonarr_status",
+        title="Sonarr status",
+        description="Sonarr's version and the results of its last health checks.",
+        service=KIND,
+        input_model=InstanceInput,
+        output_model=Status,
+        run=status,
+        requests=("status", "health"),
+    ),
+    ToolSpec(
+        name="sonarr_queue",
+        title="Sonarr queue",
+        description=(
+            "Downloads Sonarr is tracking: release, episode, state, progress and errors, as "
+            "Sonarr last saw them."
+        ),
+        service=KIND,
+        input_model=PagedInput,
+        output_model=Queue,
+        run=queue,
+        requests=("queue",),
+    ),
+    ToolSpec(
+        name="sonarr_history",
+        title="Sonarr history",
+        description="Sonarr's history, newest first: grabs, imports, failures, deletions.",
+        service=KIND,
+        input_model=HistoryInput,
+        output_model=History,
+        run=history,
+        requests=("history",),
+    ),
+    ToolSpec(
+        name="sonarr_missing",
+        title="Sonarr missing episodes",
+        description="Monitored episodes that have aired without a file, newest first.",
+        service=KIND,
+        input_model=PagedInput,
+        output_model=Missing,
+        run=missing,
+        requests=("missing",),
+    ),
+    ToolSpec(
+        name="sonarr_calendar",
+        title="Sonarr calendar",
+        description="Monitored episodes airing in a window around today.",
+        service=KIND,
+        input_model=CalendarInput,
+        output_model=Calendar,
+        run=calendar,
+        requests=("calendar",),
+    ),
+    ToolSpec(
+        name="sonarr_item",
+        title="Sonarr series",
+        description=(
+            "One series by Sonarr's id, or series whose title holds the given text, matched in "
+            "Sonarr's own library (never a TVDB search)."
+        ),
+        service=KIND,
+        input_model=ItemInput,
+        output_model=Items,
+        run=item,
+        requests=("library", "series"),
+    ),
+)
+
+SONARR: Final = ServiceKind(
+    schema=SCHEMA,
+    request_list=REQUESTS,
+    probe=probe,
+    probe_requests=("status",),
+    headers=headers,
+    tools=TOOLS,
+)

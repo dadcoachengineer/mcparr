@@ -1,7 +1,8 @@
 import type { Page, Request } from "@playwright/test";
 
-// The real server has no service kinds yet, so the pages that edit instances are tested against a
-// fake of the instance API, routed in the browser. Login and the session stay real. The fake keeps
+// The pages that edit instances are tested against a fake of the instance API, routed in the
+// browser, so a Test never reaches a real app and the kinds stay fixed. Login and the session stay
+// real. The fake keeps
 // the real server's rules where the page depends on them (src/mcparr/web/api.py): a stale revision
 // is a 409; the password is asked for (403, password_required) only for a new instance, a new name
 // or URL, or a Test of an address not yet confirmed; a wrong one is a 403; too many is a 429.

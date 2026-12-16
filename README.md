@@ -170,10 +170,14 @@ MCParr's hard rules (R1-R7) are in [`docs/PRD.md`, section 6](docs/PRD.md#6-hard
 ## Services
 
 The per-service table (the endpoints each tool reads, the least-privileged credential the app accepts,
-and what is never returned) is filled in as each service is built.
+and what is never returned) is filled in as each service is built. Each endpoint was confirmed in the
+app's source on its default branch, read 2026-12-16; every list is newest first unless it says
+otherwise, and every request is pinned by method, exact path and fixed query values (PRD R1).
 
 | Service | Endpoints read | Least-privileged credential | Never returned |
 |---|---|---|---|
+| Sonarr | `GET /api/v3/system/status`, `/health` (`sonarr_status`); `/queue` (`sonarr_queue`); `/history` (`sonarr_history`); `/wanted/missing` (`sonarr_missing`); `/calendar` (`sonarr_calendar`); `/series` and `/series/{id}`, the id a whole number only (`sonarr_item`). Source: [`src/Sonarr.Api.V3`](https://github.com/Sonarr/Sonarr/tree/develop/src/Sonarr.Api.V3) | The API key (Settings, General), sent as `X-Api-Key` ([`AuthenticationBuilderExtensions.cs`](https://github.com/Sonarr/Sonarr/blob/develop/src/Sonarr.Http/Authentication/AuthenticationBuilderExtensions.cs)). Sonarr has no read-only key: this key can change anything, and only the request list keeps MCParr to reads. | Paths (install, app data, series and download folders), the URL base, download ids, history `data` (it can hold a release's download URL, with an indexer key or passkey), wiki links. `series/lookup` (a TVDB search), `command`, `release` and `indexer` are not on the list. |
+| Radarr | `GET /api/v3/system/status`, `/health` (`radarr_status`); `/queue` (`radarr_queue`); `/history` (`radarr_history`); `/wanted/missing`, by title (`radarr_missing`); `/calendar` (`radarr_calendar`); `/movie` and `/movie/{id}`, the id a whole number only (`radarr_item`). Source: [`src/Radarr.Api.V3`](https://github.com/Radarr/Radarr/tree/develop/src/Radarr.Api.V3) | The API key (Settings, General), sent as `X-Api-Key` ([`AuthenticationBuilderExtensions.cs`](https://github.com/Radarr/Radarr/blob/develop/src/Radarr.Http/Authentication/AuthenticationBuilderExtensions.cs)). No read-only key exists, as for Sonarr. | As for Sonarr, and the movie file's details. `movie/lookup` (a TMDB search), `movie/{id}/folder`, `command`, `release` and `queue/grab` are not on the list. |
 
 ## Development
 

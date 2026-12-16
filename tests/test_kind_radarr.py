@@ -1,0 +1,219 @@
+"""Radarr's request list (R1), its tools' projections (R4, R5) and their arguments (R3)."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import httpx
+import pytest
+from kind_harness import FAKE_KEY, call, dumped, tool
+from pydantic import ValidationError
+
+from mcparr.kinds import KINDS
+from mcparr.kinds.radarr import RADARR, REQUESTS
+from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.tools.registry import ToolError
+
+pytestmark = pytest.mark.anyio
+
+BASE = "http://192.0.2.10:7878"
+
+STATUS = {
+    "appName": "Radarr",
+    "version": "5.14.0.9383",
+    "branch": "master",
+    "startTime": "2026-12-16T08:00:00Z",
+    "startupPath": "/app/radarr/bin",
+    "appData": "/config",
+}
+HEALTH = [
+    {"source": "DownloadClientCheck", "type": "error", "message": "Unable to reach x@example.com"}
+]
+MOVIE = {
+    "id": 11,
+    "title": "Example Film",
+    "originalTitle": "Film d'exemple",
+    "sortTitle": "example film",
+    "alternateTitles": [{"title": "Beispielfilm"}],
+    "year": 2019,
+    "status": "released",
+    "monitored": True,
+    "hasFile": False,
+    "isAvailable": True,
+    "studio": "Example Studio",
+    "tmdbId": 4242,
+    "imdbId": "tt0000042",
+    "inCinemas": "2019-05-01T00:00:00Z",
+    "digitalRelease": "2019-08-01T00:00:00Z",
+    "sizeOnDisk": 0,
+    "path": "/movies/Example Film (2019)",
+    "rootFolderPath": "/movies",
+    "folderName": "/movies/Example Film (2019)",
+    "movieFile": {"path": "/movies/Example Film (2019)/film.mkv", "sceneName": "x"},
+    "added": "2024-02-03T04:05:06Z",
+    "lastSearchTime": "2026-12-15T00:00:00Z",
+}
+QUEUE = {
+    "totalRecords": 1,
+    "records": [
+        {
+            "title": "Example.Film.2019.2160p.UHD.BluRay",
+            "movie": MOVIE,
+            "status": "completed",
+            "trackedDownloadStatus": "warning",
+            "trackedDownloadState": "importBlocked",
+            "protocol": "usenet",
+            "quality": {"quality": {"name": "Bluray-2160p"}},
+            "size": 50000000000,
+            "sizeleft": 0,
+            "downloadClient": "SABnzbd",
+            "indexer": "Example Indexer",
+            "downloadId": "SABnzbd_nzo_fakeid0000",
+            "outputPath": "/downloads/complete/Example.Film",
+            "statusMessages": [{"title": "x", "messages": ["Not an upgrade for existing file"]}],
+        }
+    ],
+}
+HISTORY = {
+    "totalRecords": 1,
+    "records": [
+        {
+            "date": "2026-12-16T07:00:00Z",
+            "eventType": "downloadFailed",
+            "sourceTitle": "Example.Film.2019.1080p",
+            "movie": MOVIE,
+            "quality": {"quality": {"name": "WEBDL-1080p"}},
+            "downloadId": "fake-download-id-0000",
+            "data": {
+                "downloadUrl": "https://tracker.example.com/download/1?passkey=fake-passkey-4444",
+                "torrentInfoHash": "0123456789abcdef0123456789abcdef01234567",
+                "message": "failed",
+            },
+        }
+    ],
+}
+
+
+async def test_the_request_list_is_exactly_these_reads() -> None:
+    assert {(r.method, r.path) for r in REQUESTS.rules} == {
+        ("GET", "/api/v3/system/status"),
+        ("GET", "/api/v3/health"),
+        ("GET", "/api/v3/queue"),
+        ("GET", "/api/v3/history"),
+        ("GET", "/api/v3/wanted/missing"),
+        ("GET", "/api/v3/calendar"),
+        ("GET", "/api/v3/movie"),
+        ("GET", "/api/v3/movie/{id:int}"),
+    }
+    assert KINDS["radarr"] is RADARR
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/api/v3/movie/lookup?term=example"),  # a TMDB search
+        ("GET", "/api/v3/movie/lookup"),
+        ("GET", "/api/v3/movie/lookup/tmdb?tmdbId=1"),
+        ("GET", "/api/v3/movie/11/folder"),
+        ("POST", "/api/v3/command"),
+        ("GET", "/api/v3/release?movieId=11"),
+        ("POST", "/api/v3/queue/grab/1"),
+        ("POST", "/api/v3/history/failed/1"),
+        ("GET", "/api/v3/wanted/cutoff"),
+        ("GET", "/api/v3/calendar?tags=1"),
+        ("GET", "/api/v3/movie?tmdbId=1"),
+    ],
+)
+async def test_any_other_request_is_refused(method: str, path: str) -> None:
+    with pytest.raises(RequestNotAllowed):
+        REQUESTS.match(httpx.Request(method, BASE + path))
+
+
+async def test_status_drops_paths_and_fences_health() -> None:
+    output, context = await call(
+        RADARR, "radarr_status", {"/api/v3/system/status": STATUS, "/api/v3/health": HEALTH}
+    )
+    assert {r.headers["X-Api-Key"] for r in context.sent} == {FAKE_KEY}
+    body = dumped(output)
+    assert "5.14.0.9383" in body
+    for leaked in ("/config", "/app/radarr", "x@example.com"):
+        assert leaked not in body
+
+
+async def test_queue_projects_each_download_without_ids_or_paths() -> None:
+    output, context = await call(RADARR, "radarr_queue", {"/api/v3/queue": QUEUE}, {"limit": 5})
+    assert dict(context.sent[0].url.params) == {
+        "page": "1",
+        "pageSize": "5",
+        "includeMovie": "true",
+    }
+    [item] = output.model_dump()["items"]
+    assert item["movie"]["year"] == 2019
+    assert (item["tracked_state"], item["quality"]) == ("importBlocked", "Bluray-2160p")
+    body = dumped(output)
+    for leaked in ("fakeid0000", "/downloads", "/movies"):
+        assert leaked not in body
+
+
+async def test_history_maps_radarr_s_own_event_numbers_and_drops_data() -> None:
+    expected = {
+        "grabbed": "1",
+        "downloadFailed": "4",
+        "movieFileDeleted": "6",
+        "downloadIgnored": "9",
+    }
+    for event, number in expected.items():
+        _, context = await call(
+            RADARR, "radarr_history", {"/api/v3/history": HISTORY}, {"event": event}
+        )
+        assert context.sent[0].url.params["eventType"] == number
+    output, _ = await call(RADARR, "radarr_history", {"/api/v3/history": HISTORY})
+    [event_item] = output.model_dump()["items"]
+    assert event_item["event"] == "downloadFailed"
+    body = dumped(output)
+    for leaked in ("fake-passkey-4444", "tracker.example.com", "0123456789abcdef", "fake-download"):
+        assert leaked not in body
+
+
+async def test_missing_and_calendar_project_movies() -> None:
+    page = {"totalRecords": 40, "records": [MOVIE]}
+    output, context = await call(RADARR, "radarr_missing", {"/api/v3/wanted/missing": page})
+    assert context.sent[0].url.params["monitored"] == "true"
+    data = output.model_dump()
+    assert (data["total"], data["returned"], data["truncated"]) == (40, 1, True)
+    assert data["items"][0]["digital_release"] == "2019-08-01T00:00:00Z"
+
+    output, context = await call(
+        RADARR, "radarr_calendar", {"/api/v3/calendar": [MOVIE, MOVIE]}, {"limit": 1}
+    )
+    params = context.sent[0].url.params
+    assert params["start"] < params["end"]
+    data = output.model_dump()
+    assert (data["total"], data["returned"], data["truncated"]) == (2, 1, True)
+    assert "/movies" not in dumped(output)
+
+
+async def test_item_by_id_and_by_a_title_in_the_library() -> None:
+    by_id, context = await call(RADARR, "radarr_item", {"/api/v3/movie/11": MOVIE}, {"id": 11})
+    assert context.sent[0].url.path == "/api/v3/movie/11"
+    assert by_id.model_dump()["items"][0]["tmdb_id"] == 4242
+    assert "/movies" not in dumped(by_id)
+
+    other = {**MOVIE, "id": 12, "title": "Other", "sortTitle": "other", "originalTitle": None}
+    other["alternateTitles"] = []
+    found, _ = await call(
+        RADARR, "radarr_item", {"/api/v3/movie": [MOVIE, other]}, {"title": "d'exemple"}
+    )
+    assert [m["id"] for m in found.model_dump()["items"]] == [11]
+
+
+@pytest.mark.parametrize("arguments", [{}, {"id": 1, "title": "x"}, {"title": ""}])
+async def test_item_needs_exactly_one_id_or_title(arguments: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        tool(RADARR, "radarr_item").input_model.model_validate_json(json.dumps(arguments))
+
+
+async def test_a_wrong_shape_is_a_tool_error() -> None:
+    with pytest.raises(ToolError, match="expected shape"):
+        await call(RADARR, "radarr_item", {"/api/v3/movie/11": [MOVIE]}, {"id": 11})
