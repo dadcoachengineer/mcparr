@@ -26,6 +26,7 @@ import re
 import secrets
 import stat
 import tempfile
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,6 +34,7 @@ from typing import Final
 
 import yaml
 
+from mcparr import yamlstrict
 from mcparr.config import (
     CredentialSource,
     EnvReference,
@@ -44,6 +46,8 @@ from mcparr.config import (
 CREDENTIAL_FILE: Final = "credentials.json"
 _SECRET_BYTES: Final = 32
 _FORMAT_VERSION: Final = 1
+_MAX_FILE_BYTES: Final = 64 * 1024
+DATA_MARKER: Final = "mcparr.db"
 
 
 class CredentialError(Exception):
@@ -67,7 +71,8 @@ def _parse(raw: bytes) -> CredentialFile:
         data = json.loads(raw)
     except ValueError:
         raise CredentialError("credential file is not valid JSON") from None
-    if not isinstance(data, dict) or data.get("version") != _FORMAT_VERSION:
+    version = data.get("version") if isinstance(data, dict) else None
+    if not isinstance(data, dict) or type(version) is not int or version != _FORMAT_VERSION:
         raise CredentialError("credential file has an unknown format")
     try:
         secret = base64.b64decode(data["install_secret"], validate=True)
@@ -99,24 +104,50 @@ def _serialize(credentials: CredentialFile) -> bytes:
 
 
 def _write_private_temp(directory: Path, content: bytes) -> Path:
-    fd, name = tempfile.mkstemp(prefix=".credentials.", dir=directory)
+    """Write ``content`` in full to a new ``0600`` file in ``directory`` and check it parses."""
+    try:
+        fd, name = tempfile.mkstemp(prefix=".credentials.", dir=directory)
+    except OSError as error:
+        raise CredentialError(f"data directory cannot be written: {type(error).__name__}") from None
+    temp = Path(name)
     try:
         os.fchmod(fd, 0o600)
-        os.write(fd, content)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    return Path(name)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if temp.read_bytes() != content:
+            raise CredentialError("credential file was not written in full")
+    except OSError as error:
+        temp.unlink(missing_ok=True)
+        raise CredentialError(
+            f"credential file cannot be written: {type(error).__name__}"
+        ) from None
+    except CredentialError:
+        temp.unlink(missing_ok=True)
+        raise
+    return temp
+
+
+def _sync_directory(directory: Path) -> None:
+    with contextlib.suppress(OSError):
+        fd = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
 
 def read_credential_file(path: Path) -> CredentialFile:
     """Read and check an existing credential file."""
     try:
-        info = path.stat()
+        info = path.lstat()
         if not stat.S_ISREG(info.st_mode):
             raise CredentialError("credential file is not a regular file")
         if info.st_mode & 0o077:
             raise CredentialError("credential file is readable by others: set its mode to 0600")
+        if info.st_size > _MAX_FILE_BYTES:
+            raise CredentialError("credential file is too large")
         raw = path.read_bytes()
     except CredentialError:
         raise
@@ -125,19 +156,68 @@ def read_credential_file(path: Path) -> CredentialFile:
     return _parse(raw)
 
 
-def open_credential_file(data_dir: Path) -> CredentialFile:
-    """Read the credential file, creating it with a new install secret if it does not exist."""
+def _read_settled(path: Path) -> CredentialFile:
+    """Read a credential file another process may still be writing (no-hard-link fallback)."""
+    for _ in range(50):
+        try:
+            return read_credential_file(path)
+        except CredentialError as error:
+            if "not valid JSON" not in str(error):
+                raise
+        time.sleep(0.02)
+    return read_credential_file(path)
+
+
+def open_credential_file(data_dir: Path, *, create: bool) -> CredentialFile:
+    """Read the credential file; if it is missing and ``create`` is set, create it.
+
+    ``create`` is set only at the first start of a data directory. A credential file that goes
+    missing later stops startup instead of being replaced: a new install secret would silently
+    reset every stored login rejection (R1).
+    """
     path = data_dir / CREDENTIAL_FILE
     if path.exists() or path.is_symlink():
         return read_credential_file(path)
-    fresh = CredentialFile(secrets.token_bytes(_SECRET_BYTES))
-    temp = _write_private_temp(data_dir, _serialize(fresh))
+    if not create:
+        raise CredentialError(
+            "credential file is missing, but this data directory was used before: restore "
+            f"{CREDENTIAL_FILE} from a backup, or remove {DATA_MARKER} to start a new install"
+        )
+    content = _serialize(CredentialFile(secrets.token_bytes(_SECRET_BYTES)))
+    temp = _write_private_temp(data_dir, content)
     try:
         os.link(temp, path)
     except FileExistsError:
         return read_credential_file(path)
+    except OSError:
+        # No hard links on this filesystem: create the final name exclusively instead.
+        return _create_exclusive(path, content)
     finally:
-        temp.unlink()
+        temp.unlink(missing_ok=True)
+    _sync_directory(data_dir)
+    return read_credential_file(path)
+
+
+def _create_exclusive(path: Path, content: bytes) -> CredentialFile:
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return _read_settled(path)
+    except OSError as error:
+        raise CredentialError(
+            f"credential file cannot be created: {type(error).__name__}"
+        ) from None
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except OSError as error:
+        path.unlink(missing_ok=True)
+        raise CredentialError(
+            f"credential file cannot be written: {type(error).__name__}"
+        ) from None
+    _sync_directory(path.parent)
     return read_credential_file(path)
 
 
@@ -147,10 +227,12 @@ def save_credential_file(data_dir: Path, credentials: CredentialFile) -> None:
     temp = _write_private_temp(data_dir, _serialize(credentials))
     try:
         os.replace(temp, path)
-    except OSError:
-        with contextlib.suppress(FileNotFoundError):
-            temp.unlink()
-        raise
+    except OSError as error:
+        temp.unlink(missing_ok=True)
+        raise CredentialError(
+            f"credential file cannot be replaced: {type(error).__name__}"
+        ) from None
+    _sync_directory(data_dir)
 
 
 def _dotenv_value(text: str, key: str) -> str | None:
@@ -170,14 +252,28 @@ def _dotenv_value(text: str, key: str) -> str | None:
 
 def _yaml_value(text: str, key: str) -> object:
     try:
-        node: object = yaml.safe_load(text)
-    except yaml.YAMLError:
-        raise CredentialError("referenced YAML file is not valid YAML or uses a tag") from None
+        node: object = yamlstrict.load(text)
+    except (yaml.YAMLError, yamlstrict.StrictYamlError):
+        raise CredentialError(
+            "referenced YAML file is not valid YAML, or uses a tag, an alias or a duplicate key"
+        ) from None
     for part in key.split("."):
         if not isinstance(node, dict) or part not in node:
             return None
         node = node[part]
     return node
+
+
+def _read_reference(path: Path) -> str:
+    """A referenced file's text: a regular file of at most 64 KiB, so a FIFO cannot hang startup."""
+    with path.open("rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise IsADirectoryError("not a regular file")
+        data = handle.read(_MAX_FILE_BYTES + 1)
+    if len(data) > _MAX_FILE_BYTES:
+        raise ValueError("too large")
+    return data.decode("utf-8")
 
 
 def _plain(value: object, where: str) -> str:
@@ -186,6 +282,8 @@ def _plain(value: object, where: str) -> str:
     value = value.strip()
     if not value:
         raise CredentialError(f"{where}: the referenced value is empty")
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in value):
+        raise CredentialError(f"{where}: the referenced value holds control characters")
     return value
 
 
@@ -210,8 +308,8 @@ def resolve_reference(
         return _plain(env[source.env], where)
     if isinstance(source, FileReference):
         try:
-            text = source.file.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as error:
+            text = _read_reference(source.file)
+        except (OSError, ValueError) as error:
             raise CredentialError(
                 f"{where}: referenced file cannot be read: {type(error).__name__}"
             ) from None

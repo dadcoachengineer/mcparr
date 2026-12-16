@@ -20,6 +20,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, Final, Literal
 
+import httpx
 import yaml
 from pydantic import (
     BaseModel,
@@ -30,7 +31,11 @@ from pydantic import (
     model_validator,
 )
 
+from mcparr import yamlstrict
+from mcparr.outbound.client import origin_of
+
 CONFIG_FILE: Final = "config.yaml"
+MAX_CONFIG_BYTES: Final = 1024 * 1024
 # Chosen to differ from every Servarr app's default port (Sonarr 8989, Radarr 7878, Lidarr 8686,
 # Readarr 8787, Prowlarr 9696, Whisparr 6969; each app's ConfigFileProvider.cs, read 2026-12-16).
 DEFAULT_PORT: Final = 9797
@@ -81,7 +86,7 @@ def _normalize_host(value: str) -> str:
 
 def _normalize_origin(value: str) -> str:
     match = re.fullmatch(
-        r"(https?)://(\[[^\]]+\]|[^/:\[\]@]+)(?::(\d{1,5}))?/?", value.strip(), re.I
+        r"(https?)://(\[[^\]]+\]|[^/:\[\]@]+)(?::([0-9]{1,5}))?/?", value.strip(), re.I
     )
     if not match:
         raise ValueError(f"not an origin (scheme://host[:port]): {value!r}")
@@ -92,6 +97,12 @@ def _normalize_origin(value: str) -> str:
         raise ValueError(f"port out of range in origin: {value!r}")
     shown_host = f"[{host}]" if ":" in host else host
     return f"{scheme}://{shown_host}:{port}"
+
+
+def _strings(values: list[object]) -> list[str]:
+    if not all(isinstance(v, str) for v in values):
+        raise ValueError("every entry must be a string")
+    return [v for v in values if isinstance(v, str)]
 
 
 def normalize_hosts(values: list[str]) -> tuple[str, ...]:
@@ -132,12 +143,12 @@ class Server(_Strict):
     @field_validator("allowed_hosts", mode="before")
     @classmethod
     def _hosts(cls, value: object) -> object:
-        return normalize_hosts(value) if isinstance(value, list) else value
+        return normalize_hosts(_strings(value)) if isinstance(value, list) else value
 
     @field_validator("allowed_origins", mode="before")
     @classmethod
     def _origins(cls, value: object) -> object:
-        return normalize_origins(value) if isinstance(value, list) else value
+        return normalize_origins(_strings(value)) if isinstance(value, list) else value
 
 
 class ToolDefault(StrEnum):
@@ -255,9 +266,10 @@ def _validate_instances(config: Config, kinds: Mapping[str, KindSchema]) -> None
         if schema.url_required:
             if instance.url is None:
                 raise ConfigError(f"{where}: url is required for {instance.kind}")
-            if not re.fullmatch(r"https?://[^/\s?#@]+(?:/[^\s?#]*)?", instance.url, re.I):
+            if not _valid_url(instance.url):
                 raise ConfigError(
-                    f"{where}: url must be http(s)://host[:port][/base], with no user or query"
+                    f"{where}: url must be http(s)://host[:port][/base], with a valid host and "
+                    "port and no user, query or backslash"
                 )
         elif instance.url is not None:
             raise ConfigError(f"{where}: {instance.kind} is read from files and takes no url")
@@ -271,6 +283,17 @@ def _validate_instances(config: Config, kinds: Mapping[str, KindSchema]) -> None
             schema.options.model_validate(dict(instance.options))
         except ValidationError as error:
             raise ConfigError(f"{where}: invalid options: {_first_error(error)}") from None
+
+
+def _valid_url(url: str) -> bool:
+    """A URL the guarded client can use: checked here so a bad one stops startup (R6)."""
+    if not re.fullmatch(r"https?://[^/\s?#@\\]+(?:/[^\s?#\\]*)?", url, re.I):
+        return False
+    try:
+        origin_of(httpx.URL(url))
+    except (ValueError, httpx.InvalidURL):
+        return False
+    return True
 
 
 def _first_error(error: ValidationError) -> str:
@@ -301,13 +324,17 @@ def parse_config(data: object, *, kinds: Mapping[str, KindSchema], tools: frozen
 def load_config(path: Path, *, kinds: Mapping[str, KindSchema], tools: frozenset[str]) -> Config:
     """Read and validate ``config.yaml``. A missing file means the defaults."""
     try:
+        if path.stat().st_size > MAX_CONFIG_BYTES:
+            raise ConfigError(f"config.yaml is larger than {MAX_CONFIG_BYTES} bytes")
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return parse_config({}, kinds=kinds, tools=tools)
     except (OSError, UnicodeDecodeError) as error:
         raise ConfigError(f"config.yaml cannot be read: {type(error).__name__}") from None
     try:
-        data = yaml.safe_load(text)
+        data = yamlstrict.load(text)
+    except yamlstrict.StrictYamlError as error:
+        raise ConfigError(f"config.yaml: {error}") from None
     except yaml.YAMLError as error:
         mark = getattr(error, "problem_mark", None)
         where = f" at line {mark.line + 1}" if mark is not None else ""
@@ -316,10 +343,16 @@ def load_config(path: Path, *, kinds: Mapping[str, KindSchema], tools: frozenset
 
 
 def _from_env(env: Mapping[str, str], name: str) -> list[str] | None:
+    """The list an environment variable sets; None if it is unset or holds no entry.
+
+    An empty value counts as unset, so a compose file that passes through an unset variable
+    (``MCPARR_ALLOWED_HOSTS=${X}``) does not lock every client out.
+    """
     raw = env.get(name)
     if raw is None:
         return None
-    return [part for part in (p.strip() for p in raw.split(",")) if part]
+    parts = [part for part in (p.strip() for p in raw.split(",")) if part]
+    return parts or None
 
 
 def effective_allowlists(config: Config, env: Mapping[str, str]) -> tuple[Allowlist, Allowlist]:

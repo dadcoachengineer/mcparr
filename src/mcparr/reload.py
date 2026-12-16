@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import stat
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Final
@@ -26,6 +27,7 @@ from mcparr.runtime import Runtime
 
 HEALTH_KEY: Final = "config"
 DEFAULT_INTERVAL_SECONDS: Final = 2.0
+MAX_HASHED_BYTES: Final = 1024 * 1024
 
 type Fingerprint = tuple[int, int, str] | None
 
@@ -33,9 +35,14 @@ _log = logging.getLogger("mcparr.reload")
 
 
 def fingerprint(path: Path) -> Fingerprint:
-    """Size, modification time and content hash of ``path``; None if it cannot be read."""
+    """Size, modification time and content hash of ``path``; None if it cannot be read.
+
+    Only a regular file up to 1 MiB is hashed; anything else is fingerprinted by its metadata.
+    """
     try:
         info = path.stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_HASHED_BYTES:
+            return info.st_size, info.st_mtime_ns, f"mode:{info.st_mode}"
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError:
         return None
@@ -51,11 +58,13 @@ class Reloader:
         load: Callable[[], Runtime],
         on_change: Callable[[Runtime], None],
         health: Health,
+        watch: Callable[[], Sequence[Path]] | None = None,
     ) -> None:
         self.runtime = runtime
         self._load = load
         self._on_change = on_change
         self._health = health
+        self._watch = watch
         self._seen = self._fingerprints(runtime.watched)
 
     @staticmethod
@@ -70,21 +79,38 @@ class Reloader:
         self._seen = current
         try:
             runtime = self._load()
+            if runtime.credentials.install_secret != self.runtime.credentials.install_secret:
+                raise CredentialError(
+                    "the credential file now holds a different install secret; restore the "
+                    "original, or restart MCParr to accept it"
+                )
         except (ConfigError, CredentialError) as error:
-            self._health.set(
-                HEALTH_KEY,
-                Severity.ERROR,
-                f"configuration not reloaded, the running one is kept: {error}",
-            )
-            _log.warning("configuration not reloaded: %s", error)
+            self._refuse(str(error))
+            return None
+        except Exception as error:  # noqa: BLE001 - a failed reload must keep the running config
+            _log.exception("configuration not reloaded")
+            self._refuse(f"unexpected {type(error).__name__}; see MCParr's log")
             return None
         self._seen = self._fingerprints(runtime.watched)
         return runtime
 
+    def _refuse(self, reason: str) -> None:
+        """Keep the running runtime, say why, and also watch the files the failed config names."""
+        self._health.set(
+            HEALTH_KEY,
+            Severity.ERROR,
+            f"configuration not reloaded, the running one is kept: {reason}",
+        )
+        _log.warning("configuration not reloaded: %s", reason)
+        if self._watch is not None:
+            for path in self._watch():
+                if path not in self._seen:
+                    self._seen[path] = fingerprint(path)
+
     def _apply(self, runtime: Runtime) -> None:
+        self._on_change(runtime)
         self.runtime = runtime
         self._health.clear(HEALTH_KEY)
-        self._on_change(runtime)
         _log.info("configuration reloaded")
 
     def check(self) -> bool:

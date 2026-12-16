@@ -101,7 +101,12 @@ class Database:
             conn = sqlite3.connect(path, timeout=BUSY_TIMEOUT_MS / 1000, isolation_level=None)
             try:
                 conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
-                conn.execute("PRAGMA journal_mode=WAL")
+                (mode,) = conn.execute("PRAGMA journal_mode=WAL").fetchone()
+                if str(mode).lower() != "wal":
+                    raise DatabaseError(
+                        f"the database cannot use WAL mode on this filesystem ({mode}); put the "
+                        "data directory on a local filesystem"
+                    )
             finally:
                 conn.close()
         except (OSError, sqlite3.Error) as error:

@@ -9,7 +9,13 @@ import yaml
 from mcparr.config import ConfigError, KindSchema
 from mcparr.credentials import CredentialError
 from mcparr.db import Database
-from mcparr.runtime import Runtime, load_runtime, origin_string
+from mcparr.runtime import (
+    Runtime,
+    is_new_data_dir,
+    load_runtime,
+    origin_string,
+    watch_candidates,
+)
 
 FAKE = "fake-api-key-0000"
 
@@ -27,7 +33,7 @@ def arr(name: str, url: str, source: dict[str, object], **extra: object) -> dict
 def load(
     data_dir: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str], env: dict[str, str]
 ) -> Runtime:
-    return load_runtime(data_dir, kinds=kinds, tools=tools, env=env)
+    return load_runtime(data_dir, kinds=kinds, tools=tools, env=env, create_credentials=True)
 
 
 def test_references_resolve_at_load(
@@ -172,3 +178,51 @@ def test_credential_values_never_appear_in_repr(
 )
 def test_origin_string(url: str, origin: str) -> None:
     assert origin_string(url) == origin
+
+
+def test_a_disabled_instance_gets_no_credential(
+    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    write_config(tmp_path, [arr("a", "http://192.0.2.10:8989", {"env": "A_KEY"}, enabled=False)])
+    runtime = load(tmp_path, kinds, tools, {"A_KEY": FAKE})
+    db = Database(tmp_path / "mcparr.db")
+    db.confirm_binding("env:A_KEY", "http://192.0.2.10:8989")
+    assert runtime.credentials_for("a", db) is None
+    assert runtime.credentials_for("missing", db) is None
+
+
+def test_a_new_data_dir_is_recognised(tmp_path: Path) -> None:
+    assert is_new_data_dir(tmp_path)
+    Database(tmp_path / "mcparr.db")
+    assert not is_new_data_dir(tmp_path)
+
+
+def test_a_reload_never_creates_the_credential_file(
+    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    with pytest.raises(CredentialError, match="used before"):
+        load_runtime(tmp_path, kinds=kinds, tools=tools, env={})
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("instances:\n  - credential:\n      k: {file: /run/a}\n", ["/run/a"]),
+        ("instances:\n  - credential:\n      k: {file: relative}\n", []),
+        ("instances: 3\n", []),
+        ("instances:\n  - 3\n  - credential: 4\n  - credential: {k: 5}\n", []),
+        ("[unclosed", []),
+        ("- a list\n", []),
+    ],
+)
+def test_watch_candidates_survive_any_config(
+    tmp_path: Path, text: str, expected: list[str]
+) -> None:
+    (tmp_path / "config.yaml").write_text(text, encoding="utf-8")
+    paths = watch_candidates(tmp_path)
+    assert paths[:2] == (tmp_path / "config.yaml", tmp_path / "credentials.json")
+    assert [str(p) for p in paths[2:]] == expected
+
+
+def test_watch_candidates_without_a_config(tmp_path: Path) -> None:
+    assert len(watch_candidates(tmp_path)) == 2
