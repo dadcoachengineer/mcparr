@@ -1,6 +1,8 @@
 """Seeded secrets never survive the redactor. All values are fake; addresses are documentation
 ones."""
 
+import time
+
 import pytest
 
 from mcparr.safety.redact import (
@@ -101,7 +103,11 @@ def test_bracketed_ipv6_with_port() -> None:
         "[Info] DownloadDecisionMaker: Processing 50 releases",
         "Supercalifragilisticexpialidocious",
         "lowercaseanddigits0123456789abcdef",
-        "monkey=banana sort_key=title",
+        "sort=title&page=2&monitored=true",
+        "Show_Name_S01E01_1080p_WEB_DL.mkv",
+        "Spider-Man-No-Way-Home-2021-1080p",
+        "Movie.Title.2019.2160p.UHD.BluRay.REMUX.HDR.HEVC.Atmos-GROUP",
+        "12:30:45.123 and Class::method",
     ],
 )
 def test_ordinary_text_is_left_intact(text: str) -> None:
@@ -120,3 +126,74 @@ def test_redaction_is_idempotent() -> None:
     text = f"apikey={FAKE_HEX_KEY} user@example.com 192.0.2.1 {FAKE_PLEX_TOKEN}"
     once = redact(text)
     assert redact(once) == once
+
+
+@pytest.mark.parametrize(
+    ("text", "secret"),
+    [
+        ("SONARR__AUTH__APIKEY=FAKE1abc", "FAKE1abc"),
+        ("MY_API_KEY=fakevalue", "fakevalue"),
+        ("QBT_PASSWORD=fakepw", "fakepw"),
+        ("PLEX_TOKEN=fakeplex", "fakeplex"),
+        ("x-api-key=fakehdr", "fakehdr"),
+        ("radarr-apikey=fakeradarr", "fakeradarr"),
+        ("PHPSESSID=fakesess", "fakesess"),
+        ("config.apikey: fakecfg", "fakecfg"),
+        ("{'Authorization': 'Bearer fake.single.quote'}", "fake.single.quote"),
+        ("authorization=Bearer-fakebearer", "fakebearer"),
+        ("password = 'hunter 2 fake'", "2 fake"),
+        ('"api_key": "fake with spaces"', "with spaces"),
+        ("apikey%3DFAKEENC%26next=1", "FAKEENC"),
+        (
+            "magnet:?xt=urn:btih:x&tr=http%3A%2F%2Ft.example.com%2Fannounce%3Fpasskey%3DFAKEPK&dn=x",
+            "FAKEPK",
+        ),
+        (
+            "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWtlIn0.ZmFrZXNpZ25hdHVyZQ end",
+            "ZmFrZXNpZ25hdHVyZQ",
+        ),
+    ],
+)
+def test_prefixed_quoted_and_encoded_credentials_are_removed(text: str, secret: str) -> None:
+    assert secret not in redact(text)
+
+
+def test_encoded_magnet_tracker_keeps_the_rest_of_the_link() -> None:
+    out = redact("magnet:?xt=urn:btih:x&tr=udp%3A%2F%2Ft.example.org%3A1337%2Fannounce&dn=Name")
+    assert out == f"magnet:?xt=urn:btih:x&tr={REDACTED_URL}&dn=Name"
+
+
+def test_ipv4_mapped_ipv6_is_removed_whole() -> None:
+    assert redact("peer ::ffff:192.0.2.1 up") == f"peer {REDACTED_IP} up"
+
+
+def test_whole_jwt_is_removed() -> None:
+    jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWtlIn0.ZmFrZXNpZ25hdHVyZQ"
+    assert redact(f"token {jwt} end") == f"token {REDACTED} end"
+
+
+def test_long_input_is_cut_before_redaction() -> None:
+    out = redact("a" * 100, max_length=10)
+    assert out == "a" * 10 + "…[truncated before redaction]"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "1." * 100_000,
+        "aA1" * 70_000,
+        "a.b" * 70_000 + "@",
+        "http://" * 30_000,
+        "http%3A%2F%2F" * 16_000,
+        "a@" * 100_000,
+        "x" + "=" * 200_000,
+        "apikey=" + "%41" * 70_000,
+        '"password": "' + "a" * 200_000,
+        "::" * 100_000,
+        "eyJ" + "a" * 200_000,
+    ],
+)
+def test_redaction_time_is_linear_on_hostile_input(text: str) -> None:
+    started = time.perf_counter()
+    redact(text, max_length=len(text))
+    assert time.perf_counter() - started < 1.0
