@@ -1,0 +1,516 @@
+"""The Instances page's backend (PRD section 7): the kinds' forms, saving, deleting and Test.
+
+The interface edits ``config.yaml`` and the credential file, and nothing else does it for it:
+
+- Every change is the whole configuration, validated as a start would validate it, then written
+  atomically (the previous file is kept as ``config.yaml.bak``). Comments are not kept.
+- A change names the revision it was made from (a hash of ``config.yaml``); if the file changed
+  since, by hand or from another tab, the change is refused, so nothing is overwritten unseen.
+- A stored credential goes to the credential file and never comes back: the form is told only
+  whether one is set.
+- A credential is sent only to an origin the administrator has confirmed for it, and confirming
+  one (a new instance, a changed URL, a renamed instance, a reference named in another instance)
+  needs the administrator's password in the same request. Test follows the same rule but never
+  records a binding.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import hashlib
+import json
+import os
+import stat
+import tempfile
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Final
+
+import httpx
+import yaml
+from pydantic import BaseModel
+
+from mcparr import yamlstrict
+from mcparr.config import (
+    CONFIG_FILE,
+    MAX_CONFIG_BYTES,
+    Config,
+    ConfigError,
+    CredentialSource,
+    EnvReference,
+    Instance,
+    StoredCredential,
+    parse_config,
+)
+from mcparr.credentials import (
+    CredentialError,
+    CredentialFile,
+    resolve_reference,
+    source_identity,
+)
+from mcparr.db import Database
+from mcparr.files import FileTooLargeError, read_regular
+from mcparr.kinds.base import ServiceKind
+from mcparr.outbound.client import ServiceClient
+from mcparr.runtime import origin_string
+from mcparr.tools.stack import ProbeResult, run_probe
+
+BACKUP_FILE: Final = "config.yaml.bak"
+MAX_VALUE_LENGTH: Final = 4096
+MAX_PARTS: Final = 16
+_FILE_FORMATS: Final = ("raw", "dotenv", "yaml")
+
+
+class InstanceError(Exception):
+    """A change or a Test the interface refuses. The message never holds a credential value."""
+
+    def __init__(self, status: int, message: str, *, password_required: bool = False) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+        self.password_required = password_required
+
+
+# --- reading and writing config.yaml --------------------------------------------------------------
+
+
+def revision_of(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def read_config_bytes(data_dir: Path) -> bytes:
+    """The bytes of ``config.yaml``; an empty document if there is none."""
+    try:
+        return read_regular(data_dir / CONFIG_FILE, MAX_CONFIG_BYTES)
+    except FileNotFoundError:
+        return b""
+    except (OSError, FileTooLargeError) as error:
+        raise InstanceError(409, f"config.yaml cannot be read: {type(error).__name__}") from None
+
+
+def parse_bytes(raw: bytes, kinds: Mapping[str, ServiceKind], tools: frozenset[str]) -> Config:
+    """Parse ``config.yaml``'s bytes as a start would; an empty file is the default config."""
+    try:
+        data = yamlstrict.load(raw.decode("utf-8")) if raw.strip() else {}
+    except yaml.YAMLError as error:
+        mark = getattr(error, "problem_mark", None)
+        where = f" (line {mark.line + 1})" if mark is not None else ""
+        raise ConfigError(f"config.yaml is not valid YAML{where}") from None
+    except (UnicodeDecodeError, yamlstrict.StrictYamlError) as error:
+        raise ConfigError(f"config.yaml cannot be read: {error}") from None
+    return parse_config(data, kinds=_schemas(kinds), tools=tools)
+
+
+def _schemas(kinds: Mapping[str, ServiceKind]) -> dict[str, Any]:
+    return {name: kind.schema for name, kind in kinds.items()}
+
+
+def config_document(config: Config) -> dict[str, Any]:
+    """``config`` as the plain data ``config.yaml`` holds, defaults left out."""
+    data = config.model_dump(mode="json", exclude_defaults=True)
+    # A JSON round trip gives every value its own object, so YAML writes no anchors, which the
+    # strict loader refuses.
+    document: dict[str, Any] = json.loads(json.dumps(data))
+    return document
+
+
+def _dump(config: Config) -> bytes:
+    text = yaml.safe_dump(
+        config_document(config), sort_keys=False, allow_unicode=True, default_flow_style=False
+    )
+    header = "# Written by MCParr's interface. Comments are not kept.\n"
+    return (header + text).encode("utf-8")
+
+
+def write_config(data_dir: Path, config: Config, previous: bytes) -> bytes:
+    """Write ``config`` atomically, keeping ``previous`` as the backup. Returns the new bytes."""
+    raw = _dump(config)
+    path = data_dir / CONFIG_FILE
+    try:
+        mode = stat.S_IMODE(path.stat().st_mode)
+    except FileNotFoundError:
+        mode = 0o600
+    if previous:
+        _write_atomic(data_dir / BACKUP_FILE, previous, mode)
+    _write_atomic(path, raw, mode)
+    return raw
+
+
+def _write_atomic(path: Path, content: bytes, mode: int) -> None:
+    fd, temp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            os.fchmod(handle.fileno(), mode)
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temp)
+        raise
+
+
+# --- what the browser sees ------------------------------------------------------------------------
+
+
+def kind_views(kinds: Mapping[str, ServiceKind]) -> list[dict[str, Any]]:
+    """Each kind's form: the instance form is generated from this, so a new kind needs no UI."""
+    views = []
+    for name, kind in sorted(kinds.items()):
+        schema = kind.schema
+        views.append(
+            {
+                "name": name,
+                "url_required": schema.url_required,
+                "credential_parts": [
+                    {"name": part, "required": part in schema.required_parts}
+                    for part in sorted(schema.credential_parts)
+                ],
+                "options": schema.options.model_json_schema(),
+                "testable": kind.probe is not None or kind.paths is not None,
+            }
+        )
+    return views
+
+
+def _source_view(source: CredentialSource, stored: Mapping[str, str], part: str) -> dict[str, Any]:
+    if isinstance(source, StoredCredential):
+        return {"source": "stored", "set": part in stored}
+    if isinstance(source, EnvReference):
+        return {"source": "env", "env": source.env}
+    return {
+        "source": "file",
+        "file": str(source.file),
+        "format": source.format.value,
+        "key": source.key,
+    }
+
+
+def is_confirmed(instance: Instance, db: Database) -> bool:
+    """True if every credential part of ``instance`` is bound to its URL's origin."""
+    if not instance.credential:
+        return True
+    if instance.url is None:
+        return False
+    origin = origin_string(instance.url)
+    return all(
+        db.is_bound(source_identity(source, instance=instance.name, part=part), origin)
+        for part, source in instance.credential.items()
+    )
+
+
+def instance_view(instance: Instance, credentials: CredentialFile, db: Database) -> dict[str, Any]:
+    stored = credentials.stored.get(instance.name, {})
+    return {
+        "kind": instance.kind,
+        "name": instance.name,
+        "url": instance.url,
+        "enabled": instance.enabled,
+        "credential": {
+            part: _source_view(source, stored, part) for part, source in instance.credential.items()
+        },
+        "options": dict(instance.options),
+        "confirmed": is_confirmed(instance, db),
+    }
+
+
+# --- a draft from the browser ---------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Draft:
+    """An instance as the form sent it: the config entry, and any newly entered stored values."""
+
+    entry: dict[str, Any]
+    new_values: Mapping[str, str] = field(repr=False)
+
+
+def _text(value: object, what: str, *, limit: int = MAX_VALUE_LENGTH) -> str:
+    if not isinstance(value, str) or len(value) > limit:
+        raise InstanceError(400, f"{what} must be text of at most {limit} characters")
+    return value
+
+
+def _secret(value: object, part: str) -> str:
+    text = _text(value, f"credential {part!r}").strip()
+    if not text:
+        raise InstanceError(400, f"credential {part!r}: enter a value")
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in text):
+        raise InstanceError(400, f"credential {part!r}: the value holds control characters")
+    return text
+
+
+def parse_draft(data: object) -> Draft:
+    """Turn the form's JSON into a config entry. Validation of the entry is parse_config's job."""
+    if not isinstance(data, dict):
+        raise InstanceError(400, "instance must be an object")
+    allowed = {"kind", "name", "url", "enabled", "credential", "options"}
+    if not set(data) <= allowed:
+        raise InstanceError(400, f"instance has unknown fields: {sorted(set(data) - allowed)}")
+    entry: dict[str, Any] = {
+        "kind": _text(data.get("kind"), "kind", limit=64),
+        "name": _text(data.get("name"), "name", limit=64),
+    }
+    url = data.get("url")
+    if url is not None and url != "":
+        entry["url"] = _text(url, "url", limit=2048).strip()
+    enabled = data.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise InstanceError(400, "enabled must be true or false")
+    entry["enabled"] = enabled
+    options = data.get("options", {})
+    if not isinstance(options, dict):
+        raise InstanceError(400, "options must be an object")
+    entry["options"] = options
+    credential = data.get("credential", {})
+    if not isinstance(credential, dict) or len(credential) > MAX_PARTS:
+        raise InstanceError(400, f"credential must be an object of at most {MAX_PARTS} parts")
+    sources: dict[str, Any] = {}
+    new_values: dict[str, str] = {}
+    for part, source in credential.items():
+        part = _text(part, "a credential part", limit=64)
+        if not isinstance(source, dict):
+            raise InstanceError(400, f"credential {part!r} must be an object")
+        kind = source.get("source")
+        if kind == "stored":
+            if not set(source) <= {"source", "value"}:
+                raise InstanceError(400, f"credential {part!r}: unknown fields")
+            sources[part] = {"stored": True}
+            if source.get("value") is not None:
+                new_values[part] = _secret(source["value"], part)
+        elif kind == "env":
+            if not set(source) <= {"source", "env"}:
+                raise InstanceError(400, f"credential {part!r}: unknown fields")
+            sources[part] = {"env": _text(source.get("env"), f"credential {part!r}", limit=128)}
+        elif kind == "file":
+            if not set(source) <= {"source", "file", "format", "key"}:
+                raise InstanceError(400, f"credential {part!r}: unknown fields")
+            reference: dict[str, Any] = {"file": _text(source.get("file"), f"credential {part!r}")}
+            fmt = source.get("format", "raw")
+            if fmt not in _FILE_FORMATS:
+                raise InstanceError(400, f"credential {part!r}: format is raw, dotenv or yaml")
+            reference["format"] = fmt
+            if source.get("key") is not None:
+                reference["key"] = _text(source["key"], f"credential {part!r}", limit=256)
+            sources[part] = reference
+        else:
+            raise InstanceError(400, f"credential {part!r}: source is stored, env or file")
+    entry["credential"] = sources
+    return Draft(entry, new_values)
+
+
+# --- a change -------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Change:
+    """A validated change, ready to write: the new config, credential file and bindings."""
+
+    config: Config
+    credentials: CredentialFile
+    instance: Instance | None
+    bindings: tuple[tuple[str, str], ...]
+    unbound: tuple[tuple[str, str], ...]
+    removed_identities: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Workspace:
+    """What a change is made against: the file as read, and the context to validate it."""
+
+    raw: bytes
+    config: Config
+    credentials: CredentialFile = field(repr=False)
+    kinds: Mapping[str, ServiceKind]
+    tools: frozenset[str]
+    env: Mapping[str, str] = field(repr=False)
+    db: Database
+
+    @property
+    def revision(self) -> str:
+        return revision_of(self.raw)
+
+
+def _documents(config: Config) -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = config_document(config).get("instances", [])
+    return entries
+
+
+def _find(config: Config, name: str) -> int:
+    for index, instance in enumerate(config.instances):
+        if instance.name == name:
+            return index
+    raise InstanceError(404, f"no instance named {name!r}")
+
+
+def _with_instances(ws: Workspace, entries: list[dict[str, Any]]) -> Config:
+    document = config_document(ws.config)
+    document["instances"] = entries
+    try:
+        return parse_config(document, kinds=_schemas(ws.kinds), tools=ws.tools)
+    except ConfigError as error:
+        raise InstanceError(400, str(error)) from None
+
+
+def _pairs(instance: Instance) -> list[tuple[str, str]]:
+    """The (credential identity, origin) bindings ``instance`` needs to send its credential."""
+    if instance.url is None:
+        return []
+    origin = origin_string(instance.url)
+    return [
+        (source_identity(source, instance=instance.name, part=part), origin)
+        for part, source in instance.credential.items()
+    ]
+
+
+def _resolve(
+    instance: Instance, stored: Mapping[str, str], ws: Workspace
+) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    """The draft's credential values and the bindings they need."""
+    values: dict[str, str] = {}
+    view = with_stored(ws.credentials, instance.name, stored)
+    for part, source in instance.credential.items():
+        try:
+            values[part] = resolve_reference(
+                source, instance=instance.name, part=part, credentials=view, env=ws.env
+            )
+        except CredentialError as error:
+            raise InstanceError(400, str(error)) from None
+    return values, _pairs(instance)
+
+
+def with_stored(
+    credentials: CredentialFile, name: str, stored: Mapping[str, str]
+) -> CredentialFile:
+    """``credentials`` with ``name``'s stored parts replaced by ``stored`` (removed if empty)."""
+    merged = {k: dict(v) for k, v in credentials.stored.items()}
+    if stored:
+        merged[name] = dict(stored)
+    else:
+        merged.pop(name, None)
+    return dataclasses.replace(credentials, stored=merged)
+
+
+def _stored_values(
+    instance: Instance, draft: Draft, previous: str | None, ws: Workspace
+) -> dict[str, str]:
+    """The stored parts the instance will have: newly entered, else kept from before."""
+    old = ws.credentials.stored.get(previous, {}) if previous is not None else {}
+    values: dict[str, str] = {}
+    for part, source in instance.credential.items():
+        if not isinstance(source, StoredCredential):
+            continue
+        if part in draft.new_values:
+            values[part] = draft.new_values[part]
+        elif part in old:
+            values[part] = old[part]
+        else:
+            raise InstanceError(400, f"credential {part!r}: enter a value")
+    return values
+
+
+def plan_save(ws: Workspace, draft: Draft, previous: str | None) -> Change:
+    """Validate saving ``draft`` (new, or replacing the instance named ``previous``)."""
+    entries = _documents(ws.config)
+    if previous is None:
+        entries.append(draft.entry)
+    else:
+        entries[_find(ws.config, previous)] = draft.entry
+    config = _with_instances(ws, entries)
+    instance = next(i for i in config.instances if i.name == draft.entry["name"])
+    stored = _stored_values(instance, draft, previous, ws)
+    if instance.enabled:
+        # An enabled instance's references must resolve now, or the next reload would fail.
+        _, pairs = _resolve(instance, stored, ws)
+    else:
+        pairs = _pairs(instance)
+    credentials = ws.credentials
+    removed: list[str] = []
+    if previous is not None and previous != instance.name:
+        credentials = with_stored(credentials, previous, {})
+        removed = [
+            source_identity(s, instance=previous, part=p)
+            for p, s in ws.config.instances[_find(ws.config, previous)].credential.items()
+            if isinstance(s, StoredCredential)
+        ]
+    credentials = with_stored(credentials, instance.name, stored)
+    unbound = tuple(pair for pair in pairs if not ws.db.is_bound(*pair))
+    return Change(config, credentials, instance, tuple(pairs), unbound, tuple(removed))
+
+
+def plan_delete(ws: Workspace, name: str) -> Change:
+    index = _find(ws.config, name)
+    old = ws.config.instances[index]
+    entries = _documents(ws.config)
+    del entries[index]
+    config = _with_instances(ws, entries)
+    removed = tuple(
+        source_identity(s, instance=name, part=p)
+        for p, s in old.credential.items()
+        if isinstance(s, StoredCredential)
+    )
+    credentials = with_stored(ws.credentials, name, {})
+    return Change(config, credentials, None, (), (), removed)
+
+
+# --- Test -----------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class TestPlan:
+    """What Test will send, or check: validated, with the credential values resolved."""
+
+    instance: Instance
+    kind: ServiceKind
+    values: Mapping[str, str] = field(repr=False)
+    unbound: tuple[tuple[str, str], ...]
+
+
+def plan_test(ws: Workspace, draft: Draft, previous: str | None) -> TestPlan:
+    entries = _documents(ws.config)
+    if previous is not None:
+        entries[_find(ws.config, previous)] = draft.entry
+    else:
+        entries.append(draft.entry)
+    config = _with_instances(ws, entries)
+    instance = next(i for i in config.instances if i.name == draft.entry["name"])
+    kind = ws.kinds[instance.kind]
+    stored = _stored_values(instance, draft, previous, ws)
+    values, pairs = _resolve(instance, stored, ws)
+    unbound = tuple(pair for pair in pairs if not ws.db.is_bound(*pair))
+    return TestPlan(instance, kind, values, unbound)
+
+
+async def run_test(plan: TestPlan, transport: httpx.AsyncBaseTransport | None) -> ProbeResult:
+    """Send the kind's status request (never the app's own connection test), or check files."""
+    kind, instance = plan.kind, plan.instance
+    if kind.request_list is not None and kind.probe is not None and instance.url is not None:
+        narrowed = dataclasses.replace(
+            kind.request_list,
+            rules=tuple(r for r in kind.request_list.rules if r.name in kind.probe_requests),
+        )
+        client = ServiceClient(
+            instance.name,
+            instance.url,
+            narrowed,
+            headers=kind.headers(plan.values),
+            transport=transport,
+        )
+        return await run_probe(kind, client, instance.name)
+    return check_paths(kind, instance)
+
+
+def check_paths(kind: ServiceKind, instance: Instance) -> ProbeResult:
+    """Check that each path a file-read kind needs is there and readable."""
+    if kind.paths is None:
+        return ProbeResult("error", detail="this kind has nothing to test")
+    options: BaseModel = kind.schema.options.model_validate(dict(instance.options))
+    for path in kind.paths(options):
+        if not path.exists():
+            return ProbeResult("error", detail=f"{path} is not there")
+        if not os.access(path, os.R_OK | (os.X_OK if path.is_dir() else 0)):
+            return ProbeResult("error", detail=f"{path} cannot be read")
+    return ProbeResult("ok")

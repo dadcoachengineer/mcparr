@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
+import httpx
 from starlette._utils import get_route_path
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -38,9 +39,13 @@ from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mcparr import __version__
+from mcparr.config import ConfigError
+from mcparr.credentials import CredentialError, open_credential_file, save_credential_file
 from mcparr.db import Database, DatabaseError
 from mcparr.health import Health
+from mcparr.kinds.base import ServiceKind
 from mcparr.web import auth
+from mcparr.web import instances as inst
 
 API_PREFIX: Final = "/api/v1"
 SESSION_COOKIE: Final = "mcparr_session"
@@ -79,6 +84,10 @@ class WebState:
     logins: auth.RateLimiter = field(default_factory=auth.RateLimiter)
     setups: auth.RateLimiter = field(default_factory=auth.RateLimiter)
     trusted_proxies: Callable[[], tuple[Network, ...]] = field(default=lambda: ())
+    kinds: Mapping[str, ServiceKind] = field(default_factory=dict)
+    tools: frozenset[str] = frozenset()
+    env: Mapping[str, str] = field(default_factory=dict, repr=False)
+    transport: httpx.AsyncBaseTransport | None = None
 
 
 class _Refused(Exception):
@@ -139,7 +148,21 @@ def _is_https(request: Request) -> bool:
     return request.url.scheme == "https" or origin.lower().startswith("https://")
 
 
-async def _json_body(request: Request, keys: frozenset[str]) -> dict[str, str]:
+def _check_text(value: object, depth: int = 0) -> None:
+    """Refuse lone surrogates anywhere in a parsed body: they cannot be written or compared."""
+    if isinstance(value, str):
+        value.encode("utf-8")
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            _check_text(key, depth + 1)
+            _check_text(item, depth + 1)
+    elif isinstance(value, list):
+        for item in value:
+            _check_text(item, depth + 1)
+
+
+async def _read_json(request: Request) -> object:
+    """The request's JSON body: application/json, at most MAX_BODY_BYTES, valid UTF-8 text."""
     content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
     if content_type != "application/json":
         raise _Refused(415, "the body must be application/json")
@@ -153,19 +176,33 @@ async def _json_body(request: Request, keys: frozenset[str]) -> dict[str, str]:
             raise _Refused(413, "the body is too large")
     try:
         data = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError, RecursionError):
+        _check_text(data)
+    except (UnicodeDecodeError, UnicodeEncodeError, ValueError, RecursionError):
         raise _Refused(400, "the body is not valid JSON") from None
+    return data
+
+
+async def _json_body(request: Request, keys: frozenset[str]) -> dict[str, str]:
+    data = await _read_json(request)
     if (
         not isinstance(data, dict)
         or set(data) != keys
         or not all(isinstance(v, str) for v in data.values())
     ):
         raise _Refused(400, f"the body must be an object with the string fields {sorted(keys)}")
-    try:
-        for value in data.values():
-            value.encode("utf-8")
-    except UnicodeEncodeError:
-        raise _Refused(400, "the body is not valid JSON") from None
+    return data
+
+
+async def _json_object(
+    request: Request, required: frozenset[str], optional: frozenset[str] = frozenset()
+) -> dict[str, Any]:
+    data = await _read_json(request)
+    if not isinstance(data, dict) or not required <= set(data) <= required | optional:
+        raise _Refused(
+            400,
+            f"the body must be an object with the fields {sorted(required)}"
+            + (f" and optionally {sorted(optional)}" if optional else ""),
+        )
     return data
 
 
@@ -360,6 +397,158 @@ async def _not_built(request: Request) -> Response:
     )
 
 
+# --- Instances (section 7) ----------------------------------------------------------------------
+
+
+def _workspace(state: WebState) -> inst.Workspace:
+    raw = inst.read_config_bytes(state.data_dir)
+    try:
+        config = inst.parse_bytes(raw, state.kinds, state.tools)
+    except ConfigError as error:
+        raise inst.InstanceError(409, f"fix config.yaml first: {error}") from None
+    try:
+        credentials = open_credential_file(state.data_dir, create=False)
+    except CredentialError as error:
+        raise inst.InstanceError(409, f"fix the credential file first: {error}") from None
+    return inst.Workspace(
+        raw=raw,
+        config=config,
+        credentials=credentials,
+        kinds=state.kinds,
+        tools=state.tools,
+        env=state.env,
+        db=state.db,
+    )
+
+
+def _instance_error(error: inst.InstanceError) -> Response:
+    body: dict[str, Any] = {"error": error.message}
+    if error.password_required:
+        body["password_required"] = True
+    return JSONResponse(body, status_code=error.status)
+
+
+def _confirm_with_password(request: Request, state: WebState, password: object) -> None:
+    """Check the administrator's password, sent again to confirm a credential's new origin.
+
+    It counts against the login limits, so a stolen session cannot guess it."""
+    if password is None:
+        raise inst.InstanceError(
+            403,
+            "sending a credential to a new address needs your password",
+            password_required=True,
+        )
+    admin = state.db.admin()
+    if not isinstance(password, str) or admin is None:
+        raise inst.InstanceError(403, "the password is wrong", password_required=True)
+    client = _client(request, state.trusted_proxies())
+    wait = state.logins.reserve(client)
+    if wait:
+        raise _Refused(429, "too many failed logins; try again later", {"Retry-After": str(wait)})
+    if not auth.login_matches(state.db, admin.username, password):
+        _log.warning("password confirmation refused")
+        raise inst.InstanceError(403, "the password is wrong", password_required=True)
+    state.logins.succeeded(client)
+
+
+def _revision(body: Mapping[str, Any], ws: inst.Workspace) -> None:
+    if body.get("revision") != ws.revision:
+        raise inst.InstanceError(409, "config.yaml changed since this page loaded; reload it")
+
+
+def _apply(state: WebState, ws: inst.Workspace, change: inst.Change) -> str:
+    """Write a validated change: credentials first (a new instance needs its stored values),
+    then config.yaml, then the bindings."""
+    if change.credentials.stored != ws.credentials.stored:
+        save_credential_file(state.data_dir, change.credentials)
+    raw = inst.write_config(state.data_dir, change.config, ws.raw)
+    for identity in change.removed_identities:
+        state.db.remove_bindings(identity)
+    for identity, origin in change.unbound:
+        state.db.confirm_binding(identity, origin)
+    return inst.revision_of(raw)
+
+
+async def _kinds(request: Request, state: WebState) -> Response:
+    return JSONResponse({"kinds": inst.kind_views(state.kinds)})
+
+
+async def _instances(request: Request, state: WebState) -> Response:
+    try:
+        ws = _workspace(state)
+    except inst.InstanceError as error:
+        return JSONResponse({"revision": None, "error": error.message, "instances": []})
+    return JSONResponse(
+        {
+            "revision": ws.revision,
+            "instances": [
+                inst.instance_view(i, ws.credentials, state.db) for i in ws.config.instances
+            ],
+        }
+    )
+
+
+async def _save(request: Request, state: WebState, previous: str | None) -> Response:
+    body = await _json_object(request, frozenset({"revision", "instance"}), frozenset({"password"}))
+    try:
+        ws = _workspace(state)
+        _revision(body, ws)
+        change = inst.plan_save(ws, inst.parse_draft(body["instance"]), previous)
+        if change.unbound:
+            _confirm_with_password(request, state, body.get("password"))
+        revision = _apply(state, ws, change)
+    except inst.InstanceError as error:
+        return _instance_error(error)
+    assert change.instance is not None  # noqa: S101 - plan_save always returns the instance
+    _log.info("instance %s saved", change.instance.name)
+    return JSONResponse(
+        {
+            "revision": revision,
+            "instance": inst.instance_view(change.instance, change.credentials, state.db),
+        },
+        status_code=201 if previous is None else 200,
+    )
+
+
+async def _create_instance(request: Request, state: WebState) -> Response:
+    return await _save(request, state, None)
+
+
+async def _replace_instance(request: Request, state: WebState) -> Response:
+    return await _save(request, state, request.path_params["name"])
+
+
+async def _delete_instance(request: Request, state: WebState) -> Response:
+    body = await _json_object(request, frozenset({"revision"}))
+    name = request.path_params["name"]
+    try:
+        ws = _workspace(state)
+        _revision(body, ws)
+        change = inst.plan_delete(ws, name)
+        revision = _apply(state, ws, change)
+    except inst.InstanceError as error:
+        return _instance_error(error)
+    _log.info("instance %s deleted", name)
+    return JSONResponse({"revision": revision})
+
+
+async def _test_instance(request: Request, state: WebState) -> Response:
+    body = await _json_object(request, frozenset({"instance"}), frozenset({"original", "password"}))
+    original = body.get("original")
+    if original is not None and not isinstance(original, str):
+        raise _Refused(400, "original must be an instance name")
+    try:
+        plan = inst.plan_test(_workspace(state), inst.parse_draft(body["instance"]), original)
+        if plan.unbound:
+            # Test sends the credential too, so it needs the same confirmation, but records none.
+            _confirm_with_password(request, state, body.get("password"))
+    except inst.InstanceError as error:
+        return _instance_error(error)
+    result = await inst.run_test(plan, state.transport)
+    _log.info("instance %s tested: %s", plan.instance.name, result.state)
+    return JSONResponse({"state": result.state, "version": result.version, "detail": result.detail})
+
+
 def build_api(state: WebState, static_dir: Path = STATIC_DIR) -> ASGIApp:
     """The interface's ASGI app: the API, then the built interface's files. The caller sets
     ``root_path`` to the URL base."""
@@ -385,6 +574,12 @@ def build_api(state: WebState, static_dir: Path = STATIC_DIR) -> ASGIApp:
             route("/session", _session, ["GET"], login=False),
             route("/system/status", _status, ["GET"]),
             route("/system/logs", _logs, ["GET"]),
+            route("/kinds", _kinds, ["GET"]),
+            route("/instances", _instances, ["GET"]),
+            route("/instances", _create_instance, ["POST"]),
+            route("/instances/test", _test_instance, ["POST"]),
+            route("/instances/{name}", _replace_instance, ["PUT"]),
+            route("/instances/{name}", _delete_instance, ["DELETE"]),
             Route(f"{API_PREFIX}/{{rest:path}}", api_fallback, methods=_ALL_METHODS),
             Route(API_PREFIX, api_fallback, methods=_ALL_METHODS),
             (

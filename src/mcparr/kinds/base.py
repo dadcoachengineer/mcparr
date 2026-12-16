@@ -7,9 +7,12 @@ registry are tested against a fake kind.
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Final
+
+from pydantic import BaseModel
 
 from mcparr.config import KindSchema
 from mcparr.outbound.client import ServiceClient
@@ -35,6 +38,7 @@ class Probe:
 
 type ProbeFunction = Callable[[ServiceClient], Awaitable[Probe]]
 type HeaderFunction = Callable[[Mapping[str, str]], Mapping[str, str]]
+type PathFunction = Callable[[BaseModel], Sequence[Path]]
 
 
 def no_headers(_: Mapping[str, str]) -> Mapping[str, str]:
@@ -55,6 +59,9 @@ class ServiceKind:
     headers: HeaderFunction = no_headers
     tools: tuple[ToolSpec, ...] = field(default=())
     probe_requests: tuple[str, ...] = ()
+    # For a kind read from files: the paths, from an instance's options, that must be readable.
+    # The interface's Test button checks them.
+    paths: PathFunction | None = None
 
     def __post_init__(self) -> None:
         if self.request_list is not None and self.request_list.kind != self.schema.name:

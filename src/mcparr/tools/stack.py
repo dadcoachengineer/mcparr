@@ -13,7 +13,7 @@ from mcparr import __version__
 from mcparr.config import Instance
 from mcparr.health import HealthMessage
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
-from mcparr.outbound.client import ServiceError
+from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.safety.redact import redact
 from mcparr.tools.registry import (
@@ -77,16 +77,21 @@ class StackSources:
     messages: Callable[[], list[HealthMessage]]
 
 
-async def _probe(context: ToolContext, instance: Instance, kind: ServiceKind) -> InstanceHealth:
-    base = {"instance": instance.name, "kind": instance.kind}
-    if not instance.enabled:
-        return InstanceHealth(**base, state="disabled")
+@dataclass(frozen=True)
+class ProbeResult:
+    state: State
+    version: str | None = None
+    detail: str | None = None
+
+
+async def run_probe(kind: ServiceKind, client: ServiceClient, name: str) -> ProbeResult:
+    """Send ``kind``'s probe through ``client`` and close it; any failure is a result, not raised.
+
+    Used by ``stack_health`` and the interface's Test button, so both behave the same.
+    """
     if kind.probe is None:
-        return InstanceHealth(**base, state="file_source")
-    try:
-        client = context.client(instance.name)
-    except ToolError as error:
-        return InstanceHealth(**base, state="not_confirmed", detail=str(error))
+        await client.aclose()
+        return ProbeResult("error", detail="this kind is read from files")
     result: Probe | None = None
     detail: str | None = None
     state: State = "ok"
@@ -101,12 +106,27 @@ async def _probe(context: ToolContext, instance: Instance, kind: ServiceKind) ->
     except (RequestNotAllowed, ValueError):
         state, detail = "error", "unexpected response"
     except Exception:  # noqa: BLE001 - one odd instance must not hide the others
-        _log.exception("stack_health: probe of %s failed", instance.name)
+        _log.exception("probe of %s failed", name)
         state, detail = "error", "unexpected response"
     finally:
-        await client.aclose()
+        with anyio.CancelScope(shield=True):
+            await client.aclose()
     version = clean_version(result.version) if result is not None else None
-    return InstanceHealth(**base, state=state, version=version, detail=detail)
+    return ProbeResult(state, version, detail)
+
+
+async def _probe(context: ToolContext, instance: Instance, kind: ServiceKind) -> InstanceHealth:
+    base = {"instance": instance.name, "kind": instance.kind}
+    if not instance.enabled:
+        return InstanceHealth(**base, state="disabled")
+    if kind.probe is None:
+        return InstanceHealth(**base, state="file_source")
+    try:
+        client = context.client(instance.name)
+    except ToolError as error:
+        return InstanceHealth(**base, state="not_confirmed", detail=str(error))
+    result = await run_probe(kind, client, instance.name)
+    return InstanceHealth(**base, state=result.state, version=result.version, detail=result.detail)
 
 
 def stack_health_tool(sources: StackSources) -> ToolSpec:

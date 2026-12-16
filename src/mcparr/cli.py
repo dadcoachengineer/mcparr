@@ -239,6 +239,9 @@ async def serve_http(
             data_dir=data_dir,
             health=health,
             trusted_proxies=lambda: service.runtime.config.server.trusted_proxies,
+            kinds=kinds,
+            tools=tool_names(kinds),
+            env=env,
         )
     )
     app = HttpApp(service.server, lambda: service.runtime, web)

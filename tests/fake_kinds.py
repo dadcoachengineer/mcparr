@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -25,6 +26,11 @@ class NoOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class FakeFileOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    folder: str = ""
+
+
 FAKE_KINDS: Mapping[str, KindSchema] = {
     "fakearr": KindSchema(
         name="fakearr",
@@ -42,7 +48,7 @@ FAKE_KINDS: Mapping[str, KindSchema] = {
         name="fakefile",
         credential_parts=frozenset(),
         required_parts=frozenset(),
-        options=NoOptions,
+        options=FakeFileOptions,
         url_required=False,
     ),
 }
@@ -138,7 +144,15 @@ FAKEARR = ServiceKind(
     ),
 )
 
-FAKEFILE = ServiceKind(schema=FAKE_KINDS["fakefile"], request_list=None, probe=None)
+
+def fakefile_paths(options: BaseModel) -> list[Path]:
+    folder = getattr(options, "folder", "")
+    return [Path(folder)] if folder else []
+
+
+FAKEFILE = ServiceKind(
+    schema=FAKE_KINDS["fakefile"], request_list=None, probe=None, paths=fakefile_paths
+)
 
 FAKE_SERVICE_KINDS: Mapping[str, ServiceKind] = {"fakearr": FAKEARR, "fakefile": FAKEFILE}
 FAKE_SCHEMAS: Mapping[str, KindSchema] = {k: v.schema for k, v in FAKE_SERVICE_KINDS.items()}
