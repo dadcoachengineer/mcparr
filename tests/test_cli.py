@@ -105,3 +105,39 @@ def test_a_lost_credential_file_stops_a_used_data_dir(
     assert main(["check", "--data-dir", str(tmp_path)], env={}) == 2
     assert "used before" in capsys.readouterr().err
     assert not (tmp_path / "credentials.json").exists()
+
+
+def test_a_reload_applies_the_new_log_level(tmp_path: Path) -> None:
+    import logging
+
+    import yaml
+
+    from mcparr.applog import LOGGER_NAME
+    from mcparr.cli import reloaded
+    from mcparr.db import Database
+    from mcparr.health import Health
+    from mcparr.runtime import load_runtime
+    from mcparr.service import McpService
+
+    def runtime(level: str) -> object:
+        (tmp_path / "config.yaml").write_text(yaml.safe_dump({"server": {"log_level": level}}))
+        return load_runtime(
+            tmp_path, kinds={}, tools=frozenset({"stack_health"}), env={}, create_credentials=True
+        )
+
+    first = runtime("info")
+    service = McpService(
+        runtime=first,  # type: ignore[arg-type]
+        kinds={},
+        db=Database(tmp_path / "mcparr.db"),
+        health=Health(),
+    )
+    logger = logging.getLogger(LOGGER_NAME)
+    previous = logger.level
+    try:
+        reloaded(service, runtime("debug"))  # type: ignore[arg-type]
+        assert logger.level == logging.DEBUG
+        reloaded(service, runtime("error"))  # type: ignore[arg-type]
+        assert logger.level == logging.ERROR
+    finally:
+        logger.setLevel(previous)

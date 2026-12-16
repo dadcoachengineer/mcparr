@@ -68,6 +68,9 @@ class HttpApp:
     ) -> None:
         self._runtime = runtime
         self._web = web
+        # Like the bind address and port, the URL base is read once, at start (PRD section 7): a
+        # reload that moved it would cut off the page that saved it, and every MCP client.
+        self.url_base = runtime().config.server.url_base
         # Host and Origin are checked here, for the whole port, against MCParr's own lists.
         self.manager = StreamableHTTPSessionManager(
             app=server,
@@ -89,7 +92,7 @@ class HttpApp:
         refusal = self._gate(scope)
         if refusal is None:
             runtime = self._runtime()
-            url_base = runtime.config.server.url_base
+            url_base = self.url_base
             path: str = scope.get("path", "")
             if path == f"{url_base}{MCP_PATH}":
                 refusal = self._mcp_refusal(scope, runtime)

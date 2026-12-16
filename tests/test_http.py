@@ -343,3 +343,16 @@ async def test_the_server_process_end_to_end(tmp_path: Path) -> None:
     assert refused.status_code == 401
     db = Database(tmp_path / "mcparr.db")
     assert [e.tool for e in db.recent_activity()] == ["stack_health"]
+
+
+async def test_the_url_base_stays_as_it_was_at_start_until_a_restart(tmp_path: Path) -> None:
+    h = Harness(tmp_path, {"http_transport": {"enabled": True}, "url_base": "/mcparr"})
+    write_config(tmp_path, {"http_transport": {"enabled": True}, "url_base": "/moved"})
+    h.runtime = load(tmp_path)
+    assert h.runtime.config.server.url_base == "/moved"
+    headers = {**MCP_HEADERS, **h.auth()}
+    async with h.app.lifespan(), client(h) as c:
+        kept = await c.post("/mcparr/mcp", json=INITIALIZE, headers=headers)
+        moved = await c.post("/moved/mcp", json=INITIALIZE, headers=headers)
+    assert kept.status_code == 200
+    assert moved.status_code == 404

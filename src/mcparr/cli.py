@@ -37,7 +37,7 @@ import uvicorn
 from mcp.server.stdio import stdio_server
 
 from mcparr import __version__
-from mcparr.applog import configure_logging
+from mcparr.applog import configure_logging, set_level
 from mcparr.config import ConfigError
 from mcparr.credentials import (
     CredentialError,
@@ -122,6 +122,12 @@ def _load(
     )
 
 
+def reloaded(service: McpService, new: Runtime) -> None:
+    """Serve from a reloaded runtime, and apply what a reload changes outside the service."""
+    service.use(new)
+    set_level(new.config.server.log_level)
+
+
 async def serve_stdio(
     data_dir: Path,
     *,
@@ -138,7 +144,7 @@ async def serve_stdio(
     reloader = Reloader(
         runtime,
         lambda: _load(data_dir, kinds, env),
-        service.use,
+        lambda new: reloaded(service, new),
         health,
         watch=lambda: watch_candidates(data_dir),
         notify=service.notify_tools_changed,
@@ -249,7 +255,7 @@ async def serve_http(
     has_admin = admin_setup(db, data_dir, health)
 
     def use(new: Runtime) -> None:
-        service.use(new)
+        reloaded(service, new)
         transport_health(new, health)
 
     reloader = Reloader(
