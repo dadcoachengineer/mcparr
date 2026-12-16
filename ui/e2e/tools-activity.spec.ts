@@ -131,3 +131,103 @@ test("activity is listed as text, filtered and paged", async ({ page }) => {
   await expect.poll(() => queries.at(-1)?.get("outcome")).toBe("error");
   expect(queries.at(-1)?.get("before")).toBeNull();
 });
+
+function stubTool(name: string, override: "enabled" | "disabled" | null): Record<string, unknown> {
+  return {
+    name,
+    title: name,
+    description: `The ${name} tool.`,
+    service: "fakearr",
+    enabled: (override ?? "enabled") === "enabled",
+    override,
+    has_instance: true,
+    requests: [],
+  };
+}
+
+test("a tool's own setting is kept when the default moves", async ({ page }) => {
+  const saved: unknown[] = [];
+  await page.route(/\/api\/v1\/tools$/, async (route) => {
+    if (route.request().method() === "PUT") {
+      saved.push(route.request().postDataJSON());
+    }
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        revision: "r1",
+        default: "enabled",
+        tools: [
+          stubTool("pinned_off", "disabled"),
+          stubTool("pinned_on", "enabled"),
+          stubTool("follower", null),
+        ],
+      }),
+    });
+  });
+  await toolsPage(page);
+  await expect(page.getByLabel("Offer pinned_off")).not.toBeChecked();
+
+  await page.getByLabel("New tools").selectOption("disabled");
+  await expect(page.getByLabel("Offer follower")).not.toBeChecked();
+  await expect(page.getByLabel("Offer pinned_on")).toBeChecked();
+  await page.getByLabel("New tools").selectOption("enabled");
+  await expect(page.getByLabel("Offer pinned_off")).not.toBeChecked();
+  await expect(page.getByLabel("Offer follower")).toBeChecked();
+  await expect(page.getByRole("button", { name: "Save" })).toBeDisabled();
+
+  await page.getByLabel("New tools").selectOption("disabled");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect.poll(() => saved.length).toBe(1);
+  expect(saved[0]).toEqual({
+    revision: "r1",
+    tools: { default: "disabled", overrides: { pinned_off: "disabled", pinned_on: "enabled" } },
+  });
+});
+
+test("a slow answer to an earlier filter never replaces the current one", async ({ page }) => {
+  let releaseSlow: () => void = () => undefined;
+  const slow = new Promise<void>((resolve) => {
+    releaseSlow = resolve;
+  });
+  let first = true;
+  await page.route(/\/api\/v1\/activity\?/, async (route) => {
+    const outcome = new URL(route.request().url()).searchParams.get("outcome");
+    const isFirst = first;
+    first = false;
+    if (isFirst) {
+      await slow;
+    }
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        entries: [
+          {
+            id: isFirst ? 9 : 5,
+            time: 1_700_000_000,
+            client: isFirst ? "stale-client" : "fresh-client",
+            tool: "stack_health",
+            instance: null,
+            arguments: "{}",
+            outcome: outcome ?? "ok",
+            duration_ms: 1,
+            result_bytes: 1,
+          },
+        ],
+        next_before: null,
+        values: { tool: ["stack_health"], instance: [], outcome: ["error", "ok"] },
+      }),
+    });
+  });
+  // The page's own outcome list is empty until the first answer: offer the filter by hand.
+  await logIn(page);
+  await page.goto("./#/activity");
+  await page.getByLabel("Outcome").evaluate((select: HTMLSelectElement) => {
+    select.add(new Option("error", "error"));
+  });
+  await page.getByLabel("Outcome").selectOption("error");
+  await expect(page.getByRole("cell", { name: "fresh-client" })).toBeVisible();
+  releaseSlow();
+  await page.waitForTimeout(300);
+  await expect(page.getByRole("cell", { name: "stale-client" })).toHaveCount(0);
+  await expect(page.getByRole("cell", { name: "fresh-client" })).toBeVisible();
+});
