@@ -7,6 +7,7 @@ export type Route =
   | "/instances"
   | "/tools"
   | "/settings/general"
+  | "/settings/logging"
   | "/settings/ui"
   | "/system/status"
   | "/system/logs";
@@ -16,6 +17,7 @@ const ROUTES: readonly Route[] = [
   "/instances",
   "/tools",
   "/settings/general",
+  "/settings/logging",
   "/settings/ui",
   "/system/status",
   "/system/logs",

@@ -50,8 +50,11 @@ from mcparr.credentials import (
 from mcparr.db import ACTIVITY_FILTERS, Database, DatabaseError
 from mcparr.health import Health
 from mcparr.kinds.base import ServiceKind
+from mcparr.logexport.exporter import default_hostname, send_probe
+from mcparr.logexport.transport import EXPORT_ERRORS
 from mcparr.web import auth
 from mcparr.web import instances as inst
+from mcparr.web import logging_settings as logging_page
 from mcparr.web import settings as settings_page
 from mcparr.web import tools as tools_page
 
@@ -654,6 +657,61 @@ async def _change_login(request: Request, state: WebState) -> Response:
     return response
 
 
+_LOGGING_REASON: Final = "sending logs to a new destination needs your password"
+
+
+async def _logging(request: Request, state: WebState) -> Response:
+    try:
+        ws = _workspace(state)
+    except inst.InstanceError as error:
+        return JSONResponse({"revision": None, "error": error.message, "destinations": []})
+    return JSONResponse(logging_page.logging_view(ws, state.health))
+
+
+async def _save_logging(request: Request, state: WebState) -> Response:
+    body = await _json_object(
+        request, required=frozenset({"revision", "destinations"}), optional=frozenset({"password"})
+    )
+    try:
+        ws = _workspace(state)
+        _revision(body, ws)
+        config = logging_page.plan_logging(ws, body["destinations"])
+        if logging_page.sends_somewhere_new(ws.config.log_export, config.log_export):
+            _confirm_with_password(request, state, body.get("password"), _LOGGING_REASON)
+        try:
+            raw = inst.write_config(state.data_dir, config, ws.raw)
+        except OSError as error:
+            _log.error("the log export settings could not be written: %s", type(error).__name__)
+            raise inst.InstanceError(
+                500, f"the change could not be written: {type(error).__name__}; see MCParr's log"
+            ) from None
+        written = dataclasses.replace(ws, raw=raw, config=config)
+    except inst.InstanceError as error:
+        return _instance_error(error)
+    return JSONResponse(logging_page.logging_view(written, state.health))
+
+
+async def _test_logging(request: Request, state: WebState) -> Response:
+    """Send one test record to a destination, saved or not (PRD section 7)."""
+    body = await _json_object(
+        request, required=frozenset({"destination"}), optional=frozenset({"password"})
+    )
+    try:
+        destination = logging_page.parse_destination(body["destination"])
+        ws = _workspace(state)
+        # A destination switched off can be saved without the password, so only an enabled one
+        # (already confirmed) may be tested without it.
+        if not destination.enabled or destination not in ws.config.log_export:
+            _confirm_with_password(request, state, body.get("password"), _LOGGING_REASON)
+    except inst.InstanceError as error:
+        return _instance_error(error)
+    try:
+        await send_probe(destination, hostname=default_hostname(), now=time.time())
+    except EXPORT_ERRORS as error:
+        return JSONResponse({"ok": False, "error": type(error).__name__})
+    return JSONResponse({"ok": True})
+
+
 async def _kinds(request: Request, state: WebState) -> Response:
     return JSONResponse({"kinds": inst.kind_views(state.kinds)})
 
@@ -769,6 +827,9 @@ def build_api(state: WebState, static_dir: Path = STATIC_DIR) -> ASGIApp:
             route("/settings/general", _save_general, ["PUT"]),
             route("/settings/token", _new_token, ["POST"]),
             route("/settings/login", _change_login, ["PUT"]),
+            route("/settings/logging", _logging, ["GET"]),
+            route("/settings/logging", _save_logging, ["PUT"]),
+            route("/settings/logging/test", _test_logging, ["POST"]),
             route("/kinds", _kinds, ["GET"]),
             route("/instances", _instances, ["GET"]),
             route("/instances", _create_instance, ["POST"]),

@@ -425,3 +425,66 @@ export function changeLogin(
   }
   return request<void>("PUT", "settings/login", body);
 }
+
+// --- settings, logging: the syslog destinations the logs are exported to (PRD section 8). A
+// change that sends logs somewhere new, or a Test of a destination not saved and on, needs the
+// administrator's password again.
+
+export type SyslogTransport = "udp" | "tcp" | "tls";
+export type Framing = "newline" | "octet-counting";
+export type SyslogFormat = "rfc5424" | "rfc3164";
+export type MessageFormat = "json" | "text";
+
+export interface LogDestination {
+  name: string;
+  enabled: boolean;
+  host: string;
+  port: number | null;
+  transport: SyslogTransport;
+  framing: Framing;
+  format: SyslogFormat;
+  message: MessageFormat;
+  facility: string;
+  hostname: string | null;
+  app_log: boolean;
+  activity: boolean;
+  max_bytes: number;
+  tls_verify: boolean;
+  tls_ca_file: string | null;
+}
+
+export interface ExportHealth {
+  destination: string;
+  severity: "warning" | "error";
+  message: string;
+}
+
+export interface LoggingSettings {
+  revision: string | null;
+  error?: string;
+  destinations: LogDestination[];
+  health?: ExportHealth[];
+}
+
+export function loggingSettings(): Promise<LoggingSettings> {
+  return request<LoggingSettings>("GET", "settings/logging");
+}
+
+export function saveLoggingSettings(
+  revision: string,
+  destinations: LogDestination[],
+  password: string | null,
+): Promise<LoggingSettings> {
+  return request<LoggingSettings>(
+    "PUT",
+    "settings/logging",
+    withPassword({ revision, destinations }, password),
+  );
+}
+
+export function testLogDestination(
+  destination: LogDestination,
+  password: string | null,
+): Promise<{ ok: boolean; error?: string }> {
+  return request("POST", "settings/logging/test", withPassword({ destination }, password));
+}
