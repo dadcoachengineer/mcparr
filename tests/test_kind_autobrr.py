@@ -37,7 +37,15 @@ NETWORKS: list[dict[str, Any]] = [
         "proxy": {"addr": "socks5://203.0.113.9:1080", "user": "fake-proxy-user"},
         "connected": True,
         "connected_since": "2026-12-16T07:00:00Z",
-        "connection_errors": ["dial tcp 203.0.113.8:6697: i/o timeout"],
+        "current_nick": "fake-nick-0000_",
+        "connection_errors": [
+            "dial tcp 203.0.113.8:6697: i/o timeout",
+            "nick change loop: moved off nick fake-nick-0000_ (server says FAKE-NICK-0000 in use)",
+            "TLS certificate verification failed: x509: certificate is valid for "
+            "irc2.example.net, not irc.example.com",
+            "NickServ auth failed for account fake-account",
+            "invite failed: PRIVMSG Bot !invite fake-irc-key-0000",
+        ],
         "healthy": True,
         "channels": [
             {
@@ -49,7 +57,7 @@ NETWORKS: list[dict[str, Any]] = [
                 "monitoring": True,
                 "monitoring_since": "2026-12-16T07:01:00Z",
                 "last_announce": "2026-12-16T09:00:00Z",
-                "connection_errors": [],
+                "connection_errors": ["kicked from #announce by Bot on irc.example.com"],
             }
         ],
     },
@@ -205,6 +213,10 @@ async def test_irc_shows_connection_state_and_never_servers_nicks_or_keys() -> N
     [channel] = first["channels"]
     assert (channel["state"], channel["last_announce"]) == ("Monitoring", "2026-12-16T09:00:00Z")
     assert first["errors"][0].startswith("<<untrusted:autobrr.network.error>>dial tcp ")
+    assert "[REDACTED-HOST]" in first["errors"][2]
+    assert channel["errors"] == [
+        "<<untrusted:autobrr.channel.error>>kicked from #announce by Bot on [REDACTED]<</>>"
+    ]
     # Go's zero time means never.
     assert second["connected_since"] is None
     assert second["channels"][0]["last_announce"] is None
@@ -212,7 +224,9 @@ async def test_irc_shows_connection_state_and_never_servers_nicks_or_keys() -> N
     for leaked in (
         "irc.example.com",
         "fake-nick",
+        "FAKE-NICK",
         "fake-account",
+        "irc2.example.net",
         "fake-irc-key",
         "bouncer.example.com",
         "fake-proxy-user",
@@ -314,6 +328,7 @@ async def test_releases_show_outcomes_and_never_urls_or_ids() -> None:
     assert (release["filter_status"], release["size"]) == ("FILTER_APPROVED", 2147483648)
     [push] = release["pushes"]
     assert (push["status"], push["type"]) == ("PUSH_REJECTED", "QBITTORRENT")
+    assert push["client"] == "<<untrusted:autobrr.client.name>>qbit<</>>"
     assert push["rejections"] == [
         "<<untrusted:autobrr.push.rejection>>max active downloads reached<</>>"
     ]

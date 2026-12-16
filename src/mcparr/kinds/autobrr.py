@@ -2,7 +2,7 @@
 
 Every request reads autobrr's database or its in-memory IRC state, through its API
 (``internal/http``, branch ``develop``, commit 3ee8a2f, read 2026-12-16) with an ``X-API-Token``
-header (``internal/http/middleware.go``). Since v1.93.0 an API key can be limited to read access
+header (``internal/http/middleware.go``). Since v1.91.0 an API key can be limited to read access
 per resource; these requests need ``read`` on config, irc, filters and releases:
 
 - ``GET /api/config``: the version (and settings, which are not returned);
@@ -14,14 +14,16 @@ per resource; these requests need ``read`` on config, irc, filters and releases:
 This is why PRD rule R1 exists: no filter test (``POST /api/filters/external/test``), no indexer or
 download client test, no IRC command, restart or announce, and no release retry is on the list.
 Never returned: an IRC network's server, port, password, nick, NickServ account, invite command,
-bouncer or proxy; a filter's external filters (an exec command, a webhook's data and headers) and
-notifications; an action's download client and settings; a release's ``download_url`` and
-``info_url`` (each can hold a passkey) and torrent ids.
+bouncer or proxy, also inside a connection error, whose text autobrr builds from them (each is
+removed from it, and so is anything shaped like a host name); a filter's external filters (an exec
+command, a webhook's data and headers) and notifications; an action's download client and
+settings; a release's ``download_url`` and ``info_url`` (each can hold a passkey) and torrent ids.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import re
+from collections.abc import Iterable, Mapping
 from enum import StrEnum
 from typing import Any, Final
 
@@ -49,10 +51,22 @@ from mcparr.kinds.common import (
 from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
+from mcparr.safety.redact import REDACTED
 from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "autobrr"
 MAX_ERRORS: Final = 5
+REDACTED_HOST: Final = "[REDACTED-HOST]"
+# A DNS name: two or more labels, the last one letters (a TLS error can name a certificate's host).
+_HOST: Final = re.compile(
+    r"(?<![A-Za-z0-9.-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}"
+    r"(?![A-Za-z0-9-])"
+)
+# The fields of an IRC network (``domain.IrcNetworkWithHealth``) that identify it or its account.
+_NETWORK_SECRETS: Final = (
+    "server", "pass", "nick", "current_nick", "preferred_nick", "invite_command", "bouncer_addr",
+)  # fmt: skip
+_NESTED_SECRETS: Final = {"auth": ("account", "password"), "proxy": ("addr", "user", "pass")}
 
 SCHEMA: Final = KindSchema(
     name=KIND,
@@ -94,8 +108,29 @@ def _time(value: object) -> str | None:
     return None if moment is None or moment.startswith("0001-") else moment
 
 
-def _errors(field: str, value: object) -> list[str]:
-    found = (message(KIND, field, v) for v in (value if isinstance(value, list) else []))
+def _secrets(network: Mapping[str, Any]) -> list[str]:
+    """The values of a network's identifying fields, longest first."""
+    found = [network.get(key) for key in _NETWORK_SECRETS]
+    for key, names in _NESTED_SECRETS.items():
+        nested = network.get(key)
+        if isinstance(nested, dict):
+            found.extend(nested.get(name) for name in names)
+    return sorted({v for v in found if isinstance(v, str) and v.strip()}, key=len, reverse=True)
+
+
+def _scrub(value: str, secrets: Iterable[str]) -> str:
+    for secret in secrets:
+        pattern = re.escape(secret)
+        if len(secret) < 4:
+            pattern = rf"(?<![A-Za-z0-9]){pattern}(?![A-Za-z0-9])"
+        value = re.sub(pattern, REDACTED, value, flags=re.IGNORECASE)
+    return _HOST.sub(REDACTED_HOST, value)
+
+
+def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]:
+    secrets = list(secrets)
+    texts = (v for v in (value if isinstance(value, list) else []) if isinstance(v, str))
+    found = (message(KIND, field, _scrub(v, secrets)) for v in texts)
     return [error for error in found if error is not None][:MAX_ERRORS]
 
 
@@ -142,7 +177,7 @@ class Irc(ToolOutput):
         return "\n".join(lines)
 
 
-def _channel(item: Mapping[str, Any]) -> Channel:
+def _channel(item: Mapping[str, Any], secrets: list[str]) -> Channel:
     return Channel(
         name=text(KIND, "channel.name", item.get("name")),
         enabled=flag(item.get("enabled")),
@@ -150,7 +185,7 @@ def _channel(item: Mapping[str, Any]) -> Channel:
         monitoring=flag(item.get("monitoring")),
         monitoring_since=_time(item.get("monitoring_since")),
         last_announce=_time(item.get("last_announce")),
-        errors=_errors("channel.error", item.get("connection_errors")),
+        errors=_errors("channel.error", item.get("connection_errors"), secrets),
     )
 
 
@@ -162,6 +197,7 @@ async def irc(context: ToolContext, arguments: InstanceInput) -> Irc:
         if not isinstance(item, dict):
             continue
         channels = item.get("channels")
+        secrets = _secrets(item)
         networks.append(
             Network(
                 id=whole(item.get("id")),
@@ -170,9 +206,9 @@ async def irc(context: ToolContext, arguments: InstanceInput) -> Irc:
                 connected=flag(item.get("connected")),
                 connected_since=_time(item.get("connected_since")),
                 healthy=flag(item.get("healthy")),
-                errors=_errors("network.error", item.get("connection_errors")),
+                errors=_errors("network.error", item.get("connection_errors"), secrets),
                 channels=[
-                    _channel(c)
+                    _channel(c, secrets)
                     for c in (channels if isinstance(channels, list) else [])
                     if isinstance(c, dict)
                 ],

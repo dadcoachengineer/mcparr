@@ -106,6 +106,8 @@ async def test_mousehole_status_is_the_selected_result_and_its_time() -> None:
         b'mousehole_last_x_contact{result="ok"} 1\nmousehole_last_x_contact{result="pending"} 1\n',
         b'mousehole_last_x_contact{result="hacked"} 1\n',
         b"mousehole_last_x_contact_timestamp_seconds 1e400\n",
+        b"mousehole_last_x_contact_timestamp_seconds 1\n"
+        b"mousehole_last_x_contact_timestamp_seconds 2\n",
         b"mousehole_last_x_contact_timestamp_seconds 99999999999\n",
         b"<html>login</html>",
     ],

@@ -13,7 +13,6 @@ state file and send nothing to the tracker, and neither needs a credential:
 
 from __future__ import annotations
 
-import math
 import re
 from datetime import UTC, datetime
 from typing import Final
@@ -65,15 +64,9 @@ class Status(ToolOutput):
         return f"{KIND} {self.instance}: last update {self.result or 'unknown'}{at}"
 
 
-def _time(seconds: str) -> str | None:
-    value = float(seconds)
-    if not math.isfinite(value):
-        return None
-    try:
-        moment = datetime.fromtimestamp(value, tz=UTC)
-    except (OverflowError, OSError, ValueError):
-        return None
-    return moment.isoformat().replace("+00:00", "Z")
+def _time(seconds: str) -> str:
+    """Seconds since 1970, at most ten digits (before 2286), as ISO 8601 in UTC."""
+    return datetime.fromtimestamp(float(seconds), tz=UTC).isoformat().replace("+00:00", "Z")
 
 
 async def status(context: ToolContext, arguments: InstanceInput) -> Status:
