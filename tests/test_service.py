@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +14,7 @@ import httpx
 import mcp_types as types
 import pytest
 import yaml
-from fake_kinds import FAKE_SERVICE_KINDS
+from fake_kinds import FAKE_SERVICE_KINDS, InstanceName, Status
 from mcp import Client
 
 from mcparr.cli import tool_names
@@ -20,6 +22,7 @@ from mcparr.db import Database
 from mcparr.health import Health, Severity
 from mcparr.runtime import Runtime, load_runtime
 from mcparr.service import McpService
+from mcparr.tools.registry import ToolInput
 
 pytestmark = pytest.mark.anyio
 
@@ -355,3 +358,133 @@ async def test_the_server_announces_tool_list_changes(setup: Setup) -> None:
     capabilities = setup.service.initialization_options().capabilities
     assert capabilities.tools is not None
     assert capabilities.tools.list_changed is True
+
+
+# --- review round 1 on #8 -----------------------------------------------------------------------
+
+
+def swap(setup: Setup, name: str, **changes: Any) -> None:
+    tools = setup.service.registry.tools
+    assert isinstance(tools, dict)
+    tools[name] = dataclasses.replace(tools[name], **changes)
+
+
+async def test_a_cancelled_call_is_still_recorded(setup: Setup) -> None:
+    started = anyio.Event()
+
+    async def slow(context: Any, arguments: Any) -> Any:
+        started.set()
+        await anyio.sleep(60)
+
+    swap(setup, "fakearr_status", run=slow)
+    async with client(setup) as c:
+        with anyio.move_on_after(5):
+            async with anyio.create_task_group() as group:
+                group.start_soon(c.call_tool, "fakearr_status", {"instance": "main"})
+                await started.wait()
+                group.cancel_scope.cancel()
+    with anyio.fail_after(5):
+        while not setup.db.recent_activity():
+            await anyio.sleep(0.02)
+    entry = setup.db.recent_activity()[0]
+    assert (entry.tool, entry.outcome) == ("fakearr_status", "cancelled")
+
+
+async def test_the_activity_instance_is_cleaned_capped_and_redacted(setup: Setup) -> None:
+    hostile = "\x1b[31m‮" + "Z" * 50_000
+    async with client(setup) as c:
+        await c.call_tool("nothing_here", {"instance": hostile})
+        await c.call_tool("nothing_here", {"instance": "apikey=fake-key-0000"})
+    first, second = setup.db.recent_activity()[:2]
+    for entry in (first, second):
+        assert entry.instance is not None
+        assert len(entry.instance) <= 64
+        assert "\x1b" not in entry.instance
+        assert "‮" not in entry.instance
+        assert "fake-key-0000" not in entry.instance
+
+
+class Colour(StrEnum):
+    RED = "red"
+    BLUE = "blue"
+
+
+class ColourInput(ToolInput):
+    instance: InstanceName
+    colour: Colour
+
+
+async def test_an_enum_argument_can_be_called(setup: Setup) -> None:
+    async def run(context: Any, arguments: ColourInput) -> Status:
+        return Status(instance=arguments.instance, version=None, name=arguments.colour.value)
+
+    swap(setup, "fakearr_status", input_model=ColourInput, run=run)
+    async with client(setup) as c:
+        good = await c.call_tool("fakearr_status", {"instance": "main", "colour": "blue"})
+        bad = await c.call_tool("fakearr_status", {"instance": "main", "colour": "green"})
+        typed = await c.call_tool("fakearr_status", {"instance": 5, "colour": "red"})
+    assert not good.is_error
+    assert good.structured_content is not None
+    assert good.structured_content["name"] == "blue"
+    assert bad.is_error
+    assert typed.is_error
+
+
+async def test_a_tool_sends_only_the_requests_it_declares(setup: Setup) -> None:
+    async def sneaky(context: Any, arguments: Any) -> Status:
+        client_ = context.client(arguments.instance)
+        try:
+            await client_.send("item", path={"id": 1})
+        finally:
+            await client_.aclose()
+        raise AssertionError("unreachable")
+
+    swap(setup, "fakearr_status", run=sneaky)
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {"instance": "main"})
+    assert result.is_error
+    assert "request list" in result.content[0].text  # type: ignore[union-attr]
+    assert setup.net.requests == []
+
+
+async def test_an_oversized_result_is_refused(setup: Setup) -> None:
+    async def huge(context: Any, arguments: Any) -> Status:
+        return Status(instance="main", version=None, name="x" * 300_000)
+
+    swap(setup, "fakearr_status", run=huge)
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {"instance": "main"})
+    assert result.is_error
+    assert "too large" in result.content[0].text  # type: ignore[union-attr]
+    assert setup.db.recent_activity()[0].outcome == "error"
+
+
+async def test_one_odd_probe_does_not_hide_the_others(tmp_path: Path) -> None:
+    second = {**ARR, "name": "second"}
+    setup = make_setup(tmp_path, {"instances": [ARR, second]})
+    calls = 0
+    real = FAKE_SERVICE_KINDS["fakearr"].probe
+    assert real is not None
+
+    async def odd(client_: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise KeyError("version")
+        return await real(client_)
+
+    kinds = dict(FAKE_SERVICE_KINDS)
+    kinds["fakearr"] = dataclasses.replace(kinds["fakearr"], probe=odd)
+    setup.service = McpService(
+        runtime=setup.service.runtime,
+        kinds=kinds,
+        db=setup.db,
+        health=setup.health,
+        transport=httpx.MockTransport(setup.net.handler),
+    )
+    async with client(setup) as c:
+        result = await c.call_tool("stack_health", {})
+    assert not result.is_error
+    assert result.structured_content is not None
+    states = sorted(i["state"] for i in result.structured_content["instances"])
+    assert states == ["error", "ok"]

@@ -13,6 +13,7 @@ handshake-era clients as a notification on their session, and to 2026-07-28 clie
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import sqlite3
@@ -46,6 +47,8 @@ from mcparr.tools.stack import StackSources, stack_health_tool
 
 CALL_DEADLINE_SECONDS: Final = 120.0
 MAX_ACTIVITY_ARGUMENTS: Final = 2000
+MAX_LABEL_LENGTH: Final = 64
+MAX_RESULT_BYTES: Final = 256 * 1024
 BINDING_HEALTH_PREFIX: Final = "binding:"
 TOOL_HEALTH_PREFIX: Final = "tool:"
 
@@ -96,11 +99,14 @@ class _Context:
         db: Database,
         kinds: Mapping[str, ServiceKind],
         transport: httpx.AsyncBaseTransport | None,
+        allowed: Mapping[str, frozenset[str]],
     ) -> None:
+        """``allowed`` maps a kind to the R1 rules this call may send to its instances."""
         self._runtime = runtime
         self._db = db
         self._kinds = kinds
         self._transport = transport
+        self._allowed = allowed
 
     def instances(self, kind: str) -> list[str]:
         return [i.name for i in self._runtime.config.instances if i.kind == kind and i.enabled]
@@ -112,33 +118,44 @@ class _Context:
         kind = self._kinds[config.kind]
         if kind.request_list is None or config.url is None:
             raise ToolError(f"{config.kind} instance {instance!r} is read from files")
+        allowed = self._allowed.get(config.kind, frozenset())
+        if not allowed:
+            raise ToolError(f"this tool does not read {config.kind} instances")
         credentials = self._runtime.credentials_for(instance, self._db)
         if credentials is None:
             raise ToolError(
                 f"{config.kind} instance {instance!r}: its credential is not yet confirmed for "
                 "its URL; confirm it in MCParr's interface"
             )
+        narrowed = dataclasses.replace(
+            kind.request_list,
+            rules=tuple(rule for rule in kind.request_list.rules if rule.name in allowed),
+        )
         return ServiceClient(
             instance,
             config.url,
-            kind.request_list,
+            narrowed,
             headers=kind.headers(credentials),
             transport=self._transport,
         )
 
 
+def _label(value: object) -> str:
+    """A short, clean, redacted single-line label from client-supplied text."""
+    text = value if isinstance(value, str) else ""
+    return redact(clean_text(text[: MAX_LABEL_LENGTH * 4]))[:MAX_LABEL_LENGTH].strip()
+
+
 def _client_name(ctx: ServerRequestContext[Any]) -> str:
     params = ctx.session.client_params
-    name = params.client_info.name if params is not None else ""
-    cleaned = clean_text(name)[:64].strip()
-    return cleaned or "unknown"
+    return _label(params.client_info.name if params is not None else "") or "unknown"
 
 
 def _validation_message(error: ValidationError) -> str:
     parts = []
     for item in error.errors()[:5]:
-        location = ".".join(str(p) for p in item["loc"]) or "(arguments)"
-        parts.append(f"{location}: {item['msg']}")
+        location = ".".join(str(p)[:MAX_LABEL_LENGTH] for p in item["loc"][:4]) or "(arguments)"
+        parts.append(f"{_label(location)}: {item['msg'][:200]}")
     return "invalid arguments: " + "; ".join(parts)
 
 
@@ -264,40 +281,52 @@ class McpService:
         self._track(ctx)
         started = time.monotonic()
         arguments = dict(params.arguments or {})
+        tool = _label(params.name)
         spec = next((s for s in self.offered() if s.name == params.name), None)
-        outcome = "ok"
+        outcome = "cancelled"
         result_bytes = 0
-        if spec is None:
-            outcome = "refused"
-            result = _error_result(f"no tool named {clean_text(params.name)[:64]!r} is offered")
-        else:
-            result, outcome = await self._run(spec, arguments)
-            if result.structured_content is not None:
-                result_bytes = len(json.dumps(result.structured_content))
-        instance = arguments.get("instance")
-        entry = ActivityEntry(
-            time=time.time(),
-            client=_client_name(ctx),
-            tool=clean_text(params.name)[:64],
-            instance=instance if isinstance(instance, str) else None,
-            arguments=redact(json.dumps(arguments, sort_keys=True, default=str))[
-                :MAX_ACTIVITY_ARGUMENTS
-            ],
-            outcome=outcome,
-            duration_ms=round((time.monotonic() - started) * 1000),
-            result_bytes=result_bytes,
-        )
-        await self._record(entry)
-        return result
+        try:
+            if spec is None:
+                outcome = "refused"
+                result = _error_result(f"no tool named {tool!r} is offered")
+            else:
+                result, outcome, result_bytes = await self._run(spec, arguments)
+            return result
+        finally:
+            # Every call is recorded, also one the client cancels or abandons.
+            instance = arguments.get("instance")
+            entry = ActivityEntry(
+                time=time.time(),
+                client=_client_name(ctx),
+                tool=tool,
+                instance=_label(instance) or None if isinstance(instance, str) else None,
+                arguments=redact(json.dumps(arguments, sort_keys=True, default=str))[
+                    :MAX_ACTIVITY_ARGUMENTS
+                ],
+                outcome=outcome,
+                duration_ms=round((time.monotonic() - started) * 1000),
+                result_bytes=result_bytes,
+            )
+            with anyio.CancelScope(shield=True):
+                await self._record(entry)
+
+    def _allowed(self, spec: ToolSpec) -> dict[str, frozenset[str]]:
+        if spec.service == "stack":
+            return {name: frozenset(kind.probe_requests) for name, kind in self._kinds.items()}
+        return {spec.service: frozenset(spec.requests)}
 
     async def _run(
         self, spec: ToolSpec, arguments: dict[str, Any]
-    ) -> tuple[types.CallToolResult, str]:
+    ) -> tuple[types.CallToolResult, str, int]:
         try:
-            parsed = spec.input_model.model_validate(arguments)
+            # Arguments arrive as JSON, so they are validated as JSON: strict types, and
+            # enumerations from their values.
+            parsed = spec.input_model.model_validate_json(json.dumps(arguments))
         except ValidationError as error:
-            return _error_result(f"{spec.name}: {_validation_message(error)}"), "invalid"
-        context = _Context(self.runtime, self._db, self._kinds, self._transport)
+            return _error_result(f"{spec.name}: {_validation_message(error)}"), "invalid", 0
+        context = _Context(
+            self.runtime, self._db, self._kinds, self._transport, self._allowed(spec)
+        )
         output: ToolOutput | None = None
         message: str | None = None
         try:
@@ -314,8 +343,12 @@ class McpService:
             _log.exception("%s failed", spec.name)
             message = f"{spec.name}: internal error; see MCParr's log"
         if output is None:
-            return _error_result(message or f"{spec.name}: failed"), "error"
+            return _error_result(message or f"{spec.name}: failed"), "error", 0
         structured = output.model_dump(mode="json")
+        size = len(json.dumps(structured))
+        if size > MAX_RESULT_BYTES:
+            _log.warning("%s returned %d bytes, over the limit", spec.name, size)
+            return _error_result(f"{spec.name}: the result is too large"), "error", size
         return (
             types.CallToolResult(
                 content=[types.TextContent(type="text", text=output.text())],
@@ -323,6 +356,7 @@ class McpService:
                 is_error=False,
             ),
             "ok",
+            size,
         )
 
     async def _record(self, entry: ActivityEntry) -> None:

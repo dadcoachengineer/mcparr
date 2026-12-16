@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -14,6 +15,7 @@ from mcparr.health import HealthMessage
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.outbound.client import ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.safety.redact import redact
 from mcparr.tools.registry import (
     ToolContext,
     ToolError,
@@ -22,6 +24,8 @@ from mcparr.tools.registry import (
     ToolOutput,
     ToolSpec,
 )
+
+_log = logging.getLogger("mcparr.tools.stack")
 
 PROBE_DEADLINE_SECONDS = 15.0
 
@@ -96,6 +100,9 @@ async def _probe(context: ToolContext, instance: Instance, kind: ServiceKind) ->
         detail = error.reason if error.status is None else f"{error.reason} (HTTP {error.status})"
     except (RequestNotAllowed, ValueError):
         state, detail = "error", "unexpected response"
+    except Exception:  # noqa: BLE001 - one odd instance must not hide the others
+        _log.exception("stack_health: probe of %s failed", instance.name)
+        state, detail = "error", "unexpected response"
     finally:
         await client.aclose()
     version = clean_version(result.version) if result is not None else None
@@ -114,7 +121,10 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
             for index, instance in enumerate(instances):
                 group.start_soon(one, index, instance)
         messages = [
-            Message(severity="error" if m.severity == "error" else "warning", message=m.message)
+            Message(
+                severity="error" if m.severity == "error" else "warning",
+                message=redact(m.message),
+            )
             for m in sources.messages()
         ]
         return StackHealth(

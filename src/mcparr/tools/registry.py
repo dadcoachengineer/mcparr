@@ -36,10 +36,13 @@ _NAME = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+")
 
 _WRITE_WORDS: Final = frozenset(
     {
-        "add", "approve", "blocklist", "change", "clear", "create", "decline", "delete", "edit",
-        "exec", "grab", "import", "kill", "mark", "move", "pause", "post", "put", "reannounce",
-        "recheck", "refresh", "remove", "rename", "rescan", "reset", "restart", "resume", "retry",
-        "send", "set", "start", "stop", "sync", "trigger", "update", "upload", "write",
+        "add", "apply", "approve", "blocklist", "cancel", "change", "clear", "create", "decline",
+        "delete", "disable", "download", "edit", "enable", "exec", "execute", "force", "grab",
+        "import", "install", "kill", "login", "logout", "mark", "monitor", "move", "notify",
+        "pause", "post", "prune", "purge", "put", "reannounce", "reboot", "recheck", "refresh",
+        "remove", "rename", "rescan", "reset", "restart", "resume", "retry", "run", "save", "scan",
+        "search", "send", "set", "start", "stop", "sync", "test", "toggle", "trigger", "uninstall",
+        "unmonitor", "update", "upload", "wipe", "write",
     }
 )  # fmt: skip
 _SETTINGS_WORDS: Final = frozenset(
@@ -106,6 +109,7 @@ class ToolSpec:
     input_model: type[ToolInput]
     output_model: type[ToolOutput]
     run: ToolFunction
+    # The R1 rules this tool may send. Its client holds only these, so it can send nothing else.
     requests: tuple[str, ...] = ()
     input_schema: Mapping[str, Any] = field(init=False, repr=False)
     output_schema: Mapping[str, Any] = field(init=False, repr=False)
@@ -123,7 +127,13 @@ def check_name(name: str) -> None:
     if not _NAME.fullmatch(name):
         raise RegistryError(f"{name}: a tool name is <service>_<thing> in lower case")
     words = set(name.split("_"))
-    if words & _WRITE_WORDS:
+    # A verb's plain, -s and -es forms all count: sonarr_deletes is as much a write as delete.
+    stems = (
+        words
+        | {w[:-1] for w in words if w.endswith("s")}
+        | {w[:-2] for w in words if w.endswith("es")}
+    )
+    if stems & _WRITE_WORDS:
         raise RegistryError(f"{name}: tool names cannot be write verbs (R2)")
     if words & _SETTINGS_WORDS:
         raise RegistryError(f"{name}: no tool reads or changes MCParr's settings (R7)")
@@ -139,7 +149,9 @@ def _check_property(tool: str, name: str, schema: Mapping[str, Any]) -> None:
     if kind == "boolean":
         return
     if kind == "integer":
-        if "minimum" not in schema or "maximum" not in schema:
+        if not ({"minimum", "exclusiveMinimum"} & set(schema)) or not (
+            {"maximum", "exclusiveMaximum"} & set(schema)
+        ):
             raise RegistryError(f"{where}: an integer argument needs a minimum and a maximum")
         return
     if kind == "string":
@@ -199,7 +211,10 @@ class Registry:
             if not spec.name.startswith(f"{spec.service}_"):
                 raise RegistryError(f"{spec.name}: a tool name starts with its service")
             check_input_schema(spec.name, spec.input_schema)
-            unknown = set(spec.requests) - request_rules.get(spec.service, frozenset())
+            rules = request_rules.get(spec.service, frozenset())
+            if rules and not spec.requests:
+                raise RegistryError(f"{spec.name}: a tool names the R1 requests it sends")
+            unknown = set(spec.requests) - rules
             if unknown:
                 raise RegistryError(f"{spec.name}: requests not on the R1 list: {sorted(unknown)}")
             tools[spec.name] = spec
