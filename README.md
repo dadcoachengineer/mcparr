@@ -55,6 +55,23 @@ limit. List the proxy in `server.trusted_proxies` (addresses or networks, such a
 `["192.0.2.10"]`), and MCParr counts the nearest `X-Forwarded-For` address that is not itself a
 trusted proxy. Without that setting the header is ignored, because any client can send it.
 
+### Instances in the interface
+
+The interface's Instances page edits `config.yaml` and the credential file for you:
+
+- A change is checked as a start would check it, then written in one step. The file before it is
+  kept as `config.yaml.bak`. Saving rewrites `config.yaml`, so **comments in it are not kept**.
+- If `config.yaml` changed since the page loaded (by hand, or from another tab), the change is
+  refused; reload the page. If `config.yaml` has an error, the page shows it and saves nothing
+  until it is fixed by hand.
+- A credential entered in the form is kept in the credential file, and is never shown again; the
+  form only says that one is set. A credential can also name an environment variable or a file.
+- A credential is sent only to an address you have confirmed for it. Saving a new instance, a new
+  URL or a new name asks for your password again, and so does Test when the address is not yet
+  confirmed (Test confirms nothing). Wrong passwords count as failed logins.
+- Test sends the kind's status request only, never the app's own connection test. For a kind read
+  from files, it checks that the files it needs are there and readable.
+
 ### Default port
 
 MCParr listens on **9797** by default. No Servarr app uses that port by default, for HTTP or HTTPS.
