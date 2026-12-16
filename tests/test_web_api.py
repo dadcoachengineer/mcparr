@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import os
 import stat
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -36,6 +37,7 @@ class Site:
         data_dir: Path,
         server: dict[str, Any] | None = None,
         env: dict[str, str] | None = None,
+        static_dir: Path | None = None,
     ) -> None:
         (data_dir / "config.yaml").write_text(
             yaml.safe_dump({"server": server or {"http_transport": {"enabled": True}}}),
@@ -51,7 +53,8 @@ class Site:
         self.health = Health()
         self.state = WebState(db=self.db, data_dir=data_dir, health=self.health)
         service = McpService(runtime=self.runtime, kinds=KINDS, db=self.db, health=self.health)
-        self.app = HttpApp(service.server, lambda: self.runtime, build_api(self.state))
+        static = static_dir if static_dir is not None else data_dir / "no-interface"
+        self.app = HttpApp(service.server, lambda: self.runtime, build_api(self.state, static))
 
     def client(
         self, host: str = "localhost:9797", origin: str | None = ORIGIN
@@ -370,10 +373,10 @@ async def test_unknown_routes_and_methods(site: Site) -> None:
     async with site.client() as c:
         await login(c)
         assert (await c.get("/api/v1/nothing")).json() == {"error": "not found"}
-        assert (await c.get("/api/v2/system/status")).status_code == 404
+        assert (await c.get("/api/v2/system/status")).status_code == 503
         response = await c.delete("/api/v1/system/status")
         assert response.status_code == 405
-        assert (await c.get("/")).status_code == 404
+        assert (await c.get("/")).status_code == 503
 
 
 async def test_every_response_carries_the_security_headers(site: Site) -> None:
@@ -618,3 +621,34 @@ async def test_an_undeletable_setup_token_does_not_fail_setup(
             "/api/v1/setup", json={"token": token, "username": "other", "password": PASSWORD}
         )
     assert again.status_code == 404
+
+
+async def test_without_a_built_interface_pages_say_so(site: Site) -> None:
+    async with site.client() as c:
+        response = await c.get("/")
+        assert response.status_code == 503
+        assert "not built" in response.text
+        assert (await c.get("/api/v1/nothing")).status_code == 404
+
+
+async def test_the_built_interface_is_served_after_the_api(tmp_path: Path) -> None:
+    static = tmp_path / "static"
+    (static / "assets").mkdir(parents=True)
+    (static / "index.html").write_text("<!doctype html><title>MCParr</title>")
+    (static / "assets" / "app.js").write_text("export {};")
+    (tmp_path / "outside.txt").write_text("not served")
+    os.symlink(tmp_path / "outside.txt", static / "assets" / "link.txt")
+    (tmp_path / "data").mkdir()
+    site = Site(tmp_path / "data", static_dir=static)
+    async with site.client() as c:
+        page = await c.get("/")
+        assert page.status_code == 200
+        assert "MCParr" in page.text
+        assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
+        assert (await c.get("/assets/app.js")).status_code == 200
+        assert (await c.get("/assets/link.txt")).status_code == 404
+        assert (await c.get("/assets/../../outside.txt")).status_code == 404
+        assert (await c.get("/missing.js")).status_code == 404
+        assert (await c.post("/", json={})).status_code == 405
+        assert (await c.get("/api/v1/nothing")).json() == {"error": "not found"}
+        assert (await c.post("/api/v1/system/status", json={})).status_code == 405

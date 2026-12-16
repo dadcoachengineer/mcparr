@@ -11,6 +11,9 @@ It sits behind the port's Host and Origin allowlists (:mod:`mcparr.http`) and ad
 - on every response: a content security policy without inline script and with
   ``frame-ancestors 'none'``, and ``no-store`` caching;
 - JSON only, so text from services and logs reaches the browser as data, never as HTML.
+
+Every other path serves the built interface (``ui/``, built into ``static/``), a single page that
+routes by the URL fragment, so it works under any URL base.
 """
 
 from __future__ import annotations
@@ -26,10 +29,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
+from starlette._utils import get_route_path
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
-from starlette.routing import Route
+from starlette.responses import JSONResponse, PlainTextResponse, Response
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mcparr import __version__
@@ -56,6 +61,8 @@ SECURITY_HEADERS: Final[tuple[tuple[bytes, bytes], ...]] = (
     (b"cross-origin-resource-policy", b"same-origin"),
 )
 _SAFE_METHODS: Final = frozenset({"GET", "HEAD"})
+_ALL_METHODS: Final = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+STATIC_DIR: Final = Path(__file__).parent / "static"
 _LEVELS: Final = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 
 _log = logging.getLogger("mcparr.web")
@@ -346,11 +353,28 @@ async def _server_error(request: Request, error: Exception) -> Response:
     return _error(500, "internal error; see MCParr's log")
 
 
-def build_api(state: WebState) -> ASGIApp:
-    """The interface's ASGI app. The caller sets ``root_path`` to the URL base."""
+async def _not_built(request: Request) -> Response:
+    return PlainTextResponse(
+        "The web interface is not built into this copy of MCParr: run `npm run build` in ui/.\n",
+        status_code=503,
+    )
+
+
+def build_api(state: WebState, static_dir: Path = STATIC_DIR) -> ASGIApp:
+    """The interface's ASGI app: the API, then the built interface's files. The caller sets
+    ``root_path`` to the URL base."""
+
+    known: set[str] = set()
 
     def route(path: str, handler: Handler, methods: list[str], *, login: bool = True) -> Route:
+        known.add(f"{API_PREFIX}{path}")
         return Route(f"{API_PREFIX}{path}", _route(state, handler, login=login), methods=methods)
+
+    async def api_fallback(request: Request) -> Response:
+        # A known path reached with another method lands here too.
+        if get_route_path(request.scope) in known:
+            return _error(405, "method not allowed")
+        return _error(404, "not found")
 
     app = Starlette(
         routes=[
@@ -361,6 +385,13 @@ def build_api(state: WebState) -> ASGIApp:
             route("/session", _session, ["GET"], login=False),
             route("/system/status", _status, ["GET"]),
             route("/system/logs", _logs, ["GET"]),
+            Route(f"{API_PREFIX}/{{rest:path}}", api_fallback, methods=_ALL_METHODS),
+            Route(API_PREFIX, api_fallback, methods=_ALL_METHODS),
+            (
+                Mount("/", StaticFiles(directory=static_dir, html=True))
+                if (static_dir / "index.html").is_file()
+                else Route("/{rest:path}", _not_built, methods=["GET", "HEAD"])
+            ),
         ],
         exception_handlers={404: _not_found, 405: _method_not_allowed, Exception: _server_error},
     )

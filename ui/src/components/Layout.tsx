@@ -1,0 +1,113 @@
+import { HeartPulse, Laptop, LogOut, Moon, ScrollText, Server, Sun } from "lucide-react";
+import type { ReactNode } from "react";
+
+import type { Route, Theme } from "../hooks";
+
+interface NavItem {
+  route: Route;
+  label: string;
+  icon: ReactNode;
+}
+
+const SYSTEM: readonly NavItem[] = [
+  { route: "/system/status", label: "Status", icon: <HeartPulse size={16} aria-hidden /> },
+  { route: "/system/logs", label: "Logs", icon: <ScrollText size={16} aria-hidden /> },
+];
+
+const NEXT_THEME: Record<Theme, Theme> = { dark: "light", light: "system", system: "dark" };
+const THEME_ICON: Record<Theme, ReactNode> = {
+  dark: <Moon size={18} aria-hidden />,
+  light: <Sun size={18} aria-hidden />,
+  system: <Laptop size={18} aria-hidden />,
+};
+
+interface LayoutProps {
+  route: Route;
+  username: string;
+  healthCount: number;
+  theme: Theme;
+  onTheme: (theme: Theme) => void;
+  onLogout: () => void;
+  children: ReactNode;
+}
+
+export function Layout(props: LayoutProps): ReactNode {
+  const { route, username, healthCount, theme, onTheme, onLogout, children } = props;
+  return (
+    <div className="app">
+      <header className="header">
+        <a className="brand" href="#/system/status">
+          MCParr
+        </a>
+        <div className="header-actions">
+          <button
+            type="button"
+            className="icon-button"
+            title={`Theme: ${theme} (change)`}
+            aria-label={`Theme: ${theme}. Change theme`}
+            onClick={() => onTheme(NEXT_THEME[theme])}
+          >
+            {THEME_ICON[theme]}
+          </button>
+          <span className="user">{username}</span>
+          <button
+            type="button"
+            className="icon-button"
+            title="Log out"
+            aria-label="Log out"
+            onClick={onLogout}
+          >
+            <LogOut size={18} aria-hidden />
+          </button>
+        </div>
+      </header>
+      <nav className="sidebar" aria-label="Sections">
+        <div className="nav-section">
+          <span className="nav-heading">
+            <Server size={16} aria-hidden />
+            System
+            {healthCount > 0 && (
+              <span className="badge" title={`${healthCount} health messages`}>
+                {healthCount}
+              </span>
+            )}
+          </span>
+          {SYSTEM.map((item) => (
+            <a
+              key={item.route}
+              href={`#${item.route}`}
+              className={item.route === route ? "nav-link active" : "nav-link"}
+              aria-current={item.route === route ? "page" : undefined}
+            >
+              {item.icon}
+              {item.label}
+            </a>
+          ))}
+        </div>
+      </nav>
+      <main className="content">{children}</main>
+    </div>
+  );
+}
+
+interface ToolbarProps {
+  title: string;
+  children?: ReactNode;
+}
+
+export function PageToolbar({ title, children }: ToolbarProps): ReactNode {
+  return (
+    <div className="toolbar">
+      <h1>{title}</h1>
+      <div className="toolbar-actions">{children}</div>
+    </div>
+  );
+}
+
+export function ErrorNote({ message }: { message: string | null }): ReactNode {
+  return message === null ? null : (
+    <p className="error" role="alert">
+      {message}
+    </p>
+  );
+}
