@@ -241,6 +241,27 @@ async def _wait_for_admin(db: Database, data_dir: Path, health: Health) -> None:
             return
 
 
+def web_state(
+    service: McpService,
+    db: Database,
+    data_dir: Path,
+    health: Health,
+    kinds: Mapping[str, ServiceKind],
+    env: Mapping[str, str],
+) -> WebState:
+    """The interface's state, sharing the MCP service's login locks (R1) and proxies."""
+    return WebState(
+        db=db,
+        data_dir=data_dir,
+        health=health,
+        trusted_proxies=lambda: service.runtime.config.server.trusted_proxies,
+        login_locks=service.login_locks,
+        kinds=kinds,
+        tools=tool_names(kinds),
+        env=env,
+    )
+
+
 async def serve_http(
     data_dir: Path,
     *,
@@ -256,17 +277,7 @@ async def serve_http(
     )
     health = Health()
     service = McpService(runtime=runtime, kinds=kinds, db=db, health=health)
-    web = build_api(
-        WebState(
-            db=db,
-            data_dir=data_dir,
-            health=health,
-            trusted_proxies=lambda: service.runtime.config.server.trusted_proxies,
-            kinds=kinds,
-            tools=tool_names(kinds),
-            env=env,
-        )
-    )
+    web = build_api(web_state(service, db, data_dir, health, kinds, env))
     app = HttpApp(service.server, lambda: service.runtime, web)
     transport_health(runtime, health)
     has_admin = admin_setup(db, data_dir, health)

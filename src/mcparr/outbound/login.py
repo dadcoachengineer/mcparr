@@ -1,0 +1,60 @@
+"""A login before a service's reads, never retried once rejected (PRD rule R1).
+
+qBittorrent bans an address after repeated failed logins, so a rejected login is stored in the
+shared database, keyed by instance and an HMAC of the credential (section 8), and every process
+reads it before logging in: no login with that credential is sent again until it changes.
+
+A kind with a login describes it with :class:`LoginForm`; the server binds it to one instance's
+credential and to the rejection store as a :class:`LoginGate`, which a
+:class:`~mcparr.outbound.client.ServiceClient` runs once, before its first read.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+import anyio
+
+from mcparr.outbound.rules import Scalar
+
+if TYPE_CHECKING:
+    from mcparr.outbound.client import Response
+
+
+class LoginRejected(Exception):
+    """The service answered the login, and refused the credential."""
+
+
+@dataclass(frozen=True)
+class LoginForm:
+    """How a kind logs in.
+
+    ``rule`` names the login request on the kind's request list. ``fields`` gives its form fields
+    from the instance's credential. ``session`` reads a successful answer: the ``Cookie`` header
+    value to send with every read (or None if the service sent no session), or raises
+    :class:`LoginRejected` if the answer refuses the credential. A refusal by HTTP status is given
+    by ``rejected_statuses``.
+    """
+
+    rule: str
+    fields: Callable[[Mapping[str, str]], Mapping[str, Scalar]]
+    session: Callable[[Response], str | None]
+    rejected_statuses: frozenset[int] = frozenset({401})
+
+
+@dataclass(frozen=True)
+class LoginGate:
+    """One instance's login with one credential, bound to the rejection store.
+
+    ``is_rejected`` and ``record_rejection`` read and write the stored rejection for this instance
+    and this credential's HMAC. ``lock`` serializes the logins of one process to one instance, so a
+    rejection is stored before the next login is tried.
+    """
+
+    form: LoginForm
+    credentials: Mapping[str, str] = field(repr=False)
+    is_rejected: Callable[[], bool]
+    record_rejection: Callable[[], None]
+    lock: anyio.Lock = field(default_factory=anyio.Lock)

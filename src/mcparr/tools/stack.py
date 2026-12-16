@@ -13,7 +13,7 @@ from mcparr import __version__
 from mcparr.config import Instance
 from mcparr.health import HealthMessage
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
-from mcparr.outbound.client import ServiceClient, ServiceError
+from mcparr.outbound.client import LoginWithheld, ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.safety.redact import redact
 from mcparr.tools.registry import (
@@ -101,7 +101,9 @@ async def run_probe(kind: ServiceKind, client: ServiceClient, name: str) -> Prob
         if result is None:
             state, detail = "unreachable", "timed out"
     except ServiceError as error:
-        state = "error" if error.status is not None else "unreachable"
+        # A withheld login is a known state of the instance, not a failure to reach it.
+        known = error.status is not None or isinstance(error, LoginWithheld)
+        state = "error" if known else "unreachable"
         detail = error.reason if error.status is None else f"{error.reason} (HTTP {error.status})"
     except (RequestNotAllowed, ValueError):
         state, detail = "error", "unexpected response"

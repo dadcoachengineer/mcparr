@@ -1,0 +1,367 @@
+"""qBittorrent (PRD sections 4 and 5): transfer totals, torrents and categories, after a login.
+
+qBittorrent's WebUI API (``src/webui``, read 2026-12-16 at tags release-4.6.7 to release-5.3.0
+and master 0d3d240) needs a session: ``POST /api/v2/auth/login`` with the form fields
+``username`` and ``password``. A success answers 200 with a session cookie (``SID`` up to 5.1,
+``QBT_SID_<port>`` from 5.2). A refused credential answers 200 ``Fails.`` up to 5.1 and 401 from
+5.2; an address banned after repeated failures answers 403. A refusal is stored and never retried
+until the credential changes (PRD rule R1, :mod:`mcparr.outbound.login`).
+
+The reads, each a report of the session's state:
+
+- ``GET /api/v2/app/version``: the version, for the status check;
+- ``GET /api/v2/transfer/info``: speeds, totals, limits, DHT nodes, connection status;
+- ``GET /api/v2/torrents/info``: torrents, newest first, with a filter, a category and a limit
+  (applied after sorting, so the newest come back);
+- ``GET /api/v2/torrents/count``: how many torrents there are, when no filter is asked for;
+- ``GET /api/v2/torrents/categories``: the categories.
+
+Never on the list: anything that changes a torrent (pause, stop, resume, delete, recheck,
+reannounce, set a category or a limit), ``app/preferences`` (which holds credentials), search
+(which runs search plugins against websites), RSS, and ``sync``. Never returned: a torrent's
+magnet link and tracker URL (each can hold a passkey: only the tracker's host is returned), its
+hash, paths, comment and creator, and a category's save path.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Any, Final
+from urllib.parse import urlsplit
+
+from pydantic import Field
+
+from mcparr.config import KindSchema
+from mcparr.kinds.base import Probe, ServiceKind, clean_version
+from mcparr.kinds.common import (
+    InstanceInput,
+    PagedInput,
+    as_dict,
+    as_list,
+    choose_instance,
+    flag,
+    get_json,
+    number,
+    read,
+    text,
+    unexpected,
+    whole,
+    word,
+)
+from mcparr.kinds.servarr import NoOptions
+from mcparr.outbound.client import Response, ServiceClient
+from mcparr.outbound.login import LoginForm, LoginRejected
+from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
+from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput, ToolSpec
+
+KIND: Final = "qbittorrent"
+_COOKIE_NAME: Final = re.compile(r"SID|QBT_SID_[0-9]{1,5}")
+_COOKIE_VALUE: Final = re.compile(r"[A-Za-z0-9+/=_.-]{1,256}")
+_HOST: Final = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9-]{1,63}")
+# 2000-01-01 to 2100-01-01: a Unix time outside these is not a real time (qBittorrent sends -1 or
+# 0 for never).
+_EARLIEST: Final = 946684800
+_LATEST: Final = 4102444800
+
+SCHEMA: Final = KindSchema(
+    name=KIND,
+    credential_parts=frozenset({"username", "password"}),
+    required_parts=frozenset({"username", "password"}),
+    options=NoOptions,
+)
+
+REQUESTS: Final = RequestList(
+    kind=KIND,
+    rules=(
+        RequestRule(
+            "login",
+            "POST",
+            "/api/v2/auth/login",
+            body=BodyKind.FORM,
+            free_body=frozenset({"username", "password"}),
+        ),
+        RequestRule("version", "GET", "/api/v2/app/version"),
+        RequestRule("transfer", "GET", "/api/v2/transfer/info"),
+        RequestRule(
+            "torrents",
+            "GET",
+            "/api/v2/torrents/info",
+            fixed_query={"sort": "added_on", "reverse": "true"},
+            free_query=frozenset({"filter", "category", "limit"}),
+        ),
+        RequestRule("count", "GET", "/api/v2/torrents/count"),
+        RequestRule("categories", "GET", "/api/v2/torrents/categories"),
+    ),
+)
+
+
+def _session(response: Response) -> str | None:
+    """The session cookie of a successful login, or LoginRejected for ``Fails.``."""
+    if response.content.strip() == b"Fails.":
+        raise LoginRejected
+    for header in response.headers.get_list("set-cookie"):
+        name, _, rest = header.partition("=")
+        value = rest.split(";", 1)[0]
+        if _COOKIE_NAME.fullmatch(name.strip()) and _COOKIE_VALUE.fullmatch(value):
+            return f"{name.strip()}={value}"
+    return None
+
+
+LOGIN: Final = LoginForm(
+    rule="login",
+    fields=lambda c: {"username": c["username"], "password": c["password"]},
+    session=_session,
+)
+
+
+async def probe(client: ServiceClient) -> Probe:
+    response = await client.send("version")
+    try:
+        version = response.content.decode("ascii").strip()
+    except UnicodeDecodeError:
+        raise ValueError("not a version") from None
+    return Probe(version=clean_version(version))
+
+
+def _time(value: object) -> str | None:
+    """A Unix time qBittorrent reports, as ISO 8601 in UTC; -1 and 0 mean never."""
+    seconds = whole(value)
+    if seconds is None or not _EARLIEST <= seconds <= _LATEST:
+        return None
+    return datetime.fromtimestamp(seconds, tz=UTC).isoformat().replace("+00:00", "Z")
+
+
+def _tracker_host(value: object) -> str | None:
+    """Only the host of a tracker URL: its path or query can hold a passkey."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        host = urlsplit(value).hostname
+    except ValueError:
+        return None
+    if host is None or not _HOST.fullmatch(host):
+        return None
+    return text(KIND, "torrent.tracker", host)
+
+
+# --- qbittorrent_transfer -------------------------------------------------------------------------
+
+
+class Transfer(ToolOutput):
+    instance: str
+    connection_status: str | None
+    download_speed: int | None
+    upload_speed: int | None
+    downloaded_session: int | None
+    uploaded_session: int | None
+    download_limit: int | None
+    upload_limit: int | None
+    dht_nodes: int | None
+
+    def text(self) -> str:
+        return (
+            f"{KIND} {self.instance}: {self.connection_status or 'unknown'}, "
+            f"down {self.download_speed} B/s, up {self.upload_speed} B/s, "
+            f"{self.dht_nodes} DHT nodes"
+        )
+
+
+async def transfer(context: ToolContext, arguments: InstanceInput) -> Transfer:
+    instance = choose_instance(context, KIND, arguments.instance)
+    data = as_dict(await read(context, instance, "transfer"), KIND, instance)
+    return Transfer(
+        instance=instance,
+        connection_status=word(data.get("connection_status")),
+        download_speed=whole(data.get("dl_info_speed")),
+        upload_speed=whole(data.get("up_info_speed")),
+        downloaded_session=whole(data.get("dl_info_data")),
+        uploaded_session=whole(data.get("up_info_data")),
+        download_limit=whole(data.get("dl_rate_limit")),
+        upload_limit=whole(data.get("up_rate_limit")),
+        dht_nodes=whole(data.get("dht_nodes")),
+    )
+
+
+# --- qbittorrent_torrents -------------------------------------------------------------------------
+
+
+class TorrentFilter(StrEnum):
+    """Values of ``filter`` that every version from 4.6 to 5.3 accepts.
+
+    ``paused`` and ``resumed`` (up to 4.6) became ``stopped`` and ``running`` in 5.0; an unknown
+    value lists every torrent, so none of the four is offered.
+    """
+
+    ALL = "all"
+    DOWNLOADING = "downloading"
+    SEEDING = "seeding"
+    COMPLETED = "completed"
+    ACTIVE = "active"
+    INACTIVE = "inactive"
+    STALLED = "stalled"
+    STALLED_UPLOADING = "stalled_uploading"
+    STALLED_DOWNLOADING = "stalled_downloading"
+    CHECKING = "checking"
+    MOVING = "moving"
+    ERRORED = "errored"
+
+
+class TorrentsInput(PagedInput):
+    filter: TorrentFilter = Field(default=TorrentFilter.ALL, description="Which torrents")
+    category: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+        pattern=r"^[^\x00-\x1f\x7f]+$",
+        description="Only torrents in this category",
+    )
+
+
+class Torrent(ToolItem):
+    name: str | None
+    category: str | None
+    state: str | None
+    progress: float | None
+    ratio: float | None
+    size: int | None
+    seeding_time: int | None
+    added: str | None
+    completed: str | None
+    last_activity: str | None
+    tracker: str | None
+    private: bool | None
+
+
+class Torrents(ToolOutput):
+    """A page of torrents. ``total`` is known only when no filter or category was asked for:
+    qBittorrent counts every torrent, and a filtered count would mean reading them all."""
+
+    instance: str
+    total: int | None
+    returned: int
+    truncated: bool
+    items: list[Torrent]
+
+    def text(self) -> str:
+        of = f" of {self.total}" if self.total is not None else ""
+        if self.total is None and self.truncated:
+            of = " (more not shown)"
+        lines = [f"{KIND} {self.instance}: {self.returned}{of} torrents"]
+        for t in self.items:
+            progress = f"{t.progress * 100:.0f}%" if t.progress is not None else "?"
+            lines.append(f"{t.name} [{t.state}] {progress}, ratio {t.ratio}, {t.tracker or ''}")
+        return "\n".join(lines)
+
+
+def _torrent(item: Mapping[str, Any]) -> Torrent:
+    return Torrent(
+        name=text(KIND, "torrent.name", item.get("name")),
+        category=text(KIND, "torrent.category", item.get("category")),
+        state=word(item.get("state")),
+        progress=number(item.get("progress")),
+        ratio=number(item.get("ratio")),
+        size=whole(item.get("size")),
+        seeding_time=whole(item.get("seeding_time")),
+        added=_time(item.get("added_on")),
+        completed=_time(item.get("completion_on")),
+        last_activity=_time(item.get("last_activity")),
+        tracker=_tracker_host(item.get("tracker")),
+        private=flag(item.get("private")),
+    )
+
+
+async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
+    instance = choose_instance(context, KIND, arguments.instance)
+    # One more than asked for tells whether some were left, without reading every torrent.
+    query: dict[str, str | int] = {"filter": arguments.filter.value, "limit": arguments.limit + 1}
+    if arguments.category is not None:
+        query["category"] = arguments.category
+    unfiltered = arguments.filter is TorrentFilter.ALL and arguments.category is None
+    client = context.client(instance)  # one client, so one login, for both reads
+    try:
+        listed = as_list(await get_json(client, "torrents", query=query), KIND, instance)
+        counted = await get_json(client, "count") if unfiltered else None
+    finally:
+        await client.aclose()
+    projected = [_torrent(i) for i in listed[: arguments.limit] if isinstance(i, dict)]
+    return Torrents(
+        instance=instance,
+        total=whole(counted),
+        returned=len(projected),
+        truncated=len(listed) > arguments.limit,
+        items=projected,
+    )
+
+
+# --- qbittorrent_categories -----------------------------------------------------------------------
+
+
+class Categories(ToolOutput):
+    instance: str
+    categories: list[str]
+
+    def text(self) -> str:
+        return f"{KIND} {self.instance}: {len(self.categories)} categories\n" + "\n".join(
+            self.categories
+        )
+
+
+async def categories(context: ToolContext, arguments: InstanceInput) -> Categories:
+    instance = choose_instance(context, KIND, arguments.instance)
+    data = await read(context, instance, "categories")
+    if not isinstance(data, dict):
+        raise unexpected(KIND, instance)
+    names = (text(KIND, "category.name", name) for name in sorted(data))
+    return Categories(instance=instance, categories=[n for n in names if n is not None])
+
+
+TOOLS: Final = (
+    ToolSpec(
+        name="qbittorrent_transfer",
+        title="qBittorrent transfer",
+        description=(
+            "qBittorrent's connection status, current speeds, session totals, limits and DHT nodes."
+        ),
+        service=KIND,
+        input_model=InstanceInput,
+        output_model=Transfer,
+        run=transfer,
+        requests=("transfer",),
+    ),
+    ToolSpec(
+        name="qbittorrent_torrents",
+        title="qBittorrent torrents",
+        description=(
+            "Torrents, newest first: name, category, state, progress, ratio, size, seeding time, "
+            "times and the tracker's host. The total is given only without a filter or category. "
+            "Never a tracker URL, magnet link, hash or path."
+        ),
+        service=KIND,
+        input_model=TorrentsInput,
+        output_model=Torrents,
+        run=torrents,
+        requests=("torrents", "count"),
+    ),
+    ToolSpec(
+        name="qbittorrent_categories",
+        title="qBittorrent categories",
+        description="qBittorrent's category names. Never their save paths.",
+        service=KIND,
+        input_model=InstanceInput,
+        output_model=Categories,
+        run=categories,
+        requests=("categories",),
+    ),
+)
+
+QBITTORRENT: Final = ServiceKind(
+    schema=SCHEMA,
+    request_list=REQUESTS,
+    probe=probe,
+    probe_requests=("version",),
+    tools=TOOLS,
+    login=LOGIN,
+)
