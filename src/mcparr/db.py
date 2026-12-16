@@ -14,6 +14,7 @@ Every connection is short-lived: open, one transaction, close.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sqlite3
 import time
@@ -126,6 +127,8 @@ class Database:
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
+        """One transaction. Every SQLite failure in it (a lock held too long, a corrupt or foreign
+        file) is raised as DatabaseError."""
         try:
             conn = sqlite3.connect(self.path, timeout=BUSY_TIMEOUT_MS / 1000, isolation_level=None)
         except sqlite3.Error as error:
@@ -136,9 +139,12 @@ class Database:
             try:
                 yield conn
             except BaseException:
-                conn.execute("ROLLBACK")
+                with contextlib.suppress(sqlite3.Error):
+                    conn.execute("ROLLBACK")
                 raise
             conn.execute("COMMIT")
+        except sqlite3.Error as error:
+            raise DatabaseError(f"database error: {type(error).__name__}: {error}") from None
         finally:
             conn.close()
 

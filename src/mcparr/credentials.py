@@ -42,12 +42,16 @@ from mcparr.config import (
     FileReference,
     StoredCredential,
 )
+from mcparr.files import FileTooLargeError, read_regular
 
 CREDENTIAL_FILE: Final = "credentials.json"
 _SECRET_BYTES: Final = 32
 _FORMAT_VERSION: Final = 1
 _MAX_FILE_BYTES: Final = 64 * 1024
 _STALE_TEMP_SECONDS: Final = 60.0
+# The names tempfile.mkstemp gives with the prefix below: eight characters of its alphabet.
+_TEMP_PREFIX: Final = ".credentials."
+_TEMP_NAME: Final = re.compile(r"\.credentials\.[a-z0-9_]{8}")
 DATA_MARKER: Final = "mcparr.db"
 
 
@@ -107,7 +111,7 @@ def _serialize(credentials: CredentialFile) -> bytes:
 def _write_private_temp(directory: Path, content: bytes) -> Path:
     """Write ``content`` in full to a new ``0600`` file in ``directory`` and check it parses."""
     try:
-        fd, name = tempfile.mkstemp(prefix=".credentials.", dir=directory)
+        fd, name = tempfile.mkstemp(prefix=_TEMP_PREFIX, dir=directory)
     except OSError as error:
         raise CredentialError(f"data directory cannot be written: {type(error).__name__}") from None
     temp = Path(name)
@@ -137,9 +141,12 @@ def _remove_stale_temps(directory: Path) -> None:
     """
     cutoff = time.time() - _STALE_TEMP_SECONDS
     with contextlib.suppress(OSError):
-        for temp in directory.glob(".credentials.*"):
+        for temp in directory.iterdir():
+            if not _TEMP_NAME.fullmatch(temp.name):
+                continue
             with contextlib.suppress(OSError):
-                if temp.lstat().st_mtime < cutoff:
+                info = temp.lstat()
+                if stat.S_ISREG(info.st_mode) and info.st_mtime < cutoff:
                     temp.unlink()
 
 
@@ -160,11 +167,11 @@ def read_credential_file(path: Path) -> CredentialFile:
             raise CredentialError("credential file is not a regular file")
         if info.st_mode & 0o077:
             raise CredentialError("credential file is readable by others: set its mode to 0600")
-        if info.st_size > _MAX_FILE_BYTES:
-            raise CredentialError("credential file is too large")
-        raw = path.read_bytes()
+        raw = read_regular(path, _MAX_FILE_BYTES)
     except CredentialError:
         raise
+    except FileTooLargeError:
+        raise CredentialError("credential file is too large") from None
     except OSError as error:
         raise CredentialError(f"credential file cannot be read: {type(error).__name__}") from None
     return _parse(raw)
@@ -281,14 +288,7 @@ def _yaml_value(text: str, key: str) -> object:
 
 def _read_reference(path: Path) -> str:
     """A referenced file's text: a regular file of at most 64 KiB, so a FIFO cannot hang startup."""
-    with path.open("rb") as handle:
-        info = os.fstat(handle.fileno())
-        if not stat.S_ISREG(info.st_mode):
-            raise IsADirectoryError("not a regular file")
-        data = handle.read(_MAX_FILE_BYTES + 1)
-    if len(data) > _MAX_FILE_BYTES:
-        raise ValueError("too large")
-    return data.decode("utf-8")
+    return read_regular(path, _MAX_FILE_BYTES).decode("utf-8")
 
 
 def _plain(value: object, where: str) -> str:
@@ -299,6 +299,10 @@ def _plain(value: object, where: str) -> str:
         raise CredentialError(f"{where}: the referenced value is empty")
     if any(ord(c) < 0x20 or ord(c) == 0x7F for c in value):
         raise CredentialError(f"{where}: the referenced value holds control characters")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise CredentialError(f"{where}: the referenced value is not valid UTF-8") from None
     return value
 
 

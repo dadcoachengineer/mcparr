@@ -57,23 +57,21 @@ def _depth(node: Node, limit: int) -> None:
 
 
 def load(text: str) -> object:
-    """Parse one YAML document. Raises :class:`yaml.YAMLError` or :class:`StrictYamlError`."""
+    """Parse one YAML document. Raises :class:`yaml.YAMLError` or :class:`StrictYamlError`, and
+    nothing else, whatever the text: PyYAML's scanner and constructors raise other exceptions on
+    some input (a bad ``!!bool``, an out-of-range escape, a huge integer)."""
     loader = _Loader(text)
     try:
-        try:
-            node = loader.get_single_node()
-        except RecursionError:
-            raise StrictYamlError(f"YAML nested deeper than {MAX_DEPTH} levels") from None
+        node = loader.get_single_node()
         if node is None:
             return None
         _depth(node, MAX_DEPTH)
-        try:
-            return loader.construct_document(node)
-        except StrictYamlError:
-            raise
-        except (ValueError, TypeError, OverflowError) as error:
-            # A value PyYAML cannot build: an integer past Python's digit limit, an
-            # unhashable set member, a bad timestamp.
-            raise StrictYamlError(f"YAML value cannot be read: {type(error).__name__}") from None
+        return loader.construct_document(node)
+    except (StrictYamlError, yaml.YAMLError):
+        raise
+    except RecursionError:
+        raise StrictYamlError(f"YAML nested deeper than {MAX_DEPTH} levels") from None
+    except Exception as error:  # noqa: BLE001 - every other parser failure is a refusal
+        raise StrictYamlError(f"YAML cannot be read: {type(error).__name__}") from None
     finally:
         loader.dispose()

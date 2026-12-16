@@ -1,5 +1,6 @@
 """Loading the runtime (R6) and the origin binding rule (section 7)."""
 
+import os
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -225,4 +226,20 @@ def test_watch_candidates_survive_any_config(
 
 
 def test_watch_candidates_without_a_config(tmp_path: Path) -> None:
+    assert len(watch_candidates(tmp_path)) == 2
+
+
+def test_an_unreadable_data_dir_is_a_credential_error(tmp_path: Path) -> None:
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0)
+    try:
+        with pytest.raises(CredentialError, match="data directory cannot be read"):
+            is_new_data_dir(locked)
+    finally:
+        locked.chmod(0o700)
+
+
+def test_watch_candidates_with_a_fifo_config(tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "config.yaml")
     assert len(watch_candidates(tmp_path)) == 2

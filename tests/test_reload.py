@@ -195,9 +195,9 @@ def test_a_failing_on_change_leaves_the_old_runtime_in_place(harness: Harness) -
 
     harness.reloader._on_change = fail
     harness.write({"server": {"log_level": "debug"}})
-    with pytest.raises(ValueError, match="registry rebuild"):
-        harness.reloader.check()
+    assert harness.reloader.check() is False
     assert harness.reloader.runtime is running
+    assert "while applying" in harness.health.messages()[0].message
 
 
 def test_non_regular_files_are_fingerprinted_without_reading(tmp_path: Path) -> None:
@@ -248,3 +248,11 @@ async def test_the_run_loop_survives_a_bad_edit(harness: Harness) -> None:
                 await anyio.sleep(0.01)
             group.cancel_scope.cancel()
     assert harness.applied[-1].config.server.log_level == "error"
+
+
+def test_a_config_swapped_for_a_fifo_is_refused_without_blocking(harness: Harness) -> None:
+    path = harness.data_dir / "config.yaml"
+    path.unlink()
+    os.mkfifo(path)
+    assert harness.reloader.check() is False
+    assert "not a regular file" in harness.health.messages()[0].message
