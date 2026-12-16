@@ -1,5 +1,6 @@
 """config.yaml loading is strict (R6), and the Host and Origin allowlists (section 8)."""
 
+import os
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -405,3 +406,40 @@ def test_credential_source_errors_name_the_right_kind(
 ) -> None:
     with pytest.raises(ConfigError, match=message):
         parse({"instances": [{**ARR, "credential": {"api_key": source}}]}, kinds, tools)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a: !!bool x\n",
+        "a: !!timestamp 99999-1-1\n",
+        'a: "\\UFFFFFFFF"\n',
+        'a: "\\U00110000"\n',
+        "? !!bool x\n: 1\n",
+        "a: [!!timestamp 99999-1-1]\n",
+        "a: !!float x\n",
+        "a: !!binary '!'\n",
+    ],
+)
+def test_any_parser_failure_is_a_config_error(
+    tmp_path: Path, text: str, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_config(path, kinds=kinds, tools=tools)
+
+
+@pytest.mark.parametrize("kind", ["fifo", "device", "directory"])
+def test_a_config_that_is_not_a_regular_file_is_refused(
+    tmp_path: Path, kind: str, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    path = tmp_path / "config.yaml"
+    if kind == "fifo":
+        os.mkfifo(path)
+    elif kind == "device":
+        os.symlink("/dev/zero", path)
+    else:
+        path.mkdir()
+    with pytest.raises(ConfigError, match=r"not a regular file|cannot be read"):
+        load_config(path, kinds=kinds, tools=tools)

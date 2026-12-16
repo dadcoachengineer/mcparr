@@ -19,6 +19,7 @@ import httpx
 from mcparr import yamlstrict
 from mcparr.config import (
     CONFIG_FILE,
+    MAX_CONFIG_BYTES,
     Allowlist,
     Config,
     ConfigError,
@@ -37,6 +38,7 @@ from mcparr.credentials import (
     source_identity,
 )
 from mcparr.db import Database
+from mcparr.files import read_regular
 from mcparr.outbound.client import origin_of
 
 
@@ -89,7 +91,19 @@ def is_new_data_dir(data_dir: Path) -> bool:
 
     Startup checks this before it opens the database, which creates the marker.
     """
-    return not (data_dir / DATA_MARKER).exists() and not (data_dir / CREDENTIAL_FILE).exists()
+    return not _present(data_dir / DATA_MARKER) and not _present(data_dir / CREDENTIAL_FILE)
+
+
+def _present(path: Path) -> bool:
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        raise CredentialError(
+            f"data directory cannot be read: {type(error).__name__}; check its owner and mode"
+        ) from None
+    return True
 
 
 def watch_candidates(data_dir: Path) -> tuple[Path, ...]:
@@ -97,7 +111,7 @@ def watch_candidates(data_dir: Path) -> tuple[Path, ...]:
     credential file and every referenced file the config names. Never raises."""
     paths = [data_dir / CONFIG_FILE, data_dir / CREDENTIAL_FILE]
     try:
-        data = yamlstrict.load((data_dir / CONFIG_FILE).read_text(encoding="utf-8"))
+        data = yamlstrict.load(read_regular(data_dir / CONFIG_FILE, MAX_CONFIG_BYTES).decode())
         instances = data.get("instances") if isinstance(data, dict) else None
         for instance in instances if isinstance(instances, list) else []:
             credential = instance.get("credential") if isinstance(instance, dict) else None

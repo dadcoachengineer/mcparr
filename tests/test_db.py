@@ -127,7 +127,7 @@ def _insert_twice(db: Database) -> None:
 
 
 def test_failed_transaction_is_rolled_back(db: Database) -> None:
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(DatabaseError, match="IntegrityError"):
         _insert_twice(db)
     conn = sqlite3.connect(db.path)
     try:
@@ -159,3 +159,40 @@ def test_a_filesystem_without_wal_is_refused(
     monkeypatch.setattr(sqlite3, "connect", connect)
     with pytest.raises(DatabaseError, match="cannot use WAL"):
         Database(tmp_path / "mcparr.db")
+
+
+def test_a_foreign_sqlite_file_is_a_database_error(tmp_path: Path) -> None:
+    path = tmp_path / "mcparr.db"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE meta (k TEXT)")
+    conn.commit()
+    conn.close()
+    with pytest.raises(DatabaseError, match="OperationalError"):
+        Database(path)
+
+
+def test_a_corrupt_database_is_a_database_error(tmp_path: Path) -> None:
+    path = tmp_path / "mcparr.db"
+    Database(path).add_log(time=1.0, level="INFO", logger="a", process="p", message="m" * 5000)
+    for suffix in ("-wal", "-shm"):
+        (tmp_path / f"mcparr.db{suffix}").unlink(missing_ok=True)
+    data = bytearray(path.read_bytes())
+    data[100:4096] = b"\xff" * (4096 - 100)
+    path.write_bytes(bytes(data))
+    with pytest.raises(DatabaseError):
+        Database(path).logs_after()
+
+
+def test_a_lock_held_too_long_is_a_database_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = Database(tmp_path / "mcparr.db")
+    monkeypatch.setattr("mcparr.db.BUSY_TIMEOUT_MS", 50)
+    holder = sqlite3.connect(db.path, isolation_level=None)
+    holder.execute("BEGIN IMMEDIATE")
+    try:
+        with pytest.raises(DatabaseError, match="locked"):
+            db.add_log(time=1.0, level="INFO", logger="a", process="p", message="m")
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
