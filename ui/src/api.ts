@@ -4,13 +4,31 @@
 export class ApiError extends Error {
   readonly status: number;
   readonly retryAfter: number | null;
+  // The server asks for the administrator's password again (PRD section 7).
+  readonly passwordRequired: boolean;
 
-  constructor(status: number, message: string, retryAfter: number | null) {
+  constructor(
+    status: number,
+    message: string,
+    retryAfter: number | null,
+    passwordRequired = false,
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.retryAfter = retryAfter;
+    this.passwordRequired = passwordRequired;
   }
+}
+
+export function describeError(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 429 && error.retryAfter !== null) {
+      return `${error.message} (in ${Math.ceil(error.retryAfter / 60)} min)`;
+    }
+    return error.message;
+  }
+  return "MCParr cannot be reached";
 }
 
 export interface Session {
@@ -55,7 +73,9 @@ function apiUrl(path: string): URL {
   return new URL(`api/v1/${path}`, document.baseURI);
 }
 
-async function request<T>(method: "GET" | "POST", path: string, body?: object): Promise<T> {
+type Method = "GET" | "POST" | "PUT" | "DELETE";
+
+async function request<T>(method: Method, path: string, body?: object): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -78,7 +98,17 @@ async function request<T>(method: "GET" | "POST", path: string, body?: object): 
         ? data.error
         : `request failed (${response.status})`;
     const retry = Number(response.headers.get("Retry-After"));
-    throw new ApiError(response.status, message, Number.isFinite(retry) && retry > 0 ? retry : null);
+    const passwordRequired =
+      data !== null &&
+      typeof data === "object" &&
+      "password_required" in data &&
+      data.password_required === true;
+    throw new ApiError(
+      response.status,
+      message,
+      Number.isFinite(retry) && retry > 0 ? retry : null,
+      passwordRequired,
+    );
   }
   return data as T;
 }
@@ -135,4 +165,120 @@ export function systemLogs(level: LogLevel, before: number | null): Promise<LogP
     query.set("before", String(before));
   }
   return request<LogPage>("GET", `system/logs?${query.toString()}`);
+}
+
+// --- instances (PRD section 7): forms come from each kind's schema.
+
+export interface JsonSchema {
+  type?: string;
+  title?: string;
+  description?: string;
+  default?: unknown;
+  enum?: unknown[];
+  properties?: Record<string, JsonSchema>;
+  required?: string[];
+  anyOf?: JsonSchema[];
+  allOf?: JsonSchema[];
+  $ref?: string;
+  $defs?: Record<string, JsonSchema>;
+  minimum?: number;
+  maximum?: number;
+}
+
+export interface CredentialPart {
+  name: string;
+  required: boolean;
+}
+
+export interface Kind {
+  name: string;
+  url_required: boolean;
+  credential_parts: CredentialPart[];
+  options: JsonSchema;
+  testable: boolean;
+}
+
+export type FileFormat = "raw" | "dotenv" | "yaml";
+
+// What the server shows of a credential source: a stored value only as set or not.
+export type SourceView =
+  | { source: "stored"; set: boolean }
+  | { source: "env"; env: string }
+  | { source: "file"; file: string; format: FileFormat; key: string | null };
+
+export interface Instance {
+  kind: string;
+  name: string;
+  url: string | null;
+  enabled: boolean;
+  credential: Record<string, SourceView>;
+  options: Record<string, unknown>;
+  confirmed: boolean;
+}
+
+export interface InstanceList {
+  revision: string | null;
+  error?: string;
+  instances: Instance[];
+}
+
+// What the form sends. A stored value is sent only when the administrator types a new one.
+export type SourceDraft =
+  | { source: "stored"; value?: string }
+  | { source: "env"; env: string }
+  | { source: "file"; file: string; format: FileFormat; key?: string };
+
+export interface InstanceDraft {
+  kind: string;
+  name: string;
+  url?: string;
+  enabled: boolean;
+  credential: Record<string, SourceDraft>;
+  options: Record<string, unknown>;
+}
+
+export interface TestResult {
+  state: "ok" | "error" | "unexpected";
+  version: string | null;
+  detail: string | null;
+}
+
+export async function kinds(): Promise<Kind[]> {
+  return (await request<{ kinds: Kind[] }>("GET", "kinds")).kinds;
+}
+
+export function instances(): Promise<InstanceList> {
+  return request<InstanceList>("GET", "instances");
+}
+
+function withPassword(body: Record<string, unknown>, password: string | null): object {
+  return password === null ? body : { ...body, password };
+}
+
+export function saveInstance(
+  original: string | null,
+  revision: string,
+  instance: InstanceDraft,
+  password: string | null,
+): Promise<{ revision: string; instance: Instance }> {
+  const body = withPassword({ revision, instance }, password);
+  return original === null
+    ? request("POST", "instances", body)
+    : request("PUT", `instances/${encodeURIComponent(original)}`, body);
+}
+
+export function deleteInstance(name: string, revision: string): Promise<{ revision: string }> {
+  return request("DELETE", `instances/${encodeURIComponent(name)}`, { revision });
+}
+
+export function testInstance(
+  instance: InstanceDraft,
+  original: string | null,
+  password: string | null,
+): Promise<TestResult> {
+  const body: Record<string, unknown> = { instance };
+  if (original !== null) {
+    body["original"] = original;
+  }
+  return request("POST", "instances/test", withPassword(body, password));
 }

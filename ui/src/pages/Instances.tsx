@@ -1,0 +1,558 @@
+import { Plus, RefreshCw, ShieldAlert } from "lucide-react";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+
+import {
+  ApiError,
+  deleteInstance,
+  describeError,
+  type FileFormat,
+  type Instance,
+  type InstanceDraft,
+  type InstanceList,
+  type Kind,
+  kinds as loadKinds,
+  instances as loadInstances,
+  type SourceDraft,
+  saveInstance,
+  type TestResult,
+  testInstance,
+} from "../api";
+import { ErrorNote, PageToolbar } from "../components/Layout";
+import { Modal } from "../components/Modal";
+import {
+  type Field,
+  FieldError,
+  type FieldValue,
+  fieldsOf,
+  initialValue,
+  optionValues,
+} from "../schema";
+
+type Source = "stored" | "env" | "file";
+
+interface SourceForm {
+  source: Source;
+  // For a stored value: what was typed; empty keeps the value already set.
+  value: string;
+  isSet: boolean;
+  env: string;
+  file: string;
+  format: FileFormat;
+  key: string;
+}
+
+const UNCONFIRMED = "Nothing is sent to it until you confirm its address with your password";
+
+const SOURCE_LABELS: Record<Source, string> = {
+  stored: "Stored by MCParr",
+  env: "Environment variable",
+  file: "File",
+};
+
+function sourceForm(instance: Instance | null, part: string): SourceForm {
+  const view = instance?.credential[part];
+  const form: SourceForm = {
+    source: "stored",
+    value: "",
+    isSet: false,
+    env: "",
+    file: "",
+    format: "raw",
+    key: "",
+  };
+  if (view === undefined) {
+    return form;
+  }
+  switch (view.source) {
+    case "stored":
+      return { ...form, isSet: view.set };
+    case "env":
+      return { ...form, source: "env", env: view.env };
+    case "file":
+      return { ...form, source: "file", file: view.file, format: view.format, key: view.key ?? "" };
+  }
+}
+
+function sourceDraft(form: SourceForm): SourceDraft {
+  switch (form.source) {
+    case "stored":
+      return form.value === "" ? { source: "stored" } : { source: "stored", value: form.value };
+    case "env":
+      return { source: "env", env: form.env.trim() };
+    case "file": {
+      const draft: SourceDraft = { source: "file", file: form.file.trim(), format: form.format };
+      return form.key.trim() === "" ? draft : { ...draft, key: form.key.trim() };
+    }
+  }
+}
+
+export function InstancesPage(): ReactNode {
+  const [kindList, setKindList] = useState<Kind[]>([]);
+  const [list, setList] = useState<InstanceList | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  const [editing, setEditing] = useState<{ kind: Kind; instance: Instance | null } | null>(null);
+
+  const load = useCallback(async (): Promise<void> => {
+    try {
+      const [loadedKinds, loaded] = await Promise.all([loadKinds(), loadInstances()]);
+      setKindList(loadedKinds);
+      setList(loaded);
+      setError(loaded.error ?? null);
+    } catch (caught) {
+      setError(describeError(caught));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const byName = useMemo(() => new Map(kindList.map((kind) => [kind.name, kind])), [kindList]);
+  const revision = list?.revision ?? null;
+
+  return (
+    <>
+      <PageToolbar title="Instances">
+        <button
+          type="button"
+          className="primary"
+          disabled={revision === null || kindList.length === 0}
+          onClick={() => setChoosing(true)}
+        >
+          <Plus size={16} aria-hidden />
+          Add instance
+        </button>
+        <button type="button" onClick={() => void load()}>
+          <RefreshCw size={16} aria-hidden />
+          Refresh
+        </button>
+      </PageToolbar>
+      <ErrorNote message={error} />
+      {list !== null && list.instances.length === 0 && list.revision !== null && (
+        <section className="card">
+          <p>
+            {kindList.length === 0
+              ? "This version of MCParr has no service kinds yet."
+              : "No instances yet. Add one to let MCParr read that app."}
+          </p>
+        </section>
+      )}
+      <div className="card-grid">
+        {list?.instances.map((instance) => {
+          const kind = byName.get(instance.kind);
+          return (
+            <button
+              key={instance.name}
+              type="button"
+              className="instance-card"
+              disabled={kind === undefined || revision === null}
+              onClick={() => kind !== undefined && setEditing({ kind, instance })}
+            >
+              <span className="instance-name">{instance.name}</span>
+              <span className="instance-kind">{instance.kind}</span>
+              {instance.url !== null && <span className="instance-url">{instance.url}</span>}
+              <span className="pills">
+                {!instance.enabled && <span className="pill">disabled</span>}
+                {!instance.confirmed && (
+                  <span className="pill pill-warning" title={UNCONFIRMED}>
+                    <ShieldAlert size={12} aria-hidden />
+                    not confirmed
+                  </span>
+                )}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {choosing && (
+        <Modal title="Add instance" onClose={() => setChoosing(false)}>
+          <p className="hint">Choose the kind of app.</p>
+          <div className="kind-list">
+            {kindList.map((kind) => (
+              <button
+                key={kind.name}
+                type="button"
+                onClick={() => {
+                  setChoosing(false);
+                  setEditing({ kind, instance: null });
+                }}
+              >
+                {kind.name}
+              </button>
+            ))}
+          </div>
+        </Modal>
+      )}
+      {editing !== null && revision !== null && (
+        <InstanceEditor
+          kind={editing.kind}
+          instance={editing.instance}
+          revision={revision}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            void load();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+interface EditorProps {
+  kind: Kind;
+  instance: Instance | null;
+  revision: string;
+  onClose: () => void;
+  onSaved: () => void;
+}
+
+function InstanceEditor({ kind, instance, revision, onClose, onSaved }: EditorProps): ReactNode {
+  const fields = useMemo(() => fieldsOf(kind.options), [kind.options]);
+  const [name, setName] = useState(instance?.name ?? "");
+  const [url, setUrl] = useState(instance?.url ?? "");
+  const [enabled, setEnabled] = useState(instance?.enabled ?? true);
+  const [sources, setSources] = useState<Record<string, SourceForm>>(() =>
+    Object.fromEntries(
+      kind.credential_parts.map((part) => [part.name, sourceForm(instance, part.name)]),
+    ),
+  );
+  const [values, setValues] = useState<Record<string, FieldValue>>(() =>
+    Object.fromEntries(
+      fields.map((field) => [field.name, initialValue(field, instance?.options[field.name])]),
+    ),
+  );
+  const [password, setPassword] = useState("");
+  const [passwordPrompt, setPasswordPrompt] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<TestResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const original = instance?.name ?? null;
+
+  function draft(): InstanceDraft {
+    const credential: Record<string, SourceDraft> = {};
+    for (const part of kind.credential_parts) {
+      const form = sources[part.name];
+      if (form !== undefined) {
+        credential[part.name] = sourceDraft(form);
+      }
+    }
+    const built: InstanceDraft = {
+      kind: kind.name,
+      name: name.trim(),
+      enabled,
+      credential,
+      options: optionValues(fields, values),
+    };
+    return kind.url_required ? { ...built, url: url.trim() } : built;
+  }
+
+  async function run(action: (password: string | null) => Promise<void>): Promise<void> {
+    setBusy(true);
+    setError(null);
+    try {
+      await action(passwordPrompt === null ? null : password);
+    } catch (caught) {
+      if (caught instanceof FieldError) {
+        setError(caught.message);
+      } else if (caught instanceof ApiError && caught.passwordRequired) {
+        setPasswordPrompt(caught.message);
+      } else if (caught instanceof ApiError && caught.status === 409) {
+        setError(`${caught.message}. Close this form and refresh the page.`);
+      } else {
+        setError(describeError(caught));
+      }
+      setPassword("");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function save(event: FormEvent): void {
+    event.preventDefault();
+    void run(async (given) => {
+      await saveInstance(original, revision, draft(), given);
+      onSaved();
+    });
+  }
+
+  function test(): void {
+    setResult(null);
+    void run(async (given) => setResult(await testInstance(draft(), original, given)));
+  }
+
+  function remove(): void {
+    if (original === null) {
+      return;
+    }
+    void run(async () => {
+      await deleteInstance(original, revision);
+      onSaved();
+    });
+  }
+
+  const setSource = (part: string, change: Partial<SourceForm>): void =>
+    setSources((current) => {
+      const form = current[part];
+      return form === undefined ? current : { ...current, [part]: { ...form, ...change } };
+    });
+
+  const footer = (
+    <>
+      {original !== null &&
+        (confirmDelete ? (
+          <>
+            <span className="confirm-text">Delete {original}?</span>
+            <button type="button" className="danger" disabled={busy} onClick={remove}>
+              Yes, delete
+            </button>
+            <button type="button" onClick={() => setConfirmDelete(false)}>
+              Keep it
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="danger"
+            disabled={busy}
+            onClick={() => setConfirmDelete(true)}
+          >
+            Delete
+          </button>
+        ))}
+      <span className="spacer" />
+      {kind.testable && (
+        <button type="button" disabled={busy} onClick={test}>
+          Test
+        </button>
+      )}
+      <button type="button" onClick={onClose}>
+        Cancel
+      </button>
+      <button type="submit" form="instance-form" className="primary" disabled={busy}>
+        Save
+      </button>
+    </>
+  );
+
+  return (
+    <Modal
+      title={original === null ? `Add ${kind.name}` : `Edit ${original}`}
+      onClose={onClose}
+      footer={footer}
+    >
+      <form id="instance-form" className="form" onSubmit={save}>
+        <label>
+          Name
+          <input
+            name="name"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            required
+            autoFocus
+          />
+        </label>
+        {kind.url_required && (
+          <label>
+            URL
+            <input
+              name="url"
+              type="url"
+              placeholder="http://192.0.2.10:8989"
+              value={url}
+              onChange={(event) => setUrl(event.target.value)}
+              required
+            />
+          </label>
+        )}
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={(event) => setEnabled(event.target.checked)}
+          />
+          Enabled
+        </label>
+        {kind.credential_parts.map((part) => {
+          const form = sources[part.name];
+          return form === undefined ? null : (
+            <fieldset key={part.name}>
+              <legend>
+                Credential: {part.name}
+                {part.required ? "" : " (optional)"}
+              </legend>
+              <label>
+                Source
+                <select
+                  value={form.source}
+                  onChange={(event) =>
+                    setSource(part.name, { source: event.target.value as Source })
+                  }
+                >
+                  {(Object.keys(SOURCE_LABELS) as Source[]).map((source) => (
+                    <option key={source} value={source}>
+                      {SOURCE_LABELS[source]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {form.source === "stored" && (
+                <label>
+                  Value
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    placeholder={form.isSet ? "set; type to replace it" : ""}
+                    value={form.value}
+                    onChange={(event) => setSource(part.name, { value: event.target.value })}
+                  />
+                </label>
+              )}
+              {form.source === "env" && (
+                <label>
+                  Variable name
+                  <input
+                    value={form.env}
+                    onChange={(event) => setSource(part.name, { env: event.target.value })}
+                  />
+                </label>
+              )}
+              {form.source === "file" && (
+                <>
+                  <label>
+                    File path
+                    <input
+                      value={form.file}
+                      onChange={(event) => setSource(part.name, { file: event.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Format
+                    <select
+                      value={form.format}
+                      onChange={(event) =>
+                        setSource(part.name, { format: event.target.value as FileFormat })
+                      }
+                    >
+                      <option value="raw">The whole file</option>
+                      <option value="dotenv">A key in a .env file</option>
+                      <option value="yaml">A key in a YAML file</option>
+                    </select>
+                  </label>
+                  {form.format !== "raw" && (
+                    <label>
+                      Key
+                      <input
+                        value={form.key}
+                        onChange={(event) => setSource(part.name, { key: event.target.value })}
+                      />
+                    </label>
+                  )}
+                </>
+              )}
+            </fieldset>
+          );
+        })}
+        {fields.length > 0 && (
+          <fieldset>
+            <legend>Options</legend>
+            {fields.map((field) => (
+              <OptionField
+                key={field.name}
+                field={field}
+                value={values[field.name] ?? ""}
+                onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))}
+              />
+            ))}
+          </fieldset>
+        )}
+        {passwordPrompt !== null && (
+          <div className="password-prompt">
+            <p className="hint">{passwordPrompt}</p>
+            <label>
+              Your password
+              <input
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                autoFocus
+              />
+            </label>
+          </div>
+        )}
+      </form>
+      <ErrorNote message={error} />
+      {result !== null && (
+        <p className={`test-result test-${result.state}`} role="status">
+          Test: {result.state}
+          {result.version !== null && `, version ${result.version}`}
+          {result.detail !== null && `: ${result.detail}`}
+        </p>
+      )}
+    </Modal>
+  );
+}
+
+interface OptionProps {
+  field: Field;
+  value: FieldValue;
+  onChange: (value: FieldValue) => void;
+}
+
+function OptionField({ field, value, onChange }: OptionProps): ReactNode {
+  const label = `${field.label}${field.required ? "" : " (optional)"}`;
+  const hint =
+    field.description === null ? null : <span className="hint">{field.description}</span>;
+  if (field.type === "boolean") {
+    return (
+      <label className="checkbox">
+        <input
+          type="checkbox"
+          checked={value === true}
+          onChange={(event) => onChange(event.target.checked)}
+        />
+        {label}
+        {hint}
+      </label>
+    );
+  }
+  const text = typeof value === "string" ? value : "";
+  if (field.type === "enum") {
+    return (
+      <label>
+        {label}
+        <select value={text} onChange={(event) => onChange(event.target.value)}>
+          {field.choices.map((choice, index) => (
+            <option key={String(choice)} value={String(index)}>
+              {String(choice)}
+            </option>
+          ))}
+        </select>
+        {hint}
+      </label>
+    );
+  }
+  if (field.type === "json") {
+    return (
+      <label>
+        {label} (JSON)
+        <textarea rows={4} value={text} onChange={(event) => onChange(event.target.value)} />
+        {hint}
+      </label>
+    );
+  }
+  return (
+    <label>
+      {label}
+      <input
+        inputMode={field.type === "string" ? undefined : "decimal"}
+        value={text}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      {hint}
+    </label>
+  );
+}

@@ -33,7 +33,16 @@ export default defineConfig({
   forbidOnly: process.env["CI"] !== undefined,
   reporter: process.env["CI"] !== undefined ? "github" : "list",
   use: { baseURL: `${ORIGIN}/`, trace: "retain-on-failure" },
-  projects: [{ name: "chromium", use: { browserName: "chromium" } }],
+  // The shell project creates the administrator; the page projects log in as it.
+  projects: [
+    { name: "shell", testMatch: "shell.spec.ts", use: { browserName: "chromium" } },
+    {
+      name: "pages",
+      testIgnore: "shell.spec.ts",
+      dependencies: ["shell"],
+      use: { browserName: "chromium" },
+    },
+  ],
   webServer: {
     command: `uv run mcparr --data-dir "${dataDir}"`,
     cwd: "..",
