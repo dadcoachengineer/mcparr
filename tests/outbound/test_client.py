@@ -1,0 +1,200 @@
+"""The guarded client: R1 at the transport, no redirects, timeouts, and errors without URLs (R4)."""
+
+from pathlib import Path
+
+import httpx
+import pytest
+
+from mcparr.outbound.client import (
+    GuardedTransport,
+    ServiceClient,
+    ServiceError,
+    make_client,
+    origin_of,
+)
+from mcparr.outbound.rules import RequestList, RequestNotAllowed, RequestRule
+
+BASE = "http://192.0.2.10:8989"
+SONARR = RequestList(
+    kind="sonarr",
+    rules=(
+        RequestRule("status", "GET", "/api/v3/system/status"),
+        RequestRule("series", "GET", "/api/v3/series/{id}"),
+    ),
+)
+
+pytestmark = pytest.mark.anyio
+
+
+class Recorder:
+    """A fake network: records every request that reaches it and answers with ``handler``."""
+
+    def __init__(self, handler: httpx.Response | Exception | None = None) -> None:
+        self.requests: list[httpx.Request] = []
+        self._handler = handler
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if isinstance(self._handler, Exception):
+            raise self._handler
+        return self._handler or httpx.Response(200, json={"version": "4.0.0.1"})
+
+    @property
+    def transport(self) -> httpx.MockTransport:
+        return httpx.MockTransport(self)
+
+
+async def test_listed_request_reaches_the_network() -> None:
+    net = Recorder()
+    client = ServiceClient("main", BASE, SONARR, transport=net.transport)
+    response = await client.send("status")
+    await client.aclose()
+    assert response.status == 200
+    assert response.content == b'{"version":"4.0.0.1"}'
+    assert [str(r.url) for r in net.requests] == [f"{BASE}/api/v3/system/status"]
+
+
+async def test_unlisted_request_never_reaches_the_network() -> None:
+    net = Recorder()
+    async with make_client(BASE, SONARR, transport=net.transport) as client:
+        for path in ["/api/v3/command", "/api/v3/system/status/extra", "/api/v3/system"]:
+            with pytest.raises(RequestNotAllowed):
+                await client.get(f"{BASE}{path}")
+        with pytest.raises(RequestNotAllowed):
+            await client.post(f"{BASE}/api/v3/system/status")
+    assert net.requests == []
+
+
+async def test_request_to_another_origin_is_refused() -> None:
+    net = Recorder()
+    async with make_client(BASE, SONARR, transport=net.transport) as client:
+        for url in [
+            "http://198.51.100.7:8989/api/v3/system/status",
+            "https://192.0.2.10:8989/api/v3/system/status",
+            "http://192.0.2.10:8990/api/v3/system/status",
+        ]:
+            with pytest.raises(RequestNotAllowed, match="another origin"):
+                await client.get(url)
+    assert net.requests == []
+
+
+async def test_request_without_a_timeout_is_refused() -> None:
+    net = Recorder()
+    guard = GuardedTransport(net.transport, SONARR, httpx.URL(BASE))
+    async with httpx.AsyncClient(transport=guard, timeout=None) as client:  # noqa: S113
+        with pytest.raises(RequestNotAllowed, match="timeout"):
+            await client.get(f"{BASE}/api/v3/system/status")
+    async with httpx.AsyncClient(transport=guard, timeout=httpx.Timeout(5.0, read=None)) as client:
+        with pytest.raises(RequestNotAllowed, match="timeout"):
+            await client.get(f"{BASE}/api/v3/system/status")
+    assert net.requests == []
+
+
+async def test_redirect_is_not_followed() -> None:
+    net = Recorder(httpx.Response(302, headers={"location": f"{BASE}/api/v3/series/1"}))
+    client = ServiceClient("main", BASE, SONARR, transport=net.transport)
+    with pytest.raises(ServiceError) as caught:
+        await client.send("status")
+    await client.aclose()
+    assert caught.value.status == 302
+    assert caught.value.reason == "redirect refused"
+    assert len(net.requests) == 1
+
+
+async def test_http_error_carries_service_instance_and_status_but_no_url() -> None:
+    net = Recorder(httpx.Response(401, text="bad apikey fake-api-key-0000 for http://192.0.2.10"))
+    client = ServiceClient("main", BASE, SONARR, transport=net.transport)
+    with pytest.raises(ServiceError) as caught:
+        await client.send("series", path={"id": 5})
+    await client.aclose()
+    message = str(caught.value)
+    assert message == "sonarr instance 'main': request failed (HTTP 401)"
+    assert (caught.value.kind, caught.value.instance, caught.value.status) == (
+        "sonarr",
+        "main",
+        401,
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (httpx.ConnectError("connect to http://192.0.2.10:8989 failed"), "unreachable"),
+        (httpx.ReadTimeout("read timed out on http://192.0.2.10:8989"), "timed out"),
+    ],
+)
+async def test_network_errors_carry_no_url(error: Exception, reason: str) -> None:
+    client = ServiceClient("main", BASE, SONARR, transport=Recorder(error).transport)
+    with pytest.raises(ServiceError) as caught:
+        await client.send("status")
+    await client.aclose()
+    assert str(caught.value) == f"sonarr instance 'main': {reason}"
+    assert caught.value.__cause__ is None
+    assert caught.value.__suppress_context__
+
+
+async def test_oversized_response_is_refused() -> None:
+    net = Recorder(httpx.Response(200, content=b"x" * 2048))
+    client = ServiceClient("main", BASE, SONARR, transport=net.transport, max_response_bytes=1024)
+    with pytest.raises(ServiceError, match="response too large"):
+        await client.send("status")
+    await client.aclose()
+
+
+async def test_interrupted_response_body_is_a_service_error() -> None:
+    class BrokenStream(httpx.AsyncByteStream):
+        async def __aiter__(self):  # type: ignore[no-untyped-def]
+            yield b"partial"
+            raise httpx.ReadError("connection reset by 192.0.2.10")
+
+    net = Recorder(httpx.Response(200, stream=BrokenStream()))
+    client = ServiceClient("main", BASE, SONARR, transport=net.transport)
+    with pytest.raises(ServiceError, match="response interrupted"):
+        await client.send("status")
+    await client.aclose()
+
+
+async def test_environment_credentials_are_not_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    netrc = tmp_path / "netrc"
+    netrc.write_text("machine 192.0.2.10 login fakeuser password fake-netrc-pw\n", encoding="utf-8")
+    monkeypatch.setenv("NETRC", str(netrc))
+    net = Recorder()
+    client = ServiceClient("main", BASE, SONARR, transport=net.transport)
+    await client.send("status")
+    await client.aclose()
+    assert "authorization" not in net.requests[0].headers
+
+
+async def test_given_headers_are_sent() -> None:
+    net = Recorder()
+    client = ServiceClient(
+        "main", BASE, SONARR, headers={"X-Api-Key": "fake-key"}, transport=net.transport
+    )
+    await client.send("status")
+    await client.aclose()
+    assert net.requests[0].headers["x-api-key"] == "fake-key"
+
+
+def test_timeout_must_be_positive() -> None:
+    with pytest.raises(ValueError, match="timeout"):
+        make_client(BASE, SONARR, timeout=0)
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("http://192.0.2.10", ("http", "192.0.2.10", 80)),
+        ("HTTPS://Sonarr.Example.COM/base", ("https", "sonarr.example.com", 443)),
+        ("http://[2001:db8::1]:8989", ("http", "2001:db8::1", 8989)),
+    ],
+)
+def test_origin_of(url: str, expected: tuple[str, str, int]) -> None:
+    assert origin_of(httpx.URL(url)) == expected
+
+
+@pytest.mark.parametrize("url", ["ftp://192.0.2.10/", "file:///etc/passwd", "/relative"])
+def test_origin_of_refuses_non_http_urls(url: str) -> None:
+    with pytest.raises(ValueError, match="http or https"):
+        origin_of(httpx.URL(url))
