@@ -358,3 +358,50 @@ def test_an_empty_environment_allowlist_counts_as_unset(
     )
     assert (hosts.values, hosts.source) == (("mcparr.example.com",), "config")
     assert origins.source == "default"
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("? [a]\n: 1\n", "mapping keys must be plain values"),
+        ("? {a: 1}\n: 1\n", "mapping keys must be plain values"),
+        ("server:\n  port: " + "9" * 5000 + "\n", "cannot be read: ValueError"),
+        ("a: !!set {[1]: null}\n", "mapping keys must be plain values"),
+        ("a: 2026-13-45\n", "cannot be read: ValueError"),
+    ],
+)
+def test_yaml_values_python_cannot_build_are_config_errors(
+    tmp_path: Path, text: str, message: str, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ConfigError, match=message):
+        load_config(path, kinds=kinds, tools=tools)
+
+
+def test_a_control_character_in_a_credential_path_stops_startup(
+    kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    source = {"file": "/run/a\x00b"}
+    with pytest.raises(ConfigError, match="control characters"):
+        parse(
+            {"instances": [{**ARR, "enabled": False, "credential": {"api_key": source}}]},
+            kinds,
+            tools,
+        )
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        ({"file": "relative/path"}, "absolute path"),
+        ({"bogus": 1}, "one of env:, file: or stored: true"),
+        ("API_KEY", "one of env:, file: or stored: true"),
+        ({"env": "A", "file": "/a"}, "Extra inputs"),
+    ],
+)
+def test_credential_source_errors_name_the_right_kind(
+    source: object, message: str, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    with pytest.raises(ConfigError, match=message):
+        parse({"instances": [{**ARR, "credential": {"api_key": source}}]}, kinds, tools)
