@@ -84,9 +84,9 @@ def test_malformed_names_are_refused(name: str) -> None:
         check_name(name)
 
 
-def test_the_tool_context_offers_only_instance_names_and_clients() -> None:
+def test_the_tool_context_offers_only_instance_names_clients_and_files() -> None:
     public = {name for name in dir(_Context) if not name.startswith("_")}
-    assert public == {"instances", "client"}
+    assert public == {"instances", "client", "files"}
 
 
 class WithUrl(ToolInput):
@@ -243,6 +243,27 @@ def test_more_write_verbs_are_refused(name: str) -> None:
 @pytest.mark.parametrize("name", ["fakearr_series", "fakearr_movies", "fakearr_status"])
 def test_plural_nouns_are_not_verbs(name: str) -> None:
     check_name(name)
+
+
+def test_a_last_run_is_a_noun() -> None:
+    check_name("fakearr_last_run")
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "fakearr_run",
+        "fakearr_run_last",
+        "fakearr_last_runs",
+        "fakearr_runs_last",
+        "fakearr_first_run",
+        "fakearr_last_run_run",
+        "fakearr_last_run_delete",
+    ],
+)
+def test_run_is_a_verb_everywhere_else(name: str) -> None:
+    with pytest.raises(RegistryError, match="write verbs"):
+        check_name(name)
 
 
 class Exclusive(ToolInput):

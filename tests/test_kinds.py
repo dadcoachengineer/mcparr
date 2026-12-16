@@ -74,3 +74,41 @@ def test_the_context_refuses_disabled_missing_and_file_instances(tmp_path: Path)
         context.client("missing")
     with pytest.raises(ToolError, match="read from files"):
         context.client("logs")
+
+
+def test_the_context_gives_a_file_tool_only_its_instance_paths(tmp_path: Path) -> None:
+    setup = make_setup(
+        tmp_path,
+        {
+            "instances": [
+                ARR,
+                {"kind": "fakefile", "name": "logs", "options": {"folder": "/mnt/logs"}},
+                {"kind": "fakefile", "name": "off", "enabled": False, "options": {"folder": "/x"}},
+            ]
+        },
+    )
+    context = _Context(
+        setup.service.runtime,
+        setup.db,
+        FAKE_SERVICE_KINDS,
+        None,
+        {"fakefile": frozenset()},
+        LoginLocks(),
+    )
+    assert context.files("logs") == [Path("/mnt/logs")]
+    for instance in ("off", "missing"):
+        with pytest.raises(ToolError, match="no enabled instance"):
+            context.files(instance)
+    with pytest.raises(ToolError, match="not read from files"):
+        context.files("main")
+    # A tool of another kind cannot read this kind's files.
+    other = _Context(
+        setup.service.runtime,
+        setup.db,
+        FAKE_SERVICE_KINDS,
+        None,
+        {"fakearr": frozenset()},
+        LoginLocks(),
+    )
+    with pytest.raises(ToolError, match="does not read fakefile"):
+        other.files("logs")
