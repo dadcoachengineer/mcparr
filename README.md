@@ -14,9 +14,7 @@ account.
 
 ## Hard rules
 
-MCParr's seven hard rules (R1-R7: stored state only, no writes, no passthrough, no secrets out, untrusted
-text is data, fail closed, and no reconfiguration by the assistant) are in
-[`docs/PRD.md`, section 6](docs/PRD.md#6-hard-rules). Each is proven by a test.
+MCParr's hard rules (R1-R7) are in [`docs/PRD.md`, section 6](docs/PRD.md#6-hard-rules).
 
 ## Services
 

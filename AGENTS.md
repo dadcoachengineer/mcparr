@@ -58,8 +58,8 @@ cited in the README's per-service table. If it cannot be confirmed, say so there
 
 - Python 3.12 or later, typed throughout; `mypy --strict`, `ruff check` and `ruff format --check` pass.
 - TypeScript in strict mode once the interface exists.
-- Every behaviour has a test; tests check behaviour, not implementation. Line coverage of the Python code
-  stays at or above 90%.
+- Every behaviour has a test; tests check behaviour, not implementation. Coverage stays at or above the
+  floor that `pyproject.toml` enforces (PRD section 10).
 - No `print` or `console.log` left for debugging; no bare `except`.
 
 ## Review and merge policy

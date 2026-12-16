@@ -9,6 +9,8 @@ MCParr is a public repository: fixtures, docs and code use only the documentatio
   addresses.
 
 It reports the file, line and kind of each finding, never the value, so the CI log repeats nothing.
+Hostnames, account names and other names from a real installation cannot be told apart by pattern:
+checking the diff for those is the author's job (AGENTS.md).
 """
 
 from __future__ import annotations
@@ -36,8 +38,8 @@ ALLOWED_EMAIL_TLDS = frozenset({"example", "invalid", "test", "localhost"})
 ALLOWED_EMAILS = frozenset({"noreply@anthropic.com", "git@github.com"})
 
 # Four dot-separated digit runs with no further dot-digit part on either side, so a version such as
-# 4.0.20.3014 or 1.2.3.4.5 is not read as an address.
-_IPV4 = re.compile(r"(?<![\d.])(?<!\d\.)(\d{1,3}(?:\.\d{1,3}){3})(?!\.?\d)")
+# 4.0.20.3014 or 1.2.3.4.5 is not read as an address. A dot after a word (host.10.x.x.x) counts.
+_IPV4 = re.compile(r"(?<!\d)(?<!\d\.)(\d{1,3}(?:\.\d{1,3}){3})(?!\.?\d)")
 _IPV6 = re.compile(r"(?<![0-9A-Za-z:])((?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4})(?![0-9A-Za-z:])")
 _EMAIL = re.compile(r"(?<![\w.+-])([\w.+-]+@((?:[A-Za-z0-9-]+\.)+([A-Za-z]{2,})))\b")
 
@@ -60,6 +62,14 @@ def _is_flagged_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) 
     return not address.is_global and not address.is_multicast and not address.is_reserved
 
 
+def _parse_ipv4(text: str) -> ipaddress.IPv4Address | None:
+    """Parse a dotted quad, reading leading zeros as decimal; None if a part is over 255."""
+    parts = [int(part) for part in text.split(".")]
+    if any(part > 255 for part in parts):
+        return None
+    return ipaddress.IPv4Address(".".join(str(part) for part in parts))
+
+
 def _is_flagged_email(address: str, domain: str, tld: str) -> bool:
     address = address.lower()
     domain = domain.lower()
@@ -75,11 +85,8 @@ def scan_text(text: str, path: str = "<text>") -> list[Finding]:
     findings: list[Finding] = []
     for number, line in enumerate(text.splitlines(), start=1):
         for match in _IPV4.finditer(line):
-            try:
-                v4 = ipaddress.IPv4Address(match.group(1))
-            except ipaddress.AddressValueError:
-                continue
-            if _is_flagged_address(v4):
+            v4 = _parse_ipv4(match.group(1))
+            if v4 is not None and _is_flagged_address(v4):
                 findings.append(Finding(path, number, "non-public IPv4 address"))
         for match in _IPV6.finditer(line):
             try:

@@ -105,9 +105,8 @@ Each must be proven by a test.
   Some reads are POSTs (logins, Tdarr's API), so the method is part of the pin. The HTTP client follows no
   redirects and has a timeout on every request.
   A rejected login is never retried: the rejection is stored in the shared database (section 8), keyed by
-  instance and an HMAC of the credential under a per-install secret (kept in the `0600` credential file,
-  section 8, which MCParr creates at its first start and which always holds this secret, even when every
-  credential is a reference), and every process reads it before logging in, until the
+  instance and an HMAC of the credential under a per-install secret (kept in the credential file,
+  section 8), and every process reads it before logging in, until the
   credential changes, because qBittorrent bans an address after repeated failed logins.
 - R2. **No writes to the services.** No change to a torrent, a queue, a blocklist, a library, a request, a setting or a
   container. The MVP has no write tool, and a test proves the tool registry has none. MCParr starts no
@@ -130,8 +129,8 @@ Each must be proven by a test.
   (log lines, error bodies) then passes a value-shape redactor as a backstop: query parameters such as `apikey`, `token`
   and `passkey`, announce URLs, `X-Plex-Token`, `Authorization` and `Cookie` values, long hex and base64
   runs, email addresses, and IPv4 and IPv6 addresses. The IPv4 pattern matches four parts, each a whole number from 0 to 255,
-  with no further `.digit` part on either side, so a version such as Sonarr's `4.0.20.3014` is left intact
-  (a test proves it); structured version fields are projected by allowlist and never pass the redactor.
+  with no further `.digit` part on either side, so a version such as Sonarr's `4.0.20.3014` is left intact;
+  structured version fields are projected by allowlist and never pass the redactor.
   Errors carry the service, instance and HTTP status, never the URL.
 - R5. **Untrusted text is data.** Every free-text value from a service (titles, release names, torrent
   names, announces, log lines) is fenced as `<<untrusted:SERVICE.FIELD>>…<</>>`, its own angle brackets
@@ -207,8 +206,10 @@ is generated from it, so adding a service needs no interface code.
   server process writes the rotated log files from it and prints its own application log to standard
   output, as containers expect. A stdio process never writes to standard output, which is its MCP
   channel; it writes to the database and to standard error.
-- Credentials: entered in the interface, they are stored in a separate file in the data directory with
-  mode `0600`. Or, instead, the config names a reference, which the interface shows without reading the
+- Credentials: the credential file is a separate file in the data directory with mode `0600`. MCParr
+  creates it at its first start, and it always holds the per-install secret of R1, even when every
+  credential is a reference; a credential file that exists but cannot be read stops startup (R6).
+  Credentials entered in the interface are stored in it. Or, instead, the config names a reference, which the interface shows without reading the
   value back. A reference is an environment variable name, or a file with a format and an optional key:
   `raw` (the whole file, trimmed), `dotenv` (the value of `KEY=`), or `yaml` (a dotted path such as
   `qbt.pass`). A credential with several parts (a login's user and password) has one reference per part.
@@ -273,9 +274,10 @@ and one line per item).
 
 - Unit tests per service against hand-built or recorded fixtures: each projection drops an unlisted field;
   seeded secrets (an API key, a passkey in an announce URL, a Plex token, an email address, an IPv4 and
-  an IPv6 address, an Audible key in a log line) never appear; untrusted text is fenced and escaped.
-- The R1 request-list test, including a Tautulli `cmd` and a Tdarr operation outside the list and a title
-  argument holding `/`, `?` and `&`; the R2
+  an IPv6 address, an Audible key in a log line) never appear; a four-part version string such as
+  `4.0.20.3014` in free text is left intact; untrusted text is fenced and escaped.
+- The R1 request-list test, including a Tautulli `cmd` and a Tdarr operation outside the list, a title
+  argument holding `/`, `?` and `&`, and a Tdarr argument holding a JSON fragment; the R2
   registry test; config tests for R6; the R7 route test.
 - Log export tests: RFC 5424 and RFC 3164 formats, both RFC 6587 framings, and TLS with octet counting,
   against a fake collector;
@@ -288,7 +290,8 @@ and one line per item).
 - Setup and login tests: the setup page refuses without the setup token; the token works once, is gone
   and the page returns not-found once an administrator exists (also when created with the CLI), and the
   token appears in no stored, logged or exported record; a qBittorrent login rejected in one process is
-  not attempted by a second process.
+  not attempted by a second process, also in an install that names only references, whose credential
+  file is created at first start and keeps its secret across restarts.
 - Binding tests: an instance added or changed by a hand edit of `config.yaml`, and every instance of an
   install configured from files, sends no credential until its binding is confirmed with the
   administrator's password.

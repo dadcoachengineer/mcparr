@@ -21,6 +21,8 @@ PRIVATE_V4 = [
     _dotted(192, 168, 1, 50),
     _dotted(100, 64, 0, 1),
     _dotted(169, 254, 10, 10),
+    ".".join(["010", "001", "002", "003"]),
+    "host." + _dotted(10, 0, 0, 7),
 ]
 PRIVATE_V6 = ["fd12:" + "3456::1", "fe80:" + ":1"]
 PERSONAL_EMAILS = ["someone" + "@" + "personal-mail.net", "First.Last+tag" + "@" + "corp.co.uk"]
