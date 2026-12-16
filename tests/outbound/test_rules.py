@@ -427,3 +427,31 @@ def test_conflicting_body_keys_are_refused_when_building() -> None:
     )
     with pytest.raises(ValueError, match="conflicts"):
         build_request(rl, "r", BASE, body={"a.b": 2})
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"data": {"collection": "FileJSONDB", "mode": "removeOne", "mode": "getById"}}',
+        '{"data": {"collection": "FileJSONDB", "mode": "getById"}, "data": {}}',
+        '{"data": {"collection": "FileJSONDB", "mode": "getById", "docID": NaN}}',
+        '{"data": {"collection": "FileJSONDB", "mode": "getById", "docID": Infinity}}',
+    ],
+)
+def test_duplicate_keys_and_non_finite_numbers_are_refused(body: str) -> None:
+    request = _req(
+        "POST", f"{BASE}/api/v2/cruddb", content=body, headers={"content-type": "application/json"}
+    )
+    with pytest.raises(RequestNotAllowed):
+        TDARR.match(request)
+
+
+def test_non_finite_number_is_refused_when_building() -> None:
+    with pytest.raises(ValueError, match="JSON compliant"):
+        build_request(TDARR, "file", BASE, body={"data.docID": float("nan")})
+
+
+@pytest.mark.parametrize("path", ["/a\n", "/{x}\n"])
+def test_rule_path_with_a_trailing_newline_is_refused(path: str) -> None:
+    with pytest.raises(ValueError, match="path"):
+        RequestRule("r", "GET", path)

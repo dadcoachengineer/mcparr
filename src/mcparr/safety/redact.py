@@ -4,54 +4,95 @@ Structured results are projected by allowlist; this redactor is the backstop for
 lines, error bodies). It replaces, in this order:
 
 1. credential-bearing headers (``Authorization``, ``Cookie``, ``X-Api-Key``, ``X-Plex-Token`` and
-   similar), in ``Name: value`` and ``"Name": "value"`` forms;
+   similar), in ``Name: value`` form and in double- or single-quoted key forms;
 2. user information in a URL (``scheme://user:password@``);
-3. whole tracker URLs: any URL whose text holds ``announce`` or ``scrape``;
-4. secret parameters (``apikey``, ``token``, ``passkey``, ``password`` and similar) in query
-   strings, ``name=value`` and ``name: value`` text, and JSON ``"name": "value"`` pairs;
-5. email addresses;
-6. IPv6 and IPv4 addresses (an IPv4 address is four whole numbers from 0 to 255 with no further
-   ``.digit`` part on either side, so a version such as ``4.0.20.3014`` is left intact);
-7. long hexadecimal runs (32 or more) and long token-like runs (20 or more characters mixing upper
-   case, lower case and digits).
+3. whole tracker URLs: any URL whose text holds ``announce`` or ``scrape``, plain or
+   percent-encoded (as in a magnet link's ``tr=`` parameter);
+4. JSON Web Tokens;
+5. secret parameters: a name that ends in ``apikey``, ``token``, ``passkey``, ``password`` and
+   similar (so ``MY_API_KEY`` and ``SONARR__AUTH__APIKEY`` count), followed by ``=``, ``:`` or
+   their percent-encoded forms, in query strings, ``name=value`` text and quoted key forms;
+6. email addresses;
+7. IPv6 (IPv4-mapped included) and IPv4 addresses (an IPv4 address is four whole numbers from 0
+   to 255 with no further ``.digit`` part on either side, so a version such as ``4.0.20.3014`` is
+   left intact);
+8. long hexadecimal runs (32 or more) and random-looking token runs (20 or more letters and
+   digits, mixing upper case, lower case and digits, changing class on at least a third of the
+   characters, so a release name such as ``Spider-Man-No-Way-Home-2021-1080p`` is left intact).
 
-It over-redacts rather than under-redacts: it is a backstop, not a parser.
+Every pattern is bounded, so redaction takes time linear in the input, and input longer than
+``max_length`` is cut first. It over-redacts rather than under-redacts: it is a backstop, not a
+parser.
 """
 
 from __future__ import annotations
 
 import ipaddress
+import itertools
 import re
+from typing import Final
 
-REDACTED = "[REDACTED]"
-REDACTED_URL = "[REDACTED-URL]"
-REDACTED_EMAIL = "[REDACTED-EMAIL]"
-REDACTED_IP = "[REDACTED-IP]"
+REDACTED: Final = "[REDACTED]"
+REDACTED_URL: Final = "[REDACTED-URL]"
+REDACTED_EMAIL: Final = "[REDACTED-EMAIL]"
+REDACTED_IP: Final = "[REDACTED-IP]"
+TRUNCATED: Final = "…[truncated before redaction]"
+DEFAULT_MAX_LENGTH: Final = 65536
 
-_HEADER_NAMES = (
+_HEADER_NAMES: Final = (
     r"authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-plex-token|x-auth-token"
 )
-_CREDENTIAL_PARAMS = (
-    r"api[_-]?key|apitoken|api[_-]?token|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|"
-    r"passkey|pass[_-]?key|authkey|auth[_-]?key|torrent[_-]?pass|password|passwd|pwd|secret|"
-    r"client[_-]?secret|session[_-]?id|sessionid|sid|cookie|key|x-plex-token|activation[_-]?bytes"
+# A credential parameter is any name ending in one of these, so prefixes such as MY_ or
+# SONARR__AUTH__ are covered.
+_CREDENTIAL_SUFFIXES: Final = (
+    r"api[_-]?key|api[_-]?token|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|"
+    r"pass[_-]?key|auth[_-]?key|torrent[_-]?pass|password|passwd|pwd|secret|"
+    r"session[_-]?id|sess[_-]?id|sid|cookie|key|authorization|activation[_-]?bytes"
 )
+_NAME_CHARS: Final = r"A-Za-z0-9_.-"
+_SEP: Final = r"(?:\s{0,8}(?:[=:]|%3[DdAa])\s{0,8})"
+_QUOTED_VALUE: Final = r"""(?:"(?:[^"\\\n]|\\.){0,4096}"|'(?:[^'\\\n]|\\.){0,4096}')"""
+_PLAIN_VALUE: Final = r"""(?:[^\s&;,"'#%]|%(?!26|3[Bb])[0-9A-Fa-f]{2}){1,4096}"""
 
-_HEADER_QUOTED = re.compile(rf'(?i)("(?:{_HEADER_NAMES})"\s*:\s*")(?:[^"\\]|\\.)*(")')
-_HEADER_PLAIN = re.compile(rf"(?i)\b((?:{_HEADER_NAMES})\s*:\s*)[^\r\n]+")
-_URL_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]+@")
-_TRACKER_URL = re.compile(r"(?i)\b(?:https?|udp|wss?)://[^\s\"'<>]*(?:announce|scrape)[^\s\"'<>]*")
-_SECRET_JSON = re.compile(rf'(?i)("(?:{_CREDENTIAL_PARAMS})"\s*:\s*")(?:[^"\\]|\\.)*(")')
-_SECRET_PARAM = re.compile(
-    rf"(?i)(?<![A-Za-z0-9_-])((?:{_CREDENTIAL_PARAMS})[\"']?\s*[=:]\s*[\"']?)[^\s&;,\"'#]+"
+_HEADER_KEYED: Final = re.compile(
+    rf"""(?i)((["'])(?:{_HEADER_NAMES})\2\s{{0,8}}:\s{{0,8}}){_QUOTED_VALUE}"""
 )
-_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
-_IPV6 = re.compile(
-    r"(?<![0-9A-Za-z:.])((?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4})(?:%[0-9A-Za-z]+)?(?![0-9A-Za-z:])"
+_HEADER_PLAIN: Final = re.compile(
+    rf"(?i)(?<![{_NAME_CHARS}])((?:{_HEADER_NAMES})\s{{0,8}}:)[^\r\n]{{1,8192}}"
 )
-_IPV4 = re.compile(r"(?<!\d)(?<!\d\.)(\d{1,3}(?:\.\d{1,3}){3})(?!\.?\d)")
-_LONG_HEX = re.compile(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{32,}(?![0-9A-Za-z])")
-_TOKEN_LIKE = re.compile(r"(?<![0-9A-Za-z_-])[0-9A-Za-z_-]{20,}(?![0-9A-Za-z_-])")
+_URL_USERINFO: Final = re.compile(r"(?i)(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,31}://)[^/\s@]{1,256}@")
+_TRACKER_URL: Final = re.compile(
+    r"""(?i)(?<![a-z])(?:https?|udp|wss?)://"""
+    r"""(?:(?!://)[^\s"'<>]){0,2048}?(?:announce|scrape)(?:(?!://)[^\s"'<>]){0,2048}"""
+)
+_TRACKER_URL_ENCODED: Final = re.compile(
+    r"""(?i)(?<![a-z])(?:https?|udp|wss?)%3A%2F%2F"""
+    r"""(?:(?!%3A%2F%2F)[^\s"'<>&]){0,2048}?(?:announce|scrape)"""
+    r"""(?:(?!%3A%2F%2F)[^\s"'<>&]){0,2048}"""
+)
+_JWT: Final = re.compile(
+    r"\beyJ[A-Za-z0-9_-]{8,4096}\.[A-Za-z0-9_-]{8,4096}\.[A-Za-z0-9_-]{0,4096}"
+)
+_SECRET_KEYED: Final = re.compile(
+    rf"""(?i)((["'])[{_NAME_CHARS}]{{0,64}}(?:{_CREDENTIAL_SUFFIXES})\2{_SEP}){_QUOTED_VALUE}"""
+)
+_SECRET_PARAM: Final = re.compile(
+    rf"""(?i)(?<![{_NAME_CHARS}])([{_NAME_CHARS}]{{0,64}}(?:{_CREDENTIAL_SUFFIXES}){_SEP})"""
+    rf"""(?:{_QUOTED_VALUE}|{_PLAIN_VALUE})"""
+)
+_EMAIL: Final = re.compile(
+    r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@"
+    r"[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8}"
+)
+_IPV6: Final = re.compile(
+    r"(?<![0-9A-Za-z:.])("
+    r"(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}"
+    r"|(?:[0-9A-Fa-f]{0,4}:){2,6}\d{1,3}(?:\.\d{1,3}){3}"
+    r")(?:%[0-9A-Za-z]{1,16})?(?![0-9A-Za-z:]|\.\d)"
+)
+_IPV4: Final = re.compile(r"(?<!\d)(?<!\d\.)(\d{1,3}(?:\.\d{1,3}){3})(?!\.?\d)")
+_LONG_HEX: Final = re.compile(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{32,}(?![0-9A-Za-z])")
+_TOKEN_LIKE: Final = re.compile(r"(?<![0-9A-Za-z_-])[0-9A-Za-z_-]{20,}(?![0-9A-Za-z_-])")
 
 
 def _ipv6(match: re.Match[str]) -> str:
@@ -71,24 +112,39 @@ def _ipv4(match: re.Match[str]) -> str:
     return match.group(0)
 
 
+def _char_class(char: str) -> int:
+    if char.isdigit():
+        return 0
+    return 1 if char.isupper() else 2
+
+
 def _token_like(match: re.Match[str]) -> str:
     run = match.group(0)
-    if (
+    if not (
         any(c.isupper() for c in run)
         and any(c.islower() for c in run)
         and any(c.isdigit() for c in run)
     ):
-        return REDACTED
-    return run
+        return run
+    changes = sum(
+        1
+        for a, b in itertools.pairwise(run)
+        if a.isalnum() and b.isalnum() and _char_class(a) != _char_class(b)
+    )
+    return REDACTED if changes * 3 >= len(run) else run
 
 
-def redact(text: str) -> str:
+def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH) -> str:
     """Return ``text`` with every secret-shaped value replaced by a marker."""
-    text = _HEADER_QUOTED.sub(rf"\1{REDACTED}\2", text)
-    text = _HEADER_PLAIN.sub(rf"\1{REDACTED}", text)
+    if len(text) > max_length:
+        text = text[:max_length] + TRUNCATED
+    text = _HEADER_KEYED.sub(rf"\1{REDACTED}", text)
+    text = _HEADER_PLAIN.sub(rf"\1 {REDACTED}", text)
     text = _URL_USERINFO.sub(rf"\1{REDACTED}@", text)
     text = _TRACKER_URL.sub(REDACTED_URL, text)
-    text = _SECRET_JSON.sub(rf"\1{REDACTED}\2", text)
+    text = _TRACKER_URL_ENCODED.sub(REDACTED_URL, text)
+    text = _JWT.sub(REDACTED, text)
+    text = _SECRET_KEYED.sub(rf"\1{REDACTED}", text)
     text = _SECRET_PARAM.sub(rf"\1{REDACTED}", text)
     text = _EMAIL.sub(REDACTED_EMAIL, text)
     text = _IPV6.sub(_ipv6, text)

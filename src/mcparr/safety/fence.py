@@ -5,10 +5,11 @@ is returned as ``<<untrusted:SERVICE.FIELD>>text<</>>``. Inside the fence:
 
 - line breaks and other whitespace controls become a single space;
 - every other control, format (zero-width, bidi, soft hyphen), surrogate, private-use and unassigned
-  character is removed;
+  character is removed, and so are the invisible fillers (combining grapheme joiner, Hangul fillers,
+  braille blank) and the supplementary variation selectors, which can smuggle hidden text;
 - ``&``, ``<`` and ``>`` are escaped as ``&amp;``, ``&lt;`` and ``&gt;``, so the text cannot open or
   close a fence of its own;
-- the text is capped at a length, with a marker saying it was cut.
+- the text is capped at ``max_length`` characters before escaping, with a marker saying it was cut.
 """
 
 from __future__ import annotations
@@ -20,8 +21,8 @@ FENCE_CLOSE = "<</>>"
 TRUNCATION_MARKER = "…[truncated]"
 DEFAULT_MAX_LENGTH = 500
 
-_LABEL = re.compile(r"^[a-z][a-z0-9_]*$")
-_FIELD = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
+_LABEL = re.compile(r"[a-z][a-z0-9_]*")
+_FIELD = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*")
 # Whitespace that would break a line or a record: replaced by a space, not removed, so words stay
 # apart.
 _BREAKING_WHITESPACE = frozenset(["\t", "\n", "\v", "\f", "\r", "\x1c", "\x1d", "\x1e", "\x85"]) | {
@@ -29,6 +30,10 @@ _BREAKING_WHITESPACE = frozenset(["\t", "\n", "\v", "\f", "\r", "\x1c", "\x1d", 
     chr(0x2029),  # PARAGRAPH SEPARATOR
 }
 _REMOVED_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn"})
+_INVISIBLE = frozenset(
+    {chr(c) for c in (0x034F, 0x115F, 0x1160, 0x2800, 0x3164, 0xFFA0)}
+    | {chr(c) for c in range(0xE0100, 0xE01F0)}
+)
 _ESCAPES = str.maketrans({"&": "&amp;", "<": "&lt;", ">": "&gt;"})
 
 
@@ -38,7 +43,7 @@ def clean_text(value: str) -> str:
     for char in value:
         if char in _BREAKING_WHITESPACE:
             out.append(" ")
-        elif unicodedata.category(char) not in _REMOVED_CATEGORIES:
+        elif char not in _INVISIBLE and unicodedata.category(char) not in _REMOVED_CATEGORIES:
             out.append(char)
     return "".join(out)
 
@@ -49,9 +54,9 @@ def fence(service: str, field: str, value: str, *, max_length: int = DEFAULT_MAX
     ``service`` and ``field`` are names chosen by MCParr's code, never by a service: a name that
     does not fit the label pattern is a programming error and raises ``ValueError``.
     """
-    if not _LABEL.match(service):
+    if not _LABEL.fullmatch(service):
         raise ValueError(f"invalid fence service label: {service!r}")
-    if not _FIELD.match(field):
+    if not _FIELD.fullmatch(field):
         raise ValueError(f"invalid fence field label: {field!r}")
     if max_length < 1:
         raise ValueError("max_length must be at least 1")

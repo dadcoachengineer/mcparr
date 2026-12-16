@@ -27,10 +27,10 @@ import httpx
 type Scalar = str | int | float | bool | None
 type ArgValue = str | int
 
-_PLACEHOLDER: Final = re.compile(r"^\{([a-z][a-z0-9_]*)\}$")
-_LITERAL_SEGMENT: Final = re.compile(r"^[A-Za-z0-9._~-]+$")
-_DOTTED: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$")
-_NAME: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
+_PLACEHOLDER: Final = re.compile(r"\{([a-z][a-z0-9_]*)\}")
+_LITERAL_SEGMENT: Final = re.compile(r"[A-Za-z0-9._~-]+")
+_DOTTED: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
+_NAME: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
 _EMPTY: Mapping[str, Scalar] = MappingProxyType({})
 
 
@@ -70,12 +70,12 @@ class RequestRule:
         if not self.path.startswith("/") or self.path != self.path.strip():
             raise ValueError(f"{self.name}: path must start with '/'")
         for segment in self.path.split("/")[1:]:
-            if not (_PLACEHOLDER.match(segment) or _LITERAL_SEGMENT.match(segment)):
+            if not (_PLACEHOLDER.fullmatch(segment) or _LITERAL_SEGMENT.fullmatch(segment)):
                 raise ValueError(f"{self.name}: bad path segment {segment!r}")
             if segment in {".", ".."}:
                 raise ValueError(f"{self.name}: dot segment in path")
         for name in [*self.fixed_query, *self.free_query]:
-            if not _NAME.match(name):
+            if not _NAME.fullmatch(name):
                 raise ValueError(f"{self.name}: bad query parameter name {name!r}")
         if set(self.fixed_query) & self.free_query:
             raise ValueError(f"{self.name}: a query parameter is both fixed and free")
@@ -85,7 +85,7 @@ class RequestRule:
             raise ValueError(f"{self.name}: a body key is both fixed and free")
         key_pattern = _DOTTED if self.body is BodyKind.JSON else _NAME
         for key in [*self.fixed_body, *self.free_body]:
-            if not key_pattern.match(key):
+            if not key_pattern.fullmatch(key):
                 raise ValueError(f"{self.name}: bad body key {key!r}")
         object.__setattr__(self, "fixed_query", MappingProxyType(dict(self.fixed_query)))
         object.__setattr__(self, "fixed_body", MappingProxyType(dict(self.fixed_body)))
@@ -95,7 +95,7 @@ class RequestRule:
         return tuple(self.path.split("/")[1:])
 
     def placeholders(self) -> tuple[str, ...]:
-        return tuple(m.group(1) for s in self.segments if (m := _PLACEHOLDER.match(s)))
+        return tuple(m.group(1) for s in self.segments if (m := _PLACEHOLDER.fullmatch(s)))
 
 
 @dataclass(frozen=True)
@@ -149,7 +149,7 @@ def _path_matches(rule: RequestRule, segments: list[str]) -> bool:
     if len(segments) != len(rule.segments):
         return False
     for template, actual in zip(rule.segments, segments, strict=True):
-        if _PLACEHOLDER.match(template):
+        if _PLACEHOLDER.fullmatch(template):
             if actual == "" or unquote(actual) in {".", ".."}:
                 return False
         elif actual != template:
@@ -191,6 +191,17 @@ def _flatten(value: object, prefix: str, out: dict[str, Scalar]) -> bool:
     return False
 
 
+def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    keys = [key for key, _ in pairs]
+    if len(keys) != len(set(keys)):
+        raise ValueError("duplicate JSON key")
+    return dict(pairs)
+
+
+def _no_constant(name: str) -> object:
+    raise ValueError(f"JSON constant {name} is not allowed")
+
+
 def _body_fields(rule: RequestRule, request: httpx.Request) -> dict[str, Scalar] | None:
     content = request.content
     content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
@@ -200,7 +211,9 @@ def _body_fields(rule: RequestRule, request: httpx.Request) -> dict[str, Scalar]
         if content_type != "application/json":
             return None
         try:
-            parsed = json.loads(content)
+            parsed = json.loads(
+                content, object_pairs_hook=_unique_keys, parse_constant=_no_constant
+            )
         except ValueError:
             return None
         flat: dict[str, Scalar] = {}
@@ -307,7 +320,7 @@ def build_request(
         )
     segments: list[str] = []
     for template in rule.segments:
-        placeholder = _PLACEHOLDER.match(template)
+        placeholder = _PLACEHOLDER.fullmatch(template)
         segments.append(
             encode_segment(path_args[placeholder.group(1)]) if placeholder else template
         )
@@ -338,7 +351,7 @@ def build_request(
     content: bytes | None = None
     headers: dict[str, str] = {}
     if rule.body is BodyKind.JSON:
-        content = json.dumps(_nest(fields), separators=(",", ":")).encode()
+        content = json.dumps(_nest(fields), separators=(",", ":"), allow_nan=False).encode()
         headers["content-type"] = "application/json"
     elif rule.body is BodyKind.FORM:
         form = {k: ("" if v is None else str(v)) for k, v in fields.items()}
