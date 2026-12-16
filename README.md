@@ -169,10 +169,12 @@ MCParr's hard rules (R1-R7) are in [`docs/PRD.md`, section 6](docs/PRD.md#6-hard
 
 ## Services
 
-The per-service table (the endpoints each tool reads, the least-privileged credential the app accepts,
-and what is never returned) is filled in as each service is built. Each endpoint was confirmed in the
-app's source on its default branch, read 2026-12-16; every list is newest first unless it says
-otherwise, and every request is pinned by method, exact path and fixed query values (PRD R1).
+The per-service table (the endpoints each tool reads, the least-privileged credential the app
+accepts, and what is never returned) is filled in as each service is built. Each endpoint was
+confirmed in the app's source on its default branch, read 2026-12-16. History is newest first;
+other lists keep the order the table gives, or the app's own default (a queue by time left). Every
+request is pinned by method, exact path and fixed query values (PRD R1), and every text value
+returned is redacted and then fenced as untrusted (R4, R5).
 
 | Service | Endpoints read | Least-privileged credential | Never returned |
 |---|---|---|---|

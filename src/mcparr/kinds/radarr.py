@@ -479,8 +479,8 @@ TOOLS: Final = (
         name="radarr_queue",
         title="Radarr queue",
         description=(
-            "Downloads Radarr is tracking: release, movie, state, progress and errors, as Radarr "
-            "last saw them."
+            "Downloads Radarr is tracking for movies in its library: release, movie, state, "
+            "progress and errors, as Radarr last saw them."
         ),
         service=KIND,
         input_model=PagedInput,
@@ -523,7 +523,8 @@ TOOLS: Final = (
         title="Radarr movie",
         description=(
             "One movie by Radarr's id, or movies whose title holds the given text, matched in "
-            "Radarr's own library (never a TMDB search)."
+            "Radarr's own library (never a TMDB search). A title search reads the whole "
+            "library, so on a very large one (over 16 MiB of JSON) use the id instead."
         ),
         service=KIND,
         input_model=ItemInput,
