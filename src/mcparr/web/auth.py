@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import hmac
+import logging
 import os
 import re
 import secrets
@@ -31,6 +32,8 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
 from mcparr.db import Database
+
+_log = logging.getLogger("mcparr.web.auth")
 
 SETUP_TOKEN_FILE: Final = "setup-token"  # noqa: S105 - a file name, not a token
 SESSION_IDLE_SECONDS: Final = 24 * 3600.0
@@ -109,8 +112,14 @@ def write_setup_token(data_dir: Path) -> None:
 
 
 def remove_setup_token(data_dir: Path) -> None:
-    with contextlib.suppress(FileNotFoundError):
+    """Delete the setup token. A failure is logged, never raised: the token is refused anyway
+    once an administrator exists, because setup checks for one first."""
+    try:
         (data_dir / SETUP_TOKEN_FILE).unlink()
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        _log.warning("the setup token file could not be deleted: %s", type(error).__name__)
 
 
 def setup_token_matches(data_dir: Path, token: str) -> bool:
@@ -191,7 +200,13 @@ def prune_sessions(db: Database, now: float | None = None) -> None:
 
 
 class RateLimiter:
-    """Counts failures in a sliding window, per client and overall, in this process."""
+    """Counts failures in a sliding window, per client and overall, in this process.
+
+    An attempt is reserved before the password or token is checked and counts as a failure until
+    :meth:`succeeded` refunds it, so attempts sent in parallel cannot all pass one check. The
+    overall limit holds back only clients that have failed already: a client with a clean record
+    always gets its attempt, so failures from elsewhere cannot lock the administrator out.
+    """
 
     def __init__(
         self, *, per_client: int = 5, overall: int = 30, window_seconds: float = 900.0
@@ -213,8 +228,8 @@ class RateLimiter:
             else:
                 del self._failures[key]
 
-    def retry_after(self, client: str, now: float | None = None) -> int:
-        """Seconds until ``client`` may try again; 0 if it may now."""
+    def reserve(self, client: str, now: float | None = None) -> int:
+        """Take one attempt for ``client``: 0 if taken, else the seconds until it may try."""
         current = time.monotonic() if now is None else now
         with self._lock:
             self._trim(current)
@@ -222,16 +237,17 @@ class RateLimiter:
             mine = self._failures.get(client, [])
             if len(mine) >= self._per_client:
                 waits.append(mine[-self._per_client] + self._window - current)
-            if len(self._all) >= self._overall:
+            if mine and len(self._all) >= self._overall:
                 waits.append(self._all[-self._overall] + self._window - current)
-            return max(1, int(max(waits)) + 1) if waits else 0
-
-    def failed(self, client: str, now: float | None = None) -> None:
-        current = time.monotonic() if now is None else now
-        with self._lock:
+            if waits:
+                return max(1, int(max(waits)) + 1)
             self._failures.setdefault(client, []).append(current)
             self._all.append(current)
+            return 0
 
     def succeeded(self, client: str) -> None:
+        """Refund ``client``'s attempts: it proved it holds the secret."""
         with self._lock:
-            self._failures.pop(client, None)
+            for stamp in self._failures.pop(client, []):
+                if stamp in self._all:
+                    self._all.remove(stamp)
