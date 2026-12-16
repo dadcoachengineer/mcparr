@@ -63,11 +63,12 @@ _CREDENTIAL_SUFFIXES: Final = (
     r"session[_-]?id|sess[_-]?id|sid|cookie|key|auth|authorization|activation[_-]?bytes"
 )
 # A scheme word before a credential (``token=Bearer x``) is part of the value, unless what follows
-# is another key (``MediaBrowser Token="x"``), which the same pass then redacts on its own. Spaces
+# is another key (``MediaBrowser Token="x"``), which the same pass then redacts on its own. An
+# ``=`` that ends the word (base64 padding, ``Basic dXNlcjpwYXNz==``) does not make it a key. Spaces
 # and tabs only: a scheme word never ends a line.
 _AUTH_SCHEME: Final = (
     r"(?:(?:bearer|basic|digest|token|apikey|mediabrowser)[ \t]{1,64}"
-    r"(?![A-Za-z0-9_.-]{1,64}[ \t]{0,8}=))?"
+    r"(?![A-Za-z0-9_.-]{1,64}[ \t]{0,8}=(?![=&\s,;]|$)))?"
 )
 _NAME_CHARS: Final = r"A-Za-z0-9_.-"
 _SEP: Final = r"(?:\s{0,8}(?:[=:]|%3[DdAa])\s{0,8})"

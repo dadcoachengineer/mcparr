@@ -268,6 +268,11 @@ def test_jwt_scan_is_fast_on_repeated_headers() -> None:
         ('authorization=Token token="fake-SECRETtok0123"', "fake-SECRETtok"),
         ("X-Emby-Token: fake-SECRETtok0123", "fake-SECRETtok"),
         ("token=Bearer\tfake-abc123", "fake-abc123"),
+        ("password=Basic ZmFrZTpmYWtlcGFzcw==", "ZmFrZTpmYWtlcGFzcw"),
+        ("password=Basic ZmFrZTpmYWtlcGFzcw=", "ZmFrZTpmYWtlcGFzcw"),
+        ("token=Bearer Zk3xQ9vLm2Rt8==", "Zk3xQ9vLm2Rt8"),
+        ("token=Basic ZmFrZTpmYWtlcGFzcw==&b=2", "ZmFrZTpmYWtlcGFzcw"),
+        ('auth=MediaBrowser Client="a", Token="fake-SECRETtok0123"', "fake-SECRETtok"),
     ],
 )
 def test_a_credential_after_an_auth_scheme_is_removed(text: str, secret: str) -> None:
