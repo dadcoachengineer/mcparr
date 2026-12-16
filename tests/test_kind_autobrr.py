@@ -239,64 +239,64 @@ async def test_irc_shows_connection_state_and_never_servers_nicks_or_keys() -> N
 
 
 async def test_every_identifying_field_is_scrubbed_from_error_text() -> None:
-    network = {
-        "name": "Scrub Net",
+    # Two networks, each with at most five errors, so that every error below is returned.
+    first = {
+        "name": "A",
         "server": "ircserver",
         "pass": "fakeacct-pw-77",
         "nick": "zed",
         "current_nick": "altnickname",
         "preferred_nick": "prefnickname",
-        "invite_command": "BotX invite zed K3YSECRET9; PRIVMSG Other !invite zed",
-        "bouncer_addr": "zncbox:5000",
+        "invite_command": "BotX invite zed K3YSECRET9",
         "auth": {"account": "fakeacct", "password": "saslsecret"},
         "proxy": {
             "name": "proxylabel",
             "addr": "proxybox:1080",
             "user": "proxyuser",
-            "pass": "pxpass",
+            "pass": "pxp",
         },
         "connection_errors": [
             "invite rejected by BotX: bad key K3YSECRET9x",
             "server password fakeacct-pw-77 rejected by ircserver",
-            "zed is taken; zedd and zed2 are free, now altnickname, wanted prefnickname",
+            "zed is taken; zedd, xzed and zed2 are free, now altnickname, wanted prefnickname",
             "SASL saslsecret refused for fakeacct",
-            "proxy proxylabel is disabled; proxyuser:pxpass@proxybox:1080 refused",
-            "bouncer zncbox:5000 unreachable",
-            "no answer from Other",
-            "a",
-            "b",
-            "c",
+            "proxy proxylabel is disabled; proxyuser:pxp at proxybox:1080 refused",
+            "a sixth error is not returned",
         ],
-        "channels": [],
     }
-    output, _ = await call(AUTOBRR, "autobrr_irc", {"/api/irc": [network]})
-    [result] = output.model_dump()["networks"]
-    errors = result["errors"]
-    assert len(errors) == 5  # at most five
-    assert errors[0] == (
-        "<<untrusted:autobrr.network.error>>invite rejected by [REDACTED]: bad key [REDACTED]x<</>>"
-    )
-    # A short value is removed only as a whole word, and a longer one before its parts.
-    assert "zedd and [REDACTED]2" not in errors[2]
-    assert "[REDACTED] is taken; zedd and zed2 are free" in errors[2]
-    body = dumped(output)
-    for leaked in (
-        "BotX",
-        "K3YSECRET9",
-        "ircserver",
-        "pw-77",
-        "fakeacct",
-        "altnickname",
-        "prefnickname",
-        "saslsecret",
-        "proxylabel",
-        "proxyuser",
-        "pxpass",
-        "proxybox",
-        "zncbox",
-        "Other",
-    ):
-        assert leaked not in body, leaked
+    second = {
+        "name": "B",
+        "nick": "someone",
+        "bouncer_addr": "zncbox:5000",
+        "invite_command": "PRIVMSG Other !invite someone,Third; NOTICE Fourth msg /msg invite",
+        "connection_errors": [
+            "bouncer zncbox:5000 unreachable",
+            "no answer from Other or Third or Fourth",
+            "invite via PRIVMSG, NOTICE, msg, /msg and !invite failed",
+        ],
+    }
+    output, _ = await call(AUTOBRR, "autobrr_irc", {"/api/irc": [first, second]})
+    a, b = (n["errors"] for n in output.model_dump()["networks"])
+    fenced = "<<untrusted:autobrr.network.error>>{}<</>>".format
+    assert a == [
+        # The invite bot and key, also inside a longer word.
+        fenced("invite rejected by [REDACTED]: bad key [REDACTED]x"),
+        # A longer value before its parts: the password holds the account name.
+        fenced("server password [REDACTED] rejected by [REDACTED]"),
+        # A short value only as a whole word.
+        fenced(
+            "[REDACTED] is taken; zedd, xzed and zed2 are free, now [REDACTED], wanted [REDACTED]"
+        ),
+        fenced("SASL [REDACTED] refused for [REDACTED]"),
+        fenced("proxy [REDACTED] is disabled; [REDACTED]:[REDACTED] at [REDACTED] refused"),
+    ]
+    assert b == [
+        fenced("bouncer [REDACTED] unreachable"),
+        # Each bot of an invite command split on spaces, ";" and ",".
+        fenced("no answer from [REDACTED] or [REDACTED] or [REDACTED]"),
+        # The IRC verbs of an invite command stay readable.
+        fenced("invite via PRIVMSG, NOTICE, msg, /msg and !invite failed"),
+    ]
 
 
 async def test_filters_list_names_priorities_and_indexers() -> None:
