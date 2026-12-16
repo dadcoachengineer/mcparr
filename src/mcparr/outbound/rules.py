@@ -122,7 +122,7 @@ class RequestList:
         for rule in self.rules:
             if rule.name == name:
                 return rule
-        raise KeyError(f"{self.kind}: no request rule named {name!r}")
+        raise RequestNotAllowed(f"{self.kind}: no request rule named {name!r}")
 
     def match(self, request: httpx.Request, base_path: str = "") -> RequestRule:
         """Return the rule ``request`` matches, or raise :class:`RequestNotAllowed`."""

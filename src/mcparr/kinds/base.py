@@ -45,7 +45,8 @@ def no_headers(_: Mapping[str, str]) -> Mapping[str, str]:
 class ServiceKind:
     """One kind of service.
 
-    ``probe`` can send only requests on ``request_list``, because the client checks each one.
+    ``probe`` can send only the requests named in ``probe_requests``, because the client it gets
+    holds only those rules.
     """
 
     schema: KindSchema
@@ -53,6 +54,7 @@ class ServiceKind:
     probe: ProbeFunction | None
     headers: HeaderFunction = no_headers
     tools: tuple[ToolSpec, ...] = field(default=())
+    probe_requests: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.request_list is not None and self.request_list.kind != self.schema.name:
@@ -61,6 +63,10 @@ class ServiceKind:
             raise ValueError(
                 f"{self.schema.name}: a kind with a URL has a request list, and only it"
             )
+        if (self.probe is None) != (not self.probe_requests):
+            raise ValueError(f"{self.schema.name}: a probe names its requests, and only a probe")
+        if not set(self.probe_requests) <= self.rule_names:
+            raise ValueError(f"{self.schema.name}: probe requests are not on the request list")
         for tool in self.tools:
             if tool.service != self.schema.name:
                 raise ValueError(f"{tool.name}: belongs to {tool.service}, not {self.schema.name}")

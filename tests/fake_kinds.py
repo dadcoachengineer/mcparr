@@ -112,6 +112,7 @@ FAKEARR = ServiceKind(
     schema=FAKE_KINDS["fakearr"],
     request_list=FAKEARR_REQUESTS,
     probe=probe,
+    probe_requests=("status",),
     headers=headers,
     tools=(
         ToolSpec(

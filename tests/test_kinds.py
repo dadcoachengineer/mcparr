@@ -62,7 +62,8 @@ def test_the_context_refuses_disabled_missing_and_file_instances(tmp_path: Path)
         tmp_path,
         {"instances": [{**ARR, "enabled": False}, {"kind": "fakefile", "name": "logs"}]},
     )
-    context = _Context(setup.service.runtime, setup.db, FAKE_SERVICE_KINDS, None)
+    allowed = {"fakearr": frozenset({"status"})}
+    context = _Context(setup.service.runtime, setup.db, FAKE_SERVICE_KINDS, None, allowed)
     assert context.instances("fakearr") == []
     with pytest.raises(ToolError, match="no enabled instance"):
         context.client("main")

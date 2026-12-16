@@ -297,7 +297,7 @@ def test_build_checks_path_arguments() -> None:
         build_request(SONARR, "series", BASE, path={"id": 1}, body={"x": 1})
     with pytest.raises(ValueError, match="does not take"):
         build_request(SONARR, "series", BASE, path={"id": 1}, query={"x": 1})
-    with pytest.raises(KeyError):
+    with pytest.raises(RequestNotAllowed):
         build_request(SONARR, "nope", BASE)
 
 

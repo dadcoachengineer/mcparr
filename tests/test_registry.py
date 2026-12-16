@@ -24,7 +24,7 @@ SOURCES = StackSources(instances=tuple, kinds={}, messages=list)
 RULES = {"fakearr": frozenset({"status", "item"})}
 
 
-def spec(name: str, model: type[ToolInput], requests: tuple[str, ...] = ()) -> ToolSpec:
+def spec(name: str, model: type[ToolInput], requests: tuple[str, ...] = ("status",)) -> ToolSpec:
     return ToolSpec(
         name=name,
         title="t",
@@ -213,3 +213,41 @@ def test_a_tool_name_starts_with_its_service() -> None:
 def test_a_bad_tool_stops_the_registry() -> None:
     with pytest.raises(RegistryError):
         Registry.build([spec("fakearr_status", WithUrl)], RULES)
+
+
+def test_a_service_tool_names_its_requests() -> None:
+    with pytest.raises(RegistryError, match="names the R1 requests"):
+        Registry.build([spec("fakearr_status", Empty, requests=())], RULES)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "fakearr_run_task",
+        "fakearr_search",
+        "fakearr_deletes",
+        "fakearr_test_connection",
+        "fakearr_scan_library",
+        "fakearr_execute_command",
+        "fakearr_toggle",
+        "fakearr_cancel",
+        "fakearr_login",
+        "fakearr_searches",
+    ],
+)
+def test_more_write_verbs_are_refused(name: str) -> None:
+    with pytest.raises(RegistryError, match="write verbs"):
+        check_name(name)
+
+
+@pytest.mark.parametrize("name", ["fakearr_series", "fakearr_movies", "fakearr_status"])
+def test_plural_nouns_are_not_verbs(name: str) -> None:
+    check_name(name)
+
+
+class Exclusive(ToolInput):
+    n: Annotated[int, Field(gt=0, lt=100)]
+
+
+def test_exclusive_integer_bounds_count() -> None:
+    Registry.build([spec("fakearr_status", Exclusive)], RULES)
