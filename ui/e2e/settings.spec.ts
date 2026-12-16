@@ -44,13 +44,14 @@ test("a server setting needs the password, and is written to config.yaml", async
 
   await saveServer(form, PASSWORD);
   await expect.poll(configText).toMatch(/log_level: debug/);
-  await expect(page.getByRole("form", { name: "Server" }).getByRole("button", { name: "Save" }))
-    .toBeDisabled();
+  // The file is written before the answer arrives: wait for the save to finish.
+  await expect(page.getByRole("form", { name: "Server" })).toHaveAttribute("aria-busy", "false");
 
   const again = page.getByRole("form", { name: "Server" });
   await again.getByLabel("Log level").selectOption("info");
   await saveServer(again, PASSWORD);
   await expect.poll(configText).not.toMatch(/log_level/);
+  await expect(page.getByRole("form", { name: "Server" })).toHaveAttribute("aria-busy", "false");
 });
 
 test("a change that would refuse this page is refused", async ({ page }) => {
@@ -69,11 +70,13 @@ test("a new port is saved for the next restart, and says so", async ({ page }) =
   await saveServer(form, PASSWORD);
   await expect(page.getByRole("status")).toContainText("applies when MCParr restarts");
   await expect.poll(configText).toMatch(/port: 9800/);
+  await expect(page.getByRole("form", { name: "Server" })).toHaveAttribute("aria-busy", "false");
   // Still served where it started; put it back.
   const again = page.getByRole("form", { name: "Server" });
   await again.getByLabel("Port").fill("9799");
   await saveServer(again, PASSWORD);
   await expect.poll(configText).toMatch(/port: 9799/);
+  await expect(page.getByRole("form", { name: "Server" })).toHaveAttribute("aria-busy", "false");
 });
 
 test("a bad number is refused in the form, and nothing is sent", async ({ page }) => {

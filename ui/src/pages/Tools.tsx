@@ -120,7 +120,7 @@ export function ToolsPage(): ReactNode {
           <select
             name="default"
             value={defaultSwitch}
-            disabled={list?.revision == null}
+            disabled={list?.revision == null || busy}
             onChange={(event) => setDefaultSwitch(event.target.value as Switch)}
           >
             <option value="enabled">on</option>
@@ -171,7 +171,7 @@ export function ToolsPage(): ReactNode {
                           type="checkbox"
                           aria-label={`Offer ${tool.name}`}
                           checked={on}
-                          disabled={list?.revision == null}
+                          disabled={list?.revision == null || busy}
                           onChange={(event) => {
                             const value = flipped(tool, event.target.checked, defaultSwitch);
                             setOverrides((current) => ({ ...current, [tool.name]: value }));

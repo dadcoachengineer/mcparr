@@ -260,10 +260,11 @@ function ServerForm({
     <form
       className="card form settings"
       aria-labelledby={heading}
+      aria-busy={busy}
       onSubmit={(event) => void submit(event)}
     >
       <h2 id={heading}>Server</h2>
-      <fieldset>
+      <fieldset disabled={busy}>
         <legend>Listening (applies at the next restart)</legend>
         <label>
           Bind address
@@ -292,7 +293,7 @@ function ServerForm({
           />
         </label>
       </fieldset>
-      <fieldset>
+      <fieldset disabled={busy}>
         <legend>Who may connect</legend>
         <ErrorNote message={effectiveError} />
         <label>
@@ -349,7 +350,7 @@ function ServerForm({
           Serve MCP over HTTP at /mcp
         </label>
       </fieldset>
-      <fieldset>
+      <fieldset disabled={busy}>
         <legend>Logging and retention</legend>
         <label>
           Log level
