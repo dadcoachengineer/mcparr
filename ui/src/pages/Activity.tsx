@@ -1,0 +1,131 @@
+import { RefreshCw } from "lucide-react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
+
+import { type ActivityEntry, type ActivityFilter, activity, describeError } from "../api";
+import { ErrorNote, PageToolbar } from "../components/Layout";
+import { formatTime } from "../hooks";
+
+// The Activity page (PRD section 7): every tool call, newest first. Results are not kept; the
+// arguments are redacted by the server and shown as text.
+
+const FILTERS: readonly [ActivityFilter, string][] = [
+  ["tool", "Tool"],
+  ["instance", "Instance"],
+  ["outcome", "Outcome"],
+];
+
+function size(bytes: number): string {
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  const kib = bytes / 1024;
+  return kib < 1024 ? `${kib.toFixed(1)} KiB` : `${(kib / 1024).toFixed(1)} MiB`;
+}
+
+export function ActivityPage(): ReactNode {
+  const [filters, setFilters] = useState<Partial<Record<ActivityFilter, string>>>({});
+  const [entries, setEntries] = useState<ActivityEntry[]>([]);
+  const [values, setValues] = useState<Record<ActivityFilter, string[]>>({
+    tool: [],
+    instance: [],
+    outcome: [],
+  });
+  const [next, setNext] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(
+    async (before: number | null): Promise<void> => {
+      try {
+        const page = await activity(filters, before);
+        setEntries((shown) => (before === null ? page.entries : [...shown, ...page.entries]));
+        setValues(page.values);
+        setNext(page.next_before);
+        setError(null);
+      } catch (caught) {
+        setError(describeError(caught));
+      }
+    },
+    [filters],
+  );
+
+  useEffect(() => {
+    void load(null);
+  }, [load]);
+
+  return (
+    <>
+      <PageToolbar title="Activity">
+        {FILTERS.map(([name, label]) => (
+          <label key={name} className="inline">
+            {label}
+            <select
+              name={name}
+              value={filters[name] ?? ""}
+              onChange={(event) =>
+                setFilters((current) => ({ ...current, [name]: event.target.value }))
+              }
+            >
+              <option value="">all</option>
+              {values[name].map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+        <button type="button" onClick={() => void load(null)}>
+          <RefreshCw size={16} aria-hidden />
+          Refresh
+        </button>
+      </PageToolbar>
+      <ErrorNote message={error} />
+      <section className="card">
+        {entries.length === 0 && error === null && <p>No tool calls yet.</p>}
+        {entries.length > 0 && (
+          <table className="table activity">
+            <thead>
+              <tr>
+                <th scope="col">Time</th>
+                <th scope="col">Tool</th>
+                <th scope="col">Instance</th>
+                <th scope="col">Client</th>
+                <th scope="col">Arguments</th>
+                <th scope="col">Outcome</th>
+                <th scope="col">Duration</th>
+                <th scope="col">Result</th>
+              </tr>
+            </thead>
+            <tbody>
+              {entries.map((entry) => (
+                <tr key={entry.id}>
+                  <td className="nowrap">{formatTime(entry.time)}</td>
+                  <td>
+                    <code>{entry.tool}</code>
+                  </td>
+                  <td>{entry.instance ?? ""}</td>
+                  <td>{entry.client}</td>
+                  <td className="message">
+                    <code>{entry.arguments}</code>
+                  </td>
+                  <td>
+                    <span className={`outcome outcome-${entry.outcome === "ok" ? "ok" : "bad"}`}>
+                      {entry.outcome}
+                    </span>
+                  </td>
+                  <td className="nowrap">{entry.duration_ms} ms</td>
+                  <td className="nowrap">{size(entry.result_bytes)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {next !== null && (
+          <button type="button" className="more" onClick={() => void load(next)}>
+            Load older calls
+          </button>
+        )}
+      </section>
+    </>
+  );
+}

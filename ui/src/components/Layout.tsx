@@ -1,4 +1,15 @@
-import { Boxes, HeartPulse, Laptop, LogOut, Moon, ScrollText, Server, Sun } from "lucide-react";
+import {
+  Boxes,
+  HeartPulse,
+  History,
+  Laptop,
+  LogOut,
+  Moon,
+  ScrollText,
+  Server,
+  Sun,
+  Wrench,
+} from "lucide-react";
 import type { ReactNode } from "react";
 
 import type { Route, Theme } from "../hooks";
@@ -8,6 +19,12 @@ interface NavItem {
   label: string;
   icon: ReactNode;
 }
+
+const TOP: readonly NavItem[] = [
+  { route: "/activity", label: "Activity", icon: <History size={16} aria-hidden /> },
+  { route: "/instances", label: "Instances", icon: <Boxes size={16} aria-hidden /> },
+  { route: "/tools", label: "Tools", icon: <Wrench size={16} aria-hidden /> },
+];
 
 const SYSTEM: readonly NavItem[] = [
   { route: "/system/status", label: "Status", icon: <HeartPulse size={16} aria-hidden /> },
@@ -63,14 +80,17 @@ export function Layout(props: LayoutProps): ReactNode {
       </header>
       <nav className="sidebar" aria-label="Sections">
         <div className="nav-section">
-          <a
-            href="#/instances"
-            className={route === "/instances" ? "nav-link nav-top active" : "nav-link nav-top"}
-            aria-current={route === "/instances" ? "page" : undefined}
-          >
-            <Boxes size={16} aria-hidden />
-            Instances
-          </a>
+          {TOP.map((item) => (
+            <a
+              key={item.route}
+              href={`#${item.route}`}
+              className={item.route === route ? "nav-link nav-top active" : "nav-link nav-top"}
+              aria-current={item.route === route ? "page" : undefined}
+            >
+              {item.icon}
+              {item.label}
+            </a>
+          ))}
         </div>
         <div className="nav-section">
           <span className="nav-heading">
