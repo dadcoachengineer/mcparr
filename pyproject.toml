@@ -19,6 +19,8 @@ dependencies = [
     "mcp>=2.3,<3",
     "pydantic>=2.12",
     "pyyaml>=6.0.2",
+    "starlette>=0.48",
+    "uvicorn>=0.31.1",
 ]
 
 [project.scripts]

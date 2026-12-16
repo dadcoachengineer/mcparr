@@ -12,6 +12,42 @@ account.
 > **Status: pre-alpha.** Nothing is usable yet. The specification is [`docs/PRD.md`](docs/PRD.md); the
 > build follows its section 11.
 
+## Running
+
+MCParr keeps its state in one data directory: `--data-dir`, else `$MCPARR_DATA_DIR`, else
+`~/.config/mcparr` (`/config` in the container). It holds `config.yaml`, the `0600` credential file
+`credentials.json` (created at the first start, holding the per-install secret), and the shared
+database `mcparr.db`. A credential file that goes missing after the first start stops startup, rather
+than being replaced.
+
+| Command | What it does |
+|---|---|
+| `mcparr` | The server process: one HTTP port for MCP at `/mcp` (when switched on) and, later, the web interface. |
+| `mcparr --stdio` | MCP over standard input and output, for a local client that starts MCParr itself. Logs go to standard error. |
+| `mcparr check` | Validates `config.yaml`, the credential file and every credential reference, then exits. |
+| `mcparr token` | Creates the HTTP transport's bearer token. It is printed once and stored only as a hash. |
+
+The HTTP transport is off by default. To use it, set `server.http_transport.enabled: true` in
+`config.yaml`, run `mcparr token`, and give the client `Authorization: Bearer <token>`. The Host and
+Origin allowlists apply to the whole port. By default they admit only `localhost`. Set
+`server.allowed_hosts` and `server.allowed_origins`, or `MCPARR_ALLOWED_HOSTS` and
+`MCPARR_ALLOWED_ORIGINS` (comma-separated, and they win), to reach MCParr by another name.
+
+### Default port
+
+MCParr listens on **9797** by default. No Servarr app uses that port by default, for HTTP or HTTPS.
+Each app's defaults are in `src/NzbDrone.Core/Configuration/ConfigFileProvider.cs` of its
+repository's default branch (read 2026-12-16):
+
+| App | HTTP | HTTPS | Source |
+|---|---|---|---|
+| Sonarr | 8989 | 9898 | [Sonarr/Sonarr](https://github.com/Sonarr/Sonarr/blob/develop/src/NzbDrone.Core/Configuration/ConfigFileProvider.cs) |
+| Radarr | 7878 | 9898 | [Radarr/Radarr](https://github.com/Radarr/Radarr/blob/develop/src/NzbDrone.Core/Configuration/ConfigFileProvider.cs) |
+| Lidarr | 8686 | 6868 | [Lidarr/Lidarr](https://github.com/Lidarr/Lidarr/blob/develop/src/NzbDrone.Core/Configuration/ConfigFileProvider.cs) |
+| Readarr | 8787 | 6868 | [Readarr/Readarr](https://github.com/Readarr/Readarr/blob/develop/src/NzbDrone.Core/Configuration/ConfigFileProvider.cs) |
+| Prowlarr | 9696 | 6969 | [Prowlarr/Prowlarr](https://github.com/Prowlarr/Prowlarr/blob/develop/src/NzbDrone.Core/Configuration/ConfigFileProvider.cs) |
+| Whisparr | 6969 | 8008 | [Whisparr/Whisparr](https://github.com/Whisparr/Whisparr/blob/v2-develop/src/NzbDrone.Core/Configuration/ConfigFileProvider.cs) |
+
 ## Hard rules
 
 MCParr's hard rules (R1-R7) are in [`docs/PRD.md`, section 6](docs/PRD.md#6-hard-rules).

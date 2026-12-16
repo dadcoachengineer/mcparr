@@ -1,0 +1,344 @@
+"""The HTTP port: Host and Origin allowlists, and the bearer token at /mcp (section 8)."""
+
+from __future__ import annotations
+
+import json
+import socket
+from collections.abc import AsyncIterator, MutableMapping
+from pathlib import Path
+from typing import Any
+
+import anyio
+import httpx
+import httpx2
+import pytest
+import yaml
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+
+from mcparr.cli import main, serve_http, transport_health
+from mcparr.credentials import (
+    CREDENTIAL_FILE,
+    CredentialError,
+    CredentialFile,
+    new_mcp_token,
+    open_credential_file,
+    read_credential_file,
+    save_credential_file,
+)
+from mcparr.db import Database
+from mcparr.health import Health
+from mcparr.http import HttpApp, host_without_port
+from mcparr.kinds import KINDS
+from mcparr.runtime import Runtime, load_runtime
+from mcparr.service import McpService
+
+pytestmark = pytest.mark.anyio
+
+INITIALIZE = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": {"name": "test", "version": "1"},
+    },
+}
+MCP_HEADERS = {"accept": "application/json, text/event-stream", "content-type": "application/json"}
+
+
+def write_config(data_dir: Path, server: dict[str, Any]) -> None:
+    (data_dir / "config.yaml").write_text(yaml.safe_dump({"server": server}), encoding="utf-8")
+
+
+def load(data_dir: Path, env: dict[str, str] | None = None, create: bool = False) -> Runtime:
+    return load_runtime(
+        data_dir,
+        kinds={},
+        tools=frozenset({"stack_health"}),
+        env=env or {},
+        create_credentials=create,
+    )
+
+
+class Harness:
+    def __init__(self, data_dir: Path, server: dict[str, Any], *, token: bool = True) -> None:
+        write_config(data_dir, server)
+        credentials = open_credential_file(data_dir, create=True)
+        self.token: str | None = None
+        if token:
+            self.token, credentials = new_mcp_token(credentials)
+            save_credential_file(data_dir, credentials)
+        self.runtime = load(data_dir)
+        self.service = McpService(
+            runtime=self.runtime, kinds=KINDS, db=Database(data_dir / "mcparr.db"), health=Health()
+        )
+        self.app = HttpApp(self.service.server, lambda: self.runtime)
+
+    def auth(self) -> dict[str, str]:
+        return {"authorization": f"Bearer {self.token}"}
+
+
+@pytest.fixture
+async def harness(tmp_path: Path) -> AsyncIterator[Harness]:
+    h = Harness(tmp_path, {"http_transport": {"enabled": True}})
+    async with h.app.lifespan():
+        yield h
+
+
+def client(h: Harness, host: str = "localhost:9797") -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=h.app), base_url=f"http://{host}")
+
+
+@pytest.mark.parametrize(
+    ("header", "host"),
+    [
+        ("localhost", "localhost"),
+        ("localhost:9797", "localhost"),
+        ("LOCALHOST:1", "localhost"),
+        ("[::1]:9797", "::1"),
+        ("[::1]", "::1"),
+        ("192.0.2.5:80", "192.0.2.5"),
+        ("localhost:", None),
+        ("localhost:abc", None),
+        ("[::1", None),
+        ("a:b:c", None),
+        ("user@localhost", None),
+        ("", None),
+    ],
+)
+def test_host_without_port(header: str, host: str | None) -> None:
+    assert host_without_port(header) == host
+
+
+async def test_a_good_request_reaches_mcp(harness: Harness) -> None:
+    async with client(harness) as c:
+        response = await c.post("/mcp", json=INITIALIZE, headers={**MCP_HEADERS, **harness.auth()})
+    assert response.status_code == 200
+    assert '"serverInfo"' in response.text
+
+
+@pytest.mark.parametrize("host", ["evil.example:9797", "127.0.0.1:9797", "localhost.:9797"])
+async def test_a_host_off_the_list_is_refused_everywhere(harness: Harness, host: str) -> None:
+    async with client(harness, host) as c:
+        for path in ["/mcp", "/", "/api/v1/status"]:
+            response = await c.post(
+                path, json=INITIALIZE, headers={**MCP_HEADERS, **harness.auth()}
+            )
+            assert response.status_code == 403
+            assert response.text == "Host not allowed\n"
+
+
+@pytest.mark.parametrize(
+    "origin",
+    ["http://evil.example", "null", "http://localhost:9798", "file://", "http://localhost"],
+)
+async def test_an_origin_off_the_list_is_refused_with_403(harness: Harness, origin: str) -> None:
+    async with client(harness) as c:
+        response = await c.post(
+            "/mcp", json=INITIALIZE, headers={**MCP_HEADERS, **harness.auth(), "origin": origin}
+        )
+    assert response.status_code == 403
+    assert response.text == "Origin not allowed\n"
+
+
+async def test_the_servers_own_origin_passes(harness: Harness) -> None:
+    async with client(harness) as c:
+        response = await c.post(
+            "/mcp",
+            json=INITIALIZE,
+            headers={**MCP_HEADERS, **harness.auth(), "origin": "http://localhost:9797"},
+        )
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "authorization",
+    [None, "Bearer", "Bearer wrong", "Basic dXNlcjpwYXNz", "bearer", "Token x"],
+)
+async def test_mcp_needs_the_bearer_token(harness: Harness, authorization: str | None) -> None:
+    headers = dict(MCP_HEADERS)
+    if authorization is not None:
+        headers["authorization"] = authorization
+    async with client(harness) as c:
+        response = await c.post("/mcp", json=INITIALIZE, headers=headers)
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == 'Bearer realm="mcparr"'
+
+
+async def test_the_scheme_is_case_insensitive(harness: Harness) -> None:
+    async with client(harness) as c:
+        response = await c.post(
+            "/mcp",
+            json=INITIALIZE,
+            headers={**MCP_HEADERS, "authorization": f"BEARER {harness.token}"},
+        )
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize("path", ["/", "/mcp/", "/mcpx", "/api/v1", "/MCP"])
+async def test_other_paths_are_not_found(harness: Harness, path: str) -> None:
+    async with client(harness) as c:
+        response = await c.get(path, headers=harness.auth())
+    assert response.status_code == 404
+
+
+async def _raw(app: HttpApp, headers: list[tuple[bytes, bytes]]) -> int:
+    sent: list[MutableMapping[str, Any]] = []
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message: MutableMapping[str, Any]) -> None:
+        sent.append(message)
+
+    scope = {"type": "http", "method": "GET", "path": "/mcp", "headers": headers}
+    await app(scope, receive, send)
+    return int(sent[0]["status"])
+
+
+async def test_a_missing_or_doubled_host_header_is_refused(harness: Harness) -> None:
+    assert await _raw(harness.app, []) == 403
+    assert await _raw(harness.app, [(b"host", b"localhost"), (b"host", b"evil.example")]) == 403
+
+
+async def test_a_doubled_origin_header_is_refused(harness: Harness) -> None:
+    origin = (b"origin", b"http://localhost:9797")
+    assert await _raw(harness.app, [(b"host", b"localhost"), origin, origin]) == 403
+
+
+async def test_a_websocket_is_closed(harness: Harness) -> None:
+    sent: list[MutableMapping[str, Any]] = []
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "websocket.connect"}
+
+    async def send(message: MutableMapping[str, Any]) -> None:
+        sent.append(message)
+
+    await harness.app({"type": "websocket", "path": "/mcp", "headers": []}, receive, send)
+    assert sent == [{"type": "websocket.close", "code": 1008}]
+
+
+async def test_a_switched_off_transport_is_not_found(tmp_path: Path) -> None:
+    h = Harness(tmp_path, {"http_transport": {"enabled": False}})
+    async with h.app.lifespan(), client(h) as c:
+        response = await c.post("/mcp", json=INITIALIZE, headers={**MCP_HEADERS, **h.auth()})
+    assert response.status_code == 404
+
+
+async def test_without_a_token_every_client_is_refused(tmp_path: Path) -> None:
+    h = Harness(tmp_path, {"http_transport": {"enabled": True}}, token=False)
+    async with h.app.lifespan(), client(h) as c:
+        response = await c.post(
+            "/mcp", json=INITIALIZE, headers={**MCP_HEADERS, "authorization": "Bearer "}
+        )
+    assert response.status_code == 401
+    health = Health()
+    transport_health(h.runtime, health)
+    assert "run `mcparr token`" in health.messages()[0].message
+
+
+async def test_url_base_and_environment_allowlists(tmp_path: Path) -> None:
+    h = Harness(tmp_path, {"http_transport": {"enabled": True}, "url_base": "/mcparr"})
+    h.runtime = load(
+        tmp_path,
+        {
+            "MCPARR_ALLOWED_HOSTS": "mcparr.example.com",
+            "MCPARR_ALLOWED_ORIGINS": "https://mcparr.example.com",
+        },
+    )
+    headers = {**MCP_HEADERS, **h.auth(), "origin": "https://mcparr.example.com"}
+    async with h.app.lifespan():
+        async with client(h, "mcparr.example.com") as c:
+            assert (await c.post("/mcp", json=INITIALIZE, headers=headers)).status_code == 404
+            response = await c.post("/mcparr/mcp", json=INITIALIZE, headers=headers)
+            assert response.status_code == 200
+        async with client(h) as c:
+            response = await c.post("/mcparr/mcp", json=INITIALIZE, headers=headers)
+            assert response.status_code == 403
+
+
+def test_the_token_is_kept_only_as_a_hash(tmp_path: Path) -> None:
+    credentials = open_credential_file(tmp_path, create=True)
+    token, updated = new_mcp_token(credentials)
+    save_credential_file(tmp_path, updated)
+    stored = (tmp_path / CREDENTIAL_FILE).read_text()
+    assert token not in stored
+    reread = read_credential_file(tmp_path / CREDENTIAL_FILE)
+    assert reread.mcp_token_matches(token)
+    assert not reread.mcp_token_matches(token + "x")
+    assert not CredentialFile(b"s" * 32).mcp_token_matches(token)
+    assert token not in repr(reread)
+    assert reread.install_secret == credentials.install_secret
+
+
+@pytest.mark.parametrize("value", ["abc", "A" * 64, 5])
+def test_an_invalid_token_hash_stops_startup(tmp_path: Path, value: object) -> None:
+    path = tmp_path / CREDENTIAL_FILE
+    data = {"version": 1, "install_secret": "A" * 43 + "=", "mcp_token_sha256": value}
+    path.write_text(json.dumps(data))
+    path.chmod(0o600)
+    with pytest.raises(CredentialError, match="MCP token hash"):
+        read_credential_file(path)
+
+
+def test_the_token_command_prints_once_and_replaces_the_old_token(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["token", "--data-dir", str(tmp_path)], env={}) == 0
+    first = capsys.readouterr()
+    token = first.out.strip()
+    assert len(token) >= 40
+    assert "shown once" in first.err
+    assert main(["token", "--data-dir", str(tmp_path)], env={}) == 0
+    second = capsys.readouterr().out.strip()
+    credentials = read_credential_file(tmp_path / CREDENTIAL_FILE)
+    assert credentials.mcp_token_matches(second)
+    assert not credentials.mcp_token_matches(token)
+
+
+def _free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+async def test_the_server_process_end_to_end(tmp_path: Path) -> None:
+    port = _free_port()
+    write_config(
+        tmp_path,
+        {
+            "port": port,
+            "http_transport": {"enabled": True},
+            "allowed_hosts": ["127.0.0.1"],
+        },
+    )
+    open_credential_file(tmp_path, create=True)
+    token, credentials = new_mcp_token(open_credential_file(tmp_path, create=False))
+    save_credential_file(tmp_path, credentials)
+    stop = anyio.Event()
+    async with anyio.create_task_group() as group:
+        group.start_soon(lambda: serve_http(tmp_path, kinds=KINDS, env={}, stop=stop))
+        url = f"http://127.0.0.1:{port}/mcp"
+        with anyio.fail_after(30):
+            while True:
+                try:
+                    async with httpx.AsyncClient() as probe:
+                        await probe.get(url)
+                    break
+                except httpx.ConnectError:
+                    await anyio.sleep(0.05)
+            http = httpx2.AsyncClient(headers={"authorization": f"Bearer {token}"})
+            async with http, Client(streamable_http_client(url, http_client=http)) as mcp_client:
+                tools = (await mcp_client.list_tools()).tools
+                result = await mcp_client.call_tool("stack_health", {})
+            async with httpx.AsyncClient() as anonymous:
+                refused = await anonymous.post(url, json=INITIALIZE, headers=MCP_HEADERS)
+        stop.set()
+    assert [t.name for t in tools] == ["stack_health"]
+    assert result.structured_content is not None
+    assert refused.status_code == 401
+    db = Database(tmp_path / "mcparr.db")
+    assert [e.tool for e in db.recent_activity()] == ["stack_health"]

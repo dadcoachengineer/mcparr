@@ -71,9 +71,9 @@ def test_a_data_dir_that_is_a_file_is_refused(
     assert "FileExistsError" in capsys.readouterr().err
 
 
-def test_no_mode_prints_usage(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main([], env={}) == 2
-    assert "--stdio" in capsys.readouterr().err
+def test_stdio_does_not_combine_with_a_command(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--stdio", "check"], env={}) == 2
+    assert "does not combine" in capsys.readouterr().err
 
 
 @pytest.mark.anyio

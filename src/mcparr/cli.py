@@ -1,9 +1,14 @@
 """The ``mcparr`` command.
 
+- ``mcparr``: the server process. It serves the HTTP port (section 8): MCP at ``/mcp`` when the
+  HTTP transport is switched on, behind the Host and Origin allowlists and a bearer token. It
+  prunes the shared database by the retention settings.
 - ``mcparr --stdio``: serve MCP over standard input and output, for a local client that starts
   MCParr itself. Its log goes to standard error and the shared database, never to standard output.
 - ``mcparr check``: validate the configuration, the credential file and every reference, as startup
   does, and exit 0 if they load.
+- ``mcparr token``: create a new bearer token for the HTTP transport. It is printed once and kept
+  only as a hash; a running server picks it up at its next reload.
 
 The data directory is ``--data-dir``, else ``$MCPARR_DATA_DIR``, else ``mcparr`` in the user's
 config directory. It is created with mode ``0700`` if missing.
@@ -13,21 +18,31 @@ from __future__ import annotations
 
 import argparse
 import functools
+import ipaddress
+import logging
 import os
+import sqlite3
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Final
 
 import anyio
+import uvicorn
 from mcp.server.stdio import stdio_server
 
 from mcparr import __version__
 from mcparr.applog import configure_logging
 from mcparr.config import ConfigError
-from mcparr.credentials import CredentialError
+from mcparr.credentials import (
+    CredentialError,
+    new_mcp_token,
+    open_credential_file,
+    save_credential_file,
+)
 from mcparr.db import Database, DatabaseError
-from mcparr.health import Health
+from mcparr.health import Health, Severity
+from mcparr.http import HttpApp
 from mcparr.kinds import KINDS, ServiceKind
 from mcparr.reload import Reloader
 from mcparr.runtime import Runtime, is_new_data_dir, load_runtime, watch_candidates
@@ -35,8 +50,12 @@ from mcparr.service import McpService, build_registry
 from mcparr.tools.stack import StackSources
 
 ENV_DATA_DIR: Final = "MCPARR_DATA_DIR"
+HTTP_HEALTH_KEY: Final = "http:token"
+PRUNE_INTERVAL_SECONDS: Final = 3600.0
 DATABASE_FILE: Final = "mcparr.db"
 EXIT_CONFIG: Final = 2
+
+_log = logging.getLogger("mcparr.cli")
 
 
 def default_data_dir(env: Mapping[str, str]) -> Path:
@@ -59,7 +78,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"mcparr {__version__}")
     parser.add_argument("--data-dir", type=Path, help=f"data directory (default: ${ENV_DATA_DIR})")
     parser.add_argument("--stdio", action="store_true", help="serve MCP over stdin and stdout")
-    parser.add_argument("command", nargs="?", choices=["check"], help="check: validate and exit")
+    parser.add_argument(
+        "command",
+        nargs="?",
+        choices=["check", "token"],
+        help="check: validate and exit; token: create the HTTP transport's bearer token",
+    )
     return parser
 
 
@@ -112,6 +136,101 @@ async def serve_stdio(
         group.cancel_scope.cancel()
 
 
+def transport_health(runtime: Runtime, health: Health) -> None:
+    """Raise a health message when the HTTP transport is on but has no token to accept."""
+    server = runtime.config.server
+    if server.http_transport.enabled and runtime.credentials.mcp_token_sha256 is None:
+        health.set(
+            HTTP_HEALTH_KEY,
+            Severity.ERROR,
+            "the HTTP transport is on but has no bearer token, so it refuses every client: "
+            "run `mcparr token`",
+        )
+    else:
+        health.clear(HTTP_HEALTH_KEY)
+
+
+async def _prune_forever(db: Database, runtime: Callable[[], Runtime]) -> None:
+    while True:
+        server = runtime().config.server
+        try:
+            await anyio.to_thread.run_sync(
+                functools.partial(
+                    db.prune,
+                    activity_days=server.activity_retention_days,
+                    log_days=server.log_retention_days,
+                )
+            )
+        except (DatabaseError, sqlite3.Error):
+            _log.exception("database not pruned")
+        await anyio.sleep(PRUNE_INTERVAL_SECONDS)
+
+
+async def serve_http(
+    data_dir: Path,
+    *,
+    kinds: Mapping[str, ServiceKind],
+    env: Mapping[str, str],
+    stop: anyio.Event | None = None,
+) -> None:
+    """Run the server process until it is stopped by a signal or, in tests, by ``stop``."""
+    runtime = _load(data_dir, kinds, env, first_start=True)
+    db = Database(data_dir / DATABASE_FILE)
+    log = configure_logging(
+        db, process="server", level=runtime.config.server.log_level, stdio=False
+    )
+    health = Health()
+    service = McpService(runtime=runtime, kinds=kinds, db=db, health=health)
+    app = HttpApp(service.server, lambda: service.runtime)
+    transport_health(runtime, health)
+
+    def use(new: Runtime) -> None:
+        service.use(new)
+        transport_health(new, health)
+
+    reloader = Reloader(
+        runtime,
+        lambda: _load(data_dir, kinds, env),
+        use,
+        health,
+        watch=lambda: watch_candidates(data_dir),
+        notify=service.notify_tools_changed,
+    )
+    settings = runtime.config.server
+    if ipaddress.ip_address(settings.bind).is_unspecified and runtime.allowed_hosts.source == (
+        "default"
+    ):
+        log.warning(
+            "bound to every address, but the Host allowlist holds only localhost: set "
+            "server.allowed_hosts or MCPARR_ALLOWED_HOSTS to reach MCParr by another name"
+        )
+    server = uvicorn.Server(
+        uvicorn.Config(
+            app,
+            host=settings.bind,
+            port=settings.port,
+            lifespan="on",
+            log_config=None,
+            access_log=False,
+            proxy_headers=False,
+            server_header=False,
+        )
+    )
+
+    async def stop_on(event: anyio.Event) -> None:
+        await event.wait()
+        server.should_exit = True
+
+    log.info("mcparr %s serving on %s port %d", __version__, settings.bind, settings.port)
+    async with anyio.create_task_group() as group:
+        group.start_soon(reloader.run)
+        group.start_soon(_prune_forever, db, lambda: service.runtime)
+        if stop is not None:
+            group.start_soon(stop_on, stop)
+        await server.serve()
+        group.cancel_scope.cancel()
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -121,9 +240,9 @@ def main(
     args = _parser().parse_args(argv)
     environment = dict(os.environ) if env is None else env
     data_dir: Path = args.data_dir or default_data_dir(environment)
-    if args.command is None and not args.stdio:
+    if args.command is not None and args.stdio:
         _parser().print_usage(sys.stderr)
-        sys.stderr.write("mcparr: give --stdio (the HTTP server is not available yet) or check\n")
+        sys.stderr.write(f"mcparr: --stdio does not combine with {args.command}\n")
         return EXIT_CONFIG
     try:
         _prepare(data_dir)
@@ -132,7 +251,18 @@ def main(
             instances = len(runtime.config.instances)
             sys.stdout.write(f"configuration is valid: {instances} instances\n")
             return 0
-        anyio.run(functools.partial(serve_stdio, data_dir, kinds=kinds, env=environment))
+        if args.command == "token":
+            credentials = open_credential_file(data_dir, create=is_new_data_dir(data_dir))
+            token, updated = new_mcp_token(credentials)
+            save_credential_file(data_dir, updated)
+            sys.stdout.write(f"{token}\n")
+            sys.stderr.write(
+                "mcparr: this is the HTTP transport's new bearer token. It is shown once and "
+                "stored only as a hash; any earlier token no longer works.\n"
+            )
+            return 0
+        serve = serve_stdio if args.stdio else serve_http
+        anyio.run(functools.partial(serve, data_dir, kinds=kinds, env=environment))
     except (ConfigError, CredentialError, DatabaseError) as error:
         sys.stderr.write(f"mcparr: {error}\n")
         return EXIT_CONFIG
