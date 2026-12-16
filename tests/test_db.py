@@ -1,0 +1,135 @@
+"""The shared database: WAL across processes, activity, logs, login rejections (R1), bindings."""
+
+import sqlite3
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from mcparr.db import ActivityEntry, Database, DatabaseError
+
+
+@pytest.fixture
+def db(tmp_path: Path) -> Database:
+    return Database(tmp_path / "mcparr.db")
+
+
+def test_database_is_private_and_in_wal_mode(db: Database) -> None:
+    assert stat.S_IMODE(db.path.stat().st_mode) == 0o600
+    conn = sqlite3.connect(db.path)
+    try:
+        assert conn.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+    finally:
+        conn.close()
+
+
+def test_reopening_keeps_data(db: Database) -> None:
+    db.add_log(time=1.0, level="info", logger="mcparr", process="server", message="hello")
+    again = Database(db.path)
+    assert [r.message for r in again.logs_after()] == ["hello"]
+
+
+def test_unknown_schema_version_is_refused(db: Database) -> None:
+    conn = sqlite3.connect(db.path)
+    conn.execute("UPDATE meta SET value = '99' WHERE key = 'schema_version'")
+    conn.commit()
+    conn.close()
+    with pytest.raises(DatabaseError, match="schema version 99"):
+        Database(db.path)
+
+
+def test_unopenable_database_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(DatabaseError, match="cannot be opened"):
+        Database(tmp_path / "missing-dir" / "mcparr.db")
+
+
+def test_activity(db: Database) -> None:
+    entry = ActivityEntry(10.0, "claude", "fakearr_queue", "main", '{"limit": 5}', "ok", 12, 340)
+    db.add_activity(entry)
+    db.add_activity(ActivityEntry(11.0, "claude", "stack_health", None, "{}", "ok", 3, 20))
+    assert db.recent_activity(limit=1)[0].tool == "stack_health"
+    assert db.recent_activity()[1] == entry
+
+
+def test_logs_after_reads_in_order(db: Database) -> None:
+    for i in range(5):
+        db.add_log(time=float(i), level="info", logger="mcparr", process="p", message=f"m{i}")
+    first = db.logs_after(limit=2)
+    assert [r.message for r in first] == ["m0", "m1"]
+    assert [r.message for r in db.logs_after(first[-1].id)] == ["m2", "m3", "m4"]
+
+
+def test_login_rejection_is_keyed_by_credential(db: Database) -> None:
+    assert not db.is_login_rejected("qbt", "hmac-a")
+    db.record_login_rejection("qbt", "hmac-a")
+    assert db.is_login_rejected("qbt", "hmac-a")
+    assert not db.is_login_rejected("qbt", "hmac-b")
+    assert not db.is_login_rejected("other", "hmac-a")
+    db.record_login_rejection("qbt", "hmac-b")
+    assert not db.is_login_rejected("qbt", "hmac-a")
+    assert db.is_login_rejected("qbt", "hmac-b")
+    db.clear_login_rejection("qbt")
+    assert not db.is_login_rejected("qbt", "hmac-b")
+
+
+def test_a_rejection_recorded_by_one_process_is_seen_by_another(db: Database) -> None:
+    code = (
+        "import sys; from pathlib import Path; from mcparr.db import Database;"
+        "Database(Path(sys.argv[1])).record_login_rejection('qbt', 'hmac-a')"
+    )
+    subprocess.run([sys.executable, "-c", code, str(db.path)], check=True, timeout=60)
+    assert db.is_login_rejected("qbt", "hmac-a")
+
+
+def test_several_processes_write_at_once(db: Database) -> None:
+    code = (
+        "import sys; from pathlib import Path; from mcparr.db import Database;"
+        "d = Database(Path(sys.argv[1]));"
+        "[d.add_log(time=float(i), level='info', logger='x', process=sys.argv[2], message=str(i))"
+        " for i in range(50)]"
+    )
+    procs = [
+        subprocess.Popen([sys.executable, "-c", code, str(db.path), f"p{n}"]) for n in range(6)
+    ]
+    assert all(proc.wait(timeout=120) == 0 for proc in procs)
+    assert len(db.logs_after(limit=10_000)) == 300
+
+
+def test_bindings(db: Database) -> None:
+    assert not db.is_bound("stored:main.api_key", "http://192.0.2.10:8989")
+    db.confirm_binding("stored:main.api_key", "http://192.0.2.10:8989")
+    db.confirm_binding("stored:main.api_key", "http://192.0.2.10:8989")
+    assert db.is_bound("stored:main.api_key", "http://192.0.2.10:8989")
+    assert not db.is_bound("stored:main.api_key", "http://192.0.2.11:8989")
+    db.remove_bindings("stored:main.api_key")
+    assert not db.is_bound("stored:main.api_key", "http://192.0.2.10:8989")
+
+
+def test_prune_by_retention(db: Database) -> None:
+    day = 86400.0
+    now = 100 * day
+    db.add_activity(ActivityEntry(now - 31 * day, "c", "t", None, "{}", "ok", 1, 1))
+    db.add_activity(ActivityEntry(now - 29 * day, "c", "t", None, "{}", "ok", 1, 1))
+    db.add_log(time=now - 15 * day, level="info", logger="x", process="p", message="old")
+    db.add_log(time=now - 13 * day, level="info", logger="x", process="p", message="new")
+    db.prune(activity_days=30, log_days=14, now=now)
+    assert [e.time for e in db.recent_activity()] == [now - 29 * day]
+    assert [r.message for r in db.logs_after()] == ["new"]
+
+
+def _insert_twice(db: Database) -> None:
+    with db._connect() as conn:
+        conn.execute("INSERT INTO meta (key, value) VALUES ('x', '1')")
+        conn.execute("INSERT INTO meta (key, value) VALUES ('x', '2')")
+
+
+def test_failed_transaction_is_rolled_back(db: Database) -> None:
+    with pytest.raises(sqlite3.IntegrityError):
+        _insert_twice(db)
+    conn = sqlite3.connect(db.path)
+    try:
+        assert conn.execute("SELECT value FROM meta WHERE key = 'x'").fetchone() is None
+    finally:
+        conn.close()

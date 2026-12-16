@@ -1,0 +1,355 @@
+"""MCParr's configuration file, ``config.yaml`` in the data directory (PRD sections 7 and 8).
+
+Loading is strict (PRD rule R6): an unknown key, an unknown instance kind, an unknown tool name in
+the allowlist, or an invalid value stops startup with a message naming the problem. The instance
+kinds and tool names are passed in by the caller, so this module does not depend on any service
+module.
+
+``MCPARR_ALLOWED_HOSTS`` and ``MCPARR_ALLOWED_ORIGINS`` (comma-separated) win over the file, so a
+locked-out interface can be fixed without it; :func:`effective_allowlists` says where each list's
+value comes from.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from typing import Annotated, Any, Final, Literal
+
+import yaml
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+
+CONFIG_FILE: Final = "config.yaml"
+# Chosen to differ from every Servarr app's default port (Sonarr 8989, Radarr 7878, Lidarr 8686,
+# Readarr 8787, Prowlarr 9696, Whisparr 6969; each app's ConfigFileProvider.cs, read 2026-12-16).
+DEFAULT_PORT: Final = 9797
+ENV_ALLOWED_HOSTS: Final = "MCPARR_ALLOWED_HOSTS"
+ENV_ALLOWED_ORIGINS: Final = "MCPARR_ALLOWED_ORIGINS"
+
+_NAME = r"^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+_HOSTNAME = re.compile(
+    r"(?=.{1,253}\Z)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*"
+)
+_ENV_NAME = r"^[A-Za-z_][A-Za-z0-9_]*$"
+
+
+class ConfigError(Exception):
+    """The configuration is invalid; the message says where and why, never a credential value."""
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class LogLevel(StrEnum):
+    DEBUG = "debug"
+    INFO = "info"
+    WARNING = "warning"
+    ERROR = "error"
+
+
+class HttpTransport(_Strict):
+    """The MCP Streamable HTTP transport at ``/mcp``. Its bearer token is kept as a hash
+    elsewhere."""
+
+    enabled: bool = False
+
+
+def _normalize_host(value: str) -> str:
+    host = value.strip().lower()
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        pass
+    if not _HOSTNAME.fullmatch(host):
+        raise ValueError(f"not a host name or address (no port, no scheme): {value!r}")
+    return host
+
+
+def _normalize_origin(value: str) -> str:
+    match = re.fullmatch(
+        r"(https?)://(\[[^\]]+\]|[^/:\[\]@]+)(?::(\d{1,5}))?/?", value.strip(), re.I
+    )
+    if not match:
+        raise ValueError(f"not an origin (scheme://host[:port]): {value!r}")
+    scheme = match.group(1).lower()
+    host = _normalize_host(match.group(2))
+    port = int(match.group(3)) if match.group(3) else (443 if scheme == "https" else 80)
+    if not 0 < port < 65536:
+        raise ValueError(f"port out of range in origin: {value!r}")
+    shown_host = f"[{host}]" if ":" in host else host
+    return f"{scheme}://{shown_host}:{port}"
+
+
+def normalize_hosts(values: list[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(_normalize_host(v) for v in values))
+
+
+def normalize_origins(values: list[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(_normalize_origin(v) for v in values))
+
+
+class Server(_Strict):
+    bind: str = "127.0.0.1"
+    port: Annotated[int, Field(ge=1, le=65535)] = DEFAULT_PORT
+    url_base: str = ""
+    allowed_hosts: tuple[str, ...] | None = None
+    allowed_origins: tuple[str, ...] | None = None
+    http_transport: HttpTransport = HttpTransport()
+    log_level: LogLevel = LogLevel.INFO
+    activity_retention_days: Annotated[int, Field(ge=1, le=3650)] = 30
+    log_retention_days: Annotated[int, Field(ge=1, le=3650)] = 14
+
+    @field_validator("bind")
+    @classmethod
+    def _bind(cls, value: str) -> str:
+        try:
+            return str(ipaddress.ip_address(value))
+        except ValueError as error:
+            raise ValueError("bind must be an IP address, such as 127.0.0.1 or 0.0.0.0") from error
+
+    @field_validator("url_base")
+    @classmethod
+    def _url_base(cls, value: str) -> str:
+        value = value.strip().rstrip("/")
+        if value and not re.fullmatch(r"(?:/[A-Za-z0-9._~-]+)+", value):
+            raise ValueError("url_base must be empty or a path such as /mcparr")
+        return value
+
+    @field_validator("allowed_hosts", mode="before")
+    @classmethod
+    def _hosts(cls, value: object) -> object:
+        return normalize_hosts(value) if isinstance(value, list) else value
+
+    @field_validator("allowed_origins", mode="before")
+    @classmethod
+    def _origins(cls, value: object) -> object:
+        return normalize_origins(value) if isinstance(value, list) else value
+
+
+class ToolDefault(StrEnum):
+    ENABLED = "enabled"
+    DISABLED = "disabled"
+
+
+class Tools(_Strict):
+    """The tool allowlist: ``default`` applies to every tool not named in ``overrides``."""
+
+    default: ToolDefault = ToolDefault.ENABLED
+    overrides: Mapping[str, ToolDefault] = Field(default_factory=dict)
+
+    def is_enabled(self, tool: str) -> bool:
+        return self.overrides.get(tool, self.default) is ToolDefault.ENABLED
+
+
+class EnvReference(_Strict):
+    env: Annotated[str, Field(pattern=_ENV_NAME)]
+
+    @property
+    def identity(self) -> str:
+        return f"env:{self.env}"
+
+
+class FileFormat(StrEnum):
+    RAW = "raw"
+    DOTENV = "dotenv"
+    YAML = "yaml"
+
+
+class FileReference(_Strict):
+    file: Path
+    format: FileFormat = FileFormat.RAW
+    key: str | None = None
+
+    @model_validator(mode="after")
+    def _key_matches_format(self) -> FileReference:
+        if not self.file.is_absolute():
+            raise ValueError("a credential file reference needs an absolute path")
+        if self.format is FileFormat.RAW and self.key is not None:
+            raise ValueError("a raw credential file takes no key")
+        if self.format is not FileFormat.RAW and not self.key:
+            raise ValueError(f"a {self.format.value} credential file needs a key")
+        if self.format is FileFormat.DOTENV and not re.fullmatch(
+            r"[A-Za-z_][A-Za-z0-9_]*", self.key or ""
+        ):
+            raise ValueError("a dotenv key is a variable name")
+        if self.format is FileFormat.YAML and not re.fullmatch(
+            r"[^.\s]+(?:\.[^.\s]+)*", self.key or ""
+        ):
+            raise ValueError("a yaml key is a dotted path such as qbt.pass")
+        return self
+
+    @property
+    def identity(self) -> str:
+        suffix = f"#{self.key}" if self.key else ""
+        return f"file:{self.file}{suffix}"
+
+
+class StoredCredential(_Strict):
+    """A credential part kept in the credential file, entered through the web interface."""
+
+    stored: Literal[True]
+
+
+type CredentialSource = EnvReference | FileReference | StoredCredential
+
+
+class Instance(_Strict):
+    kind: str
+    name: Annotated[str, Field(pattern=_NAME)]
+    url: str | None = None
+    enabled: bool = True
+    credential: Mapping[str, CredentialSource] = Field(default_factory=dict)
+    options: Mapping[str, Any] = Field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class KindSchema:
+    """What a service kind accepts in an instance: its credential parts and its options model.
+
+    ``url_required`` is false for a kind read only from mounted files.
+    """
+
+    name: str
+    credential_parts: frozenset[str]
+    required_parts: frozenset[str]
+    options: type[BaseModel]
+    url_required: bool = True
+
+
+class Config(_Strict):
+    server: Server = Server()
+    tools: Tools = Tools()
+    instances: tuple[Instance, ...] = ()
+
+
+@dataclass(frozen=True)
+class Allowlist:
+    values: tuple[str, ...]
+    source: Literal["default", "config", "environment"]
+
+
+def _validate_instances(config: Config, kinds: Mapping[str, KindSchema]) -> None:
+    seen: set[str] = set()
+    for index, instance in enumerate(config.instances):
+        where = f"instances[{index}] ({instance.name})"
+        if instance.name in seen:
+            raise ConfigError(f"{where}: instance name used twice")
+        seen.add(instance.name)
+        schema = kinds.get(instance.kind)
+        if schema is None:
+            raise ConfigError(f"{where}: unknown kind {instance.kind!r}")
+        if schema.url_required:
+            if instance.url is None:
+                raise ConfigError(f"{where}: url is required for {instance.kind}")
+            if not re.fullmatch(r"https?://[^/\s?#@]+(?:/[^\s?#]*)?", instance.url, re.I):
+                raise ConfigError(
+                    f"{where}: url must be http(s)://host[:port][/base], with no user or query"
+                )
+        elif instance.url is not None:
+            raise ConfigError(f"{where}: {instance.kind} is read from files and takes no url")
+        unknown = set(instance.credential) - schema.credential_parts
+        if unknown:
+            raise ConfigError(f"{where}: unknown credential parts {sorted(unknown)}")
+        missing = schema.required_parts - set(instance.credential)
+        if missing:
+            raise ConfigError(f"{where}: missing credential parts {sorted(missing)}")
+        try:
+            schema.options.model_validate(dict(instance.options))
+        except ValidationError as error:
+            raise ConfigError(f"{where}: invalid options: {_first_error(error)}") from None
+
+
+def _first_error(error: ValidationError) -> str:
+    first = error.errors()[0]
+    location = ".".join(str(part) for part in first["loc"]) or "(root)"
+    return f"{location}: {first['msg']}"
+
+
+def parse_config(data: object, *, kinds: Mapping[str, KindSchema], tools: frozenset[str]) -> Config:
+    """Validate parsed YAML against the schema, the known kinds and the known tool names."""
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        raise ConfigError("config.yaml must hold a mapping")
+    try:
+        config = Config.model_validate(data)
+    except ValidationError as error:
+        raise ConfigError(f"config.yaml: {_first_error(error)}") from None
+    unknown_tools = set(config.tools.overrides) - tools
+    if unknown_tools:
+        raise ConfigError(
+            f"config.yaml: tools.overrides names unknown tools {sorted(unknown_tools)}"
+        )
+    _validate_instances(config, kinds)
+    return config
+
+
+def load_config(path: Path, *, kinds: Mapping[str, KindSchema], tools: frozenset[str]) -> Config:
+    """Read and validate ``config.yaml``. A missing file means the defaults."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return parse_config({}, kinds=kinds, tools=tools)
+    except (OSError, UnicodeDecodeError) as error:
+        raise ConfigError(f"config.yaml cannot be read: {type(error).__name__}") from None
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as error:
+        mark = getattr(error, "problem_mark", None)
+        where = f" at line {mark.line + 1}" if mark is not None else ""
+        raise ConfigError(f"config.yaml is not valid YAML{where}") from None
+    return parse_config(data, kinds=kinds, tools=tools)
+
+
+def _from_env(env: Mapping[str, str], name: str) -> list[str] | None:
+    raw = env.get(name)
+    if raw is None:
+        return None
+    return [part for part in (p.strip() for p in raw.split(",")) if part]
+
+
+def effective_allowlists(config: Config, env: Mapping[str, str]) -> tuple[Allowlist, Allowlist]:
+    """The Host and Origin allowlists in force, and where each comes from.
+
+    Defaults: the Host list holds only ``localhost``; the Origin list only the server's own origins
+    at ``localhost``. The environment wins over the file. Raises :class:`ConfigError` on a bad
+    value.
+    """
+    try:
+        env_hosts = _from_env(env, ENV_ALLOWED_HOSTS)
+        env_origins = _from_env(env, ENV_ALLOWED_ORIGINS)
+        hosts = (
+            Allowlist(normalize_hosts(env_hosts), "environment")
+            if env_hosts is not None
+            else Allowlist(config.server.allowed_hosts, "config")
+            if config.server.allowed_hosts is not None
+            else Allowlist(("localhost",), "default")
+        )
+        port = config.server.port
+        origins = (
+            Allowlist(normalize_origins(env_origins), "environment")
+            if env_origins is not None
+            else Allowlist(config.server.allowed_origins, "config")
+            if config.server.allowed_origins is not None
+            else Allowlist(
+                normalize_origins([f"http://localhost:{port}", f"https://localhost:{port}"]),
+                "default",
+            )
+        )
+    except ValueError as error:
+        raise ConfigError(f"allowlist: {error}") from None
+    return hosts, origins

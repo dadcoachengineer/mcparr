@@ -1,0 +1,92 @@
+"""MCParr's own log: redacted everywhere; stdio processes never write to standard output."""
+
+import io
+import logging
+from pathlib import Path
+
+import pytest
+
+from mcparr.applog import configure_logging
+from mcparr.db import Database
+from mcparr.health import Health, Severity
+
+
+@pytest.fixture
+def db(tmp_path: Path) -> Database:
+    return Database(tmp_path / "mcparr.db")
+
+
+def test_records_are_redacted_in_the_database_and_the_console(db: Database) -> None:
+    stream = io.StringIO()
+    logger = configure_logging(db, process="server", level="info", stdio=False, stream=stream)
+    logger.getChild("test").info("calling http://192.0.2.10/api?apikey=%s", "fake-api-key-0000")
+    [record] = db.logs_after()
+    assert "fake-api-key-0000" not in record.message
+    assert "192.0.2.10" not in record.message
+    assert (record.level, record.logger, record.process) == ("info", "mcparr.test", "server")
+    assert "fake-api-key-0000" not in stream.getvalue()
+    assert "apikey=[REDACTED]" in stream.getvalue()
+
+
+def test_exception_text_is_redacted(db: Database) -> None:
+    stream = io.StringIO()
+    logger = configure_logging(db, process="server", level="info", stdio=False, stream=stream)
+    try:
+        raise ValueError("token=fake-token-value at person@example.com")
+    except ValueError:
+        logger.exception("failed")
+    assert "fake-token-value" not in stream.getvalue()
+    assert "person@example.com" not in stream.getvalue()
+    assert "ValueError" in stream.getvalue()
+
+
+def test_stdio_process_logs_to_stderr_not_stdout(
+    db: Database, capsys: pytest.CaptureFixture[str]
+) -> None:
+    logger = configure_logging(db, process="stdio-1", level="info", stdio=True)
+    logger.warning("hello from stdio")
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "hello from stdio" in captured.err
+
+
+def test_server_process_logs_to_stdout(db: Database, capsys: pytest.CaptureFixture[str]) -> None:
+    logger = configure_logging(db, process="server", level="info", stdio=False)
+    logger.info("hello from server")
+    assert "hello from server" in capsys.readouterr().out
+
+
+def test_level_filters_and_reconfiguring_does_not_duplicate(db: Database) -> None:
+    stream = io.StringIO()
+    configure_logging(db, process="server", level="info", stdio=False, stream=stream)
+    logger = configure_logging(db, process="server", level="warning", stdio=False, stream=stream)
+    logger.info("dropped")
+    logger.warning("kept")
+    assert [r.message for r in db.logs_after()] == ["kept"]
+    assert stream.getvalue().count("kept") == 1
+
+
+def test_a_database_failure_does_not_raise(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db = Database(tmp_path / "mcparr.db")
+    logger = configure_logging(
+        db, process="server", level="info", stdio=False, stream=io.StringIO()
+    )
+    db.path = tmp_path / "gone" / "mcparr.db"
+    logging.raiseExceptions = True
+    logger.info("still fine")
+    assert "Logging error" in capsys.readouterr().err
+
+
+def test_health_messages() -> None:
+    health = Health()
+    health.set("binding:b", Severity.WARNING, "credential not bound")
+    health.set("binding:a", Severity.WARNING, "credential not bound")
+    health.set("config", Severity.ERROR, "bad")
+    assert [m.key for m in health.messages()] == ["binding:a", "binding:b", "config"]
+    health.clear_prefix("binding:")
+    health.clear("missing")
+    assert [m.key for m in health.messages()] == ["config"]
+    health.clear("config")
+    assert health.messages() == []
