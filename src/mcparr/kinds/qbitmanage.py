@@ -49,7 +49,8 @@ _TIME: Final = r"([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}),[0-9]{3
 _TEXT_LINE: Final = re.compile(rf"\[{_TIME}\] \[[^\]]{{0,200}}\] +\[[A-Z]{{1,10}}\] +(.*)")
 _JSON_TIME: Final = re.compile(_TIME)
 _COUNT: Final = re.compile(r"Total (.{1,100}): ([0-9]{1,12})")
-_RUN_TIME: Final = re.compile(r"Run Time: ([0-9]{1,6}:[0-9]{2}:[0-9]{2})")
+# str(timedelta): "0:00:12", or "1 day, 2:03:04" for a run of a day or more.
+_RUN_TIME: Final = re.compile(r"Run Time: ((?:[0-9]{1,6} days?, )?[0-9]{1,2}:[0-9]{2}:[0-9]{2})")
 
 
 class Options(BaseModel):
@@ -148,8 +149,10 @@ def _summary(records: list[_Record]) -> tuple[str | None, list[Count]]:
     run_time: str | None = None
     counts: list[Count] = []
     for record in records[:_MAX_BLOCK_LINES]:
-        if (matched := _RUN_TIME.fullmatch(record.message)) is not None:
-            run_time = matched.group(1)
+        if record.message.startswith("Run Time:"):
+            # The summary ends here, whatever the value: no later line is this run's.
+            matched = _RUN_TIME.fullmatch(record.message)
+            run_time = matched.group(1) if matched is not None else None
             break
         if (matched := _COUNT.fullmatch(record.message)) is not None and len(counts) < MAX_COUNTS:
             # The pattern takes at least one character, so text() always fences something.
@@ -162,7 +165,12 @@ def parse(
     content: bytes, cut: bool
 ) -> tuple[_Record | None, str | None, list[Count], _Record | None]:
     """The last ``Finished Run`` record, its run time and counts, and a later ``Starting Run``."""
-    lines = content.decode("utf-8", errors="replace").splitlines()
+    # Split on "\n" only, as qbit_manage does. str.splitlines() would also split on U+2028,
+    # U+0085 and other separators that a torrent name can hold, so one logged message could
+    # forge whole records ("Finished Run", counts) of its own. A "\n" inside a message is
+    # safe: qbit_manage writes the rest of it on lines with no time, which match no record.
+    # (A "\r" before a "\n" is whitespace: the text message is stripped, and JSON allows it.)
+    lines = content.decode("utf-8", errors="replace").split("\n")
     if cut and lines:
         lines = lines[1:]  # the read began inside a line
     records = [r for r in (_record(line) for line in lines) if r is not None]

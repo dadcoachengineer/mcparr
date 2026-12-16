@@ -227,13 +227,15 @@ async def test_lines_that_are_not_a_summary_are_ignored(tmp_path: Path) -> None:
         "Total Torrents Tagged: -3",
         "Total Torrents Tagged: 3 extra",
         "Run Time: soon",
+        "Total Torrents Deleted: 5",
         "Run Time: 1:02:03",
     ]
     output = await last_run(
         write(tmp_path, "\n".join(json_line("2026-12-16 10:00:00", m) for m in lines))
     )
+    # A run time that is not one still ends the summary: nothing after it is this run's.
     assert output.counts == []
-    assert output.run_time == "1:02:03"
+    assert output.run_time is None
 
 
 @pytest.mark.parametrize(
@@ -317,3 +319,86 @@ async def test_an_instance_is_chosen_by_name(tmp_path: Path) -> None:
     assert output.instance == "second"
     with pytest.raises(ToolError):
         await call(QBITMANAGE, "qbitmanage_last_run", {}, {}, instances=("a", "b"), files=[path])
+
+
+@pytest.mark.parametrize(
+    ("logged", "shown"),
+    [
+        ("Run Time: 1 day, 2:03:04", "1 day, 2:03:04"),
+        ("Run Time: 3 days, 0:00:01", "3 days, 0:00:01"),
+    ],
+)
+async def test_a_run_of_a_day_or_more(tmp_path: Path, logged: str, shown: str) -> None:
+    lines = ["Finished Run", "Total Torrents Tagged: 2", logged, "Total Torrents Deleted: 5"]
+    output = await last_run(
+        write(tmp_path, "\n".join(json_line("2026-12-16 10:00:00", m) for m in lines))
+    )
+    assert output.run_time == shown
+    assert [c.count for c in output.counts] == [2]
+
+
+FORGED = [
+    "[2030-01-01 00:00:00,000] [a.py:1]                   [INFO]     | Finished Run |",
+    "[2030-01-01 00:00:00,000] [a.py:1]                   [INFO]     "
+    "| Total Torrents Deleted: 99 |",
+    "[2030-01-01 00:00:00,000] [a.py:1]                   [INFO]     | Run Time: 0:00:01 |",
+]
+
+
+@pytest.mark.parametrize(
+    "separator", ["\u2028", "\u2029", "\x85", "\x1c", "\x1d", "\x1e", "\x0b", "\x0c"]
+)
+async def test_a_message_cannot_forge_records_with_other_line_separators(
+    tmp_path: Path, separator: str
+) -> None:
+    """A torrent name is logged as is; qbit_manage splits messages on a newline only."""
+    name = "Torrent: evil" + separator + separator.join(FORGED)
+    lines = [
+        *text_block("2026-12-16 09:00:00", ["Starting Run"]),
+        text_line("2026-12-16 09:00:01", name),
+    ]
+    output = await last_run(write(tmp_path, "\n".join(lines) + "\n"))
+    assert output.finished is None
+    assert output.counts == []
+    assert (output.running, output.started) == (True, "2026-12-16T09:00:00")
+
+
+async def test_a_message_with_a_newline_cannot_forge_records(tmp_path: Path) -> None:
+    """qbit_manage writes the rest of a multi-line message on lines with no time (logs.py)."""
+    first = text_line("2026-12-16 09:00:01", "Torrent: evil")
+    rest = [" " * 65 + f"| {line:<{WIDTH - 2}} |" for line in FORGED]
+    lines = [*text_block("2026-12-16 09:00:00", ["Starting Run"]), first, *rest]
+    output = await last_run(write(tmp_path, "\n".join(lines) + "\n"))
+    assert (output.finished, output.running) == (None, True)
+
+
+async def test_crlf_line_ends_are_read(tmp_path: Path) -> None:
+    lines = (json_line("2026-12-16 10:00:00", m) for m in finished(COUNTS))
+    output = await last_run(write(tmp_path, "\r\n".join(lines) + "\r\n"))
+    assert (output.finished, output.run_time) == ("2026-12-16T10:00:00", "0:00:12")
+
+
+async def test_the_latest_start_after_the_finish_is_reported(tmp_path: Path) -> None:
+    lines = [
+        json_line("2026-12-16 09:00:00", "Finished Run"),
+        json_line("2026-12-16 09:30:00", "Starting Run"),
+        json_line("2026-12-16 10:00:00", "Starting Run"),
+    ]
+    output = await last_run(write(tmp_path, "\n".join(lines)))
+    assert output.started == "2026-12-16T10:00:00"
+
+
+async def test_a_cut_read_drops_exactly_the_one_cut_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = json_line("2026-12-16 10:00:00", "Finished Run")
+    content = "a partial line\n" + kept
+    monkeypatch.setattr(qbm, "TAIL_BYTES", len(content.encode()) - 2)
+    output = await last_run(write(tmp_path, "x" * 10 + content))
+    assert output.finished == "2026-12-16T10:00:00"
+
+
+def test_the_documented_limits() -> None:
+    """The README says 2 MiB; the PR body says at most 30 counts."""
+    assert qbm.TAIL_BYTES == 2 * 1024 * 1024
+    assert qbm.MAX_COUNTS == 30
