@@ -24,7 +24,7 @@ LEAKY = "user@example.com 192.0.2.77 http://203.0.113.5/x?apikey=fake-api-key-66
 HEALTH = {
     "data": [
         {"object": "/tv", "issue": "Root folder is not accessible"},
-        {"object": "Default", "issue": f"Duplicate IDs; contact {LEAKY}"},
+        {"object": f"Default {LEAKY}", "issue": f"Duplicate IDs; contact {LEAKY}"},
     ]
 }
 LANGUAGE = {"name": "English", "code2": "en", "code3": "eng", "forced": False, "hi": True}
@@ -32,7 +32,7 @@ EPISODES_WANTED: dict[str, Any] = {
     "total": 12,
     "data": [
         {
-            "seriesTitle": "Example Show",
+            "seriesTitle": "Example Show apikey=fake-secret-9999",
             "episode_number": "2x5",
             "episodeTitle": "The Fifth",
             "missing_subtitles": [LANGUAGE, {"name": "<b>bad</b>", "code2": "e n"}],
@@ -55,7 +55,7 @@ EPISODES_HISTORY: dict[str, Any] = {
             "id": 1,
             "seriesTitle": "Example Show",
             "episode_number": "2x5",
-            "episodeTitle": "The Fifth",
+            "episodeTitle": "The Fifth user@example.com",
             "timestamp": "2 hours ago",
             "parsed_timestamp": "12/16/26 08:00:00",
             "description": "English subtitles downloaded from opensubtitles with a score of 97%.",
@@ -112,6 +112,8 @@ async def test_status_is_the_redacted_fenced_health() -> None:
     assert (
         issues[0]["issue"] == "<<untrusted:bazarr.health.issue>>Root folder is not accessible<</>>"
     )
+    assert issues[0]["object"] == "<<untrusted:bazarr.health.object>>/tv<</>>"
+    assert issues[1]["object"].startswith("<<untrusted:bazarr.health.object>>Default ")
     body = dumped(output)
     for leaked in ("user@example.com", "192.0.2.77", "fake-api-key-6666"):
         assert leaked not in body
@@ -126,6 +128,8 @@ async def test_wanted_episodes_split_the_number_and_list_missing_languages() -> 
     assert (data["total"], data["returned"], data["truncated"]) == (12, 1, True)
     [item] = data["items"]
     assert (item["item"]["season"], item["item"]["episode"]) == (2, 5)
+    assert item["item"]["series"].startswith("<<untrusted:bazarr.series.title>>Example Show ")
+    assert item["item"]["title"] == "<<untrusted:bazarr.episode.title>>The Fifth<</>>"
     assert item["missing"][0] == {
         "name": "English",
         "code": "en",
@@ -134,7 +138,7 @@ async def test_wanted_episodes_split_the_number_and_list_missing_languages() -> 
     }
     # A language with an odd name or code keeps neither.
     assert (item["missing"][1]["name"], item["missing"][1]["code"]) == (None, None)
-    for leaked in ("Example.Show.S02E05", "fake-tag"):
+    for leaked in ("Example.Show.S02E05", "fake-tag", "fake-secret-9999"):
         assert leaked not in dumped(output)
 
 
@@ -158,8 +162,10 @@ async def test_history_drops_paths_and_subtitle_ids() -> None:
     )
     assert (event["provider"], event["action"], event["upgradable"]) == ("opensubtitles", 1, False)
     assert event["language"]["code"] == "en"
+    assert event["item"]["title"].startswith("<<untrusted:bazarr.episode.title>>The Fifth ")
+    assert event["description"].startswith("<<untrusted:bazarr.history.description>>English ")
     body = dumped(output)
-    for leaked in ("/tv/", "fake-subtitle-id", "x.en.srt"):
+    for leaked in ("/tv/", "fake-subtitle-id", "x.en.srt", "user@example.com"):
         assert leaked not in body
 
 

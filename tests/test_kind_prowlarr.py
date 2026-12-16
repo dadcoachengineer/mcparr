@@ -55,15 +55,16 @@ HISTORY: dict[str, Any] = {
             "eventType": "indexerQuery",
             "successful": False,
             "downloadId": "fake-download-id-0000",
+            # As Prowlarr's API sends it: the data keys camelCase.
             "data": {
-                "Query": "example show",
-                "QueryType": "tvsearch",
-                "Source": "Sonarr",
-                "QueryResults": "0",
-                "ElapsedTime": "1234",
-                "Host": "192.0.2.30",
-                "Url": "https://indexer.example.com/api?t=search&apikey=fake-api-key-7777",
-                "InfoUrl": "https://indexer.example.com/details/1?passkey=fake-passkey-8888",
+                "query": "example show apikey=fake-secret-9999",
+                "queryType": "tvsearch",
+                "source": "Sonarr user@example.com",
+                "queryResults": "0",
+                "elapsedTime": "1234",
+                "host": "sonarr.internal.example",
+                "url": "https://indexer.example.com/api?t=search&apikey=fake-api-key-7777",
+                "infoUrl": "https://indexer.example.com/details/1?passkey=fake-passkey-8888",
             },
         },
         {
@@ -71,6 +72,7 @@ HISTORY: dict[str, Any] = {
             "date": "2026-12-16T08:00:00Z",
             "eventType": "releaseGrabbed",
             "successful": True,
+            # PascalCase, as stored, is matched too.
             "data": {"GrabTitle": "Example.Show.S02E05.1080p", "DownloadClient": "fake-client"},
         },
     ],
@@ -141,13 +143,17 @@ async def test_history_keeps_only_safe_data_and_names_the_indexer() -> None:
     assert query["indexer"] == "<<untrusted:prowlarr.indexer.name>>Example Indexer<</>>"
     assert (query["query_type"], query["results"], query["elapsed_ms"]) == ("tvsearch", 0, 1234.0)
     assert query["successful"] is False
+    assert query["query"].startswith("<<untrusted:prowlarr.history.query>>example show apikey=")
+    assert query["source"].startswith("<<untrusted:prowlarr.history.source>>Sonarr ")
     assert (
         grab["release"] == "<<untrusted:prowlarr.history.grab_title>>Example.Show.S02E05.1080p<</>>"
     )
     body = dumped(output)
     for leaked in ("fake-api-key-7777", "fake-passkey-8888", "192.0.2.30", "indexer.example.com"):
         assert leaked not in body
-    for leaked in ("fake-download-id", "fake-client"):
+    for leaked in ("fake-download-id", "fake-client", "fake-secret-9999", "user@example.com"):
+        assert leaked not in body
+    for leaked in ("sonarr.internal.example",):
         assert leaked not in body
 
 

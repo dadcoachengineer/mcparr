@@ -6,7 +6,8 @@ Confirmed in Prowlarr's source (``src/Prowlarr.Api.V1``, branch ``develop``, com
 
 - ``GET /api/v1/system/status`` and ``GET /api/v1/health`` (cached results, no new check);
 - ``GET /api/v1/indexer``: the stored indexer definitions (``IndexerFactory.All()``), which never
-  contacts an indexer;
+  contacts an indexer (for a Cardigann indexer whose definition file is missing, Prowlarr fetches
+  the definition from its own definitions server, not from the indexer);
 - ``GET /api/v1/indexerstatus``: the stored failure state of indexers that have failed;
 - ``GET /api/v1/history``: a database read.
 
@@ -220,8 +221,14 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
     projected = []
     for item in items[: arguments.limit]:
         raw = item.get("data")
-        # Only these keys of ``data``: never Url, InfoUrl or Host.
-        data: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
+        # Prowlarr writes these keys as ``Query``, ``GrabTitle``...; its API sends them camelCase
+        # (``DictionaryKeyPolicy`` in STJson.cs), so they are matched without regard to case.
+        # Only these keys are read: never url, infoUrl or host.
+        data: Mapping[str, Any] = (
+            {k.casefold(): v for k, v in raw.items() if isinstance(k, str)}
+            if isinstance(raw, dict)
+            else {}
+        )
         indexer_id = whole(item.get("indexerId"))
         projected.append(
             HistoryItem(
@@ -232,12 +239,12 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
                 indexer=text(
                     KIND, "indexer.name", names.get(indexer_id) if indexer_id is not None else None
                 ),
-                source=text(KIND, "history.source", data.get("Source")),
-                query=text(KIND, "history.query", data.get("Query")),
-                query_type=word(data.get("QueryType")),
-                results=_count(data.get("QueryResults")),
-                elapsed_ms=_elapsed(data.get("ElapsedTime")),
-                release=text(KIND, "history.grab_title", data.get("GrabTitle")),
+                source=text(KIND, "history.source", data.get("source")),
+                query=text(KIND, "history.query", data.get("query")),
+                query_type=word(data.get("querytype")),
+                results=_count(data.get("queryresults")),
+                elapsed_ms=_elapsed(data.get("elapsedtime")),
+                release=text(KIND, "history.grab_title", data.get("grabtitle")),
             )
         )
     return History(
