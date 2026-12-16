@@ -21,9 +21,15 @@ export interface Field {
 }
 
 // Every field's form value is text; "" means not set. Booleans are "true" or "false"; a choice is
-// its index in ``choices``.
+// its index in ``choices``. NONE is an explicit null, for a nullable field whose default is not.
 export type FieldValue = string;
 export const UNSET = "";
+export const NONE = "\u0000none";
+
+// A nullable field whose default is a value can also be set to null, apart from "default".
+export function offersNone(field: Field): boolean {
+  return field.nullable && field.fallback !== null && field.fallback !== undefined;
+}
 
 function resolve(schema: JsonSchema, root: JsonSchema): { schema: JsonSchema; nullable: boolean } {
   let current = schema;
@@ -116,8 +122,11 @@ function show(field: Field, value: unknown): string {
 
 // The form's starting value: what the instance sets, else not set.
 export function initialValue(field: Field, options: Record<string, unknown>): FieldValue {
-  if (!(field.name in options) || options[field.name] === null) {
+  if (!(field.name in options)) {
     return UNSET;
+  }
+  if (options[field.name] === null) {
+    return offersNone(field) ? NONE : UNSET;
   }
   return show(field, options[field.name]);
 }
@@ -143,6 +152,10 @@ export function optionValues(
   const result: Record<string, unknown> = {};
   for (const field of fields) {
     const text = values[field.name] ?? UNSET;
+    if (text === NONE) {
+      result[field.name] = null;
+      continue;
+    }
     if (text === UNSET || (field.type !== "string" && text.trim() === "")) {
       if (field.required && field.nullable) {
         result[field.name] = null;
