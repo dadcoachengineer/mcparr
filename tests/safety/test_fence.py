@@ -93,3 +93,24 @@ def test_invalid_labels_are_refused(service: str, field: str) -> None:
 def test_max_length_must_be_positive() -> None:
     with pytest.raises(ValueError, match="max_length"):
         fence("sonarr", "title", "x", max_length=0)
+
+
+@pytest.mark.parametrize(
+    "invisible",
+    [0x034F, 0x115F, 0x1160, 0x2800, 0x3164, 0xFFA0, 0xE0100, 0xE01EF],
+)
+def test_invisible_fillers_and_supplementary_variation_selectors_are_removed(
+    invisible: int,
+) -> None:
+    assert clean_text("a" + chr(invisible) + "b") == "ab"
+
+
+def test_emoji_variation_selector_is_kept() -> None:
+    heart = chr(0x2764) + chr(0xFE0F)
+    assert clean_text(heart) == heart
+
+
+@pytest.mark.parametrize(("service", "field"), [("sonarr\n", "title"), ("sonarr", "title\n")])
+def test_labels_with_a_trailing_newline_are_refused(service: str, field: str) -> None:
+    with pytest.raises(ValueError, match="label"):
+        fence(service, field, "x")

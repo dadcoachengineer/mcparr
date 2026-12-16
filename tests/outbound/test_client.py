@@ -130,7 +130,7 @@ async def test_network_errors_carry_no_url(error: Exception, reason: str) -> Non
     await client.aclose()
     assert str(caught.value) == f"sonarr instance 'main': {reason}"
     assert caught.value.__cause__ is None
-    assert caught.value.__suppress_context__
+    assert caught.value.__context__ is None
 
 
 async def test_oversized_response_is_refused() -> None:
@@ -198,3 +198,29 @@ def test_origin_of(url: str, expected: tuple[str, str, int]) -> None:
 def test_origin_of_refuses_non_http_urls(url: str) -> None:
     with pytest.raises(ValueError, match="http or https"):
         origin_of(httpx.URL(url))
+
+
+@pytest.mark.parametrize("url", ["http://user:pw@192.0.2.10/", "http://user@192.0.2.10/"])
+def test_origin_of_refuses_user_information(url: str) -> None:
+    with pytest.raises(ValueError, match="user information"):
+        origin_of(httpx.URL(url))
+
+
+async def test_request_carrying_user_information_is_refused() -> None:
+    net = Recorder()
+    async with make_client(BASE, SONARR, transport=net.transport) as client:
+        with pytest.raises(RequestNotAllowed):
+            await client.get("http://user:fake-pw@192.0.2.10:8989/api/v3/system/status")
+    assert net.requests == []
+
+
+@pytest.mark.parametrize("name", ["Host", "content-length", "Transfer-Encoding", "Connection"])
+def test_headers_that_change_where_a_request_goes_are_refused(name: str) -> None:
+    with pytest.raises(ValueError, match="cannot be set"):
+        ServiceClient("main", BASE, SONARR, headers={name: "x"})
+
+
+async def test_ssl_environment_is_ignored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "missing.pem"))
+    client = ServiceClient("main", "https://192.0.2.10:9443", SONARR)
+    await client.aclose()

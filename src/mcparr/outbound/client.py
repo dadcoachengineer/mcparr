@@ -2,9 +2,9 @@
 
 :class:`GuardedTransport` checks every request at the transport, as finally sent: it must go to the
 instance's own origin, match a rule on the kind's :class:`~mcparr.outbound.rules.RequestList`, and
-carry a timeout for every phase. The client never follows a redirect and ignores the environment (no
-proxy settings, no ``.netrc`` credentials). Errors are :class:`ServiceError`, which carries the
-service, instance and HTTP status, never the URL.
+carry a timeout for every phase. The client never follows a redirect and ignores the environment
+(no proxy settings, no ``.netrc`` credentials, no ``SSL_CERT_FILE``). Errors are
+:class:`ServiceError`, which carries the service, instance and HTTP status, never the URL.
 """
 
 from __future__ import annotations
@@ -29,10 +29,15 @@ _TIMEOUT_PHASES: Final = ("connect", "read", "write", "pool")
 
 
 def origin_of(url: httpx.URL) -> tuple[str, str, int]:
-    """Scheme, lower-case host and port (the scheme's default when absent) of ``url``."""
+    """Scheme, lower-case host and port (the scheme's default when absent) of ``url``.
+
+    Refuses a URL that is not http or https, has no host, or carries user information.
+    """
     scheme = url.scheme.lower()
     if scheme not in {"http", "https"} or not url.host:
         raise ValueError("an instance URL must be http or https with a host")
+    if url.userinfo:
+        raise ValueError("an instance URL must not carry user information")
     port = url.port if url.port is not None else (443 if scheme == "https" else 80)
     return scheme, url.host.lower(), port
 
@@ -81,7 +86,9 @@ def make_client(
         raise ValueError("timeout must be positive")
     url = httpx.URL(base_url)
     return httpx.AsyncClient(
-        transport=GuardedTransport(transport or httpx.AsyncHTTPTransport(), request_list, url),
+        transport=GuardedTransport(
+            transport or httpx.AsyncHTTPTransport(trust_env=False), request_list, url
+        ),
         follow_redirects=False,
         timeout=httpx.Timeout(timeout),
         trust_env=False,
@@ -109,10 +116,28 @@ class Response:
     headers: httpx.Headers
 
 
+# Headers that would change where or how a request is sent, which no credential needs.
+FORBIDDEN_HEADERS: Final = frozenset(
+    {
+        "host",
+        "content-length",
+        "content-type",
+        "transfer-encoding",
+        "connection",
+        "te",
+        "upgrade",
+        "expect",
+        "proxy-authorization",
+    }
+)
+
+
 class ServiceClient:
     """Sends the requests of one service instance, by rule name, through its own guarded client.
 
-    ``transport`` replaces the network transport, for tests; the guard always wraps it.
+    ``headers`` carry the instance's credential (``X-Api-Key``, ``X-Plex-Token``); a header that
+    would change where or how a request is sent is refused. ``transport`` replaces the network
+    transport, for tests; the guard always wraps it.
     """
 
     def __init__(
@@ -132,6 +157,9 @@ class ServiceClient:
         self._request_list = request_list
         self._max_response_bytes = max_response_bytes
         self._headers = dict(headers or {})
+        refused = {name.lower() for name in self._headers} & FORBIDDEN_HEADERS
+        if refused:
+            raise ValueError(f"{self.kind}: headers {sorted(refused)} cannot be set")
         self._client = make_client(base_url, request_list, timeout=timeout, transport=transport)
 
     async def aclose(self) -> None:
@@ -149,12 +177,18 @@ class ServiceClient:
             self._request_list, rule_name, self._base_url, path=path, query=query, body=body
         )
         request.headers.update(self._headers)
+        # Each failure is raised outside its except block, so the original httpx exception, whose
+        # text holds the URL, is neither the cause nor the context of the ServiceError.
+        failure: str | None = None
+        response: httpx.Response | None = None
         try:
             response = await self._client.send(request, stream=True, follow_redirects=False)
         except httpx.TimeoutException:
-            raise ServiceError(self.kind, self.instance, "timed out") from None
+            failure = "timed out"
         except httpx.HTTPError:
-            raise ServiceError(self.kind, self.instance, "unreachable") from None
+            failure = "unreachable"
+        if response is None:
+            raise ServiceError(self.kind, self.instance, failure or "unreachable")
         try:
             if 300 <= response.status_code < 400:
                 raise ServiceError(
@@ -163,13 +197,18 @@ class ServiceClient:
             if response.status_code >= 400:
                 raise ServiceError(self.kind, self.instance, "request failed", response.status_code)
             content = bytearray()
+            interrupted = False
             try:
                 async for chunk in response.aiter_bytes():
                     content.extend(chunk)
                     if len(content) > self._max_response_bytes:
-                        raise ServiceError(self.kind, self.instance, "response too large")
+                        break
             except httpx.HTTPError:
-                raise ServiceError(self.kind, self.instance, "response interrupted") from None
+                interrupted = True
+            if interrupted:
+                raise ServiceError(self.kind, self.instance, "response interrupted")
+            if len(content) > self._max_response_bytes:
+                raise ServiceError(self.kind, self.instance, "response too large")
             return Response(response.status_code, bytes(content), response.headers)
         finally:
             await response.aclose()
