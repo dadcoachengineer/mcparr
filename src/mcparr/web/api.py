@@ -457,15 +457,27 @@ def _revision(body: Mapping[str, Any], ws: inst.Workspace) -> None:
 
 
 def _apply(state: WebState, ws: inst.Workspace, change: inst.Change) -> str:
-    """Write a validated change: credentials first (a new instance needs its stored values),
-    then config.yaml, then the bindings."""
-    if change.credentials.stored != ws.credentials.stored:
-        save_credential_file(state.data_dir, change.credentials)
-    raw = inst.write_config(state.data_dir, change.config, ws.raw)
-    for identity in change.removed_identities:
-        state.db.remove_bindings(identity)
-    for identity, origin in change.unbound:
-        state.db.confirm_binding(identity, origin)
+    """Write a validated change so that a failure at any step leaves files a reload accepts:
+    first every stored value either config needs, then config.yaml, then the bindings, and last
+    the stored values the new config no longer needs."""
+    try:
+        if change.interim.stored != ws.credentials.stored:
+            save_credential_file(state.data_dir, change.interim)
+        raw = inst.write_config(state.data_dir, change.config, ws.raw)
+        for identity in change.removed_identities:
+            state.db.remove_bindings(identity)
+        for identity, origin in change.unbound:
+            if identity.startswith("stored:"):
+                # A stored value is bound to one origin only, so no older binding can return.
+                state.db.remove_bindings(identity)
+            state.db.confirm_binding(identity, origin)
+        if change.credentials.stored != change.interim.stored:
+            save_credential_file(state.data_dir, change.credentials)
+    except (OSError, CredentialError) as error:
+        _log.error("the change could not be written: %s", type(error).__name__)
+        raise inst.InstanceError(
+            500, f"the change could not be written: {type(error).__name__}; see MCParr's log"
+        ) from None
     return inst.revision_of(raw)
 
 
@@ -496,6 +508,7 @@ async def _save(request: Request, state: WebState, previous: str | None) -> Resp
         change = inst.plan_save(ws, inst.parse_draft(body["instance"]), previous)
         if change.unbound:
             _confirm_with_password(request, state, body.get("password"))
+        inst.check_references(ws, change)
         revision = _apply(state, ws, change)
     except inst.InstanceError as error:
         return _instance_error(error)
@@ -538,13 +551,15 @@ async def _test_instance(request: Request, state: WebState) -> Response:
     if original is not None and not isinstance(original, str):
         raise _Refused(400, "original must be an instance name")
     try:
-        plan = inst.plan_test(_workspace(state), inst.parse_draft(body["instance"]), original)
+        ws = _workspace(state)
+        plan = inst.plan_test(ws, inst.parse_draft(body["instance"]), original)
         if plan.unbound:
             # Test sends the credential too, so it needs the same confirmation, but records none.
             _confirm_with_password(request, state, body.get("password"))
+        values = inst.test_values(ws, plan)
     except inst.InstanceError as error:
         return _instance_error(error)
-    result = await inst.run_test(plan, state.transport)
+    result = await inst.run_test(plan, values, state.transport)
     _log.info("instance %s tested: %s", plan.instance.name, result.state)
     return JSONResponse({"state": result.state, "version": result.version, "detail": result.detail})
 

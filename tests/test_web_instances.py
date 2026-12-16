@@ -475,3 +475,131 @@ async def test_an_unknown_instance_cannot_be_edited_or_tested(site: Site) -> Non
     assert edited.status_code == 404
     assert tested.status_code == 404
     assert bad_original.status_code == 400
+
+
+# --- review round 1 on #18 ----------------------------------------------------------------------
+
+VICTIM = "http://198.51.100.9:8989"
+
+
+async def test_a_stale_binding_of_a_hand_deleted_instance_is_never_reused(site: Site) -> None:
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        await create(c, arr("victim", url=VICTIM, value="fake-victim-key-0002"), password=PASSWORD)
+        # A hand edit deletes victim; its binding stays in the database.
+        document = site.config()
+        document["instances"] = [i for i in document["instances"] if i["name"] != "victim"]
+        (site.data_dir / CONFIG_FILE).write_text(yaml.safe_dump(document))
+        assert site.db.is_bound("stored:victim.api_key", "http://198.51.100.9:8989")
+        stolen = arr("victim", url=VICTIM, value=None)
+        renamed = await c.put(
+            "/api/v1/instances/main", json={"revision": await revision(c), "instance": stolen}
+        )
+        tested = await c.post(
+            "/api/v1/instances/test", json={"instance": stolen, "original": "main"}
+        )
+        created = await create(c, arr("victim", url=VICTIM, value="attacker-chosen-0003"))
+    assert renamed.status_code == 403
+    assert tested.status_code == 403
+    assert created.status_code == 403
+    assert site.net.requests == []
+    assert [i["name"] for i in site.config()["instances"]] == ["main"]
+
+
+async def test_a_stored_value_is_bound_to_one_origin_only(site: Site) -> None:
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        moved = arr(url=VICTIM, value=None)
+        await c.put(
+            "/api/v1/instances/main",
+            json={"revision": await revision(c), "instance": moved, "password": PASSWORD},
+        )
+        # Moving back needs the password again: the old origin's binding is gone.
+        back = await c.put(
+            "/api/v1/instances/main",
+            json={"revision": await revision(c), "instance": arr(value=None)},
+        )
+    assert back.status_code == 403
+    assert not site.db.is_bound("stored:main.api_key", "http://192.0.2.10:8989")
+    assert site.db.is_bound("stored:main.api_key", "http://198.51.100.9:8989")
+
+
+async def test_a_source_swap_drops_the_stored_value_and_its_binding(tmp_path: Path) -> None:
+    site = Site(tmp_path, env={"ARR_KEY": SECRET})
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        swapped = {**arr(), "credential": {"api_key": {"source": "env", "env": "ARR_KEY"}}}
+        response = await c.put(
+            "/api/v1/instances/main",
+            json={"revision": await revision(c), "instance": swapped, "password": PASSWORD},
+        )
+        back = await c.put(
+            "/api/v1/instances/main", json={"revision": await revision(c), "instance": arr()}
+        )
+    assert response.status_code == 200
+    assert site.stored() == {}
+    assert not site.db.is_bound("stored:main.api_key", "http://192.0.2.10:8989")
+    assert back.status_code == 403
+
+
+async def test_file_errors_are_not_shown_before_the_password(site: Site, tmp_path: Path) -> None:
+    probe = {**arr(), "credential": {"api_key": {"source": "file", "file": "/nonexistent/key"}}}
+    async with site.client() as c:
+        saved = await create(c, probe)
+        tested = await c.post("/api/v1/instances/test", json={"instance": probe})
+    for response in (saved, tested):
+        assert response.status_code == 403
+        assert response.json()["password_required"] is True
+        assert "FileNotFound" not in response.text
+
+
+@pytest.mark.parametrize("step", ["create", "rename", "delete"])
+async def test_a_failed_write_leaves_files_a_reload_accepts(
+    site: Site, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        before = (site.data_dir / CONFIG_FILE).read_text()
+
+        def fail(*args: Any, **kwargs: Any) -> bytes:
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(inst, "write_config", fail)
+        if step == "create":
+            response = await create(c, arr("second", value="fake-second-0004"), password=PASSWORD)
+        elif step == "rename":
+            response = await c.put(
+                "/api/v1/instances/main",
+                json={
+                    "revision": await revision(c),
+                    "instance": arr("renamed", value=None),
+                    "password": PASSWORD,
+                },
+            )
+        else:
+            response = await c.request(
+                "DELETE", "/api/v1/instances/main", json={"revision": await revision(c)}
+            )
+    assert response.status_code == 500
+    assert "could not be written" in response.json()["error"]
+    assert (site.data_dir / CONFIG_FILE).read_text() == before
+    assert site.runtime().credentials_for("main", site.db) == {"api_key": SECRET}
+
+
+async def test_test_reports_an_unusable_path_without_failing(site: Site) -> None:
+    for folder in ("/" + "x" * 5000, "/dev/null/below"):
+        entry = {"kind": "fakefile", "name": "files", "options": {"folder": folder}}
+        async with site.client() as c:
+            response = await c.post("/api/v1/instances/test", json={"instance": entry})
+        assert response.status_code == 200
+        assert response.json()["state"] == "error"
+
+
+async def test_a_symlinked_config_is_written_through(site: Site, tmp_path: Path) -> None:
+    real = tmp_path / "mounted-config.yaml"
+    real.write_text("server:\n  port: 9999\n")
+    (site.data_dir / CONFIG_FILE).symlink_to(real)
+    async with site.client() as c:
+        assert (await create(c, arr(), password=PASSWORD)).status_code == 201
+    assert (site.data_dir / CONFIG_FILE).is_symlink()
+    assert "main" in real.read_text()

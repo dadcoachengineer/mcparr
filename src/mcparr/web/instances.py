@@ -28,6 +28,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
+import anyio
+import anyio.to_thread
 import httpx
 import yaml
 from pydantic import BaseModel
@@ -60,6 +62,7 @@ from mcparr.tools.stack import ProbeResult, run_probe
 BACKUP_FILE: Final = "config.yaml.bak"
 MAX_VALUE_LENGTH: Final = 4096
 MAX_PARTS: Final = 16
+MAX_PATH_LENGTH: Final = 1024
 _FILE_FORMATS: Final = ("raw", "dotenv", "yaml")
 
 
@@ -128,6 +131,9 @@ def write_config(data_dir: Path, config: Config, previous: bytes) -> bytes:
     """Write ``config`` atomically, keeping ``previous`` as the backup. Returns the new bytes."""
     raw = _dump(config)
     path = data_dir / CONFIG_FILE
+    if path.is_symlink():
+        # Write the file the link names, so the link (a mounted config, say) stays in place.
+        path = path.resolve(strict=True)
     try:
         mode = stat.S_IMODE(path.stat().st_mode)
     except FileNotFoundError:
@@ -307,14 +313,19 @@ def parse_draft(data: object) -> Draft:
 
 @dataclass(frozen=True)
 class Change:
-    """A validated change, ready to write: the new config, credential file and bindings."""
+    """A validated change, ready to write.
+
+    ``interim`` holds every stored value the old and the new config need, so the reloader accepts
+    whatever it reads between the writes; ``credentials`` is the final file.
+    """
 
     config: Config
-    credentials: CredentialFile
+    interim: CredentialFile = field(repr=False)
+    credentials: CredentialFile = field(repr=False)
     instance: Instance | None
-    bindings: tuple[tuple[str, str], ...]
     unbound: tuple[tuple[str, str], ...]
     removed_identities: tuple[str, ...]
+    stored: Mapping[str, str] = field(repr=False, default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -412,33 +423,94 @@ def _stored_values(
     return values
 
 
+def _stored_identity(name: str, part: str) -> str:
+    return source_identity(StoredCredential(stored=True), instance=name, part=part)
+
+
+def _carried(before: Instance | None, instance: Instance, part: str) -> bool:
+    """True if ``part`` is a stored value the instance already had, under the same name, for the
+    same origin. Only such a value may rely on an existing binding: a stored binding is keyed by
+    the instance's name, so after a create, a rename or a source change an old binding (left by a
+    hand-deleted instance, say) must not count."""
+    return (
+        before is not None
+        and before.name == instance.name
+        and isinstance(before.credential.get(part), StoredCredential)
+        and before.url is not None
+        and instance.url is not None
+        and origin_string(before.url) == origin_string(instance.url)
+    )
+
+
+def _unbound(
+    ws: Workspace, instance: Instance, before: Instance | None
+) -> tuple[tuple[str, str], ...]:
+    """The bindings ``instance`` needs that the administrator has not confirmed."""
+    if instance.url is None:
+        return ()
+    origin = origin_string(instance.url)
+    unbound = []
+    for part, source in instance.credential.items():
+        identity = source_identity(source, instance=instance.name, part=part)
+        fresh = isinstance(source, StoredCredential) and not _carried(before, instance, part)
+        if fresh or not ws.db.is_bound(identity, origin):
+            unbound.append((identity, origin))
+    return tuple(unbound)
+
+
+def _all_stored_identities(ws: Workspace, instance: Instance) -> set[str]:
+    """Every stored identity the instance's kind could have had, whatever its sources are now."""
+    kind = ws.kinds.get(instance.kind)
+    parts = set(instance.credential) | (set(kind.schema.credential_parts) if kind else set())
+    return {_stored_identity(instance.name, part) for part in parts}
+
+
+def _merged(credentials: CredentialFile, name: str, stored: Mapping[str, str]) -> CredentialFile:
+    """``credentials`` with ``stored`` added under ``name``, removing nothing."""
+    merged = {k: dict(v) for k, v in credentials.stored.items()}
+    merged.setdefault(name, {}).update(stored)
+    if not merged[name]:
+        del merged[name]
+    return dataclasses.replace(credentials, stored=merged)
+
+
 def plan_save(ws: Workspace, draft: Draft, previous: str | None) -> Change:
-    """Validate saving ``draft`` (new, or replacing the instance named ``previous``)."""
+    """Validate saving ``draft`` (new, or replacing the instance named ``previous``).
+
+    Credential references are resolved later, by :func:`check_references`, once any needed
+    password has been checked, so their errors tell a session without it nothing about files."""
     entries = _documents(ws.config)
+    before: Instance | None = None
     if previous is None:
         entries.append(draft.entry)
     else:
-        entries[_find(ws.config, previous)] = draft.entry
+        index = _find(ws.config, previous)
+        before = ws.config.instances[index]
+        entries[index] = draft.entry
     config = _with_instances(ws, entries)
     instance = next(i for i in config.instances if i.name == draft.entry["name"])
     stored = _stored_values(instance, draft, previous, ws)
-    if instance.enabled:
-        # An enabled instance's references must resolve now, or the next reload would fail.
-        _, pairs = _resolve(instance, stored, ws)
-    else:
-        pairs = _pairs(instance)
-    credentials = ws.credentials
-    removed: list[str] = []
+    final = ws.credentials
     if previous is not None and previous != instance.name:
-        credentials = with_stored(credentials, previous, {})
-        removed = [
-            source_identity(s, instance=previous, part=p)
-            for p, s in ws.config.instances[_find(ws.config, previous)].credential.items()
-            if isinstance(s, StoredCredential)
-        ]
-    credentials = with_stored(credentials, instance.name, stored)
-    unbound = tuple(pair for pair in pairs if not ws.db.is_bound(*pair))
-    return Change(config, credentials, instance, tuple(pairs), unbound, tuple(removed))
+        final = with_stored(final, previous, {})
+    final = with_stored(final, instance.name, stored)
+    interim = _merged(ws.credentials, instance.name, stored)
+    old_identities = _all_stored_identities(ws, before) if before is not None else set()
+    new_identities = _all_stored_identities(ws, instance)
+    kept = {
+        _stored_identity(instance.name, p)
+        for p, s in instance.credential.items()
+        if isinstance(s, StoredCredential)
+    }
+    unbound = _unbound(ws, instance, before)
+    removed = (old_identities | new_identities) - kept
+    return Change(config, interim, final, instance, unbound, tuple(sorted(removed)), stored)
+
+
+def check_references(ws: Workspace, change: Change) -> None:
+    """Resolve an enabled instance's references, or the next reload would fail."""
+    if change.instance is not None and change.instance.enabled:
+        _resolve(change.instance, change.stored, ws)
 
 
 def plan_delete(ws: Workspace, name: str) -> Change:
@@ -447,13 +519,9 @@ def plan_delete(ws: Workspace, name: str) -> Change:
     entries = _documents(ws.config)
     del entries[index]
     config = _with_instances(ws, entries)
-    removed = tuple(
-        source_identity(s, instance=name, part=p)
-        for p, s in old.credential.items()
-        if isinstance(s, StoredCredential)
-    )
+    removed = tuple(sorted(_all_stored_identities(ws, old)))
     credentials = with_stored(ws.credentials, name, {})
-    return Change(config, credentials, None, (), (), removed)
+    return Change(config, ws.credentials, credentials, None, (), removed)
 
 
 # --- Test -----------------------------------------------------------------------------------------
@@ -461,30 +529,39 @@ def plan_delete(ws: Workspace, name: str) -> Change:
 
 @dataclass(frozen=True)
 class TestPlan:
-    """What Test will send, or check: validated, with the credential values resolved."""
+    """What Test will send, or check: validated; values come from :func:`test_values`."""
 
     instance: Instance
     kind: ServiceKind
-    values: Mapping[str, str] = field(repr=False)
+    stored: Mapping[str, str] = field(repr=False)
     unbound: tuple[tuple[str, str], ...]
 
 
 def plan_test(ws: Workspace, draft: Draft, previous: str | None) -> TestPlan:
     entries = _documents(ws.config)
+    before: Instance | None = None
     if previous is not None:
-        entries[_find(ws.config, previous)] = draft.entry
+        index = _find(ws.config, previous)
+        before = ws.config.instances[index]
+        entries[index] = draft.entry
     else:
         entries.append(draft.entry)
     config = _with_instances(ws, entries)
     instance = next(i for i in config.instances if i.name == draft.entry["name"])
     kind = ws.kinds[instance.kind]
     stored = _stored_values(instance, draft, previous, ws)
-    values, pairs = _resolve(instance, stored, ws)
-    unbound = tuple(pair for pair in pairs if not ws.db.is_bound(*pair))
-    return TestPlan(instance, kind, values, unbound)
+    return TestPlan(instance, kind, stored, _unbound(ws, instance, before))
 
 
-async def run_test(plan: TestPlan, transport: httpx.AsyncBaseTransport | None) -> ProbeResult:
+def test_values(ws: Workspace, plan: TestPlan) -> dict[str, str]:
+    """The credential values Test sends; call it only once the bindings are confirmed."""
+    values, _ = _resolve(plan.instance, plan.stored, ws)
+    return values
+
+
+async def run_test(
+    plan: TestPlan, values: Mapping[str, str], transport: httpx.AsyncBaseTransport | None
+) -> ProbeResult:
     """Send the kind's status request (never the app's own connection test), or check files."""
     kind, instance = plan.kind, plan.instance
     if kind.request_list is not None and kind.probe is not None and instance.url is not None:
@@ -496,11 +573,11 @@ async def run_test(plan: TestPlan, transport: httpx.AsyncBaseTransport | None) -
             instance.name,
             instance.url,
             narrowed,
-            headers=kind.headers(plan.values),
+            headers=kind.headers(values),
             transport=transport,
         )
         return await run_probe(kind, client, instance.name)
-    return check_paths(kind, instance)
+    return await anyio.to_thread.run_sync(check_paths, kind, instance)
 
 
 def check_paths(kind: ServiceKind, instance: Instance) -> ProbeResult:
@@ -509,8 +586,14 @@ def check_paths(kind: ServiceKind, instance: Instance) -> ProbeResult:
         return ProbeResult("error", detail="this kind has nothing to test")
     options: BaseModel = kind.schema.options.model_validate(dict(instance.options))
     for path in kind.paths(options):
-        if not path.exists():
-            return ProbeResult("error", detail=f"{path} is not there")
-        if not os.access(path, os.R_OK | (os.X_OK if path.is_dir() else 0)):
-            return ProbeResult("error", detail=f"{path} cannot be read")
+        shown = str(path)[:200]
+        if len(str(path)) > MAX_PATH_LENGTH:
+            return ProbeResult("error", detail=f"{shown}...: the path is too long")
+        try:
+            if not path.exists():
+                return ProbeResult("error", detail=f"{shown} is not there")
+            if not os.access(path, os.R_OK | (os.X_OK if path.is_dir() else 0)):
+                return ProbeResult("error", detail=f"{shown} cannot be read")
+        except (OSError, ValueError) as error:
+            return ProbeResult("error", detail=f"{shown} cannot be checked: {type(error).__name__}")
     return ProbeResult("ok")
