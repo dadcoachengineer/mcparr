@@ -16,6 +16,7 @@ It sits behind the port's Host and Origin allowlists (:mod:`mcparr.http`) and ad
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import json
 import logging
 import platform
@@ -70,6 +71,7 @@ class WebState:
     started_at: float = field(default_factory=time.time)
     logins: auth.RateLimiter = field(default_factory=auth.RateLimiter)
     setups: auth.RateLimiter = field(default_factory=auth.RateLimiter)
+    trusted_proxies: Callable[[], tuple[Network, ...]] = field(default=lambda: ())
 
 
 class _Refused(Exception):
@@ -84,8 +86,45 @@ def _error(status: int, message: str, headers: Mapping[str, str] | None = None) 
     return JSONResponse({"error": message}, status_code=status, headers=dict(headers or {}))
 
 
-def _client(request: Request) -> str:
-    return request.client.host if request.client is not None else "unknown"
+type Network = ipaddress.IPv4Network | ipaddress.IPv6Network
+type _Address = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+
+def _address(text: str) -> _Address | None:
+    try:
+        return ipaddress.ip_address(text.strip().removeprefix("[").removesuffix("]"))
+    except ValueError:
+        return None
+
+
+def _client(request: Request, trusted: tuple[Network, ...]) -> str:
+    """The key the rate limits count: the client's IPv4 address, or its IPv6 /64.
+
+    Behind a trusted proxy, the client is the nearest ``X-Forwarded-For`` hop that is not itself
+    a trusted proxy. Without trusted proxies the header is ignored, so it cannot be forged.
+    """
+    peer = _address(request.client.host) if request.client is not None else None
+    if peer is None:
+        return "unknown"
+
+    def is_trusted(address: _Address) -> bool:
+        return any(address in network for network in trusted)
+
+    client = peer
+    if is_trusted(peer):
+        hops = [h for v in request.headers.getlist("x-forwarded-for") for h in v.split(",")]
+        for hop in reversed(hops[-32:]):
+            address = _address(hop)
+            if address is None:
+                break
+            client = address
+            if not is_trusted(address):
+                break
+    if isinstance(client, ipaddress.IPv6Address):
+        if client.ipv4_mapped is not None:
+            return str(client.ipv4_mapped)
+        return str(ipaddress.IPv6Network((client, 64), strict=False))
+    return str(client)
 
 
 def _is_https(request: Request) -> bool:
@@ -107,7 +146,7 @@ async def _json_body(request: Request, keys: frozenset[str]) -> dict[str, str]:
             raise _Refused(413, "the body is too large")
     try:
         data = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         raise _Refused(400, "the body is not valid JSON") from None
     if (
         not isinstance(data, dict)
@@ -115,6 +154,11 @@ async def _json_body(request: Request, keys: frozenset[str]) -> dict[str, str]:
         or not all(isinstance(v, str) for v in data.values())
     ):
         raise _Refused(400, f"the body must be an object with the string fields {sorted(keys)}")
+    try:
+        for value in data.values():
+            value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise _Refused(400, "the body is not valid JSON") from None
     return data
 
 
@@ -182,13 +226,14 @@ async def _setup_state(request: Request, state: WebState) -> Response:
 async def _setup(request: Request, state: WebState) -> Response:
     if state.db.admin() is not None:
         raise _Refused(404, "not found")
-    client = _client(request)
-    wait = state.setups.retry_after(client)
+    body = await _json_body(request, frozenset({"token", "username", "password"}))
+    # The attempt is taken after the body is read, with no await before the check, so requests
+    # sent in parallel are counted one by one.
+    client = _client(request, state.trusted_proxies())
+    wait = state.setups.reserve(client)
     if wait:
         raise _Refused(429, "too many attempts; try again later", {"Retry-After": str(wait)})
-    body = await _json_body(request, frozenset({"token", "username", "password"}))
     if not auth.setup_token_matches(state.data_dir, body["token"]):
-        state.setups.failed(client)
         _log.warning("setup refused: wrong setup token")
         raise _Refused(403, "the setup token is wrong")
     try:
@@ -211,13 +256,12 @@ def _logged_in(request: Request, state: WebState, username: str, *, status: int)
 
 
 async def _login(request: Request, state: WebState) -> Response:
-    client = _client(request)
-    wait = state.logins.retry_after(client)
+    body = await _json_body(request, frozenset({"username", "password"}))
+    client = _client(request, state.trusted_proxies())
+    wait = state.logins.reserve(client)
     if wait:
         raise _Refused(429, "too many failed logins; try again later", {"Retry-After": str(wait)})
-    body = await _json_body(request, frozenset({"username", "password"}))
     if not auth.login_matches(state.db, body["username"], body["password"]):
-        state.logins.failed(client)
         _log.warning("login refused")
         raise _Refused(401, "the username or password is wrong")
     state.logins.succeeded(client)
@@ -263,7 +307,7 @@ def _int_param(request: Request, name: str, *, low: int, high: int) -> int | Non
     value = request.query_params.get(name)
     if value is None:
         return None
-    if not value.isdigit() or not low <= int(value) <= high:
+    if not (value.isascii() and value.isdigit()) or not low <= int(value) <= high:
         raise _Refused(400, f"{name} must be a whole number from {low} to {high}")
     return int(value)
 

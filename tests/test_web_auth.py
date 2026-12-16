@@ -83,17 +83,15 @@ def test_a_symlinked_or_empty_setup_token_matches_nothing(tmp_path: Path) -> Non
 
 def test_the_rate_limiter_window() -> None:
     limiter = auth.RateLimiter(per_client=2, overall=3, window_seconds=100)
-    assert limiter.retry_after("a", now=0) == 0
-    limiter.failed("a", now=0)
-    limiter.failed("a", now=10)
-    assert limiter.retry_after("a", now=20) == 81
-    assert limiter.retry_after("b", now=20) == 0
-    limiter.failed("b", now=20)
-    assert limiter.retry_after("c", now=30) == 71
-    assert limiter.retry_after("a", now=111) == 0
-    limiter.failed("c", now=111)
+    assert limiter.reserve("a", now=0) == 0
+    assert limiter.reserve("a", now=10) == 0
+    assert limiter.reserve("a", now=20) == 81  # a is out of attempts until its first expires
+    assert limiter.reserve("b", now=20) == 0  # overall: 3 taken
+    assert limiter.reserve("b", now=30) == 71  # b has failed, and the overall limit is reached
+    assert limiter.reserve("c", now=30) == 0  # c has a clean record, so it gets its attempt
+    assert limiter.reserve("a", now=111) == 0  # a's attempts have expired
     limiter.succeeded("c")
-    assert limiter.retry_after("c", now=112) == 0
+    assert limiter.reserve("c", now=112) == 0
 
 
 # --- the CLI and the server's start -------------------------------------------------------------

@@ -233,7 +233,14 @@ async def serve_http(
     )
     health = Health()
     service = McpService(runtime=runtime, kinds=kinds, db=db, health=health)
-    web = build_api(WebState(db=db, data_dir=data_dir, health=health))
+    web = build_api(
+        WebState(
+            db=db,
+            data_dir=data_dir,
+            health=health,
+            trusted_proxies=lambda: service.runtime.config.server.trusted_proxies,
+        )
+    )
     app = HttpApp(service.server, lambda: service.runtime, web)
     transport_health(runtime, health)
     has_admin = admin_setup(db, data_dir, health)

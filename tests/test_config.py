@@ -168,6 +168,8 @@ def test_invalid_credential_sources_stop_startup(
         ({"allowed_origins": ["http://user@host"]}, "not an origin"),
         ({"allowed_origins": ["http://host/path"]}, "not an origin"),
         ({"allowed_origins": ["http://host:99999"]}, "port out of range"),
+        ({"trusted_proxies": ["proxy.example.com"]}, "trusted_proxies"),
+        ({"trusted_proxies": [5]}, "trusted_proxies"),
     ],
 )
 def test_invalid_server_settings_stop_startup(
@@ -443,3 +445,23 @@ def test_a_config_that_is_not_a_regular_file_is_refused(
         path.mkdir()
     with pytest.raises(ConfigError, match=r"not a regular file|cannot be read"):
         load_config(path, kinds=kinds, tools=tools)
+
+
+def test_trusted_proxies_are_networks(
+    kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    config = parse(
+        {
+            "server": {
+                "trusted_proxies": ["192.0.2.7", "192.0.2.0/24", "2001:db8::/48", "192.0.2.7"]
+            }
+        },
+        kinds,
+        tools,
+    )
+    assert [str(n) for n in config.server.trusted_proxies] == [
+        "192.0.2.7/32",
+        "192.0.2.0/24",
+        "2001:db8::/48",
+    ]
+    assert parse({}, kinds, tools).server.trusted_proxies == ()

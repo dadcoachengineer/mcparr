@@ -122,6 +122,7 @@ class Server(_Strict):
     url_base: str = ""
     allowed_hosts: tuple[str, ...] | None = None
     allowed_origins: tuple[str, ...] | None = None
+    trusted_proxies: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = ()
     http_transport: HttpTransport = HttpTransport()
     log_level: LogLevel = LogLevel.INFO
     activity_retention_days: Annotated[int, Field(ge=1, le=3650)] = 30
@@ -147,6 +148,18 @@ class Server(_Strict):
     @classmethod
     def _hosts(cls, value: object) -> object:
         return normalize_hosts(_strings(value)) if isinstance(value, list) else value
+
+    @field_validator("trusted_proxies", mode="before")
+    @classmethod
+    def _proxies(cls, value: object) -> object:
+        if not isinstance(value, list):
+            return value
+        try:
+            return tuple(
+                dict.fromkeys(ipaddress.ip_network(v, strict=False) for v in _strings(value))
+            )
+        except ValueError as error:
+            raise ValueError("trusted_proxies holds IP addresses or networks") from error
 
     @field_validator("allowed_origins", mode="before")
     @classmethod

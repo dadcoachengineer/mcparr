@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import stat
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
+import anyio
 import httpx
 import pytest
 import yaml
@@ -491,3 +493,128 @@ async def test_the_level_filter_works_on_records_the_log_handler_wrote(site: Sit
     assert [r["message"] for r in errors["records"]] == ["an error record"]
     assert {r["level"] for r in errors["records"]} == {"ERROR"}
     assert "an info record" in [r["message"] for r in infos["records"]]
+
+
+# --- review round 1 on #13 ----------------------------------------------------------------------
+
+
+def client_at(site: Site, address: str, **headers: str) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=site.app, client=(address, 50000)),
+        base_url="http://localhost:9797",
+        headers={"origin": ORIGIN, **headers},
+    )
+
+
+async def test_parallel_wrong_logins_are_counted_one_by_one(site: Site) -> None:
+    site.admin()
+    release = anyio.Event()
+    statuses: list[int] = []
+
+    async def slow_body() -> AsyncIterator[bytes]:
+        await release.wait()
+        yield b'{"username": "admin", "password": "wrong-password-00"}'
+
+    async def one(c: httpx.AsyncClient) -> None:
+        response = await c.post(
+            "/api/v1/login", content=slow_body(), headers={"content-type": "application/json"}
+        )
+        statuses.append(response.status_code)
+
+    async with site.client() as c, anyio.create_task_group() as group:
+        for _ in range(20):
+            group.start_soon(one, c)
+        await anyio.sleep(0.1)
+        release.set()
+    assert statuses.count(401) == 5
+    assert statuses.count(429) == 15
+
+
+async def test_failures_elsewhere_do_not_lock_the_administrator_out(site: Site) -> None:
+    site.admin()
+    site.state.logins = auth.RateLimiter(per_client=2, overall=4, window_seconds=900)
+    for attacker in ("192.0.2.1", "192.0.2.2"):
+        async with client_at(site, attacker) as c:
+            for _ in range(2):
+                assert (await login(c, "wrong-password-00")).status_code == 401
+            assert (await login(c, "wrong-password-00")).status_code == 429
+    async with client_at(site, "192.0.2.50") as c:
+        assert (await login(c)).status_code == 200
+
+
+async def test_an_ipv6_client_is_counted_by_its_slash_64(site: Site) -> None:
+    site.admin()
+    for n in range(5):
+        async with client_at(site, f"2001:db8::{n + 1}") as c:
+            assert (await login(c, "wrong-password-00")).status_code == 401
+    async with client_at(site, "2001:db8::ff") as c:
+        assert (await login(c)).status_code == 429
+    async with client_at(site, "2001:db8:0:1::1") as c:
+        assert (await login(c)).status_code == 200
+
+
+async def test_forwarded_for_counts_only_behind_a_trusted_proxy(site: Site) -> None:
+    site.admin()
+    proxy = "192.0.2.9"
+    for n in range(5):
+        async with client_at(site, proxy, **{"x-forwarded-for": f"198.51.100.{n}"}) as c:
+            assert (await login(c, "wrong-password-00")).status_code == 401
+    # Untrusted: the header is ignored, so all five failures were the proxy's.
+    async with client_at(site, proxy, **{"x-forwarded-for": "198.51.100.77"}) as c:
+        assert (await login(c)).status_code == 429
+    site.state.logins = auth.RateLimiter()
+    site.state.trusted_proxies = lambda: (ipaddress.ip_network("192.0.2.0/28"),)
+    for _ in range(5):
+        async with client_at(site, proxy, **{"x-forwarded-for": "198.51.100.1, 192.0.2.3"}) as c:
+            assert (await login(c, "wrong-password-00")).status_code == 401
+    async with client_at(site, proxy, **{"x-forwarded-for": "6.6.6.6, 198.51.100.1"}) as c:
+        assert (await login(c)).status_code == 429  # the forged first hop is not believed
+    async with client_at(site, proxy, **{"x-forwarded-for": "198.51.100.2"}) as c:
+        assert (await login(c)).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"[" * 60_000,
+        b'{"username": "\\ud800", "password": "fake-password-0000"}',
+        b'{"username": "admin", "password": "\\udfff-fake-password"}',
+    ],
+)
+async def test_hostile_json_is_a_400(site: Site, content: bytes) -> None:
+    site.admin()
+    async with site.client() as c:
+        response = await c.post(
+            "/api/v1/login", content=content, headers={"content-type": "application/json"}
+        )
+    assert response.status_code == 400
+
+
+async def test_non_ascii_digits_are_refused(site: Site) -> None:
+    site.admin()
+    async with site.client() as c:
+        await login(c)
+        for value in ("\u00b2", "\u0661\u0662", "\uff15"):
+            response = await c.get("/api/v1/system/logs", params={"before": value})
+            assert response.status_code == 400
+
+
+async def test_an_undeletable_setup_token_does_not_fail_setup(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    auth.write_setup_token(site.data_dir)
+    token = (site.data_dir / auth.SETUP_TOKEN_FILE).read_text().strip()
+
+    def refuse(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    async with site.client() as c:
+        response = await c.post(
+            "/api/v1/setup", json={"token": token, "username": "admin", "password": PASSWORD}
+        )
+        assert response.status_code == 201
+        again = await c.post(
+            "/api/v1/setup", json={"token": token, "username": "other", "password": PASSWORD}
+        )
+    assert again.status_code == 404
