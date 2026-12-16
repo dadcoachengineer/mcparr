@@ -52,7 +52,8 @@ TRUNCATED: Final = "…[truncated before redaction]"
 DEFAULT_MAX_LENGTH: Final = 65536
 
 _HEADER_NAMES: Final = (
-    r"authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-plex-token|x-auth-token"
+    r"authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-plex-token|x-auth-token|"
+    r"x-emby-authorization|x-emby-token|x-mediabrowser-token"
 )
 # A credential parameter is any name ending in one of these, so prefixes such as MY_ or
 # SONARR__AUTH__ are covered.
@@ -61,8 +62,13 @@ _CREDENTIAL_SUFFIXES: Final = (
     r"pass[_-]?key|auth[_-]?key|torrent[_-]?pass|password|passwd|pwd|secret|"
     r"session[_-]?id|sess[_-]?id|sid|cookie|key|auth|authorization|activation[_-]?bytes"
 )
-# A scheme word before a credential (``token=Bearer x``) is part of the value.
-_AUTH_SCHEME: Final = r"(?:(?:bearer|basic|digest|token|apikey|mediabrowser)\s{1,64})?"
+# A scheme word before a credential (``token=Bearer x``) is part of the value, unless what follows
+# is another key (``MediaBrowser Token="x"``), which the same pass then redacts on its own. Spaces
+# and tabs only: a scheme word never ends a line.
+_AUTH_SCHEME: Final = (
+    r"(?:(?:bearer|basic|digest|token|apikey|mediabrowser)[ \t]{1,64}"
+    r"(?![A-Za-z0-9_.-]{1,64}[ \t]{0,8}=))?"
+)
 _NAME_CHARS: Final = r"A-Za-z0-9_.-"
 _SEP: Final = r"(?:\s{0,8}(?:[=:]|%3[DdAa])\s{0,8})"
 _QUOTED_VALUE: Final = r"""(?:"(?:[^"\\\n]|\\.){0,4096}"|'(?:[^'\\\n]|\\.){0,4096}')"""
@@ -108,10 +114,10 @@ _SECRET_PARAM: Final = re.compile(
 # English ("Bearer authentication failed"), so the value must look like a credential: a digit, a
 # symbol between letters, base64 padding, or 24 or more letters.
 _BEARER: Final = re.compile(
-    r"(?i)(?<![A-Za-z0-9_-])(bearer\s{1,64})"
+    r"(?i)(?<![A-Za-z0-9_-])(bearer[ \t]{1,64})"
     r"(?=[A-Za-z._~+/=-]{0,4096}[0-9]"
     r"|[A-Za-z0-9]{1,4096}[._~+/]{1,64}[A-Za-z0-9]"
-    r"|[A-Za-z0-9+/]{7,4096}={1,3}(?![A-Za-z0-9._~+/=-])"
+    r"|[A-Za-z0-9+/]{7,4096}={1,3}(?![A-Za-z0-9_~+/=-])"
     r"|[A-Za-z]{24})"
     r"[A-Za-z0-9._~+/=-]{8,4096}"
 )

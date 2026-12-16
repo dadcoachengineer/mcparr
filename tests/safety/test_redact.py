@@ -253,6 +253,21 @@ def test_jwt_scan_is_fast_on_repeated_headers() -> None:
         ("rejected: Bearer QWxhZGRpbjpvcGVu==", "QWxhZGRpbjpvcGVu"),
         ("rejected: Bearer abc.defghijk", "defghijk"),
         ("rejected: Bearer " + "abcdefghijklmnopqrstuvwxyz", "abcdefghijklmnopqrstuvwxyz"),
+        ("rejected: Bearer YnfOLePIcBJusBbFCVtYUDs=.", "YnfOLePIcBJusBbFCVtYUDs"),
+        (
+            'X-Emby-Authorization: MediaBrowser Token="fake-SECRETtok0123", Client="x"',
+            "fake-SECRETtok",
+        ),
+        (
+            'x-emby-authorization=MediaBrowser Token="fake-SECRETtok0123", Client="x"',
+            "fake-SECRETtok",
+        ),
+        ('emby_authorization: MediaBrowser Token="fake-SECRETtok0123"', "fake-SECRETtok"),
+        ('auth: MediaBrowser Token="fake-SECRETtok0123"', "fake-SECRETtok"),
+        ('authorization=MediaBrowser Token="fake-SECRETtok0123"', "fake-SECRETtok"),
+        ('authorization=Token token="fake-SECRETtok0123"', "fake-SECRETtok"),
+        ("X-Emby-Token: fake-SECRETtok0123", "fake-SECRETtok"),
+        ("token=Bearer\tfake-abc123", "fake-abc123"),
     ],
 )
 def test_a_credential_after_an_auth_scheme_is_removed(text: str, secret: str) -> None:
@@ -271,6 +286,10 @@ def test_a_credential_after_an_auth_scheme_is_removed(text: str, secret: str) ->
         ("bearer certificates expire tomorrow.", "bearer certificates expire tomorrow."),
         ("the pall bearer remembered everything", "the pall bearer remembered everything"),
         ("Bearer authentication.", "Bearer authentication."),
+        (
+            "WWW-Authenticate: Bearer\n2026-12-16T12:00:00 INFO started",
+            "WWW-Authenticate: Bearer\n2026-12-16T12:00:00 INFO started",
+        ),
     ],
 )
 def test_scheme_words_in_ordinary_text(text: str, expected: str) -> None:
