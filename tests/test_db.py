@@ -227,3 +227,27 @@ def test_a_foreign_schema_version_is_refused_without_echoing_it(tmp_path: Path) 
     with pytest.raises(DatabaseError, match="schema version is not supported") as caught:
         Database(path)
     assert "fake-secret-0000" not in str(caught.value)
+
+
+def test_sessions_are_kept_and_pruned(tmp_path: Path) -> None:
+    db = Database(tmp_path / "mcparr.db")
+    db.add_session("h1", "c1", 100.0)
+    db.add_session("h2", "c2", 100.0)
+    db.touch_session("h2", 500.0)
+    session = db.session("h1")
+    assert session is not None
+    assert (session.csrf, session.created_at, session.last_seen) == ("c1", 100.0, 100.0)
+    assert "c1" not in repr(session)
+    db.prune_sessions(now=600.0, idle_seconds=200.0, max_age_seconds=10_000.0)
+    assert db.session("h1") is None
+    assert db.session("h2") is not None
+    db.prune_sessions(now=600.0, idle_seconds=10_000.0, max_age_seconds=400.0)
+    assert db.session("h2") is None
+    db.add_session("h3", "c3", 1.0)
+    db.remove_session("h3")
+    assert db.session("h3") is None
+
+
+def test_unknown_log_level_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="unknown log level"):
+        Database(tmp_path / "mcparr.db").recent_logs(min_level="LOUD")

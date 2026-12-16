@@ -7,7 +7,10 @@ processes can write to it at once. It holds:
 - ``app_log``: application-log records, already passed through the R4 redactor;
 - ``login_rejections``: rejected logins, keyed by instance and an HMAC of the credential, so no
   process retries a login the service already rejected until the credential changes (R1);
-- ``bindings``: the origins the administrator has confirmed for each credential source (section 7).
+- ``bindings``: the origins the administrator has confirmed for each credential source (section 7);
+- ``admin``: the one administrator of the web interface, with an Argon2id password hash;
+- ``sessions``: web interface sessions, keyed by a SHA-256 hash of the session cookie, never the
+  cookie itself.
 
 Every connection is short-lived: open, one transaction, close.
 """
@@ -21,7 +24,7 @@ import stat
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
@@ -64,7 +67,20 @@ CREATE TABLE IF NOT EXISTS bindings (
     confirmed_at REAL NOT NULL,
     PRIMARY KEY (credential, origin)
 );
+CREATE TABLE IF NOT EXISTS admin (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    username TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    id_hash TEXT PRIMARY KEY,
+    csrf TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    last_seen REAL NOT NULL
+);
 """
+_LEVELS: Final = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 
 
 class DatabaseError(Exception):
@@ -105,6 +121,19 @@ def _create_regular(path: Path) -> None:
             raise DatabaseError(f"{path.name} is not a regular file")
     finally:
         os.close(fd)
+
+
+@dataclass(frozen=True)
+class Admin:
+    username: str
+    password_hash: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class Session:
+    csrf: str = field(repr=False)
+    created_at: float
+    last_seen: float
 
 
 class Database:
@@ -213,6 +242,26 @@ class Database:
             ).fetchall()
         return [LogRecord(*row) for row in rows]
 
+    def recent_logs(
+        self, *, before_id: int | None = None, min_level: str = "DEBUG", limit: int = 100
+    ) -> list[LogRecord]:
+        """Newest records first, at ``min_level`` or above, older than ``before_id`` if given."""
+        if min_level not in _LEVELS:
+            raise ValueError(f"unknown log level {min_level!r}")
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, time, level, logger, process, message FROM app_log"
+                " WHERE id < ? AND CASE upper(level) WHEN 'DEBUG' THEN 0 WHEN 'INFO' THEN 1"
+                " WHEN 'WARNING' THEN 2 WHEN 'ERROR' THEN 3 ELSE 4 END >= ?"
+                " ORDER BY id DESC LIMIT ?",
+                (
+                    before_id if before_id is not None else 2**63 - 1,
+                    _LEVELS.index(min_level),
+                    limit,
+                ),
+            ).fetchall()
+        return [LogRecord(*row) for row in rows]
+
     # --- login rejections (R1) ------------------------------------------------------------------
 
     def is_login_rejected(self, instance: str, credential_hmac: str) -> bool:
@@ -257,6 +306,52 @@ class Database:
     def remove_bindings(self, credential: str) -> None:
         with self._connect() as conn:
             conn.execute("DELETE FROM bindings WHERE credential = ?", (credential,))
+
+    # --- the administrator and sessions (section 7) ----------------------------------------------
+
+    def admin(self) -> Admin | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT username, password_hash FROM admin WHERE id = 1").fetchone()
+        return None if row is None else Admin(row[0], row[1])
+
+    def create_admin(self, username: str, password_hash: str) -> bool:
+        """Create the administrator; False, changing nothing, if one already exists."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "INSERT OR IGNORE INTO admin (id, username, password_hash, created_at)"
+                " VALUES (1, ?, ?, ?)",
+                (username, password_hash, time.time()),
+            )
+            return cursor.rowcount == 1
+
+    def add_session(self, id_hash: str, csrf: str, now: float) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO sessions (id_hash, csrf, created_at, last_seen) VALUES (?, ?, ?, ?)",
+                (id_hash, csrf, now, now),
+            )
+
+    def session(self, id_hash: str) -> Session | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT csrf, created_at, last_seen FROM sessions WHERE id_hash = ?", (id_hash,)
+            ).fetchone()
+        return None if row is None else Session(*row)
+
+    def touch_session(self, id_hash: str, now: float) -> None:
+        with self._connect() as conn:
+            conn.execute("UPDATE sessions SET last_seen = ? WHERE id_hash = ?", (now, id_hash))
+
+    def remove_session(self, id_hash: str) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM sessions WHERE id_hash = ?", (id_hash,))
+
+    def prune_sessions(self, *, now: float, idle_seconds: float, max_age_seconds: float) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM sessions WHERE last_seen < ? OR created_at < ?",
+                (now - idle_seconds, now - max_age_seconds),
+            )
 
     # --- retention ------------------------------------------------------------------------------
 

@@ -1,14 +1,18 @@
 """The ``mcparr`` command.
 
-- ``mcparr``: the server process. It serves the HTTP port (section 8): MCP at ``/mcp`` when the
-  HTTP transport is switched on, behind the Host and Origin allowlists and a bearer token. It
-  prunes the shared database by the retention settings.
+- ``mcparr``: the server process. It serves the HTTP port (section 8): the web interface's API,
+  behind a login, and MCP at ``/mcp`` when the HTTP transport is switched on, behind a bearer
+  token; both behind the Host and Origin allowlists. While no administrator exists, each start
+  writes a new one-time setup token to ``setup-token`` in the data directory. It prunes the
+  shared database by the retention settings.
 - ``mcparr --stdio``: serve MCP over standard input and output, for a local client that starts
   MCParr itself. Its log goes to standard error and the shared database, never to standard output.
 - ``mcparr check``: validate the configuration, the credential file and every reference, as startup
   does, and exit 0 if they load.
 - ``mcparr token``: create a new bearer token for the HTTP transport. It is printed once and kept
   only as a hash; a running server picks it up at its next reload.
+- ``mcparr admin create [--username NAME]``: create the web interface's administrator. The
+  password is prompted for, twice, and never taken as an argument.
 
 The data directory is ``--data-dir``, else ``$MCPARR_DATA_DIR``, else ``mcparr`` in the user's
 config directory. It is created with mode ``0700`` if missing.
@@ -18,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import getpass
 import ipaddress
 import logging
 import os
@@ -48,10 +53,15 @@ from mcparr.reload import Reloader
 from mcparr.runtime import Runtime, is_new_data_dir, load_runtime, watch_candidates
 from mcparr.service import McpService, build_registry
 from mcparr.tools.stack import StackSources
+from mcparr.web import auth
+from mcparr.web.api import WebState, build_api
 
 ENV_DATA_DIR: Final = "MCPARR_DATA_DIR"
 HTTP_HEALTH_KEY: Final = "http:token"
+ADMIN_HEALTH_KEY: Final = "admin"
 PRUNE_INTERVAL_SECONDS: Final = 3600.0
+ADMIN_POLL_SECONDS: Final = 5.0
+EXIT_FAILED: Final = 1
 DATABASE_FILE: Final = "mcparr.db"
 EXIT_CONFIG: Final = 2
 
@@ -81,8 +91,13 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "command",
         nargs="?",
-        choices=["check", "token"],
-        help="check: validate and exit; token: create the HTTP transport's bearer token",
+        choices=["check", "token", "admin"],
+        help="check: validate and exit; token: create the HTTP transport's bearer token; "
+        "admin create: create the web interface's administrator",
+    )
+    parser.add_argument("action", nargs="?", choices=["create"], help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--username", default="admin", help="the administrator's name (admin create)"
     )
     return parser
 
@@ -161,9 +176,46 @@ async def _prune_forever(db: Database, runtime: Callable[[], Runtime]) -> None:
                     log_days=server.log_retention_days,
                 )
             )
+            await anyio.to_thread.run_sync(auth.prune_sessions, db)
         except (DatabaseError, sqlite3.Error):
             _log.exception("database not pruned")
         await anyio.sleep(PRUNE_INTERVAL_SECONDS)
+
+
+def admin_setup(db: Database, data_dir: Path, health: Health) -> bool:
+    """At server start: with no administrator, write a new setup token and say where it is.
+    Returns True if an administrator exists."""
+    if db.admin() is not None:
+        auth.remove_setup_token(data_dir)
+        health.clear(ADMIN_HEALTH_KEY)
+        return True
+    auth.write_setup_token(data_dir)
+    health.set(
+        ADMIN_HEALTH_KEY,
+        Severity.WARNING,
+        f"no administrator yet: open the web interface and enter the setup token from the file "
+        f"{auth.SETUP_TOKEN_FILE} in the data directory, or run `mcparr admin create`",
+    )
+    _log.warning(
+        "no administrator yet: the setup token is in the file %s in the data directory",
+        auth.SETUP_TOKEN_FILE,
+    )
+    return False
+
+
+async def _wait_for_admin(db: Database, data_dir: Path, health: Health) -> None:
+    """Once an administrator exists (from the interface or the CLI), drop the setup token."""
+    while True:
+        await anyio.sleep(ADMIN_POLL_SECONDS)
+        try:
+            exists = await anyio.to_thread.run_sync(db.admin) is not None
+        except DatabaseError:
+            _log.exception("administrator not checked")
+            continue
+        if exists:
+            auth.remove_setup_token(data_dir)
+            health.clear(ADMIN_HEALTH_KEY)
+            return
 
 
 async def serve_http(
@@ -181,8 +233,10 @@ async def serve_http(
     )
     health = Health()
     service = McpService(runtime=runtime, kinds=kinds, db=db, health=health)
-    app = HttpApp(service.server, lambda: service.runtime)
+    web = build_api(WebState(db=db, data_dir=data_dir, health=health))
+    app = HttpApp(service.server, lambda: service.runtime, web)
     transport_health(runtime, health)
+    has_admin = admin_setup(db, data_dir, health)
 
     def use(new: Runtime) -> None:
         service.use(new)
@@ -225,10 +279,43 @@ async def serve_http(
     async with anyio.create_task_group() as group:
         group.start_soon(reloader.run)
         group.start_soon(_prune_forever, db, lambda: service.runtime)
+        if not has_admin:
+            group.start_soon(_wait_for_admin, db, data_dir, health)
         if stop is not None:
             group.start_soon(stop_on, stop)
         await server.serve()
         group.cancel_scope.cancel()
+
+
+def create_admin_command(
+    data_dir: Path,
+    kinds: Mapping[str, ServiceKind],
+    env: Mapping[str, str],
+    username: str,
+    prompt: Callable[[str], str],
+) -> int:
+    # Load as the server does first, so the credential file exists before mcparr.db does.
+    _load(data_dir, kinds, env, first_start=True)
+    db = Database(data_dir / DATABASE_FILE)
+    if db.admin() is not None:
+        sys.stderr.write("mcparr: an administrator already exists\n")
+        return EXIT_FAILED
+    try:
+        auth.check_username(username)
+        password = prompt("Password for the administrator: ")
+        auth.check_password(password)
+        if prompt("Repeat the password: ") != password:
+            sys.stderr.write("mcparr: the passwords do not match\n")
+            return EXIT_FAILED
+        auth.create_admin(db, data_dir, username, password)
+    except auth.AuthError as error:
+        sys.stderr.write(f"mcparr: {error}\n")
+        return EXIT_FAILED
+    except (EOFError, KeyboardInterrupt):
+        sys.stderr.write("mcparr: no administrator created\n")
+        return EXIT_FAILED
+    sys.stdout.write(f"administrator {username} created\n")
+    return 0
 
 
 def main(
@@ -236,8 +323,13 @@ def main(
     *,
     env: Mapping[str, str] | None = None,
     kinds: Mapping[str, ServiceKind] = KINDS,
+    prompt: Callable[[str], str] = getpass.getpass,
 ) -> int:
     args = _parser().parse_args(argv)
+    if (args.command == "admin") != (args.action == "create"):
+        _parser().print_usage(sys.stderr)
+        sys.stderr.write("mcparr: use `mcparr admin create`\n")
+        return EXIT_CONFIG
     environment = dict(os.environ) if env is None else env
     data_dir: Path = args.data_dir or default_data_dir(environment)
     if args.command is not None and args.stdio:
@@ -261,6 +353,8 @@ def main(
                 "stored only as a hash; any earlier token no longer works.\n"
             )
             return 0
+        if args.command == "admin":
+            return create_admin_command(data_dir, kinds, environment, args.username, prompt)
         serve = serve_stdio if args.stdio else serve_http
         anyio.run(functools.partial(serve, data_dir, kinds=kinds, env=environment))
     except (ConfigError, CredentialError, DatabaseError) as error:
