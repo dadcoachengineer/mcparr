@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import os
 import sqlite3
+import stat
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -92,13 +93,27 @@ class LogRecord:
     message: str
 
 
+def _create_regular(path: Path) -> None:
+    """Create the database file if missing (mode 0600); refuse a path that is not a regular file.
+
+    The open never blocks, so a FIFO in its place cannot hang startup.
+    """
+    flags = os.O_CREAT | os.O_WRONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
+    fd = os.open(path, flags, 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise DatabaseError(f"{path.name} is not a regular file")
+    finally:
+        os.close(fd)
+
+
 class Database:
     """Access to ``mcparr.db``. Safe to use from several processes."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
         try:
-            os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
+            _create_regular(path)
             conn = sqlite3.connect(path, timeout=BUSY_TIMEOUT_MS / 1000, isolation_level=None)
             try:
                 conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
@@ -123,7 +138,7 @@ class Database:
                     (str(SCHEMA_VERSION),),
                 )
             elif row[0] != str(SCHEMA_VERSION):
-                raise DatabaseError(f"database schema version {row[0]} is not supported")
+                raise DatabaseError("the database's schema version is not supported")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -144,7 +159,10 @@ class Database:
                 raise
             conn.execute("COMMIT")
         except sqlite3.Error as error:
-            raise DatabaseError(f"database error: {type(error).__name__}: {error}") from None
+            # SQLite's code name (SQLITE_BUSY, SQLITE_CORRUPT) says what went wrong without
+            # quoting anything stored.
+            code = getattr(error, "sqlite_errorname", "")
+            raise DatabaseError(f"database error: {type(error).__name__} {code}".strip()) from None
         finally:
             conn.close()
 
