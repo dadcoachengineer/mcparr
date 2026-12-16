@@ -22,7 +22,14 @@ lines, error bodies). It replaces, in this order:
 
 Every pattern is bounded, so redaction takes time linear in the input, and input longer than
 ``max_length`` is cut first. It over-redacts rather than under-redacts: it is a backstop, not a
-parser.
+parser. Known gaps, which structured projection (not this redactor) must cover:
+
+- an unquoted number as a JSON credential value;
+- a credential in its own argv element (``"--apikey", "x"``);
+- names it does not know (``pass``, ``--password x``);
+- values holding spaces or ``& ; , #`` when unquoted;
+- double-encoded URLs, short base64 and PEM bodies;
+- a passkey in a URL that is not an announce URL, unless it is hex or random-looking.
 """
 
 from __future__ import annotations
@@ -61,17 +68,27 @@ _HEADER_PLAIN: Final = re.compile(
     rf"(?i)(?<![{_NAME_CHARS}])((?:{_HEADER_NAMES})\s{{0,8}}:)[^\r\n]{{1,8192}}"
 )
 _URL_USERINFO: Final = re.compile(r"(?i)(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{0,31}://)[^/\s@]{1,256}@")
+# A tracker URL's span ends before the next URL's scheme, so in a joined list (``,``, ``;``, ``|``,
+# a magnet's ``&tr=``) each URL is matched on its own and none is swallowed by the one before.
+_SCHEME: Final = r"(?:https?|udp|wss?)"
+_URL_CHAR: Final = rf"""(?:(?!{_SCHEME}://)[^\s"'<>])"""
+_URL_CHAR_ENCODED: Final = rf"""(?:(?!{_SCHEME}%3A%2F%2F)[^\s"'<>&])"""
 _TRACKER_URL: Final = re.compile(
-    r"""(?i)(?<![a-z])(?:https?|udp|wss?)://"""
-    r"""(?:(?!://)[^\s"'<>]){0,2048}?(?:announce|scrape)(?:(?!://)[^\s"'<>]){0,2048}"""
+    rf"(?i){_SCHEME}://{_URL_CHAR}{{0,2048}}?(?:announce|scrape){_URL_CHAR}{{0,2048}}"
 )
 _TRACKER_URL_ENCODED: Final = re.compile(
-    r"""(?i)(?<![a-z])(?:https?|udp|wss?)%3A%2F%2F"""
-    r"""(?:(?!%3A%2F%2F)[^\s"'<>&]){0,2048}?(?:announce|scrape)"""
-    r"""(?:(?!%3A%2F%2F)[^\s"'<>&]){0,2048}"""
+    rf"(?i){_SCHEME}%3A%2F%2F{_URL_CHAR_ENCODED}{{0,2048}}?(?:announce|scrape)"
+    rf"{_URL_CHAR_ENCODED}{{0,2048}}"
 )
 _JWT: Final = re.compile(
-    r"\beyJ[A-Za-z0-9_-]{8,4096}\.[A-Za-z0-9_-]{8,4096}\.[A-Za-z0-9_-]{0,4096}"
+    r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,4096}\.[A-Za-z0-9_-]{8,4096}"
+    r"\.[A-Za-z0-9_-]{0,4096}"
+)
+# Names that end like a credential but hold an identifier (Plex's ratingKey, Tautulli's
+# session_key) or nothing secret at all.
+_NOT_SECRET: Final = re.compile(
+    r"(?i)(?<![A-Za-z0-9])(?:rating[_-]?key|session[_-]?key|hot[_-]?key|monkey|primary[_-]?key|"
+    r"sort[_-]?key|parent[_-]?rating[_-]?key|grandparent[_-]?rating[_-]?key)[\"']?\s*(?:[=:]|%3[DdAa])"
 )
 _SECRET_KEYED: Final = re.compile(
     rf"""(?i)((["'])[{_NAME_CHARS}]{{0,64}}(?:{_CREDENTIAL_SUFFIXES})\2{_SEP}){_QUOTED_VALUE}"""
@@ -93,6 +110,12 @@ _IPV6: Final = re.compile(
 _IPV4: Final = re.compile(r"(?<!\d)(?<!\d\.)(\d{1,3}(?:\.\d{1,3}){3})(?!\.?\d)")
 _LONG_HEX: Final = re.compile(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{32,}(?![0-9A-Za-z])")
 _TOKEN_LIKE: Final = re.compile(r"(?<![0-9A-Za-z_-])[0-9A-Za-z_-]{20,}(?![0-9A-Za-z_-])")
+
+
+def _secret(match: re.Match[str]) -> str:
+    if _NOT_SECRET.search(match.group(1)):
+        return match.group(0)
+    return match.group(1) + REDACTED
 
 
 def _ipv6(match: re.Match[str]) -> str:
@@ -144,8 +167,8 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH) -> str:
     text = _TRACKER_URL.sub(REDACTED_URL, text)
     text = _TRACKER_URL_ENCODED.sub(REDACTED_URL, text)
     text = _JWT.sub(REDACTED, text)
-    text = _SECRET_KEYED.sub(rf"\1{REDACTED}", text)
-    text = _SECRET_PARAM.sub(rf"\1{REDACTED}", text)
+    text = _SECRET_KEYED.sub(_secret, text)
+    text = _SECRET_PARAM.sub(_secret, text)
     text = _EMAIL.sub(REDACTED_EMAIL, text)
     text = _IPV6.sub(_ipv6, text)
     text = _IPV4.sub(_ipv4, text)

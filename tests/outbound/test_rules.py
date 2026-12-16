@@ -222,14 +222,26 @@ def test_method_is_part_of_the_pin() -> None:
         PLEX.match(_req("POST", f"{BASE}/library/sections/1/all"))
 
 
-def test_title_with_slash_question_mark_and_ampersand_is_one_segment() -> None:
-    title = "AC/DC: Live? Rock & Roll/../x"
+def test_path_argument_with_question_mark_and_ampersand_is_one_segment() -> None:
+    title = "AC-DC: Live? Rock & Roll #1 %2F"
     request = build_request(SONARR, "episode_file", BASE, path={"series": 7, "name": title})
     raw = request.url.raw_path.decode()
     assert raw.count("/") == 6
     assert "?" not in raw
     assert request.url.query == b""
     assert SONARR.match(request).name == "episode_file"
+
+
+@pytest.mark.parametrize("value", ["AC/DC", "../x", "a\\b"])
+def test_path_argument_with_a_slash_or_backslash_is_refused(value: str) -> None:
+    with pytest.raises(ValueError, match="slash"):
+        build_request(SONARR, "episode_file", BASE, path={"series": 7, "name": value})
+
+
+@pytest.mark.parametrize("segment", ["AC%2FDC", "..%2Fx", "a%5Cb", "a%2fb"])
+def test_encoded_slash_in_a_placeholder_is_refused_when_matching(segment: str) -> None:
+    with pytest.raises(RequestNotAllowed):
+        SONARR.match(_req("GET", f"{BASE}/api/v3/series/7/file/{segment}"))
 
 
 def test_title_with_slash_question_mark_and_ampersand_is_one_query_value() -> None:

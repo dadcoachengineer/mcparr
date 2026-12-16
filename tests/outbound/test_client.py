@@ -1,7 +1,9 @@
 """The guarded client: R1 at the transport, no redirects, timeouts, and errors without URLs (R4)."""
 
+from collections.abc import AsyncIterator
 from pathlib import Path
 
+import anyio
 import httpx
 import pytest
 
@@ -224,3 +226,62 @@ async def test_ssl_environment_is_ignored(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "missing.pem"))
     client = ServiceClient("main", "https://192.0.2.10:9443", SONARR)
     await client.aclose()
+
+
+@pytest.mark.parametrize("timeout", [0.0, -1.0, float("nan"), float("inf")])
+def test_timeout_must_be_finite_and_positive(timeout: float) -> None:
+    with pytest.raises(ValueError, match="finite positive"):
+        make_client(BASE, SONARR, timeout=timeout)
+
+
+@pytest.mark.parametrize("url", ["http://[bad/", "http://192.0.2.10:99999/", "http://bad host/"])
+def test_invalid_instance_urls_are_refused_at_construction(url: str) -> None:
+    with pytest.raises(ValueError, match="URL"):
+        make_client(url, SONARR)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("X-HTTP-Method-Override", "DELETE"),
+        ("X-Api-Key", "fake\r\nX-Injected: 1"),
+        ("Bad Name", "x"),
+    ],
+)
+def test_method_override_headers_and_invalid_header_text_are_refused(name: str, value: str) -> None:
+    with pytest.raises(ValueError, match=r"cannot be set|invalid characters"):
+        ServiceClient("main", BASE, SONARR, headers={name: value})
+
+
+async def test_a_slow_response_is_cut_off_at_the_deadline() -> None:
+    async def drip() -> AsyncIterator[bytes]:
+        while True:
+            yield b"x"
+            await anyio.sleep(0.05)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=drip())
+
+    client = ServiceClient(
+        "main", BASE, SONARR, timeout=0.1, deadline=0.3, transport=httpx.MockTransport(handler)
+    )
+    with pytest.raises(ServiceError, match="timed out"):
+        await client.send("status")
+    await client.aclose()
+
+
+def test_deadline_shorter_than_the_timeout_is_refused() -> None:
+    with pytest.raises(ValueError, match="deadline"):
+        ServiceClient("main", BASE, SONARR, timeout=10, deadline=5)
+
+
+async def test_a_streaming_request_body_is_refused_by_the_guard() -> None:
+    async def body() -> AsyncIterator[bytes]:
+        yield b"{}"
+
+    net = Recorder()
+    async with make_client(BASE, SONARR, transport=net.transport) as client:
+        request = client.build_request("GET", f"{BASE}/api/v3/system/status", content=body())
+        with pytest.raises(RequestNotAllowed, match="streaming"):
+            await client.send(request)
+    assert net.requests == []
