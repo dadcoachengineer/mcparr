@@ -1,0 +1,175 @@
+"""The only HTTP client MCParr uses to reach a service (PRD rules R1 and R4).
+
+:class:`GuardedTransport` checks every request at the transport, as finally sent: it must go to the
+instance's own origin, match a rule on the kind's :class:`~mcparr.outbound.rules.RequestList`, and
+carry a timeout for every phase. The client never follows a redirect and ignores the environment (no
+proxy settings, no ``.netrc`` credentials). Errors are :class:`ServiceError`, which carries the
+service, instance and HTTP status, never the URL.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Final
+
+import httpx
+
+from mcparr.outbound.rules import (
+    ArgValue,
+    RequestList,
+    RequestNotAllowed,
+    Scalar,
+    build_request,
+)
+
+DEFAULT_TIMEOUT_SECONDS: Final = 10.0
+DEFAULT_MAX_RESPONSE_BYTES: Final = 16 * 1024 * 1024
+_TIMEOUT_PHASES: Final = ("connect", "read", "write", "pool")
+
+
+def origin_of(url: httpx.URL) -> tuple[str, str, int]:
+    """Scheme, lower-case host and port (the scheme's default when absent) of ``url``."""
+    scheme = url.scheme.lower()
+    if scheme not in {"http", "https"} or not url.host:
+        raise ValueError("an instance URL must be http or https with a host")
+    port = url.port if url.port is not None else (443 if scheme == "https" else 80)
+    return scheme, url.host.lower(), port
+
+
+class GuardedTransport(httpx.AsyncBaseTransport):
+    """Refuses, before it reaches the network, any request that rule R1 does not allow."""
+
+    def __init__(
+        self,
+        inner: httpx.AsyncBaseTransport,
+        request_list: RequestList,
+        base_url: httpx.URL,
+    ) -> None:
+        self._inner = inner
+        self._request_list = request_list
+        self._origin = origin_of(base_url)
+        self._base_path = base_url.raw_path.decode("ascii").split("?")[0]
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        kind = self._request_list.kind
+        try:
+            same_origin = origin_of(request.url) == self._origin
+        except ValueError:
+            same_origin = False
+        if not same_origin:
+            raise RequestNotAllowed(f"{kind}: a request to another origin is not allowed")
+        timeout = request.extensions.get("timeout")
+        if not isinstance(timeout, dict) or any(timeout.get(p) is None for p in _TIMEOUT_PHASES):
+            raise RequestNotAllowed(f"{kind}: a request without a timeout is not allowed")
+        self._request_list.match(request, self._base_path)
+        return await self._inner.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
+def make_client(
+    base_url: str,
+    request_list: RequestList,
+    *,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> httpx.AsyncClient:
+    """An ``httpx.AsyncClient`` whose every request passes :class:`GuardedTransport`."""
+    if timeout <= 0:
+        raise ValueError("timeout must be positive")
+    url = httpx.URL(base_url)
+    return httpx.AsyncClient(
+        transport=GuardedTransport(transport or httpx.AsyncHTTPTransport(), request_list, url),
+        follow_redirects=False,
+        timeout=httpx.Timeout(timeout),
+        trust_env=False,
+    )
+
+
+class ServiceError(Exception):
+    """A failed request to a service. Its message names the service, instance and status, no URL."""
+
+    def __init__(self, kind: str, instance: str, reason: str, status: int | None = None) -> None:
+        self.kind = kind
+        self.instance = instance
+        self.reason = reason
+        self.status = status
+        status_text = f" (HTTP {status})" if status is not None else ""
+        super().__init__(f"{kind} instance {instance!r}: {reason}{status_text}")
+
+
+@dataclass(frozen=True)
+class Response:
+    """A successful response: its status and body, read within the size cap."""
+
+    status: int
+    content: bytes
+    headers: httpx.Headers
+
+
+class ServiceClient:
+    """Sends the requests of one service instance, by rule name, through its own guarded client.
+
+    ``transport`` replaces the network transport, for tests; the guard always wraps it.
+    """
+
+    def __init__(
+        self,
+        instance: str,
+        base_url: str,
+        request_list: RequestList,
+        *,
+        headers: Mapping[str, str] | None = None,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self.instance = instance
+        self.kind = request_list.kind
+        self._base_url = base_url
+        self._request_list = request_list
+        self._max_response_bytes = max_response_bytes
+        self._headers = dict(headers or {})
+        self._client = make_client(base_url, request_list, timeout=timeout, transport=transport)
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+    async def send(
+        self,
+        rule_name: str,
+        *,
+        path: Mapping[str, ArgValue] | None = None,
+        query: Mapping[str, Scalar] | None = None,
+        body: Mapping[str, Scalar] | None = None,
+    ) -> Response:
+        request = build_request(
+            self._request_list, rule_name, self._base_url, path=path, query=query, body=body
+        )
+        request.headers.update(self._headers)
+        try:
+            response = await self._client.send(request, stream=True, follow_redirects=False)
+        except httpx.TimeoutException:
+            raise ServiceError(self.kind, self.instance, "timed out") from None
+        except httpx.HTTPError:
+            raise ServiceError(self.kind, self.instance, "unreachable") from None
+        try:
+            if 300 <= response.status_code < 400:
+                raise ServiceError(
+                    self.kind, self.instance, "redirect refused", response.status_code
+                )
+            if response.status_code >= 400:
+                raise ServiceError(self.kind, self.instance, "request failed", response.status_code)
+            content = bytearray()
+            try:
+                async for chunk in response.aiter_bytes():
+                    content.extend(chunk)
+                    if len(content) > self._max_response_bytes:
+                        raise ServiceError(self.kind, self.instance, "response too large")
+            except httpx.HTTPError:
+                raise ServiceError(self.kind, self.instance, "response interrupted") from None
+            return Response(response.status_code, bytes(content), response.headers)
+        finally:
+            await response.aclose()

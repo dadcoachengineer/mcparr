@@ -13,7 +13,9 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Typing :: Typed",
 ]
-dependencies = []
+dependencies = [
+    "httpx>=0.28",
+]
 
 [project.urls]
 Repository = "https://github.com/dadcoachengineer/mcparr"
@@ -50,7 +52,7 @@ select = [
 known-first-party = ["mcparr", "check_hygiene"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]
+"tests/**" = ["S101", "S105", "S106"]  # fake credentials are test data
 
 [tool.mypy]
 strict = true
