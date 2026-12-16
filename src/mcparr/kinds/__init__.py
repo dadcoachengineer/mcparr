@@ -5,7 +5,11 @@ from types import MappingProxyType
 from typing import Final
 
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
+from mcparr.kinds.radarr import RADARR
+from mcparr.kinds.sonarr import SONARR
 
-KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType({})
+KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
+    {kind.name: kind for kind in (SONARR, RADARR)}
+)
 
 __all__ = ["KINDS", "Probe", "ServiceKind", "clean_version"]

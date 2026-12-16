@@ -1,0 +1,343 @@
+"""Sonarr's request list (R1), its tools' projections (R4, R5) and their arguments (R3)."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import httpx
+import pytest
+from kind_harness import FAKE_KEY, call, dumped, tool
+from pydantic import ValidationError
+
+from mcparr.kinds import KINDS
+from mcparr.kinds.sonarr import REQUESTS, SONARR
+from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.tools.registry import ToolError
+
+pytestmark = pytest.mark.anyio
+
+BASE = "http://192.0.2.10:8989"
+
+STATUS = {
+    "appName": "Sonarr",
+    "instanceName": "Sonarr",
+    "version": "4.0.20.3014",
+    "branch": "main",
+    "startTime": "2026-12-16T08:00:00Z",
+    "startupPath": "/app/sonarr/bin",
+    "appData": "/config",
+    "urlBase": "/sonarr",
+    "authentication": "forms",
+}
+HEALTH = [
+    {
+        "source": "IndexerStatusCheck",
+        "type": "warning",
+        "message": "Indexers unavailable: see http://192.0.2.50/api?apikey=fake-api-key-1111",
+        "wikiUrl": "https://wiki.example.com/sonarr#indexers",
+    }
+]
+SERIES = {
+    "id": 7,
+    "title": "Example Show",
+    "sortTitle": "example show",
+    "alternateTitles": [{"title": "Beispielserie"}],
+    "year": 2021,
+    "status": "continuing",
+    "monitored": True,
+    "network": "Example Network",
+    "tvdbId": 123456,
+    "imdbId": "tt0000001",
+    "path": "/tv/Example Show",
+    "rootFolderPath": "/tv",
+    "added": "2024-01-02T03:04:05Z",
+    "nextAiring": "2026-12-20T01:00:00Z",
+    "statistics": {
+        "seasonCount": 3,
+        "episodeCount": 30,
+        "episodeFileCount": 28,
+        "sizeOnDisk": 123456789,
+    },
+}
+EPISODE = {
+    "seriesId": 7,
+    "seasonNumber": 2,
+    "episodeNumber": 5,
+    "title": "The <b>Fifth</b>‮ One",
+    "airDateUtc": "2026-12-15T01:00:00Z",
+    "hasFile": False,
+    "monitored": True,
+    "overview": "A long plot summary.",
+    "series": SERIES,
+}
+QUEUE = {
+    "page": 1,
+    "pageSize": 2,
+    "totalRecords": 3,
+    "records": [
+        {
+            "title": "Example.Show.S02E05.1080p.WEB-DL",
+            "series": SERIES,
+            "episode": EPISODE,
+            "status": "downloading",
+            "trackedDownloadStatus": "warning",
+            "trackedDownloadState": "importPending",
+            "protocol": "torrent",
+            "size": 1500000000,
+            "sizeleft": 500000000,
+            "estimatedCompletionTime": "2026-12-16T09:00:00Z",
+            "added": "2026-12-16T07:00:00Z",
+            "downloadClient": "qBittorrent",
+            "indexer": "Example Indexer",
+            "downloadId": "ABCDEF0123456789ABCDEF0123456789ABCDEF01",
+            "outputPath": "/downloads/complete/Example.Show.S02E05",
+            "errorMessage": "Import failed, path http://user:pw@192.0.2.60/x",
+            "statusMessages": [
+                {"title": "One", "messages": ["No files found are eligible for import"]}
+            ],
+        },
+        {"title": "Other", "status": "queued"},
+    ],
+}
+HISTORY = {
+    "totalRecords": 1,
+    "records": [
+        {
+            "date": "2026-12-16T07:00:00Z",
+            "eventType": "grabbed",
+            "sourceTitle": "Example.Show.S02E05.1080p.WEB-DL",
+            "quality": {"quality": {"name": "WEBDL-1080p"}},
+            "downloadId": "ABCDEF0123456789ABCDEF0123456789ABCDEF01",
+            "data": {
+                "indexer": "Example Indexer",
+                "nzbInfoUrl": "https://indexer.example.com/details?apikey=fake-api-key-2222",
+                "downloadUrl": "https://tracker.example.com/announce/fake-passkey-3333",
+            },
+            "series": SERIES,
+            "episode": EPISODE,
+        }
+    ],
+}
+MISSING = {"totalRecords": 120, "records": [{**EPISODE, "lastSearchTime": None}]}
+
+
+async def test_the_request_list_is_exactly_these_reads() -> None:
+    assert {(r.method, r.path) for r in REQUESTS.rules} == {
+        ("GET", "/api/v3/system/status"),
+        ("GET", "/api/v3/health"),
+        ("GET", "/api/v3/queue"),
+        ("GET", "/api/v3/history"),
+        ("GET", "/api/v3/wanted/missing"),
+        ("GET", "/api/v3/calendar"),
+        ("GET", "/api/v3/series"),
+        ("GET", "/api/v3/series/{id:int}"),
+    }
+    assert KINDS["sonarr"] is SONARR
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/api/v3/series/lookup?term=example"),  # a TVDB search
+        ("GET", "/api/v3/series/lookup"),
+        ("POST", "/api/v3/command"),  # every search, refresh and rescan
+        ("GET", "/api/v3/release?episodeId=1"),  # an indexer search
+        ("GET", "/api/v3/indexer"),
+        ("POST", "/api/v3/system/restart"),
+        ("POST", "/api/v3/history/failed/1"),
+        ("GET", "/api/v3/queue/details"),
+        ("GET", "/api/v3/history/since"),
+        ("GET", "/api/v3/series/7/extra"),
+        ("GET", "/api/v3/calendar?tags=1&start=x&end=y"),
+    ],
+)
+async def test_any_other_request_is_refused(method: str, path: str) -> None:
+    with pytest.raises(RequestNotAllowed):
+        REQUESTS.match(httpx.Request(method, BASE + path))
+
+
+async def test_the_api_key_goes_in_its_header() -> None:
+    _, context = await call(
+        SONARR, "sonarr_status", {"/api/v3/system/status": STATUS, "/api/v3/health": []}
+    )
+    assert {r.headers["X-Api-Key"] for r in context.sent} == {FAKE_KEY}
+    assert all(FAKE_KEY not in str(r.url) for r in context.sent)
+
+
+async def test_status_shows_the_version_and_redacted_fenced_health() -> None:
+    output, _ = await call(
+        SONARR, "sonarr_status", {"/api/v3/system/status": STATUS, "/api/v3/health": HEALTH}
+    )
+    body = dumped(output)
+    assert '"version": "4.0.20.3014"' in body
+    for leaked in ("/config", "/app/sonarr", "/sonarr", "192.0.2.50", "fake-api-key-1111", "wiki"):
+        assert leaked not in body
+    [issue] = output.model_dump()["health"]
+    assert issue["source"] == "IndexerStatusCheck"
+    assert issue["message"].startswith("<<untrusted:sonarr.health.message>>")
+
+
+async def test_queue_projects_each_download_without_ids_or_paths() -> None:
+    output, context = await call(SONARR, "sonarr_queue", {"/api/v3/queue": QUEUE}, {"limit": 2})
+    [sent] = context.sent
+    assert dict(sent.url.params) == {
+        "page": "1",
+        "pageSize": "2",
+        "includeSeries": "true",
+        "includeEpisode": "true",
+    }
+    data = output.model_dump()
+    assert (data["total"], data["returned"], data["truncated"]) == (3, 2, True)
+    first = data["items"][0]
+    assert (first["item"]["season"], first["item"]["episode"]) == (2, 5)
+    assert first["tracked_state"] == "importPending"
+    assert (
+        first["release"] == "<<untrusted:sonarr.queue.title>>Example.Show.S02E05.1080p.WEB-DL<</>>"
+    )
+    # Escaped markup and a stripped bidi override (R5).
+    assert "&lt;b&gt;Fifth&lt;/b&gt; One" in first["item"]["title"]
+    assert "‮" not in first["item"]["title"]
+    assert first["messages"] == [
+        "<<untrusted:sonarr.queue.message>>No files found are eligible for import<</>>"
+    ]
+    body = dumped(output)
+    for leaked in ("ABCDEF0123456789", "/downloads", "192.0.2.60", "user:pw", "/tv/"):
+        assert leaked not in body
+
+
+async def test_history_maps_the_event_filter_and_never_returns_its_data() -> None:
+    output, context = await call(
+        SONARR,
+        "sonarr_history",
+        {"/api/v3/history": HISTORY},
+        {"event": "downloadFailed", "limit": 10},
+    )
+    [sent] = context.sent
+    assert sent.url.params["eventType"] == "4"
+    assert sent.url.params["sortDirection"] == "descending"
+    [event] = output.model_dump()["items"]
+    assert (event["event"], event["quality"]) == ("grabbed", "WEBDL-1080p")
+    body = dumped(output)
+    for leaked in ("indexer.example.com", "fake-api-key-2222", "fake-passkey-3333", "ABCDEF01"):
+        assert leaked not in body
+
+
+async def test_an_unknown_event_is_refused_before_any_request() -> None:
+    with pytest.raises(ValidationError):
+        tool(SONARR, "sonarr_history").input_model.model_validate_json('{"event": "refresh"}')
+
+
+async def test_missing_reports_the_total_beyond_the_page() -> None:
+    output, _ = await call(SONARR, "sonarr_missing", {"/api/v3/wanted/missing": MISSING})
+    data = output.model_dump()
+    assert (data["total"], data["returned"], data["truncated"]) == (120, 1, True)
+    assert data["items"][0]["air_date"] == "2026-12-15T01:00:00Z"
+
+
+async def test_calendar_asks_for_a_window_around_today() -> None:
+    output, context = await call(
+        SONARR,
+        "sonarr_calendar",
+        {"/api/v3/calendar": [EPISODE]},
+        {"days_back": 1, "days_ahead": 3},
+    )
+    params = context.sent[0].url.params
+    assert params["unmonitored"] == "false"
+    assert params["start"] < params["end"]
+    assert params["start"].endswith("T00:00:00Z")
+    assert output.model_dump()["items"][0]["has_file"] is False
+
+
+async def test_item_by_id_and_by_a_title_in_the_library() -> None:
+    by_id, context = await call(SONARR, "sonarr_item", {"/api/v3/series/7": SERIES}, {"id": 7})
+    assert context.sent[0].url.path == "/api/v3/series/7"
+    [series] = by_id.model_dump()["items"]
+    assert (series["episodes"], series["episodes_with_files"]) == (30, 28)
+    assert "/tv" not in dumped(by_id)
+
+    other = {
+        **SERIES,
+        "id": 8,
+        "title": "Unrelated",
+        "sortTitle": "unrelated",
+        "alternateTitles": [],
+    }
+    by_title, context = await call(
+        SONARR, "sonarr_item", {"/api/v3/series": [SERIES, other]}, {"title": "BEISPIEL"}
+    )
+    assert context.sent[0].url.path == "/api/v3/series"
+    assert [s["id"] for s in by_title.model_dump()["items"]] == [7]
+
+
+@pytest.mark.parametrize("arguments", [{}, {"id": 7, "title": "x"}, {"id": 0}, {"id": "7"}])
+async def test_item_needs_exactly_one_valid_id_or_title(arguments: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        tool(SONARR, "sonarr_item").input_model.model_validate_json(json.dumps(arguments))
+
+
+async def test_an_instance_is_named_when_there_are_several() -> None:
+    answers = {"/api/v3/system/status": STATUS, "/api/v3/health": []}
+    with pytest.raises(ToolError, match="name the sonarr instance"):
+        await call(SONARR, "sonarr_status", answers, instances=("main", "anime"))
+    output, _ = await call(
+        SONARR, "sonarr_status", answers, {"instance": "anime"}, instances=("main", "anime")
+    )
+    assert output.model_dump()["instance"] == "anime"
+    with pytest.raises(ToolError, match="no enabled sonarr instance named 'other'"):
+        await call(SONARR, "sonarr_status", answers, {"instance": "other"})
+    with pytest.raises(ToolError, match=r"no enabled sonarr instance$"):
+        await call(SONARR, "sonarr_status", answers, instances=())
+
+
+async def test_an_answer_that_is_not_json_or_not_the_shape_is_a_tool_error() -> None:
+    with pytest.raises(ToolError, match="not JSON"):
+        await call(SONARR, "sonarr_queue", {"/api/v3/queue": b"<html>login</html>"})
+    with pytest.raises(ToolError, match="expected shape"):
+        await call(SONARR, "sonarr_queue", {"/api/v3/queue": [1, 2]})
+    with pytest.raises(ToolError, match="expected shape"):
+        await call(SONARR, "sonarr_calendar", {"/api/v3/calendar": {"records": []}})
+
+
+async def test_odd_values_are_dropped_not_passed_through() -> None:
+    odd = {
+        "totalRecords": "many",
+        "records": [
+            {
+                "title": 5,
+                "status": "<script>",
+                "size": "big",
+                "sizeleft": float("nan"),
+                "added": "yesterday",
+                "series": "not an object",
+                "episode": {"seasonNumber": True},
+            },
+            "not a record",
+        ],
+    }
+    # NaN is not JSON, but a lenient server could send it; Python's parser accepts it.
+    output, _ = await call(SONARR, "sonarr_queue", {"/api/v3/queue": json.dumps(odd).encode()})
+    data = output.model_dump()
+    assert data["total"] == 1
+    [item] = data["items"]
+    for key in ("release", "status", "size_bytes", "left_bytes", "added"):
+        assert item[key] is None, key
+    assert item["item"]["series"] is None
+    assert item["item"]["season"] is None
+
+
+async def test_the_probe_reads_only_the_status() -> None:
+    from mcparr.outbound.client import ServiceClient
+
+    sent: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, json=STATUS)
+
+    client = ServiceClient("main", BASE, REQUESTS, transport=httpx.MockTransport(handle))
+    assert SONARR.probe is not None
+    probe = await SONARR.probe(client)
+    await client.aclose()
+    assert probe.version == "4.0.20.3014"
+    assert [r.url.path for r in sent] == ["/api/v3/system/status"]

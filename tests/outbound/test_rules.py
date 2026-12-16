@@ -467,3 +467,28 @@ def test_non_finite_number_is_refused_when_building() -> None:
 def test_rule_path_with_a_trailing_newline_is_refused(path: str) -> None:
     with pytest.raises(ValueError, match="path"):
         RequestRule("r", "GET", path)
+
+
+SERIES = RequestList(
+    kind="sonarr",
+    rules=(RequestRule("series", "GET", "/api/v3/series/{id:int}"),),
+)
+
+
+def test_a_whole_number_placeholder_takes_only_a_positive_whole_number() -> None:
+    request = build_request(SERIES, "series", BASE, path={"id": 42})
+    assert request.url.path == "/api/v3/series/42"
+    assert SERIES.match(request).name == "series"
+
+
+@pytest.mark.parametrize("segment", ["lookup", "0", "007", "-1", "1.5", "4%32", "12345678901"])
+def test_a_word_cannot_take_a_whole_number_placeholder(segment: str) -> None:
+    # Sonarr's /api/v3/series/lookup searches TVDB; it must never match /series/{id:int}.
+    with pytest.raises(RequestNotAllowed):
+        SERIES.match(httpx.Request("GET", f"{BASE}/api/v3/series/{segment}"))
+
+
+@pytest.mark.parametrize("value", ["42", "lookup", True])
+def test_a_whole_number_placeholder_is_built_only_from_an_integer(value: object) -> None:
+    with pytest.raises(TypeError):
+        build_request(SERIES, "series", BASE, path={"id": value})  # type: ignore[dict-item]

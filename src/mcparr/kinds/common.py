@@ -1,0 +1,178 @@
+"""What the service kinds' tools share: the instance argument, paging, JSON reading and fencing.
+
+A tool for a kind with several instances takes an ``instance`` argument; with one enabled instance
+it may be left out. A list is paged with ``limit`` (default 50, at most 500) and reports ``total``,
+``returned`` and ``truncated`` (PRD section 5). A response that is not the JSON a tool expects is a
+:class:`~mcparr.tools.registry.ToolError` that names the service and instance, never the body.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from typing import Annotated, Any, Final
+
+from pydantic import Field
+
+from mcparr.outbound.client import Response, ServiceClient
+from mcparr.outbound.rules import ArgValue, Scalar
+from mcparr.safety.fence import fence
+from mcparr.safety.redact import redact
+from mcparr.tools.registry import ToolContext, ToolError, ToolInput, ToolOutput
+
+DEFAULT_LIMIT: Final = 50
+MAX_LIMIT: Final = 500
+
+InstanceName = Annotated[
+    str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,31}$", max_length=32, description="Instance name")
+]
+Limit = Annotated[
+    int, Field(ge=1, le=MAX_LIMIT, description=f"Most items to return (1 to {MAX_LIMIT})")
+]
+
+
+class InstanceInput(ToolInput):
+    instance: InstanceName | None = Field(
+        default=None, description="The instance to read; may be left out when there is one"
+    )
+
+
+class PagedInput(InstanceInput):
+    limit: Limit = DEFAULT_LIMIT
+
+
+class Paged(ToolOutput):
+    """A page of a list: how many there are, how many came back, and whether some were left."""
+
+    instance: str
+    total: int
+    returned: int
+    truncated: bool
+
+
+def choose_instance(context: ToolContext, kind: str, wanted: str | None) -> str:
+    """The instance a call reads: the one named, or the only enabled one of ``kind``."""
+    names = context.instances(kind)
+    if wanted is not None:
+        if wanted not in names:
+            raise ToolError(f"no enabled {kind} instance named {wanted!r}")
+        return wanted
+    if len(names) == 1:
+        return names[0]
+    if not names:
+        raise ToolError(f"no enabled {kind} instance")
+    raise ToolError(f"name the {kind} instance to read: one of {', '.join(names)}")
+
+
+async def get_json(
+    client: ServiceClient,
+    rule: str,
+    *,
+    path: Mapping[str, ArgValue] | None = None,
+    query: Mapping[str, Scalar] | None = None,
+) -> Any:
+    """Send ``rule`` and parse the answer as JSON."""
+    response: Response = await client.send(rule, path=path, query=query)
+    try:
+        return json.loads(response.content)
+    except (UnicodeDecodeError, ValueError):
+        raise ToolError(
+            f"{client.kind} instance {client.instance!r}: the answer is not JSON"
+        ) from None
+
+
+async def read(
+    context: ToolContext,
+    instance: str,
+    rule: str,
+    *,
+    path: Mapping[str, ArgValue] | None = None,
+    query: Mapping[str, Scalar] | None = None,
+) -> Any:
+    """Open the instance's guarded client, send one request, close the client."""
+    client = context.client(instance)
+    try:
+        return await get_json(client, rule, path=path, query=query)
+    finally:
+        await client.aclose()
+
+
+def unexpected(kind: str, instance: str) -> ToolError:
+    return ToolError(f"{kind} instance {instance!r}: the answer is not in the expected shape")
+
+
+def as_dict(value: object, kind: str, instance: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise unexpected(kind, instance)
+    return value
+
+
+def as_list(value: object, kind: str, instance: str) -> list[Any]:
+    if not isinstance(value, list):
+        raise unexpected(kind, instance)
+    return value
+
+
+def records(value: object, kind: str, instance: str) -> tuple[list[dict[str, Any]], int]:
+    """The records and total of a Servarr-style page (``records`` and ``totalRecords``)."""
+    page = as_dict(value, kind, instance)
+    items = [
+        item for item in as_list(page.get("records"), kind, instance) if isinstance(item, dict)
+    ]
+    total = whole(page.get("totalRecords"))
+    return items, max(total if total is not None else 0, len(items))
+
+
+# --- projecting single values: each returns None for a value of the wrong type.
+
+
+def text(service: str, field: str, value: object, *, max_length: int = 300) -> str | None:
+    """Untrusted text from a service, fenced (R5)."""
+    if not isinstance(value, str) or value == "":
+        return None
+    return fence(service, field, value, max_length=max_length)
+
+
+def message(service: str, field: str, value: object) -> str | None:
+    """Untrusted free text that may hold a secret (an error, a health message): redacted, fenced."""
+    if not isinstance(value, str) or value == "":
+        return None
+    return fence(service, field, redact(value))
+
+
+def word(value: object, *, max_length: int = 40) -> str | None:
+    """An enumeration value a service reports (a status, a protocol): plain letters only."""
+    if not isinstance(value, str) or not 0 < len(value) <= max_length:
+        return None
+    return value if all(c.isascii() and (c.isalnum() or c in "-_ ") for c in value) else None
+
+
+def whole(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def flag(value: object) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
+def when(value: object) -> str | None:
+    """A time a service reports, as ISO 8601 in UTC, or None if it is not one."""
+    if not isinstance(value, str) or len(value) > 40:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC).isoformat().replace("+00:00", "Z")

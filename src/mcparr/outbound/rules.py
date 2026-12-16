@@ -27,7 +27,8 @@ import httpx
 type Scalar = str | int | float | bool | None
 type ArgValue = str | int
 
-_PLACEHOLDER: Final = re.compile(r"\{([a-z][a-z0-9_]*)\}")
+_PLACEHOLDER: Final = re.compile(r"\{([a-z][a-z0-9_]*)(:int)?\}")
+_ID: Final = re.compile(r"[1-9][0-9]{0,9}")
 _LITERAL_SEGMENT: Final = re.compile(r"[A-Za-z0-9._~-]+")
 _DOTTED: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 _NAME: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
@@ -48,8 +49,10 @@ class BodyKind(StrEnum):
 class RequestRule:
     """One request MCParr may send.
 
-    ``path`` is a template relative to the instance's base URL, such as ``/api/v3/series/{id}``; a
-    ``{name}`` placeholder stands for exactly one path segment. ``fixed_query`` and ``fixed_body``
+    ``path`` is a template relative to the instance's base URL, such as ``/api/v3/series/{id:int}``;
+    a ``{name}`` placeholder stands for exactly one path segment, and ``{name:int}`` for a positive
+    whole number only, so that a word such as ``lookup`` (a route that searches a metadata provider)
+    cannot take its place. ``fixed_query`` and ``fixed_body``
     pin parameters to exact values; ``free_query`` and ``free_body`` name the parameters MCParr may
     set to any single scalar. A body key is a dotted path into a JSON object (``data.mode``) or a
     form field name.
@@ -149,7 +152,9 @@ def _path_matches(rule: RequestRule, segments: list[str]) -> bool:
     if len(segments) != len(rule.segments):
         return False
     for template, actual in zip(rule.segments, segments, strict=True):
-        if _PLACEHOLDER.fullmatch(template):
+        if placeholder := _PLACEHOLDER.fullmatch(template):
+            if placeholder.group(2) and not _ID.fullmatch(actual):
+                return False
             decoded = unquote(actual)
             if actual == "" or decoded in {".", ".."} or "/" in decoded or "\\" in decoded:
                 return False
@@ -324,9 +329,13 @@ def build_request(
     segments: list[str] = []
     for template in rule.segments:
         placeholder = _PLACEHOLDER.fullmatch(template)
-        segments.append(
-            encode_segment(path_args[placeholder.group(1)]) if placeholder else template
-        )
+        if placeholder is None:
+            segments.append(template)
+            continue
+        arg = path_args[placeholder.group(1)]
+        if placeholder.group(2) and (isinstance(arg, bool) or not isinstance(arg, int)):
+            raise TypeError(f"{request_list.kind}: {rule_name} takes a whole number id")
+        segments.append(encode_segment(arg))
 
     query_args = dict(query or {})
     _check_scalars("query parameter", query_args)
