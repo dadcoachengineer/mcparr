@@ -1,5 +1,6 @@
 """The shared database: WAL across processes, activity, logs, login rejections (R1), bindings."""
 
+import os
 import sqlite3
 import stat
 import subprocess
@@ -37,7 +38,7 @@ def test_unknown_schema_version_is_refused(db: Database) -> None:
     conn.execute("UPDATE meta SET value = '99' WHERE key = 'schema_version'")
     conn.commit()
     conn.close()
-    with pytest.raises(DatabaseError, match="schema version 99"):
+    with pytest.raises(DatabaseError, match="schema version is not supported"):
         Database(db.path)
 
 
@@ -191,8 +192,38 @@ def test_a_lock_held_too_long_is_a_database_error(
     holder = sqlite3.connect(db.path, isolation_level=None)
     holder.execute("BEGIN IMMEDIATE")
     try:
-        with pytest.raises(DatabaseError, match="locked"):
+        with pytest.raises(DatabaseError, match="SQLITE_BUSY"):
             db.add_log(time=1.0, level="INFO", logger="a", process="p", message="m")
     finally:
         holder.execute("ROLLBACK")
         holder.close()
+
+
+@pytest.mark.parametrize("kind", ["fifo", "fifo-link", "directory", "device"])
+def test_a_database_path_that_is_not_a_file_is_refused_without_blocking(
+    tmp_path: Path, kind: str
+) -> None:
+    path = tmp_path / "mcparr.db"
+    if kind == "fifo":
+        os.mkfifo(path)
+    elif kind == "fifo-link":
+        os.mkfifo(tmp_path / "fifo")
+        os.symlink(tmp_path / "fifo", path)
+    elif kind == "directory":
+        path.mkdir()
+    else:
+        os.symlink("/dev/null", path)
+    with pytest.raises(DatabaseError):
+        Database(path)
+
+
+def test_a_foreign_schema_version_is_refused_without_echoing_it(tmp_path: Path) -> None:
+    path = tmp_path / "mcparr.db"
+    Database(path)
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE meta SET value = 'fake-secret-0000' WHERE key = 'schema_version'")
+    conn.commit()
+    conn.close()
+    with pytest.raises(DatabaseError, match="schema version is not supported") as caught:
+        Database(path)
+    assert "fake-secret-0000" not in str(caught.value)
