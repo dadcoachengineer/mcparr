@@ -14,8 +14,9 @@ per resource; these requests need ``read`` on config, irc, filters and releases:
 This is why PRD rule R1 exists: no filter test (``POST /api/filters/external/test``), no indexer or
 download client test, no IRC command, restart or announce, and no release retry is on the list.
 Never returned: an IRC network's server, port, password, nick, NickServ account, invite command,
-bouncer or proxy, also inside a connection error, whose text autobrr builds from them (each is
-removed from it, and so is anything shaped like a host name); a filter's external filters (an exec
+bouncer or proxy. A connection error's text, which autobrr builds from them, has each of their
+values removed (an invite command also word by word) and anything shaped like a host name masked;
+a port number in it stays; a filter's external filters (an exec
 command, a webhook's data and headers) and notifications; an action's download client and
 settings; a release's ``download_url`` and ``info_url`` (each can hold a passkey) and torrent ids.
 """
@@ -51,6 +52,7 @@ from mcparr.kinds.common import (
 from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
+from mcparr.safety.fence import clean_text
 from mcparr.safety.redact import REDACTED, redact
 from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput, ToolSpec
 
@@ -126,7 +128,8 @@ def _secrets(network: Mapping[str, Any]) -> list[str]:
     invite = network.get("invite_command")
     if isinstance(invite, str):
         found.extend(w for w in _INVITE_SPLIT.split(invite) if w.casefold() not in _IRC_VERBS)
-    return sorted({v for v in found if isinstance(v, str) and v.strip()}, key=len, reverse=True)
+    cleaned = (clean_text(v) for v in found if isinstance(v, str))
+    return sorted({v for v in cleaned if v.strip()}, key=len, reverse=True)
 
 
 def _scrub(value: str, secrets: Iterable[str]) -> str:
@@ -135,14 +138,19 @@ def _scrub(value: str, secrets: Iterable[str]) -> str:
         if len(secret) < 4:
             pattern = rf"(?<![A-Za-z0-9]){pattern}(?![A-Za-z0-9])"
         value = re.sub(pattern, REDACTED, value, flags=re.IGNORECASE)
-    return _HOST.sub(REDACTED_HOST, value)
+    return value
 
 
 def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]:
     secrets = list(secrets)
     texts = (v for v in (value if isinstance(value, list) else []) if isinstance(v, str))
-    # Redacted first: an e-mail address or a URL is masked whole before a host name in it is.
-    found = (message(KIND, field, _scrub(redact(v), secrets)) for v in texts)
+    # In this order: invisible characters out, so none can split a secret; each secret out of the
+    # raw text, whole, whatever its shape (a proxy URL); then the redactor, so an address or a URL
+    # is masked whole before a host name in it is; then what still looks like a host name.
+    found = (
+        message(KIND, field, _HOST.sub(REDACTED_HOST, redact(_scrub(clean_text(v), secrets))))
+        for v in texts
+    )
     return [error for error in found if error is not None][:MAX_ERRORS]
 
 

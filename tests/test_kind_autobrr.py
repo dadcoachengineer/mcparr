@@ -435,6 +435,38 @@ async def test_releases_show_outcomes_and_never_urls_or_ids() -> None:
         assert leaked not in body, leaked
 
 
+async def test_a_secret_is_removed_whole_before_the_redactor_runs() -> None:
+    network = {
+        "name": "E",
+        "nick": "alice",
+        "preferred_nick": "mail",
+        "current_nick": "bo\u200bbby",
+        "proxy": {"addr": "http://fakeuser:fakepw@proxy.example:8080"},
+        "connection_errors": [
+            "proxy http://fakeuser:fakepw@proxy.example:8080 refused",
+            "ali\u200bce and a\u00adlice are taken",
+            "write to user@example.com",
+            "dial tcp irc.example.com:6697: i/o timeout",
+            "bobby left",
+        ],
+    }
+    output, _ = await call(AUTOBRR, "autobrr_irc", {"/api/irc": [network]})
+    [result] = output.model_dump()["networks"]
+    fenced = "<<untrusted:autobrr.network.error>>{}<</>>".format
+    assert result["errors"] == [
+        # A secret shaped like a URL goes whole, scheme and port with it.
+        fenced("proxy [REDACTED] refused"),
+        # An invisible character cannot split a secret.
+        fenced("[REDACTED] and [REDACTED] are taken"),
+        # A short secret does not cut into the redactor's own mark.
+        fenced("write to [REDACTED-EMAIL]"),
+        # A port number stays.
+        fenced("dial tcp [REDACTED-HOST]:6697: i/o timeout"),
+        # A secret with an invisible character in autobrr's own data is cleaned the same way.
+        fenced("[REDACTED] left"),
+    ]
+
+
 @pytest.mark.parametrize(
     ("status", "sent"),
     [
