@@ -1,9 +1,10 @@
 // Turns a kind's options JSON Schema (from pydantic) into form fields, and the form back into
 // option values, so adding a service kind needs no interface code (PRD section 7).
 //
-// Only what the administrator set is sent: a field the instance does not set starts empty (its
-// default shown as a hint) and stays out of the config unless changed, so saving an instance
-// unchanged never pins today's defaults into config.yaml.
+// A field the administrator does not touch is sent exactly as the instance has it (or left out if
+// it has none), and so are option keys the form does not know: saving an instance unchanged sends
+// back what it had, and never pins today's defaults into config.yaml. A field the instance does
+// not set starts empty, its default shown as a hint.
 
 import type { JsonSchema } from "./api";
 
@@ -144,14 +145,31 @@ export function defaultText(field: Field): string {
 
 export class FieldError extends Error {}
 
-// The option values to send: only fields that are set; a required one must be.
+// The option values to send: what the instance had for every field left alone, the form's value
+// for every field changed; a required field must have one.
 export function optionValues(
   fields: Field[],
   values: Record<string, FieldValue>,
+  original: Record<string, unknown> = {},
+  touched: ReadonlySet<string> = new Set(),
 ): Record<string, unknown> {
-  const result: Record<string, unknown> = {};
+  const known = new Set(fields.map((field) => field.name));
+  const result: Record<string, unknown> = Object.fromEntries(
+    Object.entries(original).filter(([name]) => !known.has(name)),
+  );
   for (const field of fields) {
+    if (!touched.has(field.name) && field.name in original) {
+      result[field.name] = original[field.name];
+      continue;
+    }
     const text = values[field.name] ?? UNSET;
+    if (field.type === "string" && text === UNSET && field.required && !field.nullable) {
+      if (touched.has(field.name)) {
+        // A required text field the administrator emptied is an empty string, not "unset".
+        result[field.name] = text;
+        continue;
+      }
+    }
     if (text === NONE) {
       result[field.name] = null;
       continue;

@@ -136,6 +136,23 @@ test("an instance saved unchanged keeps options it never set", async ({ page }) 
   expect(sent(fake, 0)["options"]).toEqual({});
 });
 
+test("options left alone are sent back exactly, an empty string included", async ({ page }) => {
+  const fake = new FakeInstances();
+  const options = { label: "", timeout: 30, from_a_newer_version: 7 };
+  fake.instances = [{ ...SAVED, options }];
+  await open(page, fake);
+  let dialog = await edit(page);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  expect(sent(fake, 0)["options"]).toEqual(options);
+
+  dialog = await edit(page);
+  await dialog.getByLabel("Timeout (optional)").fill("60");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  expect(sent(fake, 1)["options"]).toEqual({ ...options, timeout: 60 });
+});
+
 test("a credential can name an environment variable or a file instead", async ({ page }) => {
   const fake = new FakeInstances();
   fake.instances = [SAVED];

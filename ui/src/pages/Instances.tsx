@@ -235,6 +235,8 @@ function InstanceEditor({ kind, instance, revision, onClose, onSaved }: EditorPr
       fields.map((field) => [field.name, initialValue(field, instance?.options ?? {})]),
     ),
   );
+  // Options the administrator changed; the rest are sent back exactly as the instance has them.
+  const [touched, setTouched] = useState<ReadonlySet<string>>(() => new Set());
   const [password, setPassword] = useState("");
   const [passwordPrompt, setPasswordPrompt] = useState<string | null>(null);
   // The action the password prompt is for, so Enter in it repeats that action and no other.
@@ -259,7 +261,7 @@ function InstanceEditor({ kind, instance, revision, onClose, onSaved }: EditorPr
       name: name.trim(),
       enabled,
       credential,
-      options: optionValues(fields, values),
+      options: optionValues(fields, values, instance?.options ?? {}, touched),
     };
     return kind.url_required ? { ...built, url: url.trim() } : built;
   }
@@ -496,7 +498,10 @@ function InstanceEditor({ kind, instance, revision, onClose, onSaved }: EditorPr
                 key={field.name}
                 field={field}
                 value={values[field.name] ?? ""}
-                onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))}
+                onChange={(value) => {
+                  setTouched((current) => new Set(current).add(field.name));
+                  setValues((current) => ({ ...current, [field.name]: value }));
+                }}
               />
             ))}
           </fieldset>
@@ -540,7 +545,12 @@ function OptionField({ field, value, onChange }: OptionProps): ReactNode {
   const label = `${field.label}${field.required ? "" : " (optional)"}`;
   const hint =
     field.description === null ? null : <span className="hint">{field.description}</span>;
-  const unset = field.required && !field.nullable ? null : `Default (${defaultText(field)})`;
+  const unset =
+    field.required && !field.nullable
+      ? null
+      : field.required
+        ? "None"
+        : `Default (${defaultText(field)})`;
   if (field.type === "boolean" || field.type === "enum") {
     const choices: [string, string][] =
       field.type === "boolean"
