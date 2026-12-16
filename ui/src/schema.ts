@@ -1,5 +1,9 @@
-// Turns a kind's options JSON Schema (from pydantic) into form fields, and the form's text back
-// into option values, so adding a service kind needs no interface code (PRD section 7).
+// Turns a kind's options JSON Schema (from pydantic) into form fields, and the form back into
+// option values, so adding a service kind needs no interface code (PRD section 7).
+//
+// Only what the administrator set is sent: a field the instance does not set starts empty (its
+// default shown as a hint) and stays out of the config unless changed, so saving an instance
+// unchanged never pins today's defaults into config.yaml.
 
 import type { JsonSchema } from "./api";
 
@@ -16,7 +20,10 @@ export interface Field {
   fallback: unknown;
 }
 
-export type FieldValue = string | boolean;
+// Every field's form value is text; "" means not set. Booleans are "true" or "false"; a choice is
+// its index in ``choices``.
+export type FieldValue = string;
+export const UNSET = "";
 
 function resolve(schema: JsonSchema, root: JsonSchema): { schema: JsonSchema; nullable: boolean } {
   let current = schema;
@@ -70,83 +77,106 @@ function typeOf(schema: JsonSchema): FieldType {
   }
 }
 
+function humanize(name: string): string {
+  const words = name.replace(/_/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 export function fieldsOf(root: JsonSchema): Field[] {
   const required = new Set(root.required ?? []);
   return Object.entries(root.properties ?? {}).map(([name, raw]) => {
     const { schema, nullable } = resolve(raw, root);
     return {
       name,
-      label: schema.title ?? raw.title ?? name,
-      description: schema.description ?? raw.description ?? null,
+      // The property's own title; a referenced definition's title names the type, not the field.
+      label: raw.title ?? humanize(name),
+      description: raw.description ?? schema.description ?? null,
       type: typeOf(schema),
       required: required.has(name),
       nullable,
       choices: schema.enum ?? [],
-      fallback: raw.default ?? schema.default ?? null,
+      fallback: "default" in raw ? raw.default : (schema.default ?? null),
     };
   });
 }
 
-// The form's starting text for a field: the instance's value, else the schema's default.
-export function initialValue(field: Field, value: unknown): FieldValue {
-  const source = value === undefined ? field.fallback : value;
-  switch (field.type) {
-    case "boolean":
-      return source === true;
-    case "json":
-      return source === null || source === undefined ? "" : JSON.stringify(source, null, 2);
-    case "enum":
-      return String(Math.max(0, field.choices.findIndex((choice) => choice === source)));
-    default:
-      return source === null || source === undefined ? "" : String(source);
+function show(field: Field, value: unknown): string {
+  if (field.type === "enum") {
+    const index = field.choices.findIndex((choice) => choice === value);
+    return index < 0 ? UNSET : String(index);
   }
+  if (field.type === "boolean") {
+    return value === true ? "true" : value === false ? "false" : UNSET;
+  }
+  if (field.type === "json") {
+    return JSON.stringify(value, null, 2);
+  }
+  return String(value);
+}
+
+// The form's starting value: what the instance sets, else not set.
+export function initialValue(field: Field, options: Record<string, unknown>): FieldValue {
+  if (!(field.name in options) || options[field.name] === null) {
+    return UNSET;
+  }
+  return show(field, options[field.name]);
+}
+
+// What applies when a field is not set, for the form to show.
+export function defaultText(field: Field): string {
+  if (field.fallback === null || field.fallback === undefined) {
+    return field.nullable ? "not set" : "none";
+  }
+  if (field.type === "boolean") {
+    return field.fallback === true ? "on" : "off";
+  }
+  return typeof field.fallback === "string" ? field.fallback : JSON.stringify(field.fallback);
 }
 
 export class FieldError extends Error {}
 
-// The option values to send; an empty optional field is left out, so its default applies.
+// The option values to send: only fields that are set; a required one must be.
 export function optionValues(
   fields: Field[],
   values: Record<string, FieldValue>,
 ): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   for (const field of fields) {
-    const value = values[field.name];
-    if (typeof value === "boolean") {
-      result[field.name] = value;
-      continue;
-    }
-    const text = value ?? "";
-    if (field.type === "enum") {
-      result[field.name] = field.choices[Number(text)] ?? field.choices[0];
-      continue;
-    }
-    if (text.trim() === "") {
-      if (field.required && field.type !== "string") {
+    const text = values[field.name] ?? UNSET;
+    if (text === UNSET || (field.type !== "string" && text.trim() === "")) {
+      if (field.required && field.nullable) {
+        result[field.name] = null;
+      } else if (field.required) {
         throw new FieldError(`${field.label} is required`);
       }
-      if (field.type === "string" && !field.nullable) {
-        result[field.name] = text;
-      } else if (field.nullable && field.required) {
-        result[field.name] = null;
-      }
       continue;
     }
-    if (field.type === "integer" || field.type === "number") {
-      const number = Number(text);
-      if (!Number.isFinite(number) || (field.type === "integer" && !Number.isInteger(number))) {
-        const kind = field.type === "integer" ? "whole number" : "number";
-        throw new FieldError(`${field.label} must be a ${kind}`);
+    switch (field.type) {
+      case "boolean":
+        result[field.name] = text === "true";
+        break;
+      case "enum":
+        result[field.name] = field.choices[Number(text)];
+        break;
+      case "integer":
+      case "number": {
+        const number = Number(text);
+        if (!Number.isFinite(number) || (field.type === "integer" && !Number.isInteger(number))) {
+          const kind = field.type === "integer" ? "whole number" : "number";
+          throw new FieldError(`${field.label} must be a ${kind}`);
+        }
+        result[field.name] = number;
+        break;
       }
-      result[field.name] = number;
-    } else if (field.type === "json") {
-      try {
-        result[field.name] = JSON.parse(text) as unknown;
-      } catch {
-        throw new FieldError(`${field.label} is not valid JSON`);
-      }
-    } else {
-      result[field.name] = text;
+      case "json":
+        try {
+          result[field.name] = JSON.parse(text) as unknown;
+        } catch {
+          throw new FieldError(`${field.label} is not valid JSON`);
+        }
+        break;
+      default:
+        result[field.name] = text;
     }
   }
   return result;

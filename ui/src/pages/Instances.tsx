@@ -3,6 +3,7 @@ import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useSta
 
 import {
   ApiError,
+  type CredentialPart,
   deleteInstance,
   describeError,
   type FileFormat,
@@ -20,15 +21,17 @@ import {
 import { ErrorNote, PageToolbar } from "../components/Layout";
 import { Modal } from "../components/Modal";
 import {
+  defaultText,
   type Field,
   FieldError,
   type FieldValue,
   fieldsOf,
   initialValue,
   optionValues,
+  UNSET,
 } from "../schema";
 
-type Source = "stored" | "env" | "file";
+type Source = "none" | "stored" | "env" | "file";
 
 interface SourceForm {
   source: Source;
@@ -44,15 +47,17 @@ interface SourceForm {
 const UNCONFIRMED = "Nothing is sent to it until you confirm its address with your password";
 
 const SOURCE_LABELS: Record<Source, string> = {
+  none: "Not set",
   stored: "Stored by MCParr",
   env: "Environment variable",
   file: "File",
 };
 
-function sourceForm(instance: Instance | null, part: string): SourceForm {
-  const view = instance?.credential[part];
+function sourceForm(instance: Instance | null, part: CredentialPart): SourceForm {
+  const view = instance?.credential[part.name];
   const form: SourceForm = {
-    source: "stored",
+    // An optional part starts not set; a required one starts as a value MCParr stores.
+    source: part.required ? "stored" : "none",
     value: "",
     isSet: false,
     env: "",
@@ -73,15 +78,20 @@ function sourceForm(instance: Instance | null, part: string): SourceForm {
   }
 }
 
-function sourceDraft(form: SourceForm): SourceDraft {
+function sourceDraft(form: SourceForm): SourceDraft | null {
   switch (form.source) {
+    case "none":
+      return null;
     case "stored":
       return form.value === "" ? { source: "stored" } : { source: "stored", value: form.value };
     case "env":
       return { source: "env", env: form.env.trim() };
     case "file": {
       const draft: SourceDraft = { source: "file", file: form.file.trim(), format: form.format };
-      return form.key.trim() === "" ? draft : { ...draft, key: form.key.trim() };
+      // A whole-file credential takes no key, so one typed before choosing it is not sent.
+      return form.format === "raw" || form.key.trim() === ""
+        ? draft
+        : { ...draft, key: form.key.trim() };
     }
   }
 }
@@ -215,16 +225,18 @@ function InstanceEditor({ kind, instance, revision, onClose, onSaved }: EditorPr
   const [enabled, setEnabled] = useState(instance?.enabled ?? true);
   const [sources, setSources] = useState<Record<string, SourceForm>>(() =>
     Object.fromEntries(
-      kind.credential_parts.map((part) => [part.name, sourceForm(instance, part.name)]),
+      kind.credential_parts.map((part) => [part.name, sourceForm(instance, part)]),
     ),
   );
   const [values, setValues] = useState<Record<string, FieldValue>>(() =>
     Object.fromEntries(
-      fields.map((field) => [field.name, initialValue(field, instance?.options[field.name])]),
+      fields.map((field) => [field.name, initialValue(field, instance?.options ?? {})]),
     ),
   );
   const [password, setPassword] = useState("");
   const [passwordPrompt, setPasswordPrompt] = useState<string | null>(null);
+  // The action the password prompt is for, so Enter in it repeats that action and no other.
+  const [pending, setPending] = useState<"save" | "test">("save");
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<TestResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -235,8 +247,9 @@ function InstanceEditor({ kind, instance, revision, onClose, onSaved }: EditorPr
     const credential: Record<string, SourceDraft> = {};
     for (const part of kind.credential_parts) {
       const form = sources[part.name];
-      if (form !== undefined) {
-        credential[part.name] = sourceDraft(form);
+      const source = form === undefined ? null : sourceDraft(form);
+      if (source !== null) {
+        credential[part.name] = source;
       }
     }
     const built: InstanceDraft = {
@@ -249,15 +262,20 @@ function InstanceEditor({ kind, instance, revision, onClose, onSaved }: EditorPr
     return kind.url_required ? { ...built, url: url.trim() } : built;
   }
 
-  async function run(action: (password: string | null) => Promise<void>): Promise<void> {
+  async function run(
+    which: "save" | "test" | "delete",
+    action: (password: string | null) => Promise<void>,
+  ): Promise<void> {
     setBusy(true);
     setError(null);
     try {
-      await action(passwordPrompt === null ? null : password);
+      await action(passwordPrompt === null || which === "delete" ? null : password);
+      setPasswordPrompt(null);
     } catch (caught) {
       if (caught instanceof FieldError) {
         setError(caught.message);
-      } else if (caught instanceof ApiError && caught.passwordRequired) {
+      } else if (caught instanceof ApiError && caught.passwordRequired && which !== "delete") {
+        setPending(which);
         setPasswordPrompt(caught.message);
       } else if (caught instanceof ApiError && caught.status === 409) {
         setError(`${caught.message}. Close this form and refresh the page.`);
@@ -272,7 +290,11 @@ function InstanceEditor({ kind, instance, revision, onClose, onSaved }: EditorPr
 
   function save(event: FormEvent): void {
     event.preventDefault();
-    void run(async (given) => {
+    if (passwordPrompt !== null && pending === "test") {
+      test();
+      return;
+    }
+    void run("save", async (given) => {
       await saveInstance(original, revision, draft(), given);
       onSaved();
     });
@@ -280,14 +302,14 @@ function InstanceEditor({ kind, instance, revision, onClose, onSaved }: EditorPr
 
   function test(): void {
     setResult(null);
-    void run(async (given) => setResult(await testInstance(draft(), original, given)));
+    void run("test", async (given) => setResult(await testInstance(draft(), original, given)));
   }
 
   function remove(): void {
     if (original === null) {
       return;
     }
-    void run(async () => {
+    void run("delete", async () => {
       await deleteInstance(original, revision);
       onSaved();
     });
@@ -391,7 +413,9 @@ function InstanceEditor({ kind, instance, revision, onClose, onSaved }: EditorPr
                     setSource(part.name, { source: event.target.value as Source })
                   }
                 >
-                  {(Object.keys(SOURCE_LABELS) as Source[]).map((source) => (
+                  {(Object.keys(SOURCE_LABELS) as Source[])
+                    .filter((source) => source !== "none" || !part.required)
+                    .map((source) => (
                     <option key={source} value={source}>
                       {SOURCE_LABELS[source]}
                     </option>
@@ -478,6 +502,7 @@ function InstanceEditor({ kind, instance, revision, onClose, onSaved }: EditorPr
                 autoComplete="current-password"
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
+                required
                 autoFocus
               />
             </label>
@@ -506,28 +531,25 @@ function OptionField({ field, value, onChange }: OptionProps): ReactNode {
   const label = `${field.label}${field.required ? "" : " (optional)"}`;
   const hint =
     field.description === null ? null : <span className="hint">{field.description}</span>;
-  if (field.type === "boolean") {
-    return (
-      <label className="checkbox">
-        <input
-          type="checkbox"
-          checked={value === true}
-          onChange={(event) => onChange(event.target.checked)}
-        />
-        {label}
-        {hint}
-      </label>
-    );
-  }
-  const text = typeof value === "string" ? value : "";
-  if (field.type === "enum") {
+  const unset = field.required && !field.nullable ? null : `Default (${defaultText(field)})`;
+  if (field.type === "boolean" || field.type === "enum") {
+    const choices: [string, string][] =
+      field.type === "boolean"
+        ? [
+            ["true", "On"],
+            ["false", "Off"],
+          ]
+        : field.choices.map((choice, index) => [String(index), String(choice)]);
     return (
       <label>
         {label}
-        <select value={text} onChange={(event) => onChange(event.target.value)}>
-          {field.choices.map((choice, index) => (
-            <option key={String(choice)} value={String(index)}>
-              {String(choice)}
+        <select value={value} onChange={(event) => onChange(event.target.value)}>
+          {(unset !== null || value === UNSET) && (
+            <option value={UNSET}>{unset ?? "Choose"}</option>
+          )}
+          {choices.map(([key, text]) => (
+            <option key={key} value={key}>
+              {text}
             </option>
           ))}
         </select>
@@ -535,11 +557,17 @@ function OptionField({ field, value, onChange }: OptionProps): ReactNode {
       </label>
     );
   }
+  const placeholder = unset === null ? "" : `default: ${defaultText(field)}`;
   if (field.type === "json") {
     return (
       <label>
         {label} (JSON)
-        <textarea rows={4} value={text} onChange={(event) => onChange(event.target.value)} />
+        <textarea
+          rows={4}
+          placeholder={placeholder}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        />
         {hint}
       </label>
     );
@@ -549,7 +577,8 @@ function OptionField({ field, value, onChange }: OptionProps): ReactNode {
       {label}
       <input
         inputMode={field.type === "string" ? undefined : "decimal"}
-        value={text}
+        placeholder={placeholder}
+        value={value}
         onChange={(event) => onChange(event.target.value)}
       />
       {hint}

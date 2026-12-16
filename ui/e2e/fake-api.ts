@@ -1,7 +1,10 @@
 import type { Page, Request } from "@playwright/test";
 
 // The real server has no service kinds yet, so the pages that edit instances are tested against a
-// fake of the instance API, routed in the browser. Login and the session stay real.
+// fake of the instance API, routed in the browser. Login and the session stay real. The fake keeps
+// the real server's rules where the page depends on them (src/mcparr/web/api.py): a stale revision
+// is a 409; the password is asked for (403, password_required) only for a new instance, a new name
+// or URL, or a Test of an address not yet confirmed; a wrong one is a 403; too many is a 429.
 
 export const PASSWORD = "e2e-fake-password-0000";
 
@@ -14,7 +17,10 @@ export interface Call {
 export const KIND = {
   name: "fakearr",
   url_required: true,
-  credential_parts: [{ name: "api_key", required: true }],
+  credential_parts: [
+    { name: "api_key", required: true },
+    { name: "username", required: false },
+  ],
   options: {
     type: "object",
     title: "FakeOptions",
@@ -28,10 +34,14 @@ export const KIND = {
   testable: true,
 };
 
+type Json = Record<string, unknown>;
+
 export class FakeInstances {
   readonly calls: Call[] = [];
-  instances: Record<string, unknown>[] = [];
+  instances: Json[] = [];
+  revision = "r1";
   testDetail = "unreachable";
+  rateLimited = false;
 
   async install(page: Page): Promise<void> {
     await page.route(/\/api\/v1\/(kinds|instances)(\/[^?]*)?(\?.*)?$/, async (route) => {
@@ -39,39 +49,81 @@ export class FakeInstances {
       const path = new URL(request.url()).pathname.replace(/^.*\/api\/v1\//, "");
       const call: Call = { method: request.method(), path, body: parseBody(request) };
       this.calls.push(call);
-      const [status, body] = this.answer(call);
-      await route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+      const [status, body, headers] = this.answer(call);
+      await route.fulfill({
+        status,
+        contentType: "application/json",
+        headers,
+        body: JSON.stringify(body),
+      });
     });
   }
 
-  private answer(call: Call): [number, unknown] {
-    const password = call.body?.["password"];
+  private find(name: unknown): Json | undefined {
+    return this.instances.find((instance) => instance["name"] === name);
+  }
+
+  // The real server asks again only when a credential would go somewhere not yet confirmed.
+  private needsPassword(call: Call): boolean {
+    const draft = call.body?.["instance"] as Json;
+    if (call.path === "instances/test") {
+      const original = this.find(call.body?.["original"]);
+      return original?.["confirmed"] !== true || original["url"] !== draft["url"];
+    }
+    if (call.method === "POST") {
+      return true;
+    }
+    const before = this.find(decodeURIComponent(call.path.replace("instances/", "")));
+    return before?.["url"] !== draft["url"] || before?.["name"] !== draft["name"];
+  }
+
+  private answer(call: Call): [number, unknown, Record<string, string>] {
     if (call.method === "GET" && call.path === "kinds") {
-      return [200, { kinds: [KIND] }];
+      return [200, { kinds: [KIND] }, {}];
     }
     if (call.method === "GET" && call.path === "instances") {
-      return [200, { revision: "r1", instances: this.instances }];
+      return [200, { revision: this.revision, instances: this.instances }, {}];
     }
-    if (call.method === "POST" && call.path === "instances/test") {
-      return [200, { state: "error", version: null, detail: this.testDetail }];
+    const isTest = call.path === "instances/test";
+    if (!isTest && call.body?.["revision"] !== this.revision) {
+      return [409, { error: "config.yaml changed since this page loaded" }, {}];
     }
     if (call.method === "DELETE") {
       const name = decodeURIComponent(call.path.replace("instances/", ""));
       this.instances = this.instances.filter((instance) => instance["name"] !== name);
-      return [200, { revision: "r2" }];
+      return [200, { revision: this.bump() }, {}];
     }
-    const draft = call.body?.["instance"] as Record<string, unknown>;
-    if (call.method === "POST" && password === undefined) {
-      const error = "sending a credential to a new address needs your password";
-      return [403, { error, password_required: true }];
+    const password = call.body?.["password"];
+    if (this.needsPassword(call)) {
+      if (password === undefined) {
+        const error = "sending a credential to a new address needs your password";
+        return [403, { error, password_required: true }, {}];
+      }
+      if (this.rateLimited) {
+        const error = "too many failed logins; try again later";
+        return [429, { error }, { "Retry-After": "120" }];
+      }
+      if (password !== PASSWORD) {
+        return [403, { error: "the password is wrong", password_required: true }, {}];
+      }
     }
-    if (password !== undefined && password !== PASSWORD) {
-      return [403, { error: "the password is wrong", password_required: true }];
+    if (isTest) {
+      return [200, { state: "error", version: null, detail: this.testDetail }, {}];
     }
+    const draft = call.body?.["instance"] as Json;
     const credential = { api_key: { source: "stored", set: true } };
     const view = { ...draft, credential, confirmed: true };
-    this.instances = [...this.instances.filter((i) => i["name"] !== draft["name"]), view];
-    return [call.method === "POST" ? 201 : 200, { revision: "r2", instance: view }];
+    const original = call.method === "PUT" ? decodeURIComponent(call.path.slice(10)) : null;
+    this.instances = [
+      ...this.instances.filter((i) => i["name"] !== draft["name"] && i["name"] !== original),
+      view,
+    ];
+    return [call.method === "POST" ? 201 : 200, { revision: this.bump(), instance: view }, {}];
+  }
+
+  private bump(): string {
+    this.revision = `r${Number(this.revision.slice(1)) + 1}`;
+    return this.revision;
   }
 
   writes(): Call[] {
@@ -79,9 +131,9 @@ export class FakeInstances {
   }
 }
 
-function parseBody(request: Request): Record<string, unknown> | null {
+function parseBody(request: Request): Json | null {
   const text = request.postData();
-  return text === null ? null : (JSON.parse(text) as Record<string, unknown>);
+  return text === null ? null : (JSON.parse(text) as Json);
 }
 
 export async function logIn(page: Page): Promise<void> {

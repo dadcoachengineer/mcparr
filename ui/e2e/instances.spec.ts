@@ -1,32 +1,56 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 
 import { FakeInstances, logIn, PASSWORD } from "./fake-api";
 
 const SECRET = "fake-api-key-0000";
+const URL = "http://192.0.2.10:8989";
 const SAVED = {
   kind: "fakearr",
   name: "main",
-  url: "http://192.0.2.10:8989",
+  url: URL,
   enabled: true,
   credential: { api_key: { source: "stored", set: true } },
   options: { timeout: 30, mode: "fast", verbose: false },
   confirmed: true,
 };
 
+async function open(page: Page, fake: FakeInstances): Promise<void> {
+  await fake.install(page);
+  await logIn(page);
+  await page.goto("./#/instances");
+}
+
+async function edit(page: Page, name = "main") {
+  await page.getByRole("button", { name: new RegExp(name) }).click();
+  return page.getByRole("dialog", { name: `Edit ${name}` });
+}
+
+function sent(fake: FakeInstances, index: number): Record<string, unknown> {
+  return fake.writes()[index]?.body?.["instance"] as Record<string, unknown>;
+}
+
 test("adding an instance asks for the password, and the form follows the kind", async ({
   page,
 }) => {
+  const violations: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error" && /Content Security Policy/i.test(message.text())) {
+      violations.push(message.text());
+    }
+  });
   const fake = new FakeInstances();
-  await fake.install(page);
-  await logIn(page);
-  await page.getByRole("link", { name: "Instances" }).click();
+  await open(page, fake);
   await expect(page.getByText("No instances yet")).toBeVisible();
 
   await page.getByRole("button", { name: "Add instance" }).click();
   await page.getByRole("button", { name: "fakearr" }).click();
   const dialog = page.getByRole("dialog", { name: "Add fakearr" });
+  // An optional credential part starts not set, and is left out.
+  await expect(
+    dialog.getByRole("group", { name: "Credential: username (optional)" }).getByLabel("Source"),
+  ).toHaveValue("none");
   await dialog.getByLabel("Name").fill("main");
-  await dialog.getByLabel("URL").fill("http://192.0.2.10:8989");
+  await dialog.getByLabel("URL").fill(URL);
   await dialog.getByLabel("Value").fill(SECRET);
   await dialog.getByLabel("Timeout (optional)").fill("45");
   await dialog.getByLabel("Mode (optional)").selectOption("slow");
@@ -47,14 +71,16 @@ test("adding an instance asks for the password, and the form follows the kind", 
     instance: {
       kind: "fakearr",
       name: "main",
-      url: "http://192.0.2.10:8989",
+      url: URL,
       enabled: true,
       credential: { api_key: { source: "stored", value: SECRET } },
-      options: { timeout: 45, mode: "slow", verbose: false },
+      // Only what was set: verbose keeps its default by being left out.
+      options: { timeout: 45, mode: "slow" },
     },
   });
   expect(wrong?.body?.["password"]).toBe("e2e-wrong-password-00");
   expect(saved?.body?.["password"]).toBe(PASSWORD);
+  expect(violations).toEqual([]);
 });
 
 test("editing keeps a stored value it never shows, and Test results are text", async ({
@@ -63,11 +89,8 @@ test("editing keeps a stored value it never shows, and Test results are text", a
   const fake = new FakeInstances();
   fake.instances = [SAVED];
   fake.testDetail = '<img src=x onerror="document.title=1">';
-  await fake.install(page);
-  await logIn(page);
-  await page.goto("./#/instances");
-  await page.getByRole("button", { name: /main/ }).click();
-  const dialog = page.getByRole("dialog", { name: "Edit main" });
+  await open(page, fake);
+  const dialog = await edit(page);
   const value = dialog.getByLabel("Value");
   await expect(value).toHaveValue("");
   await expect(value).toHaveAttribute("placeholder", "set; type to replace it");
@@ -81,14 +104,16 @@ test("editing keeps a stored value it never shows, and Test results are text", a
   const [tested, saved] = fake.writes();
   expect(tested?.path).toBe("instances/test");
   expect(tested?.body?.["original"]).toBe("main");
+  expect(tested?.body?.["password"]).toBeUndefined();
   expect(saved?.method).toBe("PUT");
   expect(saved?.path).toBe("instances/main");
+  // Unchanged: the same options, and the stored value is not sent back.
   expect(saved?.body).toEqual({
     revision: "r1",
     instance: {
       kind: "fakearr",
       name: "main",
-      url: SAVED.url,
+      url: URL,
       enabled: true,
       credential: { api_key: { source: "stored" } },
       options: SAVED.options,
@@ -96,45 +121,106 @@ test("editing keeps a stored value it never shows, and Test results are text", a
   });
 });
 
+test("an instance saved unchanged keeps options it never set", async ({ page }) => {
+  const fake = new FakeInstances();
+  fake.instances = [{ ...SAVED, options: {} }];
+  await open(page, fake);
+  const dialog = await edit(page);
+  await expect(dialog.getByLabel("Timeout (optional)")).toHaveAttribute(
+    "placeholder",
+    "default: 30",
+  );
+  await expect(dialog.getByLabel("Verbose (optional)")).toHaveValue("");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  expect(sent(fake, 0)["options"]).toEqual({});
+});
+
 test("a credential can name an environment variable or a file instead", async ({ page }) => {
   const fake = new FakeInstances();
   fake.instances = [SAVED];
-  await fake.install(page);
-  await logIn(page);
-  await page.goto("./#/instances");
-  await page.getByRole("button", { name: /main/ }).click();
-  const dialog = page.getByRole("dialog", { name: "Edit main" });
-  await dialog.getByLabel("Source").selectOption("env");
-  await dialog.getByLabel("Variable name").fill("ARR_KEY");
+  await open(page, fake);
+  let dialog = await edit(page);
+  const apiKey = dialog.getByRole("group", { name: "Credential: api_key" });
+  await apiKey.getByLabel("Source").selectOption("env");
+  await apiKey.getByLabel("Variable name").fill("ARR_KEY");
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toBeHidden();
 
-  await page.getByRole("button", { name: /main/ }).click();
-  await dialog.getByLabel("Source").selectOption("file");
-  await dialog.getByLabel("File path").fill("/run/secrets/arr.env");
-  await dialog.getByLabel("Format").selectOption("dotenv");
-  await dialog.getByLabel("Key", { exact: true }).fill("ARR_KEY");
+  dialog = await edit(page);
+  await apiKey.getByLabel("Source").selectOption("file");
+  await apiKey.getByLabel("File path").fill("/run/secrets/arr.env");
+  await apiKey.getByLabel("Format").selectOption("dotenv");
+  await apiKey.getByLabel("Key", { exact: true }).fill("ARR_KEY");
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toBeHidden();
 
-  const credentials = fake.writes().map((call) => {
-    const instance = call.body?.["instance"] as Record<string, unknown>;
-    return instance["credential"];
-  });
-  expect(credentials).toEqual([
+  // A key typed for a dotenv file is not sent once the whole file is chosen instead.
+  dialog = await edit(page);
+  await apiKey.getByLabel("Source").selectOption("file");
+  await apiKey.getByLabel("File path").fill("/run/secrets/arr.key");
+  await apiKey.getByLabel("Format").selectOption("dotenv");
+  await apiKey.getByLabel("Key", { exact: true }).fill("STALE");
+  await apiKey.getByLabel("Format").selectOption("raw");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+
+  expect([0, 1, 2].map((index) => sent(fake, index)["credential"])).toEqual([
     { api_key: { source: "env", env: "ARR_KEY" } },
     { api_key: { source: "file", file: "/run/secrets/arr.env", format: "dotenv", key: "ARR_KEY" } },
+    { api_key: { source: "file", file: "/run/secrets/arr.key", format: "raw" } },
+  ]);
+});
+
+test("a new URL needs the password; a rate limit and a stale page are explained", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  fake.instances = [SAVED];
+  await open(page, fake);
+  const dialog = await edit(page);
+  await dialog.getByLabel("URL").fill("http://198.51.100.9:8989");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByText("needs your password")).toBeVisible();
+
+  fake.rateLimited = true;
+  await dialog.getByLabel("Your password").fill(PASSWORD);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "too many failed logins; try again later (in 2 min)",
+  );
+
+  fake.rateLimited = false;
+  fake.revision = "r9";
+  await dialog.getByLabel("Your password").fill(PASSWORD);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "config.yaml changed since this page loaded. Close this form and refresh the page.",
+  );
+  expect(fake.instances).toEqual([SAVED]);
+});
+
+test("Enter in the password prompt repeats Test, and never saves", async ({ page }) => {
+  const fake = new FakeInstances();
+  fake.instances = [{ ...SAVED, confirmed: false }];
+  await open(page, fake);
+  const dialog = await edit(page);
+  await dialog.getByRole("button", { name: "Test" }).click();
+  await expect(dialog.getByText("needs your password")).toBeVisible();
+  await dialog.getByLabel("Your password").fill(PASSWORD);
+  await dialog.getByLabel("Your password").press("Enter");
+  await expect(dialog.getByRole("status")).toHaveText("Test: error: unreachable");
+  expect(fake.writes().map((call) => [call.path, call.body?.["password"]])).toEqual([
+    ["instances/test", undefined],
+    ["instances/test", PASSWORD],
   ]);
 });
 
 test("a bad option is refused in the form, and delete asks first", async ({ page }) => {
   const fake = new FakeInstances();
   fake.instances = [SAVED];
-  await fake.install(page);
-  await logIn(page);
-  await page.goto("./#/instances");
-  await page.getByRole("button", { name: /main/ }).click();
-  const dialog = page.getByRole("dialog", { name: "Edit main" });
+  await open(page, fake);
+  const dialog = await edit(page);
   await dialog.getByLabel("Timeout (optional)").fill("4.5");
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog.getByRole("alert")).toHaveText("Timeout must be a whole number");
