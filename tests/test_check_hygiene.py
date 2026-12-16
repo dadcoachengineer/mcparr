@@ -91,7 +91,7 @@ def test_finding_reports_location_not_value() -> None:
 
 
 def _git_repo(tmp_path: Path) -> Path:
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)  # noqa: S603, S607
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)  # noqa: S607
     return tmp_path
 
 
@@ -126,6 +126,6 @@ def test_main_ignores_tracked_file_deleted_from_working_tree(tmp_path: Path) -> 
     repo = _git_repo(tmp_path)
     gone = repo / "gone.md"
     gone.write_text(PRIVATE_V4[1], encoding="utf-8")
-    subprocess.run(["git", "-C", str(repo), "add", "gone.md"], check=True)  # noqa: S603, S607
+    subprocess.run(["git", "-C", str(repo), "add", "gone.md"], check=True)  # noqa: S607
     gone.unlink()
     assert main([str(repo)]) == 0
