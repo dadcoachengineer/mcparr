@@ -64,6 +64,11 @@ class DatabaseLogHandler(logging.Handler):
         _report_failure()
 
 
+def set_level(level: str) -> None:
+    """Apply ``server.log_level`` to the ``mcparr`` logger, at start and on every reload."""
+    logging.getLogger(LOGGER_NAME).setLevel(level.upper())
+
+
 def configure_logging(
     db: Database, *, process: str, level: str, stdio: bool, stream: TextIO | None = None
 ) -> logging.Logger:
@@ -79,7 +84,7 @@ def configure_logging(
     for handler in list(logger.handlers):
         logger.removeHandler(handler)
         handler.close()
-    logger.setLevel(level.upper())
+    set_level(level)
     logger.propagate = False
     target = stream or (sys.stderr if stdio else sys.stdout)
     console = _RedactingStreamHandler(target)

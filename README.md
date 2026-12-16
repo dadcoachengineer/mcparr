@@ -90,7 +90,8 @@ Settings, General edits the `server` section of `config.yaml`, makes the HTTP tr
 token, and changes the administrator's login. Each change asks for your password again, because
 these settings decide who can reach MCParr. The bind address, port and URL base apply at the next
 restart; everything else applies at once. A change that would refuse the page you are using (its
-host or origin left off the allowlists) is refused. A new bearer token is shown once and only
+host or origin left off the allowlists) is refused. MCParr cannot check a new bind address or URL
+base the same way: after the restart, the page is at the new address and path. A new bearer token is shown once and only
 its hash is kept. Changing the login ends every session, this one included.
 
 ### Default port
