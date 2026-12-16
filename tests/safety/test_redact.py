@@ -273,6 +273,13 @@ def test_jwt_scan_is_fast_on_repeated_headers() -> None:
         ("token=Bearer Zk3xQ9vLm2Rt8==", "Zk3xQ9vLm2Rt8"),
         ("token=Basic ZmFrZTpmYWtlcGFzcw==&b=2", "ZmFrZTpmYWtlcGFzcw"),
         ('auth=MediaBrowser Client="a", Token="fake-SECRETtok0123"', "fake-SECRETtok"),
+        ("login failed (password=Basic ZmFrZTpmYWtlcGFzcw=)", "ZmFrZTpmYWtlcGFzcw"),
+        ("login failed: password=Basic ZmFrZTpmYWtlcGFzcw=.", "ZmFrZTpmYWtlcGFzcw"),
+        ("[token=Bearer Zk3xQ9vLm2Rt8=]", "Zk3xQ9vLm2Rt8"),
+        ("url=http://h/?token=Bearer Zk3xQ9vLm2Rt8=)", "Zk3xQ9vLm2Rt8"),
+        ("token=Bearer Zk3xQ9vLm2Rt8='", "Zk3xQ9vLm2Rt8"),
+        ("token=Bearer abcdefgh=ijklmnopqrstuvwx", "ijklmnopqrstuvwx"),
+        ("(token=Token Zk3xQ9vLm2Rt8=)", "Zk3xQ9vLm2Rt8"),
     ],
 )
 def test_a_credential_after_an_auth_scheme_is_removed(text: str, secret: str) -> None:
