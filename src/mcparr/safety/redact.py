@@ -13,7 +13,9 @@ lines, error bodies). It replaces, in this order:
    similar (so ``MY_API_KEY`` and ``SONARR__AUTH__APIKEY`` count), followed by ``=``, ``:`` or
    their percent-encoded forms, in query strings, ``name=value`` text and quoted key forms, an
    authorization scheme word before the value (``token=Bearer x``) included;
-6. bearer credentials anywhere (``Bearer x``);
+6. bearer credentials anywhere (``Bearer x``), when the value looks like a credential (a digit, a
+   symbol between letters, base64 padding, or 24 or more letters), so prose such as "Bearer
+   authentication failed" is left intact;
 7. email addresses;
 8. IPv6 (IPv4-mapped included) and IPv4 addresses (an IPv4 address is four whole numbers from 0
    to 255 with no further ``.digit`` part on either side, so a version such as ``4.0.20.3014`` is
@@ -29,6 +31,7 @@ parser. Known gaps, which structured projection (not this redactor) must cover:
 - an unquoted number as a JSON credential value;
 - a credential in its own argv element (``"--apikey", "x"``);
 - names it does not know (``pass``, ``--password x``);
+- an unkeyed ``Bearer`` value of letters only, under 24, with no padding;
 - values holding spaces or ``& ; , #`` when unquoted;
 - double-encoded URLs, short base64 and PEM bodies;
 - a passkey in a URL that is not an announce URL, unless it is hex or random-looking.
@@ -59,7 +62,7 @@ _CREDENTIAL_SUFFIXES: Final = (
     r"session[_-]?id|sess[_-]?id|sid|cookie|key|auth|authorization|activation[_-]?bytes"
 )
 # A scheme word before a credential (``token=Bearer x``) is part of the value.
-_AUTH_SCHEME: Final = r"(?:(?:bearer|basic|digest|token|apikey|mediabrowser)\s{1,8})?"
+_AUTH_SCHEME: Final = r"(?:(?:bearer|basic|digest|token|apikey|mediabrowser)\s{1,64})?"
 _NAME_CHARS: Final = r"A-Za-z0-9_.-"
 _SEP: Final = r"(?:\s{0,8}(?:[=:]|%3[DdAa])\s{0,8})"
 _QUOTED_VALUE: Final = r"""(?:"(?:[^"\\\n]|\\.){0,4096}"|'(?:[^'\\\n]|\\.){0,4096}')"""
@@ -101,8 +104,17 @@ _SECRET_PARAM: Final = re.compile(
     rf"""(?i)(?<![{_NAME_CHARS}])([{_NAME_CHARS}]{{0,64}}(?:{_CREDENTIAL_SUFFIXES}){_SEP})"""
     rf"""{_AUTH_SCHEME}(?:{_QUOTED_VALUE}|{_PLAIN_VALUE})"""
 )
-# A bearer credential anywhere in text, keyed or not.
-_BEARER: Final = re.compile(r"(?i)(?<![A-Za-z0-9_-])(bearer\s{1,8})[A-Za-z0-9._~+/=-]{8,4096}")
+# A bearer credential anywhere in text, keyed or not. Unkeyed, the word "bearer" is also plain
+# English ("Bearer authentication failed"), so the value must look like a credential: a digit, a
+# symbol between letters, base64 padding, or 24 or more letters.
+_BEARER: Final = re.compile(
+    r"(?i)(?<![A-Za-z0-9_-])(bearer\s{1,64})"
+    r"(?=[A-Za-z._~+/=-]{0,4096}[0-9]"
+    r"|[A-Za-z0-9]{1,4096}[._~+/]{1,64}[A-Za-z0-9]"
+    r"|[A-Za-z0-9+/]{7,4096}={1,3}(?![A-Za-z0-9._~+/=-])"
+    r"|[A-Za-z]{24})"
+    r"[A-Za-z0-9._~+/=-]{8,4096}"
+)
 _EMAIL: Final = re.compile(
     r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@"
     r"[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8}"

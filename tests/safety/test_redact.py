@@ -249,6 +249,10 @@ def test_jwt_scan_is_fast_on_repeated_headers() -> None:
         ("Authorization: Bearer fake-abc123", "fake-abc123"),
         ('{"token": "Bearer fake-abc123"}', "fake-abc123"),
         ("token=Bearer%20fake-abc123", "fake-abc123"),
+        ("token=Bearer" + " " * 40 + "fake-abc123", "fake-abc123"),
+        ("rejected: Bearer QWxhZGRpbjpvcGVu==", "QWxhZGRpbjpvcGVu"),
+        ("rejected: Bearer abc.defghijk", "defghijk"),
+        ("rejected: Bearer " + "abcdefghijklmnopqrstuvwxyz", "abcdefghijklmnopqrstuvwxyz"),
     ],
 )
 def test_a_credential_after_an_auth_scheme_is_removed(text: str, secret: str) -> None:
@@ -262,7 +266,19 @@ def test_a_credential_after_an_auth_scheme_is_removed(text: str, secret: str) ->
         ("Basic settings saved", "Basic settings saved"),
         ("token=Bearer", f"token={REDACTED}"),
         ("Basic auth: enabled", f"Basic auth: {REDACTED}"),
+        ("Bearer authentication failed", "Bearer authentication failed"),
+        ("the bearer instrument was issued", "the bearer instrument was issued"),
+        ("bearer certificates expire tomorrow.", "bearer certificates expire tomorrow."),
+        ("the pall bearer remembered everything", "the pall bearer remembered everything"),
+        ("Bearer authentication.", "Bearer authentication."),
     ],
 )
 def test_scheme_words_in_ordinary_text(text: str, expected: str) -> None:
     assert redact(text) == expected
+
+
+def test_bearer_scan_is_fast_on_adversarial_input() -> None:
+    for text in ("bearer " * 15_000, "Bearer " + " " * 100_000, "Bearer " + "a" * 100_000 + "1"):
+        started = time.perf_counter()
+        redact(text, max_length=200_000)
+        assert time.perf_counter() - started < 1.0
