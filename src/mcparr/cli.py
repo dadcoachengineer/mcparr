@@ -122,10 +122,32 @@ def _load(
     )
 
 
-def reloaded(service: McpService, new: Runtime) -> None:
-    """Serve from a reloaded runtime, and apply what a reload changes outside the service."""
-    service.use(new)
-    set_level(new.config.server.log_level)
+def process_reloader(
+    service: McpService,
+    data_dir: Path,
+    kinds: Mapping[str, ServiceKind],
+    env: Mapping[str, str],
+    health: Health,
+    *,
+    also: Callable[[Runtime], None] | None = None,
+) -> Reloader:
+    """The reloader of an MCParr process (the server or a stdio one): on a change it serves the
+    new runtime, applies its log level, then runs ``also``."""
+
+    def use(new: Runtime) -> None:
+        service.use(new)
+        set_level(new.config.server.log_level)
+        if also is not None:
+            also(new)
+
+    return Reloader(
+        service.runtime,
+        lambda: _load(data_dir, kinds, env),
+        use,
+        health,
+        watch=lambda: watch_candidates(data_dir),
+        notify=service.notify_tools_changed,
+    )
 
 
 async def serve_stdio(
@@ -141,14 +163,7 @@ async def serve_stdio(
     )
     health = Health()
     service = McpService(runtime=runtime, kinds=kinds, db=db, health=health)
-    reloader = Reloader(
-        runtime,
-        lambda: _load(data_dir, kinds, env),
-        lambda new: reloaded(service, new),
-        health,
-        watch=lambda: watch_candidates(data_dir),
-        notify=service.notify_tools_changed,
-    )
+    reloader = process_reloader(service, data_dir, kinds, env, health)
     log.info("mcparr %s serving MCP over stdio", __version__)
     async with anyio.create_task_group() as group:
         group.start_soon(reloader.run)
@@ -254,17 +269,8 @@ async def serve_http(
     transport_health(runtime, health)
     has_admin = admin_setup(db, data_dir, health)
 
-    def use(new: Runtime) -> None:
-        reloaded(service, new)
-        transport_health(new, health)
-
-    reloader = Reloader(
-        runtime,
-        lambda: _load(data_dir, kinds, env),
-        use,
-        health,
-        watch=lambda: watch_candidates(data_dir),
-        notify=service.notify_tools_changed,
+    reloader = process_reloader(
+        service, data_dir, kinds, env, health, also=lambda new: transport_health(new, health)
     )
     settings = runtime.config.server
     if ipaddress.ip_address(settings.bind).is_unspecified and runtime.allowed_hosts.source == (

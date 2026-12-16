@@ -107,37 +107,50 @@ def test_a_lost_credential_file_stops_a_used_data_dir(
     assert not (tmp_path / "credentials.json").exists()
 
 
-def test_a_reload_applies_the_new_log_level(tmp_path: Path) -> None:
+def test_a_process_reload_applies_the_new_log_level(tmp_path: Path) -> None:
     import logging
 
     import yaml
 
     from mcparr.applog import LOGGER_NAME
-    from mcparr.cli import reloaded
+    from mcparr.cli import _load, process_reloader
     from mcparr.db import Database
     from mcparr.health import Health
-    from mcparr.runtime import load_runtime
     from mcparr.service import McpService
 
-    def runtime(level: str) -> object:
-        (tmp_path / "config.yaml").write_text(yaml.safe_dump({"server": {"log_level": level}}))
-        return load_runtime(
-            tmp_path, kinds={}, tools=frozenset({"stack_health"}), env={}, create_credentials=True
-        )
+    def write(level: str, bump: int) -> None:
+        path = tmp_path / "config.yaml"
+        path.write_text(yaml.safe_dump({"server": {"log_level": level}}))
+        info = path.stat()
+        os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns + bump * 1_000_000))
 
-    first = runtime("info")
+    write("info", 0)
+    health = Health()
     service = McpService(
-        runtime=first,  # type: ignore[arg-type]
-        kinds={},
+        runtime=_load(tmp_path, FAKE_SERVICE_KINDS, {}, first_start=True),
+        kinds=FAKE_SERVICE_KINDS,
         db=Database(tmp_path / "mcparr.db"),
-        health=Health(),
+        health=health,
+    )
+    seen: list[str] = []
+    reloader = process_reloader(
+        service,
+        tmp_path,
+        FAKE_SERVICE_KINDS,
+        {},
+        health,
+        also=lambda new: seen.append(new.config.server.log_level),
     )
     logger = logging.getLogger(LOGGER_NAME)
     previous = logger.level
     try:
-        reloaded(service, runtime("debug"))  # type: ignore[arg-type]
+        write("debug", 1)
+        assert reloader.check() is True
         assert logger.level == logging.DEBUG
-        reloaded(service, runtime("error"))  # type: ignore[arg-type]
+        assert service.runtime.config.server.log_level == "debug"
+        write("error", 2)
+        assert reloader.check() is True
         assert logger.level == logging.ERROR
+        assert seen == ["debug", "error"]
     finally:
         logger.setLevel(previous)
