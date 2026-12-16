@@ -59,16 +59,19 @@ trusted proxy. Without that setting the header is ignored, because any client ca
 
 The interface's Instances page edits `config.yaml` and the credential file for you:
 
-- A change is checked as a start would check it, then written in one step. The file before it is
-  kept as `config.yaml.bak`. Saving rewrites `config.yaml`, so **comments in it are not kept**.
+- A change is checked as a start would check it, then written so that a failure part-way leaves
+  files a reload accepts. The file before it is kept as `config.yaml.bak`. Saving rewrites
+  `config.yaml`, so **comments in it are not kept**. A symbolic link at `config.yaml` is written
+  through; mount the data directory rather than `config.yaml` alone.
 - If `config.yaml` changed since the page loaded (by hand, or from another tab), the change is
   refused; reload the page. If `config.yaml` has an error, the page shows it and saves nothing
   until it is fixed by hand.
 - A credential entered in the form is kept in the credential file, and is never shown again; the
   form only says that one is set. A credential can also name an environment variable or a file.
 - A credential is sent only to an address you have confirmed for it. Saving a new instance, a new
-  URL or a new name asks for your password again, and so does Test when the address is not yet
-  confirmed (Test confirms nothing). Wrong passwords count as failed logins.
+  URL, a new name or a newly stored credential asks for your password again, and so does Test
+  when the address is not yet confirmed (Test confirms nothing). A stored credential is confirmed
+  for one address at a time. Wrong passwords count as failed logins.
 - Test sends the kind's status request only, never the app's own connection test. For a kind read
   from files, it checks that the files it needs are there and readable.
 
