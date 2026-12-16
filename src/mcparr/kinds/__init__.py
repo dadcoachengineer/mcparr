@@ -8,6 +8,7 @@ from mcparr.kinds.autobrr import AUTOBRR
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.bazarr import BAZARR
 from mcparr.kinds.flaresolverr import FLARESOLVERR
+from mcparr.kinds.kometa import KOMETA
 from mcparr.kinds.mousehole import MOUSEHOLE
 from mcparr.kinds.prowlarr import PROWLARR
 from mcparr.kinds.qbitmanage import QBITMANAGE
@@ -28,6 +29,7 @@ KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
             MOUSEHOLE,
             QBITTORRENT,
             QBITMANAGE,
+            KOMETA,
         )
     }
 )

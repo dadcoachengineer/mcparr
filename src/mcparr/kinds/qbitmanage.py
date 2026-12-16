@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Final
 
@@ -36,6 +35,7 @@ from mcparr.config import KindSchema
 from mcparr.files import read_tail
 from mcparr.kinds.base import ServiceKind
 from mcparr.kinds.common import InstanceInput, choose_instance, text
+from mcparr.kinds.logtext import RUN_TIME, TIME, Record, iso, lines, text_record
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "qbitmanage"
@@ -45,12 +45,9 @@ MAX_COUNTS: Final = 30
 # run and the separators around them.
 _MAX_BLOCK_LINES: Final = MAX_COUNTS + 8
 
-_TIME: Final = r"([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}),[0-9]{3}"
-_TEXT_LINE: Final = re.compile(rf"\[{_TIME}\] \[[^\]]{{0,200}}\] +\[[A-Z]{{1,10}}\] +(.*)")
-_JSON_TIME: Final = re.compile(_TIME)
+_JSON_TIME: Final = re.compile(TIME)
 _COUNT: Final = re.compile(r"Total (.{1,100}): ([0-9]{1,12})")
-# str(timedelta): "0:00:12", or "1 day, 2:03:04" for a run of a day or more.
-_RUN_TIME: Final = re.compile(r"Run Time: ((?:[0-9]{1,6} days?, )?[0-9]{1,2}:[0-9]{2}:[0-9]{2})")
+_RUN_TIME: Final = re.compile(rf"Run Time: ({RUN_TIME})")
 
 
 class Options(BaseModel):
@@ -86,13 +83,7 @@ def paths(options: BaseModel) -> list[Path]:
     return [Path(options.log_file)]
 
 
-@dataclass(frozen=True)
-class _Record:
-    time: str
-    message: str
-
-
-def _record(line: str) -> _Record | None:
+def _record(line: str) -> Record | None:
     """The time and message of one log line, in either format, or None for any other line."""
     if line.startswith("{"):
         try:
@@ -104,16 +95,8 @@ def _record(line: str) -> _Record | None:
         if not isinstance(time, str) or not isinstance(message, str):
             return None
         matched = _JSON_TIME.fullmatch(time)
-        return _Record(matched.group(1), message.strip()) if matched else None
-    matched = _TEXT_LINE.fullmatch(line)
-    if matched is None:
-        return None
-    # A text message sits between bars, padded to the screen width.
-    return _Record(matched.group(1), matched.group(2).strip().strip("|").strip())
-
-
-def _iso(time: str) -> str:
-    return time.replace(" ", "T")
+        return Record(matched.group(1), message.strip()) if matched else None
+    return text_record(line)
 
 
 class Count(ToolItem):
@@ -144,7 +127,7 @@ class LastRun(ToolOutput):
         return "\n".join(lines)
 
 
-def _summary(records: list[_Record]) -> tuple[str | None, list[Count]]:
+def _summary(records: list[Record]) -> tuple[str | None, list[Count]]:
     """The run time and counts in the lines after ``Finished Run``."""
     run_time: str | None = None
     counts: list[Count] = []
@@ -163,17 +146,10 @@ def _summary(records: list[_Record]) -> tuple[str | None, list[Count]]:
 
 def parse(
     content: bytes, cut: bool
-) -> tuple[_Record | None, str | None, list[Count], _Record | None]:
+) -> tuple[Record | None, str | None, list[Count], Record | None]:
     """The last ``Finished Run`` record, its run time and counts, and a later ``Starting Run``."""
-    # Split on "\n" only, as qbit_manage does. str.splitlines() would also split on U+2028,
-    # U+0085 and other separators that a torrent name can hold, so one logged message could
-    # forge whole records ("Finished Run", counts) of its own. A "\n" inside a message is
-    # safe: qbit_manage writes the rest of it on lines with no time, which match no record.
-    # (A "\r" before a "\n" is whitespace: the text message is stripped, and JSON allows it.)
-    lines = content.decode("utf-8", errors="replace").split("\n")
-    if cut and lines:
-        lines = lines[1:]  # the read began inside a line
-    records = [r for r in (_record(line) for line in lines) if r is not None]
+    # JSON escapes a newline, and allows the "\r" of a "\r\n" (logtext.lines).
+    records = [r for r in (_record(line) for line in lines(content, cut)) if r is not None]
     finished_at = max((i for i, r in enumerate(records) if r.message == "Finished Run"), default=-1)
     started = next(
         (r for r in reversed(records[finished_at + 1 :]) if r.message == "Starting Run"), None
@@ -195,11 +171,11 @@ async def last_run(context: ToolContext, arguments: InstanceInput) -> LastRun:
     finished, run_time, counts, started = parse(content, cut)
     return LastRun(
         instance=instance,
-        finished=_iso(finished.time) if finished is not None else None,
+        finished=iso(finished.time) if finished is not None else None,
         run_time=run_time,
         counts=counts,
         running=started is not None,
-        started=_iso(started.time) if started is not None else None,
+        started=iso(started.time) if started is not None else None,
         searched_bytes=len(content),
     )
 
