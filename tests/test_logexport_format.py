@@ -229,3 +229,17 @@ def test_a_destination_name_used_twice_is_refused() -> None:
     entry = {"name": "collector", "host": "192.0.2.5"}
     with pytest.raises(ConfigError, match="used twice"):
         parse_config({"log_export": [entry, entry]}, kinds={}, tools=frozenset())
+
+
+def test_udp_records_stay_within_what_a_receiver_should_accept() -> None:
+    entry = app_entry(LogRecord(1, WHEN, "info", "l", "server", "x" * 10_000))
+    assert len(record(entry, dest(transport="udp"), "h")) <= 2048
+    assert dest(transport="udp", max_bytes=1000).effective_max_bytes == 1000
+    assert len(record(entry, dest(transport="tcp"), "h")) > 2048
+
+
+@pytest.mark.parametrize("when", [float("inf"), float("nan"), 1e20, -5.0])
+def test_a_time_out_of_range_is_clamped(when: float) -> None:
+    entry = app_entry(LogRecord(1, when, "info", "l", "server", "m"))
+    for syslog in ("rfc5424", "rfc3164"):
+        assert record(entry, dest(format=syslog), "h").startswith(b"<14>")

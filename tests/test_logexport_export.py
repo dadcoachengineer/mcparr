@@ -341,3 +341,79 @@ async def test_a_destination_with_no_stream_sends_nothing(db: Database) -> None:
         running.scope.cancel()
     assert (collected.connections, collected.data) == (0, bytearray())
     assert health.messages() == []
+
+
+async def test_an_idle_tls_destination_keeps_one_connection(ca: trustme.CA, tmp_path: Path) -> None:
+    ca_file = tmp_path / "ca.pem"
+    ca.cert_pem.write_to_path(str(ca_file))
+    db = Database(tmp_path / "mcparr.db")
+    health = Health()
+    async with (
+        tcp_collector(tls=server_context(ca)) as collected,
+        anyio.create_task_group() as group,
+    ):
+        destination = dest(collected.port, transport="tls", tls_ca_file=str(ca_file))
+        running = await start(group, db, [destination], health)
+        await until(lambda: collected.connections == 1)
+        # TLS 1.3 session tickets arrive after the handshake; many idle polls pass.
+        await anyio.sleep(0.5)
+        add(db, "one", "two")
+        await until(lambda: len(collected.counted()) == 2)
+        await anyio.sleep(0.3)
+        running.scope.cancel()
+    assert collected.connections == 1
+    assert messages(collected.counted()) == ["one", "two"]
+    assert health.messages() == []
+
+
+async def test_a_stream_switched_off_and_on_does_not_replay_what_it_skipped(db: Database) -> None:
+    destinations = []
+    health = Health()
+    async with tcp_collector() as collected, anyio.create_task_group() as group:
+        destinations.append(dest(collected.port))
+        running = await start(group, db, destinations, health)
+        await until(lambda: db.export_cursors("collector") != {})
+        add(db, "sent before")
+        await until(lambda: len(collected.lines()) == 1)
+        destinations[0] = dest(collected.port, app_log=False)
+        await until(lambda: "app" not in db.export_cursors("collector"))
+        add(db, "skipped while off", when=1000.0)
+        db.prune(activity_days=1, log_days=1, now=9e9)  # removes it too: no gap to report
+        destinations[0] = dest(collected.port)
+        await until(lambda: "app" in db.export_cursors("collector"))
+        add(db, "sent after")
+        await until(lambda: len(collected.lines()) == 2)
+        running.scope.cancel()
+    assert messages(collected.lines()) == ["sent before", "sent after"]
+    assert health.messages() == []
+
+
+async def test_a_destination_removed_and_added_again_starts_afresh(db: Database) -> None:
+    destinations = []
+    async with tcp_collector() as collected, anyio.create_task_group() as group:
+        destinations.append(dest(collected.port))
+        running = await start(group, db, destinations, Health())
+        await until(lambda: db.export_cursors("collector") != {})
+        add(db, "first")
+        await until(lambda: len(collected.lines()) == 1)
+        destinations.clear()
+        await until(lambda: db.export_cursors("collector") == {})
+        add(db, "while removed")
+        destinations.append(dest(collected.port))
+        await until(lambda: db.export_cursors("collector") != {})
+        add(db, "after")
+        await until(lambda: len(collected.lines()) == 2)
+        running.scope.cancel()
+    assert messages(collected.lines()) == ["first", "after"]
+
+
+async def test_a_place_past_the_newest_record_starts_after_the_newest(db: Database) -> None:
+    add(db, "old")
+    db.save_export_cursor("collector", "app", 10_000)  # a database restored from a backup
+    async with tcp_collector() as collected, anyio.create_task_group() as group:
+        running = await start(group, db, [dest(collected.port, activity=False)], Health())
+        await until(lambda: db.export_cursors("collector") == {"app": 1})
+        add(db, "new")
+        await until(lambda: len(collected.lines()) == 1)
+        running.scope.cancel()
+    assert messages(collected.lines()) == ["new"]

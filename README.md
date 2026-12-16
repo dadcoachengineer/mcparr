@@ -131,7 +131,7 @@ log_export:
     hostname: mcparr          # default: this machine's host name
     app_log: true
     activity: true
-    max_bytes: 8192           # 480 to 65507; a longer record has its text cut, with a marker
+    max_bytes: 8192           # 480 to 65507 (UDP: at most 2048); longer text is cut, marked
     # tls only: certificate checks are on unless tls_verify is false; tls_ca_file names an
     # extra CA certificate (PEM) for a collector with a private CA.
 ```
@@ -144,9 +144,11 @@ log_export:
 - The message is one JSON object (`time`, `stream`, `level`, `message` and the stream's own fields),
   or plain text. Every record is one line: control characters, CR and LF included, are escaped.
   Records are already redacted, as everywhere else.
-- A new destination starts with the records written after it is added. Each destination keeps its
-  place per stream in the database, so a restart neither loses nor repeats records. A process
-  stopped between a send and saving its place sends that batch again, at most 100 records.
+- A new destination starts with the records written after it is added, and so does a destination
+  or stream switched off and on again. Each destination keeps its place per stream in the
+  database, so a restart of MCParr neither loses nor repeats records. Delivery is at least once:
+  a connection that fails partway through a batch (at most 100 records) sends that batch again,
+  and over UDP or a connection the collector drops at the moment of sending, a record can be lost.
 - A destination that fails reconnects with backoff, from 1 second up to 1 minute, and catches up.
   Failing, falling more than 5 minutes behind, and records that retention removed before they were
   sent show as health messages on System, Status.

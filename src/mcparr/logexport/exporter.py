@@ -98,8 +98,13 @@ class Exporter:
                     if wanted and (renewed_at is None or now - renewed_at >= self._renew):
                         held = await self._take_lease()
                         renewed_at = now
+                        if held:
+                            await self._forget(wanted)
                     elif not wanted and held:
-                        held = not await self._release_lease()
+                        # A lease not released expires by itself; it is not retried.
+                        await self._forget(wanted)
+                        await self._release_lease()
+                        held = False
                         renewed_at = None
                     self._lease_health(held, bool(wanted))
                     target = {d.name: d for d in wanted} if held else {}
@@ -120,6 +125,12 @@ class Exporter:
             if held:
                 with anyio.CancelScope(shield=True):
                     await self._release_lease()
+
+    async def _forget(self, wanted: Sequence[LogDestination]) -> None:
+        try:
+            await anyio.to_thread.run_sync(self._forget_unused_cursors, wanted)
+        except DatabaseError:
+            _log.warning("the log export places of destinations switched off were not cleared")
 
     async def _release_lease(self) -> bool:
         try:
@@ -169,17 +180,21 @@ class Exporter:
             try:
                 cursors = await anyio.to_thread.run_sync(self._cursors, destination.name, streams)
                 async with connect(destination) as connection:
+                    # Working again once a record is sent, or the connection outlasts a poll.
+                    idled = False
                     while True:
-                        if connection.closed_by_peer():
+                        if await connection.closed_by_peer():
                             raise anyio.EndOfStream
                         sent = await self._batch(destination, connection, streams, cursors)
-                        if failing:
-                            _log.info("log export to %s works again", destination.name)
-                            failing = False
-                        self._health.clear(failing_key)
-                        backoff = self._first_backoff
+                        if sent or idled:
+                            if failing:
+                                _log.info("log export to %s works again", destination.name)
+                                failing = False
+                            self._health.clear(failing_key)
+                            backoff = self._first_backoff
                         if not sent:
                             await anyio.sleep(self._poll)
+                            idled = True
             except (*EXPORT_ERRORS, DatabaseError) as error:
                 self._health.set(
                     failing_key,
@@ -198,14 +213,28 @@ class Exporter:
                 backoff = min(backoff * 2, MAX_BACKOFF_SECONDS)
 
     def _cursors(self, name: str, streams: Sequence[str]) -> dict[str, int]:
+        """Each stream's place: a new one, or one past the newest record (a restored database),
+        starts after the newest record."""
         cursors = self._db.export_cursors(name)
-        missing = [stream for stream in streams if stream not in cursors]
-        if missing:
-            last = self._db.last_ids()
-            for stream in missing:
-                cursors[stream] = last[_TABLES[stream]]
-                self._db.save_export_cursor(name, stream, cursors[stream])
+        last = self._db.last_ids()
+        for stream in streams:
+            newest = last[_TABLES[stream]]
+            if stream not in cursors or cursors[stream] > newest:
+                cursors[stream] = newest
+                self._db.save_export_cursor(name, stream, newest)
         return cursors
+
+    def _forget_unused_cursors(self, destinations: Sequence[LogDestination]) -> None:
+        """Drop the place of every destination or stream that is off, so switching it on again
+        starts after the newest record, as a new one does, rather than replaying history."""
+        self._db.keep_export_cursors(
+            {
+                (d.name, stream)
+                for d in destinations
+                for stream, on in zip(STREAMS, (d.app_log, d.activity), strict=True)
+                if on
+            }
+        )
 
     def _read(self, stream: str, after: int) -> list[Entry]:
         if stream == "app":

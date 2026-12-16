@@ -25,6 +25,9 @@ from mcparr.files import FileTooLargeError, read_regular
 CONNECT_SECONDS: Final = 10.0
 SEND_SECONDS: Final = 10.0
 CLOSE_SECONDS: Final = 2.0
+# How long to read what a peer sent (a TLS 1.3 session ticket, say) before deciding it is idle.
+DRAIN_SECONDS: Final = 0.05
+_DRAIN_ROUNDS: Final = 8
 MAX_CA_FILE_BYTES: Final = 1024 * 1024
 
 # What a failing destination raises: refused, unreachable, a bad certificate (ssl.SSLError is an
@@ -62,22 +65,38 @@ class Connection:
         with anyio.fail_after(SEND_SECONDS):
             await self._stream.send(data)
 
-    def closed_by_peer(self) -> bool:
-        """True if a stream peer has closed. A collector never sends, so any data (a TLS
-        close_notify, say) counts as closing. Peeks without reading or waiting."""
-        if self.framing is None:
-            return False
+    def _peek(self) -> str:
+        """``idle``, ``data`` or ``closed``, without reading or waiting."""
         # anyio's typed attribute lookup (S610 is about Django's QuerySet.extra). asyncio hands
         # out a wrapper without recv, so the peek goes through a duplicate of its descriptor.
         raw = self._stream.extra(SocketAttribute.raw_socket)  # noqa: S610
         try:
             with socket.socket(fileno=os.dup(raw.fileno())) as probe:
-                probe.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT)
+                pending = probe.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT)
         except BlockingIOError:
-            return False
+            return "idle"
         except OSError:
-            return True
-        return True
+            return "closed"
+        return "data" if pending else "closed"
+
+    async def closed_by_peer(self) -> bool:
+        """True if a stream peer has closed (end of stream, a reset, or a TLS close_notify).
+
+        Data the peer sent is read through the stream and dropped: TLS 1.3 servers send session
+        tickets after the handshake, which the TLS layer consumes without any data to return.
+        """
+        if self.framing is None:
+            return False
+        for _ in range(_DRAIN_ROUNDS):
+            state = self._peek()
+            if state != "data":
+                return state == "closed"
+            with anyio.move_on_after(DRAIN_SECONDS):
+                try:
+                    await self._stream.receive()
+                except (anyio.EndOfStream, anyio.BrokenResourceError, OSError):
+                    return True
+        return False
 
 
 @asynccontextmanager

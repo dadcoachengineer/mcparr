@@ -384,6 +384,9 @@ DEFAULT_SYSLOG_TLS_PORT: Final = 6514
 # payload over IPv4.
 MIN_RECORD_BYTES: Final = 480
 MAX_RECORD_BYTES: Final = 65507
+# RFC 5426 section 3.2: a UDP receiver should accept 2048 octets; larger datagrams are fragmented
+# or refused (EMSGSIZE), and a record that never fits would stop the destination.
+MAX_UDP_RECORD_BYTES: Final = 2048
 
 
 class LogDestination(_Strict):
@@ -425,6 +428,12 @@ class LogDestination(_Strict):
             if self.transport is SyslogTransport.TLS
             else DEFAULT_SYSLOG_PORT
         )
+
+    @property
+    def effective_max_bytes(self) -> int:
+        if self.transport is SyslogTransport.UDP:
+            return min(self.max_bytes, MAX_UDP_RECORD_BYTES)
+        return self.max_bytes
 
     @property
     def effective_framing(self) -> Framing:

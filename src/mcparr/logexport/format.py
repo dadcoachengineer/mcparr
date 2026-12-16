@@ -7,14 +7,15 @@ entry's level. The message is one JSON object, or plain text for collectors that
 Every record is one line: control characters in any text (CR and LF included) are escaped, so text
 from a service cannot forge a second record, and the header fields hold only the printable ASCII
 the RFCs allow. A record longer than the destination's ``max_bytes`` has its text fields cut, with
-a marker, until it fits. The 5424 message carries no byte order mark, so it is ``MSG-ANY``
-(section 6.4) and a collector can parse the JSON from its first byte. RFC 3164 has no time zone;
-its timestamp is UTC.
+a marker, until it fits; over UDP the limit is at most 2048 bytes (RFC 5426 section 3.2). The 5424
+message carries no byte order mark, so it is ``MSG-ANY`` (section 6.4) and a collector can parse
+the JSON from its first byte. RFC 3164 has no time zone; its timestamp is UTC.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -127,10 +128,17 @@ def header_field(value: str | None, limit: int) -> str:
     return cleaned or "-"
 
 
+# A stored time outside what datetime holds (only a tampered database has one) is clamped.
+_LAST_SECOND: Final = 253402300799.0  # 9999-12-31T23:59:59Z
+
+
+def _when(epoch: float) -> datetime:
+    clamped = min(max(epoch, 0.0), _LAST_SECOND) if math.isfinite(epoch) else 0.0
+    return datetime.fromtimestamp(clamped, UTC)
+
+
 def _iso(epoch: float) -> str:
-    return (
-        datetime.fromtimestamp(epoch, UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
-    )
+    return _when(epoch).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 def _cut(value: Value, budget: int | None) -> tuple[Value, bool]:
@@ -177,7 +185,7 @@ def _record(entry: Entry, destination: LogDestination, hostname: str, budget: in
         msgid = header_field(entry.stream, 32)
         line = f"<{pri}>1 {_iso(entry.time)} {host} {APP_NAME} {procid} {msgid} - {message}"
     else:
-        when = datetime.fromtimestamp(entry.time, UTC)
+        when = _when(entry.time)
         stamp = f"{_MONTHS[when.month - 1]} {when.day:2d} {when:%H:%M:%S}"
         line = f"<{pri}>{stamp} {host} {APP_NAME}: {message}"
     return line.encode("utf-8", "replace")
@@ -186,7 +194,7 @@ def _record(entry: Entry, destination: LogDestination, hostname: str, budget: in
 def record(entry: Entry, destination: LogDestination, hostname: str) -> bytes:
     """The record for ``entry``, at most ``destination.max_bytes`` long."""
     whole = _record(entry, destination, hostname, None)
-    limit = destination.max_bytes
+    limit = destination.effective_max_bytes
     if len(whole) <= limit:
         return whole
     # The longest budget per text field that fits, found by bisection.

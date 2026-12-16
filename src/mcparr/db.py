@@ -488,6 +488,17 @@ class Database:
                 (destination, stream, last_id),
             )
 
+    def keep_export_cursors(self, keep: set[tuple[str, str]]) -> None:
+        """Delete every export cursor but the (destination, stream) pairs in ``keep``."""
+        with self._connect() as conn:
+            rows = conn.execute("SELECT destination, stream FROM export_cursor").fetchall()
+            for destination, stream in rows:
+                if (destination, stream) not in keep:
+                    conn.execute(
+                        "DELETE FROM export_cursor WHERE destination = ? AND stream = ?",
+                        (destination, stream),
+                    )
+
     # --- retention ------------------------------------------------------------------------------
 
     def prune(self, *, activity_days: int, log_days: int, now: float | None = None) -> None:
