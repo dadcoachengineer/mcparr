@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import dataclasses
 import hashlib
 import hmac
 import json
@@ -53,6 +54,7 @@ _STALE_TEMP_SECONDS: Final = 60.0
 _TEMP_PREFIX: Final = ".credentials."
 _TEMP_NAME: Final = re.compile(r"\.credentials\.[a-z0-9_]{8}")
 DATA_MARKER: Final = "mcparr.db"
+_SHA256_HEX: Final = re.compile(r"[0-9a-f]{64}")
 
 
 class CredentialError(Exception):
@@ -65,10 +67,25 @@ class CredentialFile:
 
     install_secret: bytes
     stored: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    mcp_token_sha256: str | None = field(default=None, repr=False)
 
     def fingerprint(self, value: str) -> str:
         """An HMAC-SHA256 of a credential value under the install secret, as hex."""
         return hmac.new(self.install_secret, value.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    def mcp_token_matches(self, token: str) -> bool:
+        """True if ``token`` is the HTTP transport's bearer token. Constant-time."""
+        if self.mcp_token_sha256 is None:
+            return False
+        digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        return hmac.compare_digest(digest, self.mcp_token_sha256)
+
+
+def new_mcp_token(credentials: CredentialFile) -> tuple[str, CredentialFile]:
+    """A new bearer token for the HTTP transport, and the credential file holding only its hash."""
+    token = secrets.token_urlsafe(32)
+    digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    return token, dataclasses.replace(credentials, mcp_token_sha256=digest)
 
 
 def _parse(raw: bytes) -> CredentialFile:
@@ -93,16 +110,24 @@ def _parse(raw: bytes) -> CredentialFile:
         for instance, parts in stored.items()
     ):
         raise CredentialError("credential file has invalid stored credentials")
-    return CredentialFile(secret, {name: dict(parts) for name, parts in stored.items()})
+    token_hash = data.get("mcp_token_sha256")
+    if token_hash is not None and not (
+        isinstance(token_hash, str) and _SHA256_HEX.fullmatch(token_hash)
+    ):
+        raise CredentialError("credential file has an invalid MCP token hash")
+    return CredentialFile(secret, {name: dict(parts) for name, parts in stored.items()}, token_hash)
 
 
 def _serialize(credentials: CredentialFile) -> bytes:
+    data: dict[str, object] = {
+        "version": _FORMAT_VERSION,
+        "install_secret": base64.b64encode(credentials.install_secret).decode("ascii"),
+        "stored": {name: dict(parts) for name, parts in credentials.stored.items()},
+    }
+    if credentials.mcp_token_sha256 is not None:
+        data["mcp_token_sha256"] = credentials.mcp_token_sha256
     return json.dumps(
-        {
-            "version": _FORMAT_VERSION,
-            "install_secret": base64.b64encode(credentials.install_secret).decode("ascii"),
-            "stored": {name: dict(parts) for name, parts in credentials.stored.items()},
-        },
+        data,
         indent=2,
         sort_keys=True,
     ).encode("utf-8")

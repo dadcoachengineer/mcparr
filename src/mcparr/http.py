@@ -1,0 +1,139 @@
+"""The HTTP port (PRD section 8): Host and Origin allowlists, and MCP at ``/mcp``.
+
+Every request passes, in this order:
+
+1. the Host allowlist, against DNS rebinding: the ``Host`` header, its port removed, must be on the
+   list; a request without one is refused;
+2. the Origin allowlist: a request with an ``Origin`` header not on the list is refused with 403;
+   a request without one (a non-browser MCP client) goes on;
+3. for ``{url_base}/mcp``: the HTTP transport must be switched on, and the request must carry
+   ``Authorization: Bearer <token>`` matching the hash in the credential file.
+
+Everything else is not found: the web interface comes in a later build step. The allowlists and the
+token are read from the running configuration on every request, so a reload applies at once.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from typing import Any, Final
+
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.types import Receive, Scope, Send
+
+from mcparr.config import normalize_hosts, normalize_origins
+from mcparr.runtime import Runtime
+
+MCP_PATH: Final = "/mcp"
+_HOST_HEADER: Final = re.compile(r"(\[[0-9A-Fa-f:.]{2,45}\]|[^:\[\]]{1,253})(?::\d{1,5})?")
+
+_log = logging.getLogger("mcparr.http")
+
+
+def host_without_port(value: str) -> str | None:
+    """The host part of a ``Host`` header, normalized; None if it is not a host."""
+    match = _HOST_HEADER.fullmatch(value.strip())
+    if match is None:
+        return None
+    try:
+        return normalize_hosts([match.group(1)])[0]
+    except ValueError:
+        return None
+
+
+def normalized_origin(value: str) -> str | None:
+    try:
+        return normalize_origins([value])[0]
+    except ValueError:
+        return None
+
+
+def _header(scope: Scope, name: bytes) -> list[str]:
+    return [v.decode("latin-1") for k, v in scope.get("headers", []) if k.lower() == name]
+
+
+async def _respond(send: Send, status: int, text: str, headers: list[tuple[bytes, bytes]]) -> None:
+    body = text.encode("utf-8")
+    await send(
+        {
+            "type": "http.response.start",
+            "status": status,
+            "headers": [
+                (b"content-type", b"text/plain; charset=utf-8"),
+                (b"content-length", str(len(body)).encode("ascii")),
+                (b"cache-control", b"no-store"),
+                (b"x-content-type-options", b"nosniff"),
+                *headers,
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
+
+
+class HttpApp:
+    """The ASGI application served on MCParr's port."""
+
+    def __init__(self, server: Any, runtime: Callable[[], Runtime]) -> None:
+        self._runtime = runtime
+        # Host and Origin are checked here, for the whole port, against MCParr's own lists.
+        self.manager = StreamableHTTPSessionManager(
+            app=server,
+            security_settings=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+        )
+
+    @asynccontextmanager
+    async def lifespan(self) -> AsyncIterator[None]:
+        async with self.manager.run():
+            yield
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "lifespan":
+            await self._lifespan(receive, send)
+            return
+        if scope["type"] != "http":
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        refusal = self._refusal(scope)
+        if refusal is not None:
+            status, text, headers = refusal
+            await _respond(send, status, text, headers)
+            return
+        await self.manager.handle_request(scope, receive, send)
+
+    async def _lifespan(self, receive: Receive, send: Send) -> None:
+        await receive()
+        async with self.lifespan():
+            await send({"type": "lifespan.startup.complete"})
+            await receive()
+        await send({"type": "lifespan.shutdown.complete"})
+
+    def _refusal(self, scope: Scope) -> tuple[int, str, list[tuple[bytes, bytes]]] | None:
+        runtime = self._runtime()
+        hosts = _header(scope, b"host")
+        host = host_without_port(hosts[0]) if len(hosts) == 1 else None
+        if host is None or host not in runtime.allowed_hosts.values:
+            _log.warning("request refused: Host not on the allowlist")
+            return 403, "Host not allowed\n", []
+        origins = _header(scope, b"origin")
+        if origins:
+            origin = normalized_origin(origins[0]) if len(origins) == 1 else None
+            if origin is None or origin not in runtime.allowed_origins.values:
+                _log.warning("request refused: Origin not on the allowlist")
+                return 403, "Origin not allowed\n", []
+        path: str = scope.get("path", "")
+        url_base = runtime.config.server.url_base
+        if path != f"{url_base}{MCP_PATH}" or not runtime.config.server.http_transport.enabled:
+            return 404, "Not found\n", []
+        challenge = [(b"www-authenticate", b'Bearer realm="mcparr"')]
+        authorization = _header(scope, b"authorization")
+        if len(authorization) != 1:
+            return 401, "Bearer token required\n", challenge
+        scheme, _, token = authorization[0].partition(" ")
+        if scheme.lower() != "bearer" or not runtime.credentials.mcp_token_matches(token.strip()):
+            _log.warning("request refused: bearer token missing or wrong")
+            return 401, "Bearer token required\n", challenge
+        return None
