@@ -18,6 +18,7 @@ routes by the URL fragment, so it works under any URL base.
 
 from __future__ import annotations
 
+import dataclasses
 import hmac
 import ipaddress
 import json
@@ -40,12 +41,18 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mcparr import __version__
 from mcparr.config import ConfigError
-from mcparr.credentials import CredentialError, open_credential_file, save_credential_file
+from mcparr.credentials import (
+    CredentialError,
+    new_mcp_token,
+    open_credential_file,
+    save_credential_file,
+)
 from mcparr.db import ACTIVITY_FILTERS, Database, DatabaseError
 from mcparr.health import Health
 from mcparr.kinds.base import ServiceKind
 from mcparr.web import auth
 from mcparr.web import instances as inst
+from mcparr.web import settings as settings_page
 from mcparr.web import tools as tools_page
 
 API_PREFIX: Final = "/api/v1"
@@ -463,16 +470,17 @@ def _instance_error(error: inst.InstanceError) -> Response:
     return JSONResponse(body, status_code=error.status)
 
 
-def _confirm_with_password(request: Request, state: WebState, password: object) -> None:
-    """Check the administrator's password, sent again to confirm a credential's new origin.
+def _confirm_with_password(
+    request: Request,
+    state: WebState,
+    password: object,
+    reason: str = "sending a credential to a new address needs your password",
+) -> None:
+    """Check the administrator's password, sent again to confirm a sensitive change.
 
     It counts against the login limits, so a stolen session cannot guess it."""
     if password is None:
-        raise inst.InstanceError(
-            403,
-            "sending a credential to a new address needs your password",
-            password_required=True,
-        )
+        raise inst.InstanceError(403, reason, password_required=True)
     admin = state.db.admin()
     if not isinstance(password, str) or admin is None:
         raise inst.InstanceError(403, "the password is wrong", password_required=True)
@@ -552,6 +560,98 @@ async def _save_tools(request: Request, state: WebState) -> Response:
             "tools": tools_page.tool_views(state.kinds, config),
         }
     )
+
+
+_SETTINGS_REASON: Final = "changing these settings needs your password"
+
+
+def _single_header(request: Request, name: str) -> str | None:
+    values = request.headers.getlist(name)
+    return values[0] if len(values) == 1 else None
+
+
+async def _general(request: Request, state: WebState) -> Response:
+    try:
+        ws = _workspace(state)
+    except inst.InstanceError as error:
+        return JSONResponse({"revision": None, "error": error.message})
+    admin = state.db.admin()
+    return JSONResponse(
+        settings_page.general_view(ws, state.env, admin.username if admin else None)
+    )
+
+
+async def _save_general(request: Request, state: WebState) -> Response:
+    body = await _json_object(
+        request, required=frozenset({"revision", "server"}), optional=frozenset({"password"})
+    )
+    try:
+        ws = _workspace(state)
+        _revision(body, ws)
+        config = settings_page.plan_general(ws, body["server"])
+        settings_page.check_reachable(
+            config, state.env, _single_header(request, "host"), _single_header(request, "origin")
+        )
+        _confirm_with_password(request, state, body.get("password"), _SETTINGS_REASON)
+        try:
+            raw = inst.write_config(state.data_dir, config, ws.raw)
+        except OSError as error:
+            _log.error("the settings could not be written: %s", type(error).__name__)
+            raise inst.InstanceError(
+                500, f"the change could not be written: {type(error).__name__}; see MCParr's log"
+            ) from None
+        written = dataclasses.replace(ws, raw=raw, config=config)
+    except inst.InstanceError as error:
+        return _instance_error(error)
+    admin = state.db.admin()
+    return JSONResponse(
+        settings_page.general_view(written, state.env, admin.username if admin else None)
+    )
+
+
+async def _new_token(request: Request, state: WebState) -> Response:
+    body = await _json_object(request, required=frozenset(), optional=frozenset({"password"}))
+    try:
+        ws = _workspace(state)
+        _confirm_with_password(request, state, body.get("password"), _SETTINGS_REASON)
+        token, updated = new_mcp_token(ws.credentials)
+        try:
+            save_credential_file(state.data_dir, updated)
+        except (OSError, CredentialError) as error:
+            _log.error("the bearer token could not be written: %s", type(error).__name__)
+            raise inst.InstanceError(
+                500, f"the token could not be written: {type(error).__name__}; see MCParr's log"
+            ) from None
+    except inst.InstanceError as error:
+        return _instance_error(error)
+    _log.info("a new bearer token was created for the HTTP transport")
+    # Shown this once; only its hash is kept.
+    return JSONResponse({"token": token}, headers={"Cache-Control": "no-store"})
+
+
+async def _change_login(request: Request, state: WebState) -> Response:
+    body = await _json_object(
+        request,
+        required=frozenset({"username"}),
+        optional=frozenset({"password", "new_password"}),
+    )
+    username, new_password = body["username"], body.get("new_password")
+    if not isinstance(username, str) or not (new_password is None or isinstance(new_password, str)):
+        raise _Refused(400, "username and new_password must be text")
+    try:
+        _confirm_with_password(
+            request, state, body.get("password"), "changing the login needs your password"
+        )
+    except inst.InstanceError as error:
+        return _instance_error(error)
+    try:
+        auth.change_login(state.db, username, new_password)
+    except auth.AuthError as error:
+        raise _Refused(400, str(error)) from None
+    _log.info("the administrator's login was changed; every session ended")
+    response = Response(status_code=204)
+    _clear_session_cookie(response, request)
+    return response
 
 
 async def _kinds(request: Request, state: WebState) -> Response:
@@ -665,6 +765,10 @@ def build_api(state: WebState, static_dir: Path = STATIC_DIR) -> ASGIApp:
             route("/activity", _activity, ["GET"]),
             route("/tools", _tools, ["GET"]),
             route("/tools", _save_tools, ["PUT"]),
+            route("/settings/general", _general, ["GET"]),
+            route("/settings/general", _save_general, ["PUT"]),
+            route("/settings/token", _new_token, ["POST"]),
+            route("/settings/login", _change_login, ["PUT"]),
             route("/kinds", _kinds, ["GET"]),
             route("/instances", _instances, ["GET"]),
             route("/instances", _create_instance, ["POST"]),

@@ -17,6 +17,7 @@ from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
 from mcparr.cli import main, serve_http, transport_health
+from mcparr.config import host_without_port
 from mcparr.credentials import (
     CREDENTIAL_FILE,
     CredentialError,
@@ -28,7 +29,7 @@ from mcparr.credentials import (
 )
 from mcparr.db import Database
 from mcparr.health import Health
-from mcparr.http import HttpApp, host_without_port
+from mcparr.http import HttpApp
 from mcparr.kinds import KINDS
 from mcparr.runtime import Runtime, load_runtime
 from mcparr.service import McpService

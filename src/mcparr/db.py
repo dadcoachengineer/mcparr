@@ -381,6 +381,16 @@ class Database:
             )
             return cursor.rowcount == 1
 
+    def update_admin(self, username: str, password_hash: str) -> bool:
+        """Replace the administrator's login and end every session; False if there is none."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "UPDATE admin SET username = ?, password_hash = ? WHERE id = 1",
+                (username, password_hash),
+            )
+            conn.execute("DELETE FROM sessions")
+            return cursor.rowcount == 1
+
     def add_session(self, id_hash: str, csrf: str, now: float) -> None:
         with self._connect() as conn:
             conn.execute(

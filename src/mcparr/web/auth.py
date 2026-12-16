@@ -143,6 +143,16 @@ def create_admin(db: Database, data_dir: Path, username: str, password: str) -> 
     remove_setup_token(data_dir)
 
 
+def change_login(db: Database, username: str, new_password: str | None) -> None:
+    """Set the administrator's username and, if given, password; every session ends."""
+    admin = db.admin()
+    if admin is None:
+        raise AuthError("there is no administrator")
+    hashed = admin.password_hash if new_password is None else hash_password(new_password)
+    if not db.update_admin(check_username(username), hashed):
+        raise AuthError("there is no administrator")
+
+
 # --- sessions -----------------------------------------------------------------------------------
 
 
