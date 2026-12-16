@@ -20,7 +20,7 @@ import os
 import socket
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Sequence, Set
 from typing import Final
 
 import anyio
@@ -39,6 +39,7 @@ BATCH: Final = 100
 FIRST_BACKOFF_SECONDS: Final = 1.0
 MAX_BACKOFF_SECONDS: Final = 60.0
 LAG_SECONDS: Final = 300.0
+STABLE_SECONDS: Final = 5.0
 LEASE_HEALTH_KEY: Final = "export:lease"
 _TABLES: Final = {"app": "app_log", "activity": "activity"}
 
@@ -48,6 +49,15 @@ _log = logging.getLogger("mcparr.logexport")
 def health_keys(name: str) -> tuple[str, str, str]:
     """A destination's health keys: failing, behind, and gap."""
     return f"export:{name}", f"export:{name}:behind", f"export:{name}:gap"
+
+
+def _streams_on(destinations: Sequence[LogDestination]) -> set[tuple[str, str]]:
+    return {
+        (d.name, stream)
+        for d in destinations
+        for stream, on in zip(STREAMS, (d.app_log, d.activity), strict=True)
+        if on
+    }
 
 
 def default_hostname() -> str:
@@ -90,6 +100,7 @@ class Exporter:
         running: dict[str, tuple[LogDestination, anyio.CancelScope]] = {}
         renewed_at: float | None = None
         held = False
+        forgotten: frozenset[tuple[str, str]] | None = None
         try:
             async with anyio.create_task_group() as group:
                 while True:
@@ -98,14 +109,13 @@ class Exporter:
                     if wanted and (renewed_at is None or now - renewed_at >= self._renew):
                         held = await self._take_lease()
                         renewed_at = now
-                        if held:
-                            await self._forget(wanted)
                     elif not wanted and held:
                         # A lease not released expires by itself; it is not retried.
-                        await self._forget(wanted)
+                        await self._forget(set())
                         await self._release_lease()
                         held = False
                         renewed_at = None
+                        forgotten = None
                     self._lease_health(held, bool(wanted))
                     target = {d.name: d for d in wanted} if held else {}
                     for name, (destination, scope) in list(running.items()):
@@ -120,17 +130,25 @@ class Exporter:
                             scope = anyio.CancelScope()
                             running[name] = (destination, scope)
                             group.start_soon(self._destination, destination, scope)
+                    # Places of what is off go once its task is cancelled, whenever that changes.
+                    keep = frozenset(_streams_on(wanted))
+                    if held and keep != forgotten:
+                        forgotten = keep if await self._forget(keep) else None
                     await anyio.sleep(self._poll)
         finally:
             if held:
                 with anyio.CancelScope(shield=True):
                     await self._release_lease()
 
-    async def _forget(self, wanted: Sequence[LogDestination]) -> None:
+    async def _forget(self, keep: Set[tuple[str, str]]) -> bool:
+        """Drop the place of every destination or stream that is off, so switching it on again
+        starts after the newest record, as a new one does, rather than replaying history."""
         try:
-            await anyio.to_thread.run_sync(self._forget_unused_cursors, wanted)
+            await anyio.to_thread.run_sync(self._db.keep_export_cursors, set(keep))
         except DatabaseError:
             _log.warning("the log export places of destinations switched off were not cleared")
+            return False
+        return True
 
     async def _release_lease(self) -> bool:
         try:
@@ -180,13 +198,16 @@ class Exporter:
             try:
                 cursors = await anyio.to_thread.run_sync(self._cursors, destination.name, streams)
                 async with connect(destination) as connection:
-                    # Working again once a record is sent, or the connection outlasts a poll.
+                    # Working again once the connection outlasts an idle poll, or has stayed up
+                    # STABLE_SECONDS while sending: a collector that closes after every batch
+                    # stays failing and backs off.
                     idled = False
+                    opened = time.monotonic()
                     while True:
                         if await connection.closed_by_peer():
                             raise anyio.EndOfStream
                         sent = await self._batch(destination, connection, streams, cursors)
-                        if sent or idled:
+                        if idled or time.monotonic() - opened >= STABLE_SECONDS:
                             if failing:
                                 _log.info("log export to %s works again", destination.name)
                                 failing = False
@@ -223,18 +244,6 @@ class Exporter:
                 cursors[stream] = newest
                 self._db.save_export_cursor(name, stream, newest)
         return cursors
-
-    def _forget_unused_cursors(self, destinations: Sequence[LogDestination]) -> None:
-        """Drop the place of every destination or stream that is off, so switching it on again
-        starts after the newest record, as a new one does, rather than replaying history."""
-        self._db.keep_export_cursors(
-            {
-                (d.name, stream)
-                for d in destinations
-                for stream, on in zip(STREAMS, (d.app_log, d.activity), strict=True)
-                if on
-            }
-        )
 
     def _read(self, stream: str, after: int) -> list[Entry]:
         if stream == "app":

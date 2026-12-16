@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import socket
@@ -417,3 +418,30 @@ async def test_a_place_past_the_newest_record_starts_after_the_newest(db: Databa
         await until(lambda: len(collected.lines()) == 1)
         running.scope.cancel()
     assert messages(collected.lines()) == ["new"]
+
+
+async def test_a_collector_that_closes_after_every_batch_backs_off(db: Database) -> None:
+    connections = 0
+
+    async def one_batch(client: anyio.abc.SocketStream) -> None:
+        nonlocal connections
+        connections += 1
+        async with client:
+            with contextlib.suppress(anyio.EndOfStream, anyio.BrokenResourceError):
+                await client.receive()
+
+    health = Health()
+    listener = await anyio.create_tcp_listener(local_host="127.0.0.1")
+    port = listener.extra(anyio.abc.SocketAttribute.local_port)  # noqa: S610
+    async with listener, anyio.create_task_group() as group:
+        group.start_soon(listener.serve, one_batch)
+        running = await start(group, db, [dest(port)], health)
+        await until(lambda: db.export_cursors("collector") != {})
+        for n in range(30):
+            add(db, f"record {n}")
+            await anyio.sleep(0.05)
+        running.scope.cancel()
+        group.cancel_scope.cancel()
+    # Backoff doubles from 0.05 s instead of starting over after each batch.
+    assert connections <= 8
+    assert any(m.key == health_keys("collector")[0] for m in health.messages())
