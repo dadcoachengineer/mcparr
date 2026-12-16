@@ -1,0 +1,333 @@
+# MCParr: product requirements
+
+MCParr is a public, open-source project (MIT). This document is written for the agent that builds it.
+Read all of it, then section 13.
+
+## 1. What it is
+
+An MCP server that lets an AI assistant read the state of a self-hosted media stack: the arr apps, the
+download client and its helpers, request and media servers, transcoding, and the book apps. It reads; it
+never acts. A web interface in the style of the Servarr apps (Sonarr, Radarr, Prowlarr) configures it and
+shows what it has done, and it can send its own logs to any syslog collector.
+
+Its rule, and what sets it apart: **MCParr reads only state the apps have already stored.** No tool makes
+an app search an indexer, contact a tracker, refresh metadata, test a connection, scan a library or change
+a download. That makes it safe for users of private trackers, where an automated search or a stalled
+torrent has consequences for the account.
+
+## 2. Problem
+
+AI assistants are useful for diagnosing a media stack ("why is this stuck?", "did last night's jobs
+run?", "did my request fail?"). The existing MCP servers for these apps (section 3) each either include a
+read tool that runs an indexer search, or carry write and passthrough paths, or cover only part of a
+stack. Without a fitting server, an assistant ends up writing its own scripts against each app's API with
+full API keys, which is the least safe option of all.
+
+## 3. Prior art (read 2026-12-16, from each project's README and docs)
+
+| Project | License, language | Borrow | Why not adopt |
+|---|---|---|---|
+| [bardesss/arr-mcp](https://github.com/bardesss/arr-mcp) | MIT, TypeScript | Fencing of untrusted text; per-tool output schemas; no tool takes a URL | `get_releases` is a read tool that runs an interactive indexer search; write tools present, gated per service; no Tdarr, autobrr, ReadMeABook, Calibre-Web or OpenAudible |
+| [chase-roohms/arrchimedes](https://github.com/chase-roohms/arrchimedes) | MIT, Python | An exact per-tool allowlist that fails startup on an unknown name; explicit field projections; its Python service clients are a code-reuse candidate | First commit 2026-12-14; `prowlarr_search` is a read tool that queries indexers; covers the arr apps, Seerr, Tautulli, Plex, Bazarr, qBittorrent and SABnzbd |
+| [ni-c/calibreweb-mcp](https://github.com/ni-c/calibreweb-mcp) | MIT, TypeScript | Calibre-Web through OPDS with a view-only account; `untrusted: true` markers; control and bidi character stripping | Calibre-Web only |
+| [CarlDog/servarr-mcp](https://github.com/CarlDog/servarr-mcp) | MIT, TypeScript | Value-shape patterns for redacting secrets in free text | Not read-only; its release search tools query indexers |
+| [dinglebear-ai/yarr](https://github.com/dinglebear-ai/yarr) | AGPL-3.0, Rust | Ideas only: AGPL code is not copied into an MIT project | Its default mode runs model-written JavaScript against each app's full API |
+
+Copying MIT code is allowed when its copyright and license notice are kept: list every source in a
+`THIRD_PARTY_NOTICES` file. The table comes from documentation, not source: read any code before reusing
+it.
+
+## 4. MVP scope: services
+
+Every service below is in the MVP. Each is optional at run time: a service with no configured instance
+registers no tools. A kind can have several instances (for example a second Radarr for 4K).
+
+| Group | Services |
+|---|---|
+| Library managers | Sonarr, Radarr, Bazarr |
+| Indexers and grabs | Prowlarr, autobrr |
+| Download | qBittorrent, qbit_manage, FlareSolverr, MouseHole |
+| Requests and cleanup | Seerr (also Overseerr and Jellyseerr), Maintainerr |
+| Media server and stats | Plex, Tautulli, Kometa |
+| Transcoding | Tdarr |
+| Books | ReadMeABook, Shelfmark, Calibre-Web Automated (and Calibre-Web), OpenAudible |
+| Platform (optional) | containers and their logs through a read-only Docker socket proxy; Uptime Kuma |
+
+Recyclarr is included through its log (`recyclarr_last_run`), since it is a scheduled job with no API.
+Tdarr's nodes are read through the Tdarr server's API (`tdarr_nodes`); MCParr never connects to a node.
+Stack managers such as Dockge get no tools of their own: the Docker module reads their containers.
+
+## 5. Tools (MVP, all read-only)
+
+Names follow `<service>_<thing>`. A tool for a kind with several instances takes an `instance` argument.
+Each tool returns a fixed projection: a field not in its schema is not returned. Lists are paged (`limit`,
+default 50, maximum 500) and report `total`, `returned` and `truncated`.
+
+| Service | Tools |
+|---|---|
+| Stack | `stack_health` (every instance: reachable, version, health messages); `stack_find` (a title across stored data only: the Sonarr, Radarr and Plex libraries, Calibre-Web's own catalogue through OPDS, ReadMeABook's requests, Shelfmark's download history and OpenAudible's `books.json`; never an app's search that reaches an external provider) |
+| Sonarr, Radarr | `<kind>_status`, `<kind>_queue`, `<kind>_history`, `<kind>_missing` (the stored wanted list), `<kind>_calendar`, `<kind>_item` (one library item by id or local title) |
+| Bazarr | `bazarr_status`, `bazarr_wanted`, `bazarr_history` |
+| Prowlarr | `prowlarr_status`, `prowlarr_indexers` (name, protocol, enabled, priority, stored failure state; never the indexer's fields), `prowlarr_history` |
+| autobrr | `autobrr_irc`, `autobrr_filters` (the set match fields and action names; no client credentials), `autobrr_releases` (push status and rejections) |
+| qBittorrent | `qbittorrent_transfer`, `qbittorrent_torrents` (name, category, state, progress, ratio, seeding time, times, tracker host only), `qbittorrent_categories` |
+| qbit_manage | `qbitmanage_last_run` (time and summary counts, from its log) |
+| FlareSolverr | `flaresolverr_health` (`GET /health`; never `POST /v1`, which runs browser requests) |
+| MouseHole | `mousehole_status` (its stored last update result and time; never its update trigger) |
+| Seerr | `seerr_requests`, `seerr_request_counts` (from Seerr's stored request records, never its search or media endpoints, which can look titles up at TMDB: each request's media type, TMDB or TVDB id and status, with a title only where Sonarr's, Radarr's or Plex's stored data holds that id; requester display name only; no email) |
+| Maintainerr | `maintainerr_collections`, `maintainerr_pending` (items scheduled for removal, and when) |
+| Plex | `plex_libraries`, `plex_recent`, `plex_item` (title, agent, GUID, matched or not, added), `plex_sessions` (title, user display name, state; no address) |
+| Tautulli | `tautulli_activity`, `tautulli_history`, `tautulli_libraries` (no addresses, emails or tokens) |
+| Kometa | `kometa_last_run` (from its log: time, errors, summary) |
+| Recyclarr | `recyclarr_last_run` (from its log: time, errors, what it synced) |
+| Tdarr | `tdarr_nodes` (each node: online, workers by type, current jobs), `tdarr_queue` (per library: files queued, processing and in error, for transcode and health check), `tdarr_stats` (per library: counts by codec, container and decision), `tdarr_failed` (files whose last transcode or health check failed: flow, time, the first line of the error), `tdarr_job` (one file's jobs: flow, outcome, timings, the flow's own log lines, capped) |
+| ReadMeABook | `readmeabook_requests` (type, status, title, age) |
+| Shelfmark | `shelfmark_downloads` (status, title, times) |
+| Calibre-Web | `calibreweb_search`, `calibreweb_recent`, `calibreweb_stats` (through OPDS); `calibreweb_ingest` (files waiting in an ingest folder, from a read-only mount) |
+| OpenAudible | `openaudible_status` (its status fields, library count, last library save time, recent log records with secrets removed; from read-only mounts of only the files it reads: the status file, the library file and the log directory, never the whole config directory) |
+| Docker (optional) | `docker_containers`, `docker_container` (never its environment), `docker_logs` (an allowlist of containers; redacted and fenced) |
+| Uptime Kuma (optional) | `kuma_monitors` (name, type, status), from `GET /metrics` with a Kuma API key; no socket.io client, since that interface can change monitors |
+
+For each service the builder confirms the read endpoints and the least-privileged credential the app
+accepts, and lists both in the README. Where an app has no read-only credential, the README says so.
+
+## 6. Hard rules
+
+Each must be proven by a test.
+
+- R1. **Stored state only.** No request that makes an app search, grab, refresh, rescan, test, sync or
+  reannounce, or contact an indexer, tracker or metadata provider. Each service has a list of the requests
+  the server may send, and a test fails on any other. A request is pinned by its HTTP method and an exact
+  path template (no prefix matching: Plex, for one, has side-effecting GETs such as a section refresh) and,
+  for an API that carries the operation in a parameter or the body, by that value too: Tautulli's `cmd`
+  (every call is `GET /api/v2?cmd=<name>`, reads and deletes alike), and Tdarr's `data.collection` and
+  `data.mode` in `POST /api/v2/cruddb` (only read modes; its modes include insert, update and removeOne).
+  Some reads are POSTs (logins, Tdarr's API), so the method is part of the pin. The HTTP client follows no
+  redirects and has a timeout on every request.
+  A rejected login is never retried: the rejection is stored in the shared database (section 8), keyed by
+  instance and an HMAC of the credential under a per-install secret (kept in the `0600` credential file,
+  section 8, which MCParr creates at its first start and which always holds this secret, even when every
+  credential is a reference), and every process reads it before logging in, until the
+  credential changes, because qBittorrent bans an address after repeated failed logins.
+- R2. **No writes to the services.** No change to a torrent, a queue, a blocklist, a library, a request, a setting or a
+  container. The MVP has no write tool, and a test proves the tool registry has none. MCParr starts no
+  process and runs no command, in its own container or another (no `exec`, also not through the Docker
+  module): every read is an HTTP request on its list (R1) or a read of a mounted file. A database that
+  needs a write to be read (SQLite in WAL mode writes its `-shm` file) is read through the app's API,
+  never as a mounted file.
+- R3. **No passthrough.** No tool takes a URL, an API path, a query string or SQL. Arguments are typed. A
+  free-text argument (a title to find) is only matched against stored data, by MCParr or by the app's
+  own store (Calibre-Web's catalogue), never by an external provider. An argument sent to an app is
+  encoded as a single path segment, a single query value or, for an API that takes its arguments in a
+  JSON body (Tdarr's `cruddb`), a single JSON scalar at a fixed key set by the JSON serializer, never by
+  building text; so it can add no segment, parameter or key, nor change one the R1 list pins. The R1
+  list is matched against the request as finally sent, its serialized body included. An enumerated argument is checked against
+  a closed list.
+- R4. **No secrets out.** No API key, password, cookie, session id, passkey, announce URL, Plex token,
+  user email or IP address in any result or error. Structured results are projected by allowlist. A log
+  read from a known format returns only an allowlist of record types and fields (for OpenAudible, whose
+  log holds Audible decryption keys and the account name, only records of known kinds). All free text
+  (log lines, error bodies) then passes a value-shape redactor as a backstop: query parameters such as `apikey`, `token`
+  and `passkey`, announce URLs, `X-Plex-Token`, `Authorization` and `Cookie` values, long hex and base64
+  runs, email addresses, and IPv4 and IPv6 addresses. The IPv4 pattern matches four parts, each a whole number from 0 to 255,
+  with no further `.digit` part on either side, so a version such as Sonarr's `4.0.20.3014` is left intact
+  (a test proves it); structured version fields are projected by allowlist and never pass the redactor.
+  Errors carry the service, instance and HTTP status, never the URL.
+- R5. **Untrusted text is data.** Every free-text value from a service (titles, release names, torrent
+  names, announces, log lines) is fenced as `<<untrusted:SERVICE.FIELD>>…<</>>`, its own angle brackets
+  escaped, control, zero-width and bidi characters stripped, and its length capped.
+- R6. **Fail closed.** An unknown tool name in the allowlist, an unknown config key or an unreadable
+  credential file stops startup with a clear message.
+- R7. **The assistant cannot reconfigure MCParr.** No MCP tool reads or changes the configuration, a
+  credential, the tool allowlist, the log level or a log export destination. Only the web interface,
+  behind its own login, and the config file on disk change them; a test proves no tool reaches the
+  interface's routes.
+
+## 7. Web interface
+
+A browser interface for configuring MCParr and seeing what it has done. It looks and behaves like the
+Servarr apps, so their users feel at home: a left sidebar of sections with icons, a page toolbar of
+actions, sortable tables, edit forms in modals, a health count in the sidebar, a dark theme by default and
+a light one. Sonarr, Radarr and Prowlarr are GPL-3.0 (their repositories, read 2026-12-16), so MCParr
+recreates the conventions in its own code: no Servarr code, CSS, icons, artwork or logo is copied. Icons
+come from a permissively licensed set, listed in `THIRD_PARTY_NOTICES`.
+
+Pages:
+
+| Page | What it shows or does |
+|---|---|
+| Activity | Every tool call: time, client, tool, instance, arguments (redacted), outcome, duration, result size. Filters by tool, instance and outcome. Results themselves are not kept. |
+| Instances | One card per configured instance, grouped as in section 4, with its health. Add and edit in a modal: kind, name, URL, credential, enabled. A Test button sends that kind's status request from the R1 list (never the app's own connection-test endpoint), with R1's no-redirect rule and timeout; for a kind read from files (Kometa, Recyclarr, qbit_manage, OpenAudible, an ingest folder), it checks that the mount is readable and the expected file is there. |
+| Tools | Every tool with its service, description and the requests it may send (read-only view of the R1 list); a switch per tool, which is the allowlist. |
+| Settings, General | Bind address, port and URL base (these three apply at the next restart), the allowed Host names and Origins (section 8), the login, the HTTP transport (on or off) and its bearer token, log level, retention of activity (default 30 days) and of application-log records (default 14 days). |
+| Settings, Logging | Log export destinations (section 8): add, edit, switch off, and a Test button that sends one test message. |
+| Settings, UI | Theme (dark, light, follow the system), date and time formats. |
+| System, Status | Version, runtime, data directory, and health messages (an unreachable instance, a credential the app rejects, a tool switched on whose instance is missing). |
+| System, Logs | MCParr's own log in a table with a level filter, and its rotated log files to view or download. |
+
+Rules for the interface (each proven by a test):
+
+- Login is always required; there is no "off for local addresses" setting. The administrator is created
+  either with a CLI command (`mcparr admin create`, which prompts for the password and never takes it as
+  an argument) or on the first visit with a one-time setup token. The token exists only while no
+  administrator exists: at each start without one, the server writes a new token to a file in the data
+  directory with mode `0600`, never to a log, the database or an export, and deletes it when an
+  administrator is created, however that happens; from then on the setup page returns not-found. Wrong
+  tokens are rate-limited like logins. Passwords are hashed with Argon2id; the session cookie is `HttpOnly`, `Secure` when
+  served over HTTPS, and `SameSite=Strict`; every change carries a CSRF token; failed logins are
+  rate-limited.
+- A stored credential is never sent back to the browser: the form shows that it is set and offers to
+  replace it. The HTTP transport's bearer token is shown once, when it is created or regenerated, and
+  stored as a hash.
+- Every credential, stored or named by a reference, is sent only to an origin (scheme, host and port) the
+  administrator has confirmed for it. Confirmed bindings are kept in the database, and the HTTP client
+  checks them on every request. An instance with no confirmed binding sends no credential and shows a
+  health message: that covers an instance or reference added or changed by editing `config.yaml` by
+  hand, and every instance of an install configured from files. Confirming a binding (in the interface,
+  for a new instance, a changed URL, or a reference named in another instance) requires the
+  administrator's password again, so neither a stolen session nor a hand edit can point a credential at
+  another host, not even through the Test button.
+- Text from the services and the logs is rendered as text, never as HTML.
+- A content security policy without inline script, and `frame-ancestors 'none'`.
+- A change applies without a restart, except the bind address, port and URL base. Every MCParr process (the server, and any `mcparr --stdio`
+  process a client starts, which serves no interface) reads `config.yaml` at start and reloads it when it,
+  the credential file or a referenced credential file changes; on reload it rebuilds its tool registry and sends MCP's `tools/list_changed` notification
+  to its own clients. A reload that fails validation keeps the running configuration and raises a health
+  message.
+
+Each instance kind declares its fields (URL, credential, options) in one schema, and the instance form
+is generated from it, so adding a service needs no interface code.
+
+## 8. Configuration, transport, distribution
+
+- The data directory (`/config` in the container) holds `config.yaml`, the database and the log files.
+  The web interface edits `config.yaml` with an atomic write, after the same validation as startup.
+- Logs and processes: every process writes its application-log records and activity entries, after the R4
+  redactor, to the database (SQLite in WAL mode with a busy timeout, so several processes can write). The
+  server process writes the rotated log files from it and prints its own application log to standard
+  output, as containers expect. A stdio process never writes to standard output, which is its MCP
+  channel; it writes to the database and to standard error.
+- Credentials: entered in the interface, they are stored in a separate file in the data directory with
+  mode `0600`. Or, instead, the config names a reference, which the interface shows without reading the
+  value back. A reference is an environment variable name, or a file with a format and an optional key:
+  `raw` (the whole file, trimmed), `dotenv` (the value of `KEY=`), or `yaml` (a dotted path such as
+  `qbt.pass`). A credential with several parts (a login's user and password) has one reference per part.
+  A referenced value that is not a plain string (a YAML tag such as `!ENV`, a list) is refused at startup
+  (R6).
+- One port serves the interface at `/`, its API at `/api/v1` (session login) and, when switched on, the
+  MCP Streamable HTTP transport at `/mcp` (bearer token, and Origin validation as the MCP transport
+  specification requires). A Host allowlist applies to the whole port, against DNS rebinding; its entries
+  are names or addresses without a port, matched against the `Host` header with its port removed. The
+  Origin allowlist also applies to the whole port (the interface, `/api/v1` and `/mcp`): a request whose
+  `Origin` header is not on it is refused with 403; a request without an `Origin` header (a non-browser
+  MCP client) still passes the Host check and its own authentication. Its entries are full origins
+  (`scheme://host[:port]`). Both
+  lists are set in Settings, General, in `config.yaml` (`server.allowed_hosts`, `server.allowed_origins`) or by
+  the environment (`MCPARR_ALLOWED_HOSTS`, `MCPARR_ALLOWED_ORIGINS`, which win), so a locked-out
+  interface can be fixed without it. Settings shows each list's effective value and where it comes
+  from, and a list set by the environment is read-only there. By default the Host list holds only `localhost`
+  and the Origin list only the server's own origins at `localhost`; a server bound to every
+  address answers no other name until one is set, and says so in its log at start. `mcparr --stdio` serves
+  MCP over stdio for a local client. The builder picks a default port that no Servarr app uses by default.
+- Distribution: a Python package runnable with `uvx mcparr`, and a container image that runs as a non-root
+  user. File sources (OpenAudible, Kometa and qbit_manage logs, an ingest folder) are read-only mounts.
+
+### Log export
+
+MCParr can send its logs to one or more syslog collectors, so they land wherever the user keeps logs
+(VictoriaLogs, Graylog, Splunk, a SIEM, or a relay such as Vector or rsyslog).
+
+- Two streams, each switched on per destination: the application log, and the activity log (one entry
+  per tool call, with the fields of the Activity page; never a tool's results).
+- Format: syslog per RFC 5424 (the default) or RFC 3164 (for collectors that parse only the older form),
+  chosen per destination, app name `mcparr`, with a configurable facility and hostname, and the
+  severity mapped from the log level. The message is one JSON object per entry (time, stream, level,
+  message and, for activity, its fields) so a collector can index fields; a plain-text option is there
+  for collectors that cannot parse JSON. Every exported record is one line: in any format, CR, LF and
+  other control characters in the text are escaped, so text from a service cannot forge a second record,
+  and the header fields (hostname, app name) are limited to the characters the RFC allows. A record
+  longer than a configurable limit (default 8 KiB) is cut, with a marker saying so.
+- Transport: UDP; TCP with newline framing or octet counting (both in RFC 6587; newline is the default,
+  as rsyslog and Vector expect); or TLS (RFC 5425), which uses octet counting, with certificate checks
+  on by default.
+- The server process is the only exporter, and it holds a lease in the database while it exports, so a
+  second server on the same data directory (an overlapping container replacement) waits instead of
+  sending the same records. It reads new records from the database in order, so entries
+  written by short-lived stdio processes are exported too, and remembers per destination the last record
+  sent, so a restart neither loses nor repeats entries. Export never slows a tool call. A destination
+  that fails reconnects with backoff and catches up; if it falls so far behind that retention removes
+  records before they are sent, the gap is counted. A failing or lagging destination shows as a health
+  message on System, Status.
+- Export runs only while the server process runs: an install that only ever runs `mcparr --stdio`
+  exports nothing.
+
+## 9. Technology
+
+Python 3.12 or later, the official MCP Python SDK, `httpx`, `pydantic` models for output schemas, an ASGI
+web framework (Starlette or FastAPI), SQLite for activity, and `pytest`. The interface is React with
+TypeScript in strict mode, built with Vite into static files that ship inside the package and the image.
+Every tool declares an output schema and returns structured content plus a short text form (a count line
+and one line per item).
+
+## 10. Quality bar and acceptance
+
+- Unit tests per service against hand-built or recorded fixtures: each projection drops an unlisted field;
+  seeded secrets (an API key, a passkey in an announce URL, a Plex token, an email address, an IPv4 and
+  an IPv6 address, an Audible key in a log line) never appear; untrusted text is fenced and escaped.
+- The R1 request-list test, including a Tautulli `cmd` and a Tdarr operation outside the list and a title
+  argument holding `/`, `?` and `&`; the R2
+  registry test; config tests for R6; the R7 route test.
+- Log export tests: RFC 5424 and RFC 3164 formats, both RFC 6587 framings, and TLS with octet counting,
+  against a fake collector;
+  a seeded secret absent from the bytes sent; entries from a stdio process exported by the server after
+  the stdio process exits; a down destination neither blocks a tool call nor loses entries within
+  retention, and catches up when it returns; a TLS destination with a bad certificate refused; a seeded
+  CR and LF in a service's text produce one record, not two, in every format and framing.
+- Credential binding tests: a new instance naming an existing reference at another origin, and an
+  instance whose URL changes, are refused without the administrator's password.
+- Setup and login tests: the setup page refuses without the setup token; the token works once, is gone
+  and the page returns not-found once an administrator exists (also when created with the CLI), and the
+  token appears in no stored, logged or exported record; a qBittorrent login rejected in one process is
+  not attempted by a second process.
+- Binding tests: an instance added or changed by a hand edit of `config.yaml`, and every instance of an
+  install configured from files, sends no credential until its binding is confirmed with the
+  administrator's password.
+- Interface tests: each rule in section 7; no stored credential in any `/api/v1` response; Playwright
+  end-to-end tests for first-run setup, login, adding and testing an instance, switching a tool off and
+  seeing it leave the tool list, and reading the logs.
+- At least 90% line coverage of the Python code.
+- README: install, configuration, screenshots of the interface, a per-service table (endpoints read,
+  least-privileged credential, what is never returned), the security model and the hard rules.
+- `SECURITY.md`, `LICENSE` (MIT), `THIRD_PARTY_NOTICES`.
+- CI: lint, type check (Python and TypeScript), tests, interface build, container build.
+
+## 11. Build order
+
+One pull request each, each small enough for one review to converge:
+
+1. Skeleton: config and its reload, credential references and the origin-binding check, transports,
+   allowlist, fencing, redaction, the request-list harness, the shared database (activity, application
+   log, stored login rejections), `stack_health`.
+2. Interface shell: login and first-run setup, layout and themes, System Status and Logs.
+3. Interface: Instances (the generated forms and Test), Tools, Settings, Activity.
+4. Log export, and its Settings page.
+5. Sonarr, Radarr, Bazarr, Prowlarr.
+6. qBittorrent, qbit_manage, autobrr, FlareSolverr, MouseHole.
+7. Seerr, Maintainerr, Plex, Tautulli, Kometa, Recyclarr.
+8. Tdarr.
+9. ReadMeABook, Shelfmark, Calibre-Web, OpenAudible.
+10. The Docker and Kuma modules, `stack_find`, the README and a first release.
+
+Later, not in the MVP: named actions, each confirmed by a person and journaled, none of which breaks R1
+(a rescan of one item, a requeue of one file, a container restart from an allowlist). A separate design.
+
+## 12. Decided
+
+- Python (section 9): arrchimedes' clients can be reused, and the official SDK is mature.
+- The name: on 2026-12-16 `mcparr` was unregistered on PyPI and npm, and `github.com/cameronsjo/mcparr`,
+  which a web search listed, returned 404.
+
+## 13. For the builder
+
+Build in this repository, following section 11 and `AGENTS.md`. Test against fixtures, never against a
+live private-tracker indexer.
