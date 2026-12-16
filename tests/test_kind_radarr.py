@@ -54,7 +54,7 @@ MOVIE = {
     "added": "2024-02-03T04:05:06Z",
     "lastSearchTime": "2026-12-15T00:00:00Z",
 }
-QUEUE = {
+QUEUE: dict[str, Any] = {
     "totalRecords": 1,
     "records": [
         {
@@ -75,7 +75,7 @@ QUEUE = {
         }
     ],
 }
-HISTORY = {
+HISTORY: dict[str, Any] = {
     "totalRecords": 1,
     "records": [
         {
@@ -217,3 +217,14 @@ async def test_item_needs_exactly_one_id_or_title(arguments: dict[str, Any]) -> 
 async def test_a_wrong_shape_is_a_tool_error() -> None:
     with pytest.raises(ToolError, match="expected shape"):
         await call(RADARR, "radarr_item", {"/api/v3/movie/11": [MOVIE]}, {"id": 11})
+
+
+async def test_names_and_titles_are_redacted_before_they_are_fenced() -> None:
+    leaky = "user@example.com 192.0.2.77"
+    movie = {**MOVIE, "title": leaky, "studio": leaky}
+    record = {**QUEUE["records"][0], "downloadClient": leaky, "indexer": leaky, "movie": movie}
+    output, _ = await call(RADARR, "radarr_queue", {"/api/v3/queue": {"records": [record]}})
+    found, _ = await call(RADARR, "radarr_item", {"/api/v3/movie/11": movie}, {"id": 11})
+    for body in (dumped(output), dumped(found)):
+        assert "user@example.com" not in body
+        assert "192.0.2.77" not in body

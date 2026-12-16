@@ -71,7 +71,7 @@ EPISODE = {
     "overview": "A long plot summary.",
     "series": SERIES,
 }
-QUEUE = {
+QUEUE: dict[str, Any] = {
     "page": 1,
     "pageSize": 2,
     "totalRecords": 3,
@@ -100,7 +100,7 @@ QUEUE = {
         {"title": "Other", "status": "queued"},
     ],
 }
-HISTORY = {
+HISTORY: dict[str, Any] = {
     "totalRecords": 1,
     "records": [
         {
@@ -341,3 +341,27 @@ async def test_the_probe_reads_only_the_status() -> None:
     await client.aclose()
     assert probe.version == "4.0.20.3014"
     assert [r.url.path for r in sent] == ["/api/v3/system/status"]
+
+
+async def test_every_text_field_is_redacted_before_it_is_fenced() -> None:
+    leaky = "see user@example.com at 192.0.2.77 or http://203.0.113.5/x?apikey=fake-api-key-5555"
+    series = {**SERIES, "title": leaky, "network": leaky}
+    record = {
+        **QUEUE["records"][0],
+        "title": leaky,
+        "downloadClient": leaky,
+        "indexer": leaky,
+        "series": series,
+        "episode": {**EPISODE, "title": leaky},
+    }
+    history = {"totalRecords": 1, "records": [{**HISTORY["records"][0], "sourceTitle": leaky}]}
+    outputs = [
+        (await call(SONARR, "sonarr_queue", {"/api/v3/queue": {"records": [record]}}))[0],
+        (await call(SONARR, "sonarr_history", {"/api/v3/history": history}))[0],
+        (await call(SONARR, "sonarr_item", {"/api/v3/series/7": series}, {"id": 7}))[0],
+    ]
+    for output in outputs:
+        body = dumped(output)
+        for leaked in ("user@example.com", "192.0.2.77", "203.0.113.5", "fake-api-key-5555"):
+            assert leaked not in body
+        assert "<<untrusted:sonarr." in body

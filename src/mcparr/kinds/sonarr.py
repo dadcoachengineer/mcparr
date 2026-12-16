@@ -501,8 +501,8 @@ TOOLS: Final = (
         name="sonarr_queue",
         title="Sonarr queue",
         description=(
-            "Downloads Sonarr is tracking: release, episode, state, progress and errors, as "
-            "Sonarr last saw them."
+            "Downloads Sonarr is tracking for series in its library: release, episode, state, "
+            "progress and errors, as Sonarr last saw them."
         ),
         service=KIND,
         input_model=PagedInput,
@@ -545,7 +545,8 @@ TOOLS: Final = (
         title="Sonarr series",
         description=(
             "One series by Sonarr's id, or series whose title holds the given text, matched in "
-            "Sonarr's own library (never a TVDB search)."
+            "Sonarr's own library (never a TVDB search). A title search reads the whole "
+            "library, so on a very large one (over 16 MiB of JSON) use the id instead."
         ),
         service=KIND,
         input_model=ItemInput,

@@ -129,17 +129,19 @@ def records(value: object, kind: str, instance: str) -> tuple[list[dict[str, Any
 
 
 def text(service: str, field: str, value: object, *, max_length: int = 300) -> str | None:
-    """Untrusted text from a service, fenced (R5)."""
+    """Untrusted text from a service (a title, a name), redacted (R4) and then fenced (R5).
+
+    Every free-text value passes the redactor, not only error text: a download client or indexer
+    can be named after its host or account, and a queue title can be the URL a download comes from.
+    """
     if not isinstance(value, str) or value == "":
         return None
-    return fence(service, field, value, max_length=max_length)
+    return fence(service, field, redact(value), max_length=max_length)
 
 
 def message(service: str, field: str, value: object) -> str | None:
-    """Untrusted free text that may hold a secret (an error, a health message): redacted, fenced."""
-    if not isinstance(value, str) or value == "":
-        return None
-    return fence(service, field, redact(value))
+    """Longer untrusted free text (an error, a health message): redacted and fenced."""
+    return text(service, field, value, max_length=500)
 
 
 def word(value: object, *, max_length: int = 40) -> str | None:
