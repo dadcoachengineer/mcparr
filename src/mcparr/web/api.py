@@ -1,0 +1,344 @@
+"""The web interface's API, ``{url_base}/api/v1`` (PRD section 7).
+
+It sits behind the port's Host and Origin allowlists (:mod:`mcparr.http`) and adds:
+
+- login, always: every route but setup, login and the session check needs a session cookie
+  (``HttpOnly``, ``SameSite=Strict``, ``Secure`` when the page is served over HTTPS). The MCP
+  bearer token opens nothing here (R7);
+- for every request that changes something (any method but GET and HEAD): an ``Origin`` header
+  (which the allowlist has already checked), a JSON body of at most :data:`MAX_BODY_BYTES`, and,
+  once logged in, the session's CSRF token in ``X-CSRF-Token``;
+- on every response: a content security policy without inline script and with
+  ``frame-ancestors 'none'``, and ``no-store`` caching;
+- JSON only, so text from services and logs reaches the browser as data, never as HTML.
+"""
+
+from __future__ import annotations
+
+import hmac
+import json
+import logging
+import platform
+import time
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Final
+
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from mcparr import __version__
+from mcparr.db import Database, DatabaseError
+from mcparr.health import Health
+from mcparr.web import auth
+
+API_PREFIX: Final = "/api/v1"
+SESSION_COOKIE: Final = "mcparr_session"
+CSRF_HEADER: Final = "x-csrf-token"
+MAX_BODY_BYTES: Final = 64 * 1024
+MAX_LOG_PAGE: Final = 500
+SECURITY_HEADERS: Final[tuple[tuple[bytes, bytes], ...]] = (
+    (
+        b"content-security-policy",
+        b"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+        b"font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; "
+        b"form-action 'self'; frame-ancestors 'none'",
+    ),
+    (b"x-content-type-options", b"nosniff"),
+    (b"x-frame-options", b"DENY"),
+    (b"referrer-policy", b"no-referrer"),
+    (b"cross-origin-opener-policy", b"same-origin"),
+    (b"cross-origin-resource-policy", b"same-origin"),
+)
+_SAFE_METHODS: Final = frozenset({"GET", "HEAD"})
+_LEVELS: Final = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+
+_log = logging.getLogger("mcparr.web")
+
+
+@dataclass
+class WebState:
+    """What the API reads: the server process's database, data directory and health."""
+
+    db: Database
+    data_dir: Path
+    health: Health
+    started_at: float = field(default_factory=time.time)
+    logins: auth.RateLimiter = field(default_factory=auth.RateLimiter)
+    setups: auth.RateLimiter = field(default_factory=auth.RateLimiter)
+
+
+class _Refused(Exception):
+    def __init__(self, status: int, message: str, headers: Mapping[str, str] | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+        self.headers = dict(headers or {})
+
+
+def _error(status: int, message: str, headers: Mapping[str, str] | None = None) -> JSONResponse:
+    return JSONResponse({"error": message}, status_code=status, headers=dict(headers or {}))
+
+
+def _client(request: Request) -> str:
+    return request.client.host if request.client is not None else "unknown"
+
+
+def _is_https(request: Request) -> bool:
+    origin = request.headers.get("origin", "")
+    return request.url.scheme == "https" or origin.lower().startswith("https://")
+
+
+async def _json_body(request: Request, keys: frozenset[str]) -> dict[str, str]:
+    content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if content_type != "application/json":
+        raise _Refused(415, "the body must be application/json")
+    length = request.headers.get("content-length")
+    if length is not None and (not length.isdigit() or int(length) > MAX_BODY_BYTES):
+        raise _Refused(413, "the body is too large")
+    body = b""
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_BODY_BYTES:
+            raise _Refused(413, "the body is too large")
+    try:
+        data = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise _Refused(400, "the body is not valid JSON") from None
+    if (
+        not isinstance(data, dict)
+        or set(data) != keys
+        or not all(isinstance(v, str) for v in data.values())
+    ):
+        raise _Refused(400, f"the body must be an object with the string fields {sorted(keys)}")
+    return data
+
+
+def _set_session_cookie(response: Response, request: Request, cookie: str) -> None:
+    response.set_cookie(
+        SESSION_COOKIE,
+        cookie,
+        max_age=int(auth.SESSION_MAX_AGE_SECONDS),
+        path=request.scope.get("root_path") or "/",
+        secure=_is_https(request),
+        httponly=True,
+        samesite="strict",
+    )
+
+
+def _clear_session_cookie(response: Response, request: Request) -> None:
+    response.delete_cookie(
+        SESSION_COOKIE,
+        path=request.scope.get("root_path") or "/",
+        secure=_is_https(request),
+        httponly=True,
+        samesite="strict",
+    )
+
+
+type Handler = Callable[[Request, WebState], Awaitable[Response]]
+
+
+def _route(
+    state: WebState, handler: Handler, *, login: bool
+) -> Callable[[Request], Awaitable[Response]]:
+    """Wrap a handler with the checks every route shares."""
+
+    async def endpoint(request: Request) -> Response:
+        try:
+            if request.method not in _SAFE_METHODS and "origin" not in request.headers:
+                raise _Refused(403, "a change needs an Origin header")
+            if login:
+                csrf = auth.session_csrf(state.db, request.cookies.get(SESSION_COOKIE))
+                if csrf is None:
+                    raise _Refused(401, "login required")
+                if request.method not in _SAFE_METHODS:
+                    sent = request.headers.get(CSRF_HEADER, "")
+                    if not hmac.compare_digest(sent.encode("utf-8", "replace"), csrf.encode()):
+                        raise _Refused(403, "the CSRF token is missing or wrong")
+            return await handler(request, state)
+        except _Refused as refused:
+            return _error(refused.status, refused.message, refused.headers)
+        except DatabaseError:
+            _log.exception("web request failed: database unavailable")
+            return _error(503, "the database is unavailable; see MCParr's log")
+
+    return endpoint
+
+
+# --- setup and login ----------------------------------------------------------------------------
+
+
+async def _setup_state(request: Request, state: WebState) -> Response:
+    if state.db.admin() is not None:
+        raise _Refused(404, "not found")
+    return JSONResponse({"setup_required": True})
+
+
+async def _setup(request: Request, state: WebState) -> Response:
+    if state.db.admin() is not None:
+        raise _Refused(404, "not found")
+    client = _client(request)
+    wait = state.setups.retry_after(client)
+    if wait:
+        raise _Refused(429, "too many attempts; try again later", {"Retry-After": str(wait)})
+    body = await _json_body(request, frozenset({"token", "username", "password"}))
+    if not auth.setup_token_matches(state.data_dir, body["token"]):
+        state.setups.failed(client)
+        _log.warning("setup refused: wrong setup token")
+        raise _Refused(403, "the setup token is wrong")
+    try:
+        auth.create_admin(state.db, state.data_dir, body["username"], body["password"])
+    except auth.AuthError as error:
+        if state.db.admin() is not None:
+            raise _Refused(404, "not found") from None
+        raise _Refused(400, str(error)) from None
+    state.setups.succeeded(client)
+    state.health.clear("admin")
+    _log.info("administrator created through first-run setup")
+    return _logged_in(request, state, body["username"], status=201)
+
+
+def _logged_in(request: Request, state: WebState, username: str, *, status: int) -> Response:
+    session = auth.start_session(state.db)
+    response = JSONResponse({"username": username, "csrf_token": session.csrf}, status_code=status)
+    _set_session_cookie(response, request, session.cookie)
+    return response
+
+
+async def _login(request: Request, state: WebState) -> Response:
+    client = _client(request)
+    wait = state.logins.retry_after(client)
+    if wait:
+        raise _Refused(429, "too many failed logins; try again later", {"Retry-After": str(wait)})
+    body = await _json_body(request, frozenset({"username", "password"}))
+    if not auth.login_matches(state.db, body["username"], body["password"]):
+        state.logins.failed(client)
+        _log.warning("login refused")
+        raise _Refused(401, "the username or password is wrong")
+    state.logins.succeeded(client)
+    _log.info("administrator logged in")
+    return _logged_in(request, state, body["username"], status=200)
+
+
+async def _logout(request: Request, state: WebState) -> Response:
+    auth.end_session(state.db, request.cookies.get(SESSION_COOKIE))
+    response = Response(status_code=204)
+    _clear_session_cookie(response, request)
+    return response
+
+
+async def _session(request: Request, state: WebState) -> Response:
+    csrf = auth.session_csrf(state.db, request.cookies.get(SESSION_COOKIE))
+    admin = state.db.admin()
+    if csrf is None or admin is None:
+        raise _Refused(401, "login required")
+    return JSONResponse({"username": admin.username, "csrf_token": csrf})
+
+
+# --- System -------------------------------------------------------------------------------------
+
+
+async def _status(request: Request, state: WebState) -> Response:
+    return JSONResponse(
+        {
+            "version": __version__,
+            "python": platform.python_version(),
+            "platform": f"{platform.system()} {platform.machine()}".strip(),
+            "data_directory": str(state.data_dir),
+            "started_at": state.started_at,
+            "health": [
+                {"key": m.key, "severity": m.severity.value, "message": m.message}
+                for m in state.health.messages()
+            ],
+        }
+    )
+
+
+def _int_param(request: Request, name: str, *, low: int, high: int) -> int | None:
+    value = request.query_params.get(name)
+    if value is None:
+        return None
+    if not value.isdigit() or not low <= int(value) <= high:
+        raise _Refused(400, f"{name} must be a whole number from {low} to {high}")
+    return int(value)
+
+
+async def _logs(request: Request, state: WebState) -> Response:
+    level = request.query_params.get("level", "DEBUG").upper()
+    if level not in _LEVELS:
+        raise _Refused(400, f"level must be one of {', '.join(_LEVELS)}")
+    before = _int_param(request, "before", low=1, high=2**63 - 1)
+    limit = _int_param(request, "limit", low=1, high=MAX_LOG_PAGE) or 100
+    records = state.db.recent_logs(before_id=before, min_level=level, limit=limit)
+    return JSONResponse(
+        {
+            "records": [
+                {
+                    "id": r.id,
+                    "time": r.time,
+                    "level": r.level.upper(),
+                    "logger": r.logger,
+                    "process": r.process,
+                    "message": r.message,
+                }
+                for r in records
+            ],
+            "next_before": records[-1].id if len(records) == limit else None,
+        }
+    )
+
+
+async def _not_found(request: Request, error: Exception) -> Response:
+    return _error(404, "not found")
+
+
+async def _server_error(request: Request, error: Exception) -> Response:
+    _log.error("web request failed: unexpected %s", type(error).__name__)
+    return _error(500, "internal error; see MCParr's log")
+
+
+def build_api(state: WebState) -> ASGIApp:
+    """The interface's ASGI app. The caller sets ``root_path`` to the URL base."""
+
+    def route(path: str, handler: Handler, methods: list[str], *, login: bool = True) -> Route:
+        return Route(f"{API_PREFIX}{path}", _route(state, handler, login=login), methods=methods)
+
+    app = Starlette(
+        routes=[
+            route("/setup", _setup_state, ["GET"], login=False),
+            route("/setup", _setup, ["POST"], login=False),
+            route("/login", _login, ["POST"], login=False),
+            route("/logout", _logout, ["POST"]),
+            route("/session", _session, ["GET"], login=False),
+            route("/system/status", _status, ["GET"]),
+            route("/system/logs", _logs, ["GET"]),
+        ],
+        exception_handlers={404: _not_found, 405: _method_not_allowed, Exception: _server_error},
+    )
+    return _with_headers(app)
+
+
+async def _method_not_allowed(request: Request, error: Exception) -> Response:
+    return _error(405, "method not allowed")
+
+
+def _with_headers(app: ASGIApp) -> ASGIApp:
+    async def wrapped(scope: Scope, receive: Receive, send: Send) -> None:
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers: list[Any] = list(message.get("headers", []))
+                present = {name.lower() for name, _ in headers}
+                headers.extend(h for h in SECURITY_HEADERS if h[0] not in present)
+                if b"cache-control" not in present:
+                    headers.append((b"cache-control", b"no-store"))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await app(scope, receive, send_with_headers)
+
+    return wrapped

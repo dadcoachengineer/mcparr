@@ -26,12 +26,29 @@ than being replaced.
 | `mcparr --stdio` | MCP over standard input and output, for a local client that starts MCParr itself. Logs go to standard error. |
 | `mcparr check` | Validates `config.yaml`, the credential file and every credential reference, then exits. |
 | `mcparr token` | Creates the HTTP transport's bearer token. It is printed once and stored only as a hash. |
+| `mcparr admin create` | Creates the web interface's administrator. It prompts for the password, which it never takes as an argument. |
 
 The HTTP transport is off by default. To use it, set `server.http_transport.enabled: true` in
 `config.yaml`, run `mcparr token`, and give the client `Authorization: Bearer <token>`. The Host and
 Origin allowlists apply to the whole port. By default they admit only `localhost`. Set
 `server.allowed_hosts` and `server.allowed_origins`, or `MCPARR_ALLOWED_HOSTS` and
 `MCPARR_ALLOWED_ORIGINS` (comma-separated, and they win), to reach MCParr by another name.
+
+### The web interface's administrator
+
+The web interface always needs a login. There is one administrator, created in one of two ways:
+
+- run `mcparr admin create` (add `--username NAME` to choose a name other than `admin`); or
+- open the interface and enter the one-time setup token. While no administrator exists, each start
+  of the server writes a new token to the file `setup-token` in the data directory (mode `0600`).
+  The token is never logged. The file is deleted once an administrator exists, however it was
+  created, and from then on the setup page is not found.
+
+Passwords are 12 to 1024 characters and are stored as Argon2id hashes. A session ends after a day
+without use, or a week after login. After five failed logins (or wrong setup tokens) from one
+address within 15 minutes, that address waits, and after 30 from all addresses together, every
+address waits. Behind a reverse proxy MCParr sees only the proxy's address, so the per-address
+limit then applies to every client together.
 
 ### Default port
 
