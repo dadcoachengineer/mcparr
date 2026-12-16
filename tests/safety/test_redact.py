@@ -235,3 +235,34 @@ def test_jwt_scan_is_fast_on_repeated_headers() -> None:
     started = time.perf_counter()
     redact("eyJ-" * 50_000, max_length=200_000)
     assert time.perf_counter() - started < 1.0
+
+
+@pytest.mark.parametrize(
+    ("text", "secret"),
+    [
+        ("token=Bearer fake-abc123", "fake-abc123"),
+        ("password=Basic fake-xyz", "fake-xyz"),
+        ("apikey: Token fake-tok-1", "fake-tok-1"),
+        ('auth="Bearer fake-abc123"', "fake-abc123"),
+        ("x_auth=fake-auth-0000", "fake-auth-0000"),
+        ("upstream said: bearer fake-bearer-0000 was rejected", "fake-bearer-0000"),
+        ("Authorization: Bearer fake-abc123", "fake-abc123"),
+        ('{"token": "Bearer fake-abc123"}', "fake-abc123"),
+        ("token=Bearer%20fake-abc123", "fake-abc123"),
+    ],
+)
+def test_a_credential_after_an_auth_scheme_is_removed(text: str, secret: str) -> None:
+    assert secret not in redact(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("the bearer of bad news", "the bearer of bad news"),
+        ("Basic settings saved", "Basic settings saved"),
+        ("token=Bearer", f"token={REDACTED}"),
+        ("Basic auth: enabled", f"Basic auth: {REDACTED}"),
+    ],
+)
+def test_scheme_words_in_ordinary_text(text: str, expected: str) -> None:
+    assert redact(text) == expected
