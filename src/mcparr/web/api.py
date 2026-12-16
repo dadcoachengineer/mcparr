@@ -41,17 +41,19 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from mcparr import __version__
 from mcparr.config import ConfigError
 from mcparr.credentials import CredentialError, open_credential_file, save_credential_file
-from mcparr.db import Database, DatabaseError
+from mcparr.db import ACTIVITY_FILTERS, Database, DatabaseError
 from mcparr.health import Health
 from mcparr.kinds.base import ServiceKind
 from mcparr.web import auth
 from mcparr.web import instances as inst
+from mcparr.web import tools as tools_page
 
 API_PREFIX: Final = "/api/v1"
 SESSION_COOKIE: Final = "mcparr_session"
 CSRF_HEADER: Final = "x-csrf-token"
 MAX_BODY_BYTES: Final = 64 * 1024
 MAX_LOG_PAGE: Final = 500
+MAX_FILTER_LENGTH: Final = 200
 SECURITY_HEADERS: Final[tuple[tuple[bytes, bytes], ...]] = (
     (
         b"content-security-policy",
@@ -381,6 +383,39 @@ async def _logs(request: Request, state: WebState) -> Response:
     )
 
 
+async def _activity(request: Request, state: WebState) -> Response:
+    filters: dict[str, str] = {}
+    for name in ACTIVITY_FILTERS:
+        value = request.query_params.get(name)
+        if value is not None:
+            if len(value) > MAX_FILTER_LENGTH:
+                raise _Refused(400, f"{name} is too long")
+            filters[name] = value
+    before = _int_param(request, "before", low=1, high=2**63 - 1)
+    limit = _int_param(request, "limit", low=1, high=MAX_LOG_PAGE) or 100
+    records = state.db.activity_page(before_id=before, filters=filters, limit=limit)
+    return JSONResponse(
+        {
+            "entries": [
+                {
+                    "id": r.id,
+                    "time": r.entry.time,
+                    "client": r.entry.client,
+                    "tool": r.entry.tool,
+                    "instance": r.entry.instance,
+                    "arguments": r.entry.arguments,
+                    "outcome": r.entry.outcome,
+                    "duration_ms": r.entry.duration_ms,
+                    "result_bytes": r.entry.result_bytes,
+                }
+                for r in records
+            ],
+            "next_before": records[-1].id if len(records) == limit else None,
+            "values": state.db.activity_values(),
+        }
+    )
+
+
 async def _not_found(request: Request, error: Exception) -> Response:
     return _error(404, "not found")
 
@@ -479,6 +514,44 @@ def _apply(state: WebState, ws: inst.Workspace, change: inst.Change) -> str:
             500, f"the change could not be written: {type(error).__name__}; see MCParr's log"
         ) from None
     return inst.revision_of(raw)
+
+
+async def _tools(request: Request, state: WebState) -> Response:
+    try:
+        ws = _workspace(state)
+    except inst.InstanceError as error:
+        return JSONResponse({"revision": None, "error": error.message, "tools": []})
+    return JSONResponse(
+        {
+            "revision": ws.revision,
+            "default": ws.config.tools.default.value,
+            "tools": tools_page.tool_views(state.kinds, ws.config),
+        }
+    )
+
+
+async def _save_tools(request: Request, state: WebState) -> Response:
+    body = await _json_object(request, required=frozenset({"revision", "tools"}))
+    try:
+        ws = _workspace(state)
+        _revision(body, ws)
+        config = tools_page.plan_tools(ws, body["tools"])
+        try:
+            raw = inst.write_config(state.data_dir, config, ws.raw)
+        except OSError as error:
+            _log.error("the tool switches could not be written: %s", type(error).__name__)
+            raise inst.InstanceError(
+                500, f"the change could not be written: {type(error).__name__}; see MCParr's log"
+            ) from None
+    except inst.InstanceError as error:
+        return _instance_error(error)
+    return JSONResponse(
+        {
+            "revision": inst.revision_of(raw),
+            "default": config.tools.default.value,
+            "tools": tools_page.tool_views(state.kinds, config),
+        }
+    )
 
 
 async def _kinds(request: Request, state: WebState) -> Response:
@@ -589,6 +662,9 @@ def build_api(state: WebState, static_dir: Path = STATIC_DIR) -> ASGIApp:
             route("/session", _session, ["GET"], login=False),
             route("/system/status", _status, ["GET"]),
             route("/system/logs", _logs, ["GET"]),
+            route("/activity", _activity, ["GET"]),
+            route("/tools", _tools, ["GET"]),
+            route("/tools", _save_tools, ["PUT"]),
             route("/kinds", _kinds, ["GET"]),
             route("/instances", _instances, ["GET"]),
             route("/instances", _create_instance, ["POST"]),

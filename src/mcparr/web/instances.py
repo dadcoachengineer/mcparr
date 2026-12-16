@@ -103,10 +103,10 @@ def parse_bytes(raw: bytes, kinds: Mapping[str, ServiceKind], tools: frozenset[s
         raise ConfigError(f"config.yaml is not valid YAML{where}") from None
     except (UnicodeDecodeError, yamlstrict.StrictYamlError) as error:
         raise ConfigError(f"config.yaml cannot be read: {error}") from None
-    return parse_config(data, kinds=_schemas(kinds), tools=tools)
+    return parse_config(data, kinds=kind_schemas(kinds), tools=tools)
 
 
-def _schemas(kinds: Mapping[str, ServiceKind]) -> dict[str, Any]:
+def kind_schemas(kinds: Mapping[str, ServiceKind]) -> dict[str, Any]:
     return {name: kind.schema for name, kind in kinds.items()}
 
 
@@ -361,7 +361,7 @@ def _with_instances(ws: Workspace, entries: list[dict[str, Any]]) -> Config:
     document = config_document(ws.config)
     document["instances"] = entries
     try:
-        return parse_config(document, kinds=_schemas(ws.kinds), tools=ws.tools)
+        return parse_config(document, kinds=kind_schemas(ws.kinds), tools=ws.tools)
     except ConfigError as error:
         raise InstanceError(400, str(error)) from None
 
