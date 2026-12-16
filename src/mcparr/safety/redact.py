@@ -11,12 +11,14 @@ lines, error bodies). It replaces, in this order:
 4. JSON Web Tokens;
 5. secret parameters: a name that ends in ``apikey``, ``token``, ``passkey``, ``password`` and
    similar (so ``MY_API_KEY`` and ``SONARR__AUTH__APIKEY`` count), followed by ``=``, ``:`` or
-   their percent-encoded forms, in query strings, ``name=value`` text and quoted key forms;
-6. email addresses;
-7. IPv6 (IPv4-mapped included) and IPv4 addresses (an IPv4 address is four whole numbers from 0
+   their percent-encoded forms, in query strings, ``name=value`` text and quoted key forms, an
+   authorization scheme word before the value (``token=Bearer x``) included;
+6. bearer credentials anywhere (``Bearer x``);
+7. email addresses;
+8. IPv6 (IPv4-mapped included) and IPv4 addresses (an IPv4 address is four whole numbers from 0
    to 255 with no further ``.digit`` part on either side, so a version such as ``4.0.20.3014`` is
    left intact);
-8. long hexadecimal runs (32 or more) and random-looking token runs (20 or more letters and
+9. long hexadecimal runs (32 or more) and random-looking token runs (20 or more letters and
    digits, mixing upper case, lower case and digits, changing class on at least a third of the
    characters, so a release name such as ``Spider-Man-No-Way-Home-2021-1080p`` is left intact).
 
@@ -54,8 +56,10 @@ _HEADER_NAMES: Final = (
 _CREDENTIAL_SUFFIXES: Final = (
     r"api[_-]?key|api[_-]?token|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|"
     r"pass[_-]?key|auth[_-]?key|torrent[_-]?pass|password|passwd|pwd|secret|"
-    r"session[_-]?id|sess[_-]?id|sid|cookie|key|authorization|activation[_-]?bytes"
+    r"session[_-]?id|sess[_-]?id|sid|cookie|key|auth|authorization|activation[_-]?bytes"
 )
+# A scheme word before a credential (``token=Bearer x``) is part of the value.
+_AUTH_SCHEME: Final = r"(?:(?:bearer|basic|digest|token|apikey|mediabrowser)\s{1,8})?"
 _NAME_CHARS: Final = r"A-Za-z0-9_.-"
 _SEP: Final = r"(?:\s{0,8}(?:[=:]|%3[DdAa])\s{0,8})"
 _QUOTED_VALUE: Final = r"""(?:"(?:[^"\\\n]|\\.){0,4096}"|'(?:[^'\\\n]|\\.){0,4096}')"""
@@ -95,8 +99,10 @@ _SECRET_KEYED: Final = re.compile(
 )
 _SECRET_PARAM: Final = re.compile(
     rf"""(?i)(?<![{_NAME_CHARS}])([{_NAME_CHARS}]{{0,64}}(?:{_CREDENTIAL_SUFFIXES}){_SEP})"""
-    rf"""(?:{_QUOTED_VALUE}|{_PLAIN_VALUE})"""
+    rf"""{_AUTH_SCHEME}(?:{_QUOTED_VALUE}|{_PLAIN_VALUE})"""
 )
+# A bearer credential anywhere in text, keyed or not.
+_BEARER: Final = re.compile(r"(?i)(?<![A-Za-z0-9_-])(bearer\s{1,8})[A-Za-z0-9._~+/=-]{8,4096}")
 _EMAIL: Final = re.compile(
     r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@"
     r"[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8}"
@@ -169,6 +175,7 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH) -> str:
     text = _JWT.sub(REDACTED, text)
     text = _SECRET_KEYED.sub(_secret, text)
     text = _SECRET_PARAM.sub(_secret, text)
+    text = _BEARER.sub(rf"\1{REDACTED}", text)
     text = _EMAIL.sub(REDACTED_EMAIL, text)
     text = _IPV6.sub(_ipv6, text)
     text = _IPV4.sub(_ipv4, text)
