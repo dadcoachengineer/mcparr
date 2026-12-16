@@ -29,6 +29,7 @@ export const KIND = {
       mode: { $ref: "#/$defs/Mode", default: "fast" },
       verbose: { type: "boolean", title: "Verbose", default: false },
       retries: { anyOf: [{ type: "integer" }, { type: "null" }], title: "Retries", default: 3 },
+      label: { type: "string", title: "Label", default: "fake" },
     },
     $defs: { Mode: { type: "string", title: "Mode", enum: ["fast", "slow"] } },
   },
@@ -83,9 +84,11 @@ export class FakeInstances {
       if (old === undefined || old["source"] !== source["source"]) {
         return true;
       }
+      // A file reference's identity is its path and key (config.FileReference.identity).
       return source["source"] === "env"
         ? old["env"] !== source["env"]
-        : source["source"] === "file" && old["file"] !== source["file"];
+        : source["source"] === "file" &&
+            (old["file"] !== source["file"] || (old["key"] ?? null) !== (source["key"] ?? null));
     });
   }
 
