@@ -42,10 +42,42 @@ test("the default for new tools moves every tool that follows it", async ({ page
   await expect(page.getByLabel("Offer stack_health")).not.toBeChecked();
   await page.getByRole("button", { name: "Save" }).click();
   await expect.poll(configText).toMatch(/default: disabled/);
+  // The file is written before the answer arrives: wait for the save to finish.
+  await expect(page.getByLabel("New tools")).toBeEnabled();
 
   await page.getByLabel("New tools").selectOption("enabled");
   await page.getByRole("button", { name: "Save" }).click();
   await expect.poll(configText).not.toMatch(/default: disabled/);
+});
+
+test("nothing can be changed while a save is in flight, so no edit is lost", async ({ page }) => {
+  // The server writes config.yaml at once; its answer reaches the page only later.
+  let release: () => void = () => undefined;
+  const answered = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/\/api\/v1\/tools$/, async (route) => {
+    if (route.request().method() !== "PUT") {
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    await answered;
+    await route.fulfill({ response });
+  });
+  await toolsPage(page);
+  await page.getByLabel("Offer stack_health").uncheck();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect.poll(configText).toMatch(/stack_health: disabled/);
+  await expect(page.getByLabel("New tools")).toBeDisabled();
+  await expect(page.getByLabel("Offer stack_health")).toBeDisabled();
+  release();
+  await expect(page.getByLabel("Offer stack_health")).toBeEnabled();
+  await expect(page.getByLabel("Offer stack_health")).not.toBeChecked();
+  await page.getByLabel("Offer stack_health").check();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect.poll(configText).not.toMatch(/stack_health/);
+  await expect(page.getByLabel("Offer stack_health")).toBeEnabled();
 });
 
 test("each tool's requests are listed as the R1 list holds them", async ({ page }) => {
