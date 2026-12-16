@@ -15,7 +15,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
+import yaml
 
+from mcparr import yamlstrict
 from mcparr.config import (
     CONFIG_FILE,
     Allowlist,
@@ -28,6 +30,7 @@ from mcparr.config import (
 )
 from mcparr.credentials import (
     CREDENTIAL_FILE,
+    DATA_MARKER,
     CredentialError,
     CredentialFile,
     open_credential_file,
@@ -60,10 +63,12 @@ class Runtime:
 
         An instance with no credential parts gets an empty mapping.
         """
+        config = next((i for i in self.config.instances if i.name == instance), None)
+        if config is None or not config.enabled:
+            return None
         parts = self.resolved.get(instance, {})
         if not parts:
             return {}
-        config = next(i for i in self.config.instances if i.name == instance)
         if config.url is None:
             return None
         origin = origin_string(config.url)
@@ -80,6 +85,32 @@ class Runtime:
         ]
 
 
+def is_new_data_dir(data_dir: Path) -> bool:
+    """True before the first start: no shared database and no credential file yet.
+
+    Startup checks this before it opens the database, which creates the marker.
+    """
+    return not (data_dir / DATA_MARKER).exists() and not (data_dir / CREDENTIAL_FILE).exists()
+
+
+def watch_candidates(data_dir: Path) -> tuple[Path, ...]:
+    """Files a reload should watch even when ``config.yaml`` does not load: the config, the
+    credential file and every referenced file the config names. Never raises."""
+    paths = [data_dir / CONFIG_FILE, data_dir / CREDENTIAL_FILE]
+    try:
+        data = yamlstrict.load((data_dir / CONFIG_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError):
+        return tuple(paths)
+    instances = data.get("instances") if isinstance(data, dict) else None
+    for instance in instances if isinstance(instances, list) else []:
+        credential = instance.get("credential") if isinstance(instance, dict) else None
+        for source in credential.values() if isinstance(credential, dict) else []:
+            file = source.get("file") if isinstance(source, dict) else None
+            if isinstance(file, str) and file.startswith("/"):
+                paths.append(Path(file))
+    return tuple(dict.fromkeys(paths))
+
+
 def origin_string(url: str) -> str:
     scheme, host, port = origin_of(httpx.URL(url))
     shown = f"[{host}]" if ":" in host else host
@@ -92,11 +123,16 @@ def load_runtime(
     kinds: Mapping[str, KindSchema],
     tools: frozenset[str],
     env: Mapping[str, str],
+    create_credentials: bool = False,
 ) -> Runtime:
-    """Load and validate everything. Raises :class:`ConfigError` or :class:`CredentialError`."""
+    """Load and validate everything. Raises :class:`ConfigError` or :class:`CredentialError`.
+
+    ``create_credentials`` is set only for the first start of a data directory (see
+    :func:`is_new_data_dir`); a reload never creates the credential file.
+    """
     config = load_config(data_dir / CONFIG_FILE, kinds=kinds, tools=tools)
     hosts, origins = effective_allowlists(config, env)
-    credentials = open_credential_file(data_dir)
+    credentials = open_credential_file(data_dir, create=create_credentials)
     resolved: dict[str, dict[str, ResolvedCredential]] = {}
     watched: list[Path] = [data_dir / CONFIG_FILE, data_dir / CREDENTIAL_FILE]
     for instance in config.instances:

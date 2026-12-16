@@ -279,3 +279,82 @@ def test_config_errors_hold_no_credential_value(
     with pytest.raises(ConfigError) as caught:
         parse({"instances": [{**ARR, "api_key": "fake-secret-value"}]}, kinds, tools)
     assert "fake-secret-value" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://host./",
+        "http://[::1/",
+        "http://host:99999/",
+        "http://host:0/",
+        "http://host:abc/",
+        "http://exa%6dple.com/",
+        "http://a\\b/",
+        "http://good.com:80\\.evil.com/",
+        "http://192.0.2.10:8989/x\\y",
+        "http://bücher.example:8989/",
+    ],
+)
+def test_urls_the_client_cannot_use_stop_startup(
+    url: str, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    with pytest.raises(ConfigError, match="url must be"):
+        parse({"instances": [{**ARR, "url": url}]}, kinds, tools)
+
+
+@pytest.mark.parametrize(
+    "server", [{"allowed_hosts": [1]}, {"allowed_origins": [None]}, {"allowed_hosts": [["a"]]}]
+)
+def test_non_string_allowlist_entries_are_config_errors(
+    server: dict[str, Any], kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    with pytest.raises(ConfigError, match="must be a string"):
+        parse({"server": server}, kinds, tools)
+
+
+def test_a_non_ascii_port_digit_is_refused(
+    kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    with pytest.raises(ConfigError, match="not an origin"):
+        parse({"server": {"allowed_origins": ["http://localhost:\u0668\u0660"]}}, kinds, tools)
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("server:\n  port: 1\nserver:\n  port: 2\n", "duplicate key 'server' at line 3"),
+        ("tools:\n  default: enabled\n  default: disabled\n", "duplicate key 'default'"),
+        ("a: &x [1]\nb: *x\n", "aliases are not allowed"),
+        ("[" * 100_000, "nested deeper"),
+        ("a:\n" + "".join("  " * i + "- \n" for i in range(1, 40)), "nested deeper"),
+    ],
+)
+def test_strict_yaml_stops_startup(
+    tmp_path: Path, text: str, message: str, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ConfigError, match=message):
+        load_config(path, kinds=kinds, tools=tools)
+
+
+def test_a_huge_config_is_refused(
+    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("#" * (1024 * 1024 + 1), encoding="utf-8")
+    with pytest.raises(ConfigError, match="larger than"):
+        load_config(path, kinds=kinds, tools=tools)
+
+
+@pytest.mark.parametrize("value", ["", "  ", " , ,"])
+def test_an_empty_environment_allowlist_counts_as_unset(
+    value: str, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    config = parse({"server": {"allowed_hosts": ["mcparr.example.com"]}}, kinds, tools)
+    hosts, origins = effective_allowlists(
+        config, {"MCPARR_ALLOWED_HOSTS": value, "MCPARR_ALLOWED_ORIGINS": value}
+    )
+    assert (hosts.values, hosts.source) == (("mcparr.example.com",), "config")
+    assert origins.source == "default"

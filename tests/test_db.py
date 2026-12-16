@@ -5,6 +5,7 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -133,3 +134,28 @@ def test_failed_transaction_is_rolled_back(db: Database) -> None:
         assert conn.execute("SELECT value FROM meta WHERE key = 'x'").fetchone() is None
     finally:
         conn.close()
+
+
+def test_a_filesystem_without_wal_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_connect = sqlite3.connect
+
+    class NoWal:
+        def __init__(self, conn: sqlite3.Connection) -> None:
+            self._conn = conn
+
+        def execute(self, sql: str) -> object:
+            if sql.startswith("PRAGMA journal_mode"):
+                return self._conn.execute("PRAGMA journal_mode=DELETE")
+            return self._conn.execute(sql)
+
+        def close(self) -> None:
+            self._conn.close()
+
+    def connect(*args: Any, **kwargs: Any) -> object:
+        return NoWal(real_connect(*args, **kwargs))
+
+    monkeypatch.setattr(sqlite3, "connect", connect)
+    with pytest.raises(DatabaseError, match="cannot use WAL"):
+        Database(tmp_path / "mcparr.db")

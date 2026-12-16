@@ -2,6 +2,7 @@
 
 import io
 import logging
+import sys
 from pathlib import Path
 
 import pytest
@@ -76,7 +77,7 @@ def test_a_database_failure_does_not_raise(
     db.path = tmp_path / "gone" / "mcparr.db"
     logging.raiseExceptions = True
     logger.info("still fine")
-    assert "Logging error" in capsys.readouterr().err
+    assert capsys.readouterr().err == "mcparr: a log record could not be written\n"
 
 
 def test_health_messages() -> None:
@@ -90,3 +91,37 @@ def test_health_messages() -> None:
     assert [m.key for m in health.messages()] == ["config"]
     health.clear("config")
     assert health.messages() == []
+
+
+def test_a_failed_log_call_never_raises_or_leaks(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db = Database(tmp_path / "mcparr.db")
+    logger = configure_logging(
+        db, process="server", level="info", stdio=False, stream=io.StringIO()
+    )
+    db.path = tmp_path / "gone" / "mcparr.db"
+    logging.raiseExceptions = True
+    logger.info("password=%s", "fake-password-0000")
+    logger.info("%d", "not a number")
+    err = capsys.readouterr().err
+    assert "fake-password-0000" not in err
+    lines = err.splitlines()
+    assert len(lines) >= 2
+    assert set(lines) == {"mcparr: a log record could not be written"}
+
+
+def test_other_libraries_warnings_are_redacted_on_the_console(db: Database) -> None:
+    stream = io.StringIO()
+    configure_logging(db, process="server", level="info", stdio=False, stream=stream)
+    logging.getLogger("httpx").warning("GET http://192.0.2.10/api?apikey=fake-key-0000")
+    logging.getLogger("httpx").info("dropped below warning")
+    out = stream.getvalue()
+    assert "fake-key-0000" not in out
+    assert "192.0.2.10" not in out
+    assert "dropped" not in out
+
+
+def test_a_stdio_process_cannot_log_to_stdout(db: Database) -> None:
+    with pytest.raises(ValueError, match="standard output"):
+        configure_logging(db, process="stdio-1", level="info", stdio=True, stream=sys.stdout)
