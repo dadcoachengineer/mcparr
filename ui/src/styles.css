@@ -589,3 +589,29 @@ button.danger {
 .outcome-bad {
   color: var(--error);
 }
+
+/* --- Settings --- */
+
+.form.settings {
+  max-width: 640px;
+}
+.form-actions {
+  display: flex;
+  gap: 8px;
+}
+.token {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+}
+.token code {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.form.settings p {
+  margin: 0;
+}

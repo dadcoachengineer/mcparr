@@ -1,0 +1,202 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+
+import { expect, type Locator, type Page, test } from "@playwright/test";
+
+import { logIn, PASSWORD } from "./fake-api";
+
+const dataDir = process.env["MCPARR_E2E_DIR"] ?? "";
+
+function configText(): string {
+  return readFileSync(join(dataDir, "config.yaml"), "utf8");
+}
+
+function everyFile(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    return statSync(path).isDirectory() ? everyFile(path) : [path];
+  });
+}
+
+async function general(page: Page): Promise<Locator> {
+  await logIn(page);
+  await page.getByRole("link", { name: "General" }).click();
+  await expect(page.getByRole("heading", { name: "General" })).toBeVisible();
+  return page.getByRole("form", { name: "Server" });
+}
+
+async function saveServer(form: Locator, password: string): Promise<void> {
+  await form.getByLabel("Your password").fill(password);
+  await form.getByRole("button", { name: "Save" }).click();
+}
+
+test("a server setting needs the password, and is written to config.yaml", async ({ page }) => {
+  const form = await general(page);
+  await expect(form.getByText("In force (set here): 127.0.0.1")).toBeVisible();
+  const save = form.getByRole("button", { name: "Save" });
+  await expect(save).toBeDisabled();
+
+  await form.getByLabel("Log level").selectOption("debug");
+  await saveServer(form, "not-the-password-0000");
+  await expect(form.getByRole("alert")).toHaveText("the password is wrong");
+  expect(configText()).not.toMatch(/log_level/);
+  await expect(form.getByLabel("Your password")).toHaveValue("");
+
+  await saveServer(form, PASSWORD);
+  await expect.poll(configText).toMatch(/log_level: debug/);
+  await expect(page.getByRole("form", { name: "Server" }).getByRole("button", { name: "Save" }))
+    .toBeDisabled();
+
+  const again = page.getByRole("form", { name: "Server" });
+  await again.getByLabel("Log level").selectOption("info");
+  await saveServer(again, PASSWORD);
+  await expect.poll(configText).not.toMatch(/log_level/);
+});
+
+test("a change that would refuse this page is refused", async ({ page }) => {
+  const form = await general(page);
+  await form.getByLabel("Allowed hosts, one per line").fill("mcparr.example.com");
+  await saveServer(form, PASSWORD);
+  await expect(form.getByRole("alert")).toHaveText(
+    "the allowed hosts must include 127.0.0.1 you are using now",
+  );
+  expect(configText()).toMatch(/127\.0\.0\.1/);
+});
+
+test("a new port is saved for the next restart, and says so", async ({ page }) => {
+  const form = await general(page);
+  await form.getByLabel("Port").fill("9800");
+  await saveServer(form, PASSWORD);
+  await expect(page.getByRole("status")).toContainText("applies when MCParr restarts");
+  await expect.poll(configText).toMatch(/port: 9800/);
+  // Still served where it started; put it back.
+  const again = page.getByRole("form", { name: "Server" });
+  await again.getByLabel("Port").fill("9799");
+  await saveServer(again, PASSWORD);
+  await expect.poll(configText).toMatch(/port: 9799/);
+});
+
+test("a bad number is refused in the form, and nothing is sent", async ({ page }) => {
+  const form = await general(page);
+  const puts: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT") {
+      puts.push(request.url());
+    }
+  });
+  await form.getByLabel("Keep activity (days)").fill("thirty");
+  await saveServer(form, PASSWORD);
+  await expect(form.getByRole("alert")).toHaveText("Activity retention must be a whole number");
+  expect(puts).toEqual([]);
+});
+
+test("a new bearer token is shown once and only its hash is kept", async ({ page }) => {
+  await general(page);
+  const form = page.getByRole("form", { name: "Bearer token" });
+  await form.getByLabel("Your password").fill(PASSWORD);
+  await form.getByRole("button", { name: "Make a new token" }).click();
+  const shown = form.getByLabel("New bearer token");
+  await expect(shown).toBeVisible();
+  const token = (await shown.textContent()) ?? "";
+  expect(token.length).toBeGreaterThan(20);
+  await expect(form.getByText("A token is set.")).toBeVisible();
+  for (const file of everyFile(dataDir)) {
+    expect(readFileSync(file).includes(token), file).toBe(false);
+  }
+  await page.reload();
+  await expect(page.getByRole("form", { name: "Bearer token" }).getByText(token)).toHaveCount(0);
+});
+
+test("changing the login ends the session", async ({ page }) => {
+  await general(page);
+  let form = page.getByRole("form", { name: "Login" });
+  await form.getByLabel("New password (leave empty to keep it)").fill("another-password-0000");
+  await form.getByLabel("New password again").fill("different-password-0000");
+  await form.getByLabel("Your password").fill(PASSWORD);
+  await form.getByRole("button", { name: "Change the login" }).click();
+  await expect(form.getByRole("alert")).toHaveText("The new passwords do not match");
+
+  await form.getByLabel("New password (leave empty to keep it)").fill("");
+  await form.getByLabel("New password again").fill("");
+  await form.getByLabel("Username").fill("admin2");
+  await form.getByRole("button", { name: "Change the login" }).click();
+  await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
+
+  await page.getByLabel("Username").fill("admin2");
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByRole("button", { name: "Log in" }).click();
+  await page.getByRole("link", { name: "General" }).click();
+  form = page.getByRole("form", { name: "Login" });
+  await expect(form.getByLabel("Username")).toHaveValue("admin2");
+  await form.getByLabel("Username").fill("admin");
+  await form.getByLabel("Your password").fill(PASSWORD);
+  await form.getByRole("button", { name: "Change the login" }).click();
+  await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
+});
+
+test("an untouched field is sent back as loaded, and an environment list is read-only", async ({
+  page,
+}) => {
+  const server = {
+    bind: "0.0.0.0",
+    port: 9799,
+    url_base: "",
+    allowed_hosts: null,
+    allowed_origins: ["http://127.0.0.1:9799"],
+    trusted_proxies: ["192.0.2.0/24"],
+    http_transport: { enabled: true },
+    log_level: "info",
+    activity_retention_days: 30,
+    log_retention_days: 14,
+  };
+  const sent: unknown[] = [];
+  await page.route(/\/api\/v1\/settings\/general$/, async (route) => {
+    if (route.request().method() === "PUT") {
+      sent.push(route.request().postDataJSON());
+    }
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        revision: "r1",
+        server,
+        effective: {
+          allowed_hosts: { values: ["mcparr.example.com"], source: "environment" },
+          allowed_origins: { values: ["http://127.0.0.1:9799"], source: "config" },
+        },
+        restart_fields: ["bind", "port", "url_base"],
+        token_set: false,
+        username: "admin",
+      }),
+    });
+  });
+  const form = await general(page);
+  const hosts = form.getByLabel("Allowed hosts, one per line");
+  await expect(hosts).toBeDisabled();
+  await expect(hosts).toHaveValue("mcparr.example.com");
+  await expect(form.getByText("Set by MCPARR_ALLOWED_HOSTS; change it there.")).toBeVisible();
+
+  await form.getByLabel("Keep log records (days)").fill("21");
+  await saveServer(form, PASSWORD);
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]).toEqual({
+    revision: "r1",
+    server: { ...server, log_retention_days: 21 },
+    password: PASSWORD,
+  });
+});
+
+test("the theme and the date and time formats are kept in this browser", async ({ page }) => {
+  await logIn(page);
+  await page.getByRole("link", { name: "UI" }).click();
+  await page.getByRole("combobox", { name: "Theme" }).selectOption("light");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.getByLabel("Date format").selectOption("iso");
+  await page.getByLabel("Time format").selectOption("24h");
+  const iso = /^\d{4}-\d{2}-\d{2}, \d{2}:\d{2}:\d{2}$/;
+  await expect(page.getByLabel("Example time")).toHaveText(iso);
+  await page.reload();
+  await expect(page.getByLabel("Date format")).toHaveValue("iso");
+  await expect(page.getByLabel("Time format")).toHaveValue("24h");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.getByRole("combobox", { name: "Theme" }).selectOption("dark");
+});

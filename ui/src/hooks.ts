@@ -2,12 +2,21 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 // --- hash routing: the page itself never changes, so relative asset paths and the URL base hold.
 
-export type Route = "/activity" | "/instances" | "/tools" | "/system/status" | "/system/logs";
+export type Route =
+  | "/activity"
+  | "/instances"
+  | "/tools"
+  | "/settings/general"
+  | "/settings/ui"
+  | "/system/status"
+  | "/system/logs";
 export const DEFAULT_ROUTE: Route = "/system/status";
 const ROUTES: readonly Route[] = [
   "/activity",
   "/instances",
   "/tools",
+  "/settings/general",
+  "/settings/ui",
   "/system/status",
   "/system/logs",
 ];
@@ -61,10 +70,63 @@ export function useTheme(): [Theme, (theme: Theme) => void] {
   return [theme, choose];
 }
 
-// --- dates
+// --- dates and times: the browser's own formats by default, or ISO dates and a 24- or 12-hour
+// clock, kept in this browser (Settings, UI).
 
-const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
+export type DateFormat = "locale" | "iso";
+export type TimeFormat = "locale" | "24h" | "12h";
+export interface Formats {
+  date: DateFormat;
+  time: TimeFormat;
+}
+const FORMATS_KEY = "mcparr.formats";
+const DEFAULT_FORMATS: Formats = { date: "locale", time: "locale" };
 
-export function formatTime(epochSeconds: number): string {
-  return dateTime.format(new Date(epochSeconds * 1000));
+function storedFormats(): Formats {
+  try {
+    const value: unknown = JSON.parse(window.localStorage.getItem(FORMATS_KEY) ?? "null");
+    if (value !== null && typeof value === "object") {
+      const { date, time } = value as Record<string, unknown>;
+      return {
+        date: date === "iso" ? "iso" : "locale",
+        time: time === "24h" || time === "12h" ? time : "locale",
+      };
+    }
+  } catch {
+    // A value this browser cannot read falls back to the defaults.
+  }
+  return DEFAULT_FORMATS;
+}
+
+let formats: Formats = storedFormats();
+
+const localeDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+const TIME_OPTIONS: Record<TimeFormat, Intl.DateTimeFormatOptions> = {
+  locale: { timeStyle: "medium" },
+  "24h": { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" },
+  "12h": { hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true },
+};
+
+function pad(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+export function formatTime(epochSeconds: number, chosen: Formats = formats): string {
+  const when = new Date(epochSeconds * 1000);
+  const date =
+    chosen.date === "iso"
+      ? `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}`
+      : localeDate.format(when);
+  const time = new Intl.DateTimeFormat(undefined, TIME_OPTIONS[chosen.time]).format(when);
+  return `${date}, ${time}`;
+}
+
+export function useFormats(): [Formats, (next: Formats) => void] {
+  const [current, setCurrent] = useState<Formats>(formats);
+  const choose = useCallback((next: Formats) => {
+    window.localStorage.setItem(FORMATS_KEY, JSON.stringify(next));
+    formats = next;
+    setCurrent(next);
+  }, []);
+  return [current, choose];
 }
