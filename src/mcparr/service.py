@@ -13,7 +13,6 @@ handshake-era clients as a notification on their session, and to 2026-07-28 clie
 
 from __future__ import annotations
 
-import dataclasses
 import json
 import logging
 import sqlite3
@@ -37,6 +36,7 @@ from mcparr import __version__
 from mcparr.db import ActivityEntry, Database, DatabaseError
 from mcparr.health import Health, Severity
 from mcparr.kinds.base import ServiceKind
+from mcparr.logins import LoginLocks, login_gate
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import Runtime
@@ -100,6 +100,7 @@ class _Context:
         kinds: Mapping[str, ServiceKind],
         transport: httpx.AsyncBaseTransport | None,
         allowed: Mapping[str, frozenset[str]],
+        login_locks: LoginLocks,
     ) -> None:
         """``allowed`` maps a kind to the R1 rules this call may send to its instances."""
         self._runtime = runtime
@@ -107,6 +108,7 @@ class _Context:
         self._kinds = kinds
         self._transport = transport
         self._allowed = allowed
+        self._login_locks = login_locks
 
     def instances(self, kind: str) -> list[str]:
         return [i.name for i in self._runtime.config.instances if i.kind == kind and i.enabled]
@@ -127,16 +129,20 @@ class _Context:
                 f"{config.kind} instance {instance!r}: its credential is not yet confirmed for "
                 "its URL; confirm it in MCParr's interface"
             )
-        narrowed = dataclasses.replace(
-            kind.request_list,
-            rules=tuple(rule for rule in kind.request_list.rules if rule.name in allowed),
-        )
         return ServiceClient(
             instance,
             config.url,
-            narrowed,
+            kind.narrowed(allowed),
             headers=kind.headers(credentials),
             transport=self._transport,
+            login=login_gate(
+                kind,
+                instance,
+                credentials,
+                self._db,
+                self._runtime.credentials,
+                self._login_locks(instance),
+            ),
         )
 
 
@@ -176,12 +182,15 @@ class McpService:
         db: Database,
         health: Health,
         transport: httpx.AsyncBaseTransport | None = None,
+        login_locks: LoginLocks | None = None,
     ) -> None:
+        """``login_locks`` is shared with the interface's Test in a process that serves both."""
         self.runtime = runtime
         self._kinds = kinds
         self._db = db
         self._health = health
         self._transport = transport
+        self.login_locks = login_locks if login_locks is not None else LoginLocks()
         self.registry = build_registry(
             kinds,
             StackSources(
@@ -325,7 +334,12 @@ class McpService:
         except ValidationError as error:
             return _error_result(f"{spec.name}: {_validation_message(error)}"), "invalid", 0
         context = _Context(
-            self.runtime, self._db, self._kinds, self._transport, self._allowed(spec)
+            self.runtime,
+            self._db,
+            self._kinds,
+            self._transport,
+            self._allowed(spec),
+            self.login_locks,
         )
         output: ToolOutput | None = None
         message: str | None = None

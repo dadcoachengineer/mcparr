@@ -9,6 +9,7 @@ from fake_kinds import FAKE_KINDS, FAKE_SERVICE_KINDS, FAKEARR, FAKEARR_REQUESTS
 from test_service import ARR, make_setup
 
 from mcparr.kinds.base import ServiceKind, clean_version, no_headers
+from mcparr.logins import LoginLocks
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.service import _Context
 from mcparr.tools.registry import ToolError
@@ -63,7 +64,9 @@ def test_the_context_refuses_disabled_missing_and_file_instances(tmp_path: Path)
         {"instances": [{**ARR, "enabled": False}, {"kind": "fakefile", "name": "logs"}]},
     )
     allowed = {"fakearr": frozenset({"status"})}
-    context = _Context(setup.service.runtime, setup.db, FAKE_SERVICE_KINDS, None, allowed)
+    context = _Context(
+        setup.service.runtime, setup.db, FAKE_SERVICE_KINDS, None, allowed, LoginLocks()
+    )
     assert context.instances("fakearr") == []
     with pytest.raises(ToolError, match="no enabled instance"):
         context.client("main")

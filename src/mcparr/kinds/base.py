@@ -6,8 +6,9 @@ registry are tested against a fake kind.
 
 from __future__ import annotations
 
+import dataclasses
 import re
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
@@ -16,6 +17,7 @@ from pydantic import BaseModel
 
 from mcparr.config import KindSchema
 from mcparr.outbound.client import ServiceClient
+from mcparr.outbound.login import LoginForm
 from mcparr.outbound.rules import RequestList
 from mcparr.tools.registry import ToolSpec
 
@@ -62,6 +64,9 @@ class ServiceKind:
     # For a kind read from files: the paths, from an instance's options, that must be readable.
     # The interface's Test button checks them.
     paths: PathFunction | None = None
+    # For a kind that logs in before it reads (qBittorrent): its login, on its request list. Every
+    # client of an instance of the kind holds the login rule as well as its own (R1).
+    login: LoginForm | None = None
 
     def __post_init__(self) -> None:
         if self.request_list is not None and self.request_list.kind != self.schema.name:
@@ -74,6 +79,8 @@ class ServiceKind:
             raise ValueError(f"{self.schema.name}: a probe names its requests, and only a probe")
         if not set(self.probe_requests) <= self.rule_names:
             raise ValueError(f"{self.schema.name}: probe requests are not on the request list")
+        if self.login is not None and self.login.rule not in self.rule_names:
+            raise ValueError(f"{self.schema.name}: the login request is not on the request list")
         for tool in self.tools:
             if tool.service != self.schema.name:
                 raise ValueError(f"{tool.name}: belongs to {tool.service}, not {self.schema.name}")
@@ -81,6 +88,16 @@ class ServiceKind:
     @property
     def name(self) -> str:
         return self.schema.name
+
+    def narrowed(self, rules: Iterable[str]) -> RequestList:
+        """The request list holding only ``rules``, and the login if the kind has one."""
+        if self.request_list is None:
+            raise ValueError(f"{self.schema.name}: a kind read from files has no request list")
+        keep = set(rules) | ({self.login.rule} if self.login is not None else set())
+        return dataclasses.replace(
+            self.request_list,
+            rules=tuple(rule for rule in self.request_list.rules if rule.name in keep),
+        )
 
     @property
     def rule_names(self) -> frozenset[str]:
