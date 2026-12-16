@@ -1,17 +1,7 @@
 import { type FormEvent, type ReactNode, useState } from "react";
 
-import { ApiError, login, type Session, setup } from "../api";
+import { describeError as describe, login, type Session, setup } from "../api";
 import { ErrorNote } from "../components/Layout";
-
-function describe(error: unknown): string {
-  if (error instanceof ApiError) {
-    if (error.status === 429 && error.retryAfter !== null) {
-      return `${error.message} (in ${Math.ceil(error.retryAfter / 60)} min)`;
-    }
-    return error.message;
-  }
-  return "MCParr cannot be reached";
-}
 
 interface AuthProps {
   onSession: (session: Session) => void;

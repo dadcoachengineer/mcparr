@@ -1,4 +1,4 @@
-import { HeartPulse, Laptop, LogOut, Moon, ScrollText, Server, Sun } from "lucide-react";
+import { Boxes, HeartPulse, Laptop, LogOut, Moon, ScrollText, Server, Sun } from "lucide-react";
 import type { ReactNode } from "react";
 
 import type { Route, Theme } from "../hooks";
@@ -62,6 +62,16 @@ export function Layout(props: LayoutProps): ReactNode {
         </div>
       </header>
       <nav className="sidebar" aria-label="Sections">
+        <div className="nav-section">
+          <a
+            href="#/instances"
+            className={route === "/instances" ? "nav-link nav-top active" : "nav-link nav-top"}
+            aria-current={route === "/instances" ? "page" : undefined}
+          >
+            <Boxes size={16} aria-hidden />
+            Instances
+          </a>
+        </div>
         <div className="nav-section">
           <span className="nav-heading">
             <Server size={16} aria-hidden />

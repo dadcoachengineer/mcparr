@@ -2,9 +2,9 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 // --- hash routing: the page itself never changes, so relative asset paths and the URL base hold.
 
-export type Route = "/system/status" | "/system/logs";
+export type Route = "/instances" | "/system/status" | "/system/logs";
 export const DEFAULT_ROUTE: Route = "/system/status";
-const ROUTES: readonly Route[] = ["/system/status", "/system/logs"];
+const ROUTES: readonly Route[] = ["/instances", "/system/status", "/system/logs"];
 
 function readRoute(): Route {
   const path = window.location.hash.replace(/^#/, "");

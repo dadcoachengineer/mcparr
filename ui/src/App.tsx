@@ -11,6 +11,7 @@ import {
 import { Layout } from "./components/Layout";
 import { useRoute, useTheme } from "./hooks";
 import { LoginPage, SetupPage } from "./pages/Auth";
+import { InstancesPage } from "./pages/Instances";
 import { LogsPage, StatusPage } from "./pages/System";
 
 type Gate =
@@ -97,7 +98,9 @@ export function App(): ReactNode {
             });
           }}
         >
-          {route === "/system/logs" ? (
+          {route === "/instances" ? (
+            <InstancesPage />
+          ) : route === "/system/logs" ? (
             <LogsPage />
           ) : (
             <StatusPage
