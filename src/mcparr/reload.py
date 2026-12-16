@@ -14,7 +14,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import stat
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -62,10 +62,12 @@ class Reloader:
         on_change: Callable[[Runtime], None],
         health: Health,
         watch: Callable[[], Sequence[Path]] | None = None,
+        notify: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self.runtime = runtime
         self._load = load
         self._on_change = on_change
+        self._notify = notify
         self._health = health
         self._watch = watch
         self._seen = self._fingerprints(runtime.watched)
@@ -135,9 +137,16 @@ class Reloader:
         return self._apply(runtime)
 
     async def run(self, interval: float = DEFAULT_INTERVAL_SECONDS) -> None:
-        """Check forever, every ``interval`` seconds: load in a worker thread, apply on the loop."""
+        """Check forever, every ``interval`` seconds: load in a worker thread, apply on the loop.
+
+        After a new runtime is applied, ``notify`` (if given) is awaited, to tell MCP clients.
+        """
         while True:
             await anyio.sleep(interval)
             runtime = await anyio.to_thread.run_sync(self._poll)
-            if runtime is not None:
-                self._apply(runtime)
+            if runtime is None or not self._apply(runtime) or self._notify is None:
+                continue
+            try:
+                await self._notify()
+            except Exception:  # noqa: BLE001 - a lost notification must not end reloading
+                _log.exception("clients not told about the new tool list")

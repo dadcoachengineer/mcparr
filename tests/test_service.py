@@ -1,0 +1,357 @@
+"""The MCP service end to end over the SDK's in-process client, in both protocol eras."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import anyio
+import httpx
+import mcp_types as types
+import pytest
+import yaml
+from fake_kinds import FAKE_SERVICE_KINDS
+from mcp import Client
+
+from mcparr.cli import tool_names
+from mcparr.db import Database
+from mcparr.health import Health, Severity
+from mcparr.runtime import Runtime, load_runtime
+from mcparr.service import McpService
+
+pytestmark = pytest.mark.anyio
+
+FAKE_KEY = "fake-api-key-0000"
+ARR_URL = "http://192.0.2.10:8989"
+
+
+@dataclass
+class Net:
+    """A fake network: records every request that passes the guard and answers it."""
+
+    status: int = 200
+    body: dict[str, Any] = field(
+        default_factory=lambda: {"version": "4.0.20.3014", "appName": "Fake<arr>"}
+    )
+    requests: list[httpx.Request] = field(default_factory=list)
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        return httpx.Response(self.status, json=self.body)
+
+
+@dataclass
+class Setup:
+    data_dir: Path
+    db: Database
+    health: Health
+    net: Net
+    service: McpService
+
+    def load(self, *, create: bool = False) -> Runtime:
+        return load_runtime(
+            self.data_dir,
+            kinds={k: v.schema for k, v in FAKE_SERVICE_KINDS.items()},
+            tools=tool_names(FAKE_SERVICE_KINDS),
+            env={"ARR_KEY": FAKE_KEY},
+            create_credentials=create,
+        )
+
+    def write(self, data: dict[str, Any]) -> None:
+        (self.data_dir / "config.yaml").write_text(
+            yaml.safe_dump(json.loads(json.dumps(data))), encoding="utf-8"
+        )
+
+
+ARR = {
+    "kind": "fakearr",
+    "name": "main",
+    "url": ARR_URL,
+    "credential": {"api_key": {"env": "ARR_KEY"}},
+}
+
+
+def make_setup(tmp_path: Path, config: dict[str, Any], *, bind: bool = True) -> Setup:
+    (tmp_path / "config.yaml").write_text(
+        yaml.safe_dump(json.loads(json.dumps(config))), encoding="utf-8"
+    )
+    db = Database(tmp_path / "mcparr.db")
+    if bind:
+        db.confirm_binding("env:ARR_KEY", ARR_URL)
+    net = Net()
+    health = Health()
+    setup = Setup(tmp_path, db, health, net, None)  # type: ignore[arg-type]
+    setup.service = McpService(
+        runtime=setup.load(create=True),
+        kinds=FAKE_SERVICE_KINDS,
+        db=db,
+        health=health,
+        transport=httpx.MockTransport(net.handler),
+    )
+    return setup
+
+
+@pytest.fixture
+def setup(tmp_path: Path) -> Setup:
+    return make_setup(tmp_path, {"instances": [ARR, {"kind": "fakefile", "name": "logs"}]})
+
+
+def client(setup: Setup, mode: str = "legacy", **kwargs: Any) -> Client:
+    return Client(
+        setup.service.server,
+        mode=mode,
+        client_info=types.Implementation(name="test\nclient", version="1"),
+        **kwargs,
+    )
+
+
+async def names(c: Client) -> set[str]:
+    return {tool.name for tool in (await c.list_tools()).tools}
+
+
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
+async def test_tools_are_listed_read_only_with_schemas(setup: Setup, mode: str) -> None:
+    async with client(setup, mode) as c:
+        tools = (await c.list_tools()).tools
+    assert {t.name for t in tools} == {"stack_health", "fakearr_status", "fakearr_queue"}
+    for tool in tools:
+        assert tool.annotations is not None
+        assert tool.annotations.read_only_hint is True
+        assert tool.annotations.destructive_hint is False
+        assert tool.annotations.open_world_hint is False
+        assert tool.output_schema is not None
+        assert tool.input_schema["additionalProperties"] is False
+
+
+async def test_a_switched_off_tool_is_not_listed_or_callable(tmp_path: Path) -> None:
+    setup = make_setup(
+        tmp_path, {"instances": [ARR], "tools": {"overrides": {"fakearr_status": "disabled"}}}
+    )
+    async with client(setup) as c:
+        assert "fakearr_status" not in await names(c)
+        result = await c.call_tool("fakearr_status", {"instance": "main"})
+    assert result.is_error
+    assert setup.net.requests == []
+    [entry] = setup.db.recent_activity()
+    assert entry.outcome == "refused"
+
+
+async def test_tools_of_a_kind_without_an_enabled_instance_are_not_listed(tmp_path: Path) -> None:
+    setup = make_setup(tmp_path, {"instances": [{**ARR, "enabled": False}]})
+    async with client(setup) as c:
+        assert await names(c) == {"stack_health"}
+
+
+async def test_a_switched_on_tool_without_an_instance_raises_a_health_message(
+    tmp_path: Path,
+) -> None:
+    setup = make_setup(tmp_path, {"tools": {"overrides": {"fakearr_status": "enabled"}}})
+    [message] = setup.health.messages()
+    assert message.key == "tool:fakearr_status"
+
+
+async def test_a_call_returns_structured_and_text_content_and_is_recorded(setup: Setup) -> None:
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {"instance": "main"})
+    assert not result.is_error
+    assert result.structured_content == {
+        "instance": "main",
+        "version": "4.0.20.3014",
+        "name": "<<untrusted:fakearr.app_name>>Fake&lt;arr&gt;<</>>",
+    }
+    assert isinstance(result.content[0], types.TextContent)
+    [request] = setup.net.requests
+    assert request.url.path == "/api/v3/system/status"
+    assert request.headers["x-api-key"] == FAKE_KEY
+    [entry] = setup.db.recent_activity()
+    assert (entry.tool, entry.instance, entry.outcome, entry.client) == (
+        "fakearr_status",
+        "main",
+        "ok",
+        "test client",
+    )
+    assert entry.result_bytes > 0
+    assert json.loads(entry.arguments) == {"instance": "main"}
+
+
+async def test_no_credential_is_sent_before_its_origin_is_confirmed(tmp_path: Path) -> None:
+    setup = make_setup(tmp_path, {"instances": [ARR]}, bind=False)
+    assert [m.key for m in setup.health.messages()] == ["binding:main"]
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {"instance": "main"})
+    assert result.is_error
+    assert "not yet confirmed" in result.content[0].text  # type: ignore[union-attr]
+    assert setup.net.requests == []
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {},
+        {"instance": "main", "extra": 1},
+        {"instance": "../main"},
+        {"instance": "main?apikey=x"},
+        {"instance": 7},
+    ],
+)
+async def test_invalid_arguments_are_refused_before_any_request(
+    setup: Setup, arguments: dict[str, Any]
+) -> None:
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", arguments)
+    assert result.is_error
+    assert "invalid arguments" in result.content[0].text  # type: ignore[union-attr]
+    assert setup.net.requests == []
+    assert setup.db.recent_activity()[0].outcome == "invalid"
+
+
+async def test_recorded_arguments_are_redacted(setup: Setup) -> None:
+    async with client(setup) as c:
+        await c.call_tool("fakearr_status", {"instance": "x", "apikey": FAKE_KEY})
+    [entry] = setup.db.recent_activity()
+    assert FAKE_KEY not in entry.arguments
+
+
+async def test_a_service_error_names_no_url(setup: Setup) -> None:
+    setup.net.status = 500
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {"instance": "main"})
+    text = result.content[0].text  # type: ignore[union-attr]
+    assert result.is_error
+    assert "HTTP 500" in text
+    assert "192.0.2.10" not in text
+    assert "/api" not in text
+
+
+async def test_an_unexpected_failure_shows_no_exception_text(
+    setup: Setup, caplog: pytest.LogCaptureFixture
+) -> None:
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_queue", {"instance": "main", "id": 3})
+    text = result.content[0].text  # type: ignore[union-attr]
+    assert result.is_error
+    assert text == "fakearr_queue: internal error; see MCParr's log"
+    assert setup.db.recent_activity()[0].outcome == "error"
+
+
+async def test_an_unknown_instance_is_a_tool_error(setup: Setup) -> None:
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {"instance": "other"})
+    assert result.is_error
+    assert "no enabled fakearr instance" in result.content[0].text  # type: ignore[union-attr]
+
+
+async def test_stack_health(setup: Setup) -> None:
+    async with client(setup) as c:
+        result = await c.call_tool("stack_health", {})
+    assert result.structured_content is not None
+    instances = {i["instance"]: i for i in result.structured_content["instances"]}
+    assert instances["main"]["state"] == "ok"
+    assert instances["main"]["version"] == "4.0.20.3014"
+    assert instances["logs"]["state"] == "file_source"
+    assert [r.url.path for r in setup.net.requests] == ["/api/v3/system/status"]
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "state", "version"),
+    [
+        (500, {}, "error", None),
+        (200, {"version": "<script>"}, "ok", None),
+        (200, ["not", "a", "dict"], "ok", None),
+    ],
+)
+async def test_stack_health_reports_failures_and_drops_odd_versions(
+    setup: Setup, status: int, body: Any, state: str, version: str | None
+) -> None:
+    setup.net.status = status
+    setup.net.body = body
+    async with client(setup) as c:
+        result = await c.call_tool("stack_health", {})
+    assert result.structured_content is not None
+    main = result.structured_content["instances"][0]
+    assert (main["state"], main["version"]) == (state, version)
+
+
+async def test_stack_health_on_an_unbound_disabled_and_unreachable_stack(tmp_path: Path) -> None:
+    second = {**ARR, "name": "second", "url": "http://192.0.2.11:8989"}
+    setup = make_setup(
+        tmp_path, {"instances": [ARR, second, {**ARR, "name": "off", "enabled": False}]}
+    )
+
+    def unreachable(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused at http://192.0.2.10:8989")
+
+    setup.service._transport = httpx.MockTransport(unreachable)
+    async with client(setup) as c:
+        result = await c.call_tool("stack_health", {})
+    assert result.structured_content is not None
+    states = {i["instance"]: i["state"] for i in result.structured_content["instances"]}
+    assert states == {"main": "unreachable", "second": "not_confirmed", "off": "disabled"}
+    messages = result.structured_content["messages"]
+    assert messages == [
+        {
+            "severity": "warning",
+            "message": "instance second: its credential is not confirmed for its URL, so "
+            "nothing is sent to it",
+        }
+    ]
+    assert "192.0.2" not in json.dumps(result.structured_content)
+
+
+async def test_a_bad_json_body_is_reported_without_detail(setup: Setup) -> None:
+    def garbage(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"not json")
+
+    setup.service._transport = httpx.MockTransport(garbage)
+    async with client(setup) as c:
+        result = await c.call_tool("stack_health", {})
+    assert result.structured_content is not None
+    assert result.structured_content["instances"][0]["state"] == "error"
+
+
+async def test_legacy_clients_are_told_when_the_tool_list_changes(setup: Setup) -> None:
+    received: list[str] = []
+
+    async def on_message(message: Any) -> None:
+        if isinstance(message, types.ToolListChangedNotification):
+            received.append(message.method)
+
+    async with client(setup, "legacy", message_handler=on_message) as c:
+        assert "fakearr_status" in await names(c)
+        setup.write({"instances": [ARR], "tools": {"default": "disabled"}})
+        setup.service.use(setup.load())
+        await setup.service.notify_tools_changed()
+        with anyio.fail_after(5):
+            while "notifications/tools/list_changed" not in received:
+                await anyio.sleep(0.01)
+        assert await names(c) == set()
+
+
+async def test_modern_clients_are_told_on_their_listen_stream(setup: Setup) -> None:
+    async with client(setup, "auto") as c:
+        async with c.listen(tools_list_changed=True) as subscription:
+            setup.service.use(setup.load())
+            await setup.service.notify_tools_changed()
+            with anyio.fail_after(5):
+                event = await subscription.__anext__()
+        assert type(event).__name__ == "ToolsListChanged"
+
+
+async def test_a_closed_legacy_session_is_forgotten(setup: Setup) -> None:
+    async with client(setup) as c:
+        await c.list_tools()
+    await setup.service.notify_tools_changed()
+    await setup.service.notify_tools_changed()
+
+
+def test_health_and_severity_types_line_up() -> None:
+    assert {s.value for s in Severity} == {"warning", "error"}
+
+
+async def test_the_server_announces_tool_list_changes(setup: Setup) -> None:
+    assert setup.service.server.create_initialization_options().capabilities.tools is not None
+    capabilities = setup.service.initialization_options().capabilities
+    assert capabilities.tools is not None
+    assert capabilities.tools.list_changed is True

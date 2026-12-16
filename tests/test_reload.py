@@ -256,3 +256,37 @@ def test_a_config_swapped_for_a_fifo_is_refused_without_blocking(harness: Harnes
     os.mkfifo(path)
     assert harness.reloader.check() is False
     assert "not a regular file" in harness.health.messages()[0].message
+
+
+@pytest.mark.anyio
+async def test_notify_follows_a_successful_apply_only(harness: Harness) -> None:
+    calls: list[str] = []
+    fail_apply = True
+
+    def on_change(runtime: Runtime) -> None:
+        if fail_apply:
+            raise ValueError("not applied")
+        harness.applied.append(runtime)
+
+    async def notify() -> None:
+        calls.append("notify")
+        raise RuntimeError("client gone")
+
+    harness.reloader._on_change = on_change
+    harness.reloader._notify = notify
+    with anyio.move_on_after(2):
+        async with anyio.create_task_group() as group:
+            group.start_soon(harness.reloader.run, 0.01)
+            harness.write({"server": {"log_level": "error"}})
+            while not harness.health.messages():
+                await anyio.sleep(0.01)
+            assert calls == []
+            fail_apply = False
+            harness.write({"server": {"log_level": "warning"}})
+            while len(calls) < 1:
+                await anyio.sleep(0.01)
+            harness.write({"server": {"log_level": "debug"}})
+            while len(calls) < 2:
+                await anyio.sleep(0.01)
+            group.cancel_scope.cancel()
+    assert calls == ["notify", "notify"]
