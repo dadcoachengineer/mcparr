@@ -41,3 +41,28 @@ def read_regular(path: Path, max_bytes: int) -> bytes:
     if size > max_bytes:
         raise FileTooLargeError(f"{path.name} is larger than {max_bytes} bytes")
     return b"".join(chunks)
+
+
+def read_tail(path: Path, max_bytes: int) -> tuple[bytes, bool]:
+    """The last ``max_bytes`` of the regular file at ``path``, and whether it began earlier.
+
+    A log is read from its end: the most recent records are there, and a file of any size costs
+    at most ``max_bytes``. Raises OSError (FileNotFoundError, NotRegularFileError, ...).
+    """
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise NotRegularFileError(f"{path.name} is not a regular file")
+        start = max(0, os.fstat(fd).st_size - max_bytes)
+        os.lseek(fd, start, os.SEEK_SET)
+        chunks: list[bytes] = []
+        size = 0
+        while size < max_bytes:
+            chunk = os.read(fd, max_bytes - size)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+    finally:
+        os.close(fd)
+    return b"".join(chunks), start > 0

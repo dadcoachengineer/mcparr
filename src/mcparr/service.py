@@ -20,6 +20,7 @@ import sqlite3
 import time
 import weakref
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any, Final
 
 import anyio
@@ -31,7 +32,7 @@ from mcp.server.lowlevel.server import NotificationOptions, Server
 from mcp.server.models import InitializationOptions
 from mcp.server.subscriptions import InMemorySubscriptionBus, ListenHandler, ToolsListChanged
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from mcparr import __version__
 from mcparr.db import ActivityEntry, Database, DatabaseError
@@ -110,6 +111,18 @@ class _Context:
 
     def instances(self, kind: str) -> list[str]:
         return [i.name for i in self._runtime.config.instances if i.kind == kind and i.enabled]
+
+    def files(self, instance: str) -> list[Path]:
+        config = next((i for i in self._runtime.config.instances if i.name == instance), None)
+        if config is None or not config.enabled:
+            raise ToolError(f"no enabled instance named {instance!r}")
+        kind = self._kinds[config.kind]
+        if kind.paths is None:
+            raise ToolError(f"{config.kind} instance {instance!r} is not read from files")
+        if config.kind not in self._allowed:
+            raise ToolError(f"this tool does not read {config.kind} instances")
+        options: BaseModel = kind.schema.options.model_validate(dict(config.options))
+        return list(kind.paths(options))
 
     def client(self, instance: str) -> ServiceClient:
         config = next((i for i in self._runtime.config.instances if i.name == instance), None)

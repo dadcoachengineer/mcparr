@@ -10,13 +10,14 @@ from mcparr.kinds.bazarr import BAZARR
 from mcparr.kinds.flaresolverr import FLARESOLVERR
 from mcparr.kinds.mousehole import MOUSEHOLE
 from mcparr.kinds.prowlarr import PROWLARR
+from mcparr.kinds.qbitmanage import QBITMANAGE
 from mcparr.kinds.radarr import RADARR
 from mcparr.kinds.sonarr import SONARR
 
 KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
     {
         kind.name: kind
-        for kind in (SONARR, RADARR, BAZARR, PROWLARR, AUTOBRR, FLARESOLVERR, MOUSEHOLE)
+        for kind in (SONARR, RADARR, BAZARR, PROWLARR, AUTOBRR, FLARESOLVERR, MOUSEHOLE, QBITMANAGE)
     }
 )
 

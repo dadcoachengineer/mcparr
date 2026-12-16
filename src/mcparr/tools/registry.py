@@ -11,8 +11,9 @@ so a tool that breaks a rule stops startup (R6) instead of reaching a client:
   pattern, and no property is named like a URL, a path, a query or a command. A free-text string
   (a title to find in stored data) must be marked as such.
 - R7: no tool is named for the configuration, a credential, the allowlist or the log settings, and a
-  tool's function receives only a :class:`ToolContext`, which offers instance names and guarded
-  service clients and nothing that changes MCParr.
+  tool's function receives only a :class:`ToolContext`, which offers instance names, guarded
+  service clients and the paths of a file-read instance (set by its administrator), and nothing
+  that changes MCParr.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from __future__ import annotations
 import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Final, Protocol
 
 from pydantic import BaseModel, ConfigDict
@@ -96,6 +98,11 @@ class ToolContext(Protocol):
         """A guarded client for ``instance``; raises :class:`ToolError` if it cannot be used."""
         ...
 
+    def files(self, instance: str) -> list[Path]:
+        """The files of a file-read ``instance``, from the options its administrator set (never
+        from a tool's arguments, R3); raises :class:`ToolError` if it cannot be used."""
+        ...
+
 
 type ToolFunction = Callable[[ToolContext, Any], Awaitable[ToolOutput]]
 
@@ -126,7 +133,12 @@ class RegistryError(ValueError):
 def check_name(name: str) -> None:
     if not _NAME.fullmatch(name):
         raise RegistryError(f"{name}: a tool name is <service>_<thing> in lower case")
-    words = set(name.split("_"))
+    parts = name.split("_")
+    # "last_run" (qbit_manage's last run, PRD section 4) names a past run: there, and only there,
+    # "run" is a noun. Any other "run", "runs" or "run_last" is still a verb.
+    words = {
+        w for i, w in enumerate(parts) if not (w == "run" and i > 0 and parts[i - 1] == "last")
+    }
     # A verb's plain, -s and -es forms all count: sonarr_deletes is as much a write as delete.
     stems = (
         words
@@ -135,7 +147,7 @@ def check_name(name: str) -> None:
     )
     if stems & _WRITE_WORDS:
         raise RegistryError(f"{name}: tool names cannot be write verbs (R2)")
-    if words & _SETTINGS_WORDS:
+    if set(parts) & _SETTINGS_WORDS:
         raise RegistryError(f"{name}: no tool reads or changes MCParr's settings (R7)")
 
 

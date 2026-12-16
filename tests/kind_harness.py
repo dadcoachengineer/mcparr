@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 import json
 from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -32,8 +33,10 @@ class FakeContext(ToolContext):
         tool: ToolSpec,
         answers: Mapping[str, Answer],
         instances: Sequence[str] = ("main",),
+        files: Sequence[Path] = (),
     ) -> None:
         self._kind = kind
+        self._files = list(files)
         self._tool = tool
         self._answers = answers
         self._instances = list(instances)
@@ -41,6 +44,13 @@ class FakeContext(ToolContext):
 
     def instances(self, kind: str) -> list[str]:
         return list(self._instances) if kind == self._kind.name else []
+
+    def files(self, instance: str) -> list[Path]:
+        if instance not in self._instances:
+            raise ToolError(f"no enabled instance named {instance!r}")
+        if self._kind.paths is None:
+            raise ToolError(f"{self._kind.name} instance {instance!r} is not read from files")
+        return list(self._files)
 
     def client(self, instance: str) -> ServiceClient:
         if instance not in self._instances:
@@ -81,9 +91,10 @@ async def call(
     answers: Mapping[str, Answer],
     arguments: Mapping[str, Any] | None = None,
     instances: Sequence[str] = ("main",),
+    files: Sequence[Path] = (),
 ) -> tuple[ToolOutput, FakeContext]:
     spec = tool(kind, name)
-    context = FakeContext(kind, spec, answers, instances)
+    context = FakeContext(kind, spec, answers, instances, files)
     # As the server does: arguments arrive as JSON and are validated as JSON.
     model: BaseModel = spec.input_model.model_validate_json(json.dumps(dict(arguments or {})))
     output = await spec.run(context, model)
