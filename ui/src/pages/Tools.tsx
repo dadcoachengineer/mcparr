@@ -16,26 +16,35 @@ import { ErrorNote, PageToolbar } from "../components/Layout";
 // The Tools page (PRD section 7): every tool, the requests it may send (the R1 list its client
 // holds, read-only), and a switch per tool, which is the allowlist.
 
-function overridesFor(
-  defaultSwitch: Switch,
-  switches: Record<string, boolean>,
-): Record<string, Switch> {
-  const byDefault = defaultSwitch === "enabled";
+// Each tool either follows the default (null) or has its own override, as config.yaml has it. The
+// default moves only the tools that follow it; an override is kept as stored until the
+// administrator flips that tool.
+type Overrides = Record<string, Switch | null>;
+
+function overridesOf(list: ToolList): Overrides {
+  return Object.fromEntries(list.tools.map((tool) => [tool.name, tool.override]));
+}
+
+function stored(overrides: Overrides): Record<string, Switch> {
   return Object.fromEntries(
-    Object.entries(switches)
-      .filter(([, on]) => on !== byDefault)
-      .map(([name, on]): [string, Switch] => [name, on ? "enabled" : "disabled"]),
+    Object.entries(overrides).filter((entry): entry is [string, Switch] => entry[1] !== null),
   );
 }
 
-function switchesOf(list: ToolList): Record<string, boolean> {
-  return Object.fromEntries(list.tools.map((tool) => [tool.name, tool.enabled]));
+// Flipping a tool: back to its stored override if that is what it now shows, else following the
+// default if that is what it now shows, else its own override.
+function flipped(tool: ToolView, on: boolean, defaultSwitch: Switch): Switch | null {
+  const chosen: Switch = on ? "enabled" : "disabled";
+  if (tool.override === chosen) {
+    return chosen;
+  }
+  return chosen === defaultSwitch ? null : chosen;
 }
 
 export function ToolsPage(): ReactNode {
   const [list, setList] = useState<ToolList | null>(null);
   const [defaultSwitch, setDefaultSwitch] = useState<Switch>("enabled");
-  const [switches, setSwitches] = useState<Record<string, boolean>>({});
+  const [overrides, setOverrides] = useState<Overrides>({});
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -43,7 +52,7 @@ export function ToolsPage(): ReactNode {
   const show = useCallback((loaded: ToolList): void => {
     setList(loaded);
     setDefaultSwitch(loaded.default ?? "enabled");
-    setSwitches(switchesOf(loaded));
+    setOverrides(overridesOf(loaded));
     setError(loaded.error ?? null);
   }, []);
 
@@ -63,12 +72,12 @@ export function ToolsPage(): ReactNode {
     if (list === null) {
       return false;
     }
-    const saved = switchesOf(list);
+    const saved = overridesOf(list);
     return (
       defaultSwitch !== (list.default ?? "enabled") ||
-      Object.entries(switches).some(([name, on]) => saved[name] !== on)
+      Object.entries(overrides).some(([name, value]) => saved[name] !== value)
     );
-  }, [list, defaultSwitch, switches]);
+  }, [list, defaultSwitch, overrides]);
 
   async function save(): Promise<void> {
     if (list === null || list.revision === null) {
@@ -79,7 +88,7 @@ export function ToolsPage(): ReactNode {
       show(
         await saveTools(list.revision, {
           default: defaultSwitch,
-          overrides: overridesFor(defaultSwitch, switches),
+          overrides: stored(overrides),
         }),
       );
     } catch (caught) {
@@ -94,16 +103,6 @@ export function ToolsPage(): ReactNode {
     }
   }
 
-  // A new default moves every tool that was following it.
-  function chooseDefault(next: Switch): void {
-    const was = defaultSwitch === "enabled";
-    setSwitches((current) =>
-      Object.fromEntries(
-        Object.entries(current).map(([name, on]) => [name, on === was ? next === "enabled" : on]),
-      ),
-    );
-    setDefaultSwitch(next);
-  }
 
   const services = useMemo(() => {
     const groups = new Map<string, ToolView[]>();
@@ -122,7 +121,7 @@ export function ToolsPage(): ReactNode {
             name="default"
             value={defaultSwitch}
             disabled={list?.revision == null}
-            onChange={(event) => chooseDefault(event.target.value as Switch)}
+            onChange={(event) => setDefaultSwitch(event.target.value as Switch)}
           >
             <option value="enabled">on</option>
             <option value="disabled">off</option>
@@ -162,7 +161,8 @@ export function ToolsPage(): ReactNode {
             <tbody>
               {group.map((tool) => {
                 const expanded = open.has(tool.name);
-                const on = switches[tool.name] ?? tool.enabled;
+                const override = overrides[tool.name] ?? null;
+                const on = (override ?? defaultSwitch) === "enabled";
                 return (
                   <Fragment key={tool.name}>
                     <tr>
@@ -172,16 +172,15 @@ export function ToolsPage(): ReactNode {
                           aria-label={`Offer ${tool.name}`}
                           checked={on}
                           disabled={list?.revision == null}
-                          onChange={(event) =>
-                            setSwitches((current) => ({
-                              ...current,
-                              [tool.name]: event.target.checked,
-                            }))
-                          }
+                          onChange={(event) => {
+                            const value = flipped(tool, event.target.checked, defaultSwitch);
+                            setOverrides((current) => ({ ...current, [tool.name]: value }));
+                          }}
                         />
                       </td>
                       <td>
                         <code>{tool.name}</code>
+                        {override !== null && <span className="pill">own setting</span>}
                         {on && !tool.has_instance && (
                           <span className="pill pill-warning">no enabled instance</span>
                         )}

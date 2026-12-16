@@ -1,5 +1,5 @@
 import { RefreshCw } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { type ActivityEntry, type ActivityFilter, activity, describeError } from "../api";
 import { ErrorNote, PageToolbar } from "../components/Layout";
@@ -32,17 +32,35 @@ export function ActivityPage(): ReactNode {
   });
   const [next, setNext] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  // Only the latest request may change the list: a slower answer to an earlier filter or page is
+  // dropped, so rows are never shown under a filter they do not match, nor added twice.
+  const latest = useRef(0);
 
   const load = useCallback(
     async (before: number | null): Promise<void> => {
+      const id = ++latest.current;
+      setLoading(true);
+      if (before === null) {
+        setNext(null);
+      }
       try {
         const page = await activity(filters, before);
+        if (id !== latest.current) {
+          return;
+        }
         setEntries((shown) => (before === null ? page.entries : [...shown, ...page.entries]));
         setValues(page.values);
         setNext(page.next_before);
         setError(null);
       } catch (caught) {
-        setError(describeError(caught));
+        if (id === latest.current) {
+          setError(describeError(caught));
+        }
+      } finally {
+        if (id === latest.current) {
+          setLoading(false);
+        }
       }
     },
     [filters],
@@ -61,9 +79,10 @@ export function ActivityPage(): ReactNode {
             <select
               name={name}
               value={filters[name] ?? ""}
-              onChange={(event) =>
-                setFilters((current) => ({ ...current, [name]: event.target.value }))
-              }
+              onChange={(event) => {
+                setEntries([]);
+                setFilters((current) => ({ ...current, [name]: event.target.value }));
+              }}
             >
               <option value="">all</option>
               {values[name].map((value) => (
@@ -121,7 +140,12 @@ export function ActivityPage(): ReactNode {
           </table>
         )}
         {next !== null && (
-          <button type="button" className="more" onClick={() => void load(next)}>
+          <button
+            type="button"
+            className="more"
+            disabled={loading}
+            onClick={() => void load(next)}
+          >
             Load older calls
           </button>
         )}
