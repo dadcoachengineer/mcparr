@@ -1,0 +1,551 @@
+"""autobrr (PRD sections 4 and 5): IRC health, filters, and what happened to each release.
+
+Every request reads autobrr's database or its in-memory IRC state, through its API
+(``internal/http``, branch ``develop``, commit 3ee8a2f, read 2026-12-16) with an ``X-API-Token``
+header (``internal/http/middleware.go``). Since v1.91.0 an API key can be limited to read access
+per resource; these requests need ``read`` on config, irc, filters and releases:
+
+- ``GET /api/config``: the version (and settings, which are not returned);
+- ``GET /api/irc``: each network's and channel's connection state (``GetNetworksWithHealth``);
+- ``GET /api/filters`` and ``GET /api/filters/{id}``: the filters, and one filter's match fields
+  and actions;
+- ``GET /api/release``: releases, newest first, with each filter and push outcome.
+
+This is why PRD rule R1 exists: no filter test (``POST /api/filters/external/test``), no indexer or
+download client test, no IRC command, restart or announce, and no release retry is on the list.
+Never returned: an IRC network's server, port, password, nick, NickServ account, invite command,
+bouncer or proxy. A connection error's text, which autobrr builds from them, has each of their
+values removed (an invite command also word by word) and anything shaped like a host name masked;
+a port number in it stays; a filter's external filters (an exec
+command, a webhook's data and headers) and notifications; an action's download client and
+settings; a release's ``download_url`` and ``info_url`` (each can hold a passkey) and torrent ids.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping
+from enum import StrEnum
+from typing import Any, Final
+
+from pydantic import Field
+
+from mcparr.config import KindSchema
+from mcparr.kinds.base import Probe, ServiceKind, clean_version
+from mcparr.kinds.common import (
+    InstanceInput,
+    Paged,
+    PagedInput,
+    as_dict,
+    as_list,
+    choose_instance,
+    flag,
+    get_json,
+    message,
+    number,
+    read,
+    text,
+    when,
+    whole,
+    word,
+)
+from mcparr.kinds.servarr import NoOptions
+from mcparr.outbound.client import ServiceClient
+from mcparr.outbound.rules import RequestList, RequestRule
+from mcparr.safety.fence import clean_text
+from mcparr.safety.redact import REDACTED, redact
+from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput, ToolSpec
+
+KIND: Final = "autobrr"
+MAX_ERRORS: Final = 5
+REDACTED_HOST: Final = "[REDACTED-HOST]"
+# A DNS name: two or more labels, the last one letters (a TLS error can name a certificate's host).
+_HOST: Final = re.compile(
+    r"(?<![A-Za-z0-9.-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}"
+    r"(?![A-Za-z0-9-])"
+)
+# The fields of an IRC network (``domain.IrcNetworkWithHealth``) that identify it or its account.
+_NETWORK_SECRETS: Final = (
+    "server", "pass", "nick", "current_nick", "preferred_nick", "invite_command", "bouncer_addr",
+)  # fmt: skip
+_NESTED_SECRETS: Final = {
+    "auth": ("account", "password"),
+    "proxy": ("name", "addr", "user", "pass"),
+}
+# An invite command (``PRIVMSG Bot !invite user key``) is also split into its words, because a
+# rejection names the bot and can echo the key (internal/irc/handler.go). These words are IRC
+# verbs, not secrets, and are left in the text.
+_INVITE_SPLIT: Final = re.compile(r"[\s;,]+")
+_IRC_VERBS: Final = frozenset({"privmsg", "notice", "msg", "/msg", "invite", "!invite"})
+
+SCHEMA: Final = KindSchema(
+    name=KIND,
+    credential_parts=frozenset({"api_key"}),
+    required_parts=frozenset({"api_key"}),
+    options=NoOptions,
+)
+
+REQUESTS: Final = RequestList(
+    kind=KIND,
+    rules=(
+        RequestRule("config", "GET", "/api/config"),
+        RequestRule("irc", "GET", "/api/irc"),
+        RequestRule("filters", "GET", "/api/filters"),
+        RequestRule("filter", "GET", "/api/filters/{id:int}"),
+        RequestRule(
+            "releases",
+            "GET",
+            "/api/release",
+            fixed_query={"offset": "0"},
+            free_query=frozenset({"limit", "push_status"}),
+        ),
+    ),
+)
+
+
+def headers(credentials: Mapping[str, str]) -> Mapping[str, str]:
+    return {"X-API-Token": credentials["api_key"]}
+
+
+async def probe(client: ServiceClient) -> Probe:
+    config = as_dict(await get_json(client, "config"), KIND, client.instance)
+    return Probe(version=clean_version(config.get("version")))
+
+
+def _time(value: object) -> str | None:
+    """A Go ``time.Time``; its zero value (year 1) means never."""
+    moment = when(value)
+    return None if moment is None or moment.startswith("0001-") else moment
+
+
+def _secrets(network: Mapping[str, Any]) -> list[str]:
+    """The values of a network's identifying fields, longest first."""
+    found = [network.get(key) for key in _NETWORK_SECRETS]
+    for key, names in _NESTED_SECRETS.items():
+        nested = network.get(key)
+        if isinstance(nested, dict):
+            found.extend(nested.get(name) for name in names)
+    invite = network.get("invite_command")
+    if isinstance(invite, str):
+        found.extend(w for w in _INVITE_SPLIT.split(invite) if w.casefold() not in _IRC_VERBS)
+    cleaned = (clean_text(v) for v in found if isinstance(v, str))
+    return sorted({v for v in cleaned if v.strip()}, key=len, reverse=True)
+
+
+def _scrub(value: str, secrets: Iterable[str]) -> str:
+    for secret in secrets:
+        pattern = re.escape(secret)
+        if len(secret) < 4:
+            pattern = rf"(?<![A-Za-z0-9]){pattern}(?![A-Za-z0-9])"
+        value = re.sub(pattern, REDACTED, value, flags=re.IGNORECASE)
+    return value
+
+
+def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]:
+    secrets = list(secrets)
+    texts = (v for v in (value if isinstance(value, list) else []) if isinstance(v, str))
+    # In this order: invisible characters out, so none can split a secret; each secret out of the
+    # raw text, whole, whatever its shape (a proxy URL); then the redactor, so an address or a URL
+    # is masked whole before a host name in it is; then what still looks like a host name.
+    found = (
+        message(KIND, field, _HOST.sub(REDACTED_HOST, redact(_scrub(clean_text(v), secrets))))
+        for v in texts
+    )
+    return [error for error in found if error is not None][:MAX_ERRORS]
+
+
+# --- autobrr_irc ----------------------------------------------------------------------------------
+
+
+class Channel(ToolItem):
+    name: str | None
+    enabled: bool | None
+    state: str | None
+    monitoring: bool | None
+    monitoring_since: str | None
+    last_announce: str | None
+    errors: list[str]
+
+
+class Network(ToolItem):
+    id: int | None
+    name: str | None
+    enabled: bool | None
+    connected: bool | None
+    connected_since: str | None
+    healthy: bool | None
+    errors: list[str]
+    channels: list[Channel]
+
+
+class Irc(ToolOutput):
+    instance: str
+    networks: list[Network]
+
+    def text(self) -> str:
+        unhealthy = sum(1 for n in self.networks if n.enabled and not n.healthy)
+        lines = [
+            f"{KIND} {self.instance}: {len(self.networks)} IRC networks, {unhealthy} unhealthy"
+        ]
+        for n in self.networks:
+            state = "connected" if n.connected else "not connected"
+            if not n.enabled:
+                state = "disabled"
+            lines.append(f"{n.name}: {state}, healthy {n.healthy}")
+            for c in n.channels:
+                lines.append(f"  {c.name}: {c.state or ''}, last announce {c.last_announce}")
+        return "\n".join(lines)
+
+
+def _channel(item: Mapping[str, Any], secrets: list[str]) -> Channel:
+    return Channel(
+        name=text(KIND, "channel.name", item.get("name")),
+        enabled=flag(item.get("enabled")),
+        state=word(item.get("state")),
+        monitoring=flag(item.get("monitoring")),
+        monitoring_since=_time(item.get("monitoring_since")),
+        last_announce=_time(item.get("last_announce")),
+        errors=_errors("channel.error", item.get("connection_errors"), secrets),
+    )
+
+
+async def irc(context: ToolContext, arguments: InstanceInput) -> Irc:
+    instance = choose_instance(context, KIND, arguments.instance)
+    listed = as_list(await read(context, instance, "irc"), KIND, instance)
+    networks = []
+    for item in listed:
+        if not isinstance(item, dict):
+            continue
+        channels = item.get("channels")
+        secrets = _secrets(item)
+        networks.append(
+            Network(
+                id=whole(item.get("id")),
+                name=text(KIND, "network.name", item.get("name")),
+                enabled=flag(item.get("enabled")),
+                connected=flag(item.get("connected")),
+                connected_since=_time(item.get("connected_since")),
+                healthy=flag(item.get("healthy")),
+                errors=_errors("network.error", item.get("connection_errors"), secrets),
+                channels=[
+                    _channel(c, secrets)
+                    for c in (channels if isinstance(channels, list) else [])
+                    if isinstance(c, dict)
+                ],
+            )
+        )
+    return Irc(instance=instance, networks=networks)
+
+
+# --- autobrr_filters ------------------------------------------------------------------------------
+
+# The match fields of ``domain.Filter`` (internal/domain/filter.go) that are returned when set.
+# Not here: ``external`` (exec commands, webhooks), ``actions`` (projected below),
+# ``notifications``, ``indexers`` (names only, below), and the bookkeeping fields.
+MATCH_FIELDS: Final = (
+    "min_size", "max_size", "delay", "max_downloads", "max_downloads_unit",
+    "match_releases", "except_releases", "use_regex", "match_release_groups",
+    "except_release_groups", "announce_types", "scene", "origins", "except_origins", "bonus",
+    "freeleech", "freeleech_percent", "smart_episode", "shows", "seasons", "episodes",
+    "resolutions", "codecs", "sources", "containers", "match_hdr", "except_hdr", "match_other",
+    "except_other", "years", "months", "days", "artists", "albums", "match_release_types",
+    "except_release_types", "formats", "quality", "media", "perfect_flac", "cue", "log",
+    "log_score", "match_categories", "except_categories", "match_uploaders", "except_uploaders",
+    "match_record_labels", "except_record_labels", "match_language", "except_language", "tags",
+    "except_tags", "tags_any", "except_tags_any", "tags_match_logic", "except_tags_match_logic",
+    "match_release_tags", "except_release_tags", "use_regex_release_tags", "match_description",
+    "except_description", "use_regex_description", "min_seeders", "max_seeders", "min_leechers",
+    "max_leechers",
+)  # fmt: skip
+MAX_LIST: Final = 50
+
+type MatchValue = bool | int | float | str | list[str]
+
+
+class FiltersInput(PagedInput):
+    id: int | None = Field(
+        default=None, ge=1, le=2_000_000_000, description="One filter's match fields and actions"
+    )
+
+
+class Action(ToolItem):
+    name: str | None
+    type: str | None
+    enabled: bool | None
+
+
+class Filter(ToolItem):
+    id: int | None
+    name: str | None
+    enabled: bool | None
+    priority: int | None
+    indexers: list[str]
+    actions_count: int | None
+    actions_enabled_count: int | None
+    # Only for one filter, read by its id.
+    match: dict[str, MatchValue] | None = None
+    actions: list[Action] | None = None
+
+
+class Filters(Paged):
+    items: list[Filter]
+
+    def text(self) -> str:
+        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} filters"]
+        for f in self.items:
+            state = "enabled" if f.enabled else "disabled"
+            lines.append(f"{f.id} {f.name} ({state}, priority {f.priority})")
+            for key, value in (f.match or {}).items():
+                lines.append(f"  {key}: {value}")
+            for a in f.actions or []:
+                lines.append(f"  action {a.name} ({a.type}, enabled {a.enabled})")
+        return "\n".join(lines)
+
+
+def _match_value(key: str, value: object) -> MatchValue | None:
+    """A set match field: a true flag, a non-zero number, non-empty text or a non-empty list."""
+    if isinstance(value, bool):
+        return True if value else None
+    if isinstance(value, int | float):
+        found = number(value) if isinstance(value, float) else value
+        return found if found else None
+    if isinstance(value, str):
+        return text(KIND, f"filter.{key}", value)
+    if isinstance(value, list):
+        values = (text(KIND, f"filter.{key}", v) for v in value[:MAX_LIST])
+        kept = [v for v in values if v is not None]
+        return kept or None
+    return None
+
+
+def _filter(item: Mapping[str, Any], *, detail: bool) -> Filter:
+    indexers = item.get("indexers")
+    names = (
+        text(KIND, "indexer.name", i.get("name"))
+        for i in (indexers if isinstance(indexers, list) else [])
+        if isinstance(i, dict)
+    )
+    match: dict[str, MatchValue] | None = None
+    actions: list[Action] | None = None
+    if detail:
+        match = {}
+        for key in MATCH_FIELDS:
+            value = _match_value(key, item.get(key))
+            if value is not None:
+                match[key] = value
+        listed = item.get("actions")
+        actions = [
+            Action(
+                name=text(KIND, "action.name", a.get("name")),
+                type=word(a.get("type")),
+                enabled=flag(a.get("enabled")),
+            )
+            for a in (listed if isinstance(listed, list) else [])
+            if isinstance(a, dict)
+        ]
+    return Filter(
+        id=whole(item.get("id")),
+        name=text(KIND, "filter.name", item.get("name")),
+        enabled=flag(item.get("enabled")),
+        priority=whole(item.get("priority")),
+        indexers=[name for name in names if name is not None],
+        actions_count=whole(item.get("actions_count")),
+        actions_enabled_count=whole(item.get("actions_enabled_count")),
+        match=match,
+        actions=actions,
+    )
+
+
+async def filters(context: ToolContext, arguments: FiltersInput) -> Filters:
+    instance = choose_instance(context, KIND, arguments.instance)
+    if arguments.id is not None:
+        one = as_dict(
+            await read(context, instance, "filter", path={"id": arguments.id}), KIND, instance
+        )
+        return Filters(
+            instance=instance,
+            total=1,
+            returned=1,
+            truncated=False,
+            items=[_filter(one, detail=True)],
+        )
+    listed = [
+        i
+        for i in as_list(await read(context, instance, "filters"), KIND, instance)
+        if isinstance(i, dict)
+    ]
+    projected = [_filter(i, detail=False) for i in listed[: arguments.limit]]
+    return Filters(
+        instance=instance,
+        total=len(listed),
+        returned=len(projected),
+        truncated=len(listed) > len(projected),
+        items=projected,
+    )
+
+
+# --- autobrr_releases -----------------------------------------------------------------------------
+
+
+class PushStatus(StrEnum):
+    """``ReleasePushStatus`` (internal/domain/release.go)."""
+
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    ERROR = "error"
+    PENDING = "pending"
+
+
+_PUSH_STATUS: Final = {
+    PushStatus.APPROVED: "PUSH_APPROVED",
+    PushStatus.REJECTED: "PUSH_REJECTED",
+    PushStatus.ERROR: "PUSH_ERROR",
+    PushStatus.PENDING: "PENDING",
+}
+
+
+class ReleasesInput(PagedInput):
+    push_status: PushStatus | None = Field(
+        default=None, description="Only releases with an action push of this status"
+    )
+
+
+class Push(ToolItem):
+    action: str | None
+    type: str | None
+    client: str | None
+    status: str | None
+    rejections: list[str]
+    time: str | None
+
+
+class Release(ToolItem):
+    id: int | None
+    time: str | None
+    name: str | None
+    indexer: str | None
+    filter: str | None
+    filter_status: str | None
+    rejections: list[str]
+    protocol: str | None
+    size: int | None
+    pushes: list[Push]
+
+
+class Releases(Paged):
+    items: list[Release]
+
+    def text(self) -> str:
+        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} releases"]
+        for r in self.items:
+            pushes = ", ".join(f"{p.action} {p.status}" for p in r.pushes)
+            lines.append(f"{r.time} {r.name} [{r.indexer}] {r.filter_status} {pushes}".rstrip())
+        return "\n".join(lines)
+
+
+def _push(item: Mapping[str, Any]) -> Push:
+    return Push(
+        action=text(KIND, "action.name", item.get("action")),
+        type=word(item.get("type")),
+        client=text(KIND, "client.name", item.get("client")),
+        status=word(item.get("status")),
+        rejections=_errors("push.rejection", item.get("rejections")),
+        time=_time(item.get("timestamp")),
+    )
+
+
+async def releases(context: ToolContext, arguments: ReleasesInput) -> Releases:
+    instance = choose_instance(context, KIND, arguments.instance)
+    query: dict[str, int | str] = {"limit": arguments.limit}
+    if arguments.push_status is not None:
+        query["push_status"] = _PUSH_STATUS[arguments.push_status]
+    page = as_dict(await read(context, instance, "releases", query=query), KIND, instance)
+    items = [i for i in as_list(page.get("data"), KIND, instance) if isinstance(i, dict)]
+    count = whole(page.get("count"))
+    total = max(count if count is not None else 0, len(items))
+    projected = []
+    for item in items[: arguments.limit]:
+        indexer = item.get("indexer")
+        pushes = item.get("action_status")
+        projected.append(
+            Release(
+                id=whole(item.get("id")),
+                time=_time(item.get("timestamp")),
+                name=text(KIND, "release.name", item.get("name")),
+                indexer=text(
+                    KIND,
+                    "indexer.name",
+                    indexer.get("name") if isinstance(indexer, dict) else None,
+                ),
+                filter=text(KIND, "filter.name", item.get("filter")),
+                filter_status=word(item.get("filter_status")),
+                rejections=_errors("release.rejection", item.get("rejections")),
+                protocol=word(item.get("protocol")),
+                size=whole(item.get("size")),
+                pushes=[
+                    _push(p)
+                    for p in (pushes if isinstance(pushes, list) else [])
+                    if isinstance(p, dict)
+                ],
+            )
+        )
+    return Releases(
+        instance=instance,
+        total=total,
+        returned=len(projected),
+        truncated=total > len(projected),
+        items=projected,
+    )
+
+
+TOOLS: Final = (
+    ToolSpec(
+        name="autobrr_irc",
+        title="autobrr IRC",
+        description=(
+            "Each IRC network autobrr watches, and its channels: connected or not, healthy or "
+            "not, last announce, connection errors. Never servers, nicks or passwords."
+        ),
+        service=KIND,
+        input_model=InstanceInput,
+        output_model=Irc,
+        run=irc,
+        requests=("irc",),
+    ),
+    ToolSpec(
+        name="autobrr_filters",
+        title="autobrr filters",
+        description=(
+            "autobrr's filters: name, enabled, priority, indexers, action counts. With an id, "
+            "that filter's set match fields and its actions' names and types. Never a download "
+            "client's settings, an exec command or a webhook."
+        ),
+        service=KIND,
+        input_model=FiltersInput,
+        output_model=Filters,
+        run=filters,
+        requests=("filters", "filter"),
+    ),
+    ToolSpec(
+        name="autobrr_releases",
+        title="autobrr releases",
+        description=(
+            "Releases autobrr saw, newest first: the filter that matched or the rejections, and "
+            "each action push and its status. Never a download or info URL."
+        ),
+        service=KIND,
+        input_model=ReleasesInput,
+        output_model=Releases,
+        run=releases,
+        requests=("releases",),
+    ),
+)
+
+AUTOBRR: Final = ServiceKind(
+    schema=SCHEMA,
+    request_list=REQUESTS,
+    probe=probe,
+    probe_requests=("config",),
+    headers=headers,
+    tools=TOOLS,
+)

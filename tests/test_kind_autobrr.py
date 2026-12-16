@@ -1,0 +1,575 @@
+"""autobrr: its request list (R1), its tools' projections (R4, R5) and their arguments (R3)."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import httpx
+import pytest
+from kind_harness import FAKE_KEY, call, dumped, tool
+from pydantic import ValidationError
+
+from mcparr.kinds import KINDS
+from mcparr.kinds.autobrr import AUTOBRR, REQUESTS
+from mcparr.outbound.client import ServiceClient
+from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.tools.registry import ToolError
+
+pytestmark = pytest.mark.anyio
+
+BASE = "http://192.0.2.10:7474"
+ZERO = "0001-01-01T00:00:00Z"
+
+NETWORKS: list[dict[str, Any]] = [
+    {
+        "id": 1,
+        "name": "Example Net",
+        "enabled": True,
+        "server": "irc.example.com",
+        "port": 6697,
+        "tls": True,
+        "pass": "<redacted>",
+        "nick": "fake-nick-0000",
+        "auth": {"mechanism": "SASL_PLAIN", "account": "fake-account", "password": "<redacted>"},
+        "invite_command": "PRIVMSG Bot !invite fake-irc-key-0000",
+        "bouncer_addr": "bouncer.example.com:6697",
+        "proxy": {"addr": "socks5://203.0.113.9:1080", "user": "fake-proxy-user"},
+        "connected": True,
+        "connected_since": "2026-12-16T07:00:00Z",
+        "current_nick": "fake-nick-0000_",
+        "connection_errors": [
+            "dial tcp 203.0.113.8:6697: i/o timeout",
+            "nick change loop: moved off nick fake-nick-0000_ (server says FAKE-NICK-0000 in use)",
+            "TLS certificate verification failed: x509: certificate is valid for "
+            "irc2.example.net, not irc.example.com",
+            "NickServ auth failed for account fake-account",
+            "invite failed: PRIVMSG Bot !invite fake-irc-key-0000",
+        ],
+        "healthy": True,
+        "channels": [
+            {
+                "id": 3,
+                "name": "#announce",
+                "enabled": True,
+                "password": "<redacted>",
+                "state": "Monitoring",
+                "monitoring": True,
+                "monitoring_since": "2026-12-16T07:01:00Z",
+                "last_announce": "2026-12-16T09:00:00Z",
+                "connection_errors": ["kicked from #announce by Bot on irc.example.com"],
+            }
+        ],
+    },
+    {
+        "id": 2,
+        "name": "Idle Net",
+        "enabled": False,
+        "connected": False,
+        "connected_since": ZERO,
+        "healthy": False,
+        "channels": [{"name": "#x", "last_announce": ZERO, "monitoring_since": ZERO}],
+    },
+]
+FILTERS: list[dict[str, Any]] = [
+    {
+        "id": 5,
+        "name": "TV 1080p",
+        "enabled": True,
+        "priority": 10,
+        "actions_count": 2,
+        "actions_enabled_count": 1,
+        "indexers": [{"id": 1, "name": "Example Indexer", "identifier": "example"}],
+    },
+    {"id": 6, "name": "Music", "enabled": False, "priority": 0, "indexers": None},
+]
+FILTER: dict[str, Any] = {
+    **FILTERS[0],
+    "resolutions": ["1080p"],
+    "sources": ["WEB-DL", "WEB"],
+    "match_releases": "*Example*",
+    "freeleech": True,
+    "smart_episode": False,
+    "max_size": "10GB",
+    "min_seeders": 0,
+    "delay": 5,
+    "except_releases": "",
+    "actions": [
+        {
+            "id": 1,
+            "name": "Send to qBittorrent",
+            "type": "QBITTORRENT",
+            "enabled": True,
+            "save_path": "/downloads/tv",
+            "client_id": 4,
+            "client": {
+                "host": "http://192.0.2.20:8080",
+                "username": "fake-user",
+                "password": "fake-password-0000",
+            },
+        },
+        {
+            "name": "Run script",
+            "type": "EXEC",
+            "enabled": False,
+            "exec_cmd": "/scripts/notify.sh",
+            "exec_args": "--token fake-token-0000",
+        },
+    ],
+    "external": [
+        {
+            "name": "check",
+            "type": "WEBHOOK",
+            "webhook_host": "http://198.51.100.4/hook?apikey=fake-api-key-5555",
+            "webhook_headers": "Authorization=Bearer fake-bearer-0000",
+        }
+    ],
+    "notifications": [{"name": "fake-notifier", "webhook": "https://hooks.example.com/x"}],
+}
+RELEASES: dict[str, Any] = {
+    "count": 120,
+    "next_cursor": 0,
+    "data": [
+        {
+            "id": 77,
+            "filter_status": "FILTER_APPROVED",
+            "rejections": ["size above max, ask user@example.com"],
+            "indexer": {"id": 1, "name": "Example Indexer", "identifier": "example"},
+            "filter": "TV 1080p",
+            "protocol": "torrent",
+            "timestamp": "2026-12-16T09:00:00Z",
+            "info_url": "https://tracker.example.com/t/1?passkey=fake-passkey-1111",
+            "download_url": "https://tracker.example.com/dl/1?torrent_pass=fake-passkey-2222",
+            "torrent_id": "fake-torrent-id-0000",
+            "group_id": "fake-group-0000",
+            "name": "Example.Show.S02E05.1080p.WEB-DL",
+            "size": 2147483648,
+            "uploader": "fake-uploader",
+            "action_status": [
+                {
+                    "id": 1,
+                    "status": "PUSH_REJECTED",
+                    "action": "Send to qBittorrent",
+                    "type": "QBITTORRENT",
+                    "client": "qbit",
+                    "filter": "TV 1080p",
+                    "rejections": ["max active downloads reached"],
+                    "timestamp": "2026-12-16T09:00:01Z",
+                }
+            ],
+        }
+    ],
+}
+
+
+async def test_the_request_list_is_exactly_these_reads() -> None:
+    assert {(r.method, r.path) for r in REQUESTS.rules} == {
+        ("GET", "/api/config"),
+        ("GET", "/api/irc"),
+        ("GET", "/api/filters"),
+        ("GET", "/api/filters/{id:int}"),
+        ("GET", "/api/release"),
+    }
+    assert KINDS["autobrr"] is AUTOBRR
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/api/filters/external/test"),  # a filter test
+        ("POST", "/api/filters/5/duplicate"),
+        ("PUT", "/api/filters/5/enabled"),
+        ("GET", "/api/filters/5/notifications"),
+        ("GET", "/api/filters/x"),
+        ("POST", "/api/irc/network/1/cmd"),
+        ("POST", "/api/irc/network/1/restart"),
+        ("POST", "/api/irc/network/1/channel/announce/announce/process"),
+        ("GET", "/api/irc/network/1/channel/announce/history"),
+        ("POST", "/api/indexer/1/api/test"),
+        ("POST", "/api/download_clients/test"),
+        ("POST", "/api/release/77/actions/1/retry"),
+        ("DELETE", "/api/release"),
+        ("GET", "/api/release?offset=0&limit=5&q=example"),
+        ("GET", "/api/release?offset=5&limit=5"),
+        ("GET", "/api/keys"),
+        ("GET", "/api/logs/files"),
+        ("GET", "/api/irc/events"),
+    ],
+)
+async def test_any_other_request_is_refused(method: str, path: str) -> None:
+    with pytest.raises(RequestNotAllowed):
+        REQUESTS.match(httpx.Request(method, BASE + path))
+
+
+async def test_irc_shows_connection_state_and_never_servers_nicks_or_keys() -> None:
+    output, context = await call(AUTOBRR, "autobrr_irc", {"/api/irc": NETWORKS})
+    [sent] = context.sent
+    assert sent.headers["X-API-Token"] == FAKE_KEY
+    assert FAKE_KEY not in str(sent.url)
+    first, second = output.model_dump()["networks"]
+    assert first["name"] == "<<untrusted:autobrr.network.name>>Example Net<</>>"
+    assert (first["connected"], first["healthy"]) == (True, True)
+    assert first["connected_since"] == "2026-12-16T07:00:00Z"
+    [channel] = first["channels"]
+    assert (channel["state"], channel["last_announce"]) == ("Monitoring", "2026-12-16T09:00:00Z")
+    assert first["errors"][0].startswith("<<untrusted:autobrr.network.error>>dial tcp ")
+    assert "[REDACTED-HOST]" in first["errors"][2]
+    assert channel["errors"] == [
+        "<<untrusted:autobrr.channel.error>>kicked from #announce by [REDACTED] on [REDACTED]<</>>"
+    ]
+    # Go's zero time means never.
+    assert second["connected_since"] is None
+    assert second["channels"][0]["last_announce"] is None
+    body = dumped(output)
+    for leaked in (
+        "irc.example.com",
+        "fake-nick",
+        "FAKE-NICK",
+        "fake-account",
+        "irc2.example.net",
+        "fake-irc-key",
+        "bouncer.example.com",
+        "fake-proxy-user",
+        "203.0.113.9",
+        "203.0.113.8",
+    ):
+        assert leaked not in body, leaked
+    for field in ("server", "port", "pass", "nick", "auth", "invite_command", "proxy", "password"):
+        assert f'"{field}"' not in body, field
+
+
+async def test_every_identifying_field_is_scrubbed_from_error_text() -> None:
+    # Two networks, each with at most five errors, so that every error below is returned.
+    first = {
+        "name": "A",
+        "server": "ircserver",
+        "pass": "fakeacct-pw-77",
+        "nick": "zed",
+        "current_nick": "altnickname",
+        "preferred_nick": "prefnickname",
+        "invite_command": "BotX invite zed K3YSECRET9",
+        "auth": {"account": "fakeacct", "password": "saslsecret"},
+        "proxy": {
+            "name": "proxylabel",
+            "addr": "proxybox:1080",
+            "user": "proxyuser",
+            "pass": "pxp",
+        },
+        "connection_errors": [
+            "invite rejected by BotX: bad key K3YSECRET9x",
+            "server password fakeacct-pw-77 rejected by ircserver",
+            "zed is taken; zedd, xzed and zed2 are free, now altnickname, wanted prefnickname",
+            "SASL saslsecret refused for fakeacct",
+            "proxy proxylabel is disabled; proxyuser:pxp at proxybox:1080 refused",
+            "a sixth error is not returned",
+        ],
+    }
+    second = {
+        "name": "B",
+        "nick": "someone",
+        "bouncer_addr": "zncbox:5000",
+        "invite_command": "PRIVMSG Other !invite someone,Third; NOTICE Fourth msg /msg invite",
+        "connection_errors": [
+            "bouncer zncbox:5000 unreachable",
+            "no answer from Other or Third or Fourth",
+            "invite via PRIVMSG, NOTICE, msg, /msg and !invite failed",
+        ],
+    }
+    third = {
+        "name": "C",
+        "pass": "p+ss(1)[x",  # regular-expression characters
+        "nick": "zed",
+        "current_nick": "a.b",
+        "preferred_nick": "abcd",
+        "bouncer_addr": "",  # empty values are not secrets
+        "invite_command": "go now",
+        "auth": {"account": "", "password": "mypass-zed"},
+        "connection_errors": [
+            "server password p+ss(1)[x rejected; pxss1 ok",
+            "nick a.b taken, axb free",
+            "account mypass-zed; zed and 2zed",
+            "abcdef wanted, a, b",
+            "invite x go now y",
+        ],
+    }
+    output, _ = await call(AUTOBRR, "autobrr_irc", {"/api/irc": [first, second, third]})
+    a, b, c = (n["errors"] for n in output.model_dump()["networks"])
+    fenced = "<<untrusted:autobrr.network.error>>{}<</>>".format
+    assert a == [
+        # The invite bot and key, also inside a longer word.
+        fenced("invite rejected by [REDACTED]: bad key [REDACTED]x"),
+        # A longer value before its parts: the password holds the account name.
+        fenced("server password [REDACTED] rejected by [REDACTED]"),
+        # A short value only as a whole word.
+        fenced(
+            "[REDACTED] is taken; zedd, xzed and zed2 are free, now [REDACTED], wanted [REDACTED]"
+        ),
+        fenced("SASL [REDACTED] refused for [REDACTED]"),
+        fenced("proxy [REDACTED] is disabled; [REDACTED]:[REDACTED] at [REDACTED] refused"),
+    ]
+    assert b == [
+        fenced("bouncer [REDACTED] unreachable"),
+        # Each bot of an invite command split on spaces, ";" and ",".
+        fenced("no answer from [REDACTED] or [REDACTED] or [REDACTED]"),
+        # The IRC verbs of an invite command stay readable.
+        fenced("invite via PRIVMSG, NOTICE, msg, /msg and !invite failed"),
+    ]
+    assert c == [
+        # Taken literally, not as a pattern.
+        fenced("server password [REDACTED] rejected; pxss1 ok"),
+        fenced("nick [REDACTED] taken, axb free"),
+        # The password holding the nick goes first; a short value after a digit stays.
+        fenced("account [REDACTED]; [REDACTED] and 2zed"),
+        # Four characters and longer: also inside a word. Empty values change nothing.
+        fenced("[REDACTED]ef wanted, a, b"),
+        # The whole invite command, before its words.
+        fenced("invite x [REDACTED] y"),
+    ]
+
+
+async def test_filters_list_names_priorities_and_indexers() -> None:
+    output, context = await call(
+        AUTOBRR, "autobrr_filters", {"/api/filters": FILTERS}, {"limit": 1}
+    )
+    assert [r.url.path for r in context.sent] == ["/api/filters"]
+    data = output.model_dump()
+    assert (data["total"], data["returned"], data["truncated"]) == (2, 1, True)
+    [item] = data["items"]
+    assert item["indexers"] == ["<<untrusted:autobrr.indexer.name>>Example Indexer<</>>"]
+    assert (item["priority"], item["actions_count"], item["match"], item["actions"]) == (
+        10,
+        2,
+        None,
+        None,
+    )
+
+
+async def test_one_filter_shows_set_match_fields_and_action_names_only() -> None:
+    output, context = await call(AUTOBRR, "autobrr_filters", {"/api/filters/5": FILTER}, {"id": 5})
+    assert [r.url.path for r in context.sent] == ["/api/filters/5"]
+    [item] = output.model_dump()["items"]
+    match = item["match"]
+    assert set(match) == {
+        "resolutions",
+        "sources",
+        "match_releases",
+        "freeleech",
+        "max_size",
+        "delay",
+    }
+    assert match["resolutions"] == ["<<untrusted:autobrr.filter.resolutions>>1080p<</>>"]
+    assert (match["freeleech"], match["delay"]) == (True, 5)
+    assert item["actions"] == [
+        {
+            "name": "<<untrusted:autobrr.action.name>>Send to qBittorrent<</>>",
+            "type": "QBITTORRENT",
+            "enabled": True,
+        },
+        {
+            "name": "<<untrusted:autobrr.action.name>>Run script<</>>",
+            "type": "EXEC",
+            "enabled": False,
+        },
+    ]
+    body = dumped(output)
+    for leaked in (
+        "fake-password",
+        "fake-user",
+        "192.0.2.20",
+        "/downloads",
+        "/scripts",
+        "fake-token",
+        "fake-api-key-5555",
+        "198.51.100.4",
+        "fake-bearer",
+        "fake-notifier",
+        "hooks.example.com",
+    ):
+        assert leaked not in body, leaked
+
+
+async def test_a_secret_in_a_match_field_is_redacted() -> None:
+    leaky = {**FILTER, "match_releases": "x apikey=fake-secret-9999 user@example.com"}
+    output, _ = await call(AUTOBRR, "autobrr_filters", {"/api/filters/5": leaky}, {"id": 5})
+    body = dumped(output)
+    assert "fake-secret-9999" not in body
+    assert "user@example.com" not in body
+
+
+async def test_releases_show_outcomes_and_never_urls_or_ids() -> None:
+    output, context = await call(
+        AUTOBRR,
+        "autobrr_releases",
+        {"/api/release": RELEASES},
+        {"limit": 5, "push_status": "rejected"},
+    )
+    assert dict(context.sent[0].url.params) == {
+        "offset": "0",
+        "limit": "5",
+        "push_status": "PUSH_REJECTED",
+    }
+    data = output.model_dump()
+    assert (data["total"], data["returned"], data["truncated"]) == (120, 1, True)
+    [release] = data["items"]
+    assert (
+        release["name"] == "<<untrusted:autobrr.release.name>>Example.Show.S02E05.1080p.WEB-DL<</>>"
+    )
+    assert (release["filter_status"], release["size"]) == ("FILTER_APPROVED", 2147483648)
+    assert release["rejections"] == [
+        "<<untrusted:autobrr.release.rejection>>size above max, ask [REDACTED-EMAIL]<</>>"
+    ]
+    [push] = release["pushes"]
+    assert (push["status"], push["type"]) == ("PUSH_REJECTED", "QBITTORRENT")
+    assert push["client"] == "<<untrusted:autobrr.client.name>>qbit<</>>"
+    assert push["rejections"] == [
+        "<<untrusted:autobrr.push.rejection>>max active downloads reached<</>>"
+    ]
+    body = dumped(output)
+    for leaked in (
+        "tracker.example.com",
+        "fake-passkey",
+        "fake-torrent-id",
+        "fake-group",
+        "fake-uploader",
+    ):
+        assert leaked not in body, leaked
+
+
+async def test_a_secret_is_removed_whole_before_the_redactor_runs() -> None:
+    network = {
+        "name": "E",
+        "nick": "alice",
+        "preferred_nick": "mail",
+        "current_nick": "bo\u200bbby",
+        "proxy": {"addr": "http://fakeuser:fakepw@proxy.example:8080"},
+        "connection_errors": [
+            "proxy http://fakeuser:fakepw@proxy.example:8080 refused",
+            "ali\u200bce and a\u00adlice are taken",
+            "write to user@example.com",
+            "dial tcp irc.example.com:6697: i/o timeout",
+            "bobby left",
+        ],
+    }
+    output, _ = await call(AUTOBRR, "autobrr_irc", {"/api/irc": [network]})
+    [result] = output.model_dump()["networks"]
+    fenced = "<<untrusted:autobrr.network.error>>{}<</>>".format
+    assert result["errors"] == [
+        # A secret shaped like a URL goes whole, scheme and port with it.
+        fenced("proxy [REDACTED] refused"),
+        # An invisible character cannot split a secret.
+        fenced("[REDACTED] and [REDACTED] are taken"),
+        # A short secret does not cut into the redactor's own mark.
+        fenced("write to [REDACTED-EMAIL]"),
+        # A port number stays.
+        fenced("dial tcp [REDACTED-HOST]:6697: i/o timeout"),
+        # A secret with an invisible character in autobrr's own data is cleaned the same way.
+        fenced("[REDACTED] left"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("status", "sent"),
+    [
+        ("approved", "PUSH_APPROVED"),
+        ("rejected", "PUSH_REJECTED"),
+        ("error", "PUSH_ERROR"),
+        ("pending", "PENDING"),
+    ],
+)
+async def test_each_push_status_is_sent_as_autobrr_names_it(status: str, sent: str) -> None:
+    _, context = await call(
+        AUTOBRR, "autobrr_releases", {"/api/release": RELEASES}, {"push_status": status}
+    )
+    assert context.sent[0].url.params["push_status"] == sent
+
+
+async def test_no_push_status_sends_none() -> None:
+    _, context = await call(AUTOBRR, "autobrr_releases", {"/api/release": RELEASES})
+    assert dict(context.sent[0].url.params) == {"offset": "0", "limit": "50"}
+
+
+async def test_a_match_list_is_cut_at_fifty() -> None:
+    long = {**FILTER, "resolutions": [f"r{i}" for i in range(60)]}
+    output, _ = await call(AUTOBRR, "autobrr_filters", {"/api/filters/5": long}, {"id": 5})
+    [item] = output.model_dump()["items"]
+    assert len(item["match"]["resolutions"]) == 50
+
+
+async def test_a_disabled_network_is_not_counted_unhealthy() -> None:
+    output, _ = await call(AUTOBRR, "autobrr_irc", {"/api/irc": NETWORKS})
+    assert output.text().splitlines()[0] == "autobrr main: 2 IRC networks, 0 unhealthy"
+
+
+async def test_blank_and_non_text_fields_are_not_secrets() -> None:
+    network = {"name": "D", "pass": "   ", "nick": 7, "connection_errors": ["a   b"]}
+    output, _ = await call(AUTOBRR, "autobrr_irc", {"/api/irc": [network]})
+    [result] = output.model_dump()["networks"]
+    assert result["errors"] == ["<<untrusted:autobrr.network.error>>a   b<</>>"]
+
+
+async def test_odd_values_are_dropped() -> None:
+    odd = {
+        "count": "many",
+        "data": [
+            {
+                "timestamp": "yesterday",
+                "filter_status": "<script>",
+                "rejections": "not a list",
+                "indexer": "Example",
+                "size": -1.5,
+                "action_status": [
+                    7,
+                    {"status": "a b c d e f g h i j k l m n o p q r s t u v w x y z"},
+                ],
+            }
+        ],
+    }
+    output, _ = await call(AUTOBRR, "autobrr_releases", {"/api/release": odd})
+    data = output.model_dump()
+    assert data["total"] == 1
+    [release] = data["items"]
+    for key in ("time", "filter_status", "indexer", "size"):
+        assert release[key] is None, key
+    assert release["rejections"] == []
+    [push] = release["pushes"]
+    assert push["status"] is None
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [
+        ("autobrr_filters", {"id": 0}),
+        ("autobrr_filters", {"id": "5"}),
+        ("autobrr_filters", {"id": 5.5}),
+        ("autobrr_releases", {"push_status": "PUSH_APPROVED"}),
+        ("autobrr_releases", {"q": "example"}),
+        ("autobrr_releases", {"limit": 501}),
+    ],
+)
+async def test_bad_arguments_are_refused(name: str, arguments: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        tool(AUTOBRR, name).input_model.model_validate_json(json.dumps(arguments))
+
+
+async def test_a_wrong_shape_is_a_tool_error() -> None:
+    with pytest.raises(ToolError, match="expected shape"):
+        await call(AUTOBRR, "autobrr_irc", {"/api/irc": {"networks": []}})
+    with pytest.raises(ToolError, match="expected shape"):
+        await call(AUTOBRR, "autobrr_releases", {"/api/release": {"data": {}}})
+
+
+async def test_the_probe_reads_the_version_from_config_only() -> None:
+    sent: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(
+            200, json={"version": "v1.93.0", "host": "192.0.2.10", "config_dir": "/config"}
+        )
+
+    client = ServiceClient("main", BASE, REQUESTS, transport=httpx.MockTransport(handle))
+    assert AUTOBRR.probe is not None
+    probe = await AUTOBRR.probe(client)
+    await client.aclose()
+    assert probe.version == "v1.93.0"
+    assert [r.url.path for r in sent] == ["/api/config"]
