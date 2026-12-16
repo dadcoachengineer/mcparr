@@ -1,0 +1,88 @@
+# Agent instructions
+
+Rules for any AI agent that works in this repository. `docs/PRD.md` is the product contract; this file is
+how work on it is done. Each fact is stated once, in the place a reader would look for it: link to it
+rather than repeating it.
+
+## Hard rules
+
+- **No requests to private trackers or indexers.** Never send a request to a tracker or an indexer, directly
+  or by making another app do it: no indexer search or test in Prowlarr, no filter or indexer test in
+  autobrr, no search command in Sonarr or Radarr. This is why PRD rule R1 exists.
+- **Fixtures only.** Build and test against hand-built or recorded fixtures. No test, script or CI job
+  calls a live service.
+- **Torrents.** Never remove, change or mark as failed any torrent or download, anywhere.
+- **Credentials.** Never type, print or commit a key, token, password or cookie. Fixtures use values that
+  are obviously fake (`fake-api-key-0000`, `user@example.com`), and addresses from the documentation
+  ranges: `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` (RFC 5737) and `2001:db8::/32`
+  (RFC 3849). `scripts/check_hygiene.py` fails CI on any private-range address.
+- **Public repository.** Nothing from anyone's own installation goes in: no real addresses, hostnames,
+  container or host names, tracker names, account names, emails or personal details. Before every push,
+  check the diff for them.
+- **The PRD's hard rules (R1-R7)** each need a test that proves them. A change that weakens one is a
+  change to `docs/PRD.md`, made on purpose and reviewed as such.
+
+## Licenses
+
+- MCParr is MIT. Code from another MIT (or similarly permissive) project may be reused only after reading
+  it, with its copyright and license notice listed in `THIRD_PARTY_NOTICES`.
+- Nothing from GPL or AGPL projects: not code, CSS, icons, artwork or logos. Such projects are a source of
+  ideas only. The Servarr apps (Sonarr, Radarr, Prowlarr) are GPL-3.0: the web interface recreates their
+  conventions in MCParr's own code.
+- Every icon set or other asset that ships is permissively licensed and listed in `THIRD_PARTY_NOTICES`.
+
+## Grounding
+
+A service's endpoint, field or credential scope is confirmed from that app's documentation or source, and
+cited in the README's per-service table. If it cannot be confirmed, say so there; do not guess.
+
+## Git and pull requests
+
+- Work on a feature branch: `feat/...`, `fix/issue-N-...`, `docs/...`, `test/...`. Never commit to `main`;
+  never force-push.
+- A bug fix starts with a GitHub issue, and its PR references it.
+- Commit messages are in the imperative mood and end with the trailers for the agent's model and
+  session, for example:
+
+  ```text
+  Co-Authored-By: Claude <noreply@anthropic.com>
+  Claude-Session: <session URL>
+  ```
+
+- A PR title is under 70 characters. Its body has `## Summary` (bullets) and `## Test plan` (a
+  checklist), and ends with the tool's generated-by line and the session URL.
+- One PR per step of PRD section 11, each small enough for one review to converge.
+- No TODOs in merged code: fix it, or file an issue.
+
+## Code
+
+- Python 3.12 or later, typed throughout; `mypy --strict`, `ruff check` and `ruff format --check` pass.
+- TypeScript in strict mode once the interface exists.
+- Every behaviour has a test; tests check behaviour, not implementation. Coverage stays at or above the
+  floor that `pyproject.toml` enforces (PRD section 10).
+- No `print` or `console.log` left for debugging; no bare `except`.
+
+## Review and merge policy
+
+- **The release gate** is an independent adversarial review. Open each PR as a draft. A fresh subagent that
+  did not write the change, defined in `.claude/agents/release-reviewer.md`, reviews the full diff between
+  the exact base SHA and the exact head SHA, tasked to break it, and returns `SHIP` or `BLOCK`.
+- **Severities:**
+  - P0: breaks a hard rule above or PRD R1-R7, leaks a secret or anything from a real installation, or
+    adds a GPL or AGPL work.
+  - P1: a correctness or security bug, or a hard rule that no test proves.
+  - P2: a bug on an edge case, a missing test for new behaviour, CI that does not check what it claims,
+    or documentation that contradicts the code or the PRD.
+  - P3: a nit or a suggestion.
+- **Any P0-P2 finding means `BLOCK`.** Fix it, then the new base and head pair is reviewed again. A change
+  to the base or the head invalidates a verdict.
+- On `SHIP` with CI green, the PR is marked ready and the owner decides the merge. Agents never merge.
+- After a merge, the agent checks that the merged head is the reviewed head, reads the merged diff against
+  the merge's parent, and watches `main`'s CI to the end.
+- Subagents (the reviewer included) run on Sonnet or Opus. Independence comes from a fresh agent that did
+  not write the change, not from the model.
+
+## Processes and checkouts
+
+Stop only processes you started, by their id; never kill by name pattern. In a checkout shared with
+others, never `git stash` or `git checkout --`; use a worktree per branch.
