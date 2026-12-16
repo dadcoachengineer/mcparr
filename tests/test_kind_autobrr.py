@@ -215,7 +215,7 @@ async def test_irc_shows_connection_state_and_never_servers_nicks_or_keys() -> N
     assert first["errors"][0].startswith("<<untrusted:autobrr.network.error>>dial tcp ")
     assert "[REDACTED-HOST]" in first["errors"][2]
     assert channel["errors"] == [
-        "<<untrusted:autobrr.channel.error>>kicked from #announce by Bot on [REDACTED]<</>>"
+        "<<untrusted:autobrr.channel.error>>kicked from #announce by [REDACTED] on [REDACTED]<</>>"
     ]
     # Go's zero time means never.
     assert second["connected_since"] is None
@@ -236,6 +236,67 @@ async def test_irc_shows_connection_state_and_never_servers_nicks_or_keys() -> N
         assert leaked not in body, leaked
     for field in ("server", "port", "pass", "nick", "auth", "invite_command", "proxy", "password"):
         assert f'"{field}"' not in body, field
+
+
+async def test_every_identifying_field_is_scrubbed_from_error_text() -> None:
+    network = {
+        "name": "Scrub Net",
+        "server": "ircserver",
+        "pass": "fakeacct-pw-77",
+        "nick": "zed",
+        "current_nick": "altnickname",
+        "preferred_nick": "prefnickname",
+        "invite_command": "BotX invite zed K3YSECRET9; PRIVMSG Other !invite zed",
+        "bouncer_addr": "zncbox:5000",
+        "auth": {"account": "fakeacct", "password": "saslsecret"},
+        "proxy": {
+            "name": "proxylabel",
+            "addr": "proxybox:1080",
+            "user": "proxyuser",
+            "pass": "pxpass",
+        },
+        "connection_errors": [
+            "invite rejected by BotX: bad key K3YSECRET9x",
+            "server password fakeacct-pw-77 rejected by ircserver",
+            "zed is taken; zedd and zed2 are free, now altnickname, wanted prefnickname",
+            "SASL saslsecret refused for fakeacct",
+            "proxy proxylabel is disabled; proxyuser:pxpass@proxybox:1080 refused",
+            "bouncer zncbox:5000 unreachable",
+            "no answer from Other",
+            "a",
+            "b",
+            "c",
+        ],
+        "channels": [],
+    }
+    output, _ = await call(AUTOBRR, "autobrr_irc", {"/api/irc": [network]})
+    [result] = output.model_dump()["networks"]
+    errors = result["errors"]
+    assert len(errors) == 5  # at most five
+    assert errors[0] == (
+        "<<untrusted:autobrr.network.error>>invite rejected by [REDACTED]: bad key [REDACTED]x<</>>"
+    )
+    # A short value is removed only as a whole word, and a longer one before its parts.
+    assert "zedd and [REDACTED]2" not in errors[2]
+    assert "[REDACTED] is taken; zedd and zed2 are free" in errors[2]
+    body = dumped(output)
+    for leaked in (
+        "BotX",
+        "K3YSECRET9",
+        "ircserver",
+        "pw-77",
+        "fakeacct",
+        "altnickname",
+        "prefnickname",
+        "saslsecret",
+        "proxylabel",
+        "proxyuser",
+        "pxpass",
+        "proxybox",
+        "zncbox",
+        "Other",
+    ):
+        assert leaked not in body, leaked
 
 
 async def test_filters_list_names_priorities_and_indexers() -> None:

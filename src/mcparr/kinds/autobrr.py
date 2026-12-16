@@ -66,7 +66,15 @@ _HOST: Final = re.compile(
 _NETWORK_SECRETS: Final = (
     "server", "pass", "nick", "current_nick", "preferred_nick", "invite_command", "bouncer_addr",
 )  # fmt: skip
-_NESTED_SECRETS: Final = {"auth": ("account", "password"), "proxy": ("addr", "user", "pass")}
+_NESTED_SECRETS: Final = {
+    "auth": ("account", "password"),
+    "proxy": ("name", "addr", "user", "pass"),
+}
+# An invite command (``PRIVMSG Bot !invite user key``) is also split into its words, because a
+# rejection names the bot and can echo the key (internal/irc/handler.go). These words are IRC
+# verbs, not secrets, and are left in the text.
+_INVITE_SPLIT: Final = re.compile(r"[\s;,]+")
+_IRC_VERBS: Final = frozenset({"privmsg", "notice", "msg", "/msg", "invite", "!invite"})
 
 SCHEMA: Final = KindSchema(
     name=KIND,
@@ -115,6 +123,9 @@ def _secrets(network: Mapping[str, Any]) -> list[str]:
         nested = network.get(key)
         if isinstance(nested, dict):
             found.extend(nested.get(name) for name in names)
+    invite = network.get("invite_command")
+    if isinstance(invite, str):
+        found.extend(w for w in _INVITE_SPLIT.split(invite) if w.casefold() not in _IRC_VERBS)
     return sorted({v for v in found if isinstance(v, str) and v.strip()}, key=len, reverse=True)
 
 
