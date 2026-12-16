@@ -25,7 +25,7 @@ FAKE = "fake-secret-0000"
 
 
 def test_first_start_creates_a_private_file_with_an_install_secret(tmp_path: Path) -> None:
-    credentials = open_credential_file(tmp_path)
+    credentials = open_credential_file(tmp_path, create=True)
     path = tmp_path / CREDENTIAL_FILE
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert len(credentials.install_secret) == 32
@@ -34,15 +34,15 @@ def test_first_start_creates_a_private_file_with_an_install_secret(tmp_path: Pat
 
 
 def test_the_secret_survives_a_restart(tmp_path: Path) -> None:
-    first = open_credential_file(tmp_path)
-    second = open_credential_file(tmp_path)
+    first = open_credential_file(tmp_path, create=True)
+    second = open_credential_file(tmp_path, create=True)
     assert first.install_secret == second.install_secret
 
 
 def test_processes_racing_at_first_start_agree_on_one_secret(tmp_path: Path) -> None:
     code = (
         "import sys; from pathlib import Path; from mcparr.credentials import open_credential_file;"
-        "print(open_credential_file(Path(sys.argv[1])).install_secret.hex())"
+        "print(open_credential_file(Path(sys.argv[1]), create=True).install_secret.hex())"
     )
     procs = [
         subprocess.Popen([sys.executable, "-c", code, str(tmp_path)], stdout=subprocess.PIPE)
@@ -51,21 +51,21 @@ def test_processes_racing_at_first_start_agree_on_one_secret(tmp_path: Path) -> 
     secrets = {proc.communicate(timeout=60)[0].strip() for proc in procs}
     assert all(proc.returncode == 0 for proc in procs)
     assert len(secrets) == 1
-    assert secrets == {open_credential_file(tmp_path).install_secret.hex().encode()}
+    assert secrets == {open_credential_file(tmp_path, create=True).install_secret.hex().encode()}
     assert [p.name for p in tmp_path.iterdir()] == [CREDENTIAL_FILE]
 
 
 def test_a_file_readable_by_others_stops_startup(tmp_path: Path) -> None:
-    open_credential_file(tmp_path)
+    open_credential_file(tmp_path, create=True)
     os.chmod(tmp_path / CREDENTIAL_FILE, 0o644)
     with pytest.raises(CredentialError, match="readable by others"):
-        open_credential_file(tmp_path)
+        open_credential_file(tmp_path, create=True)
 
 
 def test_an_unreadable_file_stops_startup(tmp_path: Path) -> None:
     (tmp_path / CREDENTIAL_FILE).mkdir()
     with pytest.raises(CredentialError, match="not a regular file"):
-        open_credential_file(tmp_path)
+        open_credential_file(tmp_path, create=True)
 
 
 @pytest.mark.parametrize(
@@ -92,11 +92,11 @@ def test_an_invalid_file_stops_startup(tmp_path: Path, content: bytes, message: 
 
 
 def test_save_keeps_the_secret_and_mode(tmp_path: Path) -> None:
-    credentials = open_credential_file(tmp_path)
+    credentials = open_credential_file(tmp_path, create=True)
     save_credential_file(
         tmp_path, CredentialFile(credentials.install_secret, {"main": {"api_key": FAKE}})
     )
-    reread = open_credential_file(tmp_path)
+    reread = open_credential_file(tmp_path, create=True)
     assert reread.install_secret == credentials.install_secret
     assert reread.stored == {"main": {"api_key": FAKE}}
     assert stat.S_IMODE((tmp_path / CREDENTIAL_FILE).stat().st_mode) == 0o600
@@ -231,11 +231,11 @@ def test_source_identity() -> None:
 
 
 def test_a_file_without_read_permission_stops_startup(tmp_path: Path) -> None:
-    open_credential_file(tmp_path)
+    open_credential_file(tmp_path, create=True)
     os.chmod(tmp_path / CREDENTIAL_FILE, 0o000)
     try:
         with pytest.raises(CredentialError, match="cannot be read: PermissionError"):
-            open_credential_file(tmp_path)
+            open_credential_file(tmp_path, create=True)
     finally:
         os.chmod(tmp_path / CREDENTIAL_FILE, 0o600)
 
@@ -251,20 +251,143 @@ def test_losing_the_creation_race_reads_the_winners_file(
         real_link(src, dst)
 
     monkeypatch.setattr(os, "link", link_after_winner)
-    assert open_credential_file(tmp_path).install_secret == winner.install_secret
+    assert open_credential_file(tmp_path, create=True).install_secret == winner.install_secret
     assert [p.name for p in tmp_path.iterdir()] == [CREDENTIAL_FILE]
 
 
 def test_a_failed_save_leaves_no_temporary_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    original = open_credential_file(tmp_path)
+    original = open_credential_file(tmp_path, create=True)
 
     def fail(src: Path, dst: Path) -> None:
         raise OSError("disk full")
 
     monkeypatch.setattr(os, "replace", fail)
-    with pytest.raises(OSError, match="disk full"):
+    with pytest.raises(CredentialError, match="cannot be replaced: OSError"):
         save_credential_file(tmp_path, CredentialFile(b"n" * 32))
     assert [p.name for p in tmp_path.iterdir()] == [CREDENTIAL_FILE]
-    assert open_credential_file(tmp_path).install_secret == original.install_secret
+    assert open_credential_file(tmp_path, create=True).install_secret == original.install_secret
+
+
+def test_a_missing_credential_file_is_not_recreated_after_first_start(tmp_path: Path) -> None:
+    open_credential_file(tmp_path, create=True)
+    (tmp_path / CREDENTIAL_FILE).unlink()
+    with pytest.raises(CredentialError, match="used before: restore"):
+        open_credential_file(tmp_path, create=False)
+    assert not (tmp_path / CREDENTIAL_FILE).exists()
+
+
+def test_a_short_write_never_reaches_the_final_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_fsync = os.fsync
+
+    def truncate_then_sync(fd: int) -> None:
+        os.ftruncate(fd, 10)
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", truncate_then_sync)
+    with pytest.raises(CredentialError, match="not written in full"):
+        open_credential_file(tmp_path, create=True)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_failed_temp_write_leaves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(fd: int) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(os, "fsync", fail)
+    with pytest.raises(CredentialError, match="cannot be written: OSError"):
+        open_credential_file(tmp_path, create=True)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_missing_data_directory_is_a_clear_error(tmp_path: Path) -> None:
+    with pytest.raises(CredentialError, match="data directory cannot be written"):
+        open_credential_file(tmp_path / "missing", create=True)
+
+
+def test_a_filesystem_without_hard_links_falls_back_to_exclusive_create(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_links(src: Path, dst: Path) -> None:
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "link", no_links)
+    first = open_credential_file(tmp_path, create=True)
+    assert stat.S_IMODE((tmp_path / CREDENTIAL_FILE).stat().st_mode) == 0o600
+    assert [p.name for p in tmp_path.iterdir()] == [CREDENTIAL_FILE]
+    assert open_credential_file(tmp_path, create=True).install_secret == first.install_secret
+
+
+def test_the_exclusive_fallback_loser_waits_for_the_winner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    winner = CredentialFile(b"w" * 32)
+
+    def no_links(src: Path, dst: Path) -> None:
+        save_credential_file(tmp_path, winner)
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "link", no_links)
+    assert open_credential_file(tmp_path, create=True).install_secret == winner.install_secret
+
+
+def test_a_symlinked_credential_file_is_refused(tmp_path: Path) -> None:
+    target = tmp_path / "elsewhere.json"
+    target.write_text("{}")
+    os.chmod(target, 0o600)
+    (tmp_path / CREDENTIAL_FILE).symlink_to(target)
+    with pytest.raises(CredentialError, match="not a regular file"):
+        open_credential_file(tmp_path, create=True)
+
+
+@pytest.mark.parametrize("version", [b"true", b"1.0", b'"1"'])
+def test_the_version_must_be_the_integer_one(tmp_path: Path, version: bytes) -> None:
+    path = tmp_path / CREDENTIAL_FILE
+    path.write_bytes(b'{"version": ' + version + b', "install_secret": "' + b"A" * 43 + b'="}')
+    os.chmod(path, 0o600)
+    with pytest.raises(CredentialError, match="unknown format"):
+        read_credential_file(path)
+
+
+@pytest.mark.parametrize("value", ["fake\nsecond", "fake\x00nul", "fake\x7f"])
+def test_referenced_values_with_control_characters_are_refused(tmp_path: Path, value: str) -> None:
+    path = tmp_path / "key"
+    path.write_text(value, encoding="utf-8")
+    with pytest.raises(CredentialError, match="control characters"):
+        resolve(file_ref(path, FileFormat.RAW))
+
+
+def test_a_referenced_fifo_is_refused_without_blocking(tmp_path: Path) -> None:
+    fifo = tmp_path / "fifo"
+    os.mkfifo(fifo)
+    fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+    writer = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+    try:
+        with pytest.raises(CredentialError, match="cannot be read: IsADirectoryError"):
+            resolve(file_ref(fifo, FileFormat.RAW))
+    finally:
+        os.close(writer)
+        os.close(fd)
+
+
+def test_a_huge_referenced_file_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "key"
+    path.write_text("x" * (64 * 1024 + 1), encoding="utf-8")
+    with pytest.raises(CredentialError, match="cannot be read: ValueError"):
+        resolve(file_ref(path, FileFormat.RAW))
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["qbt:\n  pass: a\n  pass: b\n", "x: &k fake\nqbt:\n  pass: *k\n"],
+)
+def test_referenced_yaml_with_duplicates_or_aliases_is_refused(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "config.yml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(CredentialError, match="alias or a duplicate key"):
+        resolve(file_ref(path, FileFormat.YAML, "qbt.pass"))

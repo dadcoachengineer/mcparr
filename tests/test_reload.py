@@ -9,9 +9,10 @@ import pytest
 import yaml
 
 from mcparr.config import KindSchema
+from mcparr.credentials import CredentialFile, save_credential_file
 from mcparr.health import Health, Severity
 from mcparr.reload import HEALTH_KEY, Reloader, fingerprint
-from mcparr.runtime import Runtime, load_runtime
+from mcparr.runtime import Runtime, load_runtime, watch_candidates
 
 
 class Harness:
@@ -25,10 +26,22 @@ class Harness:
         self.applied: list[Runtime] = []
         self.health = Health()
         self.write({"server": {"log_level": "info"}})
-        self.reloader = Reloader(self.load(), self.load, self.applied.append, self.health)
+        self.reloader = Reloader(
+            self.load(create=True),
+            self.load,
+            self.applied.append,
+            self.health,
+            watch=lambda: watch_candidates(data_dir),
+        )
 
-    def load(self) -> Runtime:
-        return load_runtime(self.data_dir, kinds=self.kinds, tools=self.tools, env=self.env)
+    def load(self, *, create: bool = False) -> Runtime:
+        return load_runtime(
+            self.data_dir,
+            kinds=self.kinds,
+            tools=self.tools,
+            env=self.env,
+            create_credentials=create,
+        )
 
     def write(self, data: object, name: str = "config.yaml") -> None:
         path = self.data_dir / name
@@ -121,3 +134,75 @@ async def test_run_polls_and_applies_on_the_loop(harness: Harness) -> None:
                 await anyio.sleep(0.01)
             group.cancel_scope.cancel()
     assert harness.applied[-1].config.server.log_level == "error"
+
+
+def test_a_referenced_file_that_appears_later_is_picked_up(
+    harness: Harness, tmp_path: Path
+) -> None:
+    later = tmp_path / "later.secret"
+    harness.write(
+        {
+            "instances": [
+                {
+                    "kind": "fakearr",
+                    "name": "a",
+                    "url": "http://192.0.2.10",
+                    "credential": {"api_key": {"file": str(later)}},
+                }
+            ]
+        }
+    )
+    assert harness.reloader.check() is False
+    assert harness.health.messages()
+    later.write_text("fake-later", encoding="utf-8")
+    assert harness.reloader.check() is True
+    assert harness.health.messages() == []
+    assert harness.applied[-1].resolved["a"]["api_key"].value == "fake-later"
+
+
+def test_a_deleted_credential_file_is_not_recreated_on_reload(
+    harness: Harness, tmp_path: Path
+) -> None:
+    running = harness.reloader.runtime
+    (tmp_path / "credentials.json").unlink()
+    assert harness.reloader.check() is False
+    assert harness.reloader.runtime is running
+    assert not (tmp_path / "credentials.json").exists()
+    assert "used before" in harness.health.messages()[0].message
+
+
+def test_a_swapped_install_secret_is_refused_on_reload(harness: Harness, tmp_path: Path) -> None:
+    save_credential_file(tmp_path, CredentialFile(b"z" * 32))
+    assert harness.reloader.check() is False
+    assert "different install secret" in harness.health.messages()[0].message
+
+
+def test_an_unexpected_failure_keeps_the_running_config(harness: Harness) -> None:
+    def broken() -> Runtime:
+        raise RuntimeError("boom")
+
+    harness.reloader._load = broken
+    harness.write({"server": {"log_level": "debug"}})
+    assert harness.reloader.check() is False
+    assert "unexpected RuntimeError" in harness.health.messages()[0].message
+
+
+def test_a_failing_on_change_leaves_the_old_runtime_in_place(harness: Harness) -> None:
+    running = harness.reloader.runtime
+
+    def fail(runtime: Runtime) -> None:
+        raise ValueError("registry rebuild failed")
+
+    harness.reloader._on_change = fail
+    harness.write({"server": {"log_level": "debug"}})
+    with pytest.raises(ValueError, match="registry rebuild"):
+        harness.reloader.check()
+    assert harness.reloader.runtime is running
+
+
+def test_non_regular_files_are_fingerprinted_without_reading(tmp_path: Path) -> None:
+    fifo = tmp_path / "fifo"
+    os.mkfifo(fifo)
+    result = fingerprint(fifo)
+    assert result is not None
+    assert result[2].startswith("mode:")

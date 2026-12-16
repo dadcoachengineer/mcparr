@@ -7,12 +7,12 @@ stdio process prints them to standard error, because its standard output is the 
 
 from __future__ import annotations
 
+import contextlib
 import logging
-import sqlite3
 import sys
 from typing import Final, TextIO
 
-from mcparr.db import Database, DatabaseError
+from mcparr.db import Database
 from mcparr.safety.redact import redact
 
 LOGGER_NAME: Final = "mcparr"
@@ -24,6 +24,18 @@ class RedactingFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         return redact(super().format(record))
+
+
+def _report_failure() -> None:
+    """Say a record could not be written, without the record: its text is not redacted yet."""
+    if logging.raiseExceptions:
+        with contextlib.suppress(OSError, ValueError):
+            sys.stderr.write("mcparr: a log record could not be written\n")
+
+
+class _RedactingStreamHandler(logging.StreamHandler[TextIO]):
+    def handleError(self, record: logging.LogRecord) -> None:
+        _report_failure()
 
 
 class DatabaseLogHandler(logging.Handler):
@@ -45,8 +57,11 @@ class DatabaseLogHandler(logging.Handler):
                 process=self._process,
                 message=message,
             )
-        except (DatabaseError, sqlite3.Error):
+        except Exception:  # noqa: BLE001 - a log call must never raise into the caller
             self.handleError(record)
+
+    def handleError(self, record: logging.LogRecord) -> None:
+        _report_failure()
 
 
 def configure_logging(
@@ -54,16 +69,29 @@ def configure_logging(
 ) -> logging.Logger:
     """Set up the ``mcparr`` logger for this process and return it.
 
-    ``stdio`` selects standard error for the console copy; otherwise standard output.
+    ``stdio`` selects standard error for the console copy; otherwise standard output. A stdio
+    process never logs to standard output. Records of other libraries' loggers (the HTTP client,
+    the MCP SDK) at warning or above go to the same console stream, redacted too.
     """
+    if stdio and stream is sys.stdout:
+        raise ValueError("a stdio process cannot log to standard output")
     logger = logging.getLogger(LOGGER_NAME)
     for handler in list(logger.handlers):
         logger.removeHandler(handler)
         handler.close()
     logger.setLevel(level.upper())
     logger.propagate = False
-    console = logging.StreamHandler(stream or (sys.stderr if stdio else sys.stdout))
+    target = stream or (sys.stderr if stdio else sys.stdout)
+    console = _RedactingStreamHandler(target)
     console.setFormatter(RedactingFormatter(_FORMAT))
     logger.addHandler(console)
     logger.addHandler(DatabaseLogHandler(db, process))
+    root = logging.getLogger()
+    for handler in list(root.handlers):
+        root.removeHandler(handler)
+        handler.close()
+    other = _RedactingStreamHandler(target)
+    other.setFormatter(RedactingFormatter(_FORMAT))
+    other.setLevel(logging.WARNING)
+    root.addHandler(other)
     return logger
