@@ -1,0 +1,429 @@
+"""The R1 request list and R3 encoding, with request lists shaped like the real services' APIs."""
+
+import json
+
+import httpx
+import pytest
+
+from mcparr.outbound.rules import (
+    BodyKind,
+    RequestList,
+    RequestNotAllowed,
+    RequestRule,
+    build_request,
+    encode_segment,
+)
+
+BASE = "http://192.0.2.10:8181"
+
+TAUTULLI = RequestList(
+    kind="tautulli",
+    rules=(
+        RequestRule("activity", "GET", "/api/v2", fixed_query={"cmd": "get_activity"}),
+        RequestRule(
+            "history",
+            "GET",
+            "/api/v2",
+            fixed_query={"cmd": "get_history"},
+            free_query=frozenset({"length", "search"}),
+        ),
+    ),
+    auth_query=frozenset({"apikey"}),
+)
+
+TDARR = RequestList(
+    kind="tdarr",
+    rules=(
+        RequestRule(
+            "file",
+            "POST",
+            "/api/v2/cruddb",
+            body=BodyKind.JSON,
+            fixed_body={"data.collection": "FileJSONDB", "data.mode": "getById"},
+            free_body=frozenset({"data.docID"}),
+        ),
+    ),
+)
+
+SONARR = RequestList(
+    kind="sonarr",
+    rules=(
+        RequestRule("series", "GET", "/api/v3/series/{id}"),
+        RequestRule("lookup_local", "GET", "/api/v3/series", free_query=frozenset({"title"})),
+        RequestRule("episode_file", "GET", "/api/v3/series/{series}/file/{name}"),
+    ),
+)
+
+PLEX = RequestList(
+    kind="plex", rules=(RequestRule("section_all", "GET", "/library/sections/{id}/all"),)
+)
+
+QBT = RequestList(
+    kind="qbittorrent",
+    rules=(
+        RequestRule(
+            "login",
+            "POST",
+            "/api/v2/auth/login",
+            body=BodyKind.FORM,
+            free_body=frozenset({"username", "password"}),
+        ),
+    ),
+)
+
+
+def _req(method: str, url: str, **kwargs: object) -> httpx.Request:
+    return httpx.Request(method, url, **kwargs)  # type: ignore[arg-type]
+
+
+# --- Tautulli: the operation is the `cmd` parameter ----------------------------------------------
+
+
+def test_tautulli_cmd_on_the_list_matches() -> None:
+    assert (
+        TAUTULLI.match(_req("GET", f"{BASE}/api/v2?cmd=get_activity&apikey=fake")).name
+        == "activity"
+    )
+
+
+@pytest.mark.parametrize("cmd", ["delete_history", "get_activity_x", "GET_ACTIVITY", ""])
+def test_tautulli_cmd_outside_the_list_is_refused(cmd: str) -> None:
+    with pytest.raises(RequestNotAllowed):
+        TAUTULLI.match(_req("GET", f"{BASE}/api/v2?cmd={cmd}"))
+
+
+def test_tautulli_missing_cmd_is_refused() -> None:
+    with pytest.raises(RequestNotAllowed):
+        TAUTULLI.match(_req("GET", f"{BASE}/api/v2"))
+
+
+def test_duplicate_cmd_parameter_is_refused() -> None:
+    with pytest.raises(RequestNotAllowed):
+        TAUTULLI.match(_req("GET", f"{BASE}/api/v2?cmd=get_activity&cmd=delete_history"))
+
+
+def test_unlisted_parameter_is_refused() -> None:
+    with pytest.raises(RequestNotAllowed):
+        TAUTULLI.match(_req("GET", f"{BASE}/api/v2?cmd=get_activity&row_id=1"))
+
+
+def test_free_query_values_are_built_as_single_values() -> None:
+    request = build_request(
+        TAUTULLI, "history", BASE, query={"search": "a&cmd=delete_history", "length": 5}
+    )
+    assert request.url.params.get_list("cmd") == ["get_history"]
+    assert request.url.params["search"] == "a&cmd=delete_history"
+    assert TAUTULLI.match(request).name == "history"
+
+
+def test_error_message_holds_no_url() -> None:
+    with pytest.raises(RequestNotAllowed) as caught:
+        TAUTULLI.match(_req("GET", f"{BASE}/api/v2?cmd=delete_all&apikey=fake-key"))
+    message = str(caught.value)
+    assert "192.0.2.10" not in message
+    assert "fake-key" not in message
+    assert "delete_all" not in message
+
+
+# --- Tdarr: the operation is in the JSON body ---------------------------------------------------
+
+
+def test_tdarr_read_mode_matches() -> None:
+    request = build_request(TDARR, "file", BASE, body={"data.docID": "/media/a.mkv"})
+    assert json.loads(request.content) == {
+        "data": {"collection": "FileJSONDB", "mode": "getById", "docID": "/media/a.mkv"}
+    }
+    assert TDARR.match(request).name == "file"
+
+
+@pytest.mark.parametrize("mode", ["removeOne", "insert", "update", "getAll", None, 1])
+def test_tdarr_mode_outside_the_list_is_refused(mode: object) -> None:
+    body = json.dumps({"data": {"collection": "FileJSONDB", "mode": mode, "docID": "x"}})
+    request = _req(
+        "POST", f"{BASE}/api/v2/cruddb", content=body, headers={"content-type": "application/json"}
+    )
+    with pytest.raises(RequestNotAllowed):
+        TDARR.match(request)
+
+
+def test_tdarr_argument_holding_a_json_fragment_stays_one_string() -> None:
+    fragment = '","mode":"removeOne","x":"'
+    request = build_request(TDARR, "file", BASE, body={"data.docID": fragment})
+    parsed = json.loads(request.content)
+    assert parsed["data"]["mode"] == "getById"
+    assert parsed["data"]["docID"] == fragment
+    assert TDARR.match(request).name == "file"
+
+
+def test_tdarr_extra_body_key_is_refused() -> None:
+    body = json.dumps(
+        {"data": {"collection": "FileJSONDB", "mode": "getById", "docID": "x", "obj": {}}}
+    )
+    request = _req(
+        "POST", f"{BASE}/api/v2/cruddb", content=body, headers={"content-type": "application/json"}
+    )
+    with pytest.raises(RequestNotAllowed):
+        TDARR.match(request)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"data": {"collection": "FileJSONDB", "mode": "getById", "docID": ["a"]}}',
+        '{"data": {"collection": "FileJSONDB", "mode": "getById", "docID": {"$ne": null}}}',
+        '["FileJSONDB"]',
+        "not json",
+        '{"data.mode": "getById"}',
+    ],
+)
+def test_tdarr_malformed_or_nested_bodies_are_refused(body: str) -> None:
+    request = _req(
+        "POST", f"{BASE}/api/v2/cruddb", content=body, headers={"content-type": "application/json"}
+    )
+    with pytest.raises(RequestNotAllowed):
+        TDARR.match(request)
+
+
+def test_json_body_needs_json_content_type() -> None:
+    body = json.dumps({"data": {"collection": "FileJSONDB", "mode": "getById"}})
+    request = _req(
+        "POST", f"{BASE}/api/v2/cruddb", content=body, headers={"content-type": "text/plain"}
+    )
+    with pytest.raises(RequestNotAllowed):
+        TDARR.match(request)
+
+
+def test_non_scalar_body_argument_is_refused_when_building() -> None:
+    with pytest.raises(TypeError, match="single scalar"):
+        build_request(TDARR, "file", BASE, body={"data.docID": {"$ne": None}})  # type: ignore[dict-item]
+
+
+def test_fixed_body_keys_cannot_be_overridden_by_arguments() -> None:
+    with pytest.raises(ValueError, match="does not take"):
+        build_request(TDARR, "file", BASE, body={"data.mode": "removeOne"})
+
+
+# --- Path templates: exact segments, no prefix matching -----------------------------------------
+
+
+def test_plex_side_effecting_get_under_a_listed_prefix_is_refused() -> None:
+    assert PLEX.match(_req("GET", f"{BASE}/library/sections/1/all")).name == "section_all"
+    for path in [
+        "/library/sections/1/refresh",
+        "/library/sections/1/all/extra",
+        "/library/sections/1",
+    ]:
+        with pytest.raises(RequestNotAllowed):
+            PLEX.match(_req("GET", f"{BASE}{path}"))
+
+
+def test_method_is_part_of_the_pin() -> None:
+    with pytest.raises(RequestNotAllowed):
+        PLEX.match(_req("POST", f"{BASE}/library/sections/1/all"))
+
+
+def test_title_with_slash_question_mark_and_ampersand_is_one_segment() -> None:
+    title = "AC/DC: Live? Rock & Roll/../x"
+    request = build_request(SONARR, "episode_file", BASE, path={"series": 7, "name": title})
+    raw = request.url.raw_path.decode()
+    assert raw.count("/") == 6
+    assert "?" not in raw
+    assert request.url.query == b""
+    assert SONARR.match(request).name == "episode_file"
+
+
+def test_title_with_slash_question_mark_and_ampersand_is_one_query_value() -> None:
+    title = "AC/DC? a=b & title=other"
+    request = build_request(SONARR, "lookup_local", BASE, query={"title": title})
+    assert request.url.params.get_list("title") == [title]
+    assert SONARR.match(request).name == "lookup_local"
+
+
+@pytest.mark.parametrize("value", ["", ".", ".."])
+def test_empty_and_dot_segments_are_refused_when_building(value: str) -> None:
+    with pytest.raises(ValueError, match="dot segment"):
+        encode_segment(value)
+
+
+@pytest.mark.parametrize("value", [True, 1.5, None, b"x"])
+def test_only_strings_and_integers_are_path_arguments(value: object) -> None:
+    with pytest.raises(TypeError):
+        encode_segment(value)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("path", ["/api/v3/series/..", "/api/v3/series/%2e%2e", "/api/v3/series/"])
+def test_dot_and_empty_segments_are_refused_when_matching(path: str) -> None:
+    with pytest.raises(RequestNotAllowed):
+        SONARR.match(_req("GET", f"{BASE}{path}"))
+
+
+def test_base_path_is_required_and_stripped() -> None:
+    base = "http://192.0.2.10:8989/sonarr"
+    request = build_request(SONARR, "series", base, path={"id": 3})
+    assert request.url.raw_path == b"/sonarr/api/v3/series/3"
+    assert SONARR.match(request, "/sonarr").name == "series"
+    with pytest.raises(RequestNotAllowed):
+        SONARR.match(_req("GET", "http://192.0.2.10:8989/api/v3/series/3"), "/sonarr")
+    with pytest.raises(RequestNotAllowed):
+        SONARR.match(_req("GET", "http://192.0.2.10:8989/sonarrx/api/v3/series/3"), "/sonarr")
+
+
+def test_fragment_is_refused() -> None:
+    with pytest.raises(RequestNotAllowed):
+        SONARR.match(_req("GET", f"{BASE}/api/v3/series/3#x"))
+
+
+def test_get_with_a_body_is_refused() -> None:
+    with pytest.raises(RequestNotAllowed):
+        SONARR.match(_req("GET", f"{BASE}/api/v3/series/3", content=b"{}"))
+
+
+def test_build_checks_path_arguments() -> None:
+    with pytest.raises(ValueError, match="needs path arguments"):
+        build_request(SONARR, "series", BASE, path={})
+    with pytest.raises(ValueError, match="takes no body"):
+        build_request(SONARR, "series", BASE, path={"id": 1}, body={"x": 1})
+    with pytest.raises(ValueError, match="does not take"):
+        build_request(SONARR, "series", BASE, path={"id": 1}, query={"x": 1})
+    with pytest.raises(KeyError):
+        build_request(SONARR, "nope", BASE)
+
+
+def test_query_values_are_rendered_as_text() -> None:
+    request = build_request(TAUTULLI, "history", BASE, query={"length": True, "search": None})
+    assert dict(request.url.params) == {"cmd": "get_history", "length": "true"}
+
+
+# --- Form bodies (logins) ------------------------------------------------------------------------
+
+
+def test_form_login_matches_and_takes_only_its_fields() -> None:
+    request = build_request(QBT, "login", BASE, body={"username": "user", "password": "fake&pw=x"})
+    assert request.headers["content-type"] == "application/x-www-form-urlencoded"
+    assert QBT.match(request).name == "login"
+    extra = _req(
+        "POST",
+        f"{BASE}/api/v2/auth/login",
+        content=b"username=u&password=p&admin=1",
+        headers={"content-type": "application/x-www-form-urlencoded"},
+    )
+    with pytest.raises(RequestNotAllowed):
+        QBT.match(extra)
+
+
+@pytest.mark.parametrize(
+    ("content", "content_type"),
+    [
+        (b"username=u&username=v", "application/x-www-form-urlencoded"),
+        (b"username=u", "application/json"),
+        (b"\xff\xfe", "application/x-www-form-urlencoded"),
+        (b"novalue", "application/x-www-form-urlencoded"),
+    ],
+)
+def test_bad_form_bodies_are_refused(content: bytes, content_type: str) -> None:
+    request = _req(
+        "POST", f"{BASE}/api/v2/auth/login", content=content, headers={"content-type": content_type}
+    )
+    with pytest.raises(RequestNotAllowed):
+        QBT.match(request)
+
+
+def test_fixed_form_values_are_compared_as_text() -> None:
+    rl = RequestList(
+        kind="x",
+        rules=(
+            RequestRule("r", "POST", "/a", body=BodyKind.FORM, fixed_body={"op": "read", "n": 1}),
+        ),
+    )
+    assert rl.match(build_request(rl, "r", BASE)).name == "r"
+    wrong = _req(
+        "POST",
+        f"{BASE}/a",
+        content=b"op=write&n=1",
+        headers={"content-type": "application/x-www-form-urlencoded"},
+    )
+    with pytest.raises(RequestNotAllowed):
+        rl.match(wrong)
+
+
+# --- Rule and list validation -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"method": "DELETE", "path": "/a"}, "method"),
+        ({"method": "GET", "path": "a"}, "path must start"),
+        ({"method": "GET", "path": "/a/{x}y"}, "bad path segment"),
+        ({"method": "GET", "path": "/a/../b"}, "dot segment"),
+        ({"method": "GET", "path": "/a", "free_query": frozenset({"a b"})}, "bad query parameter"),
+        (
+            {
+                "method": "GET",
+                "path": "/a",
+                "fixed_query": {"a": "1"},
+                "free_query": frozenset({"a"}),
+            },
+            "both fixed and free",
+        ),
+        ({"method": "GET", "path": "/a", "free_body": frozenset({"x"})}, "no body"),
+        (
+            {
+                "method": "POST",
+                "path": "/a",
+                "body": BodyKind.JSON,
+                "fixed_body": {"a": 1},
+                "free_body": frozenset({"a"}),
+            },
+            "both fixed and free",
+        ),
+        (
+            {
+                "method": "POST",
+                "path": "/a",
+                "body": BodyKind.JSON,
+                "free_body": frozenset({"a..b"}),
+            },
+            "bad body key",
+        ),
+    ],
+)
+def test_invalid_rules_are_refused(kwargs: dict[str, object], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        RequestRule("r", **kwargs)  # type: ignore[arg-type]
+
+
+def test_rule_mappings_are_read_only() -> None:
+    rule = RequestRule("r", "GET", "/a", fixed_query={"cmd": "x"})
+    with pytest.raises(TypeError):
+        rule.fixed_query["cmd"] = "delete"  # type: ignore[index]
+
+
+def test_request_list_refuses_duplicate_names_and_credential_name_reuse() -> None:
+    rule = RequestRule("r", "GET", "/a")
+    with pytest.raises(ValueError, match="duplicate"):
+        RequestList("x", (rule, rule))
+    with pytest.raises(ValueError, match="credential parameter"):
+        RequestList(
+            "x",
+            (RequestRule("r", "GET", "/a", free_query=frozenset({"apikey"})),),
+            frozenset({"apikey"}),
+        )
+
+
+def test_conflicting_body_keys_are_refused_when_building() -> None:
+    rl = RequestList(
+        kind="x",
+        rules=(
+            RequestRule(
+                "r",
+                "POST",
+                "/a",
+                body=BodyKind.JSON,
+                fixed_body={"a": 1},
+                free_body=frozenset({"a.b"}),
+            ),
+        ),
+    )
+    with pytest.raises(ValueError, match="conflicts"):
+        build_request(rl, "r", BASE, body={"a.b": 2})

@@ -298,7 +298,7 @@ and one line per item).
 - Interface tests: each rule in section 7; no stored credential in any `/api/v1` response; Playwright
   end-to-end tests for first-run setup, login, adding and testing an instance, switching a tool off and
   seeing it leave the tool list, and reading the logs.
-- At least 90% line coverage of the Python code.
+- At least 90% line and branch coverage of the Python code.
 - README: install, configuration, screenshots of the interface, a per-service table (endpoints read,
   least-privileged credential, what is never returned), the security model and the hard rules.
 - `SECURITY.md`, `LICENSE` (MIT), `THIRD_PARTY_NOTICES`.
