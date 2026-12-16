@@ -182,15 +182,14 @@ class McpService:
         db: Database,
         health: Health,
         transport: httpx.AsyncBaseTransport | None = None,
-        login_locks: LoginLocks | None = None,
     ) -> None:
-        """``login_locks`` is shared with the interface's Test in a process that serves both."""
         self.runtime = runtime
         self._kinds = kinds
         self._db = db
         self._health = health
         self._transport = transport
-        self.login_locks = login_locks if login_locks is not None else LoginLocks()
+        # Shared with the interface's Test in a process that serves both (cli.web_state).
+        self.login_locks = LoginLocks()
         self.registry = build_registry(
             kinds,
             StackSources(

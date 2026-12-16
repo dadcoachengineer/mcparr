@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
@@ -14,15 +15,18 @@ import pytest
 import yaml
 from mcp import Client
 
-from mcparr.cli import tool_names
+from mcparr.cli import tool_names, web_state
 from mcparr.credentials import open_credential_file
 from mcparr.db import Database
 from mcparr.health import Health
+from mcparr.http import HttpApp
 from mcparr.kinds.qbittorrent import QBITTORRENT
 from mcparr.logins import credential_hmac
 from mcparr.runtime import Runtime, load_runtime
 from mcparr.service import McpService
+from mcparr.web import auth
 from mcparr.web import instances as inst
+from mcparr.web.api import build_api
 
 pytestmark = pytest.mark.anyio
 
@@ -62,6 +66,25 @@ class Net:
     @property
     def paths(self) -> list[str]:
         return [r.url.path for r in self.requests]
+
+
+class HeldNet(Net):
+    """Rejects every login, holding the first open until a second arrives (or 0.5 s pass): a
+    second login sent while the first is unanswered is one a shared lock would have held back."""
+
+    def __init__(self) -> None:
+        super().__init__(lambda _: httpx.Response(401))
+        self._second = anyio.Event()
+
+    async def __call__(self, request: httpx.Request) -> httpx.Response:  # type: ignore[override]
+        self.requests.append(request)
+        if request.url.path == LOGIN:
+            if self.paths.count(LOGIN) == 1:
+                with anyio.move_on_after(0.5):
+                    await self._second.wait()
+            else:
+                self._second.set()
+        return httpx.Response(401)
 
 
 class Stack:
@@ -172,7 +195,7 @@ async def test_a_changed_password_logs_in_again(tmp_path: Path) -> None:
 
 
 async def test_concurrent_calls_store_a_rejection_before_the_next_login(tmp_path: Path) -> None:
-    stack = Stack(tmp_path, Net(lambda _: httpx.Response(401)))
+    stack = Stack(tmp_path, HeldNet())
     async with Client(stack.service.server, mode="legacy") as c, anyio.create_task_group() as tg:
         for tool in ("qbittorrent_transfer", "qbittorrent_torrents", "qbittorrent_categories"):
             tg.start_soon(c.call_tool, tool, {})
@@ -325,7 +348,7 @@ def test_a_login_rejected_by_one_process_is_not_sent_by_the_next(tmp_path: Path)
 
 
 async def test_a_test_and_a_tool_call_at_once_log_in_once(tmp_path: Path) -> None:
-    stack = Stack(tmp_path, Net(lambda _: httpx.Response(401)))
+    stack = Stack(tmp_path, HeldNet())
     plan = inst.TestPlan(stack.runtime.config.instances[0], QBITTORRENT, {}, ())
     values = {"username": "fake-user", "password": "fake-password-0000"}
     credential_file = open_credential_file(tmp_path, create=False)
@@ -350,8 +373,83 @@ async def test_a_test_and_a_tool_call_at_once_log_in_once(tmp_path: Path) -> Non
 
 
 def test_the_interface_shares_the_service_login_locks(tmp_path: Path) -> None:
-    from mcparr.cli import web_state
-
     stack = Stack(tmp_path, Net())
     state = web_state(stack.service, stack.db, tmp_path, Health(), KINDS, ENV)
     assert state.login_locks is stack.service.login_locks
+
+
+# --- through the interface's Test endpoint ------------------------------------------------------
+
+ADMIN_PASSWORD = "fake-admin-password-0000"
+
+
+@contextlib.asynccontextmanager
+async def interface(stack: Stack) -> AsyncIterator[httpx.AsyncClient]:
+    """The interface as `mcparr` serves it, sharing the MCP service's state (cli.web_state)."""
+    auth.create_admin(stack.db, stack.data_dir, "admin", ADMIN_PASSWORD)
+    state = web_state(stack.service, stack.db, stack.data_dir, Health(), KINDS, stack.env)
+    state.transport = httpx.MockTransport(stack.net)
+    app = HttpApp(stack.service.server, lambda: stack.service.runtime, build_api(state))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://localhost:9797",
+        headers={"origin": "http://localhost:9797"},
+    ) as c:
+        response = await c.post(
+            "/api/v1/login", json={"username": "admin", "password": ADMIN_PASSWORD}
+        )
+        assert response.status_code == 200
+        c.headers["x-csrf-token"] = response.json()["csrf_token"]
+        yield c
+
+
+def draft(password: str | None = None) -> dict[str, Any]:
+    """The saved instance as the form sends it, or with a new password typed in."""
+    credential: dict[str, Any] = {
+        "username": {"source": "env", "env": "QBT_USER"},
+        "password": {"source": "env", "env": "QBT_PASS"},
+    }
+    if password is not None:
+        credential["password"] = {"source": "stored", "value": password}
+    return {"kind": "qbittorrent", "name": "qbt", "url": URL, "credential": credential}
+
+
+async def press_test(c: httpx.AsyncClient, password: str | None = None) -> dict[str, Any]:
+    response = await c.post(
+        "/api/v1/instances/test",
+        json={"instance": draft(password), "original": "qbt", "password": ADMIN_PASSWORD},
+    )
+    assert response.status_code == 200, response.text
+    result: dict[str, Any] = response.json()
+    return result
+
+
+async def test_testing_another_password_does_not_free_the_saved_one(tmp_path: Path) -> None:
+    stack = Stack(tmp_path, Net(lambda _: httpx.Response(401)))
+    assert (await stack.call("qbittorrent_transfer")).is_error  # the saved password, rejected
+    async with interface(stack) as c:
+        tried = await press_test(c, "fake-password-0002")  # another, tried with Test and rejected
+        assert "login rejected" in tried["detail"]
+        again = await press_test(c)  # the saved one, from Test
+        assert "change the credential" in again["detail"]
+    assert "change the credential" in text(await stack.call("qbittorrent_transfer"))
+    assert stack.net.paths == [LOGIN, LOGIN]
+    sent = [httpx.QueryParams(r.content.decode())["password"] for r in stack.net.requests]
+    assert sent == ["fake-password-0000", "fake-password-0002"]
+
+
+async def test_the_test_endpoint_and_a_tool_call_at_once_log_in_once(tmp_path: Path) -> None:
+    stack = Stack(tmp_path, HeldNet())
+    async with interface(stack) as c:
+
+        async def tool_call() -> None:
+            await stack.call("qbittorrent_transfer")
+
+        async def test_button() -> None:
+            await press_test(c)
+
+        for _ in range(3):
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(test_button)
+                tg.start_soon(tool_call)
+    assert stack.net.paths == [LOGIN]

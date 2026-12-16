@@ -302,14 +302,26 @@ async def test_a_rejection_is_stored_per_instance_and_credential(tmp_path: Path)
         await again.send("status")
     await again.aclose()
     assert net.paths == ["/login"]
-    # A changed password, or another instance, logs in again.
-    changed = {**CREDENTIALS, "password": "fake-password-0001"}
-    for name, credentials in (("main", changed), ("other", CREDENTIALS)):
+    # A changed password, a changed user name, or another instance, logs in again.
+    new_password = {**CREDENTIALS, "password": "fake-password-0001"}
+    new_username = {**CREDENTIALS, "username": "fake-user-2"}
+    for name, credentials in (
+        ("main", new_password),
+        ("main", new_username),
+        ("other", CREDENTIALS),
+    ):
         fresh = client(net, login_gate(k, name, credentials, db, credential_file, anyio.Lock()))
         with pytest.raises(ServiceError):
             await fresh.send("status")
         await fresh.aclose()
-    assert net.paths == ["/login"] * 3
+    assert net.paths == ["/login"] * 4
+    sent = [httpx.QueryParams(r.content.decode()) for r in net.requests]
+    assert [(p["username"], p["password"]) for p in sent] == [
+        ("fake-user", "fake-password-0000"),
+        ("fake-user", "fake-password-0001"),
+        ("fake-user-2", "fake-password-0000"),
+        ("fake-user", "fake-password-0000"),
+    ]
 
 
 def test_the_hmac_tells_the_username_from_the_password(tmp_path: Path) -> None:
