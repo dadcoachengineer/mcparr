@@ -556,3 +556,36 @@ button.danger {
 .test-unexpected {
   color: var(--error);
 }
+
+/* --- Tools and Activity --- */
+
+.page-hint {
+  margin: 0 0 12px;
+}
+.link-button {
+  padding: 2px 4px;
+  border: none;
+  background: none;
+  color: var(--accent);
+}
+.table tr.detail:hover {
+  background: none;
+}
+.table.requests {
+  margin: 4px 0;
+  background: var(--surface-alt);
+}
+.table.tools .pill {
+  margin-left: 8px;
+}
+.outcome {
+  padding: 0 8px;
+  border-radius: 10px;
+  font-size: 12px;
+}
+.outcome-ok {
+  color: var(--ok);
+}
+.outcome-bad {
+  color: var(--error);
+}

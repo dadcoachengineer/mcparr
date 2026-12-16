@@ -282,3 +282,85 @@ export function testInstance(
   }
   return request("POST", "instances/test", withPassword(body, password));
 }
+
+// --- tools (PRD section 7): the allowlist switches and the R1 list, read-only.
+
+export interface RequestView {
+  kind: string;
+  name: string;
+  method: string;
+  path: string;
+  fixed_query: Record<string, string>;
+  free_query: string[];
+  fixed_body: Record<string, unknown>;
+  free_body: string[];
+}
+
+export type Switch = "enabled" | "disabled";
+
+export interface ToolView {
+  name: string;
+  title: string;
+  description: string;
+  service: string;
+  enabled: boolean;
+  override: Switch | null;
+  has_instance: boolean;
+  requests: RequestView[];
+}
+
+export interface ToolList {
+  revision: string | null;
+  error?: string;
+  default?: Switch;
+  tools: ToolView[];
+}
+
+export function tools(): Promise<ToolList> {
+  return request<ToolList>("GET", "tools");
+}
+
+export function saveTools(
+  revision: string,
+  switches: { default: Switch; overrides: Record<string, Switch> },
+): Promise<ToolList> {
+  return request<ToolList>("PUT", "tools", { revision, tools: switches });
+}
+
+// --- activity: every tool call, its arguments already redacted by the server.
+
+export interface ActivityEntry {
+  id: number;
+  time: number;
+  client: string;
+  tool: string;
+  instance: string | null;
+  arguments: string;
+  outcome: string;
+  duration_ms: number;
+  result_bytes: number;
+}
+
+export type ActivityFilter = "tool" | "instance" | "outcome";
+
+export interface ActivityPage {
+  entries: ActivityEntry[];
+  next_before: number | null;
+  values: Record<ActivityFilter, string[]>;
+}
+
+export function activity(
+  filters: Partial<Record<ActivityFilter, string>>,
+  before: number | null,
+): Promise<ActivityPage> {
+  const query = new URLSearchParams({ limit: "100" });
+  for (const [name, value] of Object.entries(filters)) {
+    if (value !== undefined && value !== "") {
+      query.set(name, value);
+    }
+  }
+  if (before !== null) {
+    query.set("before", String(before));
+  }
+  return request<ActivityPage>("GET", `activity?${query.toString()}`);
+}
