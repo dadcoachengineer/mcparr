@@ -306,10 +306,136 @@ class KindSchema:
     url_required: bool = True
 
 
+# --- log export (PRD section 8): syslog destinations the server process sends its logs to.
+
+
+class SyslogFormat(StrEnum):
+    RFC5424 = "rfc5424"
+    RFC3164 = "rfc3164"
+
+
+class SyslogTransport(StrEnum):
+    UDP = "udp"
+    TCP = "tcp"
+    TLS = "tls"
+
+
+class Framing(StrEnum):
+    """RFC 6587 framing for TCP; TLS always uses octet counting (RFC 5425), UDP needs none."""
+
+    NEWLINE = "newline"
+    OCTET_COUNTING = "octet-counting"
+
+
+class MessageFormat(StrEnum):
+    JSON = "json"
+    TEXT = "text"
+
+
+# RFC 5424 section 6.2.1, table 1.
+FACILITIES: Final[Mapping[str, int]] = {
+    "kern": 0,
+    "user": 1,
+    "mail": 2,
+    "daemon": 3,
+    "auth": 4,
+    "syslog": 5,
+    "lpr": 6,
+    "news": 7,
+    "uucp": 8,
+    "cron": 9,
+    "authpriv": 10,
+    "ftp": 11,
+    "ntp": 12,
+    "security": 13,
+    "console": 14,
+    "solaris-cron": 15,
+    **{f"local{n}": 16 + n for n in range(8)},
+}
+Facility = Literal[
+    "kern",
+    "user",
+    "mail",
+    "daemon",
+    "auth",
+    "syslog",
+    "lpr",
+    "news",
+    "uucp",
+    "cron",
+    "authpriv",
+    "ftp",
+    "ntp",
+    "security",
+    "console",
+    "solaris-cron",
+    "local0",
+    "local1",
+    "local2",
+    "local3",
+    "local4",
+    "local5",
+    "local6",
+    "local7",
+]
+DEFAULT_SYSLOG_PORT: Final = 514
+DEFAULT_SYSLOG_TLS_PORT: Final = 6514
+# RFC 5424 section 6.1: a receiver must accept records of 480 octets; 65507 is the largest UDP
+# payload over IPv4.
+MIN_RECORD_BYTES: Final = 480
+MAX_RECORD_BYTES: Final = 65507
+
+
+class LogDestination(_Strict):
+    name: Annotated[str, Field(pattern=_NAME)]
+    enabled: bool = True
+    host: str
+    port: Annotated[int, Field(ge=1, le=65535)] | None = None
+    transport: SyslogTransport = SyslogTransport.UDP
+    framing: Framing = Framing.NEWLINE
+    format: SyslogFormat = SyslogFormat.RFC5424
+    message: MessageFormat = MessageFormat.JSON
+    facility: Facility = "user"
+    hostname: str | None = None
+    app_log: bool = True
+    activity: bool = True
+    max_bytes: Annotated[int, Field(ge=MIN_RECORD_BYTES, le=MAX_RECORD_BYTES)] = 8192
+    tls_verify: bool = True
+    tls_ca_file: str | None = None
+
+    @field_validator("host")
+    @classmethod
+    def _host(cls, value: str) -> str:
+        return _normalize_host(value)
+
+    @field_validator("hostname")
+    @classmethod
+    def _hostname(cls, value: str | None) -> str | None:
+        # RFC 5424 section 6.2.4: printable US-ASCII, no space, at most 255 characters.
+        if value is not None and not re.fullmatch(r"[\x21-\x7e]{1,255}", value):
+            raise ValueError("hostname must be 1 to 255 printable ASCII characters, no spaces")
+        return value
+
+    @property
+    def effective_port(self) -> int:
+        if self.port is not None:
+            return self.port
+        return (
+            DEFAULT_SYSLOG_TLS_PORT
+            if self.transport is SyslogTransport.TLS
+            else DEFAULT_SYSLOG_PORT
+        )
+
+    @property
+    def effective_framing(self) -> Framing:
+        return Framing.OCTET_COUNTING if self.transport is SyslogTransport.TLS else self.framing
+
+
 class Config(_Strict):
     server: Server = Server()
     tools: Tools = Tools()
     instances: tuple[Instance, ...] = ()
+    log_export: tuple[LogDestination, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -383,6 +509,9 @@ def parse_config(data: object, *, kinds: Mapping[str, KindSchema], tools: frozen
             f"config.yaml: tools.overrides names unknown tools {sorted(unknown_tools)}"
         )
     _validate_instances(config, kinds)
+    names = [destination.name for destination in config.log_export]
+    if len(set(names)) != len(names):
+        raise ConfigError("config.yaml: log_export: a destination name is used twice")
     return config
 
 

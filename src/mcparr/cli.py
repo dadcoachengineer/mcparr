@@ -4,7 +4,8 @@
   behind a login, and MCP at ``/mcp`` when the HTTP transport is switched on, behind a bearer
   token; both behind the Host and Origin allowlists. While no administrator exists, each start
   writes a new one-time setup token to ``setup-token`` in the data directory. It prunes the
-  shared database by the retention settings.
+  shared database by the retention settings, and is the only process that exports logs to the
+  configured syslog destinations.
 - ``mcparr --stdio``: serve MCP over standard input and output, for a local client that starts
   MCParr itself. Its log goes to standard error and the shared database, never to standard output.
 - ``mcparr check``: validate the configuration, the credential file and every reference, as startup
@@ -49,6 +50,7 @@ from mcparr.db import Database, DatabaseError
 from mcparr.health import Health, Severity
 from mcparr.http import HttpApp
 from mcparr.kinds import KINDS, ServiceKind
+from mcparr.logexport.exporter import Exporter
 from mcparr.reload import Reloader
 from mcparr.runtime import Runtime, is_new_data_dir, load_runtime, watch_candidates
 from mcparr.service import McpService, build_registry
@@ -301,6 +303,7 @@ async def serve_http(
     async with anyio.create_task_group() as group:
         group.start_soon(reloader.run)
         group.start_soon(_prune_forever, db, lambda: service.runtime)
+        group.start_soon(Exporter(db, lambda: service.runtime.config.log_export, health).run)
         if not has_admin:
             group.start_soon(_wait_for_admin, db, data_dir, health)
         if stop is not None:
