@@ -9,10 +9,14 @@ carry a timeout for every phase. The client never follows a redirect and ignores
 
 from __future__ import annotations
 
+import ipaddress
+import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final
 
+import anyio
 import httpx
 
 from mcparr.outbound.rules import (
@@ -24,8 +28,14 @@ from mcparr.outbound.rules import (
 )
 
 DEFAULT_TIMEOUT_SECONDS: Final = 10.0
+DEFAULT_DEADLINE_SECONDS: Final = 30.0
 DEFAULT_MAX_RESPONSE_BYTES: Final = 16 * 1024 * 1024
 _TIMEOUT_PHASES: Final = ("connect", "read", "write", "pool")
+_HOST_NAME: Final = re.compile(
+    r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?)*"
+)
+_HEADER_NAME: Final = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}")
+_HEADER_VALUE: Final = re.compile(r"[\x20-\x7e\t]{0,8192}")
 
 
 def origin_of(url: httpx.URL) -> tuple[str, str, int]:
@@ -38,8 +48,16 @@ def origin_of(url: httpx.URL) -> tuple[str, str, int]:
         raise ValueError("an instance URL must be http or https with a host")
     if url.userinfo:
         raise ValueError("an instance URL must not carry user information")
+    host = url.host.lower()
+    if not _HOST_NAME.fullmatch(host):
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            raise ValueError("an instance URL needs a valid host name or address") from None
     port = url.port if url.port is not None else (443 if scheme == "https" else 80)
-    return scheme, url.host.lower(), port
+    if not 0 < port < 65536:
+        raise ValueError("an instance URL's port must be 1 to 65535")
+    return scheme, host, port
 
 
 class GuardedTransport(httpx.AsyncBaseTransport):
@@ -67,6 +85,8 @@ class GuardedTransport(httpx.AsyncBaseTransport):
         timeout = request.extensions.get("timeout")
         if not isinstance(timeout, dict) or any(timeout.get(p) is None for p in _TIMEOUT_PHASES):
             raise RequestNotAllowed(f"{kind}: a request without a timeout is not allowed")
+        if not isinstance(request.stream, httpx.ByteStream):
+            raise RequestNotAllowed(f"{kind}: a streaming request body is not allowed")
         self._request_list.match(request, self._base_path)
         return await self._inner.handle_async_request(request)
 
@@ -82,9 +102,13 @@ def make_client(
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> httpx.AsyncClient:
     """An ``httpx.AsyncClient`` whose every request passes :class:`GuardedTransport`."""
-    if timeout <= 0:
-        raise ValueError("timeout must be positive")
-    url = httpx.URL(base_url)
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("timeout must be a finite positive number")
+    try:
+        url = httpx.URL(base_url)
+    except httpx.InvalidURL:
+        raise ValueError("an instance URL is not a valid URL") from None
+    origin_of(url)
     return httpx.AsyncClient(
         transport=GuardedTransport(
             transport or httpx.AsyncHTTPTransport(trust_env=False), request_list, url
@@ -128,6 +152,13 @@ FORBIDDEN_HEADERS: Final = frozenset(
         "upgrade",
         "expect",
         "proxy-authorization",
+        "x-http-method-override",
+        "x-http-method",
+        "x-method-override",
+        "x-original-url",
+        "x-rewrite-url",
+        "x-forwarded-host",
+        "forwarded",
     }
 )
 
@@ -148,9 +179,13 @@ class ServiceClient:
         *,
         headers: Mapping[str, str] | None = None,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        deadline: float = DEFAULT_DEADLINE_SECONDS,
         max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
+        if not math.isfinite(deadline) or deadline < timeout:
+            raise ValueError("deadline must be finite and at least the timeout")
+        self._deadline = deadline
         self.instance = instance
         self.kind = request_list.kind
         self._base_url = base_url
@@ -160,6 +195,9 @@ class ServiceClient:
         refused = {name.lower() for name in self._headers} & FORBIDDEN_HEADERS
         if refused:
             raise ValueError(f"{self.kind}: headers {sorted(refused)} cannot be set")
+        for name, value in self._headers.items():
+            if not _HEADER_NAME.fullmatch(name) or not _HEADER_VALUE.fullmatch(value):
+                raise ValueError(f"{self.kind}: a header name or value holds invalid characters")
         self._client = make_client(base_url, request_list, timeout=timeout, transport=transport)
 
     async def aclose(self) -> None:
@@ -177,6 +215,11 @@ class ServiceClient:
             self._request_list, rule_name, self._base_url, path=path, query=query, body=body
         )
         request.headers.update(self._headers)
+        with anyio.move_on_after(self._deadline):
+            return await self._exchange(request)
+        raise ServiceError(self.kind, self.instance, "timed out")
+
+    async def _exchange(self, request: httpx.Request) -> Response:
         # Each failure is raised outside its except block, so the original httpx exception, whose
         # text holds the URL, is neither the cause nor the context of the ServiceError.
         failure: str | None = None
