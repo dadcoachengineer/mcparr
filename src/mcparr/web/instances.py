@@ -55,6 +55,7 @@ from mcparr.credentials import (
 from mcparr.db import Database
 from mcparr.files import FileTooLargeError, read_regular
 from mcparr.kinds.base import ServiceKind
+from mcparr.logins import LoginLocks, login_gate
 from mcparr.outbound.client import ServiceClient
 from mcparr.runtime import origin_string
 from mcparr.tools.stack import ProbeResult, run_probe
@@ -560,21 +561,27 @@ def test_values(ws: Workspace, plan: TestPlan) -> dict[str, str]:
 
 
 async def run_test(
-    plan: TestPlan, values: Mapping[str, str], transport: httpx.AsyncBaseTransport | None
+    plan: TestPlan,
+    values: Mapping[str, str],
+    transport: httpx.AsyncBaseTransport | None,
+    db: Database,
+    credential_file: CredentialFile,
+    login_locks: LoginLocks,
 ) -> ProbeResult:
     """Send the kind's status request (never the app's own connection test), or check files."""
     kind, instance = plan.kind, plan.instance
     if kind.request_list is not None and kind.probe is not None and instance.url is not None:
-        narrowed = dataclasses.replace(
-            kind.request_list,
-            rules=tuple(r for r in kind.request_list.rules if r.name in kind.probe_requests),
-        )
         client = ServiceClient(
             instance.name,
             instance.url,
-            narrowed,
+            kind.narrowed(kind.probe_requests),
             headers=kind.headers(values),
             transport=transport,
+            # The same stored rejections as every tool call (R1): a credential whose login was
+            # rejected is not tried again by Test either, until it changes.
+            login=login_gate(
+                kind, instance.name, values, db, credential_file, login_locks(instance.name)
+            ),
         )
         return await run_probe(kind, client, instance.name)
     return await anyio.to_thread.run_sync(check_paths, kind, instance)

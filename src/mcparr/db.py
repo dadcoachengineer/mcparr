@@ -32,7 +32,7 @@ from typing import Final
 
 DB_FILE: Final = "mcparr.db"
 BUSY_TIMEOUT_MS: Final = 5000
-SCHEMA_VERSION: Final = 1
+SCHEMA_VERSION: Final = 2
 _DAY: Final = 86400.0
 
 _SCHEMA: Final = """
@@ -59,9 +59,10 @@ CREATE TABLE IF NOT EXISTS app_log (
 );
 CREATE INDEX IF NOT EXISTS app_log_time ON app_log (time);
 CREATE TABLE IF NOT EXISTS login_rejections (
-    instance TEXT PRIMARY KEY,
+    instance TEXT NOT NULL,
     credential_hmac TEXT NOT NULL,
-    time REAL NOT NULL
+    time REAL NOT NULL,
+    PRIMARY KEY (instance, credential_hmac)
 );
 CREATE TABLE IF NOT EXISTS bindings (
     credential TEXT NOT NULL,
@@ -191,6 +192,9 @@ class Database:
                 if statement.strip():
                     conn.execute(statement)
             row = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+            if row is not None and row[0] == "1":
+                _migrate_from_1(conn)
+                row = (str(SCHEMA_VERSION),)
             if row is None:
                 conn.execute(
                     "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)",
@@ -335,19 +339,23 @@ class Database:
     # --- login rejections (R1) ------------------------------------------------------------------
 
     def is_login_rejected(self, instance: str, credential_hmac: str) -> bool:
-        """True if this instance's login with this credential was rejected and not yet changed."""
+        """True if this instance's login with this credential was ever rejected.
+
+        Every rejected credential of an instance is kept, not only the latest: a credential tried
+        with Test and rejected must not free the saved one rejected before it.
+        """
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT credential_hmac FROM login_rejections WHERE instance = ?", (instance,)
+                "SELECT 1 FROM login_rejections WHERE instance = ? AND credential_hmac = ?",
+                (instance, credential_hmac),
             ).fetchone()
-        return row is not None and row[0] == credential_hmac
+        return row is not None
 
     def record_login_rejection(self, instance: str, credential_hmac: str) -> None:
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO login_rejections (instance, credential_hmac, time) VALUES (?, ?, ?)"
-                " ON CONFLICT (instance) DO UPDATE SET credential_hmac = excluded.credential_hmac,"
-                " time = excluded.time",
+                " ON CONFLICT (instance, credential_hmac) DO UPDATE SET time = excluded.time",
                 (instance, credential_hmac, time.time()),
             )
 
@@ -506,3 +514,18 @@ class Database:
         with self._connect() as conn:
             conn.execute("DELETE FROM activity WHERE time < ?", (current - activity_days * _DAY,))
             conn.execute("DELETE FROM app_log WHERE time < ?", (current - log_days * _DAY,))
+
+
+def _migrate_from_1(conn: sqlite3.Connection) -> None:
+    """Schema 1 kept one rejected credential per instance; 2 keeps each (R1). Rows are kept."""
+    conn.execute("ALTER TABLE login_rejections RENAME TO login_rejections_1")
+    conn.execute(
+        "CREATE TABLE login_rejections (instance TEXT NOT NULL, credential_hmac TEXT NOT NULL,"
+        " time REAL NOT NULL, PRIMARY KEY (instance, credential_hmac))"
+    )
+    conn.execute(
+        "INSERT INTO login_rejections (instance, credential_hmac, time)"
+        " SELECT instance, credential_hmac, time FROM login_rejections_1"
+    )
+    conn.execute("DROP TABLE login_rejections_1")
+    conn.execute("UPDATE meta SET value = ? WHERE key = 'schema_version'", (str(SCHEMA_VERSION),))

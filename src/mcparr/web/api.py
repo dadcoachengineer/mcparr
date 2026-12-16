@@ -52,6 +52,7 @@ from mcparr.health import Health
 from mcparr.kinds.base import ServiceKind
 from mcparr.logexport.exporter import default_hostname, send_probe
 from mcparr.logexport.transport import EXPORT_ERRORS
+from mcparr.logins import LoginLocks
 from mcparr.web import auth
 from mcparr.web import instances as inst
 from mcparr.web import logging_settings as logging_page
@@ -100,6 +101,8 @@ class WebState:
     tools: frozenset[str] = frozenset()
     env: Mapping[str, str] = field(default_factory=dict, repr=False)
     transport: httpx.AsyncBaseTransport | None = None
+    # The MCP service's, so Test and tool calls never log in to one instance at once (R1).
+    login_locks: LoginLocks = field(default_factory=LoginLocks)
 
 
 class _Refused(Exception):
@@ -790,7 +793,9 @@ async def _test_instance(request: Request, state: WebState) -> Response:
         values = inst.test_values(ws, plan)
     except inst.InstanceError as error:
         return _instance_error(error)
-    result = await inst.run_test(plan, values, state.transport)
+    result = await inst.run_test(
+        plan, values, state.transport, ws.db, ws.credentials, state.login_locks
+    )
     _log.info("instance %s tested: %s", plan.instance.name, result.state)
     return JSONResponse({"state": result.state, "version": result.version, "detail": result.detail})
 

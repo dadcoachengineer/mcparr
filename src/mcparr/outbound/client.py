@@ -19,6 +19,7 @@ from typing import Final
 import anyio
 import httpx
 
+from mcparr.outbound.login import LoginGate, LoginRejected
 from mcparr.outbound.rules import (
     ArgValue,
     RequestList,
@@ -131,6 +132,15 @@ class ServiceError(Exception):
         super().__init__(f"{kind} instance {instance!r}: {reason}{status_text}")
 
 
+class LoginWithheld(ServiceError):
+    """No login was sent: this credential's login was rejected before (R1)."""
+
+    def __init__(self, kind: str, instance: str) -> None:
+        super().__init__(
+            kind, instance, "its login was rejected; change the credential to try again"
+        )
+
+
 @dataclass(frozen=True)
 class Response:
     """A successful response: its status and body, read within the size cap."""
@@ -182,6 +192,7 @@ class ServiceClient:
         deadline: float = DEFAULT_DEADLINE_SECONDS,
         max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
         transport: httpx.AsyncBaseTransport | None = None,
+        login: LoginGate | None = None,
     ) -> None:
         if not math.isfinite(deadline) or deadline < timeout:
             raise ValueError("deadline must be finite and at least the timeout")
@@ -199,6 +210,8 @@ class ServiceClient:
             if not _HEADER_NAME.fullmatch(name) or not _HEADER_VALUE.fullmatch(value):
                 raise ValueError(f"{self.kind}: a header name or value holds invalid characters")
         self._client = make_client(base_url, request_list, timeout=timeout, transport=transport)
+        self._login = login
+        self._logged_in = False
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -214,10 +227,54 @@ class ServiceClient:
         request = build_request(
             self._request_list, rule_name, self._base_url, path=path, query=query, body=body
         )
-        request.headers.update(self._headers)
         with anyio.move_on_after(self._deadline):
+            if self._login is not None and not self._logged_in:
+                await self._log_in(self._login)
+            request.headers.update(self._headers)
             return await self._exchange(request)
         raise ServiceError(self.kind, self.instance, "timed out")
+
+    async def _log_in(self, gate: LoginGate) -> None:
+        """Log in once, unless this credential's login was rejected before (R1)."""
+        async with gate.lock:
+            if self._logged_in:
+                return
+            if await anyio.to_thread.run_sync(gate.is_rejected):
+                raise LoginWithheld(self.kind, self.instance)
+            request = build_request(
+                self._request_list,
+                gate.form.rule,
+                self._base_url,
+                body=gate.form.fields(gate.credentials),
+            )
+            request.headers.update(self._headers)
+            rejected = False
+            try:
+                response = await self._exchange(request)
+            except ServiceError as error:
+                if error.status == 403:
+                    raise ServiceError(
+                        self.kind, self.instance, "login refused; the address may be banned", 403
+                    ) from None
+                if error.status not in gate.form.rejected_statuses:
+                    raise
+                rejected, status = True, error.status
+            else:
+                status = response.status
+                try:
+                    cookie = gate.form.session(response)
+                except LoginRejected:
+                    rejected = True
+            if rejected:
+                # The service has counted a failed login: store it whatever happens next.
+                with anyio.CancelScope(shield=True):
+                    await anyio.to_thread.run_sync(gate.record_rejection)
+                raise ServiceError(self.kind, self.instance, "login rejected", status)
+            if cookie is not None:
+                if not _HEADER_VALUE.fullmatch(cookie):
+                    raise ServiceError(self.kind, self.instance, "unexpected login answer")
+                self._headers["Cookie"] = cookie
+            self._logged_in = True
 
     async def _exchange(self, request: httpx.Request) -> Response:
         # Each failure is raised outside its except block, so the original httpx exception, whose
