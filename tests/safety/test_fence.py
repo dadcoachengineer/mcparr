@@ -114,3 +114,18 @@ def test_emoji_variation_selector_is_kept() -> None:
 def test_labels_with_a_trailing_newline_are_refused(service: str, field: str) -> None:
     with pytest.raises(ValueError, match="label"):
         fence(service, field, "x")
+
+
+@pytest.mark.parametrize("invisible", [0xFE00, 0xFE0D, 0x180B, 0x180D, 0x180F, 0x17B4, 0x17B5])
+def test_other_variation_selectors_and_khmer_inherent_vowels_are_removed(invisible: int) -> None:
+    assert clean_text("a" + chr(invisible) + "b") == "ab"
+
+
+def test_a_huge_value_is_cut_before_it_is_cleaned() -> None:
+    fenced = fence("sonarr", "title", "x" * 10_000_000, max_length=10)
+    assert fenced == "<<untrusted:sonarr.title>>" + "x" * 10 + "…[truncated]<</>>"
+
+
+def test_a_value_that_shrinks_when_cleaned_is_still_marked_when_cut() -> None:
+    fenced = fence("sonarr", "title", "​" * 50 + "abc", max_length=10)
+    assert fenced.endswith("…[truncated]<</>>")

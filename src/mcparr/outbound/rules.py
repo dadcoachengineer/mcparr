@@ -150,7 +150,8 @@ def _path_matches(rule: RequestRule, segments: list[str]) -> bool:
         return False
     for template, actual in zip(rule.segments, segments, strict=True):
         if _PLACEHOLDER.fullmatch(template):
-            if actual == "" or unquote(actual) in {".", ".."}:
+            decoded = unquote(actual)
+            if actual == "" or decoded in {".", ".."} or "/" in decoded or "\\" in decoded:
                 return False
         elif actual != template:
             return False
@@ -273,6 +274,8 @@ def encode_segment(value: ArgValue) -> str:
     text = str(value)
     if text in {"", ".", ".."}:
         raise ValueError("a path argument cannot be empty or a dot segment")
+    if "/" in text or "\\" in text:
+        raise ValueError("a path argument cannot hold a slash or a backslash")
     return quote(text, safe="")
 
 

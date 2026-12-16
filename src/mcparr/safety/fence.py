@@ -6,7 +6,8 @@ is returned as ``<<untrusted:SERVICE.FIELD>>text<</>>``. Inside the fence:
 - line breaks and other whitespace controls become a single space;
 - every other control, format (zero-width, bidi, soft hyphen), surrogate, private-use and unassigned
   character is removed, and so are the invisible fillers (combining grapheme joiner, Hangul fillers,
-  braille blank) and the supplementary variation selectors, which can smuggle hidden text;
+  braille blank, Khmer inherent vowels) and the variation selectors other than the emoji ones
+  (U+FE0E, U+FE0F), which can smuggle hidden text;
 - ``&``, ``<`` and ``>`` are escaped as ``&amp;``, ``&lt;`` and ``&gt;``, so the text cannot open or
   close a fence of its own;
 - the text is capped at ``max_length`` characters before escaping, with a marker saying it was cut.
@@ -31,7 +32,9 @@ _BREAKING_WHITESPACE = frozenset(["\t", "\n", "\v", "\f", "\r", "\x1c", "\x1d", 
 }
 _REMOVED_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn"})
 _INVISIBLE = frozenset(
-    {chr(c) for c in (0x034F, 0x115F, 0x1160, 0x2800, 0x3164, 0xFFA0)}
+    {chr(c) for c in (0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180F, 0x2800, 0x3164, 0xFFA0)}
+    | {chr(c) for c in range(0x180B, 0x180E)}
+    | {chr(c) for c in range(0xFE00, 0xFE0E)}
     | {chr(c) for c in range(0xE0100, 0xE01F0)}
 )
 _ESCAPES = str.maketrans({"&": "&amp;", "<": "&lt;", ">": "&gt;"})
@@ -60,7 +63,8 @@ def fence(service: str, field: str, value: str, *, max_length: int = DEFAULT_MAX
         raise ValueError(f"invalid fence field label: {field!r}")
     if max_length < 1:
         raise ValueError("max_length must be at least 1")
-    text = clean_text(value)
-    if len(text) > max_length:
+    raw = value[: max_length * 4]
+    text = clean_text(raw)
+    if len(text) > max_length or len(raw) < len(value):
         text = text[:max_length] + TRUNCATION_MARKER
     return f"<<untrusted:{service}.{field}>>{text.translate(_ESCAPES)}{FENCE_CLOSE}"

@@ -197,3 +197,41 @@ def test_redaction_time_is_linear_on_hostile_input(text: str) -> None:
     started = time.perf_counter()
     redact(text, max_length=len(text))
     assert time.perf_counter() - started < 1.0
+
+
+PASSKEY = "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6"
+
+
+@pytest.mark.parametrize("joiner", [",", ";", "|", "&tr=", " , ", ",x"])
+def test_every_url_in_a_joined_tracker_list_is_redacted(joiner: str) -> None:
+    text = f"https://t1.example/announce{joiner}https://t2.example/{PASSKEY}/announce"
+    out = redact(text)
+    assert PASSKEY not in out
+    assert "t2.example" not in out
+
+
+def test_a_url_inside_a_tracker_url_query_does_not_end_redaction_early() -> None:
+    out = redact(f"https://t2.example/{PASSKEY}/announce.php?x=https://y.example")
+    assert PASSKEY not in out
+
+
+def test_every_url_in_an_encoded_tracker_list_is_redacted() -> None:
+    text = (
+        "magnet:?xt=urn:btih:x&tr=https%3A%2F%2Ft1.example%2Fannounce"
+        f"&tr=https%3A%2F%2Ft2.example%2F{PASSKEY}%2Fannounce"
+    )
+    assert PASSKEY not in redact(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["ratingKey=12345", "rating_key=12345", "session_key=7", "hotkey: F5", '"ratingKey": "123"'],
+)
+def test_identifier_keys_are_left_intact(text: str) -> None:
+    assert redact(text) == text
+
+
+def test_jwt_scan_is_fast_on_repeated_headers() -> None:
+    started = time.perf_counter()
+    redact("eyJ-" * 50_000, max_length=200_000)
+    assert time.perf_counter() - started < 1.0
