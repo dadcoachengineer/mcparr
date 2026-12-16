@@ -133,7 +133,7 @@ RELEASES: dict[str, Any] = {
         {
             "id": 77,
             "filter_status": "FILTER_APPROVED",
-            "rejections": [],
+            "rejections": ["size above max, ask user@example.com"],
             "indexer": {"id": 1, "name": "Example Indexer", "identifier": "example"},
             "filter": "TV 1080p",
             "protocol": "torrent",
@@ -415,6 +415,9 @@ async def test_releases_show_outcomes_and_never_urls_or_ids() -> None:
         release["name"] == "<<untrusted:autobrr.release.name>>Example.Show.S02E05.1080p.WEB-DL<</>>"
     )
     assert (release["filter_status"], release["size"]) == ("FILTER_APPROVED", 2147483648)
+    assert release["rejections"] == [
+        "<<untrusted:autobrr.release.rejection>>size above max, ask [REDACTED-EMAIL]<</>>"
+    ]
     [push] = release["pushes"]
     assert (push["status"], push["type"]) == ("PUSH_REJECTED", "QBITTORRENT")
     assert push["client"] == "<<untrusted:autobrr.client.name>>qbit<</>>"
@@ -430,6 +433,46 @@ async def test_releases_show_outcomes_and_never_urls_or_ids() -> None:
         "fake-uploader",
     ):
         assert leaked not in body, leaked
+
+
+@pytest.mark.parametrize(
+    ("status", "sent"),
+    [
+        ("approved", "PUSH_APPROVED"),
+        ("rejected", "PUSH_REJECTED"),
+        ("error", "PUSH_ERROR"),
+        ("pending", "PENDING"),
+    ],
+)
+async def test_each_push_status_is_sent_as_autobrr_names_it(status: str, sent: str) -> None:
+    _, context = await call(
+        AUTOBRR, "autobrr_releases", {"/api/release": RELEASES}, {"push_status": status}
+    )
+    assert context.sent[0].url.params["push_status"] == sent
+
+
+async def test_no_push_status_sends_none() -> None:
+    _, context = await call(AUTOBRR, "autobrr_releases", {"/api/release": RELEASES})
+    assert dict(context.sent[0].url.params) == {"offset": "0", "limit": "50"}
+
+
+async def test_a_match_list_is_cut_at_fifty() -> None:
+    long = {**FILTER, "resolutions": [f"r{i}" for i in range(60)]}
+    output, _ = await call(AUTOBRR, "autobrr_filters", {"/api/filters/5": long}, {"id": 5})
+    [item] = output.model_dump()["items"]
+    assert len(item["match"]["resolutions"]) == 50
+
+
+async def test_a_disabled_network_is_not_counted_unhealthy() -> None:
+    output, _ = await call(AUTOBRR, "autobrr_irc", {"/api/irc": NETWORKS})
+    assert output.text().splitlines()[0] == "autobrr main: 2 IRC networks, 0 unhealthy"
+
+
+async def test_blank_and_non_text_fields_are_not_secrets() -> None:
+    network = {"name": "D", "pass": "   ", "nick": 7, "connection_errors": ["a   b"]}
+    output, _ = await call(AUTOBRR, "autobrr_irc", {"/api/irc": [network]})
+    [result] = output.model_dump()["networks"]
+    assert result["errors"] == ["<<untrusted:autobrr.network.error>>a   b<</>>"]
 
 
 async def test_odd_values_are_dropped() -> None:

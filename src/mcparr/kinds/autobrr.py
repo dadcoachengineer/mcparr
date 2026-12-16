@@ -51,7 +51,7 @@ from mcparr.kinds.common import (
 from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
-from mcparr.safety.redact import REDACTED
+from mcparr.safety.redact import REDACTED, redact
 from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "autobrr"
@@ -141,7 +141,8 @@ def _scrub(value: str, secrets: Iterable[str]) -> str:
 def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]:
     secrets = list(secrets)
     texts = (v for v in (value if isinstance(value, list) else []) if isinstance(v, str))
-    found = (message(KIND, field, _scrub(v, secrets)) for v in texts)
+    # Redacted first: an e-mail address or a URL is masked whole before a host name in it is.
+    found = (message(KIND, field, _scrub(redact(v), secrets)) for v in texts)
     return [error for error in found if error is not None][:MAX_ERRORS]
 
 
