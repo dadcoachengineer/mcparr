@@ -34,6 +34,7 @@ from pydantic import (
 )
 
 from mcparr import yamlstrict
+from mcparr.files import FileTooLargeError, NotRegularFileError, read_regular
 from mcparr.outbound.client import origin_of
 
 CONFIG_FILE: Final = "config.yaml"
@@ -354,11 +355,13 @@ def parse_config(data: object, *, kinds: Mapping[str, KindSchema], tools: frozen
 def load_config(path: Path, *, kinds: Mapping[str, KindSchema], tools: frozenset[str]) -> Config:
     """Read and validate ``config.yaml``. A missing file means the defaults."""
     try:
-        if path.stat().st_size > MAX_CONFIG_BYTES:
-            raise ConfigError(f"config.yaml is larger than {MAX_CONFIG_BYTES} bytes")
-        text = path.read_text(encoding="utf-8")
+        text = read_regular(path, MAX_CONFIG_BYTES).decode("utf-8")
     except FileNotFoundError:
         return parse_config({}, kinds=kinds, tools=tools)
+    except FileTooLargeError:
+        raise ConfigError(f"config.yaml is larger than {MAX_CONFIG_BYTES} bytes") from None
+    except NotRegularFileError:
+        raise ConfigError("config.yaml is not a regular file") from None
     except (OSError, UnicodeDecodeError) as error:
         raise ConfigError(f"config.yaml cannot be read: {type(error).__name__}") from None
     try:

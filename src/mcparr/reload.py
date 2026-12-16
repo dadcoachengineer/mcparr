@@ -22,6 +22,7 @@ import anyio
 
 from mcparr.config import ConfigError
 from mcparr.credentials import CredentialError
+from mcparr.files import FileTooLargeError, NotRegularFileError, read_regular
 from mcparr.health import Health, Severity
 from mcparr.runtime import Runtime
 
@@ -43,7 +44,9 @@ def fingerprint(path: Path) -> Fingerprint:
         info = path.stat()
         if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_HASHED_BYTES:
             return info.st_size, info.st_mtime_ns, f"mode:{info.st_mode}"
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        digest = hashlib.sha256(read_regular(path, MAX_HASHED_BYTES)).hexdigest()
+    except (NotRegularFileError, FileTooLargeError):
+        return info.st_size, info.st_mtime_ns, "changed"
     except (OSError, ValueError):
         return None
     return info.st_size, info.st_mtime_ns, digest
@@ -112,19 +115,24 @@ class Reloader:
         for path in extra:
             self._seen[path] = fingerprint(path)
 
-    def _apply(self, runtime: Runtime) -> None:
-        self._on_change(runtime)
+    def _apply(self, runtime: Runtime) -> bool:
+        try:
+            self._on_change(runtime)
+        except Exception as error:  # noqa: BLE001 - a failed apply must keep the running config
+            _log.exception("configuration not applied")
+            self._refuse(f"unexpected {type(error).__name__} while applying; see MCParr's log")
+            return False
         self.runtime = runtime
         self._health.clear(HEALTH_KEY)
         _log.info("configuration reloaded")
+        return True
 
     def check(self) -> bool:
         """Reload if a watched file changed. Returns True if a new runtime was applied."""
         runtime = self._poll()
         if runtime is None:
             return False
-        self._apply(runtime)
-        return True
+        return self._apply(runtime)
 
     async def run(self, interval: float = DEFAULT_INTERVAL_SECONDS) -> None:
         """Check forever, every ``interval`` seconds: load in a worker thread, apply on the loop."""

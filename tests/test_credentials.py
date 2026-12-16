@@ -368,7 +368,7 @@ def test_a_referenced_fifo_is_refused_without_blocking(tmp_path: Path) -> None:
     fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
     writer = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
     try:
-        with pytest.raises(CredentialError, match="cannot be read: IsADirectoryError"):
+        with pytest.raises(CredentialError, match="cannot be read: NotRegularFileError"):
             resolve(file_ref(fifo, FileFormat.RAW))
     finally:
         os.close(writer)
@@ -378,7 +378,7 @@ def test_a_referenced_fifo_is_refused_without_blocking(tmp_path: Path) -> None:
 def test_a_huge_referenced_file_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "key"
     path.write_text("x" * (64 * 1024 + 1), encoding="utf-8")
-    with pytest.raises(CredentialError, match="cannot be read: ValueError"):
+    with pytest.raises(CredentialError, match="cannot be read: FileTooLargeError"):
         resolve(file_ref(path, FileFormat.RAW))
 
 
@@ -395,14 +395,18 @@ def test_referenced_yaml_with_duplicates_or_aliases_is_refused(tmp_path: Path, t
 
 def test_stale_temporary_files_are_removed_and_fresh_ones_kept(tmp_path: Path) -> None:
     open_credential_file(tmp_path, create=True)
-    stale = tmp_path / ".credentials.stale"
-    fresh = tmp_path / ".credentials.fresh"
+    stale = tmp_path / ".credentials.ab12cd_9"
+    fresh = tmp_path / ".credentials.zz99yy_0"
+    kept = tmp_path / ".credentials.keep"
+    kept.write_text("{}")
+    os.utime(kept, (0, 0))
     for temp in (stale, fresh):
         temp.write_text("{}")
     os.utime(stale, (0, 0))
     open_credential_file(tmp_path, create=False)
     assert not stale.exists()
     assert fresh.exists()
+    assert kept.exists()
 
 
 @pytest.mark.parametrize(
@@ -414,3 +418,24 @@ def test_odd_referenced_yaml_is_a_credential_error(tmp_path: Path, text: str) ->
     path.write_text(text, encoding="utf-8")
     with pytest.raises(CredentialError):
         resolve(file_ref(path, FileFormat.YAML, "qbt.pass"))
+
+
+@pytest.mark.parametrize("text", ["qbt:\n  pass: !!bool x\n", 'qbt:\n  pass: "\\U00110000"\n'])
+def test_any_parser_failure_in_a_reference_is_a_credential_error(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "config.yml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(CredentialError):
+        resolve(file_ref(path, FileFormat.YAML, "qbt.pass"))
+
+
+def test_a_lone_surrogate_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "config.yml"
+    path.write_text('qbt:\n  pass: "fake\\ud800"\n', encoding="utf-8")
+    with pytest.raises(CredentialError, match="not valid UTF-8"):
+        resolve(file_ref(path, FileFormat.YAML, "qbt.pass"))
+
+
+def test_a_credential_file_swapped_for_a_fifo_is_refused(tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "credentials.json", 0o600)
+    with pytest.raises(CredentialError, match="not a regular file"):
+        read_credential_file(tmp_path / "credentials.json")
