@@ -1,0 +1,270 @@
+"""The credential file (R1's per-install secret, R6) and credential references (section 8)."""
+
+import json
+import os
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from mcparr.config import EnvReference, FileFormat, FileReference, StoredCredential
+from mcparr.credentials import (
+    CREDENTIAL_FILE,
+    CredentialError,
+    CredentialFile,
+    open_credential_file,
+    read_credential_file,
+    resolve_reference,
+    save_credential_file,
+    source_identity,
+)
+
+FAKE = "fake-secret-0000"
+
+
+def test_first_start_creates_a_private_file_with_an_install_secret(tmp_path: Path) -> None:
+    credentials = open_credential_file(tmp_path)
+    path = tmp_path / CREDENTIAL_FILE
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert len(credentials.install_secret) == 32
+    assert credentials.stored == {}
+    assert [p.name for p in tmp_path.iterdir()] == [CREDENTIAL_FILE]
+
+
+def test_the_secret_survives_a_restart(tmp_path: Path) -> None:
+    first = open_credential_file(tmp_path)
+    second = open_credential_file(tmp_path)
+    assert first.install_secret == second.install_secret
+
+
+def test_processes_racing_at_first_start_agree_on_one_secret(tmp_path: Path) -> None:
+    code = (
+        "import sys; from pathlib import Path; from mcparr.credentials import open_credential_file;"
+        "print(open_credential_file(Path(sys.argv[1])).install_secret.hex())"
+    )
+    procs = [
+        subprocess.Popen([sys.executable, "-c", code, str(tmp_path)], stdout=subprocess.PIPE)
+        for _ in range(8)
+    ]
+    secrets = {proc.communicate(timeout=60)[0].strip() for proc in procs}
+    assert all(proc.returncode == 0 for proc in procs)
+    assert len(secrets) == 1
+    assert secrets == {open_credential_file(tmp_path).install_secret.hex().encode()}
+    assert [p.name for p in tmp_path.iterdir()] == [CREDENTIAL_FILE]
+
+
+def test_a_file_readable_by_others_stops_startup(tmp_path: Path) -> None:
+    open_credential_file(tmp_path)
+    os.chmod(tmp_path / CREDENTIAL_FILE, 0o644)
+    with pytest.raises(CredentialError, match="readable by others"):
+        open_credential_file(tmp_path)
+
+
+def test_an_unreadable_file_stops_startup(tmp_path: Path) -> None:
+    (tmp_path / CREDENTIAL_FILE).mkdir()
+    with pytest.raises(CredentialError, match="not a regular file"):
+        open_credential_file(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (b"not json", "not valid JSON"),
+        (b"[]", "unknown format"),
+        (b'{"version": 2}', "unknown format"),
+        (b'{"version": 1}', "install secret"),
+        (b'{"version": 1, "install_secret": "not base64!"}', "install secret"),
+        (b'{"version": 1, "install_secret": "c2hvcnQ="}', "install secret"),
+        (
+            b'{"version": 1, "install_secret": "' + b"A" * 43 + b'=", "stored": {"a": {"b": 1}}}',
+            "invalid stored",
+        ),
+    ],
+)
+def test_an_invalid_file_stops_startup(tmp_path: Path, content: bytes, message: str) -> None:
+    path = tmp_path / CREDENTIAL_FILE
+    path.write_bytes(content)
+    os.chmod(path, 0o600)
+    with pytest.raises(CredentialError, match=message):
+        read_credential_file(path)
+
+
+def test_save_keeps_the_secret_and_mode(tmp_path: Path) -> None:
+    credentials = open_credential_file(tmp_path)
+    save_credential_file(
+        tmp_path, CredentialFile(credentials.install_secret, {"main": {"api_key": FAKE}})
+    )
+    reread = open_credential_file(tmp_path)
+    assert reread.install_secret == credentials.install_secret
+    assert reread.stored == {"main": {"api_key": FAKE}}
+    assert stat.S_IMODE((tmp_path / CREDENTIAL_FILE).stat().st_mode) == 0o600
+    assert json.loads((tmp_path / CREDENTIAL_FILE).read_text())["stored"]["main"]["api_key"] == FAKE
+
+
+def test_fingerprint_is_keyed_by_the_install_secret() -> None:
+    a = CredentialFile(b"a" * 32)
+    b = CredentialFile(b"b" * 32)
+    assert a.fingerprint(FAKE) == a.fingerprint(FAKE)
+    assert a.fingerprint(FAKE) != a.fingerprint(FAKE + "x")
+    assert a.fingerprint(FAKE) != b.fingerprint(FAKE)
+    assert FAKE not in a.fingerprint(FAKE)
+
+
+def resolve(
+    source: object,
+    env: dict[str, str] | None = None,
+    stored: dict[str, dict[str, str]] | None = None,
+) -> str:
+    return resolve_reference(
+        source,  # type: ignore[arg-type]
+        instance="main",
+        part="api_key",
+        credentials=CredentialFile(b"s" * 32, stored or {}),
+        env=env or {},
+    )
+
+
+def test_stored_credential() -> None:
+    assert resolve(StoredCredential(stored=True), stored={"main": {"api_key": FAKE}}) == FAKE
+    with pytest.raises(CredentialError, match="no stored value"):
+        resolve(StoredCredential(stored=True))
+
+
+def test_environment_reference() -> None:
+    assert resolve(EnvReference(env="KEY"), env={"KEY": f"  {FAKE}\n"}) == FAKE
+    with pytest.raises(CredentialError, match="KEY is not set"):
+        resolve(EnvReference(env="KEY"))
+    with pytest.raises(CredentialError, match="empty"):
+        resolve(EnvReference(env="KEY"), env={"KEY": "  "})
+
+
+def file_ref(path: Path, fmt: FileFormat, key: str | None = None) -> FileReference:
+    return FileReference(file=path, format=fmt, key=key)
+
+
+def test_raw_file_reference(tmp_path: Path) -> None:
+    path = tmp_path / "key"
+    path.write_text(f"{FAKE}\n", encoding="utf-8")
+    assert resolve(file_ref(path, FileFormat.RAW)) == FAKE
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (f"KEY={FAKE}\n", FAKE),
+        (f"export KEY={FAKE}\n", FAKE),
+        (f'KEY="{FAKE}"\n', FAKE),
+        (f"KEY='{FAKE} with space'\n", f"{FAKE} with space"),
+        (f"KEY={FAKE} # a comment\n", FAKE),
+        (f"# KEY=commented\nOTHER=x\nKEY={FAKE}\n", FAKE),
+        (f"KEY=first\nKEY={FAKE}\n", FAKE),
+        (f"  KEY = {FAKE}  \n", FAKE),
+    ],
+)
+def test_dotenv_file_reference(tmp_path: Path, text: str, expected: str) -> None:
+    path = tmp_path / "app.env"
+    path.write_text(text, encoding="utf-8")
+    assert resolve(file_ref(path, FileFormat.DOTENV, "KEY")) == expected
+
+
+def test_dotenv_missing_key(tmp_path: Path) -> None:
+    path = tmp_path / "app.env"
+    path.write_text("OTHER=x\nKEYS=y\n", encoding="utf-8")
+    with pytest.raises(CredentialError, match="key KEY is not in"):
+        resolve(file_ref(path, FileFormat.DOTENV, "KEY"))
+
+
+def test_yaml_file_reference(tmp_path: Path) -> None:
+    path = tmp_path / "config.yml"
+    path.write_text(f"qbt:\n  user: admin\n  pass: {FAKE}\n", encoding="utf-8")
+    assert resolve(file_ref(path, FileFormat.YAML, "qbt.pass")) == FAKE
+    with pytest.raises(CredentialError, match=r"key qbt\.host is not in"):
+        resolve(file_ref(path, FileFormat.YAML, "qbt.host"))
+    with pytest.raises(CredentialError, match=r"key qbt\.pass\.x is not in"):
+        resolve(file_ref(path, FileFormat.YAML, "qbt.pass.x"))
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("qbt:\n  pass: !ENV QBT_PASS\n", "uses a tag"),
+        ("qbt:\n  pass: [a, b]\n", "not a plain string"),
+        ("qbt:\n  pass: 1234\n", "not a plain string"),
+        ("qbt:\n  pass: yes\n", "not a plain string"),
+        ("qbt:\n  pass: {a: b}\n", "not a plain string"),
+        ("qbt:\n  pass: ''\n", "empty"),
+        ("qbt: [unclosed\n", "not valid YAML"),
+    ],
+)
+def test_yaml_values_that_are_not_plain_strings_are_refused(
+    tmp_path: Path, text: str, message: str
+) -> None:
+    path = tmp_path / "config.yml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(CredentialError, match=message):
+        resolve(file_ref(path, FileFormat.YAML, "qbt.pass"))
+
+
+def test_unreadable_referenced_file(tmp_path: Path) -> None:
+    with pytest.raises(CredentialError, match="cannot be read: FileNotFoundError"):
+        resolve(file_ref(tmp_path / "missing", FileFormat.RAW))
+
+
+def test_errors_never_hold_the_value(tmp_path: Path) -> None:
+    path = tmp_path / "config.yml"
+    path.write_text(f"qbt:\n  pass: [{FAKE}]\n", encoding="utf-8")
+    with pytest.raises(CredentialError) as caught:
+        resolve(file_ref(path, FileFormat.YAML, "qbt.pass"))
+    assert FAKE not in str(caught.value)
+
+
+def test_source_identity() -> None:
+    assert (
+        source_identity(StoredCredential(stored=True), instance="main", part="api_key")
+        == "stored:main.api_key"
+    )
+    assert source_identity(EnvReference(env="K"), instance="main", part="api_key") == "env:K"
+    ref = FileReference(file=Path("/run/k.env"), format=FileFormat.DOTENV, key="K")
+    assert source_identity(ref, instance="main", part="api_key") == "file:/run/k.env#K"
+
+
+def test_a_file_without_read_permission_stops_startup(tmp_path: Path) -> None:
+    open_credential_file(tmp_path)
+    os.chmod(tmp_path / CREDENTIAL_FILE, 0o000)
+    try:
+        with pytest.raises(CredentialError, match="cannot be read: PermissionError"):
+            open_credential_file(tmp_path)
+    finally:
+        os.chmod(tmp_path / CREDENTIAL_FILE, 0o600)
+
+
+def test_losing_the_creation_race_reads_the_winners_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    winner = CredentialFile(b"w" * 32)
+    real_link = os.link
+
+    def link_after_winner(src: Path, dst: Path) -> None:
+        save_credential_file(tmp_path, winner)
+        real_link(src, dst)
+
+    monkeypatch.setattr(os, "link", link_after_winner)
+    assert open_credential_file(tmp_path).install_secret == winner.install_secret
+    assert [p.name for p in tmp_path.iterdir()] == [CREDENTIAL_FILE]
+
+
+def test_a_failed_save_leaves_no_temporary_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = open_credential_file(tmp_path)
+
+    def fail(src: Path, dst: Path) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(OSError, match="disk full"):
+        save_credential_file(tmp_path, CredentialFile(b"n" * 32))
+    assert [p.name for p in tmp_path.iterdir()] == [CREDENTIAL_FILE]
+    assert open_credential_file(tmp_path).install_secret == original.install_secret
