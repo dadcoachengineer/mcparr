@@ -140,32 +140,37 @@ test("a credential can name an environment variable or a file instead", async ({
   const fake = new FakeInstances();
   fake.instances = [SAVED];
   await open(page, fake);
+  // A new source is a credential not yet confirmed for this address, so each asks again.
+  async function saveWithPassword(): Promise<void> {
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.getByLabel("Your password").fill(PASSWORD);
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).toBeHidden();
+  }
   let dialog = await edit(page);
   const apiKey = dialog.getByRole("group", { name: "Credential: api_key" });
   await apiKey.getByLabel("Source").selectOption("env");
   await apiKey.getByLabel("Variable name").fill("ARR_KEY");
-  await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(dialog).toBeHidden();
+  await saveWithPassword();
 
   dialog = await edit(page);
   await apiKey.getByLabel("Source").selectOption("file");
   await apiKey.getByLabel("File path").fill("/run/secrets/arr.env");
   await apiKey.getByLabel("Format").selectOption("dotenv");
   await apiKey.getByLabel("Key", { exact: true }).fill("ARR_KEY");
-  await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(dialog).toBeHidden();
+  await saveWithPassword();
 
   // A key typed for a dotenv file is not sent once the whole file is chosen instead.
   dialog = await edit(page);
-  await apiKey.getByLabel("Source").selectOption("file");
   await apiKey.getByLabel("File path").fill("/run/secrets/arr.key");
-  await apiKey.getByLabel("Format").selectOption("dotenv");
-  await apiKey.getByLabel("Key", { exact: true }).fill("STALE");
   await apiKey.getByLabel("Format").selectOption("raw");
-  await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(dialog).toBeHidden();
+  await saveWithPassword();
 
-  expect([0, 1, 2].map((index) => sent(fake, index)["credential"])).toEqual([
+  const saves = fake.writes().filter((call) => call.body?.["password"] === PASSWORD);
+  const credentials = saves.map(
+    (call) => (call.body?.["instance"] as Record<string, unknown>)["credential"],
+  );
+  expect(credentials).toEqual([
     { api_key: { source: "env", env: "ARR_KEY" } },
     { api_key: { source: "file", file: "/run/secrets/arr.env", format: "dotenv", key: "ARR_KEY" } },
     { api_key: { source: "file", file: "/run/secrets/arr.key", format: "raw" } },
@@ -214,6 +219,37 @@ test("Enter in the password prompt repeats Test, and never saves", async ({ page
     ["instances/test", undefined],
     ["instances/test", PASSWORD],
   ]);
+});
+
+test("an empty password is never sent", async ({ page }) => {
+  const fake = new FakeInstances();
+  fake.instances = [{ ...SAVED, confirmed: false }];
+  await open(page, fake);
+  const dialog = await edit(page);
+  await dialog.getByRole("button", { name: "Test" }).click();
+  await expect(dialog.getByText("needs your password")).toBeVisible();
+  await dialog.getByRole("button", { name: "Test" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Enter your password");
+  expect(fake.writes()).toHaveLength(1);
+});
+
+test("a nullable option keeps an explicit none apart from its default", async ({ page }) => {
+  const fake = new FakeInstances();
+  fake.instances = [{ ...SAVED, options: { retries: null } }];
+  await open(page, fake);
+  let dialog = await edit(page);
+  const none = dialog.getByRole("checkbox", { name: "None" });
+  await expect(none).toBeChecked();
+  await expect(dialog.getByLabel("Retries (optional)")).toBeDisabled();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  expect(sent(fake, 0)["options"]).toEqual({ retries: null });
+
+  dialog = await edit(page);
+  await none.uncheck();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  expect(sent(fake, 1)["options"]).toEqual({});
 });
 
 test("a bad option is refused in the form, and delete asks first", async ({ page }) => {

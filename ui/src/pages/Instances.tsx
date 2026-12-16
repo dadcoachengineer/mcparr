@@ -27,6 +27,8 @@ import {
   type FieldValue,
   fieldsOf,
   initialValue,
+  NONE,
+  offersNone,
   optionValues,
   UNSET,
 } from "../schema";
@@ -266,11 +268,18 @@ function InstanceEditor({ kind, instance, revision, onClose, onSaved }: EditorPr
     which: "save" | "test" | "delete",
     action: (password: string | null) => Promise<void>,
   ): Promise<void> {
+    const asked = passwordPrompt !== null && which !== "delete";
+    if (asked && password === "") {
+      // An empty password would only count as a failed login.
+      setError("Enter your password");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      await action(passwordPrompt === null || which === "delete" ? null : password);
+      await action(asked ? password : null);
       setPasswordPrompt(null);
+      setPassword("");
     } catch (caught) {
       if (caught instanceof FieldError) {
         setError(caught.message);
@@ -547,6 +556,7 @@ function OptionField({ field, value, onChange }: OptionProps): ReactNode {
           {(unset !== null || value === UNSET) && (
             <option value={UNSET}>{unset ?? "Choose"}</option>
           )}
+          {offersNone(field) && <option value={NONE}>None</option>}
           {choices.map(([key, text]) => (
             <option key={key} value={key}>
               {text}
@@ -558,6 +568,16 @@ function OptionField({ field, value, onChange }: OptionProps): ReactNode {
     );
   }
   const placeholder = unset === null ? "" : `default: ${defaultText(field)}`;
+  const none = offersNone(field) ? (
+    <label className="checkbox">
+      <input
+        type="checkbox"
+        checked={value === NONE}
+        onChange={(event) => onChange(event.target.checked ? NONE : UNSET)}
+      />
+      None
+    </label>
+  ) : null;
   if (field.type === "json") {
     return (
       <label>
@@ -565,9 +585,11 @@ function OptionField({ field, value, onChange }: OptionProps): ReactNode {
         <textarea
           rows={4}
           placeholder={placeholder}
-          value={value}
+          value={value === NONE ? "" : value}
+          disabled={value === NONE}
           onChange={(event) => onChange(event.target.value)}
         />
+        {none}
         {hint}
       </label>
     );
@@ -578,9 +600,11 @@ function OptionField({ field, value, onChange }: OptionProps): ReactNode {
       <input
         inputMode={field.type === "string" ? undefined : "decimal"}
         placeholder={placeholder}
-        value={value}
+        value={value === NONE ? "" : value}
+        disabled={value === NONE}
         onChange={(event) => onChange(event.target.value)}
       />
+      {none}
       {hint}
     </label>
   );

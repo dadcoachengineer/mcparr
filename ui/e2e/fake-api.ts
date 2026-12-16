@@ -28,6 +28,7 @@ export const KIND = {
       timeout: { type: "integer", title: "Timeout", default: 30 },
       mode: { $ref: "#/$defs/Mode", default: "fast" },
       verbose: { type: "boolean", title: "Verbose", default: false },
+      retries: { anyOf: [{ type: "integer" }, { type: "null" }], title: "Retries", default: 3 },
     },
     $defs: { Mode: { type: "string", title: "Mode", enum: ["fast", "slow"] } },
   },
@@ -63,18 +64,38 @@ export class FakeInstances {
     return this.instances.find((instance) => instance["name"] === name);
   }
 
-  // The real server asks again only when a credential would go somewhere not yet confirmed.
-  private needsPassword(call: Call): boolean {
+  // The server's rule (plan_save and plan_test in src/mcparr/web/instances.py): every credential
+  // must already be confirmed for the address. A stored value counts only if the instance keeps
+  // its name, its address and that part as stored; an environment variable or a file counts if
+  // the instance already named it for that address. A new instance always asks.
+  private needsPassword(call: Call, before: Json | undefined): boolean {
     const draft = call.body?.["instance"] as Json;
-    if (call.path === "instances/test") {
-      const original = this.find(call.body?.["original"]);
-      return original?.["confirmed"] !== true || original["url"] !== draft["url"];
-    }
-    if (call.method === "POST") {
+    if (before === undefined || before["confirmed"] !== true) {
       return true;
     }
-    const before = this.find(decodeURIComponent(call.path.replace("instances/", "")));
-    return before?.["url"] !== draft["url"] || before?.["name"] !== draft["name"];
+    if (before["url"] !== draft["url"] || before["name"] !== draft["name"]) {
+      return true;
+    }
+    const was = before["credential"] as Record<string, Json>;
+    const now = draft["credential"] as Record<string, Json>;
+    return Object.entries(now).some(([part, source]) => {
+      const old = was[part];
+      if (old === undefined || old["source"] !== source["source"]) {
+        return true;
+      }
+      return source["source"] === "env"
+        ? old["env"] !== source["env"]
+        : source["source"] === "file" && old["file"] !== source["file"];
+    });
+  }
+
+  private before(call: Call): Json | undefined {
+    if (call.path === "instances/test") {
+      return this.find(call.body?.["original"]);
+    }
+    return call.method === "PUT"
+      ? this.find(decodeURIComponent(call.path.replace("instances/", "")))
+      : undefined;
   }
 
   private answer(call: Call): [number, unknown, Record<string, string>] {
@@ -94,7 +115,7 @@ export class FakeInstances {
       return [200, { revision: this.bump() }, {}];
     }
     const password = call.body?.["password"];
-    if (this.needsPassword(call)) {
+    if (this.needsPassword(call, this.before(call))) {
       if (password === undefined) {
         const error = "sending a credential to a new address needs your password";
         return [403, { error, password_required: true }, {}];
@@ -111,8 +132,8 @@ export class FakeInstances {
       return [200, { state: "error", version: null, detail: this.testDetail }, {}];
     }
     const draft = call.body?.["instance"] as Json;
-    const credential = { api_key: { source: "stored", set: true } };
-    const view = { ...draft, credential, confirmed: true };
+    const credential = viewOf(draft["credential"] as Record<string, Json>);
+    const view: Json = { ...draft, credential, confirmed: true };
     const original = call.method === "PUT" ? decodeURIComponent(call.path.slice(10)) : null;
     this.instances = [
       ...this.instances.filter((i) => i["name"] !== draft["name"] && i["name"] !== original),
@@ -129,6 +150,22 @@ export class FakeInstances {
   writes(): Call[] {
     return this.calls.filter((call) => call.method !== "GET");
   }
+}
+
+// What the server shows of each credential source: a stored value only as set.
+function viewOf(credential: Record<string, Json>): Record<string, Json> {
+  return Object.fromEntries(
+    Object.entries(credential).map(([part, source]) => {
+      switch (source["source"]) {
+        case "stored":
+          return [part, { source: "stored", set: true }];
+        case "env":
+          return [part, { source: "env", env: source["env"] }];
+        default:
+          return [part, { ...source, key: source["key"] ?? null }];
+      }
+    }),
+  );
 }
 
 function parseBody(request: Request): Json | null {
