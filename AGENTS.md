@@ -76,7 +76,9 @@ cited in the README's per-service table. If it cannot be confirmed, say so there
   - P3: a nit or a suggestion.
 - **Any P0-P2 finding means `BLOCK`.** Fix it, then the new base and head pair is reviewed again. A change
   to the base or the head invalidates a verdict.
-- On `SHIP` with CI green, the PR is marked ready and the owner decides the merge. Agents never merge.
+- On `SHIP` with CI green, the PR is marked ready. The owner merges it, or the agent squash-merges it
+  when the owner has authorized that, pinned to the reviewed head (`--match-head-commit`). A `BLOCK`
+  is never merged.
 - After a merge, the agent checks that the merged head is the reviewed head, reads the merged diff against
   the merge's parent, and watches `main`'s CI to the end.
 - Subagents (the reviewer included) run on Sonnet or Opus. Independence comes from a fresh agent that did
