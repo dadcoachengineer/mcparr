@@ -18,7 +18,6 @@ configuration on every request, so a reload applies at once.
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any, Final
@@ -27,32 +26,13 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from mcparr.config import normalize_hosts, normalize_origins
+from mcparr.config import host_without_port, normalized_origin
 from mcparr.runtime import Runtime
 from mcparr.web.api import SECURITY_HEADERS
 
 MCP_PATH: Final = "/mcp"
-_HOST_HEADER: Final = re.compile(r"(\[[0-9A-Fa-f:.]{2,45}\]|[^:\[\]]{1,253})(?::\d{1,5})?")
 
 _log = logging.getLogger("mcparr.http")
-
-
-def host_without_port(value: str) -> str | None:
-    """The host part of a ``Host`` header, normalized; None if it is not a host."""
-    match = _HOST_HEADER.fullmatch(value.strip())
-    if match is None:
-        return None
-    try:
-        return normalize_hosts([match.group(1)])[0]
-    except ValueError:
-        return None
-
-
-def normalized_origin(value: str) -> str | None:
-    try:
-        return normalize_origins([value])[0]
-    except ValueError:
-        return None
 
 
 def _header(scope: Scope, name: bytes) -> list[str]:

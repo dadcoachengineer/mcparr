@@ -102,6 +102,27 @@ def _normalize_origin(value: str) -> str:
     return f"{scheme}://{shown_host}:{port}"
 
 
+_HOST_HEADER: Final = re.compile(r"(\[[0-9A-Fa-f:.]{2,45}\]|[^:\[\]]{1,253})(?::\d{1,5})?")
+
+
+def host_without_port(value: str) -> str | None:
+    """The host part of a ``Host`` header, normalized; None if it is not a host."""
+    match = _HOST_HEADER.fullmatch(value.strip())
+    if match is None:
+        return None
+    try:
+        return normalize_hosts([match.group(1)])[0]
+    except ValueError:
+        return None
+
+
+def normalized_origin(value: str) -> str | None:
+    try:
+        return normalize_origins([value])[0]
+    except ValueError:
+        return None
+
+
 def _strings(values: list[object]) -> list[str]:
     if not all(isinstance(v, str) for v in values):
         raise ValueError("every entry must be a string")

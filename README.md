@@ -84,6 +84,15 @@ A tool switched on is offered only while an enabled instance of its service exis
 page lists every tool call, with its arguments redacted, and filters by tool, instance and outcome.
 Results are not kept.
 
+### Settings in the interface
+
+Settings, General edits the `server` section of `config.yaml`, makes the HTTP transport's bearer
+token, and changes the administrator's login. Each change asks for your password again, because
+these settings decide who can reach MCParr. The bind address, port and URL base apply at the next
+restart; everything else applies at once. A change that would refuse the page you are using (its
+host or origin left off the allowlists) is refused. A new bearer token is shown once and only
+its hash is kept. Changing the login ends every session, this one included.
+
 ### Default port
 
 MCParr listens on **9797** by default. No Servarr app uses that port by default, for HTTP or HTTPS.

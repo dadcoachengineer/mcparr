@@ -1,0 +1,80 @@
+"""The Settings, General page's data (PRD section 7): the ``server`` section, the HTTP transport's
+bearer token and the administrator's login.
+
+Every change here needs the administrator's password again: these settings decide who may reach
+MCParr at all (the Host and Origin allowlists, the trusted proxies, the HTTP transport), so a
+stolen session must not be able to change them. ``server`` is written through the same checked,
+atomic writer as the Instances page. A change that would refuse the very page making it (its Host
+or Origin left off the new allowlists) is refused, since the page could not undo it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any, Final
+
+from mcparr.config import (
+    Config,
+    ConfigError,
+    effective_allowlists,
+    host_without_port,
+    normalized_origin,
+    parse_config,
+)
+from mcparr.web.instances import InstanceError, Workspace, config_document, kind_schemas
+
+# These are read once, when the server starts listening.
+RESTART_FIELDS: Final = ("bind", "port", "url_base")
+
+
+def general_view(ws: Workspace, env: Mapping[str, str], username: str | None) -> dict[str, Any]:
+    server = ws.config.server
+    try:
+        hosts, origins = effective_allowlists(ws.config, env)
+        effective: dict[str, Any] = {
+            "allowed_hosts": {"values": list(hosts.values), "source": hosts.source},
+            "allowed_origins": {"values": list(origins.values), "source": origins.source},
+        }
+    except ConfigError as error:
+        effective = {"error": str(error)}
+    return {
+        "revision": ws.revision,
+        "server": server.model_dump(mode="json"),
+        "effective": effective,
+        "restart_fields": list(RESTART_FIELDS),
+        "token_set": ws.credentials.mcp_token_sha256 is not None,
+        "username": username,
+    }
+
+
+def plan_general(ws: Workspace, data: object) -> Config:
+    """The config with ``data`` as its whole ``server`` section, validated as a start would."""
+    if not isinstance(data, dict):
+        raise InstanceError(400, "server must be an object")
+    document = config_document(ws.config)
+    document["server"] = data
+    try:
+        return parse_config(document, kinds=kind_schemas(ws.kinds), tools=ws.tools)
+    except ConfigError as error:
+        raise InstanceError(400, str(error)) from None
+
+
+def check_reachable(
+    config: Config, env: Mapping[str, str], host: str | None, origin: str | None
+) -> None:
+    """Refuse a change after which the page making it would be refused (section 8's gate)."""
+    try:
+        hosts, origins = effective_allowlists(config, env)
+    except ConfigError as error:
+        raise InstanceError(400, str(error)) from None
+    bare = host_without_port(host) if host is not None else None
+    if bare is None or bare not in hosts.values:
+        raise InstanceError(
+            400, f"the allowed hosts must include {bare or 'the host'} you are using now"
+        )
+    if origin is not None:
+        normalized = normalized_origin(origin)
+        if normalized is None or normalized not in origins.values:
+            raise InstanceError(
+                400, f"the allowed origins must include {normalized or origin}, this page's origin"
+            )

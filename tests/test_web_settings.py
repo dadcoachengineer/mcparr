@@ -1,0 +1,245 @@
+"""The Settings, General API (PRD section 7): server settings, the bearer token and the login."""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from test_web_instances import ORIGIN, PASSWORD, Site
+
+from mcparr.config import CONFIG_FILE, ENV_ALLOWED_HOSTS
+from mcparr.credentials import read_credential_file
+
+pytestmark = pytest.mark.anyio
+
+NEW_PASSWORD = "fake-new-password-0001"
+
+
+@pytest.fixture
+def site(tmp_path: Path) -> Site:
+    return Site(tmp_path)
+
+
+async def general(c: httpx.AsyncClient) -> dict[str, Any]:
+    body: dict[str, Any] = (await c.get("/api/v1/settings/general")).json()
+    return body
+
+
+async def save(c: httpx.AsyncClient, changes: dict[str, Any], **extra: Any) -> httpx.Response:
+    current = await general(c)
+    server = {**current["server"], **changes}
+    return await c.put(
+        "/api/v1/settings/general",
+        json={"revision": current["revision"], "server": server, **extra},
+    )
+
+
+@contextlib.asynccontextmanager
+async def anonymous(site: Site) -> AsyncIterator[httpx.AsyncClient]:
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=site.app),
+        base_url="http://localhost:9797",
+        headers={"origin": ORIGIN},
+    ) as c:
+        yield c
+
+
+async def login(c: httpx.AsyncClient, username: str, password: str) -> int:
+    response = await c.post("/api/v1/login", json={"username": username, "password": password})
+    return response.status_code
+
+
+# --- the server section -------------------------------------------------------------------------
+
+
+async def test_general_shows_the_settings_and_where_the_allowlists_come_from(site: Site) -> None:
+    async with site.client() as c:
+        body = await general(c)
+    assert body["server"]["port"] == 9797
+    assert body["server"]["http_transport"] == {"enabled": False}
+    assert body["effective"]["allowed_hosts"] == {"values": ["localhost"], "source": "default"}
+    assert body["effective"]["allowed_origins"]["source"] == "default"
+    assert body["restart_fields"] == ["bind", "port", "url_base"]
+    assert body["token_set"] is False
+    assert body["username"] == "admin"
+
+
+async def test_a_change_needs_the_password(site: Site) -> None:
+    async with site.client() as c:
+        missing = await save(c, {"log_level": "debug"})
+        wrong = await save(c, {"log_level": "debug"}, password="fake-wrong-password-0")
+    for response in (missing, wrong):
+        assert response.status_code == 403
+        assert response.json()["password_required"] is True
+    assert not (site.data_dir / CONFIG_FILE).exists()
+
+
+async def test_a_change_is_written_and_loads(site: Site) -> None:
+    changes = {
+        "log_level": "debug",
+        "activity_retention_days": 7,
+        "trusted_proxies": ["192.0.2.10"],
+        "http_transport": {"enabled": True},
+    }
+    async with site.client() as c:
+        response = await save(c, changes, password=PASSWORD)
+    assert response.status_code == 200
+    assert response.json()["server"]["activity_retention_days"] == 7
+    server = site.runtime().config.server
+    assert server.log_level == "debug"
+    assert server.activity_retention_days == 7
+    assert [str(n) for n in server.trusted_proxies] == ["192.0.2.10/32"]
+    assert server.http_transport.enabled is True
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"allowed_hosts": ["mcparr.example.com"]}, "allowed hosts must include localhost"),
+        ({"allowed_origins": ["https://mcparr.example.com"]}, "allowed origins must include"),
+        # A new port moves the default origins to it before the restart that would serve it.
+        ({"port": 9898}, "allowed origins must include http://localhost:9797"),
+    ],
+)
+async def test_a_change_that_would_lock_out_this_page_is_refused(
+    site: Site, changes: dict[str, Any], message: str
+) -> None:
+    async with site.client() as c:
+        response = await save(c, changes, password=PASSWORD)
+    assert response.status_code == 400
+    assert message in response.json()["error"]
+    assert not (site.data_dir / CONFIG_FILE).exists()
+
+
+async def test_a_new_port_is_saved_when_this_origin_stays_allowed(site: Site) -> None:
+    changes = {"port": 9898, "allowed_origins": [ORIGIN, "http://localhost:9898"]}
+    async with site.client() as c:
+        response = await save(c, changes, password=PASSWORD)
+    assert response.status_code == 200
+    assert site.runtime().config.server.port == 9898
+
+
+async def test_the_environment_wins_over_the_hosts_in_the_file(tmp_path: Path) -> None:
+    site = Site(tmp_path, env={ENV_ALLOWED_HOSTS: "localhost"})
+    async with site.client() as c:
+        response = await save(c, {"allowed_hosts": ["mcparr.example.com"]}, password=PASSWORD)
+    assert response.status_code == 200
+    assert response.json()["effective"]["allowed_hosts"] == {
+        "values": ["localhost"],
+        "source": "environment",
+    }
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"port": 0}, {"log_level": "LOUD"}, {"surprise": 1}, {"trusted_proxies": ["not-an-ip"]}],
+)
+async def test_an_invalid_setting_is_refused(site: Site, changes: dict[str, Any]) -> None:
+    async with site.client() as c:
+        response = await save(c, changes, password=PASSWORD)
+    assert response.status_code == 400
+    assert not (site.data_dir / CONFIG_FILE).exists()
+
+
+async def test_a_stale_settings_revision_is_refused(site: Site) -> None:
+    async with site.client() as c:
+        stale = (await general(c))["revision"]
+        await save(c, {"log_level": "debug"}, password=PASSWORD)
+        response = await c.put(
+            "/api/v1/settings/general",
+            json={"revision": stale, "server": {}, "password": PASSWORD},
+        )
+    assert response.status_code == 409
+
+
+async def test_settings_need_a_session(site: Site) -> None:
+    async with anonymous(site) as c:
+        assert (await c.get("/api/v1/settings/general")).status_code == 401
+        assert (await c.post("/api/v1/settings/token", json={})).status_code == 401
+
+
+# --- the bearer token ---------------------------------------------------------------------------
+
+
+async def test_a_new_token_is_shown_once_and_kept_as_a_hash(site: Site) -> None:
+    async with site.client() as c:
+        refused = await c.post("/api/v1/settings/token", json={})
+        first = await c.post("/api/v1/settings/token", json={"password": PASSWORD})
+        second = await c.post("/api/v1/settings/token", json={"password": PASSWORD})
+        listed = await general(c)
+    assert refused.status_code == 403
+    assert first.status_code == 200
+    assert first.headers["cache-control"] == "no-store"
+    old, new = first.json()["token"], second.json()["token"]
+    credentials = read_credential_file(site.data_dir / "credentials.json")
+    assert credentials.mcp_token_matches(new)
+    assert not credentials.mcp_token_matches(old)
+    assert listed["token_set"] is True
+    assert new not in str(listed)
+    assert new not in (site.data_dir / "credentials.json").read_text()
+
+
+# --- the login ----------------------------------------------------------------------------------
+
+
+async def test_changing_the_login_needs_the_password_and_ends_every_session(site: Site) -> None:
+    async with site.client() as c, site.client() as other:
+        refused = await c.put(
+            "/api/v1/settings/login", json={"username": "admin", "new_password": NEW_PASSWORD}
+        )
+        changed = await c.put(
+            "/api/v1/settings/login",
+            json={"username": "owner", "new_password": NEW_PASSWORD, "password": PASSWORD},
+        )
+        other_after = await other.get("/api/v1/tools")
+    assert refused.status_code == 403
+    assert changed.status_code == 204
+    assert other_after.status_code == 401
+    async with anonymous(site) as c:
+        assert await login(c, "admin", PASSWORD) == 401
+        assert await login(c, "owner", PASSWORD) == 401
+        assert await login(c, "owner", NEW_PASSWORD) == 200
+
+
+async def test_the_username_can_change_alone(site: Site) -> None:
+    async with site.client() as c:
+        response = await c.put(
+            "/api/v1/settings/login", json={"username": "owner", "password": PASSWORD}
+        )
+    assert response.status_code == 204
+    async with anonymous(site) as c:
+        assert await login(c, "owner", PASSWORD) == 200
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"username": "owner", "new_password": "short"},
+        {"username": "-bad name", "new_password": NEW_PASSWORD},
+        {"username": 5},
+        {"username": "owner", "new_password": 5},
+    ],
+)
+async def test_an_invalid_login_is_refused_and_nothing_changes(
+    site: Site, body: dict[str, Any]
+) -> None:
+    async with site.client() as c:
+        response = await c.put("/api/v1/settings/login", json={**body, "password": PASSWORD})
+    assert response.status_code == 400
+    async with anonymous(site) as c:
+        assert await login(c, "admin", PASSWORD) == 200
+
+
+async def test_the_server_section_must_be_an_object(site: Site) -> None:
+    async with site.client() as c:
+        revision = (await general(c))["revision"]
+        response = await c.put(
+            "/api/v1/settings/general",
+            json={"revision": revision, "server": "all", "password": PASSWORD},
+        )
+    assert response.status_code == 400
+    assert "must be an object" in response.json()["error"]
