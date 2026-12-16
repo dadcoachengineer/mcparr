@@ -391,3 +391,26 @@ def test_referenced_yaml_with_duplicates_or_aliases_is_refused(tmp_path: Path, t
     path.write_text(text, encoding="utf-8")
     with pytest.raises(CredentialError, match="alias or a duplicate key"):
         resolve(file_ref(path, FileFormat.YAML, "qbt.pass"))
+
+
+def test_stale_temporary_files_are_removed_and_fresh_ones_kept(tmp_path: Path) -> None:
+    open_credential_file(tmp_path, create=True)
+    stale = tmp_path / ".credentials.stale"
+    fresh = tmp_path / ".credentials.fresh"
+    for temp in (stale, fresh):
+        temp.write_text("{}")
+    os.utime(stale, (0, 0))
+    open_credential_file(tmp_path, create=False)
+    assert not stale.exists()
+    assert fresh.exists()
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["? [a]\n: 1\nqbt:\n  pass: x\n", "qbt:\n  pass: " + "9" * 5000 + "\n", "[" * 100_000],
+)
+def test_odd_referenced_yaml_is_a_credential_error(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "config.yml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(CredentialError):
+        resolve(file_ref(path, FileFormat.YAML, "qbt.pass"))

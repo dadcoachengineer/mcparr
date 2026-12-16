@@ -1,8 +1,9 @@
 """A strict YAML loader for ``config.yaml`` and referenced YAML credential files (rule R6).
 
-It is PyYAML's safe loader with three refusals added: a duplicate key in a mapping (a later key
-would silently override an earlier safety setting), an alias (anchors can expand a small file into
-a huge document), and nesting deeper than :data:`MAX_DEPTH`.
+It is PyYAML's safe loader with these refusals added: a duplicate key in a mapping (a later key
+would silently override an earlier safety setting), a key that is not a plain value, an alias
+(anchors can expand a small file into a huge document), and nesting deeper than
+:data:`MAX_DEPTH`. Every failure is a :class:`yaml.YAMLError` or a :class:`StrictYamlError`.
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ from __future__ import annotations
 from typing import Any, Final
 
 import yaml
-from yaml.nodes import MappingNode, Node, SequenceNode
+from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
 MAX_DEPTH: Final = 32
 
@@ -28,6 +29,10 @@ class _Loader(yaml.SafeLoader):
     def construct_mapping(self, node: MappingNode, deep: bool = False) -> dict[Any, Any]:
         keys: set[object] = set()
         for key_node, _ in node.value:
+            if not isinstance(key_node, ScalarNode):
+                raise StrictYamlError(
+                    f"mapping keys must be plain values (line {key_node.start_mark.line + 1})"
+                )
             key = self.construct_object(key_node, deep=deep)
             if key in keys:
                 raise StrictYamlError(
@@ -62,6 +67,13 @@ def load(text: str) -> object:
         if node is None:
             return None
         _depth(node, MAX_DEPTH)
-        return loader.construct_document(node)
+        try:
+            return loader.construct_document(node)
+        except StrictYamlError:
+            raise
+        except (ValueError, TypeError, OverflowError) as error:
+            # A value PyYAML cannot build: an integer past Python's digit limit, an
+            # unhashable set member, a bad timestamp.
+            raise StrictYamlError(f"YAML value cannot be read: {type(error).__name__}") from None
     finally:
         loader.dispose()

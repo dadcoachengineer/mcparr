@@ -15,7 +15,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
-import yaml
 
 from mcparr import yamlstrict
 from mcparr.config import (
@@ -99,15 +98,15 @@ def watch_candidates(data_dir: Path) -> tuple[Path, ...]:
     paths = [data_dir / CONFIG_FILE, data_dir / CREDENTIAL_FILE]
     try:
         data = yamlstrict.load((data_dir / CONFIG_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError, yaml.YAMLError):
-        return tuple(paths)
-    instances = data.get("instances") if isinstance(data, dict) else None
-    for instance in instances if isinstance(instances, list) else []:
-        credential = instance.get("credential") if isinstance(instance, dict) else None
-        for source in credential.values() if isinstance(credential, dict) else []:
-            file = source.get("file") if isinstance(source, dict) else None
-            if isinstance(file, str) and file.startswith("/"):
-                paths.append(Path(file))
+        instances = data.get("instances") if isinstance(data, dict) else None
+        for instance in instances if isinstance(instances, list) else []:
+            credential = instance.get("credential") if isinstance(instance, dict) else None
+            for source in credential.values() if isinstance(credential, dict) else []:
+                file = source.get("file") if isinstance(source, dict) else None
+                if isinstance(file, str) and file.startswith("/") and "\x00" not in file:
+                    paths.append(Path(file))
+    except Exception:  # noqa: BLE001 - only a hint for the reloader, which must not die
+        return tuple(paths[:2])
     return tuple(dict.fromkeys(paths))
 
 

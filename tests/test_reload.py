@@ -206,3 +206,45 @@ def test_non_regular_files_are_fingerprinted_without_reading(tmp_path: Path) -> 
     result = fingerprint(fifo)
     assert result is not None
     assert result[2].startswith("mode:")
+
+
+@pytest.mark.parametrize("text", ["? [a]\n: 1\n", "server:\n  port: " + "9" * 5000 + "\n"])
+def test_configs_the_loader_cannot_build_keep_the_loop_alive(harness: Harness, text: str) -> None:
+    path = harness.data_dir / "config.yaml"
+    path.write_text(text, encoding="utf-8")
+    stat_ = path.stat()
+    os.utime(path, ns=(stat_.st_atime_ns, stat_.st_mtime_ns + 5_000_000))
+    assert harness.reloader.check() is False
+    assert harness.health.messages()
+    harness.write({"server": {"log_level": "debug"}})
+    assert harness.reloader.check() is True
+
+
+def test_a_watch_hint_that_raises_does_not_kill_the_loop(harness: Harness) -> None:
+    def broken() -> list[Path]:
+        raise RuntimeError("boom")
+
+    harness.reloader._watch = broken
+    harness.write({"server": {"log_level": "loud"}})
+    assert harness.reloader.check() is False
+    assert harness.health.messages()
+
+
+def test_fingerprint_of_an_impossible_path_is_none() -> None:
+    assert fingerprint(Path("/a\x00b")) is None
+
+
+@pytest.mark.anyio
+async def test_the_run_loop_survives_a_bad_edit(harness: Harness) -> None:
+    path = harness.data_dir / "config.yaml"
+    path.write_text("? [a]\n: 1\n", encoding="utf-8")
+    with anyio.move_on_after(1):
+        async with anyio.create_task_group() as group:
+            group.start_soon(harness.reloader.run, 0.01)
+            while not harness.health.messages():
+                await anyio.sleep(0.01)
+            harness.write({"server": {"log_level": "error"}})
+            while not harness.applied:
+                await anyio.sleep(0.01)
+            group.cancel_scope.cancel()
+    assert harness.applied[-1].config.server.log_level == "error"

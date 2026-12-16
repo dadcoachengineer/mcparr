@@ -44,7 +44,7 @@ def fingerprint(path: Path) -> Fingerprint:
         if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_HASHED_BYTES:
             return info.st_size, info.st_mtime_ns, f"mode:{info.st_mode}"
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    except OSError:
+    except (OSError, ValueError):
         return None
     return info.st_size, info.st_mtime_ns, digest
 
@@ -102,10 +102,15 @@ class Reloader:
             f"configuration not reloaded, the running one is kept: {reason}",
         )
         _log.warning("configuration not reloaded: %s", reason)
-        if self._watch is not None:
-            for path in self._watch():
-                if path not in self._seen:
-                    self._seen[path] = fingerprint(path)
+        if self._watch is None:
+            return
+        try:
+            extra = [path for path in self._watch() if path not in self._seen]
+        except Exception:  # noqa: BLE001 - watching is best effort; the loop must not die
+            _log.exception("files named by the failed configuration are not watched")
+            return
+        for path in extra:
+            self._seen[path] = fingerprint(path)
 
     def _apply(self, runtime: Runtime) -> None:
         self._on_change(runtime)

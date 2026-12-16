@@ -47,6 +47,7 @@ CREDENTIAL_FILE: Final = "credentials.json"
 _SECRET_BYTES: Final = 32
 _FORMAT_VERSION: Final = 1
 _MAX_FILE_BYTES: Final = 64 * 1024
+_STALE_TEMP_SECONDS: Final = 60.0
 DATA_MARKER: Final = "mcparr.db"
 
 
@@ -129,6 +130,19 @@ def _write_private_temp(directory: Path, content: bytes) -> Path:
     return temp
 
 
+def _remove_stale_temps(directory: Path) -> None:
+    """Remove temporary credential files a killed process left behind; they hold a secret.
+
+    Only files older than a minute go, so another process's write in flight is left alone.
+    """
+    cutoff = time.time() - _STALE_TEMP_SECONDS
+    with contextlib.suppress(OSError):
+        for temp in directory.glob(".credentials.*"):
+            with contextlib.suppress(OSError):
+                if temp.lstat().st_mtime < cutoff:
+                    temp.unlink()
+
+
 def _sync_directory(directory: Path) -> None:
     with contextlib.suppress(OSError):
         fd = os.open(directory, os.O_RDONLY)
@@ -176,6 +190,7 @@ def open_credential_file(data_dir: Path, *, create: bool) -> CredentialFile:
     reset every stored login rejection (R1).
     """
     path = data_dir / CREDENTIAL_FILE
+    _remove_stale_temps(data_dir)
     if path.exists() or path.is_symlink():
         return read_credential_file(path)
     if not create:
@@ -253,7 +268,7 @@ def _dotenv_value(text: str, key: str) -> str | None:
 def _yaml_value(text: str, key: str) -> object:
     try:
         node: object = yamlstrict.load(text)
-    except (yaml.YAMLError, yamlstrict.StrictYamlError):
+    except (yaml.YAMLError, yamlstrict.StrictYamlError, RecursionError):
         raise CredentialError(
             "referenced YAML file is not valid YAML, or uses a tag, an alias or a duplicate key"
         ) from None
