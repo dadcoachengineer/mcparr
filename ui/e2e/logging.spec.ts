@@ -80,8 +80,9 @@ test("a destination is added with the password, tested, switched off and removed
     await expect.poll(collected.received).toContain("MCParr log export test message");
     expect(configText()).not.toMatch(/log_export/);
 
-    // Saving it asks again.
-    await form.getByRole("button", { name: "Save" }).click();
+    // A Test asks for the password again; a click on Save then saves, and tests nothing.
+    await form.getByRole("button", { name: "Test" }).click();
+    await expect(form.getByLabel("Your password")).toBeVisible();
     await form.getByLabel("Your password").fill("not-the-password-0000");
     await form.getByRole("button", { name: "Save" }).click();
     // A wrong password asks again, with nothing written.
@@ -92,6 +93,7 @@ test("a destination is added with the password, tested, switched off and removed
     await expect(editor(page)).toBeHidden();
     await expect.poll(configText).toMatch(/log_export:/);
     expect(configText()).toMatch(`port: ${collected.port}`);
+    expect(collected.received().match(/MCParr log export test message/g)).toHaveLength(1);
     const card = page.getByRole("button", { name: /collector/ });
     await expect(card).toContainText(`tcp://127.0.0.1:${collected.port}`);
 

@@ -419,6 +419,13 @@ class LogDestination(_Strict):
             raise ValueError("hostname must be 1 to 255 printable ASCII characters, no spaces")
         return value
 
+    @field_validator("tls_ca_file")
+    @classmethod
+    def _ca_file(cls, value: str | None) -> str | None:
+        if value is not None and (value == "" or re.search(r"[\x00-\x1f\x7f]", value)):
+            raise ValueError("tls_ca_file must be a path, with no control characters")
+        return value
+
     @property
     def effective_port(self) -> int:
         if self.port is not None:

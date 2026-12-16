@@ -1,5 +1,12 @@
 import { Plus, RefreshCw, Send } from "lucide-react";
-import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from "react";
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
 
 import {
   ApiError,
@@ -262,12 +269,17 @@ function DestinationEditor({
     }
   }
 
+  // Enter in the password prompt repeats the action that asked for it; the Save button always
+  // saves.
+  function repeat(event: KeyboardEvent<HTMLInputElement>): void {
+    if (event.key === "Enter" && pending === "test") {
+      event.preventDefault();
+      test();
+    }
+  }
+
   function save(event: FormEvent): void {
     event.preventDefault();
-    if (passwordPrompt !== null && pending === "test") {
-      test();
-      return;
-    }
     void run("save", async (given) => {
       const changed = destination();
       const list =
@@ -513,6 +525,7 @@ function DestinationEditor({
                 autoComplete="current-password"
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
+                onKeyDown={repeat}
                 required
                 autoFocus
               />
