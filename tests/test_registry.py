@@ -1,0 +1,215 @@
+"""The tool registry's rules: R2 (no write tool), R3 (typed arguments), R7 (no settings tool)."""
+
+from enum import StrEnum
+from typing import Annotated, Any
+
+import pytest
+from fake_kinds import FAKE_SERVICE_KINDS, Status, status
+from pydantic import Field
+
+from mcparr.kinds import KINDS
+from mcparr.service import _Context, build_registry
+from mcparr.tools.registry import (
+    FREE_TEXT,
+    Registry,
+    RegistryError,
+    ToolInput,
+    ToolSpec,
+    check_input_schema,
+    check_name,
+)
+from mcparr.tools.stack import StackSources
+
+SOURCES = StackSources(instances=tuple, kinds={}, messages=list)
+RULES = {"fakearr": frozenset({"status", "item"})}
+
+
+def spec(name: str, model: type[ToolInput], requests: tuple[str, ...] = ()) -> ToolSpec:
+    return ToolSpec(
+        name=name,
+        title="t",
+        description="d",
+        service=name.split("_")[0],
+        input_model=model,
+        output_model=Status,
+        run=status,
+        requests=requests,
+    )
+
+
+class Empty(ToolInput):
+    pass
+
+
+def test_the_shipped_registry_passes_its_own_rules() -> None:
+    registry = build_registry(KINDS, SOURCES)
+    assert "stack_health" in registry.names
+
+
+def test_the_fake_registry_passes_its_own_rules() -> None:
+    registry = build_registry(FAKE_SERVICE_KINDS, SOURCES)
+    assert registry.names == {"stack_health", "fakearr_status", "fakearr_queue"}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "sonarr_delete_episode",
+        "qbittorrent_pause",
+        "radarr_refresh",
+        "prowlarr_set_priority",
+        "qbittorrent_reannounce",
+        "sonarr_add",
+        "docker_restart",
+        "tdarr_requeue_retry",
+    ],
+)
+def test_write_verbs_are_refused_as_tool_names(name: str) -> None:
+    with pytest.raises(RegistryError, match="R2"):
+        check_name(name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["stack_config", "stack_credentials", "stack_settings", "stack_log_level", "mcparr_token"],
+)
+def test_settings_tools_are_refused(name: str) -> None:
+    with pytest.raises(RegistryError, match="R7"):
+        check_name(name)
+
+
+@pytest.mark.parametrize("name", ["stack", "Stack_health", "stack-health", "stack_"])
+def test_malformed_names_are_refused(name: str) -> None:
+    with pytest.raises(RegistryError, match="lower case"):
+        check_name(name)
+
+
+def test_the_tool_context_offers_only_instance_names_and_clients() -> None:
+    public = {name for name in dir(_Context) if not name.startswith("_")}
+    assert public == {"instances", "client"}
+
+
+class WithUrl(ToolInput):
+    url: Annotated[str, Field(max_length=100, pattern="^x$")]
+
+
+class WithPath(ToolInput):
+    path: Annotated[str, Field(max_length=100, pattern="^x$")]
+
+
+class Unbounded(ToolInput):
+    title: str
+
+
+class NoPattern(ToolInput):
+    title: Annotated[str, Field(max_length=100)]
+
+
+class TooLong(ToolInput):
+    title: Annotated[str, Field(max_length=1000, pattern="^x$")]
+
+
+class FreeText(ToolInput):
+    title: Annotated[str, Field(max_length=200, json_schema_extra={FREE_TEXT: True})]
+
+
+class UnboundedInt(ToolInput):
+    limit: int
+
+
+class Bounded(ToolInput):
+    limit: Annotated[int, Field(ge=1, le=500)] = 50
+    include: bool = False
+
+
+class Color(StrEnum):
+    RED = "red"
+    BLUE = "blue"
+
+
+class WithEnum(ToolInput):
+    color: Color = Color.RED
+    maybe: Annotated[int, Field(ge=1, le=5)] | None = None
+
+
+class Nested(ToolInput):
+    inner: Bounded
+
+
+class WithList(ToolInput):
+    ids: list[int]
+
+
+class WithUnion(ToolInput):
+    either: Annotated[int, Field(ge=1, le=2)] | bool
+
+
+class WithFloat(ToolInput):
+    ratio: float
+
+
+@pytest.mark.parametrize(
+    ("model", "message"),
+    [
+        (WithUrl, "URL, path, query or command"),
+        (WithPath, "URL, path, query or command"),
+        (Unbounded, "maxLength"),
+        (TooLong, "maxLength"),
+        (NoPattern, "pattern or the free-text mark"),
+        (UnboundedInt, "minimum and a maximum"),
+        (Nested, "integers, booleans"),
+        (WithList, "integers, booleans"),
+        (WithUnion, "one type"),
+        (WithFloat, "integers, booleans"),
+    ],
+)
+def test_passthrough_shaped_arguments_are_refused(model: type[ToolInput], message: str) -> None:
+    with pytest.raises(RegistryError, match=message):
+        check_input_schema("x_y", model.model_json_schema())
+
+
+@pytest.mark.parametrize("model", [Empty, FreeText, Bounded, WithEnum])
+def test_typed_arguments_are_accepted(model: type[ToolInput]) -> None:
+    check_input_schema("x_y", model.model_json_schema())
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "object", "properties": {}},
+        {"type": "object", "additionalProperties": True},
+        {"type": "array"},
+    ],
+)
+def test_input_must_be_a_closed_object(schema: dict[str, Any]) -> None:
+    with pytest.raises(RegistryError, match="no additional properties"):
+        check_input_schema("x_y", schema)
+
+
+def test_a_tool_may_send_only_requests_on_its_r1_list() -> None:
+    with pytest.raises(RegistryError, match="not on the R1 list"):
+        Registry.build([spec("fakearr_status", Empty, ("status", "command"))], RULES)
+
+
+def test_duplicate_tools_are_refused() -> None:
+    with pytest.raises(RegistryError, match="defined twice"):
+        Registry.build([spec("fakearr_status", Empty), spec("fakearr_status", Empty)], RULES)
+
+
+def test_a_tool_name_starts_with_its_service() -> None:
+    bad = ToolSpec(
+        name="other_status",
+        title="t",
+        description="d",
+        service="fakearr",
+        input_model=Empty,
+        output_model=Status,
+        run=status,
+    )
+    with pytest.raises(RegistryError, match="starts with its service"):
+        Registry.build([bad], RULES)
+
+
+def test_a_bad_tool_stops_the_registry() -> None:
+    with pytest.raises(RegistryError):
+        Registry.build([spec("fakearr_status", WithUrl)], RULES)

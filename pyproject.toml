@@ -14,11 +14,15 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "anyio>=4.6",
+    "anyio>=4.9",
     "httpx>=0.28",
-    "pydantic>=2.10",
+    "mcp>=2.3,<3",
+    "pydantic>=2.12",
     "pyyaml>=6.0.2",
 ]
+
+[project.scripts]
+mcparr = "mcparr.cli:main"
 
 [project.urls]
 Repository = "https://github.com/dadcoachengineer/mcparr"
@@ -62,11 +66,11 @@ known-first-party = ["mcparr", "check_hygiene"]
 strict = true
 python_version = "3.12"
 files = ["src", "tests", "scripts"]
-mypy_path = "scripts"
+mypy_path = ["scripts", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["scripts"]
+pythonpath = ["scripts", "tests"]
 addopts = [
     "--strict-markers",
     "--strict-config",

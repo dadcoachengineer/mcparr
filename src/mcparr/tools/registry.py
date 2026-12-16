@@ -1,0 +1,219 @@
+"""The tool registry (PRD section 5 and rules R2, R3 and R7).
+
+A tool is a :class:`ToolSpec`: a name, a typed input model, an output model, the names of the R1
+request rules it may send, and an async function. The registry checks every tool when it is built,
+so a tool that breaks a rule stops startup (R6) instead of reaching a client:
+
+- R2: every tool is read-only. Its MCP annotations are fixed here and cannot be set per tool, and a
+  name made of a write verb (``add``, ``delete``, ``pause``, ...) is refused.
+- R3: arguments are typed. The input schema is a flat object with no extra properties; each
+  property is a bounded integer, a boolean, a closed enumeration, or a bounded string with a
+  pattern, and no property is named like a URL, a path, a query or a command. A free-text string
+  (a title to find in stored data) must be marked as such.
+- R7: no tool is named for the configuration, a credential, the allowlist or the log settings, and a
+  tool's function receives only a :class:`ToolContext`, which offers instance names and guarded
+  service clients and nothing that changes MCParr.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from typing import Any, Final, Protocol
+
+from pydantic import BaseModel, ConfigDict
+
+from mcparr.config import Tools
+from mcparr.outbound.client import ServiceClient
+
+FREE_TEXT: Final = "x-mcparr-free-text"
+"""JSON-schema marker for a string argument matched only against stored data (R3)."""
+
+MAX_STRING_LENGTH: Final = 200
+
+_NAME = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+")
+
+_WRITE_WORDS: Final = frozenset(
+    {
+        "add", "approve", "blocklist", "change", "clear", "create", "decline", "delete", "edit",
+        "exec", "grab", "import", "kill", "mark", "move", "pause", "post", "put", "reannounce",
+        "recheck", "refresh", "remove", "rename", "rescan", "reset", "restart", "resume", "retry",
+        "send", "set", "start", "stop", "sync", "trigger", "update", "upload", "write",
+    }
+)  # fmt: skip
+_SETTINGS_WORDS: Final = frozenset(
+    {
+        "admin", "allowlist", "apikey", "binding", "config", "configuration", "credential",
+        "credentials", "export", "key", "level", "password", "secret", "setting", "settings",
+        "token",
+    }
+)  # fmt: skip
+_PASSTHROUGH_ARGUMENTS: Final = frozenset(
+    {
+        "body", "cmd", "command", "endpoint", "header", "headers", "host", "method", "params",
+        "path", "query", "sql", "uri", "url",
+    }
+)  # fmt: skip
+
+
+class ToolInput(BaseModel):
+    """Base for tool arguments: strict, frozen, no extra keys."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+
+class ToolItem(BaseModel):
+    """Base for the parts of a tool result."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class ToolOutput(BaseModel):
+    """Base for tool results. ``text`` is the short text form: a count line, one line per item."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    def text(self) -> str:
+        raise NotImplementedError
+
+
+class ToolError(Exception):
+    """A failure the client sees. Its message never holds a URL, a credential or argument values."""
+
+
+class ToolContext(Protocol):
+    """What a tool's function can reach: instance names and guarded clients, nothing else (R7)."""
+
+    def instances(self, kind: str) -> list[str]:
+        """Names of the enabled instances of ``kind``, in config order."""
+        ...
+
+    def client(self, instance: str) -> ServiceClient:
+        """A guarded client for ``instance``; raises :class:`ToolError` if it cannot be used."""
+        ...
+
+
+type ToolFunction = Callable[[ToolContext, Any], Awaitable[ToolOutput]]
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    name: str
+    title: str
+    description: str
+    service: str
+    input_model: type[ToolInput]
+    output_model: type[ToolOutput]
+    run: ToolFunction
+    requests: tuple[str, ...] = ()
+    input_schema: Mapping[str, Any] = field(init=False, repr=False)
+    output_schema: Mapping[str, Any] = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "input_schema", self.input_model.model_json_schema())
+        object.__setattr__(self, "output_schema", self.output_model.model_json_schema())
+
+
+class RegistryError(ValueError):
+    """A tool breaks one of the registry's rules."""
+
+
+def check_name(name: str) -> None:
+    if not _NAME.fullmatch(name):
+        raise RegistryError(f"{name}: a tool name is <service>_<thing> in lower case")
+    words = set(name.split("_"))
+    if words & _WRITE_WORDS:
+        raise RegistryError(f"{name}: tool names cannot be write verbs (R2)")
+    if words & _SETTINGS_WORDS:
+        raise RegistryError(f"{name}: no tool reads or changes MCParr's settings (R7)")
+
+
+def _check_property(tool: str, name: str, schema: Mapping[str, Any]) -> None:
+    where = f"{tool}.{name}"
+    if name.lower() in _PASSTHROUGH_ARGUMENTS:
+        raise RegistryError(f"{where}: an argument cannot carry a URL, path, query or command (R3)")
+    if "enum" in schema or "const" in schema:
+        return
+    kind = schema.get("type")
+    if kind == "boolean":
+        return
+    if kind == "integer":
+        if "minimum" not in schema or "maximum" not in schema:
+            raise RegistryError(f"{where}: an integer argument needs a minimum and a maximum")
+        return
+    if kind == "string":
+        max_length = schema.get("maxLength")
+        if not isinstance(max_length, int) or max_length > MAX_STRING_LENGTH:
+            raise RegistryError(
+                f"{where}: a string argument needs maxLength <= {MAX_STRING_LENGTH}"
+            )
+        if "pattern" not in schema and schema.get(FREE_TEXT) is not True:
+            raise RegistryError(f"{where}: a string argument needs a pattern or the free-text mark")
+        return
+    raise RegistryError(f"{where}: arguments are integers, booleans, enumerations or strings")
+
+
+def _resolve(schema: Mapping[str, Any], root: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Follow one local ``$ref`` (pydantic puts enumerations in ``$defs``)."""
+    ref = schema.get("$ref")
+    if isinstance(ref, str) and ref.startswith("#/$defs/"):
+        target = root.get("$defs", {}).get(ref.removeprefix("#/$defs/"))
+        if isinstance(target, Mapping):
+            return {**target, **{k: v for k, v in schema.items() if k != "$ref"}}
+    return schema
+
+
+def check_input_schema(tool: str, schema: Mapping[str, Any]) -> None:
+    """Refuse an input schema that could carry passthrough (R3)."""
+    if schema.get("type") != "object" or schema.get("additionalProperties") is not False:
+        raise RegistryError(f"{tool}: input is an object with no additional properties")
+    properties = schema.get("properties", {})
+    for name, prop in properties.items():
+        resolved = _resolve(prop, schema)
+        if "anyOf" in resolved:
+            options = [_resolve(o, schema) for o in resolved["anyOf"]]
+            non_null = [o for o in options if o.get("type") != "null"]
+            if len(non_null) != 1:
+                raise RegistryError(f"{tool}.{name}: an argument has one type")
+            resolved = {**non_null[0], **{k: v for k, v in resolved.items() if k != "anyOf"}}
+        _check_property(tool, name, resolved)
+
+
+@dataclass(frozen=True)
+class Registry:
+    """Every tool MCParr has, checked. Which are offered depends on the config's allowlist."""
+
+    tools: Mapping[str, ToolSpec]
+
+    @classmethod
+    def build(
+        cls, specs: Iterable[ToolSpec], request_rules: Mapping[str, frozenset[str]]
+    ) -> Registry:
+        """Check and index ``specs``. ``request_rules`` maps a service to its R1 rule names."""
+        tools: dict[str, ToolSpec] = {}
+        for spec in specs:
+            if spec.name in tools:
+                raise RegistryError(f"{spec.name}: defined twice")
+            check_name(spec.name)
+            if not spec.name.startswith(f"{spec.service}_"):
+                raise RegistryError(f"{spec.name}: a tool name starts with its service")
+            check_input_schema(spec.name, spec.input_schema)
+            unknown = set(spec.requests) - request_rules.get(spec.service, frozenset())
+            if unknown:
+                raise RegistryError(f"{spec.name}: requests not on the R1 list: {sorted(unknown)}")
+            tools[spec.name] = spec
+        return cls(tools)
+
+    @property
+    def names(self) -> frozenset[str]:
+        return frozenset(self.tools)
+
+    def offered(self, allowlist: Tools, has_instance: Callable[[str], bool]) -> list[ToolSpec]:
+        """Tools switched on whose service has an enabled instance (``stack`` always has one)."""
+        return [
+            spec
+            for spec in self.tools.values()
+            if allowlist.is_enabled(spec.name)
+            and (spec.service == "stack" or has_instance(spec.service))
+        ]

@@ -1,0 +1,72 @@
+"""ServiceKind's own checks, the tool context's refusals and version cleaning."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fake_kinds import FAKE_KINDS, FAKE_SERVICE_KINDS, FAKEARR, FAKEARR_REQUESTS, probe
+from test_service import ARR, make_setup
+
+from mcparr.kinds.base import ServiceKind, clean_version, no_headers
+from mcparr.outbound.rules import RequestList, RequestRule
+from mcparr.service import _Context
+from mcparr.tools.registry import ToolError
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("4.0.20.3014", "4.0.20.3014"), ("v1.2.3-beta+5", "v1.2.3-beta+5"), ("", None),
+     ("1.0 <b>", None), (4, None), (None, None), ("x" * 41, None)],
+)  # fmt: skip
+def test_clean_version(value: object, expected: str | None) -> None:
+    assert clean_version(value) == expected
+
+
+def test_no_headers() -> None:
+    assert no_headers({"api_key": "x"}) == {}
+
+
+def test_a_request_list_must_be_for_its_kind() -> None:
+    other = RequestList(kind="other", rules=(RequestRule("s", "GET", "/s"),))
+    with pytest.raises(ValueError, match="request list is for other"):
+        ServiceKind(schema=FAKE_KINDS["fakearr"], request_list=other, probe=probe)
+
+
+def test_a_url_kind_needs_a_request_list_and_a_file_kind_has_none() -> None:
+    with pytest.raises(ValueError, match="has a request list"):
+        ServiceKind(schema=FAKE_KINDS["fakearr"], request_list=None, probe=None)
+    with pytest.raises(ValueError, match="has a request list"):
+        ServiceKind(
+            schema=FAKE_KINDS["fakefile"],
+            request_list=RequestList(kind="fakefile", rules=()),
+            probe=None,
+        )
+
+
+def test_a_kind_owns_only_its_own_tools() -> None:
+    with pytest.raises(ValueError, match="belongs to fakearr"):
+        ServiceKind(
+            schema=FAKE_KINDS["fakefile"], request_list=None, probe=None, tools=FAKEARR.tools
+        )
+
+
+def test_rule_names() -> None:
+    assert FAKEARR.rule_names == {r.name for r in FAKEARR_REQUESTS.rules}
+    assert FAKE_SERVICE_KINDS["fakefile"].rule_names == frozenset()
+    assert FAKEARR.name == "fakearr"
+
+
+def test_the_context_refuses_disabled_missing_and_file_instances(tmp_path: Path) -> None:
+    setup = make_setup(
+        tmp_path,
+        {"instances": [{**ARR, "enabled": False}, {"kind": "fakefile", "name": "logs"}]},
+    )
+    context = _Context(setup.service.runtime, setup.db, FAKE_SERVICE_KINDS, None)
+    assert context.instances("fakearr") == []
+    with pytest.raises(ToolError, match="no enabled instance"):
+        context.client("main")
+    with pytest.raises(ToolError, match="no enabled instance"):
+        context.client("missing")
+    with pytest.raises(ToolError, match="read from files"):
+        context.client("logs")
