@@ -13,3 +13,8 @@ build/
 *.egg-info/
 .env
 .env.*
+node_modules/
+ui/test-results/
+ui/playwright-report/
+# Built by `npm run build` in ui/; shipped in the wheel, not committed.
+src/mcparr/web/static/

@@ -92,6 +92,21 @@ uv run pytest
 uv run python scripts/check_hygiene.py
 ```
 
+The web interface is a React and TypeScript (strict) app in `ui/`, built with Vite into
+`src/mcparr/web/static/`, which ships inside the package and is not committed:
+
+```sh
+cd ui
+npm ci
+npm run build                        # type-check, then build into the package
+npx playwright install chromium      # once
+npm run test:e2e                     # end-to-end tests against a real server
+```
+
+`npm run dev` serves the interface with hot reload and sends `/api` to a server on port 9797; start
+that server with `MCPARR_ALLOWED_ORIGINS=http://localhost:5173` so the dev page's changes pass the
+Origin allowlist.
+
 Contributors and AI agents follow [`AGENTS.md`](AGENTS.md).
 
 ## Security

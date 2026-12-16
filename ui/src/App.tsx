@@ -1,0 +1,112 @@
+import { type ReactNode, useCallback, useEffect, useState } from "react";
+
+import {
+  currentSession,
+  logout,
+  type Session,
+  type SystemStatus,
+  setupRequired,
+  systemStatus,
+} from "./api";
+import { Layout } from "./components/Layout";
+import { useRoute, useTheme } from "./hooks";
+import { LoginPage, SetupPage } from "./pages/Auth";
+import { LogsPage, StatusPage } from "./pages/System";
+
+type Gate =
+  | { kind: "loading" }
+  | { kind: "unreachable" }
+  | { kind: "setup" }
+  | { kind: "login" }
+  | { kind: "in"; session: Session };
+
+const STATUS_REFRESH_MS = 30_000;
+
+export function App(): ReactNode {
+  const [gate, setGate] = useState<Gate>({ kind: "loading" });
+  const [status, setStatus] = useState<SystemStatus | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [theme, setTheme] = useTheme();
+  const route = useRoute();
+
+  const decide = useCallback(async (): Promise<void> => {
+    try {
+      const session = await currentSession();
+      if (session !== null) {
+        setGate({ kind: "in", session });
+      } else {
+        setGate({ kind: (await setupRequired()) ? "setup" : "login" });
+      }
+    } catch {
+      setGate({ kind: "unreachable" });
+    }
+  }, []);
+
+  const refreshStatus = useCallback(async (): Promise<void> => {
+    try {
+      setStatus(await systemStatus());
+      setStatusError(null);
+    } catch {
+      setStatusError("the status could not be loaded");
+      await decide();
+    }
+  }, [decide]);
+
+  useEffect(() => {
+    void decide();
+  }, [decide]);
+
+  useEffect(() => {
+    if (gate.kind !== "in") {
+      return undefined;
+    }
+    void refreshStatus();
+    const timer = window.setInterval(() => void refreshStatus(), STATUS_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [gate.kind, refreshStatus]);
+
+  const onSession = (session: Session): void => setGate({ kind: "in", session });
+
+  switch (gate.kind) {
+    case "loading":
+      return null;
+    case "unreachable":
+      return (
+        <div className="auth">
+          <p className="error" role="alert">
+            MCParr cannot be reached.
+          </p>
+        </div>
+      );
+    case "setup":
+      return <SetupPage onSession={onSession} />;
+    case "login":
+      return <LoginPage onSession={onSession} />;
+    case "in":
+      return (
+        <Layout
+          route={route}
+          username={gate.session.username}
+          healthCount={status?.health.length ?? 0}
+          theme={theme}
+          onTheme={setTheme}
+          onLogout={() => {
+            void logout().finally(() => {
+              setStatus(null);
+              setGate({ kind: "login" });
+            });
+          }}
+        >
+          {route === "/system/logs" ? (
+            <LogsPage />
+          ) : (
+            <StatusPage
+              status={status}
+              error={statusError}
+              onRefresh={() => void refreshStatus()}
+            />
+          )}
+        </Layout>
+      );
+  }
+}

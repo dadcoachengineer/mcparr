@@ -45,6 +45,8 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mcparr"]
+# The interface, built into the package by `npm run build` in ui/ and ignored by git.
+artifacts = ["src/mcparr/web/static/**"]
 
 [tool.ruff]
 line-length = 100
