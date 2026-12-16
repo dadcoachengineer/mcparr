@@ -393,3 +393,35 @@ async def test_the_server_process_applies_a_reload(
     finally:
         logger.setLevel(previous)
     assert checked == ["info", "debug"]
+
+
+async def test_the_server_process_exports_its_logs(tmp_path: Path) -> None:
+    from syslog_collector import tcp_collector, until
+
+    from mcparr.db import Database
+
+    port = _free_port()
+    async with tcp_collector() as collected:
+        destination = {"name": "collector", "host": "127.0.0.1", "port": collected.port}
+        (tmp_path / "config.yaml").write_text(
+            yaml.safe_dump(
+                {
+                    "server": {"port": port, "allowed_hosts": ["127.0.0.1"]},
+                    "log_export": [{**destination, "transport": "tcp"}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        stop = anyio.Event()
+        async with anyio.create_task_group() as group:
+            group.start_soon(lambda: serve_http(tmp_path, kinds=KINDS, env={}, stop=stop))
+            # Opened only once the server has made it, so the data directory is the server's.
+            await until(lambda: (tmp_path / "mcparr.db").exists(), 30)
+            db = Database(tmp_path / "mcparr.db")
+            await until(lambda: db.export_cursors("collector") != {}, 30)
+            db.add_log(
+                time=1e9, level="info", logger="mcparr.test", process="stdio-9", message="exported"
+            )
+            await until(lambda: b"exported" in collected.data, 30)
+            stop.set()
+    assert b" mcparr stdio-9 app - " in collected.data

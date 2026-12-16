@@ -10,7 +10,9 @@ processes can write to it at once. It holds:
 - ``bindings``: the origins the administrator has confirmed for each credential source (section 7);
 - ``admin``: the one administrator of the web interface, with an Argon2id password hash;
 - ``sessions``: web interface sessions, keyed by a SHA-256 hash of the session cookie, never the
-  cookie itself.
+  cookie itself;
+- ``export_lease``: which server process exports logs, until when (section 8);
+- ``export_cursor``: per log export destination and stream, the last record sent.
 
 Every connection is short-lived: open, one transaction, close.
 """
@@ -78,6 +80,17 @@ CREATE TABLE IF NOT EXISTS sessions (
     csrf TEXT NOT NULL,
     created_at REAL NOT NULL,
     last_seen REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS export_lease (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    holder TEXT NOT NULL,
+    expires REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS export_cursor (
+    destination TEXT NOT NULL,
+    stream TEXT NOT NULL,
+    last_id INTEGER NOT NULL,
+    PRIMARY KEY (destination, stream)
 );
 """
 _LEVELS: Final = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
@@ -419,6 +432,72 @@ class Database:
                 "DELETE FROM sessions WHERE last_seen < ? OR created_at < ?",
                 (now - idle_seconds, now - max_age_seconds),
             )
+
+    # --- log export -----------------------------------------------------------------------------
+
+    def activity_after(self, after_id: int, limit: int = 1000) -> list[ActivityRecord]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, time, client, tool, instance, arguments, outcome, duration_ms,"
+                " result_bytes FROM activity WHERE id > ? ORDER BY id LIMIT ?",
+                (after_id, limit),
+            ).fetchall()
+        return [ActivityRecord(row[0], ActivityEntry(*row[1:])) for row in rows]
+
+    def last_ids(self) -> dict[str, int]:
+        """The last id ever given to each stream's records (0 if none): unlike ``MAX(id)``, it
+        does not go back when retention removes the newest-but-one records."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT name, seq FROM sqlite_sequence WHERE name IN ('activity', 'app_log')"
+            ).fetchall()
+        found = {str(name): int(seq) for name, seq in rows}
+        return {"activity": found.get("activity", 0), "app_log": found.get("app_log", 0)}
+
+    def take_export_lease(self, holder: str, *, now: float, seconds: float) -> bool:
+        """Take or renew the export lease; False while another holder's lease is unexpired."""
+        # _connect's transaction is IMMEDIATE, so two servers cannot both read "free" and take it.
+        with self._connect() as conn:
+            row = conn.execute("SELECT holder, expires FROM export_lease WHERE id = 1").fetchone()
+            if row is not None and row[0] != holder and row[1] > now:
+                return False
+            conn.execute(
+                "INSERT INTO export_lease (id, holder, expires) VALUES (1, ?, ?)"
+                " ON CONFLICT (id) DO UPDATE SET holder = excluded.holder,"
+                " expires = excluded.expires",
+                (holder, now + seconds),
+            )
+            return True
+
+    def release_export_lease(self, holder: str) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM export_lease WHERE id = 1 AND holder = ?", (holder,))
+
+    def export_cursors(self, destination: str) -> dict[str, int]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT stream, last_id FROM export_cursor WHERE destination = ?", (destination,)
+            ).fetchall()
+        return {str(stream): int(last_id) for stream, last_id in rows}
+
+    def save_export_cursor(self, destination: str, stream: str, last_id: int) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO export_cursor (destination, stream, last_id) VALUES (?, ?, ?)"
+                " ON CONFLICT (destination, stream) DO UPDATE SET last_id = excluded.last_id",
+                (destination, stream, last_id),
+            )
+
+    def keep_export_cursors(self, keep: set[tuple[str, str]]) -> None:
+        """Delete every export cursor but the (destination, stream) pairs in ``keep``."""
+        with self._connect() as conn:
+            rows = conn.execute("SELECT destination, stream FROM export_cursor").fetchall()
+            for destination, stream in rows:
+                if (destination, stream) not in keep:
+                    conn.execute(
+                        "DELETE FROM export_cursor WHERE destination = ? AND stream = ?",
+                        (destination, stream),
+                    )
 
     # --- retention ------------------------------------------------------------------------------
 
