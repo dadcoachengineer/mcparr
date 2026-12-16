@@ -7,6 +7,7 @@ import {
   Moon,
   Palette,
   ScrollText,
+  Send,
   Server,
   Settings,
   SlidersHorizontal,
@@ -35,6 +36,7 @@ const SETTINGS: readonly NavItem[] = [
     label: "General",
     icon: <SlidersHorizontal size={16} aria-hidden />,
   },
+  { route: "/settings/logging", label: "Logging", icon: <Send size={16} aria-hidden /> },
   { route: "/settings/ui", label: "UI", icon: <Palette size={16} aria-hidden /> },
 ];
 

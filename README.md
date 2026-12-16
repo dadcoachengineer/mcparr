@@ -94,8 +94,14 @@ would refuse the page you are using (its host or origin left off the allowlists)
 MCParr cannot check a new bind address or URL base the same way: after the restart, the page is
 at the new address and path. A new bearer token is shown once and only its hash is kept.
 Changing the login ends every session, this one included. A list set by `MCPARR_ALLOWED_HOSTS` or
-`MCPARR_ALLOWED_ORIGINS` is shown read-only, since the environment wins. Settings, UI holds the
-theme and the date and time formats; they are kept in the browser, not on the server.
+`MCPARR_ALLOWED_ORIGINS` is shown read-only, since the environment wins.
+
+Settings, Logging adds, edits, switches off and removes the [log export](#log-export) destinations,
+and shows each one's export health. Adding one, switching one on, or changing one that is on asks
+for your password again, because it decides where the logs go; switching one off or removing it
+does not. Test sends one test record to the destination as the form has it; a destination that is
+not saved and on needs the password for that too. Settings, UI holds the theme and the date and
+time formats; they are kept in the browser, not on the server.
 
 ### Default port
 
@@ -115,8 +121,8 @@ repository's default branch (read 2026-12-16):
 ### Log export
 
 The server process can send its application log and its activity log (one entry per tool call, never
-a tool's result) to syslog collectors, such as rsyslog, Vector, Graylog or a SIEM. Destinations go
-in `config.yaml`:
+a tool's result) to syslog collectors, such as rsyslog, Vector, Graylog or a SIEM. Destinations are
+set on Settings, Logging, or in `config.yaml`:
 
 ```yaml
 log_export:

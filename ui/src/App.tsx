@@ -13,6 +13,7 @@ import { useRoute, useTheme } from "./hooks";
 import { LoginPage, SetupPage } from "./pages/Auth";
 import { ActivityPage } from "./pages/Activity";
 import { InstancesPage } from "./pages/Instances";
+import { LoggingSettingsPage } from "./pages/Logging";
 import { GeneralSettingsPage, UiSettingsPage } from "./pages/Settings";
 import { ToolsPage } from "./pages/Tools";
 import { LogsPage, StatusPage } from "./pages/System";
@@ -104,6 +105,8 @@ export function App(): ReactNode {
         >
           {route === "/settings/general" ? (
             <GeneralSettingsPage onSignedOut={signedOut} />
+          ) : route === "/settings/logging" ? (
+            <LoggingSettingsPage />
           ) : route === "/settings/ui" ? (
             <UiSettingsPage theme={theme} onTheme={setTheme} />
           ) : route === "/activity" ? (

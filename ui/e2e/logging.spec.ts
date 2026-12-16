@@ -1,0 +1,151 @@
+import { readFileSync } from "node:fs";
+import { createServer, type Server } from "node:net";
+import { join } from "node:path";
+
+import { expect, type Locator, type Page, test } from "@playwright/test";
+
+import { logIn, PASSWORD } from "./fake-api";
+
+// Settings, Logging against the real server, with a local TCP syslog collector for the Test button.
+
+const dataDir = process.env["MCPARR_E2E_DIR"] ?? "";
+
+function configText(): string {
+  return readFileSync(join(dataDir, "config.yaml"), "utf8");
+}
+
+interface Collector {
+  port: number;
+  received: () => string;
+  close: () => Promise<void>;
+}
+
+async function collector(): Promise<Collector> {
+  let text = "";
+  const server: Server = createServer((socket) => {
+    socket.on("data", (chunk: Buffer) => {
+      text += chunk.toString("utf8");
+    });
+    socket.on("error", () => socket.destroy());
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const port = typeof address === "object" && address !== null ? address.port : 0;
+  return {
+    port,
+    received: () => text,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.unref();
+      }),
+  };
+}
+
+async function logging(page: Page): Promise<void> {
+  await logIn(page);
+  await page.getByRole("link", { name: "Logging" }).click();
+  await expect(page.getByRole("heading", { name: "Logging" })).toBeVisible();
+}
+
+function editor(page: Page): Locator {
+  return page.getByRole("dialog");
+}
+
+async function settle(page: Page): Promise<void> {
+  await expect(page.locator("#destination-form")).toHaveAttribute("aria-busy", "false");
+}
+
+test("a destination is added with the password, tested, switched off and removed", async ({
+  page,
+}) => {
+  const collected = await collector();
+  try {
+    await logging(page);
+    await expect(page.getByText("No log export destinations")).toBeVisible();
+
+    await page.getByRole("button", { name: "Add destination" }).click();
+    const form = editor(page);
+    await form.getByLabel("Name", { exact: true }).fill("collector");
+    await form.getByLabel("Host", { exact: true }).fill("127.0.0.1");
+    await form.getByLabel("Transport").selectOption("tcp");
+    await form.getByLabel("Port", { exact: true }).fill(String(collected.port));
+
+    // A Test of a destination not yet saved asks for the password; Enter in it repeats the Test.
+    await form.getByRole("button", { name: "Test" }).click();
+    await expect(form.getByText("sending logs to a new destination needs your")).toBeVisible();
+    await form.getByLabel("Your password").fill(PASSWORD);
+    await form.getByLabel("Your password").press("Enter");
+    await expect(editor(page).getByRole("status")).toHaveText("Test message sent");
+    await expect.poll(collected.received).toContain("MCParr log export test message");
+    expect(configText()).not.toMatch(/log_export/);
+
+    // Saving it asks again.
+    await form.getByRole("button", { name: "Save" }).click();
+    await form.getByLabel("Your password").fill("not-the-password-0000");
+    await form.getByRole("button", { name: "Save" }).click();
+    // A wrong password asks again, with nothing written.
+    await expect(form.getByText("the password is wrong")).toBeVisible();
+    expect(configText()).not.toMatch(/log_export/);
+    await form.getByLabel("Your password").fill(PASSWORD);
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(editor(page)).toBeHidden();
+    await expect.poll(configText).toMatch(/log_export:/);
+    expect(configText()).toMatch(`port: ${collected.port}`);
+    const card = page.getByRole("button", { name: /collector/ });
+    await expect(card).toContainText(`tcp://127.0.0.1:${collected.port}`);
+
+    // Switching it off needs no password.
+    await card.click();
+    await editor(page).getByLabel("Enabled").uncheck();
+    await editor(page).getByRole("button", { name: "Save" }).click();
+    await expect(editor(page)).toBeHidden();
+    await expect.poll(configText).toMatch(/enabled: false/);
+    await expect(card).toContainText("disabled");
+
+    // Nor does removing it.
+    await card.click();
+    await editor(page).getByRole("button", { name: "Delete" }).click();
+    await editor(page).getByRole("button", { name: "Yes, delete" }).click();
+    await expect(editor(page)).toBeHidden();
+    await expect.poll(configText).not.toMatch(/log_export/);
+    await expect(page.getByText("No log export destinations")).toBeVisible();
+  } finally {
+    await collected.close();
+  }
+});
+
+test("a bad value is refused, with the field named", async ({ page }) => {
+  await logging(page);
+  await page.getByRole("button", { name: "Add destination" }).click();
+  const form = editor(page);
+  await form.getByLabel("Name", { exact: true }).fill("collector");
+  await form.getByLabel("Host", { exact: true }).fill("127.0.0.1");
+  await form.getByLabel("Port", { exact: true }).fill("70000");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(editor(page).getByRole("alert")).toHaveText(
+    "Port must be a whole number from 1 to 65535",
+  );
+
+  await form.getByLabel("Port", { exact: true }).fill("");
+  await form.getByLabel("Host", { exact: true }).fill("http://192.0.2.20");
+  await form.getByRole("button", { name: "Save" }).click();
+  await settle(page);
+  await expect(editor(page).getByRole("alert")).toContainText("host");
+  expect(configText()).not.toMatch(/log_export/);
+});
+
+test("TLS always uses octet counting and offers the certificate settings", async ({ page }) => {
+  await logging(page);
+  await page.getByRole("button", { name: "Add destination" }).click();
+  const form = editor(page);
+  await expect(form.getByLabel("Framing")).toBeHidden();
+  await form.getByLabel("Transport").selectOption("tls");
+  await expect(form.getByLabel("Framing")).toBeDisabled();
+  await expect(form.getByLabel("Framing")).toHaveValue("octet-counting");
+  const port = form.getByLabel("Port", { exact: true });
+  await expect(port).toHaveAttribute("placeholder", "default (6514)");
+  await expect(form.getByLabel("Check the collector's certificate and name")).toBeChecked();
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await expect(editor(page)).toBeHidden();
+});
