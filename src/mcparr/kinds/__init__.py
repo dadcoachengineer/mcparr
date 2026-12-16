@@ -4,14 +4,20 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final
 
+from mcparr.kinds.autobrr import AUTOBRR
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.bazarr import BAZARR
+from mcparr.kinds.flaresolverr import FLARESOLVERR
+from mcparr.kinds.mousehole import MOUSEHOLE
 from mcparr.kinds.prowlarr import PROWLARR
 from mcparr.kinds.radarr import RADARR
 from mcparr.kinds.sonarr import SONARR
 
 KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
-    {kind.name: kind for kind in (SONARR, RADARR, BAZARR, PROWLARR)}
+    {
+        kind.name: kind
+        for kind in (SONARR, RADARR, BAZARR, PROWLARR, AUTOBRR, FLARESOLVERR, MOUSEHOLE)
+    }
 )
 
 __all__ = ["KINDS", "Probe", "ServiceKind", "clean_version"]
