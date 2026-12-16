@@ -364,3 +364,64 @@ export function activity(
   }
   return request<ActivityPage>("GET", `activity?${query.toString()}`);
 }
+
+// --- settings, general: the server section of config.yaml, the bearer token and the login. Every
+// change sends the administrator's password again.
+
+export type ServerLogLevel = "debug" | "info" | "warning" | "error";
+
+export interface ServerSettings {
+  bind: string;
+  port: number;
+  url_base: string;
+  allowed_hosts: string[] | null;
+  allowed_origins: string[] | null;
+  trusted_proxies: string[];
+  http_transport: { enabled: boolean };
+  log_level: ServerLogLevel;
+  activity_retention_days: number;
+  log_retention_days: number;
+}
+
+export interface Allowlist {
+  values: string[];
+  source: "environment" | "config" | "default";
+}
+
+export interface GeneralSettings {
+  revision: string | null;
+  error?: string;
+  server?: ServerSettings;
+  effective?: { allowed_hosts: Allowlist; allowed_origins: Allowlist } | { error: string };
+  restart_fields?: string[];
+  token_set?: boolean;
+  username?: string | null;
+}
+
+export function generalSettings(): Promise<GeneralSettings> {
+  return request<GeneralSettings>("GET", "settings/general");
+}
+
+export function saveGeneralSettings(
+  revision: string,
+  server: ServerSettings,
+  password: string,
+): Promise<GeneralSettings> {
+  return request<GeneralSettings>("PUT", "settings/general", { revision, server, password });
+}
+
+export function newBearerToken(password: string): Promise<{ token: string }> {
+  return request<{ token: string }>("POST", "settings/token", { password });
+}
+
+export function changeLogin(
+  username: string,
+  newPassword: string | null,
+  password: string,
+): Promise<void> {
+  const body: Record<string, string> = { username, password };
+  if (newPassword !== null) {
+    body["new_password"] = newPassword;
+  }
+  return request<void>("PUT", "settings/login", body);
+}

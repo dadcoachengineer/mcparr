@@ -13,6 +13,7 @@ import { useRoute, useTheme } from "./hooks";
 import { LoginPage, SetupPage } from "./pages/Auth";
 import { ActivityPage } from "./pages/Activity";
 import { InstancesPage } from "./pages/Instances";
+import { GeneralSettingsPage, UiSettingsPage } from "./pages/Settings";
 import { ToolsPage } from "./pages/Tools";
 import { LogsPage, StatusPage } from "./pages/System";
 
@@ -69,6 +70,10 @@ export function App(): ReactNode {
   }, [gate.kind, refreshStatus]);
 
   const onSession = (session: Session): void => setGate({ kind: "in", session });
+  const signedOut = (): void => {
+    setStatus(null);
+    setGate({ kind: "login" });
+  };
 
   switch (gate.kind) {
     case "loading":
@@ -94,13 +99,14 @@ export function App(): ReactNode {
           theme={theme}
           onTheme={setTheme}
           onLogout={() => {
-            void logout().finally(() => {
-              setStatus(null);
-              setGate({ kind: "login" });
-            });
+            void logout().finally(signedOut);
           }}
         >
-          {route === "/activity" ? (
+          {route === "/settings/general" ? (
+            <GeneralSettingsPage onSignedOut={signedOut} />
+          ) : route === "/settings/ui" ? (
+            <UiSettingsPage theme={theme} onTheme={setTheme} />
+          ) : route === "/activity" ? (
             <ActivityPage />
           ) : route === "/tools" ? (
             <ToolsPage />

@@ -5,8 +5,11 @@ import {
   Laptop,
   LogOut,
   Moon,
+  Palette,
   ScrollText,
   Server,
+  Settings,
+  SlidersHorizontal,
   Sun,
   Wrench,
 } from "lucide-react";
@@ -24,6 +27,15 @@ const TOP: readonly NavItem[] = [
   { route: "/activity", label: "Activity", icon: <History size={16} aria-hidden /> },
   { route: "/instances", label: "Instances", icon: <Boxes size={16} aria-hidden /> },
   { route: "/tools", label: "Tools", icon: <Wrench size={16} aria-hidden /> },
+];
+
+const SETTINGS: readonly NavItem[] = [
+  {
+    route: "/settings/general",
+    label: "General",
+    icon: <SlidersHorizontal size={16} aria-hidden />,
+  },
+  { route: "/settings/ui", label: "UI", icon: <Palette size={16} aria-hidden /> },
 ];
 
 const SYSTEM: readonly NavItem[] = [
@@ -85,6 +97,23 @@ export function Layout(props: LayoutProps): ReactNode {
               key={item.route}
               href={`#${item.route}`}
               className={item.route === route ? "nav-link nav-top active" : "nav-link nav-top"}
+              aria-current={item.route === route ? "page" : undefined}
+            >
+              {item.icon}
+              {item.label}
+            </a>
+          ))}
+        </div>
+        <div className="nav-section">
+          <span className="nav-heading">
+            <Settings size={16} aria-hidden />
+            Settings
+          </span>
+          {SETTINGS.map((item) => (
+            <a
+              key={item.route}
+              href={`#${item.route}`}
+              className={item.route === route ? "nav-link active" : "nav-link"}
               aria-current={item.route === route ? "page" : undefined}
             >
               {item.icon}
