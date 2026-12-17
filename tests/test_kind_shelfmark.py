@@ -51,6 +51,9 @@ def test_the_request_list_is_only_the_counters() -> None:
         "/api/activity/snapshot",  # writes delivery states, can reopen a failed request
         "/api/status",  # the same write
         "/api/activity/history",
+        "/api/queue/order",  # queued titles
+        "/api/requests",
+        "/api/downloads/active",
         "/api/admin/requests",
         "/api/health",
         "/api/config",  # settings

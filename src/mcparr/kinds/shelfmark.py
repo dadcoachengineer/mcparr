@@ -12,13 +12,12 @@ off (it then checks none).
   titles or user names: the probe, and ``shelfmark_stats``. Shelfmark reports no version to this
   key.
 
-The endpoints that list books by title are not used. ``GET /api/activity/snapshot`` and
-``GET /api/status`` (the download lists) write delivery states to Shelfmark's database as they
-answer, and can reopen a failed request; with Shelfmark's authentication off they answer anyone,
-and still write. ``GET /api/admin/requests`` (requests) and ``GET /api/activity/history``
-(downloads and requests dismissed from view) read only, but with authentication on need the admin
-key, which Shelfmark's documentation calls root-equivalent: an admin can set a script the server
-runs. MCParr holds only the read-only key, so titles are not available (PRD section 5).
+No title is read, by choice: MCParr holds only the read-only key. With authentication on,
+Shelfmark's only other credentials are a user's sign-in and the admin key, which Shelfmark's
+documentation calls root-equivalent: an admin can set a script the server runs. Of the endpoints
+with titles, the download lists (``GET /api/activity/snapshot`` and ``GET /api/status``) also write
+delivery states to Shelfmark's database as they answer, and can reopen a failed request; others,
+such as ``GET /api/queue/order``, read only (PRD section 5).
 """
 
 from __future__ import annotations
@@ -132,7 +131,7 @@ TOOLS: Final = (
         title="Shelfmark stats",
         description="Shelfmark's counters: books downloaded in the last 7 and 30 days by format, "
         "the download queue, requests by outcome, and failed downloads in the last 7 days. "
-        "Counts only: Shelfmark offers no read-only list of its downloads' titles.",
+        "Counts only: Shelfmark's read-only key reaches no list of titles.",
         service=KIND,
         input_model=InstanceInput,
         output_model=Stats,
