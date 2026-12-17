@@ -37,6 +37,43 @@ The server listens on `server.bind`, `127.0.0.1` by default; `MCPARR_BIND` (an I
 `0.0.0.0`) wins over it, so a container can listen on every address before any `config.yaml`
 exists. An `MCPARR_BIND` that is not an IP address stops startup.
 
+### The container image
+
+No image is published yet. Build one from a checkout; the build compiles the interface into the
+package, so it needs nothing installed but Docker:
+
+```sh
+docker build -t mcparr .
+```
+
+The image runs `mcparr` as user `10001`, not root, on the official `python:3.13-slim` base. It keeps
+its data directory in the volume `/config`, sets `MCPARR_BIND=0.0.0.0` so it listens on every address
+of the container, and exposes port 9797. A host directory mounted at `/config` must be writable by
+user `10001`, or the container started with `--user` set to the directory's owner. The Host allowlist
+still admits only `localhost` until you set it, so give the name you will use:
+
+```yaml
+services:
+  mcparr:
+    image: mcparr
+    restart: unless-stopped
+    ports:
+      - "9797:9797"
+    environment:
+      MCPARR_ALLOWED_HOSTS: mcparr.example.com
+      MCPARR_ALLOWED_ORIGINS: http://mcparr.example.com:9797
+    volumes:
+      - ./mcparr:/config
+```
+
+An origin is the scheme, name and port the browser uses: behind a reverse proxy that serves
+`https://mcparr.example.com`, that is the origin to allow. On the first start, the setup token is in
+`setup-token` in the volume (see below). `scripts/smoke_container.sh IMAGE` checks a built image: it
+runs as a user that is not root, starts on an empty volume, and serves only an allowed Host. CI runs it
+on every pull request. Besides MCParr, the image holds its base image's software (Debian and Python)
+and MCParr's Python dependencies, each under its own license; none of the dependencies is GPL or
+AGPL.
+
 ### The web interface's administrator
 
 The web interface always needs a login. There is one administrator, created in one of two ways:
