@@ -144,7 +144,8 @@ def create_admin(db: Database, data_dir: Path, username: str, password: str) -> 
 
 
 def change_login(db: Database, username: str, new_password: str | None) -> None:
-    """Set the administrator's username and, if given, password; every session ends."""
+    """Set the administrator's username and, if given, password; every session ends (the web
+    interface then gives the session that made the change a new one)."""
     admin = db.admin()
     if admin is None:
         raise AuthError("there is no administrator")

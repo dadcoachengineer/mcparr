@@ -41,6 +41,10 @@ heading to the next, as the notes of that version's GitHub Release.
   parts alphabetically, so a password came before its user name, and masked the user name too. It
   now shows a user name first and as typed, then the password, then any other part, each with a
   label (`API key`, not `api_key`).
+- **Changing the password keeps you signed in** (#102). Saving a new administrator login ended
+  every session, the one that made the change included, so the page dropped to the login form. It
+  still ends every other session; the one that made the change gets a new session id and CSRF token
+  and stays signed in.
 
 ## 0.1.0
 

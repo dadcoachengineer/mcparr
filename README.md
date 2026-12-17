@@ -173,7 +173,8 @@ restart; new retention periods at the next hourly prune; everything else at once
 would refuse the page you are using (its host or origin left off the allowlists) is refused.
 MCParr cannot check a new bind address or URL base the same way: after the restart, the page is
 at the new address and path. A new bearer token is shown once and only its hash is kept.
-Changing the login ends every session, this one included. A list set by `MCPARR_ALLOWED_HOSTS` or
+Changing the login ends every other session; the one that made the change is given a new session id
+and CSRF token and stays signed in. A list set by `MCPARR_ALLOWED_HOSTS` or
 `MCPARR_ALLOWED_ORIGINS`, and a bind address set by `MCPARR_BIND`, is shown read-only, since the
 environment wins.
 

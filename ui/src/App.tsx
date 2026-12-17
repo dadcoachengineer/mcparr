@@ -104,7 +104,7 @@ export function App(): ReactNode {
           }}
         >
           {route === "/settings/general" ? (
-            <GeneralSettingsPage onSignedOut={signedOut} />
+            <GeneralSettingsPage onLoginChanged={onSession} />
           ) : route === "/settings/logging" ? (
             <LoggingSettingsPage />
           ) : route === "/settings/ui" ? (
