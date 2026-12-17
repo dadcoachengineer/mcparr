@@ -56,6 +56,9 @@ heading to the next, as the notes of that version's GitHub Release.
   item count, what it holds and whether it is smart; `plex_collection` lists one collection's
   members. Both are paged reads by whole-number id, so an assistant can check a collection's
   result in Plex itself.
+- **A kind picker to scan** (#102). Add instance listed the kinds by their internal names, in one
+  row. It now shows each app by its own name, grouped by role, with a filter box (Enter picks the
+  only match). In Basic mode, an optional credential already set says how to remove it.
 
 ## 0.1.0
 
