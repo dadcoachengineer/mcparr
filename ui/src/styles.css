@@ -32,7 +32,7 @@
   --placeholder: #a3a5a6;
   --ok: #27c24c;
   --warning: #ff902b;
-  --error: #f36b6b;
+  --error: #f77b7b;
   --focus: #66afe9;
   --row-hover: rgb(255 255 255 / 6%);
   --on-status: #111111;
@@ -60,7 +60,7 @@
   --text-strong: #2a2b2c;
   --muted: #66686a;
   --border: #e1e4e8;
-  --accent: #2f6dbf;
+  --accent: #2a65b3;
   --placeholder: #6a6c6e;
   --ok: #187a2f;
   --warning: #a85508;
@@ -233,7 +233,7 @@ code {
   padding: 0 6px;
   border-radius: 10px;
   background: var(--warning);
-  color: #1b1b1b;
+  color: var(--on-status);
   font-size: 11px;
   text-align: center;
 }
@@ -836,22 +836,25 @@ button.danger {
   margin: 4px 0;
   background: var(--surface-alt);
 }
-/* One table per service: fixed columns, so they line up from one service to the next. */
-.table.tools {
-  table-layout: fixed;
-}
-.table.tools th:nth-child(1) {
-  width: 48px;
-}
-.table.tools th:nth-child(2) {
-  width: 260px;
-}
-.table.tools th:nth-child(4) {
-  width: 120px;
-}
-.table.tools td:nth-child(2) code {
-  overflow-wrap: normal;
-  word-break: break-all;
+/* One table per service: on a wide screen, fixed columns, so they line up from one service to the
+   next. Only the service table's own cells: a tool's request table is nested inside it. */
+@media (width >= 1000px) {
+  .table.tools {
+    table-layout: fixed;
+  }
+  .table.tools > thead > tr > th:nth-child(1) {
+    width: 48px;
+  }
+  .table.tools > thead > tr > th:nth-child(2) {
+    width: 260px;
+  }
+  .table.tools > thead > tr > th:nth-child(4) {
+    width: 120px;
+  }
+  .table.tools > tbody > tr > td:nth-child(2) > code {
+    overflow-wrap: normal;
+    word-break: break-all;
+  }
 }
 .table.tools .pill {
   margin-left: 8px;

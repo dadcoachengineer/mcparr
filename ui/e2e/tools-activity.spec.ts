@@ -119,6 +119,13 @@ test("each tool's requests are listed as the R1 list holds them", async ({ page 
   const row = page.locator("table.requests").getByRole("row", { name: /\/api\/v3\/queue/ });
   await expect(row).toContainText("GET");
   await expect(row).toContainText('includeUnknown="false", page=…');
+  // The service table's column widths stay on its own columns, not the nested request table's.
+  const method = page.locator("table.requests th").nth(1);
+  expect((await method.boundingBox())?.width ?? 0).toBeLessThan(200);
+  // On a phone the description keeps room to be read.
+  await page.setViewportSize({ width: 375, height: 800 });
+  const description = page.locator("table.tools > thead th").nth(2);
+  expect((await description.boundingBox())?.width ?? 0).toBeGreaterThan(80);
 });
 
 test("activity is listed as text, filtered and paged", async ({ page }) => {
