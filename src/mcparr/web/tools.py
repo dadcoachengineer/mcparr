@@ -49,10 +49,12 @@ def _rules(kind: ServiceKind, names: tuple[str, ...]) -> list[dict[str, Any]]:
 
 
 def requests_of(spec: ToolSpec, kinds: Mapping[str, ServiceKind]) -> list[dict[str, Any]]:
-    """The requests a tool may send: its own rules, or for ``stack_health`` each kind's probe."""
+    """The requests a tool may send: its own rules and those it reads of other kinds, or for
+    ``stack_health`` each kind's probe."""
     if spec.service == "stack":
         return [r for k in kinds.values() for r in _rules(k, k.probe_requests)]
-    return _rules(kinds[spec.service], spec.requests)
+    own = _rules(kinds[spec.service], spec.requests)
+    return own + [r for kind, names in spec.reads for r in _rules(kinds[kind], names)]
 
 
 def tool_views(kinds: Mapping[str, ServiceKind], config: Config) -> list[dict[str, Any]]:

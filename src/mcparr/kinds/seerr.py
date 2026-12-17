@@ -1,0 +1,346 @@
+"""Seerr, Overseerr and Jellyseerr (PRD sections 4 and 5): stored media requests, and their counts.
+
+Grounded in Seerr ``v3.5.2`` (``seerr-team/seerr``, MIT; Jellyseerr is the same repository renamed)
+and Overseerr ``v1.35.0`` (``sct/overseerr``, MIT, archived). The API key goes in the
+``X-Api-Key`` header (``server/middleware/auth.ts``), the only place either reads it. It acts as
+the first administrator: neither has a read-only or scoped key.
+
+- ``GET /api/v1/request/count`` (``server/routes/request.ts``) counts stored requests: the probe,
+  and ``seerr_request_counts``. ``GET /api/v1/status`` is not used: it asks GitHub for updates
+  unless told not to, and Overseerr cannot be told. So Seerr's version is not reported.
+- ``GET /api/v1/request`` lists stored requests, newest first (both handlers order by id, newest
+  first, when no sort is sent). Only ``skip=0`` is fixed. ``take`` is the limit; ``filter`` and
+  ``mediaType`` are closed lists, and ``mediaType`` is Seerr's and Jellyseerr's only. Overseerr's
+  validator refuses a parameter its specification lacks, such as ``sortDirection``, which is
+  therefore never sent. Seerr 3 and Jellyseerr 2 also ask each configured Sonarr and Radarr for
+  its quality profiles as they answer this (``request.ts``, cached for an hour): a read, which
+  searches nothing.
+
+No search, discovery, movie, TV or media endpoint is used: those can look titles up at TMDB. A
+request's title comes from stored data only: the title Sonarr or Radarr holds for its TVDB or TMDB
+id, read from each enabled instance's library (PRD section 5).
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from typing import Any, Final
+
+from pydantic import Field
+
+from mcparr.kinds.base import Probe, ServiceKind
+from mcparr.kinds.common import (
+    InstanceInput,
+    Paged,
+    PagedInput,
+    as_dict,
+    as_list,
+    choose_instance,
+    get_json,
+    read,
+    text,
+    when,
+    whole,
+)
+from mcparr.kinds.servarr import headers, schema
+from mcparr.outbound.client import ServiceClient, ServiceError
+from mcparr.outbound.rules import RequestList, RequestRule
+from mcparr.tools.registry import ToolContext, ToolError, ToolOutput, ToolSpec
+
+KIND: Final = "seerr"
+
+SCHEMA: Final = schema(KIND)
+
+REQUESTS: Final = RequestList(
+    kind=KIND,
+    rules=(
+        RequestRule("counts", "GET", "/api/v1/request/count"),
+        RequestRule(
+            "requests",
+            "GET",
+            "/api/v1/request",
+            fixed_query={"skip": "0"},
+            free_query=frozenset({"take", "filter", "mediaType"}),
+        ),
+    ),
+)
+
+
+MAX_SEASONS: Final = 100
+
+# ``MediaRequestStatus`` and ``MediaStatus`` (``server/constants/media.ts``), by value.
+_REQUEST_STATUS: Final = {1: "pending", 2: "approved", 3: "declined", 4: "failed", 5: "completed"}
+# 6 is ``DELETED`` in Overseerr and ``BLOCKLISTED`` in Seerr and Jellyseerr, where 7 is ``DELETED``.
+# ``GET /request`` never lists a request whose media is blocklisted (``request.ts`` filters on the
+# media statuses, and ``BLOCKLISTED`` is in none of its lists), so a 6 there is Overseerr's deleted.
+_MEDIA_STATUS: Final = {
+    1: "unknown",
+    2: "pending",
+    3: "processing",
+    4: "partially_available",
+    5: "available",
+    6: "deleted",
+    7: "deleted",
+}
+_COUNTS: Final = (
+    "total",
+    "movie",
+    "tv",
+    "pending",
+    "approved",
+    "declined",
+    "processing",
+    "available",
+    "completed",
+)
+
+
+async def probe(client: ServiceClient) -> Probe:
+    as_dict(await get_json(client, "counts"), KIND, client.instance)
+    return Probe(version=None)
+
+
+def _id(value: object) -> int | None:
+    found = whole(value)
+    return found if found is not None and 0 < found < 2**53 else None
+
+
+class Counts(ToolOutput):
+    instance: str
+    total: int | None
+    movie: int | None
+    tv: int | None
+    pending: int | None
+    approved: int | None = Field(description="Approved, whether or not the media is available")
+    declined: int | None
+    processing: int | None = Field(description="Approved, and the media is not yet available")
+    available: int | None = Field(description="Approved, and the media is available")
+    completed: int | None
+
+    def text(self) -> str:
+        found = ", ".join(f"{name} {getattr(self, name)}" for name in _COUNTS[1:])
+        return f"{KIND} {self.instance}: {self.total} requests ({found})"
+
+
+async def request_counts(context: ToolContext, arguments: InstanceInput) -> Counts:
+    instance = choose_instance(context, KIND, arguments.instance)
+    data = as_dict(await read(context, instance, "counts"), KIND, instance)
+    found: dict[str, int | None] = {}
+    for name in _COUNTS:
+        value = whole(data.get(name))
+        found[name] = value if value is not None and value >= 0 else None
+    return Counts(instance=instance, **found)
+
+
+class Filter(StrEnum):
+    ALL = "all"
+    PENDING = "pending"
+    APPROVED = "approved"
+    PROCESSING = "processing"
+    AVAILABLE = "available"
+    UNAVAILABLE = "unavailable"
+    FAILED = "failed"
+    COMPLETED = "completed"
+    DELETED = "deleted"
+
+
+class MediaType(StrEnum):
+    MOVIE = "movie"
+    TV = "tv"
+
+
+class RequestsInput(PagedInput):
+    filter: Filter | None = Field(
+        default=None,
+        description="Which requests: pending; approved (or processing: approved, not yet "
+        "available); available; unavailable (pending or approved, not yet available); failed; "
+        "completed or deleted. Left out, all of them, declined ones included, except that "
+        "Seerr and Jellyseerr never list a request whose media is blocklisted",
+    )
+    media_type: MediaType | None = Field(
+        default=None,
+        description="Only movies or only TV. Seerr and Jellyseerr only: Overseerr refuses it",
+    )
+
+
+class Request(ToolOutput):
+    request_id: int | None
+    type: str | None = Field(description="movie or tv")
+    status: str | None = Field(description="pending, approved, declined, failed or completed")
+    is_4k: bool
+    media_status: str | None = Field(
+        description="The media's status (its 4K status for a 4K request): unknown, pending, "
+        "processing, partially_available, available or deleted"
+    )
+    tmdb_id: int | None
+    tvdb_id: int | None
+    seasons: list[int] = Field(description="The seasons requested, for TV")
+    title: str | None = Field(
+        description="The title Sonarr or Radarr stores for this id, if one of them has it"
+    )
+    title_from: str | None = Field(description="The Sonarr or Radarr instance the title is from")
+    requester: str | None = Field(description="The requester's display name")
+    created: str | None
+    updated: str | None
+
+
+class Requests(Paged):
+    requests: list[Request]
+    titles_unavailable: list[str] = Field(
+        description="Sonarr and Radarr instances whose library could not be read for titles"
+    )
+
+    def text(self) -> str:
+        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} requests"]
+        for r in self.requests:
+            name = r.title or f"tmdb {r.tmdb_id} tvdb {r.tvdb_id}"
+            lines.append(f"{r.created or '?'}: {r.type} {name} ({r.status}), by {r.requester}")
+        return "\n".join(lines)
+
+
+async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
+    instance = choose_instance(context, KIND, arguments.instance)
+    query: dict[str, str | int] = {"take": arguments.limit}
+    if arguments.filter is not None:
+        query["filter"] = arguments.filter.value
+    if arguments.media_type is not None:
+        query["mediaType"] = arguments.media_type.value
+    data = as_dict(await read(context, instance, "requests", query=query), KIND, instance)
+    results = as_list(data.get("results"), KIND, instance)
+    page = as_dict(data.get("pageInfo"), KIND, instance)
+    found = [_request(as_dict(r, KIND, instance)) for r in results[: arguments.limit]]
+    found, unavailable = await _titles(context, found)
+    reported = whole(page.get("results"))
+    total = max(reported if reported is not None else 0, len(found))
+    return Requests(
+        instance=instance,
+        total=total,
+        returned=len(found),
+        truncated=total > len(found),
+        requests=found,
+        titles_unavailable=unavailable,
+    )
+
+
+def _request(item: dict[str, Any]) -> Request:
+    media = item.get("media")
+    media = media if isinstance(media, dict) else {}
+    is_4k = item.get("is4k") is True
+    kind = item.get("type")
+    status = whole(item.get("status"))
+    media_status = whole(media.get("status4k" if is_4k else "status"))
+    requester = item.get("requestedBy")
+    seasons = item.get("seasons")
+    numbers = [
+        n
+        for s in (seasons if isinstance(seasons, list) else [])[:MAX_SEASONS]
+        if isinstance(s, dict)
+        and (n := whole(s.get("seasonNumber"))) is not None
+        and 0 <= n < 10000
+    ]
+    return Request(
+        request_id=_id(item.get("id")),
+        type=kind if kind in ("movie", "tv") else None,
+        status=_REQUEST_STATUS.get(status) if status is not None else None,
+        is_4k=is_4k,
+        media_status=_MEDIA_STATUS.get(media_status) if media_status is not None else None,
+        tmdb_id=_id(media.get("tmdbId")),
+        tvdb_id=_id(media.get("tvdbId")),
+        seasons=numbers,
+        title=None,
+        title_from=None,
+        requester=text(
+            KIND,
+            "request.requester",
+            requester.get("displayName") if isinstance(requester, dict) else None,
+            max_length=100,
+        ),
+        created=when(item.get("createdAt")),
+        updated=when(item.get("updatedAt")),
+    )
+
+
+# The libraries a title can come from, and the ids each is keyed by, in the order they are tried.
+_LIBRARIES: Final = (("sonarr", "tv", ("tvdbId", "tmdbId")), ("radarr", "movie", ("tmdbId",)))
+
+
+async def _titles(context: ToolContext, found: list[Request]) -> tuple[list[Request], list[str]]:
+    """Each request with the title Sonarr's or Radarr's stored library holds for its id, and the
+    instances whose library could not be read. A library is read only when a request needs it."""
+    titled = list(found)
+    unavailable: list[str] = []
+    for kind, media, keys in _LIBRARIES:
+        if not any(r.type == media for r in titled):
+            continue
+        libraries: list[tuple[str, list[Any]]] = []
+        for instance in context.instances(kind):
+            try:
+                libraries.append(
+                    (instance, as_list(await read(context, instance, "library"), kind, instance))
+                )
+            except (ToolError, ServiceError):
+                unavailable.append(instance)
+        # Each id in turn across every instance: a TVDB match anywhere beats a TMDB one.
+        for key in keys:
+            for instance, library in libraries:
+                titles = _by_id(library, key)
+                titled = [_titled(r, media, key, titles, kind, instance) for r in titled]
+    return titled, unavailable
+
+
+def _by_id(library: list[Any], key: str) -> dict[int, object]:
+    titles: dict[int, object] = {}
+    for entry in library:
+        if isinstance(entry, dict) and (found := _id(entry.get(key))) is not None:
+            titles.setdefault(found, entry.get("title"))
+    return titles
+
+
+def _titled(
+    request: Request, media: str, key: str, titles: dict[int, object], kind: str, instance: str
+) -> Request:
+    if request.type != media or request.title is not None:
+        return request
+    wanted = request.tvdb_id if key == "tvdbId" else request.tmdb_id
+    title = text(kind, "title", titles.get(wanted)) if wanted is not None else None
+    if title is None:
+        return request
+    return request.model_copy(update={"title": title, "title_from": instance})
+
+
+TOOLS: Final = (
+    ToolSpec(
+        name="seerr_requests",
+        title="Seerr requests",
+        description="Media requests stored in Seerr (or Overseerr or Jellyseerr), newest first: "
+        "each one's type, status, the media's status, TMDB and TVDB ids, seasons and requester's "
+        "display name. A title is given only where Sonarr's or Radarr's stored library holds that "
+        "id; nothing is looked up at TMDB.",
+        service=KIND,
+        input_model=RequestsInput,
+        output_model=Requests,
+        run=requests,
+        requests=("requests",),
+        reads=(("sonarr", ("library",)), ("radarr", ("library",))),
+    ),
+    ToolSpec(
+        name="seerr_request_counts",
+        title="Seerr request counts",
+        description="How many requests Seerr (or Overseerr or Jellyseerr) stores, by type and "
+        "status.",
+        service=KIND,
+        input_model=InstanceInput,
+        output_model=Counts,
+        run=request_counts,
+        requests=("counts",),
+    ),
+)
+
+SEERR: Final = ServiceKind(
+    schema=SCHEMA,
+    request_list=REQUESTS,
+    probe=probe,
+    probe_requests=("counts",),
+    headers=headers,
+    tools=TOOLS,
+)

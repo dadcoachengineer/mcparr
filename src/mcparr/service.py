@@ -82,6 +82,15 @@ class _Server(Server[Any]):
         )
 
 
+def allowed_for(spec: ToolSpec, kinds: Mapping[str, ServiceKind]) -> dict[str, frozenset[str]]:
+    """The R1 rules a call of ``spec`` may send, by kind: its own, and those it reads of others."""
+    if spec.service == "stack":
+        return {name: frozenset(kind.probe_requests) for name, kind in kinds.items()}
+    allowed = {spec.service: frozenset(spec.requests)}
+    allowed.update((kind, frozenset(names)) for kind, names in spec.reads)
+    return allowed
+
+
 def build_registry(kinds: Mapping[str, ServiceKind], stack_sources: StackSources) -> Registry:
     """Every tool: the stack's and each kind's, checked against the registry's rules."""
     specs: list[ToolSpec] = [stack_health_tool(stack_sources)]
@@ -332,9 +341,7 @@ class McpService:
                 await self._record(entry)
 
     def _allowed(self, spec: ToolSpec) -> dict[str, frozenset[str]]:
-        if spec.service == "stack":
-            return {name: frozenset(kind.probe_requests) for name, kind in self._kinds.items()}
-        return {spec.service: frozenset(spec.requests)}
+        return allowed_for(spec, self._kinds)
 
     async def _run(
         self, spec: ToolSpec, arguments: dict[str, Any]

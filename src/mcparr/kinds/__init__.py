@@ -17,6 +17,7 @@ from mcparr.kinds.qbitmanage import QBITMANAGE
 from mcparr.kinds.qbittorrent import QBITTORRENT
 from mcparr.kinds.radarr import RADARR
 from mcparr.kinds.recyclarr import RECYCLARR
+from mcparr.kinds.seerr import SEERR
 from mcparr.kinds.sonarr import SONARR
 from mcparr.kinds.tautulli import TAUTULLI
 
@@ -38,6 +39,7 @@ KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
             PLEX,
             TAUTULLI,
             MAINTAINERR,
+            SEERR,
         )
     }
 )
