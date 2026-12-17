@@ -10,9 +10,10 @@ until the credential changes (PRD rule R1, :mod:`mcparr.outbound.login`).
 From 5.2 the credential may be an API key instead (``webapplication.cpp``, ``BEARER_AUTH`` and
 ``apiKeySessionInitialize``; ``utils/apikey.cpp``: ``qbt_`` and 28 letters or digits). It is sent
 as ``Authorization: Bearer`` on every read, and no login is made: a key session needs none, and
-``auth/*`` is refused to one. A wrong key answers 401 and starts no session; it is not counted as
-a failed login, so it cannot get MCParr's address banned. Versions before 5.2 ignore the header
-(they count failures only in ``auth/login``) and refuse the read with 403.
+``auth/*`` is refused to one. A wrong key starts no session, so the read is refused: 403 in the
+releases read (5.2.0 to 5.3.1), 401 on master after them. Either way it is not counted as a failed
+login, so it cannot get MCParr's address banned. Versions before 5.2 ignore the header (they count
+failures only in ``auth/login``) and refuse the read with 403.
 
 The reads, each a report of the session's state:
 
