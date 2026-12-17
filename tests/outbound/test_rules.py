@@ -45,6 +45,21 @@ TDARR = RequestList(
     ),
 )
 
+TABLES = RequestList(
+    kind="tdarr",
+    rules=(
+        RequestRule(
+            "failed",
+            "POST",
+            "/api/v2/client/status-tables",
+            body=BodyKind.JSON,
+            fixed_body={"data.start": 0, "data.opts.table": "table3"},
+            free_body=frozenset({"data.pageSize"}),
+            empty_arrays=frozenset({"data.filters", "data.sorts"}),
+        ),
+    ),
+)
+
 SONARR = RequestList(
     kind="sonarr",
     rules=(
@@ -358,6 +373,181 @@ def test_fixed_form_values_are_compared_as_text() -> None:
         rl.match(wrong)
 
 
+# --- Empty arrays: pinned, never filled ----------------------------------------------------------
+
+
+def _tables(body: object) -> httpx.Request:
+    content = body if isinstance(body, str) else json.dumps(body)
+    return _req(
+        "POST",
+        f"{BASE}/api/v2/client/status-tables",
+        content=content,
+        headers={"content-type": "application/json"},
+    )
+
+
+def test_a_pinned_empty_array_is_built_and_matched() -> None:
+    request = build_request(TABLES, "failed", BASE, body={"data.pageSize": 10})
+    assert json.loads(request.content) == {
+        "data": {
+            "start": 0,
+            "opts": {"table": "table3"},
+            "pageSize": 10,
+            "filters": [],
+            "sorts": [],
+        }
+    }
+    assert TABLES.match(request).name == "failed"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # an array with an item: a filter, a sort, or the write keys hidden in one
+        {
+            "data": {
+                "start": 0,
+                "pageSize": 1,
+                "filters": [{"id": "file", "value": "x"}],
+                "sorts": [],
+                "opts": {"table": "table3"},
+            }
+        },
+        {
+            "data": {
+                "start": 0,
+                "pageSize": 1,
+                "filters": [],
+                "sorts": [{"id": "x", "desc": True}],
+                "opts": {"table": "table3"},
+            }
+        },
+        {
+            "data": {
+                "start": 0,
+                "pageSize": 1,
+                "filters": [],
+                "sorts": [[]],
+                "opts": {"table": "table3"},
+            }
+        },
+        # a pinned array left out, or one more array
+        {"data": {"start": 0, "pageSize": 1, "filters": [], "opts": {"table": "table3"}}},
+        {
+            "data": {
+                "start": 0,
+                "pageSize": 1,
+                "filters": [],
+                "sorts": [],
+                "extra": [],
+                "opts": {"table": "table3"},
+            }
+        },
+        # a pinned array given as something else
+        {
+            "data": {
+                "start": 0,
+                "pageSize": 1,
+                "filters": {},
+                "sorts": [],
+                "opts": {"table": "table3"},
+            }
+        },
+        {
+            "data": {
+                "start": 0,
+                "pageSize": 1,
+                "filters": None,
+                "sorts": [],
+                "opts": {"table": "table3"},
+            }
+        },
+        {
+            "data": {
+                "start": 0,
+                "pageSize": 1,
+                "filters": "",
+                "sorts": [],
+                "opts": {"table": "table3"},
+            }
+        },
+        # an empty array where a value is pinned or free
+        {
+            "data": {
+                "start": 0,
+                "pageSize": [],
+                "filters": [],
+                "sorts": [],
+                "opts": {"table": "table3"},
+            }
+        },
+        {"data": {"start": 0, "pageSize": 1, "filters": [], "sorts": [], "opts": {"table": []}}},
+        # the write keys of the same endpoint
+        {
+            "data": {
+                "start": 0,
+                "pageSize": 1,
+                "filters": [],
+                "sorts": [],
+                "opts": {"table": "table3", "setAll": True},
+            }
+        },
+        {
+            "data": {
+                "start": 0,
+                "pageSize": 1,
+                "filters": [],
+                "sorts": [],
+                "opts": {"table": "table3", "updatedObj": {"a": 1}},
+            }
+        },
+        {
+            "data": {
+                "start": 0,
+                "pageSize": 1,
+                "filters": [],
+                "sorts": [],
+                "opts": {"table": "table3", "applyToAllStaged": True},
+            }
+        },
+        {
+            "data": {
+                "start": 0,
+                "pageSize": 1,
+                "filters": [],
+                "sorts": [],
+                "opts": {"table": "table6"},
+            }
+        },
+        # the whole body as an array
+        [],
+        '{"data":{"start":0,"pageSize":1,"filters":[],"filters":[],"sorts":[],"opts":{"table":"table3"}}}',
+    ],
+)
+def test_an_array_off_its_pin_is_refused(body: object) -> None:
+    with pytest.raises(RequestNotAllowed):
+        TABLES.match(_tables(body))
+
+
+def test_an_empty_array_cannot_be_an_argument() -> None:
+    with pytest.raises(TypeError, match="single scalar"):
+        build_request(TABLES, "failed", BASE, body={"data.pageSize": []})  # type: ignore[dict-item]
+    with pytest.raises(ValueError, match="does not take"):
+        build_request(TABLES, "failed", BASE, body={"data.filters": "x"})
+
+
+def test_a_rule_without_empty_arrays_refuses_one() -> None:
+    body = {"data": {"collection": "FileJSONDB", "mode": "getById", "docID": "x", "extra": []}}
+    request = _req(
+        "POST",
+        f"{BASE}/api/v2/cruddb",
+        content=json.dumps(body),
+        headers={"content-type": "application/json"},
+    )
+    with pytest.raises(RequestNotAllowed):
+        TDARR.match(request)
+
+
 # --- Rule and list validation -------------------------------------------------------------------
 
 
@@ -395,6 +585,45 @@ def test_fixed_form_values_are_compared_as_text() -> None:
                 "path": "/a",
                 "body": BodyKind.JSON,
                 "free_body": frozenset({"a..b"}),
+            },
+            "bad body key",
+        ),
+        (
+            {
+                "method": "POST",
+                "path": "/a",
+                "body": BodyKind.FORM,
+                "empty_arrays": frozenset({"a"}),
+            },
+            "needs a JSON body",
+        ),
+        ({"method": "GET", "path": "/a", "empty_arrays": frozenset({"a"})}, "needs a JSON body"),
+        (
+            {
+                "method": "POST",
+                "path": "/a",
+                "body": BodyKind.JSON,
+                "fixed_body": {"a": 1},
+                "empty_arrays": frozenset({"a"}),
+            },
+            "both an empty array and a value",
+        ),
+        (
+            {
+                "method": "POST",
+                "path": "/a",
+                "body": BodyKind.JSON,
+                "free_body": frozenset({"a"}),
+                "empty_arrays": frozenset({"a"}),
+            },
+            "both an empty array and a value",
+        ),
+        (
+            {
+                "method": "POST",
+                "path": "/a",
+                "body": BodyKind.JSON,
+                "empty_arrays": frozenset({"a."}),
             },
             "bad body key",
         ),
