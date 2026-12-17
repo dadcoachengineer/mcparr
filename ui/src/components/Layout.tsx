@@ -17,6 +17,7 @@ import {
 import type { ReactNode } from "react";
 
 import type { Route, Theme } from "../hooks";
+import { Brand } from "./Brand";
 
 interface NavItem {
   route: Route;
@@ -68,7 +69,7 @@ export function Layout(props: LayoutProps): ReactNode {
     <div className="app">
       <header className="header">
         <a className="brand" href="#/system/status">
-          MCParr
+          <Brand />
         </a>
         <div className="header-actions">
           <button
