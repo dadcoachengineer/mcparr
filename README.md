@@ -12,14 +12,16 @@ for users of private trackers, where an automated search or a stalled torrent ha
 account.
 
 > **Status: pre-alpha.** Every service in [`docs/PRD.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/PRD.md) section 11 is built except
-> OpenAudible, along with the web interface and the [container image](#the-container-image). It is
-> tested only against recorded and hand-built fixtures, not yet against a running stack. Releases
-> are published to PyPI and as the container image; each has a GitHub Release with its notes, which
-> are also in [`CHANGELOG.md`](https://github.com/dadcoachengineer/mcparr/blob/main/CHANGELOG.md).
+> OpenAudible, along with the web interface and the [container image](#the-container-image). Its
+> tests run against recorded and hand-built fixtures, never a live service. Release 0.1.0 has also
+> been run against one self-hosted stack; what that found is fixed or tracked in the
+> [issues](https://github.com/dadcoachengineer/mcparr/issues). Releases are published as the
+> container image, and from 0.1.1 also to PyPI; each has a GitHub Release with its notes, which are
+> also in [`CHANGELOG.md`](https://github.com/dadcoachengineer/mcparr/blob/main/CHANGELOG.md).
 
 ## Running
 
-From PyPI (Python 3.12 or later), with [uv](https://docs.astral.sh/uv/):
+From PyPI, from release 0.1.1 (Python 3.12 or later), with [uv](https://docs.astral.sh/uv/):
 
 ```sh
 uvx mcparr --version
