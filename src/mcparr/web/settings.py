@@ -17,6 +17,7 @@ from mcparr.config import (
     Config,
     ConfigError,
     effective_allowlists,
+    effective_bind,
     host_without_port,
     normalized_origin,
     parse_config,
@@ -31,9 +32,11 @@ def general_view(ws: Workspace, env: Mapping[str, str], username: str | None) ->
     server = ws.config.server
     try:
         hosts, origins = effective_allowlists(ws.config, env)
+        bind = effective_bind(ws.config, env)
         effective: dict[str, Any] = {
             "allowed_hosts": {"values": list(hosts.values), "source": hosts.source},
             "allowed_origins": {"values": list(origins.values), "source": origins.source},
+            "bind": {"value": bind.value, "source": bind.source},
         }
     except ConfigError as error:
         effective = {"error": str(error)}

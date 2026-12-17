@@ -388,11 +388,18 @@ export interface Allowlist {
   source: "environment" | "config" | "default";
 }
 
+export interface Bind {
+  value: string;
+  source: "environment" | "config" | "default";
+}
+
 export interface GeneralSettings {
   revision: string | null;
   error?: string;
   server?: ServerSettings;
-  effective?: { allowed_hosts: Allowlist; allowed_origins: Allowlist } | { error: string };
+  effective?:
+    | { allowed_hosts: Allowlist; allowed_origins: Allowlist; bind?: Bind }
+    | { error: string };
   restart_fields?: string[];
   token_set?: boolean;
   username?: string | null;

@@ -33,6 +33,9 @@ The HTTP transport is off by default. To use it, set `server.http_transport.enab
 Origin allowlists apply to the whole port. By default they admit only `localhost`. Set
 `server.allowed_hosts` and `server.allowed_origins`, or `MCPARR_ALLOWED_HOSTS` and
 `MCPARR_ALLOWED_ORIGINS` (comma-separated, and they win), to reach MCParr by another name.
+The server listens on `server.bind`, `127.0.0.1` by default; `MCPARR_BIND` (an IP address, such as
+`0.0.0.0`) wins over it, so a container can listen on every address before any `config.yaml`
+exists. An `MCPARR_BIND` that is not an IP address stops startup.
 
 ### The web interface's administrator
 
@@ -94,7 +97,8 @@ would refuse the page you are using (its host or origin left off the allowlists)
 MCParr cannot check a new bind address or URL base the same way: after the restart, the page is
 at the new address and path. A new bearer token is shown once and only its hash is kept.
 Changing the login ends every session, this one included. A list set by `MCPARR_ALLOWED_HOSTS` or
-`MCPARR_ALLOWED_ORIGINS` is shown read-only, since the environment wins.
+`MCPARR_ALLOWED_ORIGINS`, and a bind address set by `MCPARR_BIND`, is shown read-only, since the
+environment wins.
 
 Settings, Logging adds, edits, switches off and removes the [log export](#log-export) destinations,
 and shows each one's export health. Adding one, switching one on, or changing one that is on asks

@@ -7,7 +7,8 @@ module.
 
 ``MCPARR_ALLOWED_HOSTS`` and ``MCPARR_ALLOWED_ORIGINS`` (comma-separated) win over the file, so a
 locked-out interface can be fixed without it; :func:`effective_allowlists` says where each list's
-value comes from.
+value comes from. ``MCPARR_BIND`` wins over ``server.bind``, so a container image can listen on
+every address before any ``config.yaml`` exists; :func:`effective_bind` says where it comes from.
 """
 
 from __future__ import annotations
@@ -44,6 +45,7 @@ MAX_CONFIG_BYTES: Final = 1024 * 1024
 DEFAULT_PORT: Final = 9797
 ENV_ALLOWED_HOSTS: Final = "MCPARR_ALLOWED_HOSTS"
 ENV_ALLOWED_ORIGINS: Final = "MCPARR_ALLOWED_ORIGINS"
+ENV_BIND: Final = "MCPARR_BIND"
 
 _NAME = r"^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
 _HOSTNAME = re.compile(
@@ -460,6 +462,12 @@ class Allowlist:
     source: Literal["default", "config", "environment"]
 
 
+@dataclass(frozen=True)
+class Bind:
+    value: str
+    source: Literal["default", "config", "environment"]
+
+
 def _validate_instances(config: Config, kinds: Mapping[str, KindSchema]) -> None:
     seen: set[str] = set()
     for index, instance in enumerate(config.instances):
@@ -598,3 +606,21 @@ def effective_allowlists(config: Config, env: Mapping[str, str]) -> tuple[Allowl
     except ValueError as error:
         raise ConfigError(f"allowlist: {error}") from None
     return hosts, origins
+
+
+def effective_bind(config: Config, env: Mapping[str, str]) -> Bind:
+    """The address the server listens on, and where it comes from.
+
+    ``MCPARR_BIND`` wins over ``server.bind``; an empty value counts as unset, as for the
+    allowlists. Raises :class:`ConfigError` on a value that is not an IP address.
+    """
+    raw = (env.get(ENV_BIND) or "").strip()
+    if raw:
+        try:
+            return Bind(str(ipaddress.ip_address(raw)), "environment")
+        except ValueError:
+            raise ConfigError(f"{ENV_BIND} must be an IP address, such as 0.0.0.0") from None
+    source: Literal["config", "default"] = (
+        "config" if "bind" in config.server.model_fields_set else "default"
+    )
+    return Bind(config.server.bind, source)

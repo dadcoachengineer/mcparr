@@ -9,6 +9,7 @@ import pytest
 
 from mcparr.config import (
     DEFAULT_PORT,
+    ENV_BIND,
     Config,
     ConfigError,
     EnvReference,
@@ -16,6 +17,7 @@ from mcparr.config import (
     KindSchema,
     StoredCredential,
     effective_allowlists,
+    effective_bind,
     load_config,
     parse_config,
 )
@@ -240,6 +242,32 @@ def test_environment_allowlists_win(kinds: Mapping[str, KindSchema], tools: froz
     hosts, origins = effective_allowlists(config, env)
     assert (hosts.values, hosts.source) == (("192.0.2.7", "other.example.com"), "environment")
     assert (origins.values, origins.source) == (("http://192.0.2.7:9797",), "environment")
+
+
+def test_the_bind_address_and_where_it_comes_from(
+    kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    default = parse({}, kinds, tools)
+    assert effective_bind(default, {}) == effective_bind(default, {ENV_BIND: "  "})
+    assert (effective_bind(default, {}).value, effective_bind(default, {}).source) == (
+        "127.0.0.1",
+        "default",
+    )
+    config = parse({"server": {"bind": "192.0.2.4"}}, kinds, tools)
+    found = effective_bind(config, {})
+    assert (found.value, found.source) == ("192.0.2.4", "config")
+    found = effective_bind(config, {ENV_BIND: " 0.0.0.0 "})
+    assert (found.value, found.source) == ("0.0.0.0", "environment")  # noqa: S104 - a value
+    found = effective_bind(config, {ENV_BIND: "2001:DB8::1"})
+    assert (found.value, found.source) == ("2001:db8::1", "environment")
+
+
+@pytest.mark.parametrize("value", ["localhost", "0.0.0.0:9797", "192.0.2.256", "*"])
+def test_a_bind_from_the_environment_must_be_an_address(
+    kinds: Mapping[str, KindSchema], tools: frozenset[str], value: str
+) -> None:
+    with pytest.raises(ConfigError, match="MCPARR_BIND must be an IP address"):
+        effective_bind(parse({}, kinds, tools), {ENV_BIND: value})
 
 
 def test_bad_environment_allowlist_is_a_config_error(

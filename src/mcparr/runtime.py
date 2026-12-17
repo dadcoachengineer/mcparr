@@ -21,11 +21,13 @@ from mcparr.config import (
     CONFIG_FILE,
     MAX_CONFIG_BYTES,
     Allowlist,
+    Bind,
     Config,
     ConfigError,
     FileReference,
     KindSchema,
     effective_allowlists,
+    effective_bind,
     load_config,
 )
 from mcparr.credentials import (
@@ -57,6 +59,7 @@ class Runtime:
     resolved: Mapping[str, Mapping[str, ResolvedCredential]] = field(repr=False)
     allowed_hosts: Allowlist
     allowed_origins: Allowlist
+    bind: Bind
     watched: tuple[Path, ...]
 
     def credentials_for(self, instance: str, db: Database) -> dict[str, str] | None:
@@ -145,6 +148,7 @@ def load_runtime(
     """
     config = load_config(data_dir / CONFIG_FILE, kinds=kinds, tools=tools)
     hosts, origins = effective_allowlists(config, env)
+    bind = effective_bind(config, env)
     credentials = open_credential_file(data_dir, create=create_credentials)
     resolved: dict[str, dict[str, ResolvedCredential]] = {}
     watched: list[Path] = [data_dir / CONFIG_FILE, data_dir / CREDENTIAL_FILE]
@@ -168,6 +172,7 @@ def load_runtime(
         resolved=resolved,
         allowed_hosts=hosts,
         allowed_origins=origins,
+        bind=bind,
         watched=tuple(dict.fromkeys(watched)),
     )
 
