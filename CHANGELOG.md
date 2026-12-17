@@ -56,6 +56,9 @@ heading to the next, as the notes of that version's GitHub Release.
   item count, what it holds and whether it is smart; `plex_collection` lists one collection's
   members. Both are paged reads by whole-number id, so an assistant can check a collection's
   result in Plex itself.
+- **A kind picker to scan** (#102). Add instance listed the kinds by their internal names, in one
+  row. It now shows each app by its own name, grouped by role, with a filter box (Enter picks the
+  only match). In Basic mode, an optional credential already set says how to remove it.
 - **Decode totals in `tdarr_job`** (part of #118). From a report's last ffmpeg progress line, each
   job gives the frames decoded, the running time reached and their ratio (`implied_fps`), so a
   file that has lost most of its video, while the container still reports its full length, shows
