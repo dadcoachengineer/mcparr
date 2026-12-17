@@ -44,7 +44,7 @@ from mcparr.runtime import Runtime
 from mcparr.safety.fence import clean_text
 from mcparr.safety.redact import redact
 from mcparr.tools.find import STACK_FIND
-from mcparr.tools.registry import Registry, ToolError, ToolOutput, ToolSpec
+from mcparr.tools.registry import Registry, ToolError, ToolOutput, ToolSpec, result_text
 from mcparr.tools.stack import StackSources, stack_health_tool
 
 CALL_DEADLINE_SECONDS: Final = 120.0
@@ -399,7 +399,7 @@ class McpService:
             return _error_result(f"{spec.name}: the result is too large"), "error", size
         return (
             types.CallToolResult(
-                content=[types.TextContent(type="text", text=output.text())],
+                content=[types.TextContent(type="text", text=result_text(output, structured))],
                 structured_content=structured,
                 is_error=False,
             ),

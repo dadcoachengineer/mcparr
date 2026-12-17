@@ -22,7 +22,7 @@ from mcparr.db import Database
 from mcparr.health import Health, Severity
 from mcparr.runtime import Runtime, load_runtime
 from mcparr.service import McpService
-from mcparr.tools.registry import ToolInput
+from mcparr.tools.registry import STRUCTURED_HEADING, ToolInput
 
 pytestmark = pytest.mark.anyio
 
@@ -164,7 +164,14 @@ async def test_a_call_returns_structured_and_text_content_and_is_recorded(setup:
         "version": "4.0.20.3014",
         "name": "<<untrusted:fakearr.app_name>>Fake&lt;arr&gt;<</>>",
     }
-    assert isinstance(result.content[0], types.TextContent)
+    [content] = result.content
+    assert isinstance(content, types.TextContent)
+    # The short text form, then the whole structured result as JSON, for clients that give the
+    # model only the text block (#104).
+    short, heading, serialized = content.text.partition(f"\n\n{STRUCTURED_HEADING}\n")
+    assert short == "main: <<untrusted:fakearr.app_name>>Fake&lt;arr&gt;<</>> 4.0.20.3014"
+    assert heading
+    assert json.loads(serialized) == result.structured_content
     [request] = setup.net.requests
     assert request.url.path == "/api/v3/system/status"
     assert request.headers["x-api-key"] == FAKE_KEY

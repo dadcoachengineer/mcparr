@@ -22,7 +22,14 @@ from pydantic import BaseModel
 from mcparr.kinds.base import ServiceKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.login import LoginGate
-from mcparr.tools.registry import ToolContext, ToolError, ToolOutput, ToolSpec
+from mcparr.tools.registry import (
+    STRUCTURED_HEADING,
+    ToolContext,
+    ToolError,
+    ToolOutput,
+    ToolSpec,
+    result_text,
+)
 
 BASE_URL = "http://192.0.2.10:8989"
 FAKE_KEY = "fake-api-key-0000"
@@ -177,9 +184,15 @@ async def call(
     model: BaseModel = spec.input_model.model_validate_json(json.dumps(dict(arguments or {})))
     output = await spec.run(context, model)
     assert isinstance(output, spec.output_model)
-    # The text form is built without failing, and the result is JSON as the server sends it.
-    assert isinstance(output.text(), str)
-    json.dumps(output.model_dump(mode="json"))
+    # The text form is built without failing, and the result is JSON as the server sends it. The
+    # text block holds the text form, then every field of the structured result (#104).
+    structured = output.model_dump(mode="json")
+    short, heading, serialized = result_text(output, structured).partition(
+        f"\n\n{STRUCTURED_HEADING}\n"
+    )
+    assert heading
+    assert short == output.text()
+    assert json.loads(serialized) == structured
     return output, context
 
 

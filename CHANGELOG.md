@@ -12,6 +12,9 @@ heading to the next, as the notes of that version's GitHub Release.
 - **The sdist holds the web interface.** It was left out of the sdist, so a wheel built from the sdist
   (as `uv build` and pip build one) served no interface. The 0.1.0 image was not affected: its build
   makes the wheel from the source tree.
+- **The text block carries the whole result** (#104). A tool's text block held only a short summary,
+  so a client that gives the model only the text lost fields such as a torrent's category and size
+  or a Tdarr job's footprint id. It now holds the summary, then the structured result as JSON.
 
 ## 0.1.0
 

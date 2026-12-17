@@ -50,6 +50,13 @@ The server listens on `server.bind`, `127.0.0.1` by default; `MCPARR_BIND` (an I
 `0.0.0.0`) wins over it, so a container can listen on every address before any `config.yaml`
 exists. An `MCPARR_BIND` that is not an IP address stops startup.
 
+Each tool answers with structured content, as its output schema describes, and one text block: a
+short text form (a count line and one line per item), then the line `The structured result, as JSON:`
+and the same structured content, serialized. A client that gives the model only the text block, as
+some do, still passes on every field, as the MCP specification recommends (2025-06-18, Tools,
+Structured Content). A result's structured content is limited to 256 KiB of JSON; the text block
+repeats it, so a whole answer can be about twice that.
+
 ### The container image
 
 Each release is published as `ghcr.io/dadcoachengineer/mcparr`, for `linux/amd64` and `linux/arm64`,
