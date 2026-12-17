@@ -1,46 +1,69 @@
-/* MCParr's own styles: a header bar, a left sidebar of sections, a page toolbar, cards and tables,
-   with a dark theme by default and a light one. */
+/* MCParr's own styles. The layout follows the conventions of the Servarr apps (a dark header, a
+   left sidebar of sections, a full-width page toolbar of icon buttons, cards and modal forms),
+   written here from scratch: no code, CSS or artwork of theirs is used. Dark by default, with a
+   light theme whose header, sidebar and toolbar stay dark. */
 
 :root {
   color-scheme: dark;
-  --bg: #1e2126;
-  --surface: #262a31;
-  --surface-alt: #2d323a;
-  --sidebar: #191c20;
-  --header: #2b4b6f;
-  --header-text: #f2f5f8;
-  --text: #dfe3e8;
-  --muted: #9aa3ad;
-  --border: #3a4049;
-  --accent: #4f8fd6;
+  --brand: #a78bfa;
+  --bg: #202020;
+  --surface: #2b2b2b;
+  --surface-alt: #333333;
+  --header: #2a2a2a;
+  --header-text: #e1e2e3;
+  --sidebar: #2a2a2a;
+  --sidebar-text: #e1e2e3;
+  --sidebar-active: #333333;
+  --toolbar: #262626;
+  --toolbar-text: #e1e2e3;
+  --modal: #2a2a2a;
+  --panel-band: #444444;
+  --panel-body: #1a1a1a;
+  --input-bg: #333333;
+  --input-border: #4a4a4a;
+  --text: #cccccc;
+  --text-strong: #eeeeee;
+  --muted: #909293;
+  --border: #3d3d3d;
+  --accent: #5d9cec;
+  --accent-hover: #4b91ea;
   --accent-text: #ffffff;
-  --ok: #4caf7d;
-  --warning: #e0a42b;
-  --error: #e05a52;
-  --focus: #8cc0ff;
+  --ok: #27c24c;
+  --warning: #ff902b;
+  --error: #f05050;
+  --focus: #66afe9;
+  --row-hover: rgb(255 255 255 / 6%);
   --radius: 4px;
-  font-family:
-    system-ui,
-    -apple-system,
-    "Segoe UI",
-    Roboto,
-    sans-serif;
+  font-family: Roboto, "Open Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
   font-size: 14px;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f3f4f6;
+  --bg: #f5f7fa;
   --surface: #ffffff;
-  --surface-alt: #f7f8fa;
-  --sidebar: #e8eaee;
-  --header: #2b4b6f;
-  --text: #1f2328;
-  --muted: #5c6670;
-  --border: #d5d9df;
-  --accent: #2f6fb8;
-  --focus: #2f6fb8;
+  --surface-alt: #f1f3f6;
+  --header: #3a3f51;
+  --sidebar: #3a3f51;
+  --sidebar-active: #252833;
+  --toolbar: #4f566f;
+  --modal: #ffffff;
+  --panel-band: #3a3f51;
+  --panel-body: #ffffff;
+  --input-bg: #ffffff;
+  --input-border: #cfd5db;
+  --text: #515253;
+  --text-strong: #2a2b2c;
+  --muted: #6f7173;
+  --border: #e1e4e8;
+  --accent: #3e85de;
+  --accent-hover: #2f76d0;
+  --ok: #1e9c3c;
+  --warning: #d9731a;
+  --error: #d9443f;
+  --focus: #3e85de;
+  --row-hover: rgb(0 0 0 / 4%);
 }
 
 * {
@@ -58,8 +81,8 @@ a {
 }
 
 code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.92em;
+  font-family: "Ubuntu Mono", Menlo, Monaco, Consolas, monospace;
+  font-size: 0.95em;
   overflow-wrap: anywhere;
 }
 
@@ -68,12 +91,24 @@ code {
   outline-offset: 2px;
 }
 
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* --- layout ---------------------------------------------------------------------------------- */
 
 .app {
   display: grid;
   grid-template-columns: 210px 1fr;
-  grid-template-rows: 52px 1fr;
+  grid-template-rows: 60px 1fr;
   grid-template-areas:
     "header header"
     "sidebar content";
@@ -85,17 +120,27 @@ code {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 16px;
+  padding: 0 20px;
   background: var(--header);
   color: var(--header-text);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 35%);
+  z-index: 2;
 }
 
 .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   color: var(--header-text);
-  font-size: 18px;
-  font-weight: 600;
+  font-size: 19px;
+  font-weight: 500;
   text-decoration: none;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
+}
+
+.brand-mark {
+  flex: none;
+  color: var(--brand);
 }
 
 .header-actions {
@@ -122,47 +167,60 @@ code {
   cursor: pointer;
 }
 
-.icon-button:hover {
-  background: rgb(255 255 255 / 12%);
+.icon-button:hover:not(:disabled) {
+  background: transparent;
+  color: var(--brand);
 }
 
 .sidebar {
   grid-area: sidebar;
-  padding: 12px 0;
+  padding: 10px 0;
   background: var(--sidebar);
-  border-right: 1px solid var(--border);
+  color: var(--sidebar-text);
 }
 
 .nav-heading {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 16px;
-  color: var(--muted);
-  font-weight: 600;
-  text-transform: uppercase;
-  font-size: 12px;
-  letter-spacing: 0.06em;
+  gap: 10px;
+  padding: 10px 20px 6px;
+  color: var(--sidebar-text);
+  font-weight: 500;
 }
 
 .nav-link {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 16px 8px 28px;
-  color: var(--text);
+  padding: 7px 20px 7px 46px;
+  color: var(--sidebar-text);
+  font-size: 13px;
   text-decoration: none;
   border-left: 3px solid transparent;
 }
 
 .nav-link:hover {
-  background: var(--surface-alt);
+  color: var(--brand);
 }
 
 .nav-link.active {
-  border-left-color: var(--accent);
-  background: var(--surface);
-  color: var(--accent);
+  border-left-color: var(--brand);
+  background: var(--sidebar-active);
+  color: var(--brand);
+}
+
+.nav-link svg {
+  display: none;
+}
+
+.nav-link.nav-top {
+  padding: 10px 20px 10px 17px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.nav-link.nav-top svg {
+  display: block;
 }
 
 .badge {
@@ -178,30 +236,71 @@ code {
 
 .content {
   grid-area: content;
-  padding: 0 24px 24px;
+  padding: 0 20px 20px;
   min-width: 0;
 }
 
+/* The page toolbar: full width under the header, icon buttons with their label below. The page's
+   heading is there for assistive technology; the sidebar shows where you are. */
 .toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 16px;
-  padding: 16px 0;
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 16px;
+  min-height: 60px;
+  margin: 0 -20px 20px;
+  padding: 0 20px;
+  background: var(--toolbar);
+  color: var(--toolbar-text);
 }
 
 .toolbar h1 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 500;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .toolbar-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 16px;
+}
+
+.toolbar-actions > button,
+.toolbar-actions > button.primary {
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  min-width: 60px;
+  height: 60px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--toolbar-text);
+  font-size: 12px;
+}
+
+.toolbar-actions > button svg {
+  width: 21px;
+  height: 21px;
+}
+
+.toolbar-actions > button:hover:not(:disabled) {
+  color: var(--brand);
+}
+
+.toolbar-actions label.inline {
+  color: var(--toolbar-text);
+  font-size: 12px;
+}
+
+.toolbar-actions select {
+  padding: 4px 8px;
 }
 
 /* --- cards, tables and forms ----------------------------------------------------------------- */
@@ -311,15 +410,16 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 12px;
+  padding: 6px 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface-alt);
+  color: var(--text-strong);
   cursor: pointer;
 }
 
 button:hover:not(:disabled) {
-  border-color: var(--accent);
+  border-color: var(--muted);
 }
 
 button:disabled {
@@ -334,16 +434,38 @@ button.primary {
   justify-content: center;
 }
 
+button.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
 button.more {
   margin-top: 12px;
 }
 
 input,
 select {
-  padding: 7px 10px;
-  border: 1px solid var(--border);
+  min-height: 35px;
+  padding: 6px 12px;
+  border: 1px solid var(--input-border);
   border-radius: var(--radius);
-  background: var(--bg);
+  background: var(--input-bg);
+  box-shadow: inset 0 1px 1px rgb(0 0 0 / 8%);
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--focus);
+  outline: 0;
+  box-shadow:
+    inset 0 1px 1px rgb(0 0 0 / 8%),
+    0 0 8px rgb(102 175 233 / 60%);
+}
+
+input[type="checkbox"] {
+  min-height: 0;
+  box-shadow: none;
 }
 
 label {
@@ -359,27 +481,72 @@ label.inline {
   gap: 8px;
 }
 
-/* --- login and setup ------------------------------------------------------------------------- */
+/* --- login and setup: a panel with a dark band for the mark ------------------------------------ */
 
 .auth {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   min-height: 100vh;
   padding: 16px;
 }
 
-.auth-card {
+.auth-panel {
+  width: min(400px, 100%);
+  border-radius: var(--radius);
+  overflow: hidden;
+  box-shadow: 0 0 12px rgb(0 0 0 / 40%);
+}
+
+.auth-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 0;
+  padding: 12px;
+  background: var(--panel-band);
+  color: var(--header-text);
+  font-size: 19px;
+  font-weight: 500;
+}
+
+.auth-panel-body {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  width: min(380px, 100%);
+  padding: 20px;
+  background: var(--panel-body);
 }
 
-.auth-card h1 {
+.auth-caption {
   margin: 0;
-  font-size: 22px;
+  padding: 4px 0;
+  color: var(--muted);
+  font-size: 12px;
   font-weight: 500;
+  letter-spacing: 0.04em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.auth-panel-body .hint {
+  margin: 0;
+  font-size: 13px;
+}
+
+.auth-panel-body input {
+  width: 100%;
+}
+
+.auth-panel-body button.primary {
+  padding: 10px 0;
+}
+
+.auth-panel-body .error {
+  margin: 0;
+  text-align: center;
 }
 
 @media (width <= 720px) {
@@ -399,9 +566,6 @@ label.inline {
 
 /* --- Instances: a grid of cards, and the edit form in a modal --- */
 
-.nav-link.nav-top {
-  padding-left: 16px;
-}
 .card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
