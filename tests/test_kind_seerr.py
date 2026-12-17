@@ -332,7 +332,7 @@ async def test_requests_are_projected_without_emails_addresses_or_paths() -> Non
     assert (show.tmdb_id, show.tvdb_id) == (1399, 81189)
     assert show.requester is not None
     assert "viewer@example.com" not in show.requester
-    assert (unknown.status, unknown.media_status) == ("declined", "blocklisted_or_deleted")
+    assert (unknown.status, unknown.media_status) == ("declined", "deleted")
     assert (film.title, show.title, output.titles_unavailable) == (None, None, [])
     assert (output.total, output.returned, output.truncated) == (14, 3, True)
     text = dumped(output)
@@ -555,3 +555,24 @@ async def test_a_library_holding_an_id_twice_gives_its_first_title() -> None:
     output, _ = await call(SEERR, "seerr_requests", answers(), others=libraries(movies=movies))
     assert isinstance(output, se.Requests)
     assert output.requests[0].title == fenced("radarr", "title", "First")
+
+
+async def test_a_tvdb_match_in_any_instance_beats_a_tmdb_match_in_an_earlier_one() -> None:
+    others = {
+        "tv": (SONARR, {"/api/v3/series": [{"title": "By TMDB", "tvdbId": 5, "tmdbId": 1399}]}),
+        "tv-4k": (SONARR, {"/api/v3/series": [{"title": "By TVDB", "tvdbId": 81189}]}),
+    }
+    output, _ = await call(SEERR, "seerr_requests", answers(), others=others)
+    assert isinstance(output, se.Requests)
+    assert (output.requests[1].title, output.requests[1].title_from) == (
+        fenced("sonarr", "title", "By TVDB"),
+        "tv-4k",
+    )
+
+
+@pytest.mark.parametrize(("stored", "name"), [(6, "deleted"), (7, "deleted"), (5, "available")])
+async def test_a_deleted_status_is_named_for_either_variant(stored: int, name: str) -> None:
+    listed = {**LISTED, "results": [request(media=media(status=stored))]}
+    output, _ = await call(SEERR, "seerr_requests", answers(**{LIST: listed}))
+    assert isinstance(output, se.Requests)
+    assert output.requests[0].media_status == name

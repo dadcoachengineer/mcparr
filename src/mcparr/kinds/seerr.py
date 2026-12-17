@@ -71,13 +71,15 @@ MAX_SEASONS: Final = 100
 # ``MediaRequestStatus`` and ``MediaStatus`` (``server/constants/media.ts``), by value.
 _REQUEST_STATUS: Final = {1: "pending", 2: "approved", 3: "declined", 4: "failed", 5: "completed"}
 # 6 is ``DELETED`` in Overseerr and ``BLOCKLISTED`` in Seerr and Jellyseerr, where 7 is ``DELETED``.
+# ``GET /request`` never lists a request whose media is blocklisted (``request.ts`` filters on the
+# media statuses, and ``BLOCKLISTED`` is in none of its lists), so a 6 there is Overseerr's deleted.
 _MEDIA_STATUS: Final = {
     1: "unknown",
     2: "pending",
     3: "processing",
     4: "partially_available",
     5: "available",
-    6: "blocklisted_or_deleted",
+    6: "deleted",
     7: "deleted",
 }
 _COUNTS: Final = (
@@ -152,7 +154,8 @@ class RequestsInput(PagedInput):
         default=None,
         description="Which requests: pending; approved (or processing: approved, not yet "
         "available); available; unavailable (pending or approved, not yet available); failed; "
-        "completed or deleted. Left out, all of them, declined ones included",
+        "completed or deleted. Left out, all of them, declined ones included, except that "
+        "Seerr and Jellyseerr never list a request whose media is blocklisted",
     )
     media_type: MediaType | None = Field(
         default=None,
@@ -167,8 +170,7 @@ class Request(ToolOutput):
     is_4k: bool
     media_status: str | None = Field(
         description="The media's status (its 4K status for a 4K request): unknown, pending, "
-        "processing, partially_available, available, deleted, or blocklisted_or_deleted (the "
-        "same stored value means blocklisted in Seerr and Jellyseerr, deleted in Overseerr)"
+        "processing, partially_available, available or deleted"
     )
     tmdb_id: int | None
     tvdb_id: int | None
@@ -270,13 +272,17 @@ async def _titles(context: ToolContext, found: list[Request]) -> tuple[list[Requ
     for kind, media, keys in _LIBRARIES:
         if not any(r.type == media for r in titled):
             continue
+        libraries: list[tuple[str, list[Any]]] = []
         for instance in context.instances(kind):
             try:
-                library = as_list(await read(context, instance, "library"), kind, instance)
+                libraries.append(
+                    (instance, as_list(await read(context, instance, "library"), kind, instance))
+                )
             except (ToolError, ServiceError):
                 unavailable.append(instance)
-                continue
-            for key in keys:
+        # Each id in turn across every instance: a TVDB match anywhere beats a TMDB one.
+        for key in keys:
+            for instance, library in libraries:
                 titles = _by_id(library, key)
                 titled = [_titled(r, media, key, titles, kind, instance) for r in titled]
     return titled, unavailable
