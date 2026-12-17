@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -376,6 +377,23 @@ async def test_test_reports_an_unreachable_instance(site: Site) -> None:
             "/api/v1/instances/test", json={"instance": arr(), "password": PASSWORD}
         )
     assert result.json()["state"] == "unreachable"
+
+
+async def test_a_failed_test_is_logged_with_its_reason(
+    site: Site, caplog: pytest.LogCaptureFixture
+) -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, text="no")
+
+    site.state.transport = httpx.MockTransport(refuse)
+    with caplog.at_level(logging.INFO, logger="mcparr"):
+        async with site.client() as c:
+            result = await c.post(
+                "/api/v1/instances/test", json={"instance": arr(), "password": PASSWORD}
+            )
+    assert result.json()["detail"] == "request failed (HTTP 401)"
+    logged = [r.getMessage() for r in caplog.records if "tested:" in r.getMessage()]
+    assert logged == ["instance main tested: error (request failed (HTTP 401))"]
 
 
 async def test_test_of_a_file_kind_checks_its_paths(site: Site, tmp_path: Path) -> None:

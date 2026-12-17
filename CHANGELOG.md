@@ -22,6 +22,9 @@ heading to the next, as the notes of that version's GitHub Release.
   `stack_find` and the titles of `seerr_requests`, read the whole library, and failed with
   "response too large" past 16 MiB of JSON (about 5,300 movies). The library is now read one entry
   at a time, keeping only what the search needs, up to 128 MiB.
+- **Activity and Logs read better** (#101). Arguments are shown as typed (`Séance`, not
+  `S\u00e9ance`); a call that named no instance is listed under the one its tool chose; and a
+  failed Test is logged with its reason, such as `request failed (HTTP 401)`.
 
 ## 0.1.0
 

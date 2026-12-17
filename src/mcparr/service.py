@@ -17,6 +17,7 @@ import json
 import logging
 import sqlite3
 import time
+import unicodedata
 import weakref
 from collections.abc import Mapping
 from pathlib import Path
@@ -119,14 +120,17 @@ class _Context:
         transport: httpx.AsyncBaseTransport | None,
         allowed: Mapping[str, frozenset[str]],
         login_locks: LoginLocks,
+        used: set[tuple[str, str]] | None = None,
     ) -> None:
-        """``allowed`` maps a kind to the R1 rules this call may send to its instances."""
+        """``allowed`` maps a kind to the R1 rules this call may send to its instances; ``used``,
+        if given, collects the kind and name of each instance the call reads."""
         self._runtime = runtime
         self._db = db
         self._kinds = kinds
         self._transport = transport
         self._allowed = allowed
         self._login_locks = login_locks
+        self._used = used if used is not None else set()
 
     def instances(self, kind: str) -> list[str]:
         return [i.name for i in self._runtime.config.instances if i.kind == kind and i.enabled]
@@ -135,6 +139,7 @@ class _Context:
         config = next((i for i in self._runtime.config.instances if i.name == instance), None)
         if config is None or not config.enabled:
             raise ToolError(f"no enabled instance named {instance!r}")
+        self._used.add((config.kind, instance))
         kind = self._kinds[config.kind]
         if kind.paths is None:
             raise ToolError(f"{config.kind} instance {instance!r} is not read from files")
@@ -144,6 +149,7 @@ class _Context:
         config = next((i for i in self._runtime.config.instances if i.name == instance), None)
         if config is None or not config.enabled:
             raise ToolError(f"no enabled instance named {instance!r}")
+        self._used.add((config.kind, instance))
         if config.kind not in self._allowed:
             raise ToolError(f"this tool does not read {config.kind} instances")
         kind = self._kinds[config.kind]
@@ -154,6 +160,7 @@ class _Context:
         config = next((i for i in self._runtime.config.instances if i.name == instance), None)
         if config is None or not config.enabled:
             raise ToolError(f"no enabled instance named {instance!r}")
+        self._used.add((config.kind, instance))
         kind = self._kinds[config.kind]
         if kind.request_list is None or config.url is None:
             raise ToolError(f"{config.kind} instance {instance!r} is read from files")
@@ -192,6 +199,19 @@ def _label(value: object) -> str:
 def _client_name(ctx: ServerRequestContext[Any]) -> str:
     params = ctx.session.client_params
     return _label(params.client_info.name if params is not None else "") or "unknown"
+
+
+def _arguments_text(arguments: Mapping[str, Any]) -> str:
+    """A call's arguments as JSON, its text as typed (``Séance``, not ``S\\u00e9ance``), but with
+    every character that does not print (controls, format characters, line and paragraph
+    separators) still escaped, so the text stays one visible line of valid JSON."""
+    text = json.dumps(arguments, sort_keys=True, default=str, ensure_ascii=False)
+    return "".join(
+        json.dumps(c)[1:-1] if unicodedata.category(c) in _HIDDEN_CATEGORIES else c for c in text
+    )
+
+
+_HIDDEN_CATEGORIES: Final = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
 
 
 def _validation_message(error: ValidationError) -> str:
@@ -350,24 +370,27 @@ class McpService:
         spec = next((s for s in self.offered() if s.name == params.name), None)
         outcome = "cancelled"
         result_bytes = 0
+        used: set[tuple[str, str]] = set()
         try:
             if spec is None:
                 outcome = "refused"
                 result = _error_result(f"no tool named {tool!r} is offered")
             else:
-                result, outcome, result_bytes = await self._run(spec, arguments)
+                result, outcome, result_bytes = await self._run(spec, arguments, used)
             return result
         finally:
             # Every call is recorded, also one the client cancels or abandons.
             instance = arguments.get("instance")
+            if not isinstance(instance, str) and spec is not None:
+                # The instance the tool chose, when it read exactly one of its own service.
+                own = {name for kind, name in used if kind == spec.service}
+                instance = own.pop() if len(own) == 1 else None
             entry = ActivityEntry(
                 time=time.time(),
                 client=_client_name(ctx),
                 tool=tool,
                 instance=_label(instance) or None if isinstance(instance, str) else None,
-                arguments=redact(json.dumps(arguments, sort_keys=True, default=str))[
-                    :MAX_ACTIVITY_ARGUMENTS
-                ],
+                arguments=redact(_arguments_text(arguments))[:MAX_ACTIVITY_ARGUMENTS],
                 outcome=outcome,
                 duration_ms=round((time.monotonic() - started) * 1000),
                 result_bytes=result_bytes,
@@ -379,7 +402,7 @@ class McpService:
         return allowed_for(spec, self._kinds)
 
     async def _run(
-        self, spec: ToolSpec, arguments: dict[str, Any]
+        self, spec: ToolSpec, arguments: dict[str, Any], used: set[tuple[str, str]]
     ) -> tuple[types.CallToolResult, str, int]:
         try:
             # Arguments arrive as JSON, so they are validated as JSON: strict types, and
@@ -394,6 +417,7 @@ class McpService:
             self._transport,
             self._allowed(spec),
             self.login_locks,
+            used,
         )
         output: ToolOutput | None = None
         message: str | None = None

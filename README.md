@@ -157,8 +157,11 @@ The Tools page lists every tool with the requests it may send: the same list its
 the page cannot show more or less than MCParr enforces. Its switches are the `tools` section of
 `config.yaml` (`default`, and `overrides` per tool), written the same way as the Instances page.
 A tool switched on is offered only while an enabled instance of its service exists. The Activity
-page lists every tool call, with its arguments redacted, and filters by tool, instance and outcome.
-Results are not kept.
+page lists every tool call, with its arguments redacted (as typed, with characters that do not print
+escaped), and filters by tool, instance and outcome. A call that named no instance is listed under
+the one its tool chose, when it read exactly one instance of its own service. Results are not kept.
+A Test from the Instances page is logged with its outcome and the same short reason the page shows,
+such as `request failed (HTTP 401)`.
 
 ### Settings in the interface
 
