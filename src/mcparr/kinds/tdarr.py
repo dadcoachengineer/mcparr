@@ -709,6 +709,49 @@ async def _report_lines(report: dict[str, Any]) -> list[str]:
     return await anyio.to_thread.run_sync(_lines, report)
 
 
+# ffmpeg's progress line, as a health check or transcode writes it to the report:
+# "frame= 8206 fps=593 q=-0.0 Lsize=N/A time=00:21:46.05 bitrate=N/A speed=94.3x". Each field is
+# found on its own, with bounded patterns, so a line that repeats them costs no more than its
+# length. A time with a seventh decimal, or a minute or second of 60, is not one.
+_FRAMES: Final = re.compile(r"\bframe=\s{0,16}([0-9]{1,10})\b")
+_RATE: Final = re.compile(r"\bfps=")
+_TIME: Final = re.compile(
+    r"\btime=\s{0,16}([0-9]{1,4}):([0-5][0-9]):([0-5][0-9](?:\.[0-9]{1,6})?)(?![0-9.])"
+)
+
+
+@dataclass(frozen=True)
+class Decoded:
+    """What the last ffmpeg progress line of a report says was decoded."""
+
+    frames: int
+    seconds: float | None
+
+    @property
+    def rate(self) -> float | None:
+        if self.seconds is None or self.seconds <= 0:
+            return None
+        return round(self.frames / self.seconds, 2)
+
+
+def _decoded(lines: list[str]) -> Decoded | None:
+    """The frame count and decoded time of the last ffmpeg progress record: from a line's last
+    ``frame=`` to its end, holding ``fps=`` as ffmpeg's does (so a plugin's own ``frame=`` is not
+    one). Its time is None if that record has none (``time=N/A``): a time is never taken from an
+    earlier record on the same line."""
+    for line in reversed(lines):
+        record = next(reversed(list(_FRAMES.finditer(line))), None)
+        if record is None or not _RATE.search(line, record.end()):
+            continue
+        found = _TIME.search(line, record.end())
+        seconds = None
+        if found is not None:
+            hours, minutes, rest = found.groups()
+            seconds = round(int(hours) * 3600 + int(minutes) * 60 + float(rest), 2)
+        return Decoded(int(record[1]), seconds)
+    return None
+
+
 def _error(lines: list[str]) -> str | None:
     """The last line that names an error or a failure: Tdarr stores no error message."""
     found = next((line for line in reversed(lines) if _ERROR.search(line)), None)
@@ -876,6 +919,18 @@ class JobReport(ToolItem):
     error: str | None = Field(
         description="The last line of the report that names an error or a failure"
     )
+    frames: int | None = Field(
+        description="Video frames decoded, from the last ffmpeg progress line of the report; "
+        "null if it has none"
+    )
+    decoded_seconds: float | None = Field(
+        description="The running time that line says was reached (its time=)"
+    )
+    implied_fps: float | None = Field(
+        description="frames / decoded_seconds. Far below the file's frame rate suggests video "
+        "is missing; a suspect, not a verdict, since an interrupted job stops early and some "
+        "video has a low or variable rate"
+    )
     lines: list[str] = Field(
         description="The end of the job's report, redacted; fewer than asked for when the "
         "result would be too large, the latest job's lines kept first"
@@ -893,10 +948,19 @@ class Jobs(ToolOutput):
     def text(self) -> str:
         lines = [f"{self.instance}: {self.total} job reports for {self.footprint_id}"]
         lines.extend(
-            f"{j.job_id} {j.kind or ''} {j.outcome or 'unknown'} {j.started or ''}: {j.error or ''}"
+            f"{j.job_id} {j.kind or ''} {j.outcome or 'unknown'} {j.started or ''}"
+            f"{_decoded_text(j)}: {j.error or ''}"
             for j in self.jobs
         )
         return "\n".join(lines)
+
+
+def _decoded_text(job: JobReport) -> str:
+    if job.frames is None:
+        return ""
+    seconds = "?" if job.decoded_seconds is None else f"{job.decoded_seconds:.2f}"
+    rate = "" if job.implied_fps is None else f", {job.implied_fps:.2f} fps"
+    return f" ({job.frames} frames in {seconds} s{rate})"
 
 
 def _job_report(
@@ -905,6 +969,7 @@ def _job_report(
     """One job, with at most ``wanted`` of its report's ``lines`` from the end, while
     ``budget[0]`` (bytes of JSON left for lines in this result) lasts."""
     record = _obj(report.get("jobRecord"))
+    decoded = _decoded(lines)
     shown: list[str] = []
     for raw in reversed(lines[-wanted:]):
         # A report line is never blank (see _lines), so it is always fenced text.
@@ -923,6 +988,9 @@ def _job_report(
         started=_epoch(record.get("start")) or _iso(name.started),
         ended=_epoch(record.get("end")),
         error=_error(lines),
+        frames=decoded.frames if decoded is not None else None,
+        decoded_seconds=decoded.seconds if decoded is not None else None,
+        implied_fps=decoded.rate if decoded is not None else None,
         lines=shown,
         lines_truncated=len(shown) < len(lines),
     )

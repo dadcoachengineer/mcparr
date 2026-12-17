@@ -59,6 +59,10 @@ heading to the next, as the notes of that version's GitHub Release.
 - **A kind picker to scan** (#102). Add instance listed the kinds by their internal names, in one
   row. It now shows each app by its own name, grouped by role, with a filter box (Enter picks the
   only match). In Basic mode, an optional credential already set says how to remove it.
+- **Decode totals in `tdarr_job`** (part of #118). From a report's last ffmpeg progress line, each
+  job gives the frames decoded, the running time reached and their ratio (`implied_fps`), so a
+  file that has lost most of its video, while the container still reports its full length, shows
+  as a ratio far below its frame rate.
 
 ## 0.1.0
 
