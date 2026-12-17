@@ -11,7 +11,7 @@ import pytest
 from kind_harness import call, dumped
 from pydantic import ValidationError
 
-from mcparr.kinds import KINDS
+from mcparr.kinds import KINDS, common
 from mcparr.kinds import docker as dk
 from mcparr.kinds.docker import DOCKER, REQUESTS
 from mcparr.outbound.client import ServiceClient, ServiceError
@@ -597,7 +597,7 @@ async def test_a_flood_of_lines_builds_only_those_asked_for(
 
 async def test_a_huge_line_is_cut_before_it_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
     read: list[int] = []
-    real = dk.message
+    real = common.message
 
     def message(service: str, field: str, value: object) -> str | None:
         read.append(len(str(value)))
