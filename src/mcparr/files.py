@@ -79,3 +79,24 @@ def _read_part(path: Path, max_bytes: int, *, from_end: bool) -> tuple[bytes, bo
     finally:
         os.close(fd)
     return b"".join(chunks), (start > 0 if from_end else size > read)
+
+
+class TooManyEntriesError(OSError):
+    """The folder holds more entries than the cap."""
+
+
+def file_names(folder: Path, max_entries: int) -> list[str]:
+    """The names of the regular files in ``folder`` (not followed into links), at most
+    ``max_entries`` entries of any kind.
+
+    A folder is listed, never walked: no subfolder is entered. Raises OSError (FileNotFoundError,
+    NotADirectoryError, TooManyEntriesError, ...).
+    """
+    names: list[str] = []
+    with os.scandir(folder) as entries:
+        for seen, entry in enumerate(entries, start=1):
+            if seen > max_entries:
+                raise TooManyEntriesError(f"{folder.name} holds more than {max_entries} entries")
+            if entry.is_file(follow_symlinks=False):
+                names.append(entry.name)
+    return names
