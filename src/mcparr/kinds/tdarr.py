@@ -711,10 +711,12 @@ async def _report_lines(report: dict[str, Any]) -> list[str]:
 
 # ffmpeg's progress line, as a health check or transcode writes it to the report:
 # "frame= 8206 fps=593 q=-0.0 Lsize=N/A time=00:21:46.05 bitrate=N/A speed=94.3x". Each field is
-# found on its own, so a line that repeats them costs no more than its length.
+# found on its own, with bounded patterns, so a line that repeats them costs no more than its
+# length. A time with a seventh decimal, or a minute or second of 60, is not one.
 _FRAMES: Final = re.compile(r"\bframe=\s{0,16}([0-9]{1,10})\b")
+_RATE: Final = re.compile(r"\bfps=")
 _TIME: Final = re.compile(
-    r"\btime=\s{0,16}([0-9]{1,4}):([0-5][0-9]):([0-5][0-9](?:\.[0-9]{1,6})?)\b"
+    r"\btime=\s{0,16}([0-9]{1,4}):([0-5][0-9]):([0-5][0-9](?:\.[0-9]{1,6})?)(?![0-9.])"
 )
 
 
@@ -733,18 +735,20 @@ class Decoded:
 
 
 def _decoded(lines: list[str]) -> Decoded | None:
-    """The frame count and decoded time of the last line with a frame count: ffmpeg's last
-    progress line, or its summary. Its time is None if that line has none (``time=N/A``)."""
+    """The frame count and decoded time of the last ffmpeg progress record: from a line's last
+    ``frame=`` to its end, holding ``fps=`` as ffmpeg's does (so a plugin's own ``frame=`` is not
+    one). Its time is None if that record has none (``time=N/A``): a time is never taken from an
+    earlier record on the same line."""
     for line in reversed(lines):
-        frames = _FRAMES.findall(line)
-        if not frames:
+        record = next(reversed(list(_FRAMES.finditer(line))), None)
+        if record is None or not _RATE.search(line, record.end()):
             continue
-        times = _TIME.findall(line)
+        found = _TIME.search(line, record.end())
         seconds = None
-        if times:
-            hours, minutes, rest = times[-1]
+        if found is not None:
+            hours, minutes, rest = found.groups()
             seconds = round(int(hours) * 3600 + int(minutes) * 60 + float(rest), 2)
-        return Decoded(int(frames[-1]), seconds)
+        return Decoded(int(record[1]), seconds)
     return None
 
 
@@ -954,8 +958,8 @@ class Jobs(ToolOutput):
 def _decoded_text(job: JobReport) -> str:
     if job.frames is None:
         return ""
-    seconds = "?" if job.decoded_seconds is None else f"{job.decoded_seconds:g}"
-    rate = "" if job.implied_fps is None else f", {job.implied_fps:g} fps"
+    seconds = "?" if job.decoded_seconds is None else f"{job.decoded_seconds:.2f}"
+    rate = "" if job.implied_fps is None else f", {job.implied_fps:.2f} fps"
     return f" ({job.frames} frames in {seconds} s{rate})"
 
 

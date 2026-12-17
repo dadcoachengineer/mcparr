@@ -1699,6 +1699,16 @@ async def test_a_report_without_a_progress_line_has_no_totals() -> None:
     assert (job.frames, job.decoded_seconds, job.implied_fps) == (None, None, None)
 
 
+async def test_a_plugin_line_naming_a_frame_is_not_a_progress_line() -> None:
+    job = await decoded(
+        health_report(
+            "frame= 8206 fps=593 time=00:21:46.05",
+            "Plugin: thumbnail taken at frame=120 time=00:00:05.00",
+        )
+    )
+    assert (job.frames, job.decoded_seconds) == (8206, 1306.05)
+
+
 async def test_an_interrupted_check_gives_what_it_decoded_with_its_outcome() -> None:
     # The numbers are what was decoded before the stop, so they read with the job's outcome.
     job = await decoded(
@@ -1717,6 +1727,14 @@ async def test_an_interrupted_check_gives_what_it_decoded_with_its_outcome() -> 
         "frame= 8206 fps=593 q=-0.0 Lsize=N/A time=N/A bitrate=N/A",
         "frame= 8206 fps=0.0 q=0.0 size=0kB time=-577014:32:22.77 bitrate=-0.0kbits/s",
         "frame= 8206 fps=0.0 q=0.0 size=0kB time=00:00:00.00 bitrate=-0.0kbits/s",
+        "frame= 8206 fps=1 time=00:60:00.00",
+        "frame= 8206 fps=1 time=00:00:60.00",
+        "frame= 8206 fps=1 time=10000:00:00.00",
+        "frame= 8206 fps=1 time=00:00:01.1234567",
+        "frame= 8206 fps=1 xtime=00:00:01.00",
+        "frame= 8206 fps=1 time=" + " " * 17 + "00:00:01.00",
+        # The time of an earlier record on the same line is not this record's.
+        "frame=  100 fps=0 time=00:00:04.17 frame= 8206 fps=593 time=N/A",
     ],
 )
 async def test_a_line_with_no_usable_time_gives_frames_alone(line: str) -> None:
@@ -1733,14 +1751,40 @@ async def test_the_decode_totals_are_in_the_text() -> None:
     assert "(8206 frames in 1306.05 s, 6.28 fps)" in output.text()
 
 
-def test_reading_the_totals_is_linear_in_a_hostile_report() -> None:
-    line = "frame=1 time=" * (td.MAX_LINE_CHARS // 13)
+@pytest.mark.parametrize(
+    ("line", "frames", "seconds"),
+    [
+        ("frame=12345678901 fps=1 time=00:00:01.00", None, None),
+        ("frame=1234567890 fps=1 time=00:00:01.00", 1234567890, 1.0),
+        ("xframe=5 fps=1 time=00:00:01.00", None, None),
+        ("frame=" + " " * 17 + "5 fps=1 time=00:00:01.00", None, None),
+        ("frame=5 time=00:00:01.00", None, None),
+        ("frame=5 fps=1 time=9999:59:59.5", 5, 35999999.5),
+        ("frame=5 fps=1 time=01:02:03.5x", 5, 3723.5),
+    ],
+)
+def test_the_bounds_of_a_progress_record(
+    line: str, frames: int | None, seconds: float | None
+) -> None:
+    found = td._decoded([line])
+    assert (found.frames if found else None, found.seconds if found else None) == (frames, seconds)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "frame=1 fps=1 time=" * (td.MAX_LINE_CHARS // 19),
+        "frame=" + "0" * (td.MAX_LINE_CHARS - 6),
+        "frame=" + " " * (td.MAX_LINE_CHARS - 7) + "1",
+        "frame=1 fps=1 time=" + "1" * (td.MAX_LINE_CHARS - 19),
+        "frame=1 fps=1 " + "time=1:" * (td.MAX_LINE_CHARS // 7),
+    ],
+)
+def test_reading_the_totals_is_linear_in_a_hostile_report(line: str) -> None:
     lines = td._lines({"text": "\n".join([line] * td.MAX_SCANNED_LINES)})
     started = time.monotonic()
-    found = td._decoded(lines)
+    td._decoded(lines)
     assert time.monotonic() - started < 2
-    assert found is not None
-    assert found.frames == 1
 
 
 async def test_a_film_over_an_hour_counts_its_hours() -> None:
