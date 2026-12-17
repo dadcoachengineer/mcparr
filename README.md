@@ -65,12 +65,13 @@ limit, is refused.
 ### The container image
 
 Each release is published as `ghcr.io/dadcoachengineer/mcparr`, for `linux/amd64` and `linux/arm64`,
-tagged with its version (`0.1.0`), its minor version (`0.1`, which moves to that minor version's
-newest release) and `latest`. Each carries a signed build provenance attestation, which the GitHub CLI
+tagged with its version (`0.2.0`), its minor version (`0.2`, which moves to that minor version's
+newest release) and `latest`. A minor-version tag never moves to the next minor version: to go from
+0.1 to 0.2, change the tag. Release 0.2.0 uses the data directory of 0.1.0 as it is. Each carries a signed build provenance attestation, which the GitHub CLI
 checks:
 
 ```sh
-gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.1.0 --owner dadcoachengineer
+gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.2.0 --owner dadcoachengineer
 ```
 
 Or build an image from a checkout; the build compiles the interface into the package, so it needs
@@ -89,7 +90,7 @@ still admits only `localhost` until you set it, so give the name you will use:
 ```yaml
 services:
   mcparr:
-    image: ghcr.io/dadcoachengineer/mcparr:0.1
+    image: ghcr.io/dadcoachengineer/mcparr:0.2
     restart: unless-stopped
     ports:
       - "9797:9797"
