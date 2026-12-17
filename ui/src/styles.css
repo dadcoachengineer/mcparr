@@ -25,14 +25,14 @@
   --text-strong: #eeeeee;
   --muted: #a0a2a3;
   --border: #3d3d3d;
-  --accent: #5d9cec;
+  --accent: #62a0ee;
   --primary: #2f6dbf;
   --primary-hover: #285fa8;
   --accent-text: #ffffff;
   --placeholder: #a3a5a6;
   --ok: #27c24c;
   --warning: #ff902b;
-  --error: #f05050;
+  --error: #f77b7b;
   --focus: #66afe9;
   --row-hover: rgb(255 255 255 / 6%);
   --on-status: #111111;
@@ -60,11 +60,12 @@
   --text-strong: #2a2b2c;
   --muted: #66686a;
   --border: #e1e4e8;
-  --accent: #2f6dbf;
+  --accent: #2a65b3;
   --placeholder: #6a6c6e;
-  --ok: #1e9c3c;
-  --warning: #d9731a;
-  --error: #d9443f;
+  --ok: #187a2f;
+  --warning: #a85508;
+  --error: #c2312c;
+  --on-status: #ffffff;
   --focus: #3e85de;
   --row-hover: rgb(0 0 0 / 4%);
 }
@@ -232,7 +233,7 @@ code {
   padding: 0 6px;
   border-radius: 10px;
   background: var(--warning);
-  color: #1b1b1b;
+  color: var(--on-status);
   font-size: 11px;
   text-align: center;
 }
@@ -332,10 +333,15 @@ code {
 
 .table th,
 .table td {
-  padding: 8px 10px;
+  padding: 8px;
   text-align: left;
   vertical-align: top;
-  border-bottom: 1px solid var(--border);
+  border-top: 1px solid var(--border);
+}
+
+.table thead th {
+  border-top: 0;
+  vertical-align: bottom;
 }
 
 .table th {
@@ -344,7 +350,7 @@ code {
 }
 
 .table tbody tr:hover {
-  background: var(--surface-alt);
+  background: var(--row-hover);
 }
 
 .nowrap {
@@ -356,24 +362,25 @@ code {
   white-space: pre-wrap;
 }
 
+/* A level or severity: routine ones in plain muted text, the ones to look at as square labels. */
 .level {
   display: inline-block;
-  padding: 1px 8px;
-  border-radius: 10px;
+  padding: 1px 6px;
+  border-radius: 2px;
+  color: var(--muted);
   font-size: 12px;
-  background: var(--surface-alt);
-  border: 1px solid var(--border);
+  font-weight: 500;
 }
 
 .level-warning {
-  border-color: var(--warning);
-  color: var(--warning);
+  background: var(--warning);
+  color: var(--on-status);
 }
 
 .level-error,
 .level-critical {
-  border-color: var(--error);
-  color: var(--error);
+  background: var(--error);
+  color: var(--on-status);
 }
 
 .about {
@@ -625,8 +632,6 @@ label.inline {
   display: flex;
   gap: 6px;
   min-height: 20px;
-}
-.pills {
   margin-top: 6px;
 }
 /* A state, as a small square label. Text on a status colour is dark: white on these oranges and
@@ -831,19 +836,42 @@ button.danger {
   margin: 4px 0;
   background: var(--surface-alt);
 }
+/* One table per service: on a wide screen, fixed columns, so they line up from one service to the
+   next. Only the service table's own cells: a tool's request table is nested inside it. */
+@media (width >= 1000px) {
+  .table.tools {
+    table-layout: fixed;
+  }
+  .table.tools > thead > tr > th:nth-child(1) {
+    width: 48px;
+  }
+  .table.tools > thead > tr > th:nth-child(2) {
+    width: 260px;
+  }
+  .table.tools > thead > tr > th:nth-child(4) {
+    width: 120px;
+  }
+  .table.tools > tbody > tr > td:nth-child(2) > code {
+    overflow-wrap: normal;
+    word-break: break-all;
+  }
+}
 .table.tools .pill {
   margin-left: 8px;
 }
 .outcome {
-  padding: 0 8px;
-  border-radius: 10px;
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 2px;
+  color: var(--on-status);
   font-size: 12px;
+  font-weight: 500;
 }
 .outcome-ok {
-  color: var(--ok);
+  background: var(--ok);
 }
 .outcome-bad {
-  color: var(--error);
+  background: var(--error);
 }
 
 /* --- Settings --- */
