@@ -23,6 +23,8 @@ lines, error bodies). It replaces, in this order:
 9. long hexadecimal runs (32 or more) and random-looking token runs (20 or more letters and
    digits, mixing upper case, lower case and digits, changing class on at least a third of the
    characters, so a release name such as ``Spider-Man-No-Way-Home-2021-1080p`` is left intact).
+10. a value after a marker and an ``=`` (``[REDACTED] = x``), which a scheme word that took a
+    key's name as its value leaves behind.
 
 Every pattern is bounded, so redaction takes time linear in the input, and input longer than
 ``max_length`` is cut first. It over-redacts rather than under-redacts: it is a backstop, not a
@@ -66,12 +68,9 @@ _CREDENTIAL_SUFFIXES: Final = (
 # ApiKey always carry one value. Digest, Token and MediaBrowser may carry parameters instead
 # (``MediaBrowser Token="x"``): when a ``key=`` follows one of them, the same pass redacts that
 # key on its own. A key's ``=`` is followed by a quote, letter or digit, so base64 padding is not
-# a key. A word with spaces after its ``=`` (``Token token = x``, ``Token abc= x``) cannot be told
-# from a value, so the word, the ``=`` and the value after it are all taken as the value. Spaces
-# and tabs only: a scheme word never ends a line.
+# a key. Spaces and tabs only: a scheme word never ends a line.
 _AUTH_SCHEME: Final = (
     r"(?:(?:bearer|basic|apikey)[ \t]{1,64}"
-    r"|(?:digest|token|mediabrowser)[ \t]{1,64}[A-Za-z0-9_.-]{1,64}[ \t]{0,8}=[ \t]{1,8}"
     r"|(?:digest|token|mediabrowser)[ \t]{1,64}"
     r"(?![A-Za-z0-9_.-]{1,64}[ \t]{0,8}=[\"'A-Za-z0-9]))?"
 )
@@ -126,6 +125,13 @@ _BEARER: Final = re.compile(
     r"|[A-Za-z0-9+/]{7,4096}={1,3}(?![A-Za-z0-9_~+/=-])"
     r"|[A-Za-z]{24})"
     r"[A-Za-z0-9._~+/=-]{8,4096}"
+)
+# Run last, on text every other pass has redacted: a value after a marker and an "=" is redacted
+# too. A scheme word can take a key's name as its value (in ``auth=Token token = x`` the value is
+# ``token``), leaving the key's own value after the marker. Since this pass only replaces text in
+# what the others left, it can only remove more.
+_AFTER_MARKER: Final = re.compile(
+    rf"({re.escape(REDACTED)}[ \t]{{0,8}}=[ \t]{{0,8}})(?:{_QUOTED_VALUE}|{_PLAIN_VALUE})"
 )
 _EMAIL: Final = re.compile(
     r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@"
@@ -204,4 +210,5 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH) -> str:
     text = _IPV6.sub(_ipv6, text)
     text = _IPV4.sub(_ipv4, text)
     text = _LONG_HEX.sub(REDACTED, text)
-    return _TOKEN_LIKE.sub(_token_like, text)
+    text = _TOKEN_LIKE.sub(_token_like, text)
+    return _AFTER_MARKER.sub(rf"\1{REDACTED}", text)

@@ -289,7 +289,10 @@ def test_jwt_scan_is_fast_on_repeated_headers() -> None:
         # A word with spaces after its "=" may itself be the secret: both go.
         ("token=Token fake-SECRETtok01 = fake-OTHERtok02", "fake-SECRETtok01"),
         ("token=Token fake-SECRETtok01 = fake-OTHERtok02", "fake-OTHERtok02"),
-        ("auth=Token token=  fake-SECRETtok0123", "fake-SECRETtok"),
+        # A value after a word that is a scheme or a key is still found by its own pass.
+        ("auth=Token abc = Bearer fake-SECRETtok0123", "fake-SECRETtok"),
+        ("auth=token key =   token =fake-SECRETtok0123", "fake-SECRETtok"),
+        ("sid=Digest user= abc=token= fake-SECRETtok0123", "fake-SECRETtok"),
         # Base64 padding then text: the value is still the scheme's.
         ("token=Token Zk3xQ9vLm2Rt8= x", "Zk3xQ9vLm2Rt8"),
         ("token=Token Zk3xQ9vLm2Rt8=  then", "Zk3xQ9vLm2Rt8"),
