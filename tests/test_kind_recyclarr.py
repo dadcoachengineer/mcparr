@@ -186,7 +186,7 @@ async def test_the_last_job_of_a_server_log(tmp_path: Path) -> None:
     sync = output.last_sync
     assert sync is not None
     assert (sync.source, sync.status, sync.ended) == ("server", "Partial", None)
-    assert (sync.started, sync.finished) == ("2026-12-16T03:00:00", "2026-12-16T03:00:12")
+    assert (sync.started, sync.finished) == ("2026-12-16T03:00:06", "2026-12-16T03:00:12")
     main, uhd = sync.instances
     assert main.name == fenced("instance.name", "main")
     assert (main.service, main.status, main.completed) == ("sonarr", "Succeeded", True)
@@ -223,21 +223,16 @@ async def test_only_the_last_jobs_records_are_counted(tmp_path: Path) -> None:
     content = [*job(OTHER, "Succeeded", hour="02"), *job(GUID, "Succeeded", hour="03")]
     sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
     assert sync is not None
-    assert sync.started == "2026-12-16T03:00:00"
+    assert sync.started == "2026-12-16T03:00:06"
     assert sync.instances[0].custom_formats_created == 2
     assert (sync.warnings, sync.errors) == (1, 1)
 
 
-async def test_a_job_started_through_the_api_starts_at_its_first_instance(tmp_path: Path) -> None:
-    content = [line for line in job() if "queued as job" not in line]
-    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
-    assert sync is not None
-    assert sync.started == "2026-12-16T03:00:06"
-
-
-async def test_another_jobs_queued_record_is_not_this_jobs_start(tmp_path: Path) -> None:
-    content = [srv("02:00:00", "INF", f"Scheduled sync at x queued as job {OTHER}")]
-    content += [line for line in job() if "queued as job" not in line]
+async def test_a_job_starts_at_its_first_instance_not_when_it_was_queued(tmp_path: Path) -> None:
+    # A job queued while the one before ran waits: its queued record is not its start.
+    content = [*job(OTHER, "Succeeded", hour="02"), *job(GUID, "Succeeded", hour="03")]
+    queued = content.pop(len(job()))
+    content.insert(3, queued)
     sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
     assert sync is not None
     assert sync.started == "2026-12-16T03:00:06"
@@ -320,7 +315,7 @@ async def test_a_v8_run_is_scoped(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("last", "ended"),
     [
-        (cli("00:00:02", "ERR", "Exiting due to fatal error"), "fatal"),
+        (cli("00:00:02", "ERR", "Exiting due to fatal error: Sonarr said no"), "fatal"),
         (cli("00:00:02", "INF", "Exiting due to signal interrupt"), "interrupted"),
     ],
 )
@@ -462,7 +457,7 @@ async def test_an_instance_is_chosen_by_name(tmp_path: Path) -> None:
 def test_the_documented_limits() -> None:
     """The README names these limits."""
     assert rc.TAIL_BYTES == 2 * 1024 * 1024
-    assert (rc.MAX_FILES, rc.MAX_ENTRIES) == (5, 1000)
+    assert (rc.MAX_FILES, rc.MAX_ENTRIES) == (10, 1000)
     assert (rc.MAX_INSTANCES, rc.MAX_PROBLEMS) == (20, 10)
 
 
@@ -563,3 +558,131 @@ async def test_reading_stops_at_the_newest_file_with_a_sync(tmp_path: Path) -> N
     }
     output = await last_run(logs(tmp_path, server=files))
     assert output.files_read == 2
+
+
+# --- what lies between v9 jobs, and jobs that end with no job line (SyncJobExecution.cs) -------
+
+TIMEOUT = (
+    f"Sync job {GUID} exceeded the 60-minute limit (server.sync_timeout) and was canceled "
+    f"({FAKE_HEX}): A task was canceled."
+)
+
+
+async def test_records_after_a_jobs_results_are_not_the_next_jobs(tmp_path: Path) -> None:
+    first = job(OTHER, "Failed", hour="02")
+    after = [
+        srv("02:00:12", "ERR", f"Sync job {OTHER} completed with fault {FAKE_HEX}"),
+        srv("02:00:13", "WRN", "Failed to send notification: Response status code 500"),
+        srv("02:30:00", "WRN", "Quartz misfire: the trigger was late"),
+    ]
+    content = [*first, *after, *job(GUID, "Partial", hour="03")]
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert (sync.status, sync.warnings, sync.errors) == ("Partial", 1, 1)
+    assert all("notification" not in p.message and OTHER not in p.message for p in sync.problems)
+
+
+@pytest.mark.parametrize(
+    ("end", "ended"),
+    [
+        (srv("04:00:30", "ERR", TIMEOUT), "timed_out"),
+        (
+            srv(
+                "04:00:30",
+                "INF",
+                f"Sync job {GUID} was canceled ({FAKE_HEX}): The operation was canceled.",
+            ),
+            "canceled",
+        ),
+        (srv("04:00:30", "ERR", f"Unexpected sync job fault {FAKE_HEX}: boom"), "faulted"),
+    ],
+)
+async def test_a_job_with_no_job_line_is_reported_as_it_ended(
+    tmp_path: Path, end: str, ended: str
+) -> None:
+    unfinished = [
+        srv("04:00:05", "INF", "main: Processing Sonarr server main"),
+        srv("04:00:06", "INF", "main: Created 7 New Custom Formats"),
+        end,
+    ]
+    content = [*job(OTHER, "Succeeded", hour="03"), *unfinished]
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert (sync.status, sync.ended) == (None, ended)
+    assert (sync.started, sync.finished) == ("2026-12-16T04:00:05", "2026-12-16T04:00:30")
+    [main] = sync.instances
+    assert (main.custom_formats_created, main.completed, main.status) == (7, False, None)
+    if ended != "canceled":  # logged at INF
+        assert sync.errors == 1
+
+
+async def test_a_job_after_one_that_timed_out_has_only_its_own_records(tmp_path: Path) -> None:
+    timed_out = [
+        srv("02:30:05", "INF", "main: Processing Sonarr server main"),
+        srv("02:30:06", "INF", "main: Created 7 New Custom Formats"),
+        srv("02:59:59", "ERR", TIMEOUT.replace(GUID, OTHER)),
+    ]
+    content = [*job(OTHER, "Succeeded", hour="02"), *timed_out, *job(GUID, "Partial", hour="03")]
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert (sync.status, sync.ended, sync.started) == ("Partial", None, "2026-12-16T03:00:06")
+    assert sync.instances[0].custom_formats_created == 2
+    assert sync.errors == 1
+
+
+async def test_a_job_with_no_instance_has_no_start(tmp_path: Path) -> None:
+    content = [srv("04:00:30", "ERR", f"Unexpected sync job fault {FAKE_HEX}")]
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert (sync.started, sync.ended, sync.instances, sync.errors) == (None, "faulted", [], 1)
+
+
+async def test_the_last_end_marker_of_a_run_is_how_it_ended(tmp_path: Path) -> None:
+    content = [*v7_run(), cli("00:00:03", "ERR", "Exiting due to fatal error: late")]
+    sync = (await last_run(logs(tmp_path, cli_={CLI_FILE: content}))).last_sync
+    assert sync is not None
+    assert sync.ended == "fatal"
+
+
+async def test_an_instance_name_with_a_colon_keeps_its_records(tmp_path: Path) -> None:
+    content = [
+        cli("11:07:51", "INF", "a: Processing Radarr server a"),
+        cli("11:07:51", "INF", "a: Created 1 New Custom Formats"),
+        cli("11:07:52", "INF", "a: b: Processing Sonarr server a: b"),
+        cli("11:07:52", "INF", "a: b: Created 4 New Custom Formats"),
+    ]
+    name = "recyclarr_2026-12-16_11-07-50.debug.log"
+    sync = (await last_run(logs(tmp_path, cli_={name: content}))).last_sync
+    assert sync is not None
+    assert [i.custom_formats_created for i in sync.instances] == [1, 4]
+
+
+async def test_impossible_times_are_not_records_and_impossible_names_not_logs(
+    tmp_path: Path,
+) -> None:
+    content = [*v7_run()[:-1], "[99:99:99 INF] Created 5 New Custom Formats", v7_run()[-1]]
+    files = {
+        CLI_FILE: content,
+        "recyclarr_2026-02-30_00-00-00.debug.log": v7_run(),
+        "recyclarr_2026-13-01_00-00-00.debug.log": v7_run(),
+    }
+    output = await last_run(logs(tmp_path, cli_=files))
+    assert output.files_read == 1
+    assert output.last_sync is not None
+    assert output.last_sync.started == "2026-12-16T23:58:44"
+    assert output.last_sync.instances[1].custom_formats_created == 0
+    server = [
+        srv("03:00:12", "WRN", f"Sync job {GUID} completed with status Partial", "2026-13-01")
+    ]
+    (tmp_path / "s").mkdir()
+    output = await last_run(logs(tmp_path / "s", server={SERVER_FILE: server}))
+    assert output.last_sync is None
+
+
+async def test_newest_is_by_the_time_in_the_name(tmp_path: Path) -> None:
+    older = {"recyclarr_2026-12-15_23-00-00.debug.log": v7_run()}
+    newer = [line.replace("Created 32", "Created 3") for line in v7_run()]
+    files = {**older, "recyclarr_2026-12-16_01-00-00.debug.log": newer}
+    sync = (await last_run(logs(tmp_path, cli_=files))).last_sync
+    assert sync is not None
+    assert sync.instances[0].custom_formats_created == 3
