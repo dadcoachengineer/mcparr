@@ -48,29 +48,40 @@ class ArrayReader:
     ) -> None:
         self._on_element = on_element
         self._max_element_chars = max_element_chars
-        self._utf8 = codecs.getincrementaldecoder("utf-8")(errors="strict")
+        # utf-8-sig: a byte order mark at the start is dropped, as json.loads drops it.
+        self._utf8 = codecs.getincrementaldecoder("utf-8-sig")(errors="strict")
         self._json = json.JSONDecoder()
-        self._text = ""
         self._state = _State.START
+        # The unread text: ``_text``, then ``_pieces`` not yet joined to it; ``_buffered`` long.
+        self._text = ""
+        self._pieces: list[str] = []
+        self._buffered = 0
+        # An unfinished element is read again only once this much is buffered (twice what it was),
+        # so an element that arrives in many small pieces costs time in proportion to its length.
+        self._retry_at = 0
 
     def feed(self, data: bytes) -> None:
-        try:
-            self._text += self._utf8.decode(data)
-        except UnicodeDecodeError:
-            raise NotAnArray("the answer is not UTF-8") from None
-        self._read(final=False)
+        self._take(data, final=False)
+        if self._buffered >= self._retry_at or self._buffered > self._max_element_chars:
+            self._read(final=False)
 
     def close(self) -> None:
-        try:
-            self._text += self._utf8.decode(b"", final=True)
-        except UnicodeDecodeError:
-            raise NotAnArray("the answer is not UTF-8") from None
+        self._take(b"", final=True)
         self._read(final=True)
         if self._state is not _State.DONE:
             raise NotAnArray("the answer ends before its array does")
 
+    def _take(self, data: bytes, *, final: bool) -> None:
+        try:
+            piece = self._utf8.decode(data, final)
+        except UnicodeDecodeError:
+            raise NotAnArray("the answer is not UTF-8") from None
+        self._pieces.append(piece)
+        self._buffered += len(piece)
+
     def _read(self, *, final: bool) -> None:
-        text, at = self._text, 0
+        text, at = self._text + "".join(self._pieces), 0
+        self._pieces.clear()
         while True:
             while at < len(text) and text[at] in _WHITESPACE:
                 at += 1
@@ -97,7 +108,8 @@ class ArrayReader:
                     break
                 at = end
         self._text = text[at:]
-        if len(self._text) > self._max_element_chars:
+        self._buffered = len(self._text)
+        if self._buffered > self._max_element_chars:
             raise NotAnArray("an element of the answer is too long")
 
     def _element(self, text: str, at: int, *, final: bool) -> int | None:
@@ -107,14 +119,24 @@ class ArrayReader:
         except json.JSONDecodeError:
             if final:
                 raise NotAnArray("the answer is not a JSON array") from None
+            self._unfinished(len(text) - at)
             return None
+        except (ValueError, RecursionError):
+            # A number past Python's digit limit, or nesting past its recursion limit.
+            raise NotAnArray("an element of the answer cannot be read") from None
         # A number followed only by what could continue it may go on in the next bytes ("12" of
         # "123", "-1" of "-1.5", "1.5" of "1.5e3"): wait for them.
         number = isinstance(value, int | float) and not isinstance(value, bool)
         if not final and number and _NUMBER_TAIL.fullmatch(text, end):
+            self._unfinished(len(text) - at)
             return None
+        self._retry_at = 0
         if end - at > self._max_element_chars:
             raise NotAnArray("an element of the answer is too long")
         self._on_element(value)
         self._state = _State.AFTER
         return end
+
+    def _unfinished(self, length: int) -> None:
+        """An element of ``length`` characters so far is not complete: wait for twice as much."""
+        self._retry_at = 2 * length

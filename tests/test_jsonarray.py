@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 import tracemalloc
 from typing import Any
 
@@ -122,3 +123,33 @@ def test_memory_stays_near_one_element_however_long_the_array() -> None:
         tracemalloc.stop()
     assert count == 2000
     assert peak < 1024 * 1024
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        b"[" + b"9" * 5000 + b"]",  # past Python's integer digit limit
+        b"[" * 100_000 + b"]" * 100_000,  # past its recursion limit
+    ],
+)
+def test_an_element_the_decoder_cannot_read_is_refused(document: bytes) -> None:
+    with pytest.raises(NotAnArray, match="cannot be read"):
+        read([document])
+
+
+def test_a_byte_order_mark_is_dropped_as_a_whole_parse_drops_it() -> None:
+    document = b"\xef\xbb\xbf" + DOCUMENT
+    assert read([document]) == json.loads(document)
+    assert read([document[:1], document[1:2], document[2:]]) == json.loads(document)
+
+
+def test_a_long_element_in_small_pieces_costs_time_in_proportion_to_its_length() -> None:
+    # Each piece is not a new full decode of everything so far: this would take minutes then.
+    element = b'{"text": "' + b"x" * 900_000 + b'"}'
+    document = b"[" + element + b"]"
+    started = time.perf_counter()
+    assert len(read([document[at : at + 64] for at in range(0, len(document), 64)])) == 1
+    assert (
+        len(read([document[at : at + 1] for at in range(0, 200_000)] + [document[200_000:]])) == 1
+    )
+    assert time.perf_counter() - started < 5
