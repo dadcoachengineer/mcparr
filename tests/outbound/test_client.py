@@ -1,12 +1,15 @@
 """The guarded client: R1 at the transport, no redirects, timeouts, and errors without URLs (R4)."""
 
+import json
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import anyio
 import httpx
 import pytest
 
+from mcparr.outbound import client as client_module
 from mcparr.outbound.client import (
     GuardedTransport,
     ServiceClient,
@@ -143,6 +146,64 @@ async def test_oversized_response_is_refused() -> None:
     await client.aclose()
 
 
+class Chunks(httpx.AsyncByteStream):
+    """A body that arrives in pieces of ``size`` bytes."""
+
+    def __init__(self, body: bytes, size: int) -> None:
+        self._body, self._size = body, size
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for at in range(0, len(self._body), self._size):
+            yield self._body[at : at + self._size]
+
+
+LIBRARY = [{"id": n, "title": f"Title {n}", "path": "/data/x"} for n in range(200)]
+
+
+async def test_a_streamed_array_is_read_element_by_element_past_the_response_limit() -> None:
+    body = json.dumps(LIBRARY).encode()
+    net = Recorder(httpx.Response(200, stream=Chunks(body, 97)))
+    client = ServiceClient("main", BASE, SONARR, transport=net.transport, max_response_bytes=1024)
+    seen: list[Any] = []
+    await client.send_each("status", seen.append)
+    await client.aclose()
+    assert len(body) > 1024
+    assert seen == LIBRARY
+    assert [r.url.path for r in net.requests] == ["/api/v3/system/status"]
+
+
+async def test_a_streamed_array_over_its_limit_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(client_module, "MAX_STREAMED_BYTES", 1024)
+    net = Recorder(httpx.Response(200, stream=Chunks(json.dumps(LIBRARY).encode(), 97)))
+    client = ServiceClient("main", BASE, SONARR, transport=net.transport)
+    with pytest.raises(ServiceError, match="response too large"):
+        await client.send_each("status", lambda _: None)
+    await client.aclose()
+
+
+@pytest.mark.parametrize("body", [b'{"records": []}', b"[1, 2", b"not json", b"[1] [2]"])
+async def test_a_streamed_answer_that_is_not_one_array_is_a_service_error(body: bytes) -> None:
+    net = Recorder(httpx.Response(200, content=body))
+    client = ServiceClient("main", BASE, SONARR, transport=net.transport)
+    with pytest.raises(ServiceError) as caught:
+        await client.send_each("status", lambda _: None)
+    await client.aclose()
+    assert str(caught.value) == "sonarr instance 'main': answer is not a JSON list"
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+
+
+async def test_a_streamed_request_keeps_the_guard_and_the_status_checks() -> None:
+    net = Recorder(httpx.Response(404, json=[]))
+    client = ServiceClient("main", BASE, SONARR, transport=net.transport)
+    with pytest.raises(ServiceError, match="request failed"):
+        await client.send_each("status", lambda _: None)
+    with pytest.raises(RequestNotAllowed):
+        await client.send_each("command", lambda _: None)
+    await client.aclose()
+    assert len(net.requests) == 1
+
+
 async def test_interrupted_response_body_is_a_service_error() -> None:
     class BrokenStream(httpx.AsyncByteStream):
         async def __aiter__(self):  # type: ignore[no-untyped-def]
@@ -267,6 +328,24 @@ async def test_a_slow_response_is_cut_off_at_the_deadline() -> None:
     )
     with pytest.raises(ServiceError, match="timed out"):
         await client.send("status")
+    await client.aclose()
+
+
+async def test_a_slow_streamed_array_is_cut_off_at_the_deadline() -> None:
+    async def drip() -> AsyncIterator[bytes]:
+        yield b"["
+        while True:
+            yield b"1,"
+            await anyio.sleep(0.05)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=drip())
+
+    client = ServiceClient(
+        "main", BASE, SONARR, timeout=0.1, deadline=0.3, transport=httpx.MockTransport(handler)
+    )
+    with pytest.raises(ServiceError, match="timed out"):
+        await client.send_each("status", lambda _: None)
     await client.aclose()
 
 

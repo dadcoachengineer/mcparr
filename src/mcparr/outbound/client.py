@@ -12,13 +12,14 @@ from __future__ import annotations
 import ipaddress
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Final
+from typing import Any, Final
 
 import anyio
 import httpx
 
+from mcparr.outbound.jsonarray import ArrayReader, NotAnArray
 from mcparr.outbound.login import LoginGate, LoginRejected
 from mcparr.outbound.rules import (
     ArgValue,
@@ -31,6 +32,8 @@ from mcparr.outbound.rules import (
 DEFAULT_TIMEOUT_SECONDS: Final = 10.0
 DEFAULT_DEADLINE_SECONDS: Final = 30.0
 DEFAULT_MAX_RESPONSE_BYTES: Final = 16 * 1024 * 1024
+MAX_STREAMED_BYTES: Final = 128 * 1024 * 1024
+"""The largest JSON array :meth:`ServiceClient.send_each` reads: it keeps one element at a time."""
 _TIMEOUT_PHASES: Final = ("connect", "read", "write", "pool")
 _HOST_NAME: Final = re.compile(
     r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?)*"
@@ -234,6 +237,41 @@ class ServiceClient:
             return await self._exchange(request)
         raise ServiceError(self.kind, self.instance, "timed out")
 
+    async def send_each(
+        self,
+        rule_name: str,
+        on_element: Callable[[Any], None],
+        *,
+        path: Mapping[str, ArgValue] | None = None,
+        query: Mapping[str, Scalar] | None = None,
+    ) -> None:
+        """Send ``rule_name``; call ``on_element`` with each element of the JSON array it answers.
+
+        The array is read as it arrives, one element at a time, so an answer of up to
+        :data:`MAX_STREAMED_BYTES` costs the memory of one element and of what ``on_element`` keeps
+        (a whole library, read to match a title). An answer that is not one array is a
+        :class:`ServiceError`.
+        """
+        request = build_request(
+            self._request_list, rule_name, self._base_url, path=path, query=query
+        )
+        reader = ArrayReader(on_element)
+        with anyio.move_on_after(self._deadline):
+            if self._login is not None and not self._logged_in:
+                await self._log_in(self._login)
+            request.headers.update(self._headers)
+            malformed = False
+            try:
+                await self._exchange(request, reader=reader)
+                reader.close()
+            except NotAnArray:
+                malformed = True
+            # Raised outside the except block, as every failure here is: no context to carry.
+            if malformed:
+                raise ServiceError(self.kind, self.instance, "answer is not a JSON list")
+            return
+        raise ServiceError(self.kind, self.instance, "timed out")
+
     async def _log_in(self, gate: LoginGate) -> None:
         """Log in once, unless this credential's login was rejected before (R1)."""
         async with gate.lock:
@@ -276,7 +314,9 @@ class ServiceClient:
                 self._headers["Cookie"] = cookie
             self._logged_in = True
 
-    async def _exchange(self, request: httpx.Request) -> Response:
+    async def _exchange(
+        self, request: httpx.Request, *, reader: ArrayReader | None = None
+    ) -> Response:
         # Each failure is raised outside its except block, so the original httpx exception, whose
         # text holds the URL, is neither the cause nor the context of the ServiceError.
         failure: str | None = None
@@ -296,18 +336,26 @@ class ServiceClient:
                 )
             if response.status_code >= 400:
                 raise ServiceError(self.kind, self.instance, "request failed", response.status_code)
+            # Read whole, up to the client's limit; or, for a reader, passed on as it arrives, up
+            # to the larger limit of a streamed array.
+            limit = self._max_response_bytes if reader is None else MAX_STREAMED_BYTES
             content = bytearray()
+            size = 0
             interrupted = False
             try:
                 async for chunk in response.aiter_bytes():
-                    content.extend(chunk)
-                    if len(content) > self._max_response_bytes:
+                    size += len(chunk)
+                    if size > limit:
                         break
+                    if reader is None:
+                        content.extend(chunk)
+                    else:
+                        reader.feed(chunk)
             except httpx.HTTPError:
                 interrupted = True
             if interrupted:
                 raise ServiceError(self.kind, self.instance, "response interrupted")
-            if len(content) > self._max_response_bytes:
+            if size > limit:
                 raise ServiceError(self.kind, self.instance, "response too large")
             return Response(response.status_code, bytes(content), response.headers)
         finally:

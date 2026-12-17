@@ -38,6 +38,7 @@ from mcparr.kinds.common import (
     choose_instance,
     get_json,
     read,
+    read_each,
     text,
     when,
     whole,
@@ -276,12 +277,21 @@ async def _titles(context: ToolContext, found: list[Request]) -> tuple[list[Requ
             continue
         libraries: list[tuple[str, list[Any]]] = []
         for instance in context.instances(kind):
+            # Of each entry, only its ids and title are kept: a library can be tens of megabytes.
+            library: list[Any] = []
+
+            def take(
+                entry: Any, library: list[Any] = library, keys: tuple[str, ...] = keys
+            ) -> None:
+                if isinstance(entry, dict):
+                    library.append({k: entry.get(k) for k in (*keys, "title")})
+
             try:
-                libraries.append(
-                    (instance, as_list(await read(context, instance, "library"), kind, instance))
-                )
+                await read_each(context, instance, "library", take)
             except (ToolError, ServiceError):
                 unavailable.append(instance)
+            else:
+                libraries.append((instance, library))
         # Each id in turn across every instance: a TVDB match anywhere beats a TMDB one.
         for key in keys:
             for instance, library in libraries:

@@ -36,6 +36,7 @@ from mcparr.kinds.common import (
     message,
     number,
     read,
+    read_each,
     records,
     text,
     when,
@@ -461,21 +462,30 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
     instance = choose_instance(context, KIND, arguments.instance)
     if arguments.id is not None:
         one = await read(context, instance, "movie", path={"id": arguments.id})
-        found = [as_dict(one, KIND, instance)]
+        found, matched = [as_dict(one, KIND, instance)], 1
     else:
         wanted = fold(arguments.title or "")
         if not wanted.strip():
             raise ToolError(
                 "title: give at least one letter, digit or other mark that is not a space"
             )
-        library = as_list(await read(context, instance, "library"), KIND, instance)
-        found = [m for m in library if isinstance(m, dict) and _matches(m, wanted)]
-    projected = [_movie(m) for m in found[:MAX_ITEMS]]
+        # The whole library is read, one entry at a time: only the first matches are kept.
+        found, matched = [], 0
+
+        def take(entry: Any) -> None:
+            nonlocal matched
+            if isinstance(entry, dict) and _matches(entry, wanted):
+                matched += 1
+                if len(found) < MAX_ITEMS:
+                    found.append(entry)
+
+        await read_each(context, instance, "library", take)
+    projected = [_movie(m) for m in found]
     return Items(
         instance=instance,
-        total=len(found),
+        total=matched,
         returned=len(projected),
-        truncated=len(found) > len(projected),
+        truncated=matched > len(projected),
         items=projected,
     )
 
@@ -540,7 +550,7 @@ TOOLS: Final = (
         description=(
             "One movie by Radarr's id, or movies whose title holds the given text, matched in "
             "Radarr's own library (never a TMDB search). A title search reads the whole "
-            "library, so on a very large one (over 16 MiB of JSON) use the id instead."
+            "library, so on a very large one (over 128 MiB of JSON) use the id instead."
         ),
         service=KIND,
         input_model=ItemInput,

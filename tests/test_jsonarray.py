@@ -1,0 +1,124 @@
+"""The streamed JSON array reader: the same elements as a whole parse, however the bytes arrive."""
+
+from __future__ import annotations
+
+import json
+import tracemalloc
+from typing import Any
+
+import pytest
+
+from mcparr.outbound.jsonarray import ArrayReader, NotAnArray
+
+# Strings that hold brackets, braces, commas, escaped quotes and multi-byte characters, nested
+# values, numbers, literals and empty containers, with whitespace between everything.
+DOCUMENT = (
+    ' [ {"a": "x]},[\\"y", "b": [1, 2, {"c": "é—𝄞"}]} , 12345 ,"s\\u00e9\\n" ,'
+    ' null,true , false, -1.5e3, [ ] , { } , [["]"]] ]\n'
+).encode()
+
+
+def read(chunks: list[bytes], **kwargs: Any) -> list[Any]:
+    seen: list[Any] = []
+    reader = ArrayReader(seen.append, **kwargs)
+    for chunk in chunks:
+        reader.feed(chunk)
+    reader.close()
+    return seen
+
+
+def test_the_elements_are_those_of_a_whole_parse_at_every_split() -> None:
+    expected = json.loads(DOCUMENT)
+    assert read([DOCUMENT]) == expected
+    for at in range(len(DOCUMENT) + 1):
+        assert read([DOCUMENT[:at], DOCUMENT[at:]]) == expected, at
+
+
+def test_the_elements_are_those_of_a_whole_parse_byte_by_byte() -> None:
+    assert read([DOCUMENT[i : i + 1] for i in range(len(DOCUMENT))]) == json.loads(DOCUMENT)
+
+
+def test_a_number_at_the_end_of_a_chunk_waits_for_its_digits() -> None:
+    assert read([b"[12", b"34, 5", b"6]"]) == [1234, 56]
+
+
+@pytest.mark.parametrize("document", [b"[]", b"  [ ]  ", b"[\n]"])
+def test_an_empty_array_has_no_elements(document: bytes) -> None:
+    assert read([document]) == []
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        b"",
+        b"   ",
+        b"{}",
+        b'"text"',
+        b"[1,",
+        b"[1",
+        b"[1 2]",
+        b"[1,]",
+        b"[,1]",
+        b"[1]]",
+        b"[1] x",
+        b"[1][2]",
+        b'["open]',
+        b"[\xff]",
+        b'["\xc3"]',
+        b'["\xc3',
+    ],
+)
+def test_anything_but_one_array_is_refused(document: bytes) -> None:
+    with pytest.raises(NotAnArray):
+        read([document])
+
+
+def test_an_element_longer_than_the_limit_is_refused() -> None:
+    assert read([b'["' + b"x" * 90 + b'"]'], max_element_chars=100) == ["x" * 90]
+    with pytest.raises(NotAnArray, match="too long"):
+        read([b'["' + b"x" * 200 + b'"]'], max_element_chars=100)
+
+
+def test_an_unfinished_element_longer_than_the_limit_is_refused_before_it_ends() -> None:
+    reader = ArrayReader(lambda _: None, max_element_chars=100)
+    reader.feed(b'["' + b"x" * 50)
+    with pytest.raises(NotAnArray, match="too long"):
+        reader.feed(b"x" * 60)
+
+
+def test_only_the_unread_part_is_kept_between_chunks() -> None:
+    # A hundred short elements, together far over the element limit: each is dropped once read.
+    element = b'"' + b"x" * 40 + b'"'
+    seen = read([b"[", *([element + b","] * 100), b"1]"], max_element_chars=100)
+    assert len(seen) == 101
+
+
+def test_an_error_from_the_callback_passes_through() -> None:
+    def refuse(_: Any) -> None:
+        raise LookupError("refused")
+
+    with pytest.raises(LookupError):
+        ArrayReader(refuse).feed(b"[1,")
+
+
+def test_memory_stays_near_one_element_however_long_the_array() -> None:
+    element = {"title": "Film", "overview": "o" * 3000}
+    body = json.dumps([element] * 2000).encode()  # about 6 MiB
+    chunks = [body[at : at + 65536] for at in range(0, len(body), 65536)]
+    count = 0
+
+    def take(_: Any) -> None:
+        nonlocal count
+        count += 1
+
+    tracemalloc.start()
+    try:
+        reader = ArrayReader(take)
+        for chunk in chunks:
+            reader.feed(chunk)
+        reader.close()
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert count == 2000
+    assert peak < 1024 * 1024
