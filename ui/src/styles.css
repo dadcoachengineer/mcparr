@@ -35,6 +35,7 @@
   --error: #f05050;
   --focus: #66afe9;
   --row-hover: rgb(255 255 255 / 6%);
+  --on-status: #111111;
   --radius: 4px;
   font-family: Roboto, "Open Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
   font-size: 14px;
@@ -598,12 +599,13 @@ label.inline {
   padding: 10px 16px 14px;
   border: 1px solid transparent;
   background: var(--surface-alt);
-  box-shadow: 0 0 10px 1px rgb(0 0 0 / 35%);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 40%);
   color: var(--text);
   text-align: left;
 }
 :root[data-theme="light"] .instance-card {
-  box-shadow: 0 0 8px rgb(0 0 0 / 12%);
+  background: var(--surface);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 12%);
 }
 .instance-card:hover:not(:disabled) {
   border-color: var(--brand);
@@ -627,20 +629,26 @@ label.inline {
 .pills {
   margin-top: 6px;
 }
+/* A state, as a small square label. Text on a status colour is dark: white on these oranges and
+   greens would be too faint to read. */
 .pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 1px 6px;
-  border-radius: 2px;
+  padding: 2px 7px;
+  border-radius: 3px;
   background: var(--muted);
   color: #1b1b1b;
   font-size: 11px;
   font-weight: 500;
 }
-.pill-warning {
-  background: var(--warning);
+:root[data-theme="light"] .pill {
   color: #ffffff;
+}
+.pill-warning,
+:root[data-theme="light"] .pill-warning {
+  background: var(--warning);
+  color: var(--on-status);
 }
 .modal-backdrop {
   position: fixed;
@@ -656,15 +664,15 @@ label.inline {
 .modal {
   width: min(760px, 100%);
   background: var(--modal);
-  border-radius: 6px;
-  box-shadow: 0 0 20px rgb(0 0 0 / 50%);
+  border-radius: 5px;
+  box-shadow: 0 4px 24px rgb(0 0 0 / 50%);
 }
 .modal-header,
 .modal-footer {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 15px 30px;
+  padding: 16px 28px;
 }
 .modal-header {
   border-bottom: 1px solid var(--border);
@@ -681,7 +689,7 @@ label.inline {
   color: var(--muted);
 }
 .modal-body {
-  padding: 30px;
+  padding: 28px;
 }
 .modal-footer {
   border-top: 1px solid var(--border);
@@ -721,7 +729,7 @@ label.inline {
 .form label:not(.checkbox, .inline) {
   display: grid;
   grid-template-columns: var(--label-width) minmax(0, 1fr);
-  align-items: center;
+  align-items: baseline;
   gap: 4px var(--label-gap);
   color: var(--text-strong);
   font-weight: 500;
@@ -731,9 +739,6 @@ label.inline {
   grid-column: 2;
   font-weight: 400;
   text-align: left;
-}
-.form label:not(.checkbox, .inline) > textarea {
-  align-self: start;
 }
 .form label.checkbox,
 .form .form-actions {
