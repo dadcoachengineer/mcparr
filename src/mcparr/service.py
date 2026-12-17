@@ -203,15 +203,28 @@ def _client_name(ctx: ServerRequestContext[Any]) -> str:
 
 def _arguments_text(arguments: Mapping[str, Any]) -> str:
     """A call's arguments as JSON, its text as typed (``Séance``, not ``S\\u00e9ance``), but with
-    every character that does not print (controls, format characters, line and paragraph
-    separators) still escaped, so the text stays one visible line of valid JSON."""
+    every character that does not show as itself (controls, format characters, separators and
+    spaces other than the plain space, variation selectors, and blank letters such as U+3164)
+    still escaped, so the text stays one visible line of valid JSON."""
     text = json.dumps(arguments, sort_keys=True, default=str, ensure_ascii=False)
-    return "".join(
-        json.dumps(c)[1:-1] if unicodedata.category(c) in _HIDDEN_CATEGORIES else c for c in text
+    return "".join(json.dumps(c)[1:-1] if _hidden(c) else c for c in text)
+
+
+def _hidden(c: str) -> bool:
+    if c == " ":
+        return False
+    code = ord(c)
+    return (
+        unicodedata.category(c) in _HIDDEN_CATEGORIES
+        or code in _BLANK_LETTERS
+        or 0xFE00 <= code <= 0xFE0F
+        or 0xE0100 <= code <= 0xE01EF
     )
 
 
-_HIDDEN_CATEGORIES: Final = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
+_HIDDEN_CATEGORIES: Final = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zs", "Zl", "Zp"})
+# Letters and symbols that print as blank space (Hangul fillers, the blank Braille pattern).
+_BLANK_LETTERS: Final = frozenset({0x115F, 0x1160, 0x2800, 0x3164, 0xFFA0})
 
 
 def _validation_message(error: ValidationError) -> str:

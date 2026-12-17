@@ -576,6 +576,23 @@ async def test_arguments_are_recorded_as_typed_with_hidden_characters_escaped(
     assert entry.arguments == '{"instance": "Séance\\u202e\\u2028"}'
 
 
+@pytest.mark.parametrize(
+    "hidden", ["\u00a0", "\u3000", "\u3164", "\u2800", "\u115f", "\ufe0f", "\U000e0100"]
+)
+async def test_characters_that_show_as_blank_are_escaped(setup: Setup, hidden: str) -> None:
+    async with client(setup) as c:
+        await c.call_tool("fakearr_status", {"instance": f"a{hidden}b"})
+    [entry] = setup.db.recent_activity()
+    assert entry.arguments == '{"instance": "a' + json.dumps(hidden)[1:-1] + 'b"}'
+
+
+async def test_a_stack_tool_is_not_recorded_under_the_instance_it_read(setup: Setup) -> None:
+    async with client(setup) as c:
+        await c.call_tool("stack_health", {})
+    [entry] = setup.db.recent_activity()
+    assert entry.instance is None
+
+
 async def test_one_odd_probe_does_not_hide_the_others(tmp_path: Path) -> None:
     second = {**ARR, "name": "second"}
     setup = make_setup(tmp_path, {"instances": [ARR, second]})
