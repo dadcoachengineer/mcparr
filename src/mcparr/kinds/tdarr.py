@@ -171,13 +171,15 @@ _WRITER: Final = re.compile(
 )
 _NAMED: Final = re.compile(r"\b(Node|Worker)\[[^\[\]\n]{0,128}\]")
 # A path in double quotes may hold an apostrophe or an escaped character; in single quotes, not.
-_DOUBLE_QUOTED_PATH: Final = re.compile(r'"((?:[A-Za-z]:)?[\\/](?:[^"\\\n]|\\.)*)"')
+# An escaped quote never opens one, so no two attempts scan the same text: each stops at the next
+# quote that is not escaped, which either closes it or opens the next.
+_DOUBLE_QUOTED_PATH: Final = re.compile(r'(?<!\\)"((?:[A-Za-z]:)?[\\/](?:[^"\\\n]|\\.)*)"')
 _SINGLE_QUOTED_PATH: Final = re.compile(r"'((?:[A-Za-z]:)?[\\/][^'\n]*)'")
-# An unquoted path's folders: after a root (/, \, C:\ or C:/, a UNC \\server\ or \\?\ prefix),
-# each part up to a separator, when a last part follows. A space ends it.
+# An unquoted path's folders: after a root (/, \, C:\ or C:/, a network \\server\ or //server/,
+# or a \\?\ prefix), each part up to its separators, when a last part follows. A space ends it.
 _FOLDERS: Final = re.compile(
-    r"(?<![\w.:/\\-])(?:\\\\\?\\(?:[A-Za-z]:\\)?|\\\\|[A-Za-z]:[\\/]|[\\/])"
-    r"(?:[^\s\\/\"<>]+[\\/])+(?=[^\s\\/\"<>])"
+    r"(?<![\w.:/\\-])(?:\\\\\?\\(?:[A-Za-z]:\\)?|[A-Za-z]:[\\/]|[\\/]{1,2})"
+    r"(?:[^\s\\/\"<>]+[\\/]+)+(?=[^\s\\/\"<>])"
 )
 # A report line is cut to this before it is reduced; far more than the 500 characters returned.
 MAX_LINE_CHARS: Final = 2048

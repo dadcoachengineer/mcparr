@@ -1564,6 +1564,9 @@ async def test_the_budget_stops_at_the_first_line_that_does_not_fit(
         ("read \\\\nas\\share\\tv\\ep.mkv failed", "read ep.mkv failed"),
         ("\\\\?\\C:\\media\\tv\\ep.mkv", "ep.mkv"),
         ('"\\\\nas\\share\\x.mkv"', '"x.mkv"'),
+        # A network path with forward slashes, and doubled separators.
+        ("read //nas/share/tv/x.mkv", "read x.mkv"),
+        ("read /media//tv//x.mkv", "read x.mkv"),
         # Tdarr's file record, with its own paths and library id, is left out whole.
         (
             'Health check error fileVfileVersionLogJSONString:{"lastCliCommand":"",'
@@ -1628,7 +1631,18 @@ async def test_a_failed_file_shows_its_reduced_error_line() -> None:
 
 @pytest.mark.parametrize(
     "unit",
-    ["Node[", "Worker[", "a:Node[x]:Worker[", '"/a', "'/", "/a", "\\\\", "x" * 63 + "]"],
+    [
+        "Node[",
+        "Worker[",
+        "a:Node[x]:Worker[",
+        '"/a',
+        '\\"/',
+        "'/",
+        "/a",
+        "//a",
+        "\\\\",
+        "x" * 63 + "]",
+    ],
 )
 async def test_a_hostile_report_is_reduced_in_linear_time(unit: str) -> None:
     # 5,000 lines (as many as are read), each longer than the cap: unbounded repeats in the
