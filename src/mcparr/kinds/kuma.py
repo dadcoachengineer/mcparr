@@ -4,8 +4,9 @@ Uptime Kuma (MIT; ``server/server.js``, ``server/auth.js`` and ``server/promethe
 2026-12-16 at 1.23.16 and 2.0.2) serves ``GET /metrics`` behind its API authentication: HTTP
 Basic, where the password is an API key (``uk<id>_<secret>``) and the user name is not checked.
 ``/metrics`` is the only route behind that check, so an API key reaches nothing else. With Kuma's
-authentication off, ``/metrics`` answers anyone. Kuma counts API requests against one limit of 60
-a minute.
+authentication off, ``/metrics`` answers anyone. Until an API key is first created, Kuma takes its
+own user name and password there instead, so MCParr's key mode needs a key. Kuma counts API requests
+against one limit of 60 a minute.
 
 The answer is Prometheus text. For each monitor Kuma sets ``monitor_status`` (1 up, 0 down,
 2 pending, 3 maintenance), ``monitor_response_time`` (milliseconds) and, for a monitor that checks
@@ -13,6 +14,10 @@ a certificate, ``monitor_cert_is_valid`` and ``monitor_cert_days_remaining``, ea
 the monitor's ``monitor_name``, ``monitor_type``, ``monitor_url``, ``monitor_hostname`` and
 ``monitor_port`` (and ``monitor_id`` from 2.0). Its ``prometheus-api-metrics`` library (3.2.1,
 Apache-2.0) adds ``app_version``, the version in Kuma's ``package.json``, which is the probe's.
+
+Kuma sets a monitor's metrics at its heartbeats and removes them when the monitor stops, so a paused
+monitor, and one with no heartbeat yet, is not in ``/metrics``. Before 2.0 the labels carry no id:
+two monitors with the same name, type, URL, host and port share one series.
 
 MCParr returns each monitor's id, name, type, status, response time and certificate figures. The
 URL, host name and port labels are never returned: a monitor's URL can hold a credential. No
@@ -143,7 +148,11 @@ def _version(samples: list[Sample]) -> str | None:
 
 
 async def probe(client: ServiceClient) -> Probe:
-    return Probe(version=_version(await _fetch(client)))
+    samples = await _fetch(client)
+    # Kuma always reports its version: metrics without it are another exporter's.
+    if not any(name == "app_version" for name, _, _ in samples):
+        raise ToolError("the answer is not Uptime Kuma's metrics")
+    return Probe(version=_version(samples))
 
 
 class MonitorStatus(StrEnum):
@@ -176,7 +185,9 @@ class Counts(ToolItem):
 
 
 class Monitors(Paged):
-    counts: Counts = Field(description="Every monitor, by status")
+    counts: Counts = Field(
+        description="The monitors in Kuma's metrics, by status (a paused monitor is not there)"
+    )
     monitors: list[Monitor] = Field(description="Down first, then pending, maintenance, up")
 
     def text(self) -> str:
@@ -197,8 +208,11 @@ class Monitors(Paged):
         return "\n".join(lines)
 
 
-def _whole(value: float | None) -> int | None:
-    return int(value) if value is not None and value.is_integer() else None
+def _days(value: float | None) -> int | None:
+    """Whole days, past (negative) or to come, within a hundred years."""
+    if value is None or not value.is_integer() or abs(value) > 36_500:
+        return None
+    return int(value)
 
 
 def _monitors(samples: list[Sample]) -> list[Monitor]:
@@ -206,7 +220,8 @@ def _monitors(samples: list[Sample]) -> list[Monitor]:
     values: dict[tuple[tuple[str, str], ...], dict[str, float]] = {}
     for name, labels, value in samples:
         if name in _MONITOR_METRICS and "monitor_name" in labels:
-            values.setdefault(tuple(sorted(labels.items())), {})[name] = value
+            # prom-client writes one sample per label set; any repeat is ignored.
+            values.setdefault(tuple(sorted(labels.items())), {}).setdefault(name, value)
     found: list[Monitor] = []
     for key, metrics in values.items():
         labels = dict(key)
@@ -217,13 +232,15 @@ def _monitors(samples: list[Sample]) -> list[Monitor]:
         days = metrics.get("monitor_cert_days_remaining")
         found.append(
             Monitor(
-                monitor_id=int(raw_id) if raw_id.isascii() and raw_id.isdigit() else None,
+                monitor_id=int(raw_id)
+                if raw_id.isascii() and raw_id.isdigit() and len(raw_id) <= 10
+                else None,
                 name=text(KIND, "monitor.name", labels["monitor_name"], max_length=200),
                 type=word(labels.get("monitor_type")),
                 status=_STATES.get(status, "unknown") if status is not None else "unknown",
                 response_time_ms=time if time is not None and time >= 0 else None,
                 cert_valid=valid == 1 if valid in (0, 1) else None,
-                cert_days_remaining=_whole(days),
+                cert_days_remaining=_days(days),
             )
         )
     found.sort(key=lambda m: (_ORDER[m.status], m.name or "", m.monitor_id or 0))
@@ -264,7 +281,9 @@ TOOLS: Final = (
         title="Uptime Kuma status",
         description="Uptime Kuma's monitors, from its Prometheus metrics: each monitor's name, "
         "type, status (up, down, pending or maintenance), last response time and certificate "
-        "days left, down first, and how many are in each status. Never a monitor's URL or host.",
+        "days left, down first, and how many are in each status. A paused monitor, and one not "
+        "yet checked, is not in Kuma's metrics, so it is not listed. Never a monitor's URL or "
+        "host.",
         service=KIND,
         input_model=MonitorsInput,
         output_model=Monitors,

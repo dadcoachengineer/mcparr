@@ -162,8 +162,10 @@ async def test_the_probe_reports_the_version_kuma_reports() -> None:
         'app_version{version="2.0.1",major="2",minor="0",patch="1"} 1\n'
     ).encode()
     assert await probe(httpx.Response(200, content=late)) == "2.0.1"
-    no_version = b"# TYPE monitor_status gauge\n"
-    assert await probe(httpx.Response(200, content=no_version)) is None
+    # Another exporter's metrics, with no app_version, are not Kuma's.
+    other = b"# TYPE process_cpu_user_seconds_total counter\nprocess_cpu_user_seconds_total 1\n"
+    with pytest.raises(ToolError, match="not Uptime Kuma's metrics"):
+        await probe(httpx.Response(200, content=other))
 
 
 @pytest.mark.parametrize(
@@ -328,3 +330,36 @@ async def test_no_monitors() -> None:
 async def test_an_answer_that_is_not_metrics_fails_closed(body: bytes) -> None:
     with pytest.raises(ToolError, match="not Prometheus metrics"):
         await call(KUMA, "kuma_status", {METRICS: body})
+
+
+async def test_a_secret_in_a_monitor_name_is_redacted() -> None:
+    named = labels(
+        "Check https://watcher:fake-password-0000@203.0.113.5/?apikey=fake-token-0000",
+        "http",
+        monitor_id=9,
+    )
+    output, _ = await call(KUMA, "kuma_status", {METRICS: metrics(f"monitor_status{named} 1")})
+    out = dumped(output) + output.text()
+    assert "fake-password-0000" not in out
+    assert "fake-token-0000" not in out
+
+
+async def test_ids_and_days_out_of_range_are_unknown_and_a_repeat_is_ignored() -> None:
+    long_id = labels("Long id", "http", monitor_id=12345678901)
+    body = metrics(
+        f"monitor_status{long_id} 1",
+        f"monitor_cert_days_remaining{long_id} 1e300",
+        f"monitor_status{WEB} 0",
+        f"monitor_status{WEB} 1",
+        f"monitor_cert_days_remaining{WEB} -3",
+        f"monitor_cert_days_remaining{NAS} 36501",
+        f"monitor_status{NAS} 1",
+    )
+    output, _ = await call(KUMA, "kuma_status", {METRICS: body})
+    assert isinstance(output, km.Monitors)
+    got = {m.name: m for m in output.monitors}
+    long = got["<<untrusted:kuma.monitor.name>>Long id<</>>"]
+    assert (long.monitor_id, long.cert_days_remaining) == (None, None)
+    web = got["<<untrusted:kuma.monitor.name>>Web site<</>>"]
+    assert (web.status, web.cert_days_remaining) == ("down", -3)
+    assert got["<<untrusted:kuma.monitor.name>>Storage<</>>"].cert_days_remaining is None
