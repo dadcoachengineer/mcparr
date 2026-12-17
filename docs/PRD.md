@@ -75,7 +75,7 @@ default 50, maximum 500) and report `total`, `returned` and `truncated`.
 | FlareSolverr | `flaresolverr_health` (`GET /health`; never `POST /v1`, which runs browser requests) |
 | MouseHole | `mousehole_status` (its stored last update result and time; never its update trigger) |
 | Seerr | `seerr_requests`, `seerr_request_counts` (from Seerr's stored request records, never its search or media endpoints, which can look titles up at TMDB: each request's media type, TMDB or TVDB id and status, with a title only where Sonarr's, Radarr's or Plex's stored data holds that id; requester display name only; no email) |
-| Maintainerr | `maintainerr_collections`, `maintainerr_pending` (items scheduled for removal, and when) |
+| Maintainerr | `maintainerr_collections`, `maintainerr_pending` (items scheduled for removal or another of its actions, such as unmonitoring, and when) |
 | Plex | `plex_libraries`, `plex_recent`, `plex_item` (title, agent, GUID, matched or not, added), `plex_sessions` (title, user display name, state; no address) |
 | Tautulli | `tautulli_activity`, `tautulli_history`, `tautulli_libraries` (no addresses, emails or tokens) |
 | Kometa | `kometa_last_run` (from its log: time, errors, summary) |
