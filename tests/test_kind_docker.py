@@ -1,0 +1,538 @@
+"""Docker: four reads through a socket proxy (R1), no environment or host details (R4), and logs
+only for allowed containers, redacted and fenced (R5)."""
+
+from __future__ import annotations
+
+import struct
+from typing import Any
+
+import httpx
+import pytest
+from kind_harness import call, dumped
+from pydantic import ValidationError
+
+from mcparr.kinds import KINDS
+from mcparr.kinds import docker as dk
+from mcparr.kinds.docker import DOCKER, REQUESTS
+from mcparr.outbound.client import ServiceClient, ServiceError
+from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.tools.registry import ToolError
+
+pytestmark = pytest.mark.anyio
+
+BASE = "http://192.0.2.10:2375"
+LIST = "/containers/json"
+SECRETS = (
+    "fake-password-0000",
+    "fake-token-0000",
+    "$apr1$fake",
+    "/srv/private-path",
+    "203.0.113.9",
+    "PASSWORD",
+    "traefik",
+    "entrypoint.sh",
+)
+
+
+def summary(name: str, state: str, **extra: Any) -> dict[str, Any]:
+    return {
+        "Id": "0123456789ab" * 5 + "cdef",
+        "Names": [f"/{name}"],
+        "Image": "example/app:1.0",
+        "Command": "/entrypoint.sh --token fake-token-0000",
+        "Created": 1_765_880_000,
+        "Ports": [
+            {"IP": "203.0.113.9", "PrivatePort": 8080, "PublicPort": 18080, "Type": "tcp"},
+            {"PrivatePort": 9090, "Type": "udp"},
+        ],
+        "Labels": {
+            "com.docker.compose.project": "media",
+            "com.docker.compose.service": name,
+            "traefik.http.middlewares.auth.basicauth.users": "admin:$apr1$fake",
+        },
+        "State": state,
+        "Status": "Up 3 hours" if state == "running" else "Exited (1) 2 hours ago",
+        "Mounts": [{"Source": "/srv/private-path", "Destination": "/data"}],
+        **extra,
+    }
+
+
+LISTED = [
+    summary("web", "running"),
+    summary("db", "exited"),
+    summary("cache", "running"),
+]
+
+
+def inspection(name: str = "web", *, tty: bool = False, **state: Any) -> dict[str, Any]:
+    return {
+        "Id": "0123456789ab" * 5 + "cdef",
+        "Name": f"/{name}",
+        "Path": "/entrypoint.sh",
+        "Args": ["--token", "fake-token-0000"],
+        "RestartCount": 2,
+        "State": {
+            "Status": "running",
+            "Running": True,
+            "OOMKilled": False,
+            "ExitCode": 0,
+            "Error": "",
+            "StartedAt": "2026-12-16T09:00:00.123456789Z",
+            "FinishedAt": "0001-01-01T00:00:00Z",
+            "Health": {
+                "Status": "unhealthy",
+                "FailingStreak": 3,
+                "Log": [
+                    {
+                        "Start": "2026-12-16T09:59:00Z",
+                        "End": f"2026-12-16T09:5{n}:01Z",
+                        "ExitCode": 1,
+                        "Output": f"check {n} failed: password=fake-password-0000",
+                    }
+                    for n in range(5)
+                ],
+            },
+            **state,
+        },
+        "HostConfig": {
+            "RestartPolicy": {"Name": "unless-stopped"},
+            "Binds": ["/srv/private-path:/data"],
+        },
+        "Config": {
+            "Image": "example/app:1.0",
+            "Tty": tty,
+            "Env": ["PASSWORD=fake-password-0000"],
+            "Cmd": ["--token", "fake-token-0000"],
+            "Entrypoint": ["/entrypoint.sh"],
+            "Labels": {
+                "com.docker.compose.project": "media",
+                "com.docker.compose.service": name,
+                "traefik.enable": "true",
+            },
+        },
+        "Mounts": [
+            {"Type": "bind", "Source": "/srv/private-path", "Destination": "/data", "RW": False},
+            {"Type": "volume", "Source": "/var/lib/docker/x", "Destination": "/config", "RW": True},
+        ],
+        "NetworkSettings": {"Networks": {"media_default": {"IPAddress": "203.0.113.9"}}},
+    }
+
+
+def frame(stream: int, payload: bytes) -> bytes:
+    return struct.pack(">BxxxI", stream, len(payload)) + payload
+
+
+MUXED = (
+    frame(1, b"2026-12-16T10:00:00.123456789Z started\n")
+    + frame(2, b"2026-12-16T10:00:01Z warning: password=fake-password-0000\n")
+    + frame(1, b"2026-12-16T10:00:02Z done\n")
+)
+
+
+# --- the request list (R1) -----------------------------------------------------------------------
+
+
+def test_the_request_list_is_four_reads() -> None:
+    assert [(r.method, r.path, dict(r.fixed_query), r.free_query) for r in REQUESTS.rules] == [
+        ("GET", "/version", {}, frozenset()),
+        ("GET", "/containers/json", {"all": "true"}, frozenset()),
+        ("GET", "/containers/{name}/json", {}, frozenset()),
+        (
+            "GET",
+            "/containers/{name}/logs",
+            {"stdout": "true", "stderr": "true", "timestamps": "true"},
+            frozenset({"tail"}),
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "/containers/web/logs?stdout=true&stderr=true&timestamps=true&tail=5&follow=true",
+        "/containers/web/logs?stdout=true&stderr=true&tail=5",
+        "/containers/web/archive?path=/etc",  # a file from the container
+        "/containers/web/export",  # its whole file system
+        "/containers/web/top",
+        "/containers/web/stats",
+        "/containers/web/changes",
+        "/containers/json",  # running only: all is pinned
+        "/containers/json?all=true&filters=x",
+        "/containers/json?all=true&size=true",
+        "/images/json",
+        "/info",
+        "/events",
+        "/volumes",
+        "/secrets",
+        "/v1.48/containers/json?all=true",
+        "/containers/../info/json",
+        "/containers/a%2Fb/json",
+    ],
+)
+def test_any_other_request_is_refused(target: str) -> None:
+    with pytest.raises(RequestNotAllowed):
+        REQUESTS.match(httpx.Request("GET", f"{BASE}{target}"))
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/containers/web/exec"),
+        ("POST", "/containers/web/restart"),
+        ("POST", "/containers/web/stop"),
+        ("POST", "/containers/web/kill"),
+        ("POST", "/containers/create"),
+        ("DELETE", "/containers/web"),
+        ("POST", "/containers/web/attach"),
+    ],
+)
+def test_a_write_is_refused(method: str, path: str) -> None:
+    with pytest.raises(RequestNotAllowed):
+        REQUESTS.match(httpx.Request(method, f"{BASE}{path}"))
+
+
+def test_the_kind_is_registered_with_no_credential() -> None:
+    assert KINDS["docker"] is DOCKER
+    assert DOCKER.schema.credential_parts == frozenset()
+    assert [t.name for t in DOCKER.tools] == [
+        "docker_containers",
+        "docker_container",
+        "docker_logs",
+    ]
+    assert {t.name: t.requests for t in DOCKER.tools} == {
+        "docker_containers": ("containers",),
+        "docker_container": ("inspect",),
+        "docker_logs": ("inspect", "logs"),
+    }
+
+
+# --- the probe -----------------------------------------------------------------------------------
+
+
+async def probe(response: httpx.Response) -> str | None:
+    client = ServiceClient(
+        "main",
+        BASE,
+        DOCKER.narrowed(DOCKER.probe_requests),
+        transport=httpx.MockTransport(lambda _: response),
+    )
+    assert DOCKER.probe is not None
+    try:
+        return (await DOCKER.probe(client)).version
+    finally:
+        await client.aclose()
+
+
+async def test_the_probe_reads_the_engine_version() -> None:
+    assert await probe(httpx.Response(200, json={"Version": "28.0.0", "ApiVersion": "1.48"})) == (
+        "28.0.0"
+    )
+    assert await probe(httpx.Response(200, json={"Version": "<b>"})) is None
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(403, text="Forbidden"),
+        httpx.Response(200, json=[]),
+        httpx.Response(200, text="<html>"),
+    ],
+)
+async def test_a_bad_probe_fails(response: httpx.Response) -> None:
+    with pytest.raises((ToolError, ServiceError)):
+        await probe(response)
+
+
+# --- docker_containers ---------------------------------------------------------------------------
+
+
+async def test_containers_are_listed_by_name_without_secrets() -> None:
+    output, context = await call(DOCKER, "docker_containers", {LIST: LISTED})
+    assert isinstance(output, dk.Containers)
+    [sent] = context.sent
+    assert (sent.url.path, sent.url.query) == (LIST, b"all=true")
+    assert [c.name for c in output.containers] == [
+        "<<untrusted:docker.container.name>>cache<</>>",
+        "<<untrusted:docker.container.name>>db<</>>",
+        "<<untrusted:docker.container.name>>web<</>>",
+    ]
+    web = output.containers[-1]
+    assert web.state == "running"
+    assert web.created == "2025-12-16T10:13:20Z"
+    assert web.compose_project == "<<untrusted:docker.compose.project>>media<</>>"
+    assert [p.model_dump() for p in web.ports] == [
+        {"private": 8080, "public": 18080, "protocol": "tcp"},
+        {"private": 9090, "public": None, "protocol": "udp"},
+    ]
+    assert output.counts == {"running": 2, "exited": 1}
+    out = dumped(output) + output.text()
+    for secret in SECRETS:
+        assert secret not in out
+
+
+async def test_a_state_filter_and_a_limit() -> None:
+    output, _ = await call(DOCKER, "docker_containers", {LIST: LISTED}, {"state": "exited"})
+    assert isinstance(output, dk.Containers)
+    assert [c.state for c in output.containers] == ["exited"]
+    assert output.counts == {"running": 2, "exited": 1}
+    output, _ = await call(DOCKER, "docker_containers", {LIST: LISTED}, {"limit": 1})
+    assert isinstance(output, dk.Containers)
+    assert (output.total, output.returned, output.truncated) == (3, 1, True)
+    assert output.text().endswith("(showing 1 of 3)")
+
+
+async def test_odd_containers_are_kept_with_unknown_fields() -> None:
+    odd = [
+        {"Names": "web", "State": "zombie", "Created": "yesterday", "Ports": "80", "Labels": []},
+        {"Ports": [{"PrivatePort": 0}, {"PrivatePort": 80, "PublicPort": 70000}, "x"]},
+        "not a container",
+    ]
+    output, _ = await call(DOCKER, "docker_containers", {LIST: odd})
+    assert isinstance(output, dk.Containers)
+    assert len(output.containers) == 2
+    assert output.counts == {"unknown": 2}
+    first, second = output.containers
+    assert (first.name, first.state, first.created, first.ports) == (None, None, None, [])
+    assert [p.model_dump() for p in second.ports] == [
+        {"private": 80, "public": None, "protocol": None}
+    ]
+
+
+async def test_a_list_that_is_not_a_list_fails() -> None:
+    with pytest.raises(ToolError):
+        await call(DOCKER, "docker_containers", {LIST: {"message": "x"}})
+
+
+# --- docker_container ----------------------------------------------------------------------------
+
+
+async def test_a_container_in_detail_without_its_environment_command_or_host_paths() -> None:
+    output, context = await call(
+        DOCKER, "docker_container", {"/containers/web/json": inspection()}, {"container": "web"}
+    )
+    assert isinstance(output, dk.Detail)
+    [sent] = context.sent
+    assert sent.url.path == "/containers/web/json"
+    assert (output.state, output.health, output.failing_streak) == ("running", "unhealthy", 3)
+    assert (output.started, output.finished) == ("2026-12-16T09:00:00.123456Z", None)
+    assert (output.restart_count, output.restart_policy, output.error) == (
+        2,
+        "unless-stopped",
+        None,
+    )
+    assert [c.end for c in output.health_checks] == [
+        "2026-12-16T09:52:01Z",
+        "2026-12-16T09:53:01Z",
+        "2026-12-16T09:54:01Z",
+    ]
+    assert output.networks == ["<<untrusted:docker.network.name>>media_default<</>>"]
+    assert [(m.type, m.read_write) for m in output.mounts] == [("bind", False), ("volume", True)]
+    out = dumped(output) + output.text()
+    for secret in SECRETS:
+        assert secret not in out
+    assert "/var/lib/docker" not in out
+
+
+async def test_a_container_that_failed() -> None:
+    failed = inspection(Status="exited", ExitCode=137, OOMKilled=True, Error="OCI runtime error")
+    del failed["State"]["Health"]
+    output, _ = await call(
+        DOCKER, "docker_container", {"/containers/web/json": failed}, {"container": "web"}
+    )
+    assert isinstance(output, dk.Detail)
+    assert (output.state, output.exit_code, output.oom_killed) == ("exited", 137, True)
+    assert output.error is not None
+    assert "OCI runtime error" in output.error
+    assert (output.health, output.health_checks) == (None, [])
+    assert "error: " in output.text()
+
+
+async def test_an_inspection_out_of_shape() -> None:
+    odd = {
+        "Name": 5,
+        "State": {"Health": {"Status": "great", "Log": "x"}},
+        "Config": "x",
+        "HostConfig": [],
+    }
+    output, _ = await call(
+        DOCKER, "docker_container", {"/containers/web/json": odd}, {"container": "web"}
+    )
+    assert isinstance(output, dk.Detail)
+    assert (output.name, output.health, output.restart_policy, output.networks) == (
+        None,
+        None,
+        None,
+        [],
+    )
+    with pytest.raises(ToolError):
+        await call(
+            DOCKER,
+            "docker_container",
+            {"/containers/web/json": {"State": "x"}},
+            {"container": "web"},
+        )
+
+
+@pytest.mark.parametrize("name", ["", "-web", "../info", "a/b", "web?x=1", "w" * 129, "web\n"])
+async def test_a_container_name_must_be_a_docker_name(name: str) -> None:
+    with pytest.raises(ValidationError):
+        await call(DOCKER, "docker_container", {}, {"container": name})
+
+
+# --- docker_logs ---------------------------------------------------------------------------------
+
+ALLOWED = {"log_containers": ["web"]}
+LOGS = "/containers/web/logs"
+
+
+async def test_logs_of_an_allowed_container_are_read_redacted_and_fenced() -> None:
+    output, context = await call(
+        DOCKER,
+        "docker_logs",
+        {"/containers/web/json": inspection(), LOGS: MUXED},
+        {"container": "web", "lines": 50},
+        options=ALLOWED,
+    )
+    assert isinstance(output, dk.Logs)
+    inspect, logs = context.sent
+    assert inspect.url.path == "/containers/web/json"
+    assert logs.url.path == LOGS
+    assert dict(logs.url.params) == {
+        "stdout": "true",
+        "stderr": "true",
+        "timestamps": "true",
+        "tail": "50",
+    }
+    assert [(ln.time, ln.stream) for ln in output.lines] == [
+        ("2026-12-16T10:00:00.123456Z", "stdout"),
+        ("2026-12-16T10:00:01Z", "stderr"),
+        ("2026-12-16T10:00:02Z", "stdout"),
+    ]
+    assert output.lines[0].text == "<<untrusted:docker.log.line>>started<</>>"
+    out = dumped(output) + output.text()
+    assert "fake-password-0000" not in out
+    assert not output.truncated
+
+
+async def test_a_tty_container_writes_one_raw_stream() -> None:
+    raw = b"2026-12-16T10:00:00Z one\r\n2026-12-16T10:00:01Z two\nno time here\n"
+    output, _ = await call(
+        DOCKER,
+        "docker_logs",
+        {"/containers/web/json": inspection(tty=True), LOGS: raw},
+        {"container": "web"},
+        options=ALLOWED,
+    )
+    assert isinstance(output, dk.Logs)
+    assert [(ln.time, ln.stream) for ln in output.lines] == [
+        ("2026-12-16T10:00:00Z", None),
+        ("2026-12-16T10:00:01Z", None),
+        (None, None),
+    ]
+    assert output.lines[2].text == "<<untrusted:docker.log.line>>no time here<</>>"
+
+
+async def test_logs_of_a_container_not_allowed_are_refused_before_any_request() -> None:
+    for options in (None, {"log_containers": ["db"]}):
+        with pytest.raises(ToolError, match="may not be read"):
+            await call(DOCKER, "docker_logs", {}, {"container": "web"}, options=options)
+
+
+async def test_an_id_or_prefix_that_resolves_to_another_container_is_refused() -> None:
+    other = inspection("db")
+    with pytest.raises(ToolError, match="no container named it") as raised:
+        await call(
+            DOCKER,
+            "docker_logs",
+            {"/containers/web/json": other, LOGS: MUXED},
+            {"container": "web"},
+            options=ALLOWED,
+        )
+    assert raised.value is not None
+
+
+async def test_an_inspection_with_no_tty_setting_is_refused() -> None:
+    odd = inspection()
+    del odd["Config"]["Tty"]
+    with pytest.raises(ToolError, match="no TTY setting"):
+        await call(
+            DOCKER,
+            "docker_logs",
+            {"/containers/web/json": odd, LOGS: MUXED},
+            {"container": "web"},
+            options=ALLOWED,
+        )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"\x01\x00\x00",  # a short header
+        b"\x01\x00\x00\x00\x00\x00",  # a short header with its zero bytes
+        b"\x03\x00\x00\x00\x00\x00\x00\x01x",  # stream 3
+        b"\x01\x00\x01\x00\x00\x00\x00\x01x",  # a header byte that is not zero
+        frame(1, b"x")[:-1],  # a payload cut short
+        b"plain text, not frames",
+    ],
+)
+async def test_a_stream_that_is_not_multiplexed_fails_closed(body: bytes) -> None:
+    with pytest.raises(ToolError, match="not a Docker log stream"):
+        await call(
+            DOCKER,
+            "docker_logs",
+            {"/containers/web/json": inspection(), LOGS: body},
+            {"container": "web"},
+            options=ALLOWED,
+        )
+
+
+async def test_only_the_last_lines_asked_for_and_within_the_budget() -> None:
+    many = b"".join(
+        frame(1, f"2026-12-16T10:00:00Z line {n} {'x' * 1000}\n".encode()) for n in range(500)
+    )
+    output, _ = await call(
+        DOCKER,
+        "docker_logs",
+        {"/containers/web/json": inspection(), LOGS: many},
+        {"container": "web", "lines": 500},
+        options=ALLOWED,
+    )
+    assert isinstance(output, dk.Logs)
+    assert output.truncated
+    assert 0 < len(output.lines) < 500
+    assert "line 499" in str(output.lines[-1].text)
+    assert len(dumped(output)) <= 256 * 1024
+    assert "(older lines left out)" in output.text()
+    output, _ = await call(
+        DOCKER,
+        "docker_logs",
+        {"/containers/web/json": inspection(), LOGS: many},
+        {"container": "web", "lines": 2},
+        options=ALLOWED,
+    )
+    assert isinstance(output, dk.Logs)
+    assert [
+        ln.text is not None and f"line {n}" in ln.text
+        for ln, n in zip(output.lines, (498, 499), strict=True)
+    ] == [True, True]
+
+
+@pytest.mark.parametrize("lines", [0, 501])
+async def test_the_line_count_is_bounded(lines: int) -> None:
+    with pytest.raises(ValidationError):
+        await call(DOCKER, "docker_logs", {}, {"container": "web", "lines": lines}, options=ALLOWED)
+
+
+def test_the_allowlist_holds_docker_names_only() -> None:
+    assert dk.Options().log_containers == []
+    assert dk.Options(log_containers=["web", "db-1"]).log_containers == ["web", "db-1"]
+    for bad in (["../x"], ["a b"], [""], ["w"] * 201):
+        with pytest.raises(ValidationError):
+            dk.Options(log_containers=bad)
+    with pytest.raises(ValidationError):
+        dk.Options.model_validate({"log_containers": [], "other": 1})
+
+
+def test_a_created_time_out_of_range_is_unknown() -> None:
+    assert dk._created(10**20) is None
+    assert dk._created(0) == "1970-01-01T00:00:00Z"

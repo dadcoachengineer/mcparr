@@ -49,8 +49,10 @@ class FakeContext(ToolContext):
         instances: Sequence[str] = ("main",),
         files: Sequence[Path] = (),
         others: Mapping[str, Other] | None = None,
+        options: Mapping[str, Any] | None = None,
     ) -> None:
         self._kind = kind
+        self._options = dict(options or {})
         self._others = dict(others or {})
         self.read_from: list[tuple[str, httpx.Request]] = []
         self._files = list(files)
@@ -71,6 +73,11 @@ class FakeContext(ToolContext):
         if self._kind.paths is None:
             raise ToolError(f"{self._kind.name} instance {instance!r} is not read from files")
         return list(self._files)
+
+    def options(self, instance: str) -> BaseModel:
+        if instance not in self._instances:
+            raise ToolError(f"no enabled instance named {instance!r}")
+        return self._kind.schema.options.model_validate(self._options)
 
     def client(self, instance: str) -> ServiceClient:
         if instance in self._others:
@@ -156,9 +163,10 @@ async def call(
     instances: Sequence[str] = ("main",),
     files: Sequence[Path] = (),
     others: Mapping[str, Other] | None = None,
+    options: Mapping[str, Any] | None = None,
 ) -> tuple[ToolOutput, FakeContext]:
     spec = tool(kind, name)
-    context = FakeContext(kind, spec, answers, instances, files, others)
+    context = FakeContext(kind, spec, answers, instances, files, others, options)
     # As the server does: arguments arrive as JSON and are validated as JSON.
     model: BaseModel = spec.input_model.model_validate_json(json.dumps(dict(arguments or {})))
     output = await spec.run(context, model)

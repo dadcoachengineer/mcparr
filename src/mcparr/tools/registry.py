@@ -103,6 +103,11 @@ class ToolContext(Protocol):
         from a tool's arguments, R3); raises :class:`ToolError` if it cannot be used."""
         ...
 
+    def options(self, instance: str) -> BaseModel:
+        """The options its administrator set for ``instance``, validated: a copy to read, never
+        from a tool's arguments (R3) and never written back (R7)."""
+        ...
+
 
 type ToolFunction = Callable[[ToolContext, Any], Awaitable[ToolOutput]]
 
