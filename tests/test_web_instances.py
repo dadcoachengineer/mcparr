@@ -21,6 +21,7 @@ from mcparr.credentials import CREDENTIAL_FILE, open_credential_file
 from mcparr.db import Database
 from mcparr.health import Health
 from mcparr.http import HttpApp
+from mcparr.kinds import KINDS
 from mcparr.runtime import Runtime, load_runtime
 from mcparr.service import McpService
 from mcparr.web import auth
@@ -156,6 +157,22 @@ async def test_kinds_describe_their_forms(site: Site) -> None:
     assert "page_size" in kinds["fakearr"]["options"]["properties"]
     assert kinds["fakearr"]["testable"] is True
     assert kinds["fakefile"]["url_required"] is False
+    # A kind the picker has no label for is shown by its name, last.
+    assert (kinds["fakearr"]["title"], kinds["fakearr"]["group"]) == ("fakearr", "Other")
+    assert kinds["fakearr"]["also"] == []
+
+
+def test_every_registered_kind_has_a_picker_label_and_no_label_is_stale() -> None:
+    assert set(inst.KIND_LABELS) == set(KINDS)
+    assert {label.group for label in inst.KIND_LABELS.values()} <= set(inst.KIND_GROUPS)
+    titles = [label.title.casefold() for label in inst.KIND_LABELS.values()]
+    assert len(titles) == len(set(titles))
+
+
+def test_a_labelled_kind_is_shown_by_its_app_name() -> None:
+    views = {v["name"]: v for v in inst.kind_views({"seerr": KINDS["seerr"]})}
+    assert (views["seerr"]["title"], views["seerr"]["group"]) == ("Seerr", "Media")
+    assert views["seerr"]["also"] == ["Overseerr", "Jellyseerr"]
 
 
 async def test_the_instance_routes_need_a_session(site: Site) -> None:

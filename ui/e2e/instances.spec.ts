@@ -468,3 +468,103 @@ test("the Advanced switch offers every source, and is kept in this browser", asy
     "File",
   ]);
 });
+
+test("Basic is the default when this browser has no choice stored", async ({ page }) => {
+  const fake = new FakeInstances();
+  await fake.install(page);
+  await logIn(page);
+  await page.evaluate(() => window.localStorage.removeItem("mcparr.instances.advanced"));
+  await page.goto("./#/instances");
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Show advanced" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await page.getByRole("button", { name: "Add instance" }).click();
+  await page.getByRole("button", { name: "fakearr" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add fakearr" });
+  await expect(dialog.getByLabel("API key")).toBeVisible();
+  await expect(dialog.getByLabel("Source")).toHaveCount(0);
+});
+
+test("Basic mode shows a file reference, and a Save keeps it", async ({ page }) => {
+  const fake = new FakeInstances();
+  const file = { source: "file", file: "/run/secrets/arr.env", format: "dotenv", key: "API_KEY" };
+  fake.instances = [{ ...SAVED, credential: { api_key: file } }];
+  await open(page, fake, "basic");
+  const dialog = await edit(page);
+  await expect(
+    dialog.getByText("API key: from the file /run/secrets/arr.env. Show advanced to change it."),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  expect(sent(fake, 0)["credential"]).toEqual({ api_key: file });
+});
+
+test("Basic mode says how to remove an optional part already set", async ({ page }) => {
+  const fake = new FakeInstances();
+  fake.instances = [
+    {
+      ...SAVED,
+      credential: {
+        username: { source: "stored", set: true },
+        api_key: { source: "stored", set: true },
+      },
+    },
+  ];
+  await open(page, fake, "basic");
+  const dialog = await edit(page);
+  await expect(dialog.getByText("User name is set. To remove it, use Show advanced.")).toBeVisible();
+  // A required part cannot be removed, so it gets no such hint.
+  await expect(dialog.getByText("API key is set.")).toHaveCount(0);
+});
+
+// --- the kind picker (#102) ----------------------------------------------------------------------
+
+function pickerKinds(fake: FakeInstances): void {
+  fake.moreKinds = [
+    { ...KIND, name: "fakeplex", title: "Fake Plex", group: "Media" },
+    { ...KIND, name: "fakeseerr", title: "Fakeseerr", group: "Media", also: ["Overfake"] },
+    { ...KIND, name: "fakesonarr", title: "Fake Sonarr", group: "Arr apps" },
+  ];
+}
+
+test("the kind picker groups the apps by role and shows their own names", async ({ page }) => {
+  const fake = new FakeInstances();
+  pickerKinds(fake);
+  await open(page, fake);
+  await page.getByRole("button", { name: "Add instance" }).click();
+  const picker = page.getByRole("dialog", { name: "Add instance" });
+  await expect(picker.getByRole("heading", { level: 3 })).toHaveText([
+    "Arr apps",
+    "Media",
+    "Other",
+  ]);
+  await expect(picker.getByRole("region", { name: "Media" }).getByRole("button")).toHaveText([
+    "Fake Plex",
+    "Fakeseerralso Overfake",
+  ]);
+  await picker.getByRole("button", { name: "Fake Sonarr" }).click();
+  await expect(page.getByRole("dialog", { name: "Add Fake Sonarr" })).toBeVisible();
+});
+
+test("the kind picker filters as you type, and Enter picks the only match", async ({ page }) => {
+  const fake = new FakeInstances();
+  pickerKinds(fake);
+  await open(page, fake);
+  await page.getByRole("button", { name: "Add instance" }).click();
+  const picker = page.getByRole("dialog", { name: "Add instance" });
+  const find = picker.getByLabel("Find an app");
+  await expect(find).toBeFocused();
+  // Case, spaces and punctuation are ignored, and another name the app covers is found.
+  await find.fill("over-FAKE");
+  await expect(picker.getByRole("button", { name: /Fake/ })).toHaveText(["Fakeseerralso Overfake"]);
+  await find.fill("fake");
+  await find.press("Enter");
+  await expect(picker).toBeVisible();
+  await find.fill("zzz");
+  await expect(picker.getByText("No app matches.")).toBeVisible();
+  await find.fill("plex");
+  await find.press("Enter");
+  await expect(page.getByRole("dialog", { name: "Add Fake Plex" })).toBeVisible();
+});

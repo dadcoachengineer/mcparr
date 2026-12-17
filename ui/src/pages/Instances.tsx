@@ -202,21 +202,13 @@ export function InstancesPage(): ReactNode {
       </div>
       {choosing && (
         <Modal title="Add instance" onClose={() => setChoosing(false)}>
-          <p className="hint">Choose the kind of app.</p>
-          <div className="kind-list">
-            {kindList.map((kind) => (
-              <button
-                key={kind.name}
-                type="button"
-                onClick={() => {
-                  setChoosing(false);
-                  setEditing({ kind, instance: null });
-                }}
-              >
-                {kind.name}
-              </button>
-            ))}
-          </div>
+          <KindPicker
+            kinds={kindList}
+            onPick={(kind) => {
+              setChoosing(false);
+              setEditing({ kind, instance: null });
+            }}
+          />
         </Modal>
       )}
       {editing !== null && revision !== null && (
@@ -232,6 +224,79 @@ export function InstancesPage(): ReactNode {
           }}
         />
       )}
+    </>
+  );
+}
+
+// The order of the picker's groups; one the server names that is not here comes after them.
+const KIND_GROUPS = ["Arr apps", "Downloads", "Media", "Books", "System", "Other"];
+
+// Letters and digits only, without case: "calibre web" finds Calibre-Web, "qbit manage" qbit_manage.
+function searchable(text: string): string {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+function kindMatches(kind: Kind, filter: string): boolean {
+  const wanted = searchable(filter);
+  return [kind.title, kind.name, ...kind.also].some((text) => searchable(text).includes(wanted));
+}
+
+function KindPicker({
+  kinds,
+  onPick,
+}: {
+  kinds: Kind[];
+  onPick: (kind: Kind) => void;
+}): ReactNode {
+  const [filter, setFilter] = useState("");
+  const shown = kinds
+    .filter((kind) => kindMatches(kind, filter))
+    .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
+  const rank = (group: string): number => {
+    const index = KIND_GROUPS.indexOf(group);
+    return index === -1 ? KIND_GROUPS.length : index;
+  };
+  const groups = [...new Set(shown.map((kind) => kind.group))].sort(
+    (a, b) => rank(a) - rank(b) || a.localeCompare(b),
+  );
+  return (
+    <>
+      <label>
+        Find an app
+        <input
+          type="search"
+          autoFocus
+          autoComplete="off"
+          spellCheck={false}
+          value={filter}
+          onChange={(event) => setFilter(event.target.value)}
+          onKeyDown={(event) => {
+            const [only] = shown;
+            if (event.key === "Enter" && shown.length === 1 && only !== undefined) {
+              event.preventDefault();
+              onPick(only);
+            }
+          }}
+        />
+      </label>
+      {shown.length === 0 && <p className="hint">No app matches.</p>}
+      {groups.map((group) => (
+        <section key={group} className="kind-group" aria-label={group}>
+          <h3>{group}</h3>
+          <div className="kind-list">
+            {shown
+              .filter((kind) => kind.group === group)
+              .map((kind) => (
+                <button key={kind.name} type="button" onClick={() => onPick(kind)}>
+                  <span className="kind-title">{kind.title}</span>
+                  {kind.also.length > 0 && (
+                    <span className="kind-also">also {kind.also.join(", ")}</span>
+                  )}
+                </button>
+              ))}
+          </div>
+        </section>
+      ))}
     </>
   );
 }
@@ -410,7 +475,7 @@ function InstanceEditor({
 
   return (
     <Modal
-      title={original === null ? `Add ${kind.name}` : `Edit ${original}`}
+      title={original === null ? `Add ${kind.title}` : `Edit ${original}`}
       onClose={onClose}
       footer={footer}
     >
@@ -617,13 +682,14 @@ function BasicPart({
     );
   }
   return (
-    <label>
-      {title}
-      <input
-        type={part.secret ? "password" : "text"}
-        autoComplete="off"
-        spellCheck={false}
-        placeholder={form.isSet ? "set; type to replace it" : ""}
+    <>
+      <label>
+        {title}
+        <input
+          type={part.secret ? "password" : "text"}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={form.isSet ? "set; type to replace it" : ""}
         value={form.value}
         onChange={(event) => {
           const value = event.target.value;
@@ -633,7 +699,11 @@ function BasicPart({
           onChange(part.name, { value, source: stored ? "stored" : "none" });
         }}
       />
-    </label>
+      </label>
+      {form.isSet && !part.required && (
+        <p className="hint">{part.label} is set. To remove it, use Show advanced.</p>
+      )}
+    </>
   );
 }
 

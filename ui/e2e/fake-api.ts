@@ -17,6 +17,9 @@ export interface Call {
 
 export const KIND = {
   name: "fakearr",
+  title: "fakearr",
+  group: "Other",
+  also: [] as string[],
   url_required: true,
   credential_parts: [
     { name: "username", label: "User name", required: false, secret: false },
@@ -43,6 +46,8 @@ type Json = Record<string, unknown>;
 export class FakeInstances {
   readonly calls: Call[] = [];
   kind: Json = KIND;
+  // More kinds, after it, for the kind picker's tests.
+  moreKinds: Json[] = [];
   instances: Json[] = [];
   revision = "r1";
   testDetail = "unreachable";
@@ -109,7 +114,7 @@ export class FakeInstances {
 
   private answer(call: Call): [number, unknown, Record<string, string>] {
     if (call.method === "GET" && call.path === "kinds") {
-      return [200, { kinds: [this.kind] }, {}];
+      return [200, { kinds: [this.kind, ...this.moreKinds] }, {}];
     }
     if (call.method === "GET" && call.path === "instances") {
       return [200, { revision: this.revision, instances: this.instances }, {}];

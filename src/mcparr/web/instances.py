@@ -168,14 +168,54 @@ def _write_atomic(path: Path, content: bytes, mode: int) -> None:
 # --- what the browser sees ------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class KindLabel:
+    """How the kind picker shows a kind: its app's name, its group, and other names it covers."""
+
+    title: str
+    group: str
+    also: tuple[str, ...] = ()
+
+
+# The picker's groups, in the order it shows them; a kind with no label goes in "Other", last.
+KIND_GROUPS: Final = ("Arr apps", "Downloads", "Media", "Books", "System", "Other")
+KIND_LABELS: Final[Mapping[str, KindLabel]] = {
+    "sonarr": KindLabel("Sonarr", "Arr apps"),
+    "radarr": KindLabel("Radarr", "Arr apps"),
+    "bazarr": KindLabel("Bazarr", "Arr apps"),
+    "prowlarr": KindLabel("Prowlarr", "Arr apps"),
+    "recyclarr": KindLabel("Recyclarr", "Arr apps"),
+    "qbittorrent": KindLabel("qBittorrent", "Downloads"),
+    "qbitmanage": KindLabel("qbit_manage", "Downloads"),
+    "autobrr": KindLabel("autobrr", "Downloads"),
+    "flaresolverr": KindLabel("FlareSolverr", "Downloads"),
+    "mousehole": KindLabel("MouseHole", "Downloads"),
+    "plex": KindLabel("Plex", "Media"),
+    "tautulli": KindLabel("Tautulli", "Media"),
+    "seerr": KindLabel("Seerr", "Media", ("Overseerr", "Jellyseerr")),
+    "maintainerr": KindLabel("Maintainerr", "Media"),
+    "kometa": KindLabel("Kometa", "Media"),
+    "tdarr": KindLabel("Tdarr", "Media"),
+    "calibreweb": KindLabel("Calibre-Web", "Books", ("Calibre-Web Automated",)),
+    "readmeabook": KindLabel("ReadMeABook", "Books"),
+    "shelfmark": KindLabel("Shelfmark", "Books"),
+    "docker": KindLabel("Docker", "System"),
+    "kuma": KindLabel("Uptime Kuma", "System"),
+}
+
+
 def kind_views(kinds: Mapping[str, ServiceKind]) -> list[dict[str, Any]]:
     """Each kind's form: the instance form is generated from this, so a new kind needs no UI."""
     views = []
     for name, kind in sorted(kinds.items()):
         schema = kind.schema
+        label = KIND_LABELS.get(name, KindLabel(name, "Other"))
         views.append(
             {
                 "name": name,
+                "title": label.title,
+                "group": label.group,
+                "also": list(label.also),
                 "url_required": schema.url_required,
                 "credential_parts": [
                     {

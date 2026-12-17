@@ -138,11 +138,15 @@ The interface's Instances page edits `config.yaml` and the credential file for y
 - If `config.yaml` changed since the page loaded (by hand, or from another tab), the change is
   refused; reload the page. If `config.yaml` has an error, the page shows it and saves nothing
   until it is fixed by hand.
+- **Add instance** lists the apps by their own names, in groups (Arr apps, Downloads, Media,
+  Books, System). Type to filter: case, spaces and punctuation are ignored, and an app is also
+  found by other names it covers (Overseerr and Jellyseerr for Seerr). Enter picks the only match.
 - A credential entered in the form is kept in the credential file, and is never shown again; the
   form only says that one is set. A credential can also name an environment variable or a file.
 - The form has two modes, switched by **Show advanced** on the Instances page and kept in the
   browser. **Basic**, the default, shows each credential as one labelled field (API key, or user
-  name and password) whose value MCParr stores; an optional field left empty stays not set. A
+  name and password) whose value MCParr stores; an optional field left empty stays not set, or,
+  if it is already set, keeps its value (removing it is under Show advanced). A
   credential that comes from an environment variable or a file is shown there, not changed, and a
   Save keeps it. **Advanced** adds the choice of source for each credential: stored by MCParr, an
   environment variable, a file, or (for an optional part) not set. The mode changes only the form:
@@ -152,8 +156,8 @@ The interface's Instances page edits `config.yaml` and the credential file for y
   when the address is not yet confirmed. Test confirms nothing itself, but the password you gave it
   counts for a Save, from the same browser session within five minutes, of exactly the credentials
   and addresses that Test was to send, so that Save does not ask again. (A credential named by an
-  environment variable or a file is matched by its name, not its value.) A stored credential is confirmed
-  for one address at a time. Wrong passwords count as failed logins.
+  environment variable or a file is matched by its name, not its value.) A stored credential is
+  confirmed for one address at a time. Wrong passwords count as failed logins.
 - Test sends the kind's status request only, never the app's own connection test. For a kind read
   from files, it checks that the files it needs are there and readable.
 - Test is limited, since it sends a request to the address the form names even for a kind with no
