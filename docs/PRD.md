@@ -86,7 +86,7 @@ default 50, maximum 500) and report `total`, `returned` and `truncated`.
 | Calibre-Web | `calibreweb_find` (a match in its own catalogue; named as `stack_find` is, since a tool name cannot be the verb "search"), `calibreweb_recent`, `calibreweb_stats` (through OPDS); `calibreweb_ingest` (the files in Calibre-Web Automated's ingest folder, from a read-only mount named in the Calibre-Web instance's options) |
 | OpenAudible | `openaudible_status` (its status fields, library count, last library save time, recent log records with secrets removed; from read-only mounts of only the files it reads: the status file, the library file and the log directory, never the whole config directory) |
 | Docker (optional) | `docker_containers`, `docker_container` (never its environment), `docker_logs` (an allowlist of containers; redacted and fenced) |
-| Uptime Kuma (optional) | `kuma_monitors` (name, type, status), from `GET /metrics` with a Kuma API key; no socket.io client, since that interface can change monitors |
+| Uptime Kuma (optional) | `kuma_status` (each monitor's name, type, status, response time, certificate days left; never its URL or host; named so since a tool name cannot be the verb "monitor", which in the arr apps is a write), from `GET /metrics` with a Kuma API key; no socket.io client, since that interface can change monitors |
 
 For each service the builder confirms the read endpoints and the least-privileged credential the app
 accepts, and lists both in the README. Where an app has no read-only credential, the README says so.

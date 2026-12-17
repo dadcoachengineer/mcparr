@@ -1,0 +1,330 @@
+"""Uptime Kuma: one read (R1), its API key as a Basic password, and monitors without URLs (R4)."""
+
+from __future__ import annotations
+
+import base64
+
+import httpx
+import pytest
+from kind_harness import FAKE_KEY, call, dumped
+from pydantic import ValidationError
+
+from mcparr.kinds import KINDS
+from mcparr.kinds import kuma as km
+from mcparr.kinds.kuma import KUMA, REQUESTS
+from mcparr.outbound.client import ServiceClient, ServiceError
+from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.tools.registry import ToolError
+
+pytestmark = pytest.mark.anyio
+
+BASE = "http://192.0.2.10:3001"
+METRICS = "/metrics"
+SECRET_URL = "https://watcher:fake-password-0000@203.0.113.5/health?token=fake-token-0000"
+
+
+def labels(
+    name: str,
+    kind: str,
+    *,
+    monitor_id: int | None,
+    url: str = "https://example.com",
+    host: str = "null",
+    port: str = "null",
+) -> str:
+    head = f'monitor_id="{monitor_id}",' if monitor_id is not None else ""
+    return (
+        f'{{{head}monitor_name="{name}",monitor_type="{kind}",monitor_url="{url}",'
+        f'monitor_hostname="{host}",monitor_port="{port}"}}'
+    )
+
+
+def metrics(*monitor_lines: str, version: str = "2.0.2") -> bytes:
+    """Metrics as Kuma serves them: process metrics, the version, request histograms, monitors."""
+    return "\n".join(
+        [
+            "# HELP process_cpu_user_seconds_total Total user CPU time spent in seconds.",
+            "# TYPE process_cpu_user_seconds_total counter",
+            "process_cpu_user_seconds_total 12.5",
+            "# HELP app_version The service version by package.json",
+            "# TYPE app_version gauge",
+            f'app_version{{version="{version}",major="2",minor="0",patch="2"}} 1',
+            "# TYPE http_request_duration_seconds histogram",
+            'http_request_duration_seconds_bucket{le="0.1",code="200",route="/metrics",'
+            'method="GET"} 4',
+            "# HELP monitor_status Monitor Status (1 = UP, 0= DOWN, 2= PENDING, 3= MAINTENANCE)",
+            "# TYPE monitor_status gauge",
+            *monitor_lines,
+            "",
+        ]
+    ).encode()
+
+
+WEB = labels("Web site", "http", monitor_id=1, url=SECRET_URL)
+NAS = labels("Storage", "ping", monitor_id=2, host="198.51.100.7")
+PATCH = labels("Updates", "keyword", monitor_id=3)
+WAIT = labels("Backups", "push", monitor_id=4)
+FULL = metrics(
+    f"monitor_status{WEB} 1",
+    f"monitor_response_time{WEB} 132",
+    f"monitor_cert_is_valid{WEB} 1",
+    f"monitor_cert_days_remaining{WEB} 45",
+    f"monitor_status{NAS} 0",
+    f"monitor_response_time{NAS} 0.5",
+    f"monitor_status{PATCH} 3",
+    f"monitor_status{WAIT} 2",
+)
+
+
+# --- the request list (R1) -----------------------------------------------------------------------
+
+
+def test_the_request_list_is_only_the_metrics() -> None:
+    assert [(r.method, r.path, dict(r.fixed_query), r.free_query) for r in REQUESTS.rules] == [
+        ("GET", "/metrics", {}, frozenset())
+    ]
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "/",
+        "/socket.io/?EIO=4&transport=polling",  # the interface that can change monitors
+        "/api/badge/1/status",
+        "/api/status-page/heartbeat/main",
+        "/api/push/fake-token-0000",  # a push monitor's heartbeat: a write
+        "/api/entry-page",
+        "/metrics?x=1",
+        "/metrics/",
+    ],
+)
+def test_any_other_request_is_refused(target: str) -> None:
+    with pytest.raises(RequestNotAllowed):
+        REQUESTS.match(httpx.Request("GET", f"{BASE}{target}"))
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE"])
+def test_a_write_is_refused(method: str) -> None:
+    with pytest.raises(RequestNotAllowed):
+        REQUESTS.match(httpx.Request(method, f"{BASE}{METRICS}"))
+
+
+def test_the_kind_is_registered_with_an_optional_key() -> None:
+    assert KINDS["kuma"] is KUMA
+    assert KUMA.schema.credential_parts == frozenset({"api_key"})
+    assert KUMA.schema.required_parts == frozenset()
+    assert [t.name for t in KUMA.tools] == ["kuma_status"]
+
+
+def test_the_key_is_the_basic_password_with_no_user_name() -> None:
+    sent = KUMA.headers({"api_key": "uk1_fake-key-0000"})
+    assert sent == {"Authorization": "Basic " + base64.b64encode(b":uk1_fake-key-0000").decode()}
+    assert KUMA.headers({}) == {}
+    assert KUMA.headers({"api_key": ""}) == {}
+
+
+async def test_the_tool_sends_one_request_with_the_key_in_the_header() -> None:
+    _, context = await call(KUMA, "kuma_status", {METRICS: FULL})
+    [sent] = context.sent
+    assert (sent.method, sent.url.path, sent.url.query) == ("GET", METRICS, b"")
+    assert sent.headers["Authorization"].startswith("Basic ")
+    assert FAKE_KEY not in str(sent.url)
+
+
+# --- the probe -----------------------------------------------------------------------------------
+
+
+def make_client(answer: httpx.MockTransport) -> ServiceClient:
+    return ServiceClient(
+        "main",
+        BASE,
+        KUMA.narrowed(KUMA.probe_requests),
+        headers=KUMA.headers({"api_key": FAKE_KEY}),
+        transport=answer,
+    )
+
+
+async def probe(response: httpx.Response) -> str | None:
+    client = make_client(httpx.MockTransport(lambda _: response))
+    assert KUMA.probe is not None
+    try:
+        return (await KUMA.probe(client)).version
+    finally:
+        await client.aclose()
+
+
+async def test_the_probe_reports_the_version_kuma_reports() -> None:
+    assert await probe(httpx.Response(200, content=FULL)) == "2.0.2"
+    assert await probe(httpx.Response(200, content=metrics(version="1.23.16"))) == "1.23.16"
+    assert await probe(httpx.Response(200, content=metrics(version="<b>x</b>"))) is None
+    late = (
+        f"# TYPE monitor_status gauge\nmonitor_status{WEB} 1\n"
+        'app_version{version="2.0.1",major="2",minor="0",patch="1"} 1\n'
+    ).encode()
+    assert await probe(httpx.Response(200, content=late)) == "2.0.1"
+    no_version = b"# TYPE monitor_status gauge\n"
+    assert await probe(httpx.Response(200, content=no_version)) is None
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(401, text="Unauthorized"),
+        httpx.Response(200, content=b"<!DOCTYPE html><html>Uptime Kuma</html>"),
+        httpx.Response(200, content=b"monitor_status 1\n"),  # no type or help line
+        httpx.Response(200, content=b"# TYPE x gauge\n\xff\xfe"),
+    ],
+)
+async def test_a_bad_probe_fails(response: httpx.Response) -> None:
+    with pytest.raises((ToolError, ServiceError)):
+        await probe(response)
+
+
+# --- kuma_status -------------------------------------------------------------------------------
+
+
+async def test_monitors_are_listed_down_first_without_urls_or_hosts() -> None:
+    output, _ = await call(KUMA, "kuma_status", {METRICS: FULL})
+    assert isinstance(output, km.Monitors)
+    assert [(m.monitor_id, m.status, m.type) for m in output.monitors] == [
+        (2, "down", "ping"),
+        (4, "pending", "push"),
+        (3, "maintenance", "keyword"),
+        (1, "up", "http"),
+    ]
+    web = output.monitors[-1]
+    assert web.name == "<<untrusted:kuma.monitor.name>>Web site<</>>"
+    assert (web.response_time_ms, web.cert_valid, web.cert_days_remaining) == (132, True, 45)
+    assert output.monitors[0].response_time_ms == 0.5
+    assert output.counts.model_dump() == {
+        "up": 1,
+        "down": 1,
+        "pending": 1,
+        "maintenance": 1,
+        "unknown": 0,
+    }
+    assert (output.total, output.returned, output.truncated) == (4, 4, False)
+    out = dumped(output) + output.text()
+    for leaked in (
+        "fake-password-0000",
+        "fake-token-0000",
+        "203.0.113.5",
+        "198.51.100.7",
+        "example.com",
+        "watcher",
+        "monitor_url",
+        "hostname",
+    ):
+        assert leaked not in out
+    assert output.text().splitlines()[0] == (
+        "kuma main: 1 up, 1 down, 1 pending, 1 in maintenance, 0 unknown"
+    )
+
+
+async def test_a_status_filter_and_a_limit() -> None:
+    output, _ = await call(KUMA, "kuma_status", {METRICS: FULL}, {"status": "down"})
+    assert isinstance(output, km.Monitors)
+    assert [m.monitor_id for m in output.monitors] == [2]
+    assert output.total == 1
+    assert output.counts.up == 1  # the counts cover every monitor
+    output, _ = await call(KUMA, "kuma_status", {METRICS: FULL}, {"limit": 2})
+    assert isinstance(output, km.Monitors)
+    assert (output.total, output.returned, output.truncated) == (4, 2, True)
+    assert output.text().endswith("(showing 2 of 4)")
+
+
+@pytest.mark.parametrize("arguments", [{"status": "paused"}, {"limit": 0}, {"limit": 501}])
+async def test_bad_arguments_are_refused(arguments: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        await call(KUMA, "kuma_status", {METRICS: FULL}, arguments)
+
+
+async def test_kuma_1_monitors_have_no_id() -> None:
+    old = labels("Web site", "http", monitor_id=None)
+    output, _ = await call(KUMA, "kuma_status", {METRICS: metrics(f"monitor_status{old} 1")})
+    assert isinstance(output, km.Monitors)
+    [monitor] = output.monitors
+    assert (monitor.monitor_id, monitor.status) == (None, "up")
+
+
+async def test_escaped_label_values_are_read_and_fenced() -> None:
+    odd = labels('Say \\"hi\\" \\\\ there\\nnext', "http", monitor_id=7)
+    output, _ = await call(KUMA, "kuma_status", {METRICS: metrics(f"monitor_status{odd} 1")})
+    assert isinstance(output, km.Monitors)
+    [monitor] = output.monitors
+    assert monitor.name == '<<untrusted:kuma.monitor.name>>Say "hi" \\ there next<</>>'
+
+
+async def test_two_monitors_with_one_name_stay_two() -> None:
+    first = labels("Same", "http", monitor_id=1)
+    second = labels("Same", "http", monitor_id=2)
+    body = metrics(f"monitor_status{first} 1", f"monitor_status{second} 0")
+    output, _ = await call(KUMA, "kuma_status", {METRICS: body})
+    assert isinstance(output, km.Monitors)
+    assert [(m.monitor_id, m.status) for m in output.monitors] == [(2, "down"), (1, "up")]
+    assert output.counts.model_dump() == {
+        "up": 1,
+        "down": 1,
+        "pending": 0,
+        "maintenance": 0,
+        "unknown": 0,
+    }
+
+
+async def test_odd_samples_are_unknown_or_ignored() -> None:
+    cert_only = labels("Cert only", "http", monitor_id=1)
+    weird = labels("Weird", "http", monitor_id=2)
+    body = metrics(
+        f"monitor_cert_days_remaining{cert_only} 12.5",
+        f"monitor_cert_is_valid{cert_only} 7",
+        f"monitor_status{weird} 9",
+        f"monitor_response_time{weird} -1",
+        f"monitor_response_time{weird} NaN",
+        'monitor_status{monitor_type="http"} 1',  # no name: not a monitor
+        'monitor_status{monitor_name="Dup",monitor_name="Dup"} 1',  # a repeated label
+        'monitor_status{monitor_name="Broken} 1',  # an unclosed value
+        'monitor_status{monitor_name="Words"} up',  # not a number
+        'monitor_status{monitor_id="x1",monitor_name="Lettered id"} 1',
+        'monitor_status{monitor_id="\u00b2",monitor_name="Superscript id"} 1',
+        'monitor_response_time{monitor_id="\u00b2",monitor_name="Superscript id"} +Inf',
+        "monitor_status 1",
+        "not a sample line at all",
+    )
+    output, _ = await call(KUMA, "kuma_status", {METRICS: body})
+    assert isinstance(output, km.Monitors)
+    got = {m.name: m for m in output.monitors}
+    assert set(got) == {
+        "<<untrusted:kuma.monitor.name>>Cert only<</>>",
+        "<<untrusted:kuma.monitor.name>>Weird<</>>",
+        "<<untrusted:kuma.monitor.name>>Lettered id<</>>",
+        "<<untrusted:kuma.monitor.name>>Superscript id<</>>",
+    }
+    superscript = got["<<untrusted:kuma.monitor.name>>Superscript id<</>>"]
+    assert (superscript.monitor_id, superscript.response_time_ms) == (None, None)
+    cert = got["<<untrusted:kuma.monitor.name>>Cert only<</>>"]
+    assert (cert.status, cert.cert_valid, cert.cert_days_remaining) == ("unknown", None, None)
+    weird_one = got["<<untrusted:kuma.monitor.name>>Weird<</>>"]
+    assert (weird_one.status, weird_one.response_time_ms) == ("unknown", None)
+    assert got["<<untrusted:kuma.monitor.name>>Lettered id<</>>"].monitor_id is None
+    assert output.counts.unknown == 2
+
+
+async def test_a_sample_with_a_timestamp_and_crlf_endings() -> None:
+    line = f"monitor_status{labels('Timed', 'http', monitor_id=1)} 0 1765880000000\r"
+    output, _ = await call(KUMA, "kuma_status", {METRICS: metrics(line)})
+    assert isinstance(output, km.Monitors)
+    assert [m.status for m in output.monitors] == ["down"]
+
+
+async def test_no_monitors() -> None:
+    output, _ = await call(KUMA, "kuma_status", {METRICS: metrics()})
+    assert isinstance(output, km.Monitors)
+    assert (output.total, output.monitors) == (0, [])
+
+
+@pytest.mark.parametrize(
+    "body", [b"<html>login</html>", b"\xff\xfe\x00", b"", b"monitor_status 1\n"]
+)
+async def test_an_answer_that_is_not_metrics_fails_closed(body: bytes) -> None:
+    with pytest.raises(ToolError, match="not Prometheus metrics"):
+        await call(KUMA, "kuma_status", {METRICS: body})

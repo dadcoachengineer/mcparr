@@ -10,6 +10,7 @@ from mcparr.kinds.bazarr import BAZARR
 from mcparr.kinds.calibreweb import CALIBREWEB
 from mcparr.kinds.flaresolverr import FLARESOLVERR
 from mcparr.kinds.kometa import KOMETA
+from mcparr.kinds.kuma import KUMA
 from mcparr.kinds.maintainerr import MAINTAINERR
 from mcparr.kinds.mousehole import MOUSEHOLE
 from mcparr.kinds.plex import PLEX
@@ -48,6 +49,7 @@ KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
             READMEABOOK,
             SHELFMARK,
             CALIBREWEB,
+            KUMA,
         )
     }
 )
