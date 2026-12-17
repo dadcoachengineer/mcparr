@@ -5,7 +5,9 @@
 
 :root {
   color-scheme: dark;
-  --brand: #a78bfa;
+  --brand: #14b8a6;
+  --brand-text: #14b8a6;
+  --brand-line: #14b8a6;
   --bg: #202020;
   --surface: #2b2b2b;
   --surface-alt: #333333;
@@ -43,6 +45,9 @@
 }
 
 :root[data-theme="light"] {
+  /* The mark keeps its teal; teal text on the dark chrome, and a hover border on white, need other shades. */
+  --brand-text: #5eead4;
+  --brand-line: #0d9488;
   color-scheme: light;
   --bg: #f5f7fa;
   --surface: #ffffff;
@@ -173,7 +178,7 @@ code {
 
 .icon-button:hover:not(:disabled) {
   background: transparent;
-  color: var(--brand);
+  color: var(--brand-text);
 }
 
 .sidebar {
@@ -204,13 +209,13 @@ code {
 }
 
 .nav-link:hover {
-  color: var(--brand);
+  color: var(--brand-text);
 }
 
 .nav-link.active {
   border-left-color: var(--brand);
   background: var(--sidebar-active);
-  color: var(--brand);
+  color: var(--brand-text);
 }
 
 .nav-link svg {
@@ -295,7 +300,7 @@ code {
 }
 
 .toolbar-actions > button:hover:not(:disabled) {
-  color: var(--brand);
+  color: var(--brand-text);
 }
 
 .toolbar-actions label.inline {
@@ -615,7 +620,7 @@ label.inline {
   box-shadow: 0 2px 10px rgb(0 0 0 / 12%);
 }
 .instance-card:hover:not(:disabled) {
-  border-color: var(--brand);
+  border-color: var(--brand-line);
 }
 .instance-name {
   color: var(--text-strong);
