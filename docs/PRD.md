@@ -81,7 +81,7 @@ default 50, maximum 500) and report `total`, `returned` and `truncated`.
 | Kometa | `kometa_last_run` (from its log: time, errors, summary) |
 | Recyclarr | `recyclarr_last_run` (from its log: time, errors, what it synced) |
 | Tdarr | `tdarr_nodes` (each node: online, workers by type, current jobs), `tdarr_queue` (per library: files queued and in error, for transcode and health check; files processing, per instance, since Tdarr does not say which library a worker's file is in), `tdarr_stats` (per library: counts by codec, container and decision), `tdarr_failed` (files whose last transcode or health check failed or was cancelled: library, time, and the error line of the latest job report, since Tdarr stores no error message; flow names are not read, since Tdarr keeps them beside flow plugins' inputs, which can hold another app's API key), `tdarr_job` (one file's jobs, by its footprint id: outcome, timings, the end of each job's report, capped) |
-| ReadMeABook | `readmeabook_requests` (type, status, title, age) |
+| ReadMeABook | `readmeabook_requests` (type, status, progress, title, author, times; counts by status group; requesters not named) |
 | Shelfmark | `shelfmark_downloads` (status, title, times) |
 | Calibre-Web | `calibreweb_search`, `calibreweb_recent`, `calibreweb_stats` (through OPDS); `calibreweb_ingest` (files waiting in an ingest folder, from a read-only mount) |
 | OpenAudible | `openaudible_status` (its status fields, library count, last library save time, recent log records with secrets removed; from read-only mounts of only the files it reads: the status file, the library file and the log directory, never the whole config directory) |

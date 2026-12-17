@@ -16,6 +16,7 @@ from mcparr.kinds.prowlarr import PROWLARR
 from mcparr.kinds.qbitmanage import QBITMANAGE
 from mcparr.kinds.qbittorrent import QBITTORRENT
 from mcparr.kinds.radarr import RADARR
+from mcparr.kinds.readmeabook import READMEABOOK
 from mcparr.kinds.recyclarr import RECYCLARR
 from mcparr.kinds.seerr import SEERR
 from mcparr.kinds.sonarr import SONARR
@@ -42,6 +43,7 @@ KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
             MAINTAINERR,
             SEERR,
             TDARR,
+            READMEABOOK,
         )
     }
 )
