@@ -49,20 +49,33 @@ def read_tail(path: Path, max_bytes: int) -> tuple[bytes, bool]:
     A log is read from its end: the most recent records are there, and a file of any size costs
     at most ``max_bytes``. Raises OSError (FileNotFoundError, NotRegularFileError, ...).
     """
+    return _read_part(path, max_bytes, from_end=True)
+
+
+def read_head(path: Path, max_bytes: int) -> tuple[bytes, bool]:
+    """The first ``max_bytes`` of the regular file at ``path``, and whether it goes on.
+
+    Raises OSError (FileNotFoundError, NotRegularFileError, ...).
+    """
+    return _read_part(path, max_bytes, from_end=False)
+
+
+def _read_part(path: Path, max_bytes: int, *, from_end: bool) -> tuple[bytes, bool]:
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise NotRegularFileError(f"{path.name} is not a regular file")
-        start = max(0, os.fstat(fd).st_size - max_bytes)
+        size = os.fstat(fd).st_size
+        start = max(0, size - max_bytes) if from_end else 0
         os.lseek(fd, start, os.SEEK_SET)
         chunks: list[bytes] = []
-        size = 0
-        while size < max_bytes:
-            chunk = os.read(fd, max_bytes - size)
+        read = 0
+        while read < max_bytes:
+            chunk = os.read(fd, max_bytes - read)
             if not chunk:
                 break
             chunks.append(chunk)
-            size += len(chunk)
+            read += len(chunk)
     finally:
         os.close(fd)
-    return b"".join(chunks), start > 0
+    return b"".join(chunks), (start > 0 if from_end else size > read)
