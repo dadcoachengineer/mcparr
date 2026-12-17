@@ -77,6 +77,17 @@ def default_data_dir(env: Mapping[str, str]) -> Path:
     return base / "mcparr"
 
 
+def unreachable_warning(runtime: Runtime) -> str | None:
+    """The warning for a server bound to every address that still answers only ``localhost``."""
+    bind = ipaddress.ip_address(runtime.bind.value)
+    if bind.is_unspecified and runtime.allowed_hosts.source == "default":
+        return (
+            "bound to every address, but the Host allowlist holds only localhost: set "
+            "server.allowed_hosts or MCPARR_ALLOWED_HOSTS to reach MCParr by another name"
+        )
+    return None
+
+
 def tool_names(kinds: Mapping[str, ServiceKind]) -> frozenset[str]:
     """Every tool name, for validating the allowlist (R6). Sources are unused when only naming."""
     sources = StackSources(instances=tuple, kinds=kinds, messages=list)
@@ -286,17 +297,14 @@ async def serve_http(
         service, data_dir, kinds, env, health, also=lambda new: transport_health(new, health)
     )
     settings = runtime.config.server
-    if ipaddress.ip_address(settings.bind).is_unspecified and runtime.allowed_hosts.source == (
-        "default"
-    ):
-        log.warning(
-            "bound to every address, but the Host allowlist holds only localhost: set "
-            "server.allowed_hosts or MCPARR_ALLOWED_HOSTS to reach MCParr by another name"
-        )
+    bind = runtime.bind.value
+    warning = unreachable_warning(runtime)
+    if warning is not None:
+        log.warning(warning)
     server = uvicorn.Server(
         uvicorn.Config(
             app,
-            host=settings.bind,
+            host=bind,
             port=settings.port,
             lifespan="on",
             log_config=None,
@@ -310,7 +318,7 @@ async def serve_http(
         await event.wait()
         server.should_exit = True
 
-    log.info("mcparr %s serving on %s port %d", __version__, settings.bind, settings.port)
+    log.info("mcparr %s serving on %s port %d", __version__, bind, settings.port)
     async with anyio.create_task_group() as group:
         group.start_soon(reloader.run)
         group.start_soon(_prune_forever, db, lambda: service.runtime)

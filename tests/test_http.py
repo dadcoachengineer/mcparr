@@ -16,8 +16,8 @@ import yaml
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
-from mcparr.cli import main, serve_http, transport_health
-from mcparr.config import host_without_port
+from mcparr.cli import main, serve_http, transport_health, unreachable_warning
+from mcparr.config import ConfigError, host_without_port
 from mcparr.credentials import (
     CREDENTIAL_FILE,
     CredentialError,
@@ -343,6 +343,55 @@ async def test_the_server_process_end_to_end(tmp_path: Path) -> None:
     assert refused.status_code == 401
     db = Database(tmp_path / "mcparr.db")
     assert [e.tool for e in db.recent_activity()] == ["stack_health"]
+
+
+async def test_the_environment_bind_is_where_the_server_listens(tmp_path: Path) -> None:
+    port = _free_port()
+    # 192.0.2.1 is no address of this machine: the server can only listen where MCPARR_BIND says.
+    write_config(tmp_path, {"port": port, "bind": "192.0.2.1", "allowed_hosts": ["127.0.0.1"]})
+    open_credential_file(tmp_path, create=True)
+    stop = anyio.Event()
+    env = {"MCPARR_BIND": "127.0.0.1"}
+    async with anyio.create_task_group() as group:
+        group.start_soon(lambda: serve_http(tmp_path, kinds=KINDS, env=env, stop=stop))
+        with anyio.fail_after(30):
+            while True:
+                try:
+                    async with httpx.AsyncClient() as probe:
+                        answer = await probe.get(f"http://127.0.0.1:{port}/api/v1/auth/state")
+                    break
+                except httpx.ConnectError:
+                    await anyio.sleep(0.05)
+        stop.set()
+    assert answer.status_code < 500
+
+
+@pytest.mark.parametrize(
+    ("server", "env", "warned"),
+    [
+        ({}, {"MCPARR_BIND": "0.0.0.0"}, True),  # noqa: S104 - a value
+        ({}, {"MCPARR_BIND": "::"}, True),
+        ({"bind": "0.0.0.0"}, {}, True),  # noqa: S104 - a value
+        ({"bind": "0.0.0.0"}, {"MCPARR_BIND": "127.0.0.1"}, False),  # noqa: S104 - a value
+        ({}, {"MCPARR_BIND": "0.0.0.0", "MCPARR_ALLOWED_HOSTS": "mcparr.example.com"}, False),  # noqa: S104
+        ({"bind": "::", "allowed_hosts": ["mcparr.example.com"]}, {}, False),
+        ({}, {}, False),
+    ],
+)
+def test_a_server_on_every_address_that_answers_only_localhost_says_so(
+    tmp_path: Path, server: dict[str, Any], env: dict[str, str], warned: bool
+) -> None:
+    write_config(tmp_path, server)
+    warning = unreachable_warning(load(tmp_path, env=env, create=True))
+    assert (warning is not None) == warned
+    if warning is not None:
+        assert "MCPARR_ALLOWED_HOSTS" in warning
+
+
+def test_a_bad_environment_bind_stops_startup(tmp_path: Path) -> None:
+    write_config(tmp_path, {})
+    with pytest.raises(ConfigError, match="MCPARR_BIND"):
+        load(tmp_path, env={"MCPARR_BIND": "localhost"}, create=True)
 
 
 async def test_the_url_base_stays_as_it_was_at_start_until_a_restart(tmp_path: Path) -> None:
