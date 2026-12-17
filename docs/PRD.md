@@ -65,7 +65,7 @@ default 50, maximum 500) and report `total`, `returned` and `truncated`.
 
 | Service | Tools |
 |---|---|
-| Stack | `stack_health` (every instance: reachable, version, health messages); `stack_find` (a title across stored data only: the Sonarr, Radarr and Plex libraries, Calibre-Web's own catalogue through OPDS, ReadMeABook's requests, Shelfmark's download history and OpenAudible's `books.json`; never an app's search that reaches an external provider) |
+| Stack | `stack_health` (every instance: reachable, version, health messages); `stack_find` (a title across stored data only: the Sonarr, Radarr and Plex libraries, Calibre-Web's own catalogue through OPDS, ReadMeABook's requests and OpenAudible's `books.json`; never an app's search that reaches an external provider) |
 | Sonarr, Radarr | `<kind>_status`, `<kind>_queue`, `<kind>_history`, `<kind>_missing` (the stored wanted list), `<kind>_calendar`, `<kind>_item` (one library item by id or local title) |
 | Bazarr | `bazarr_status`, `bazarr_wanted`, `bazarr_history` |
 | Prowlarr | `prowlarr_status`, `prowlarr_indexers` (name, protocol, enabled, priority, stored failure state; never the indexer's fields), `prowlarr_history` |
@@ -82,7 +82,7 @@ default 50, maximum 500) and report `total`, `returned` and `truncated`.
 | Recyclarr | `recyclarr_last_run` (from its log: time, errors, what it synced) |
 | Tdarr | `tdarr_nodes` (each node: online, workers by type, current jobs), `tdarr_queue` (per library: files queued and in error, for transcode and health check; files processing, per instance, since Tdarr does not say which library a worker's file is in), `tdarr_stats` (per library: counts by codec, container and decision), `tdarr_failed` (files whose last transcode or health check failed or was cancelled: library, time, and the error line of the latest job report, since Tdarr stores no error message; flow names are not read, since Tdarr keeps them beside flow plugins' inputs, which can hold another app's API key), `tdarr_job` (one file's jobs, by its footprint id: outcome, timings, the end of each job's report, capped) |
 | ReadMeABook | `readmeabook_requests` (type, status, progress, title, author, times; counts by status group; requesters not named) |
-| Shelfmark | `shelfmark_downloads` (status, title, times) |
+| Shelfmark | `shelfmark_stats` (its counters, with its read-only API key: books downloaded in the last 7 and 30 days by format, the queue, requests by outcome, recent failures; no titles: by choice, MCParr holds only the read-only key, which Shelfmark lets reach `/api/stats` alone; with authentication on its only other credentials are a user's sign-in and the admin key, which Shelfmark calls root-equivalent; and Shelfmark's download lists, `/api/activity/snapshot` and `/api/status`, also write to its database as they answer and can reopen a failed request) |
 | Calibre-Web | `calibreweb_search`, `calibreweb_recent`, `calibreweb_stats` (through OPDS); `calibreweb_ingest` (files waiting in an ingest folder, from a read-only mount) |
 | OpenAudible | `openaudible_status` (its status fields, library count, last library save time, recent log records with secrets removed; from read-only mounts of only the files it reads: the status file, the library file and the log directory, never the whole config directory) |
 | Docker (optional) | `docker_containers`, `docker_container` (never its environment), `docker_logs` (an allowlist of containers; redacted and fenced) |
