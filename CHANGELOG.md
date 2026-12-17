@@ -56,6 +56,10 @@ heading to the next, as the notes of that version's GitHub Release.
   item count, what it holds and whether it is smart; `plex_collection` lists one collection's
   members. Both are paged reads by whole-number id, so an assistant can check a collection's
   result in Plex itself.
+- **Decode totals in `tdarr_job`** (part of #118). From a report's last ffmpeg progress line, each
+  job gives the frames decoded, the running time reached and their ratio (`implied_fps`), so a
+  file that has lost most of its video, while the container still reports its full length, shows
+  as a ratio far below its frame rate.
 
 ## 0.1.0
 

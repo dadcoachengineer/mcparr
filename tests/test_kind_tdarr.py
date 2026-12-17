@@ -1383,6 +1383,9 @@ async def test_one_files_jobs_latest_first() -> None:
         "started": "2025-12-06T05:46:45Z",
         "ended": "2025-12-06T05:47:40Z",
         "error": fenced("report.error", "Conversion failed!"),
+        "frames": None,
+        "decoded_seconds": None,
+        "implied_fps": None,
         "lines": [
             fenced("report.line", line)
             for line in (
@@ -1653,3 +1656,101 @@ async def test_a_hostile_report_is_reduced_in_linear_time(unit: str) -> None:
     assert time.perf_counter() - started < 10
     assert len(lines) == td.MAX_SCANNED_LINES
     assert all(len(x) <= td.MAX_LINE_CHARS for x in lines)
+
+
+# --- tdarr_job: decode totals (#118) -------------------------------------------------------------
+
+
+def health_report(*lines: str, status: str = "Health check success") -> dict[str, Any]:
+    return report("job-hc", text="\n".join(lines), status=status)
+
+
+async def decoded(answer: dict[str, Any]) -> td.JobReport:
+    answers_ = failed_answers(**{report_path("job-hc"): answer})
+    output, _ = await call(TDARR, "tdarr_job", answers_, {"footprint_id": "fp-broken"})
+    assert isinstance(output, td.Jobs)
+    [job] = output.jobs
+    return job
+
+
+async def test_a_short_decode_is_given_as_frames_seconds_and_rate() -> None:
+    # Four such episodes, which had passed their health check, decoded about a quarter of their
+    # frames: 8206 over 21:46 is about 6.3 per second, where 23.976 is expected.
+    job = await decoded(
+        health_report(
+            "frame= 4000 fps=590 q=-0.0 size=N/A time=00:10:40.00 bitrate=N/A speed=94x",
+            "frame= 8206 fps=593 q=-0.0 Lsize=N/A time=00:21:46.05 bitrate=N/A speed=94.3x",
+            "Health check: no errors",
+        )
+    )
+    assert (job.frames, job.decoded_seconds, job.implied_fps) == (8206, 1306.05, 6.28)
+    assert job.outcome == "Health check success"
+
+
+async def test_a_whole_decode_reads_at_the_files_rate() -> None:
+    job = await decoded(
+        health_report("frame=31313 fps=610 q=-0.0 Lsize=N/A time=00:21:46.05 bitrate=N/A")
+    )
+    assert (job.frames, job.decoded_seconds, job.implied_fps) == (31313, 1306.05, 23.98)
+
+
+async def test_a_report_without_a_progress_line_has_no_totals() -> None:
+    job = await decoded(health_report("Health check", "ffprobe: fine"))
+    assert (job.frames, job.decoded_seconds, job.implied_fps) == (None, None, None)
+
+
+async def test_an_interrupted_check_gives_what_it_decoded_with_its_outcome() -> None:
+    # The numbers are what was decoded before the stop, so they read with the job's outcome.
+    job = await decoded(
+        health_report(
+            "frame= 1200 fps=600 q=-0.0 size=N/A time=00:00:50.05 bitrate=N/A speed=25x",
+            "Job cancelled",
+            status="Cancelled",
+        )
+    )
+    assert (job.frames, job.decoded_seconds, job.outcome) == (1200, 50.05, "Cancelled")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "frame= 8206 fps=593 q=-0.0 Lsize=N/A time=N/A bitrate=N/A",
+        "frame= 8206 fps=0.0 q=0.0 size=0kB time=-577014:32:22.77 bitrate=-0.0kbits/s",
+        "frame= 8206 fps=0.0 q=0.0 size=0kB time=00:00:00.00 bitrate=-0.0kbits/s",
+    ],
+)
+async def test_a_line_with_no_usable_time_gives_frames_alone(line: str) -> None:
+    job = await decoded(health_report(line))
+    assert job.frames == 8206
+    assert job.implied_fps is None
+
+
+async def test_the_decode_totals_are_in_the_text() -> None:
+    answers_ = failed_answers(
+        **{report_path("job-hc"): health_report("frame= 8206 fps=593 time=00:21:46.05")}
+    )
+    output, _ = await call(TDARR, "tdarr_job", answers_, {"footprint_id": "fp-broken"})
+    assert "(8206 frames in 1306.05 s, 6.28 fps)" in output.text()
+
+
+def test_reading_the_totals_is_linear_in_a_hostile_report() -> None:
+    line = "frame=1 time=" * (td.MAX_LINE_CHARS // 13)
+    lines = td._lines({"text": "\n".join([line] * td.MAX_SCANNED_LINES)})
+    started = time.monotonic()
+    found = td._decoded(lines)
+    assert time.monotonic() - started < 2
+    assert found is not None
+    assert found.frames == 1
+
+
+async def test_a_film_over_an_hour_counts_its_hours() -> None:
+    job = await decoded(health_report("frame=161321 fps=640 time=01:52:08.40 bitrate=N/A"))
+    assert (job.frames, job.decoded_seconds, job.implied_fps) == (161321, 6728.4, 23.98)
+
+
+async def test_two_progress_records_on_one_line_give_the_later() -> None:
+    # A log that joins ffmpeg's updates without a line break holds several on one line.
+    job = await decoded(
+        health_report("frame=  100 fps=0 time=00:00:04.17 frame= 8206 fps=593 time=00:21:46.05")
+    )
+    assert (job.frames, job.decoded_seconds) == (8206, 1306.05)
