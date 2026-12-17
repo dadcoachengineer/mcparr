@@ -1699,6 +1699,19 @@ async def test_a_report_without_a_progress_line_has_no_totals() -> None:
     assert (job.frames, job.decoded_seconds, job.implied_fps) == (None, None, None)
 
 
+@pytest.mark.parametrize(
+    "later",
+    [
+        "Plugin: thumbnail taken at frame=120 time=00:00:05.00",
+        "Plugin: fps=24 thumbnail frame=120 time=00:00:05.00",
+        "frame=1 fps=1 frame=2 time=00:00:01.00",
+    ],
+)
+async def test_a_later_line_that_is_no_record_leaves_the_last_record(later: str) -> None:
+    job = await decoded(health_report("frame= 8206 fps=593 time=00:21:46.05", later))
+    assert (job.frames, job.decoded_seconds) == (8206, 1306.05)
+
+
 async def test_a_plugin_line_naming_a_frame_is_not_a_progress_line() -> None:
     job = await decoded(
         health_report(
@@ -1759,6 +1772,9 @@ async def test_the_decode_totals_are_in_the_text() -> None:
         ("xframe=5 fps=1 time=00:00:01.00", None, None),
         ("frame=" + " " * 17 + "5 fps=1 time=00:00:01.00", None, None),
         ("frame=5 time=00:00:01.00", None, None),
+        # fps= must follow the record's own frame=, not come before it or in an earlier record.
+        ("fps=1 frame=5 time=00:00:01.00", None, None),
+        ("frame=1 fps=1 frame=2 time=00:00:01.00", None, None),
         ("frame=5 fps=1 time=9999:59:59.5", 5, 35999999.5),
         ("frame=5 fps=1 time=01:02:03.5x", 5, 3723.5),
     ],
