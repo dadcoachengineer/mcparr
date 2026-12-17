@@ -9,8 +9,10 @@ a tracker, refresh metadata, test a connection, scan a library or change a downl
 for users of private trackers, where an automated search or a stalled torrent has consequences for the
 account.
 
-> **Status: pre-alpha.** Nothing is usable yet. The specification is [`docs/PRD.md`](docs/PRD.md); the
-> build follows its section 11.
+> **Status: pre-alpha.** Every service in [`docs/PRD.md`](docs/PRD.md) section 11 is built except
+> OpenAudible, along with the web interface and the [container image](#the-container-image). It is
+> tested only against recorded and hand-built fixtures, not yet against a running stack, and no
+> release is published.
 
 ## Running
 
@@ -22,7 +24,7 @@ than being replaced.
 
 | Command | What it does |
 |---|---|
-| `mcparr` | The server process: one HTTP port for MCP at `/mcp` (when switched on) and, later, the web interface. |
+| `mcparr` | The server process: one HTTP port for MCP at `/mcp` (when switched on) and the web interface. |
 | `mcparr --stdio` | MCP over standard input and output, for a local client that starts MCParr itself. Logs go to standard error. |
 | `mcparr check` | Validates `config.yaml`, the credential file and every credential reference, then exits. |
 | `mcparr token` | Creates the HTTP transport's bearer token. It is printed once and stored only as a hash. |
