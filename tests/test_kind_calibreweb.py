@@ -4,6 +4,7 @@ Basic authentication, safe XML parsing, and the book projection (R4, R5)."""
 from __future__ import annotations
 
 import base64
+import time
 from xml.sax.saxutils import escape
 
 import httpx
@@ -420,7 +421,9 @@ async def test_odd_entries_keep_only_what_is_well_formed() -> None:
     first, second = output.books
     assert first.title is None
     assert first.uuid is None
-    assert len(first.authors) == cw.MAX_AUTHORS
+    assert first.authors == [
+        f"<<untrusted:calibreweb.book.author>>Author {n}<</>>" for n in range(10)
+    ]
     assert (first.updated, first.published) == (None, None)
     assert (first.book_id, first.formats) == (9, ["azw3"])
     assert second.model_dump() == {
@@ -494,3 +497,37 @@ async def test_a_published_year_before_1000_is_unknown() -> None:
     )
     assert isinstance(output, cw.Books)
     assert [b.published for b in output.books] == [None, "1000-01-01T00:00:00Z"]
+
+
+async def test_zero_counts_are_counts() -> None:
+    zero = {"books": 0, "authors": 0, "categories": 0, "series": 0}
+    output, _ = await call(CALIBREWEB, "calibreweb_stats", answers(**{STATS: zero}))
+    assert isinstance(output, cw.Stats)
+    assert output.model_dump(exclude={"instance"}) == zero
+
+
+@pytest.mark.parametrize("prefix", ["/a?b", "/a#b"])
+async def test_a_download_link_with_a_query_or_fragment_before_it_is_ignored(prefix: str) -> None:
+    odd = entry(links=(f'<link rel="{ACQ}" href="{prefix}/opds/download/8/epub/"/>',))
+    output, _ = await call(
+        CALIBREWEB, "calibreweb_find", answers(**{SEARCH: feed(odd)}), {"words": "x"}
+    )
+    assert isinstance(output, cw.Books)
+    assert (output.books[0].book_id, output.books[0].formats) == (None, [])
+
+
+async def test_a_time_with_no_offset_is_utc_whatever_the_local_zone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    try:
+        naive = entry(updated="2026-12-10T08:00:00")
+        output, _ = await call(
+            CALIBREWEB, "calibreweb_find", answers(**{SEARCH: feed(naive)}), {"words": "x"}
+        )
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+    assert isinstance(output, cw.Books)
+    assert output.books[0].updated == "2026-12-10T08:00:00Z"

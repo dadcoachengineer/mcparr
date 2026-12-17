@@ -12,14 +12,15 @@ never cleared) is needed.
   reports Calibre-Web's version, and its ``/stats`` page needs a browser login.
 - ``GET /opds/new`` with no parameter is the first page of the most recently added books (as many
   as Calibre-Web's books-per-page setting, 60 by default): ``calibreweb_recent``.
-- ``GET /opds/search`` with only ``query`` matches every book in Calibre's own database (its title,
-  author, tag, series and other fields, with SQLite), never an external provider, and returns every
-  match in one feed: ``calibreweb_find``.
+- ``GET /opds/search`` with only ``query`` matches the books in Calibre's own database that the
+  user may see (by title, author, tag, series and other fields, with SQLite), asks no external
+  provider, and returns the matches in one feed: ``calibreweb_find``.
 
-Not used: ``/opds/hot`` and ``/opds/download/...``, which write to Calibre-Web's own database as
-they answer; covers, which Calibre-Web Automated renders and caches on request;
-``/opds/search/<term>``, which reads a server variable only Calibre-Web's own web servers set; the
-metadata search, which asks external providers; and the updater, which asks GitHub.
+Not used: ``/opds/download/...``, which records the download in Calibre-Web's own database, and
+``/opds/hot``, which can delete download records as it answers; covers, which Calibre-Web
+Automated renders and caches on request; ``/opds/search/<term>``, which reads ``RAW_URI``, a WSGI
+server variable that not every server sets; the metadata search, which asks external providers;
+and the updater, which asks GitHub.
 
 A feed is parsed with ``defusedxml``, refusing any DTD, entity or external reference. A book's
 comment text, tags, series, ratings, custom columns and links are never returned.
