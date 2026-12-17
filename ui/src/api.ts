@@ -427,16 +427,17 @@ export function newBearerToken(password: string): Promise<{ token: string }> {
   return request<{ token: string }>("POST", "settings/token", { password });
 }
 
-export function changeLogin(
+// Every other session ends; this one goes on with a new session id and CSRF token.
+export async function changeLogin(
   username: string,
   newPassword: string | null,
   password: string,
-): Promise<void> {
+): Promise<Session> {
   const body: Record<string, string> = { username, password };
   if (newPassword !== null) {
     body["new_password"] = newPassword;
   }
-  return request<void>("PUT", "settings/login", body);
+  return remember(await request<Session>("PUT", "settings/login", body));
 }
 
 // --- settings, logging: the syslog destinations the logs are exported to (PRD section 8). A

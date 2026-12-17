@@ -110,8 +110,12 @@ test("a new bearer token is shown once and only its hash is kept", async ({ page
   await expect(page.getByRole("form", { name: "Bearer token" }).getByText(token)).toHaveCount(0);
 });
 
-test("changing the login ends the session", async ({ page }) => {
+test("changing the login keeps this session and ends every other", async ({ page, browser }) => {
   await general(page);
+  // Another browser, signed in before the change.
+  const other = await browser.newPage();
+  await logIn(other);
+
   let form = page.getByRole("form", { name: "Login" });
   await form.getByLabel("New password (leave empty to keep it)").fill("another-password-0000");
   await form.getByLabel("New password again").fill("different-password-0000");
@@ -122,19 +126,27 @@ test("changing the login ends the session", async ({ page }) => {
   await form.getByLabel("New password (leave empty to keep it)").fill("");
   await form.getByLabel("New password again").fill("");
   await form.getByLabel("Username").fill("admin2");
+  await form.getByLabel("Your password").fill(PASSWORD);
   await form.getByRole("button", { name: "Change the login" }).click();
-  await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
-
-  await page.getByLabel("Username").fill("admin2");
-  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
-  await page.getByRole("button", { name: "Log in" }).click();
-  await page.getByRole("link", { name: "General" }).click();
-  form = page.getByRole("form", { name: "Login" });
+  await expect(form.getByRole("status")).toHaveText(
+    "The login is changed. Every other session was signed out.",
+  );
   await expect(form.getByLabel("Username")).toHaveValue("admin2");
+  await expect(form.getByLabel("Your password")).toHaveValue("");
+
+  // The other browser is signed out at its next request.
+  await other.reload();
+  await expect(other.getByRole("button", { name: "Log in" })).toBeVisible();
+  await other.close();
+
+  // This one still works, with its new CSRF token: change the name back.
   await form.getByLabel("Username").fill("admin");
   await form.getByLabel("Your password").fill(PASSWORD);
   await form.getByRole("button", { name: "Change the login" }).click();
-  await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
+  await expect(form.getByRole("status")).toBeVisible();
+  await page.reload();
+  form = page.getByRole("form", { name: "Login" });
+  await expect(form.getByLabel("Username")).toHaveValue("admin");
 });
 
 test("an untouched field is sent back as loaded, and an environment list is read-only", async ({

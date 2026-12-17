@@ -202,8 +202,12 @@ async def test_a_new_token_is_shown_once_and_kept_as_a_hash(site: Site) -> None:
 # --- the login ----------------------------------------------------------------------------------
 
 
-async def test_changing_the_login_needs_the_password_and_ends_every_session(site: Site) -> None:
+async def test_changing_the_login_needs_the_password_and_ends_every_other_session(
+    site: Site,
+) -> None:
     async with site.client() as c, site.client() as other:
+        old_cookie = c.cookies.get("mcparr_session")
+        old_csrf = c.headers["x-csrf-token"]
         refused = await c.put(
             "/api/v1/settings/login", json={"username": "admin", "new_password": NEW_PASSWORD}
         )
@@ -212,9 +216,27 @@ async def test_changing_the_login_needs_the_password_and_ends_every_session(site
             json={"username": "owner", "new_password": NEW_PASSWORD, "password": PASSWORD},
         )
         other_after = await other.get("/api/v1/tools")
+        # The session that made the change goes on, with a new id and CSRF token.
+        session = await c.get("/api/v1/session")
+        new_csrf = changed.json()["csrf_token"]
+        stale = await c.put(
+            "/api/v1/settings/login", json={"username": "owner", "password": NEW_PASSWORD}
+        )
+        c.headers["x-csrf-token"] = new_csrf
+        fresh = await c.put(
+            "/api/v1/settings/login", json={"username": "owner", "password": NEW_PASSWORD}
+        )
     assert refused.status_code == 403
-    assert changed.status_code == 204
+    assert changed.status_code == 200
+    assert changed.json()["username"] == "owner"
+    assert changed.headers.get("cache-control") == "no-store"
+    assert new_csrf != old_csrf
+    assert c.cookies.get("mcparr_session") != old_cookie
     assert other_after.status_code == 401
+    assert session.status_code == 200
+    assert session.json() == {"username": "owner", "csrf_token": new_csrf}
+    assert stale.status_code == 403
+    assert fresh.status_code == 200
     async with anonymous(site) as c:
         assert await login(c, "admin", PASSWORD) == 401
         assert await login(c, "owner", PASSWORD) == 401
@@ -226,7 +248,7 @@ async def test_the_username_can_change_alone(site: Site) -> None:
         response = await c.put(
             "/api/v1/settings/login", json={"username": "owner", "password": PASSWORD}
         )
-    assert response.status_code == 204
+    assert response.status_code == 200
     async with anonymous(site) as c:
         assert await login(c, "owner", PASSWORD) == 200
 

@@ -689,10 +689,14 @@ async def _change_login(request: Request, state: WebState) -> Response:
         auth.change_login(state.db, username, new_password)
     except auth.AuthError as error:
         raise _Refused(400, str(error)) from None
-    _log.info("the administrator's login was changed; every session ended")
-    response = Response(status_code=204)
-    _clear_session_cookie(response, request)
-    return response
+    admin = state.db.admin()
+    if admin is None:
+        raise _Refused(400, "there is no administrator")
+    # Every session ended with the change, so one opened with the old password is cut off. The
+    # session that made it has just given the password, and is given a new session id and CSRF
+    # token in place of its old ones.
+    _log.info("the administrator's login was changed; every other session ended")
+    return _logged_in(request, state, admin.username, status=200)
 
 
 _LOGGING_REASON: Final = "sending logs to a new destination needs your password"

@@ -12,6 +12,7 @@ import {
   newBearerToken,
   type ServerSettings,
   saveGeneralSettings,
+  type Session,
 } from "../api";
 import { ErrorNote, PageToolbar } from "../components/Layout";
 import { type DateFormat, formatTime, type Theme, type TimeFormat, useFormats } from "../hooks";
@@ -126,7 +127,11 @@ function PasswordField({
   );
 }
 
-export function GeneralSettingsPage({ onSignedOut }: { onSignedOut: () => void }): ReactNode {
+export function GeneralSettingsPage({
+  onLoginChanged,
+}: {
+  onLoginChanged: (session: Session) => void;
+}): ReactNode {
   const [loaded, setLoaded] = useState<GeneralSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [restartPending, setRestartPending] = useState(false);
@@ -176,7 +181,13 @@ export function GeneralSettingsPage({ onSignedOut }: { onSignedOut: () => void }
         </>
       )}
       {loaded !== null && (
-        <LoginForm username={loaded.username ?? ""} onSignedOut={onSignedOut} />
+        <LoginForm
+          username={loaded.username ?? ""}
+          onChanged={(session) => {
+            onLoginChanged(session);
+            void load();
+          }}
+        />
       )}
     </>
   );
@@ -465,10 +476,10 @@ function TokenForm({ tokenSet }: { tokenSet: boolean }): ReactNode {
 
 function LoginForm({
   username,
-  onSignedOut,
+  onChanged,
 }: {
   username: string;
-  onSignedOut: () => void;
+  onChanged: (session: Session) => void;
 }): ReactNode {
   const [name, setName] = useState(username);
   const [newPassword, setNewPassword] = useState("");
@@ -476,10 +487,12 @@ function LoginForm({
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [changed, setChanged] = useState(false);
   const heading = useId();
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
+    setChanged(false);
     if (newPassword !== repeat) {
       setError("The new passwords do not match");
       return;
@@ -495,11 +508,15 @@ function LoginForm({
     setBusy(true);
     setError(null);
     try {
-      await changeLogin(name, newPassword === "" ? null : newPassword, password);
-      onSignedOut();
+      const session = await changeLogin(name, newPassword === "" ? null : newPassword, password);
+      setNewPassword("");
+      setRepeat("");
+      setChanged(true);
+      onChanged(session);
     } catch (caught) {
-      setPassword("");
       setError(refusal(caught));
+    } finally {
+      setPassword("");
       setBusy(false);
     }
   }
@@ -507,7 +524,9 @@ function LoginForm({
   return (
     <form className="card form settings" aria-labelledby={heading} onSubmit={(e) => void submit(e)}>
       <h2 id={heading}>Login</h2>
-      <p className="hint">Changing the login ends every session, this one included.</p>
+      <p className="hint">
+        Changing the login signs out every other session; this one stays signed in.
+      </p>
       <label>
         Username
         <input
@@ -537,6 +556,11 @@ function LoginForm({
       </label>
       <PasswordField value={password} onChange={setPassword} />
       <ErrorNote message={error} />
+      {changed && (
+        <p className="ok" role="status">
+          The login is changed. Every other session was signed out.
+        </p>
+      )}
       <div className="form-actions">
         <button type="submit" disabled={busy}>
           <UserRound size={16} aria-hidden />
