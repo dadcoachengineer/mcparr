@@ -280,6 +280,15 @@ def test_jwt_scan_is_fast_on_repeated_headers() -> None:
         ("token=Bearer Zk3xQ9vLm2Rt8='", "Zk3xQ9vLm2Rt8"),
         ("token=Bearer abcdefgh=ijklmnopqrstuvwx", "ijklmnopqrstuvwx"),
         ("(token=Token Zk3xQ9vLm2Rt8=)", "Zk3xQ9vLm2Rt8"),
+        # A key with spaces on both sides of its "=" is a key, not the scheme's value.
+        ("auth=Token token = fake-SECRETtok0123", "fake-SECRETtok"),
+        ('auth=MediaBrowser Token = "fake-SECRETtok0123", Client="x"', "fake-SECRETtok"),
+        ("authorization=Token\ttoken\t=\tfake-SECRETtok0123", "fake-SECRETtok"),
+        ('auth=Digest username="u", response = "' + "a" * 32 + '"', "a" * 32),
+        ('authorization: Token token = "fake-SECRETtok0123"', "fake-SECRETtok"),
+        # Base64 padding then text: the value is still the scheme's.
+        ("token=Token Zk3xQ9vLm2Rt8= x", "Zk3xQ9vLm2Rt8"),
+        ("token=Token Zk3xQ9vLm2Rt8=  then", "Zk3xQ9vLm2Rt8"),
     ],
 )
 def test_a_credential_after_an_auth_scheme_is_removed(text: str, secret: str) -> None:
