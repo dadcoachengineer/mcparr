@@ -47,6 +47,9 @@ export class FakeInstances {
   revision = "r1";
   testDetail = "unreachable";
   rateLimited = false;
+  // The draft of the last Test the password confirmed: a Save of the same draft needs no second
+  // password, once (TestConfirmations in src/mcparr/web/instances.py).
+  private confirmedTest: string | null = null;
 
   async install(page: Page): Promise<void> {
     await page.route(/\/api\/v1\/(kinds|instances)(\/[^?]*)?(\?.*)?$/, async (route) => {
@@ -121,7 +124,12 @@ export class FakeInstances {
       return [200, { revision: this.bump() }, {}];
     }
     const password = call.body?.["password"];
-    if (this.needsPassword(call, this.before(call))) {
+    const draftText = JSON.stringify(call.body?.["instance"]);
+    const tested = !isTest && this.confirmedTest === draftText;
+    if (tested) {
+      this.confirmedTest = null;
+    }
+    if (!tested && this.needsPassword(call, this.before(call))) {
       if (password === undefined) {
         const error = "sending a credential to a new address needs your password";
         return [403, { error, password_required: true }, {}];
@@ -135,6 +143,9 @@ export class FakeInstances {
       }
     }
     if (isTest) {
+      if (password !== undefined) {
+        this.confirmedTest = draftText;
+      }
       return [200, { state: "error", version: null, detail: this.testDetail }, {}];
     }
     const draft = call.body?.["instance"] as Json;

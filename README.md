@@ -142,7 +142,9 @@ The interface's Instances page edits `config.yaml` and the credential file for y
   form only says that one is set. A credential can also name an environment variable or a file.
 - A credential is sent only to an address you have confirmed for it. Saving a new instance, a new
   URL, a new name or a newly stored credential asks for your password again, and so does Test
-  when the address is not yet confirmed (Test confirms nothing). A stored credential is confirmed
+  when the address is not yet confirmed. Test confirms nothing itself, but the password you gave it
+  counts for a Save, from the same browser session within five minutes, of exactly the credentials
+  and addresses that Test sent, so that Save does not ask again. A stored credential is confirmed
   for one address at a time. Wrong passwords count as failed logins.
 - Test sends the kind's status request only, never the app's own connection test. For a kind read
   from files, it checks that the files it needs are there and readable.

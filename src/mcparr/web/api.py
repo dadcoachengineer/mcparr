@@ -138,6 +138,7 @@ class WebState:
     transport: httpx.AsyncBaseTransport | None = None
     # The MCP service's, so Test and tool calls never log in to one instance at once (R1).
     login_locks: LoginLocks = field(default_factory=LoginLocks)
+    test_confirmations: inst.TestConfirmations = field(default_factory=inst.TestConfirmations)
 
 
 class _Refused(Exception):
@@ -779,7 +780,7 @@ async def _save(request: Request, state: WebState, previous: str | None) -> Resp
         ws = _workspace(state)
         _revision(body, ws)
         change = inst.plan_save(ws, inst.parse_draft(body["instance"]), previous)
-        if change.unbound:
+        if change.unbound and not _confirmed_by_test(request, state, change):
             _confirm_with_password(request, state, body.get("password"))
         inst.check_references(ws, change)
         revision = _apply(state, ws, change)
@@ -794,6 +795,18 @@ async def _save(request: Request, state: WebState, previous: str | None) -> Resp
         },
         status_code=201 if previous is None else 200,
     )
+
+
+def _session_key(request: Request) -> str:
+    return auth.session_key(request.cookies.get(SESSION_COOKIE, ""))
+
+
+def _confirmed_by_test(request: Request, state: WebState, change: inst.Change) -> bool:
+    digest = inst.confirmation_digest(change.unbound, change.stored)
+    if not state.test_confirmations.take(_session_key(request), digest):
+        return False
+    _log.info("the address was confirmed by this session's Test just before the Save")
+    return True
 
 
 async def _create_instance(request: Request, state: WebState) -> Response:
@@ -827,8 +840,13 @@ async def _test_instance(request: Request, state: WebState) -> Response:
         ws = _workspace(state)
         plan = inst.plan_test(ws, inst.parse_draft(body["instance"]), original)
         if plan.unbound:
-            # Test sends the credential too, so it needs the same confirmation, but records none.
+            # Test sends the credential too, so it needs the same confirmation. It records no
+            # binding, but a Save of the same values from this session soon after needs no second
+            # password (see TestConfirmations).
             _confirm_with_password(request, state, body.get("password"))
+            state.test_confirmations.record(
+                _session_key(request), inst.confirmation_digest(plan.unbound, plan.stored)
+            )
         values = inst.test_values(ws, plan)
     except inst.InstanceError as error:
         return _instance_error(error)

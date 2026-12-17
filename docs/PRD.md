@@ -192,7 +192,9 @@ Rules for the interface (each proven by a test):
   hand, and every instance of an install configured from files. Confirming a binding (in the interface,
   for a new instance, a changed URL, or a reference named in another instance) requires the
   administrator's password again, so neither a stolen session nor a hand edit can point a credential at
-  another host, not even through the Test button.
+  another host, not even through the Test button. A password given for a Test also counts, once, for a
+  Save from the same session within five minutes that binds exactly the credentials and origins that
+  Test sent: that Test has already sent them there.
 - Text from the services and the logs is rendered as text, never as HTML.
 - A content security policy without inline script, and `frame-ancestors 'none'`.
 - A change applies without a restart, except the bind address, port and URL base. Every MCParr process (the server, and any `mcparr --stdio`

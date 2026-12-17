@@ -45,6 +45,9 @@ heading to the next, as the notes of that version's GitHub Release.
   every session, the one that made the change included, so the page dropped to the login form. It
   still ends every other session; the one that made the change gets a new session id and CSRF token
   and stays signed in.
+- **One password for Test, then Save** (#102). A new instance asked for the administrator's
+  password at Test and again at Save. A Save from the same session within five minutes, of exactly
+  the credentials and addresses a password-confirmed Test sent, no longer asks again.
 
 ## 0.1.0
 
