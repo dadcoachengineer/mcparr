@@ -3,6 +3,7 @@ reported beside the others."""
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import httpx
@@ -284,6 +285,17 @@ async def test_a_title_is_found_across_the_stack() -> None:
     out = dumped(output) + output.text()
     for leak in ("/tv/", "/movies/", "someone@example.com", "/media/books/secret.epub"):
         assert leak not in out
+
+
+async def test_a_large_radarr_library_is_searched() -> None:
+    # Over the 16 MiB whole-response limit (#99): the library is read one movie at a time.
+    filler = [{"id": n, "title": f"Film {n}", "overview": "o" * 3000} for n in range(10, 6010)]
+    body = json.dumps(filler + MOVIES).encode()
+    assert len(body) > 16 * 1024 * 1024
+    output, _ = await run({"title": "expanse"}, rad=(RADARR, {"/api/v3/movie": body}))
+    radarr = next(s for s in output.sources if s.service == "radarr")
+    assert (radarr.state, radarr.matches) == ("ok", 1)
+    assert ("radarr", "8") in [(m.service, m.id) for m in output.matches]
 
 
 @pytest.mark.parametrize("title", ["AMELIE", "amélie", "Ame\u0301lie"])

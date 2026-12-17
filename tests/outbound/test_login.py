@@ -118,6 +118,26 @@ async def test_the_login_is_sent_once_before_the_first_read_and_its_cookie_after
     assert store.recorded == 0
 
 
+async def test_a_streamed_read_logs_in_first_and_sends_the_cookie() -> None:
+    sent: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        if request.url.path == "/login":
+            return ok(request)
+        return httpx.Response(200, json=[{"n": 1}, {"n": 2}])
+
+    seen: list[object] = []
+    c = ServiceClient(
+        "main", BASE, REQUESTS, transport=httpx.MockTransport(answer), login=gate(Store())
+    )
+    await c.send_each("status", seen.append)
+    await c.aclose()
+    assert seen == [{"n": 1}, {"n": 2}]
+    assert [r.url.path for r in sent] == ["/login", "/status"]
+    assert sent[1].headers["cookie"] == "S=fake-session-0000"
+
+
 async def test_two_reads_at_once_log_in_once() -> None:
     net, store = Net(), Store()
     c = client(net, gate(store))

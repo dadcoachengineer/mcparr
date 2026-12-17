@@ -680,3 +680,10 @@ async def test_a_container_in_detail_shows_its_pinned_digest() -> None:
 def test_a_digest_in_free_text_is_still_redacted() -> None:
     # Only the image field takes a digest out: the redactor itself is unchanged.
     assert redact(f"pulled example/app@{DIGEST}") == "pulled example/app@sha256:[REDACTED]"
+
+
+async def test_the_list_text_shows_the_digest_of_a_container_named_by_image_id() -> None:
+    output, _ = await call(
+        DOCKER, "docker_containers", {LIST: [summary("web", "running", Image=DIGEST)]}
+    )
+    assert output.text().endswith(f"Up 3 hours</>> ({DIGEST})")

@@ -18,6 +18,10 @@ heading to the next, as the notes of that version's GitHub Release.
 - **A long list is cut to fit, not refused** (#106). A list tool whose result passed the 256 KiB limit,
   at a `limit` its schema allows, answered only "the result is too large". It now returns as many
   items as fit, from the start, marked `truncated`.
+- **Title search works on a large library** (#99). Searching Radarr or Sonarr by title, and
+  `stack_find` and the titles of `seerr_requests`, read the whole library, and failed with
+  "response too large" past 16 MiB of JSON (about 5,300 movies). The library is now read one entry
+  at a time, keeping only what the search needs, up to 128 MiB.
 - **Image digests are shown** (#100). `docker_containers` and `docker_container` redacted the
   digest of an image pinned by digest, as they redact any long hex. A digest in Docker's own form,
   `sha256:` and 64 lower-case hex digits, after `@` or as an image id, is now returned whole in
