@@ -1,0 +1,557 @@
+"""Seerr: its request list (R1; no TMDB-backed, GitHub or mutating GET), projections (R4, R5), and
+titles from Sonarr's and Radarr's stored libraries only."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+import pytest
+from kind_harness import FAKE_KEY, FakeContext, call, dumped, tool
+from pydantic import ValidationError
+
+from mcparr.kinds import KINDS
+from mcparr.kinds import seerr as se
+from mcparr.kinds.radarr import RADARR
+from mcparr.kinds.seerr import REQUESTS, SEERR
+from mcparr.kinds.sonarr import SONARR
+from mcparr.outbound.client import ServiceClient
+from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.service import allowed_for
+from mcparr.tools.registry import ToolError
+from mcparr.web.tools import requests_of
+
+pytestmark = pytest.mark.anyio
+
+BASE = "http://192.0.2.10:5055"
+LEAKY = "user@example.com 192.0.2.77 http://203.0.113.5/x?apikey=fake-api-key-6666"
+LIST = "/api/v1/request"
+COUNT = "/api/v1/request/count"
+
+
+def user(**fields: Any) -> dict[str, Any]:
+    return {
+        "id": 7,
+        "email": "viewer@example.com",
+        "plexUsername": "viewer-plex",
+        "jellyfinUsername": None,
+        "username": None,
+        "userType": 1,
+        "plexId": 123456,
+        "avatar": "https://plex.tv/users/0000/avatar?c=1",
+        "permissions": 32,
+        "displayName": "Example Viewer",
+        **fields,
+    }
+
+
+def media(**fields: Any) -> dict[str, Any]:
+    return {
+        "id": 40,
+        "mediaType": "movie",
+        "tmdbId": 603,
+        "tvdbId": None,
+        "imdbId": "tt0000001",
+        "status": 5,
+        "status4k": 1,
+        "serviceId": 0,
+        "externalServiceId": 77,
+        "externalServiceSlug": "example-film",
+        "ratingKey": "4348",
+        "serviceUrl": "http://192.0.2.20:7878/movie/example-film",
+        "mediaUrl": "https://app.plex.tv/desktop#!/server/fake-machine-id-0000/details?key=x",
+        "iOSPlexUrl": "plex://preplay/?metadataKey=x&server=fake-machine-id-0000",
+        "tautulliUrl": "http://192.0.2.30:8181/info?rating_key=4348",
+        "jellyfinMediaId": None,
+        **fields,
+    }
+
+
+def request(**fields: Any) -> dict[str, Any]:
+    return {
+        "id": 12,
+        "status": 2,
+        "type": "movie",
+        "is4k": False,
+        "createdAt": "2026-12-01T10:00:00.000Z",
+        "updatedAt": "2026-12-02T11:00:00.000Z",
+        "serverId": 0,
+        "profileId": 4,
+        "profileName": "HD-1080p",
+        "rootFolder": "/media/movies",
+        "languageProfileId": None,
+        "tags": [3],
+        "isAutoRequest": False,
+        "media": media(),
+        "seasons": [],
+        "requestedBy": user(),
+        "modifiedBy": user(id=1, displayName="Admin", email="admin@example.com"),
+        "canRemove": True,
+        **fields,
+    }
+
+
+FILM = request()
+SHOW = request(
+    id=11,
+    type="tv",
+    status=1,
+    is4k=True,
+    media=media(mediaType="tv", tmdbId=1399, tvdbId=81189, status=2, status4k=3),
+    seasons=[{"id": 1, "seasonNumber": 1, "status": 1}, {"id": 2, "seasonNumber": 2, "status": 1}],
+    requestedBy=user(displayName="viewer@example.com"),  # Seerr falls back to the email
+)
+UNKNOWN_SHOW = request(
+    id=10,
+    type="tv",
+    status=3,
+    media=media(mediaType="tv", tmdbId=555, tvdbId=None, status=6),
+)
+LISTED = {
+    "pageInfo": {"pages": 5, "pageSize": 3, "results": 14, "page": 1},
+    "results": [FILM, SHOW, UNKNOWN_SHOW],
+    "serviceErrors": {"radarr": [{"id": 0, "name": "Radarr"}], "sonarr": []},
+}
+COUNTS = {
+    "total": 14,
+    "movie": 9,
+    "tv": 5,
+    "pending": 2,
+    "approved": 8,
+    "declined": 1,
+    "processing": 3,
+    "available": 5,
+    "completed": 3,
+}
+SERIES = [
+    {"id": 1, "title": "Example Show", "tvdbId": 81189, "tmdbId": 1399, "path": "/media/tv/x"},
+    {"id": 2, "title": f"Other {LEAKY}", "tvdbId": 99999, "tmdbId": 555, "path": "/media/tv/y"},
+]
+MOVIES = [{"id": 77, "title": "Example Film", "tmdbId": 603, "path": "/media/movies/x"}]
+
+
+def answers(**overrides: object) -> dict[str, object]:
+    return {LIST: LISTED, COUNT: COUNTS, **overrides}
+
+
+def libraries(series: object = SERIES, movies: object = MOVIES) -> dict[str, Any]:
+    return {
+        "tv": (SONARR, {"/api/v3/series": series}),
+        "films": (RADARR, {"/api/v3/movie": movies}),
+    }
+
+
+def fenced(service: str, field: str, value: str) -> str:
+    return f"<<untrusted:{service}.{field}>>{value}<</>>"
+
+
+# --- the request list (R1) -----------------------------------------------------------------------
+
+
+def test_the_request_list_is_exactly_these_reads() -> None:
+    assert {
+        (r.method, r.path, tuple(r.fixed_query.items()), tuple(sorted(r.free_query)))
+        for r in REQUESTS.rules
+    } == {
+        ("GET", "/api/v1/request/count", (), ()),
+        ("GET", "/api/v1/request", (("skip", "0"),), ("filter", "mediaType", "take")),
+    }
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "/api/v1/status",  # asks GitHub for updates
+        "/api/v1/status?checkUpdateAvailable=false",
+        "/api/v1/search?query=x",  # TMDB
+        "/api/v1/discover/movies",
+        "/api/v1/movie/603",
+        "/api/v1/tv/1399",
+        "/api/v1/person/1",
+        "/api/v1/collection/1",
+        "/api/v1/regions",
+        "/api/v1/media",
+        "/api/v1/request/12",
+        "/api/v1/settings/discover/reset",  # a GET that clears and rebuilds a table
+        "/api/v1/settings/main",
+        "/api/v1/settings/plex/users",
+        "/api/v1/auth/me",
+        "/api/v1/user",
+        "/api/v1/request?skip=10&take=5",
+        "/api/v1/request?skip=0&take=5&sortDirection=asc",
+        "/api/v1/request?skip=0&take=5&requestedBy=1",
+        "/api/v1/request?skip=0&take=5&sort=modified",
+        "/api/v1/request?take=5",
+        "/api/v1/request/count?x=1",
+        "/api/v1/request?skip=0&apikey=x",
+    ],
+)
+def test_any_other_request_is_refused(target: str) -> None:
+    with pytest.raises(RequestNotAllowed):
+        REQUESTS.match(httpx.Request("GET", f"{BASE}{target}"))
+
+
+def test_a_write_is_refused() -> None:
+    for method, path in (
+        ("POST", "/api/v1/request"),
+        ("DELETE", "/api/v1/request/12"),
+        ("POST", "/api/v1/request/12/approve"),
+    ):
+        with pytest.raises(RequestNotAllowed):
+            REQUESTS.match(httpx.Request(method, f"{BASE}{path}"))
+
+
+async def test_the_key_goes_in_a_header() -> None:
+    _, context = await call(SEERR, "seerr_request_counts", answers())
+    [sent] = context.sent
+    assert sent.headers["X-Api-Key"] == FAKE_KEY
+    assert FAKE_KEY not in str(sent.url)
+
+
+def test_the_kind_is_registered() -> None:
+    assert KINDS["seerr"] is SEERR
+    assert SEERR.schema.credential_parts == frozenset({"api_key"})
+    assert [t.name for t in SEERR.tools] == ["seerr_requests", "seerr_request_counts"]
+
+
+def test_requests_reads_only_sonarrs_and_radarrs_libraries() -> None:
+    spec = tool(SEERR, "seerr_requests")
+    assert allowed_for(spec, KINDS) == {
+        "seerr": frozenset({"requests"}),
+        "sonarr": frozenset({"library"}),
+        "radarr": frozenset({"library"}),
+    }
+    assert allowed_for(tool(SEERR, "seerr_request_counts"), KINDS) == {
+        "seerr": frozenset({"counts"})
+    }
+    listed = [(r["kind"], r["method"], r["path"]) for r in requests_of(spec, KINDS)]
+    assert listed == [
+        ("seerr", "GET", "/api/v1/request"),
+        ("sonarr", "GET", "/api/v3/series"),
+        ("radarr", "GET", "/api/v3/movie"),
+    ]
+
+
+async def test_a_borrowed_client_can_send_nothing_but_the_library() -> None:
+    context = FakeContext(SEERR, tool(SEERR, "seerr_requests"), answers(), others=libraries())
+    client = context.client("tv")
+    try:
+        for rule in ("status", "health", "series", "requests"):
+            with pytest.raises(RequestNotAllowed):
+                await client.send(rule)
+    finally:
+        await client.aclose()
+    counting = FakeContext(
+        SEERR, tool(SEERR, "seerr_request_counts"), answers(), others=libraries()
+    )
+    with pytest.raises(ToolError, match="does not read sonarr"):
+        counting.client("tv")
+
+
+# --- the probe -----------------------------------------------------------------------------------
+
+
+def make_client(answer: httpx.MockTransport) -> ServiceClient:
+    return ServiceClient(
+        "main",
+        BASE,
+        SEERR.narrowed(SEERR.probe_requests),
+        headers=SEERR.headers({"api_key": FAKE_KEY}),
+        transport=answer,
+    )
+
+
+async def test_the_probe_tests_the_key_and_reports_no_version() -> None:
+    sent: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.path)
+        return httpx.Response(200, json=COUNTS)
+
+    client = make_client(httpx.MockTransport(answer))
+    assert SEERR.probe is not None
+    assert (await SEERR.probe(client)).version is None
+    await client.aclose()
+    assert sent == [COUNT]
+
+
+@pytest.mark.parametrize(("status", "body"), [(403, {}), (200, [])])
+async def test_a_bad_probe_fails(status: int, body: object) -> None:
+    client = make_client(httpx.MockTransport(lambda _: httpx.Response(status, json=body)))
+    assert SEERR.probe is not None
+    with pytest.raises((ToolError, Exception)):
+        await SEERR.probe(client)
+    await client.aclose()
+
+
+# --- seerr_request_counts ------------------------------------------------------------------------
+
+
+async def test_counts() -> None:
+    output, _ = await call(SEERR, "seerr_request_counts", answers())
+    assert isinstance(output, se.Counts)
+    assert output.model_dump(exclude={"instance"}) == COUNTS
+    assert output.text() == (
+        "seerr main: 14 requests (movie 9, tv 5, pending 2, approved 8, declined 1, "
+        "processing 3, available 5, completed 3)"
+    )
+
+
+async def test_counts_out_of_shape_are_dropped() -> None:
+    odd = {**COUNTS, "total": "14", "movie": -1, "tv": True, "failed": 3}
+    output, _ = await call(SEERR, "seerr_request_counts", answers(**{COUNT: odd}))
+    assert isinstance(output, se.Counts)
+    assert (output.total, output.movie, output.tv, output.pending) == (None, None, None, 2)
+    assert "failed" not in dumped(output)
+
+
+# --- seerr_requests ------------------------------------------------------------------------------
+
+
+async def test_requests_are_projected_without_emails_addresses_or_paths() -> None:
+    output, context = await call(SEERR, "seerr_requests", answers(), {"limit": 3})
+    assert isinstance(output, se.Requests)
+    assert dict(context.sent[0].url.params) == {"skip": "0", "take": "3"}
+    film, show, unknown = output.requests
+    assert (film.request_id, film.type, film.status, film.is_4k, film.media_status) == (
+        12,
+        "movie",
+        "approved",
+        False,
+        "available",
+    )
+    assert (film.tmdb_id, film.tvdb_id, film.seasons) == (603, None, [])
+    assert film.requester == fenced("seerr", "request.requester", "Example Viewer")
+    assert (film.created, film.updated) == ("2026-12-01T10:00:00Z", "2026-12-02T11:00:00Z")
+    assert (show.status, show.is_4k, show.media_status, show.seasons) == (
+        "pending",
+        True,
+        "processing",
+        [1, 2],
+    )
+    assert (show.tmdb_id, show.tvdb_id) == (1399, 81189)
+    assert show.requester is not None
+    assert "viewer@example.com" not in show.requester
+    assert (unknown.status, unknown.media_status) == ("declined", "blocklisted_or_deleted")
+    assert (film.title, show.title, output.titles_unavailable) == (None, None, [])
+    assert (output.total, output.returned, output.truncated) == (14, 3, True)
+    text = dumped(output)
+    for secret in (
+        "example.com",
+        "viewer-plex",
+        "123456",
+        "avatar",
+        "/media/",
+        "192.0.2",
+        "fake-machine-id",
+        "HD-1080p",
+        "example-film",
+        "tt0000001",
+        "Admin",
+    ):
+        assert secret not in text, secret
+
+
+async def test_filters_are_sent_as_named() -> None:
+    _, context = await call(
+        SEERR,
+        "seerr_requests",
+        answers(),
+        {"filter": "processing", "media_type": "tv", "limit": 10},
+    )
+    assert dict(context.sent[0].url.params) == {
+        "skip": "0",
+        "take": "10",
+        "filter": "processing",
+        "mediaType": "tv",
+    }
+
+
+async def test_titles_come_from_sonarrs_and_radarrs_stored_libraries() -> None:
+    output, context = await call(SEERR, "seerr_requests", answers(), others=libraries())
+    assert isinstance(output, se.Requests)
+    film, show, unknown = output.requests
+    assert (film.title, film.title_from) == (fenced("radarr", "title", "Example Film"), "films")
+    assert (show.title, show.title_from) == (fenced("sonarr", "title", "Example Show"), "tv")
+    # No TVDB id: matched on its TMDB id, and the title is redacted and fenced.
+    assert unknown.title_from == "tv"
+    assert unknown.title is not None
+    assert unknown.title.startswith("<<untrusted:sonarr.title>>Other ")
+    assert "example.com" not in unknown.title
+    assert sorted((i, r.url.path) for i, r in context.read_from) == [
+        ("films", "/api/v3/movie"),
+        ("tv", "/api/v3/series"),
+    ]
+    assert "/media/" not in dumped(output)
+    assert "Example Film<</>> (approved), by" in output.text()
+
+
+async def test_a_tvdb_match_wins_over_a_tmdb_one() -> None:
+    series = [
+        {"title": "By TMDB", "tvdbId": 1, "tmdbId": 1399},
+        {"title": "By TVDB", "tvdbId": 81189, "tmdbId": 2},
+    ]
+    output, _ = await call(SEERR, "seerr_requests", answers(), others=libraries(series=series))
+    assert isinstance(output, se.Requests)
+    assert output.requests[1].title == fenced("sonarr", "title", "By TVDB")
+
+
+async def test_the_first_instance_that_has_a_title_gives_it() -> None:
+    others = {
+        "tv": (SONARR, {"/api/v3/series": [{"title": "First", "tvdbId": 81189}]}),
+        "tv-4k": (
+            SONARR,
+            {
+                "/api/v3/series": [
+                    {"title": "Second", "tvdbId": 81189},
+                    {"title": "Only here", "tmdbId": 555},
+                ]
+            },
+        ),
+    }
+    output, _ = await call(SEERR, "seerr_requests", answers(), others=others)
+    assert isinstance(output, se.Requests)
+    _, show, unknown = output.requests
+    assert (show.title, show.title_from) == (fenced("sonarr", "title", "First"), "tv")
+    assert (unknown.title, unknown.title_from) == (fenced("sonarr", "title", "Only here"), "tv-4k")
+
+
+async def test_a_library_is_read_only_when_a_request_needs_it() -> None:
+    only_films = {**LISTED, "results": [FILM]}
+    _, context = await call(
+        SEERR, "seerr_requests", answers(**{LIST: only_films}), others=libraries()
+    )
+    assert [i for i, _ in context.read_from] == ["films"]
+    none = {**LISTED, "results": []}
+    _, context = await call(SEERR, "seerr_requests", answers(**{LIST: none}), others=libraries())
+    assert context.read_from == []
+
+
+@pytest.mark.parametrize("bad", [None, {"records": []}, "x"])
+async def test_an_unreadable_library_costs_only_its_titles(bad: object) -> None:
+    output, _ = await call(SEERR, "seerr_requests", answers(), others=libraries(series=bad))
+    assert isinstance(output, se.Requests)
+    film, show, _ = output.requests
+    assert (film.title_from, show.title) == ("films", None)
+    assert output.titles_unavailable == ["tv"]
+
+
+async def test_library_entries_out_of_shape_give_no_title() -> None:
+    series = [
+        "x",
+        {"title": "Zero", "tvdbId": 0},
+        {"title": "Text id", "tvdbId": "81189"},
+        {"title": 5, "tvdbId": 81189},
+        {"title": "", "tmdbId": 1399},
+    ]
+    output, _ = await call(SEERR, "seerr_requests", answers(), others=libraries(series=series))
+    assert isinstance(output, se.Requests)
+    assert [r.title for r in output.requests[1:]] == [None, None]
+
+
+async def test_without_sonarr_or_radarr_there_are_no_titles() -> None:
+    output, context = await call(SEERR, "seerr_requests", answers())
+    assert isinstance(output, se.Requests)
+    assert all(r.title is None for r in output.requests)
+    assert context.read_from == []
+
+
+@pytest.mark.parametrize(
+    ("fields", "check"),
+    [
+        ({"status": 9}, lambda r: r.status is None),
+        ({"status": "2"}, lambda r: r.status is None),
+        ({"type": "music"}, lambda r: r.type is None),
+        ({"is4k": "true"}, lambda r: r.is_4k is False),
+        ({"media": None}, lambda r: (r.tmdb_id, r.media_status) == (None, None)),
+        ({"media": media(status=8)}, lambda r: r.media_status is None),
+        ({"media": media(tmdbId=0, tvdbId=-1)}, lambda r: (r.tmdb_id, r.tvdb_id) == (None, None)),
+        ({"requestedBy": None}, lambda r: r.requester is None),
+        (
+            {"requestedBy": user(displayName=LEAKY)},
+            lambda r: "192.0.2.77" not in (r.requester or ""),
+        ),
+        ({"id": 2**53}, lambda r: r.request_id is None),
+        ({"createdAt": "soon"}, lambda r: r.created is None),
+        ({"seasons": "x"}, lambda r: r.seasons == []),
+        (
+            {"seasons": [{"seasonNumber": -1}, {"seasonNumber": 0}, "x", {"seasonNumber": 10000}]},
+            lambda r: r.seasons == [0],
+        ),
+    ],
+)
+async def test_values_out_of_shape_are_dropped(fields: dict[str, Any], check: Any) -> None:
+    listed = {**LISTED, "results": [request(**fields)]}
+    output, _ = await call(SEERR, "seerr_requests", answers(**{LIST: listed}))
+    assert isinstance(output, se.Requests)
+    assert check(output.requests[0])
+
+
+async def test_seasons_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(se, "MAX_SEASONS", 1)
+    listed = {**LISTED, "results": [SHOW]}
+    output, _ = await call(SEERR, "seerr_requests", answers(**{LIST: listed}))
+    assert isinstance(output, se.Requests)
+    assert output.requests[0].seasons == [1]
+
+
+async def test_more_results_than_asked_are_cut_and_a_missing_total_is_counted() -> None:
+    listed = {"pageInfo": {}, "results": [FILM, SHOW, UNKNOWN_SHOW]}
+    output, _ = await call(SEERR, "seerr_requests", answers(**{LIST: listed}), {"limit": 2})
+    assert isinstance(output, se.Requests)
+    assert (output.total, output.returned, output.truncated) == (2, 2, False)
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"filter": "declined"},
+        {"filter": "ALL"},
+        {"media_type": "music"},
+        {"limit": 0},
+        {"limit": 501},
+    ],
+)
+async def test_request_arguments_are_closed(arguments: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        await call(SEERR, "seerr_requests", answers(), arguments)
+
+
+# --- shapes --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        [],
+        "x",
+        {"results": {}, "pageInfo": {}},
+        {"results": [], "pageInfo": []},
+        {"results": ["x"], "pageInfo": {}},
+        {"pageInfo": {}},
+    ],
+)
+async def test_a_list_out_of_shape_is_an_error(answer: object) -> None:
+    with pytest.raises(ToolError):
+        await call(SEERR, "seerr_requests", answers(**{LIST: answer}))
+
+
+@pytest.mark.parametrize("answer", [[], "x"])
+async def test_counts_out_of_shape_are_an_error(answer: object) -> None:
+    with pytest.raises(ToolError):
+        await call(SEERR, "seerr_request_counts", answers(**{COUNT: answer}))
+
+
+async def test_a_movie_never_takes_a_series_title_or_the_reverse() -> None:
+    series = [{"title": "A series", "tvdbId": 5, "tmdbId": 603}]
+    movies = [{"title": "A film", "tmdbId": 1399}, {"title": "Another", "tmdbId": 555}]
+    output, _ = await call(SEERR, "seerr_requests", answers(), others=libraries(series, movies))
+    assert isinstance(output, se.Requests)
+    assert [r.title for r in output.requests] == [None, None, None]
+
+
+async def test_a_library_holding_an_id_twice_gives_its_first_title() -> None:
+    movies = [{"title": "First", "tmdbId": 603}, {"title": "Second", "tmdbId": 603}]
+    output, _ = await call(SEERR, "seerr_requests", answers(), others=libraries(movies=movies))
+    assert isinstance(output, se.Requests)
+    assert output.requests[0].title == fenced("radarr", "title", "First")

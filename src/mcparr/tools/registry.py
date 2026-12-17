@@ -118,6 +118,9 @@ class ToolSpec:
     run: ToolFunction
     # The R1 rules this tool may send. Its client holds only these, so it can send nothing else.
     requests: tuple[str, ...] = ()
+    # Rules of other kinds this tool may also send, to read their stored data (a title for an
+    # id, say): pairs of a kind and its rule names. A client for such an instance holds only these.
+    reads: tuple[tuple[str, tuple[str, ...]], ...] = ()
     input_schema: Mapping[str, Any] = field(init=False, repr=False)
     output_schema: Mapping[str, Any] = field(init=False, repr=False)
 
@@ -128,6 +131,23 @@ class ToolSpec:
 
 class RegistryError(ValueError):
     """A tool breaks one of the registry's rules."""
+
+
+def check_reads(spec: ToolSpec, request_rules: Mapping[str, frozenset[str]]) -> None:
+    """A tool reads another kind only through named rules on that kind's own R1 list."""
+    seen: set[str] = set()
+    for kind, names in spec.reads:
+        if kind == spec.service or kind in seen:
+            raise RegistryError(f"{spec.name}: reads {kind} twice, or as its own service")
+        seen.add(kind)
+        rules = request_rules.get(kind, frozenset())
+        if not names or not rules:
+            raise RegistryError(f"{spec.name}: reads {kind} through no rule on an R1 list")
+        unknown = set(names) - rules
+        if unknown:
+            raise RegistryError(
+                f"{spec.name}: {kind} requests not on its R1 list: {sorted(unknown)}"
+            )
 
 
 def check_name(name: str) -> None:
@@ -229,6 +249,7 @@ class Registry:
             unknown = set(spec.requests) - rules
             if unknown:
                 raise RegistryError(f"{spec.name}: requests not on the R1 list: {sorted(unknown)}")
+            check_reads(spec, request_rules)
             tools[spec.name] = spec
         return cls(tools)
 

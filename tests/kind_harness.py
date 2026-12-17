@@ -36,6 +36,8 @@ def LOGIN_OK(_: httpx.Request) -> httpx.Response:
 
 
 type Answer = object | Callable[[httpx.Request], httpx.Response]
+# An instance of another kind a tool reads: its kind, and its answers by path.
+type Other = tuple[ServiceKind, Mapping[str, Answer]]
 
 
 class FakeContext(ToolContext):
@@ -46,8 +48,11 @@ class FakeContext(ToolContext):
         answers: Mapping[str, Answer],
         instances: Sequence[str] = ("main",),
         files: Sequence[Path] = (),
+        others: Mapping[str, Other] | None = None,
     ) -> None:
         self._kind = kind
+        self._others = dict(others or {})
+        self.read_from: list[tuple[str, httpx.Request]] = []
         self._files = list(files)
         self._tool = tool
         self._answers = answers
@@ -56,7 +61,9 @@ class FakeContext(ToolContext):
         self.rejected = False
 
     def instances(self, kind: str) -> list[str]:
-        return list(self._instances) if kind == self._kind.name else []
+        if kind == self._kind.name:
+            return list(self._instances)
+        return [name for name, (other, _) in self._others.items() if other.name == kind]
 
     def files(self, instance: str) -> list[Path]:
         if instance not in self._instances:
@@ -66,6 +73,8 @@ class FakeContext(ToolContext):
         return list(self._files)
 
     def client(self, instance: str) -> ServiceClient:
+        if instance in self._others:
+            return self._other_client(instance)
         if instance not in self._instances:
             raise ToolError(f"no enabled instance named {instance!r}")
         login: LoginGate | None = None
@@ -87,6 +96,25 @@ class FakeContext(ToolContext):
             login=login,
         )
 
+    def _other_client(self, instance: str) -> ServiceClient:
+        """As the server does: another kind's instance, holding only the rules the tool reads."""
+        kind, answers = self._others[instance]
+        names = dict(self._tool.reads).get(kind.name)
+        if not names:
+            raise ToolError(f"this tool does not read {kind.name} instances")
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            self.read_from.append((instance, request))
+            return respond(answers.get(request.url.path), request)
+
+        return ServiceClient(
+            instance,
+            BASE_URL,
+            kind.narrowed(names),
+            headers=kind.headers({part: FAKE_KEY for part in kind.schema.credential_parts}),
+            transport=httpx.MockTransport(handle),
+        )
+
     def _reject(self) -> None:
         self.rejected = True
 
@@ -101,14 +129,19 @@ class FakeContext(ToolContext):
         answer = self._answers.get(request.url.path)
         if answer is None and request.url.path == self._login_path():
             answer = LOGIN_OK
-        if answer is None:
-            return httpx.Response(404)
-        if callable(answer):
-            response: httpx.Response = answer(request)
-            return response
-        if isinstance(answer, bytes):
-            return httpx.Response(200, content=answer)
-        return httpx.Response(200, json=answer)
+        return respond(answer, request)
+
+
+def respond(answer: Answer | None, request: httpx.Request | None = None) -> httpx.Response:
+    if answer is None:
+        return httpx.Response(404)
+    if callable(answer):
+        assert request is not None
+        response: httpx.Response = answer(request)
+        return response
+    if isinstance(answer, bytes):
+        return httpx.Response(200, content=answer)
+    return httpx.Response(200, json=answer)
 
 
 def tool(kind: ServiceKind, name: str) -> ToolSpec:
@@ -122,9 +155,10 @@ async def call(
     arguments: Mapping[str, Any] | None = None,
     instances: Sequence[str] = ("main",),
     files: Sequence[Path] = (),
+    others: Mapping[str, Other] | None = None,
 ) -> tuple[ToolOutput, FakeContext]:
     spec = tool(kind, name)
-    context = FakeContext(kind, spec, answers, instances, files)
+    context = FakeContext(kind, spec, answers, instances, files, others)
     # As the server does: arguments arrive as JSON and are validated as JSON.
     model: BaseModel = spec.input_model.model_validate_json(json.dumps(dict(arguments or {})))
     output = await spec.run(context, model)

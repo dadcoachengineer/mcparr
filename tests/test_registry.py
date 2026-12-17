@@ -1,5 +1,6 @@
 """The tool registry's rules: R2 (no write tool), R3 (typed arguments), R7 (no settings tool)."""
 
+import dataclasses
 from enum import StrEnum
 from typing import Annotated, Any
 
@@ -8,7 +9,7 @@ from fake_kinds import FAKE_SERVICE_KINDS, Status, status
 from pydantic import Field
 
 from mcparr.kinds import KINDS
-from mcparr.service import _Context, build_registry
+from mcparr.service import _Context, allowed_for, build_registry
 from mcparr.tools.registry import (
     FREE_TEXT,
     Registry,
@@ -272,3 +273,45 @@ class Exclusive(ToolInput):
 
 def test_exclusive_integer_bounds_count() -> None:
     Registry.build([spec("fakearr_status", Exclusive)], RULES)
+
+
+# --- reading another kind's stored data ----------------------------------------------------------
+
+READ_RULES = {**RULES, "otherarr": frozenset({"library", "command"})}
+
+
+def reading(*reads: tuple[str, tuple[str, ...]]) -> ToolSpec:
+    return dataclasses.replace(spec("fakearr_status", Empty), reads=reads)
+
+
+def test_a_tool_may_read_another_kind_through_its_r1_rules() -> None:
+    registry = Registry.build([reading(("otherarr", ("library",)))], READ_RULES)
+    assert registry.tools["fakearr_status"].reads == (("otherarr", ("library",)),)
+
+
+@pytest.mark.parametrize(
+    ("reads", "message"),
+    [
+        (
+            (("otherarr", ("library", "search")),),
+            r"otherarr requests not on its R1 list: \['search'\]",
+        ),
+        ((("otherarr", ()),), "reads otherarr through no rule"),
+        ((("nosucharr", ("library",)),), "reads nosucharr through no rule"),
+        ((("fakearr", ("status",)),), "reads fakearr twice, or as its own service"),
+        ((("otherarr", ("library",)), ("otherarr", ("command",))), "reads otherarr twice"),
+    ],
+)
+def test_a_read_of_another_kind_off_its_list_stops_the_registry(
+    reads: tuple[tuple[str, tuple[str, ...]], ...], message: str
+) -> None:
+    with pytest.raises(RegistryError, match=message):
+        Registry.build([reading(*reads)], READ_RULES)
+
+
+def test_a_call_may_send_its_own_rules_and_those_it_reads() -> None:
+    allowed = allowed_for(reading(("otherarr", ("library",))), FAKE_SERVICE_KINDS)
+    assert allowed == {"fakearr": frozenset({"status"}), "otherarr": frozenset({"library"})}
+    assert allowed_for(spec("fakearr_status", Empty), FAKE_SERVICE_KINDS) == {
+        "fakearr": frozenset({"status"})
+    }

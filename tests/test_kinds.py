@@ -112,3 +112,14 @@ def test_the_context_gives_a_file_tool_only_its_instance_paths(tmp_path: Path) -
     )
     with pytest.raises(ToolError, match="does not read fakefile"):
         other.files("logs")
+
+
+def test_the_context_refuses_a_client_of_a_kind_the_tool_does_not_read(tmp_path: Path) -> None:
+    setup = make_setup(tmp_path, {"instances": [ARR]})
+    for allowed in ({"seerr": frozenset({"requests"})}, {"fakearr": frozenset()}):
+        context = _Context(
+            setup.service.runtime, setup.db, FAKE_SERVICE_KINDS, None, allowed, LoginLocks()
+        )
+        assert context.instances("fakearr") == ["main"]
+        with pytest.raises(ToolError, match="does not read fakearr"):
+            context.client("main")
