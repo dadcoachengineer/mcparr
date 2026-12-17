@@ -179,6 +179,8 @@ class QueueItem(ToolItem):
 
 
 class Queue(Paged):
+    items_field = "items"
+
     items: list[QueueItem]
 
     def text(self) -> str:
@@ -252,6 +254,8 @@ class HistoryItem(ToolItem):
 
 
 class History(Paged):
+    items_field = "items"
+
     items: list[HistoryItem]
 
     def text(self) -> str:
@@ -295,6 +299,8 @@ class MissingItem(ToolItem):
 
 
 class Missing(Paged):
+    items_field = "items"
+
     items: list[MissingItem]
 
     def text(self) -> str:
@@ -340,6 +346,8 @@ class CalendarItem(ToolItem):
 
 
 class Calendar(Paged):
+    items_field = "items"
+
     start: str
     end: str
     items: list[CalendarItem]
@@ -425,6 +433,8 @@ class Series(ToolItem):
 
 
 class Items(ToolOutput):
+    items_field = "items"
+
     instance: str
     total: int
     returned: int

@@ -135,6 +135,8 @@ class Counts(ToolItem):
 
 
 class Requests(Paged):
+    items_field = "requests"
+
     requests: list[Request]
     counts: Counts = Field(
         description="Requests by status group, of the type asked for, whatever the status asked for"

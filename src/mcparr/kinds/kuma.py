@@ -178,6 +178,8 @@ class Counts(ToolItem):
 
 
 class Monitors(Paged):
+    items_field = "monitors"
+
     counts: Counts = Field(
         description="The monitors in Kuma's metrics, by status (a paused monitor is not there)"
     )

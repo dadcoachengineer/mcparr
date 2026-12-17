@@ -185,6 +185,8 @@ class Request(ToolOutput):
 
 
 class Requests(Paged):
+    items_field = "requests"
+
     requests: list[Request]
     titles_unavailable: list[str] = Field(
         description="Sonarr and Radarr instances whose library could not be read for titles"

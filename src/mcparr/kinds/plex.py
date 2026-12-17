@@ -358,6 +358,8 @@ class RecentInput(PagedInput):
 
 
 class Recent(Paged):
+    items_field = "items"
+
     section_id: int | None
     items: list[Item]
 

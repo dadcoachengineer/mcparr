@@ -61,7 +61,8 @@ Stack managers such as Dockge get no tools of their own: the Docker module reads
 
 Names follow `<service>_<thing>`. A tool for a kind with several instances takes an `instance` argument.
 Each tool returns a fixed projection: a field not in its schema is not returned. Lists are paged (`limit`,
-default 50, maximum 500) and report `total`, `returned` and `truncated`.
+default 50, maximum 500) and report `total`, `returned` and `truncated`. A list whose result would pass
+the server's size limit is cut from the end to fit, and marked truncated, rather than refused.
 
 | Service | Tools |
 |---|---|

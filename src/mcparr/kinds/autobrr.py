@@ -288,6 +288,8 @@ class Filter(ToolItem):
 
 
 class Filters(Paged):
+    items_field = "items"
+
     items: list[Filter]
 
     def text(self) -> str:
@@ -433,6 +435,8 @@ class Release(ToolItem):
 
 
 class Releases(Paged):
+    items_field = "items"
+
     items: list[Release]
 
     def text(self) -> str:

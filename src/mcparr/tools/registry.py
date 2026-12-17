@@ -23,7 +23,7 @@ import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Final, Protocol
+from typing import Any, ClassVar, Final, Protocol, Self, get_origin
 
 from pydantic import BaseModel, ConfigDict
 
@@ -86,8 +86,21 @@ class ToolOutput(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    items_field: ClassVar[str | None] = None
+    """For a list result, the field that holds its items, in order of interest. Beside it, the
+    result has ``returned`` and ``truncated``, so the server can cut it to fit its size limit."""
+
     def text(self) -> str:
         raise NotImplementedError
+
+    def first(self, count: int) -> Self:
+        """This list result with only its first ``count`` items, marked truncated."""
+        if self.items_field is None:
+            raise TypeError(f"{type(self).__name__} is not a list result")
+        items = getattr(self, self.items_field)[:count]
+        return self.model_copy(
+            update={self.items_field: items, "returned": len(items), "truncated": True}
+        )
 
 
 def result_text(output: ToolOutput, structured: Mapping[str, Any]) -> str:
@@ -249,6 +262,21 @@ def check_input_schema(tool: str, schema: Mapping[str, Any]) -> None:
         _check_property(tool, name, resolved)
 
 
+def check_output_model(tool: str, model: type[ToolOutput]) -> None:
+    """A list result names its items field, so the server can cut it to fit (#106)."""
+    fields = model.model_fields
+    listed = {"returned", "truncated"} <= set(fields)
+    if model.items_field is None:
+        if listed:
+            raise RegistryError(f"{tool}: a result with returned and truncated names its items")
+        return
+    items = fields.get(model.items_field)
+    if not listed or items is None or get_origin(items.annotation) is not list:
+        raise RegistryError(
+            f"{tool}: items_field names a list beside returned and truncated in a list result"
+        )
+
+
 @dataclass(frozen=True)
 class Registry:
     """Every tool MCParr has, checked. Which are offered depends on the config's allowlist."""
@@ -272,6 +300,7 @@ class Registry:
             if not spec.name.startswith(f"{spec.service}_"):
                 raise RegistryError(f"{spec.name}: a tool name starts with its service")
             check_input_schema(spec.name, spec.input_schema)
+            check_output_model(spec.name, spec.output_model)
             rules = request_rules.get(spec.service, frozenset())
             # A tool of a kind that is also read from files may send nothing: its client then
             # holds no rule at all, so it can only read the instance's files.
