@@ -140,6 +140,13 @@ The interface's Instances page edits `config.yaml` and the credential file for y
   until it is fixed by hand.
 - A credential entered in the form is kept in the credential file, and is never shown again; the
   form only says that one is set. A credential can also name an environment variable or a file.
+- The form has two modes, switched by **Show advanced** on the Instances page and kept in the
+  browser. **Basic**, the default, shows each credential as one labelled field (API key, or user
+  name and password) whose value MCParr stores; an optional field left empty stays not set. A
+  credential that comes from an environment variable or a file is shown there, not changed, and a
+  Save keeps it. **Advanced** adds the choice of source for each credential: stored by MCParr, an
+  environment variable, a file, or (for an optional part) not set. The mode changes only the form:
+  `config.yaml` accepts every source either way.
 - A credential is sent only to an address you have confirmed for it. Saving a new instance, a new
   URL, a new name or a newly stored credential asks for your password again, and so does Test
   when the address is not yet confirmed. Test confirms nothing itself, but the password you gave it

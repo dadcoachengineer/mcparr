@@ -14,10 +14,20 @@ const SAVED = {
   confirmed: true,
 };
 
-async function open(page: Page, fake: FakeInstances): Promise<void> {
+// Most of these tests are about credential sources, so they open the form in Advanced mode; the
+// default, Basic, is tested on its own below.
+async function open(
+  page: Page,
+  fake: FakeInstances,
+  mode: "basic" | "advanced" = "advanced",
+): Promise<void> {
   await fake.install(page);
   await logIn(page);
+  await page.evaluate((advanced) => {
+    window.localStorage.setItem("mcparr.instances.advanced", String(advanced));
+  }, mode === "advanced");
   await page.goto("./#/instances");
+  await page.reload();
 }
 
 async function edit(page: Page, name = "main") {
@@ -375,5 +385,86 @@ test("a Save after a Test the password confirmed, with the same values, asks no 
     ["POST", "instances/test", undefined],
     ["POST", "instances/test", PASSWORD],
     ["PUT", "instances/main", undefined],
+  ]);
+});
+
+// --- Basic and Advanced (#108) -------------------------------------------------------------------
+
+test("Basic mode shows each credential as a labelled field and stores what is typed", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  await open(page, fake, "basic");
+  await expect(page.getByRole("button", { name: "Show advanced" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await page.getByRole("button", { name: "Add instance" }).click();
+  await page.getByRole("button", { name: "fakearr" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add fakearr" });
+  await expect(dialog.getByLabel("Source")).toHaveCount(0);
+  await expect(dialog.getByLabel("User name (optional)")).toHaveAttribute("type", "text");
+  await dialog.getByLabel("Name", { exact: true }).fill("main");
+  await dialog.getByLabel("URL").fill(URL);
+  await dialog.getByLabel("API key").fill(SECRET);
+  // Typed and cleared, an optional part never set stays not set.
+  await dialog.getByLabel("User name (optional)").fill("someone");
+  await dialog.getByLabel("User name (optional)").fill("");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await dialog.getByLabel("Your password").fill(PASSWORD);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  const saved = fake.writes().at(-1)?.body?.["instance"] as Record<string, unknown>;
+  expect(saved["credential"]).toEqual({ api_key: { source: "stored", value: SECRET } });
+});
+
+test("Basic mode keeps a stored value already set when its field is left empty", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  fake.instances = [SAVED];
+  await open(page, fake, "basic");
+  const dialog = await edit(page);
+  await expect(dialog.getByLabel("API key")).toHaveAttribute(
+    "placeholder",
+    "set; type to replace it",
+  );
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  expect(sent(fake, 0)["credential"]).toEqual({ api_key: { source: "stored" } });
+});
+
+test("Basic mode shows an environment reference, and a Save keeps it", async ({ page }) => {
+  const fake = new FakeInstances();
+  fake.instances = [
+    { ...SAVED, credential: { api_key: { source: "env", env: "ARR_API_KEY" } } },
+  ];
+  await open(page, fake, "basic");
+  const dialog = await edit(page);
+  await expect(
+    dialog.getByText("API key: from the environment variable ARR_API_KEY. Show advanced to change it."),
+  ).toBeVisible();
+  await expect(dialog.getByLabel("API key")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  expect(sent(fake, 0)["credential"]).toEqual({ api_key: { source: "env", env: "ARR_API_KEY" } });
+});
+
+test("the Advanced switch offers every source, and is kept in this browser", async ({ page }) => {
+  const fake = new FakeInstances();
+  await open(page, fake, "basic");
+  const toggle = page.getByRole("button", { name: "Show advanced" });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await page.reload();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Add instance" }).click();
+  await page.getByRole("button", { name: "fakearr" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add fakearr" });
+  const source = dialog.getByRole("group", { name: "API key" }).getByLabel("Source");
+  await expect(source.locator("option")).toHaveText([
+    "Stored by MCParr",
+    "Environment variable",
+    "File",
   ]);
 });
