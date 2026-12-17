@@ -305,18 +305,21 @@ code {
 
 /* --- cards, tables and forms ----------------------------------------------------------------- */
 
+/* A section of a page: flat on the page, under a heading with a rule, as the Servarr apps lay out
+   their settings and status pages. */
 .card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 16px;
-  margin-bottom: 16px;
+  margin-bottom: 30px;
 }
 
-.card h2 {
-  margin: 0 0 12px;
-  font-size: 15px;
-  font-weight: 600;
+.card h2,
+.form legend {
+  width: 100%;
+  margin: 0 0 16px;
+  padding: 0 0 6px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-strong);
+  font-size: 21px;
+  font-weight: 300;
 }
 
 .table {
@@ -333,8 +336,8 @@ code {
 }
 
 .table th {
-  color: var(--muted);
-  font-weight: 600;
+  color: var(--text-strong);
+  font-weight: 500;
 }
 
 .table tbody tr:hover {
@@ -571,26 +574,36 @@ label.inline {
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: 12px;
 }
+.card-grid {
+  gap: 20px;
+}
 .instance-card {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
-  padding: 14px 16px;
-  background: var(--surface);
+  padding: 10px 16px 14px;
+  border: 1px solid transparent;
+  background: var(--surface-alt);
+  box-shadow: 0 0 10px 1px rgb(0 0 0 / 35%);
   color: var(--text);
   text-align: left;
 }
+:root[data-theme="light"] .instance-card {
+  box-shadow: 0 0 8px rgb(0 0 0 / 12%);
+}
 .instance-card:hover:not(:disabled) {
-  border-color: var(--accent);
+  border-color: var(--brand);
 }
 .instance-name {
-  font-weight: 600;
-  font-size: 15px;
+  color: var(--text-strong);
+  font-weight: 300;
+  font-size: 22px;
 }
 .instance-kind,
 .instance-url {
   color: var(--muted);
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 .pills {
@@ -598,20 +611,23 @@ label.inline {
   gap: 6px;
   min-height: 20px;
 }
+.pills {
+  margin-top: 6px;
+}
 .pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 0 8px;
-  border-radius: 10px;
-  background: var(--surface-alt);
-  border: 1px solid var(--border);
-  color: var(--muted);
+  padding: 1px 6px;
+  border-radius: 2px;
+  background: var(--muted);
+  color: #1b1b1b;
   font-size: 11px;
+  font-weight: 500;
 }
 .pill-warning {
-  border-color: var(--warning);
-  color: var(--warning);
+  background: var(--warning);
+  color: #ffffff;
 }
 .modal-backdrop {
   position: fixed;
@@ -620,36 +636,39 @@ label.inline {
   align-items: flex-start;
   justify-content: center;
   padding: 48px 16px;
-  background: rgb(0 0 0 / 55%);
+  background: rgb(0 0 0 / 60%);
   overflow-y: auto;
   z-index: 10;
 }
 .modal {
-  width: min(560px, 100%);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  width: min(760px, 100%);
+  background: var(--modal);
+  border-radius: 6px;
+  box-shadow: 0 0 20px rgb(0 0 0 / 50%);
 }
 .modal-header,
 .modal-footer {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 12px 16px;
+  gap: 10px;
+  padding: 15px 30px;
 }
 .modal-header {
   border-bottom: 1px solid var(--border);
 }
 .modal-header h2 {
   margin: 0;
-  font-size: 16px;
+  color: var(--text-strong);
+  font-size: 18px;
+  font-weight: 400;
 }
 .modal-header .icon-button {
   margin-left: auto;
-  color: var(--text);
+  margin-right: -10px;
+  color: var(--muted);
 }
 .modal-body {
-  padding: 16px;
+  padding: 30px;
 }
 .modal-footer {
   border-top: 1px solid var(--border);
@@ -657,37 +676,92 @@ label.inline {
 .spacer {
   flex: 1;
 }
+/* A form: each field on a row, its label in a column to the left of the input, and any hint
+   under the input; stacked on a narrow screen. */
 .form {
+  --label-width: 220px;
+  --label-gap: 20px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
+}
+.modal .form {
+  --label-width: 160px;
 }
 .form fieldset {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin: 0;
-  padding: 10px 12px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  gap: 14px;
+  min-width: 0;
+  margin: 0 0 10px;
+  padding: 0;
+  border: 0;
 }
 .form legend {
-  padding: 0 4px;
-  color: var(--text);
+  float: left;
+  font-size: 17px;
+  font-weight: 400;
+}
+.form legend + * {
+  clear: left;
+}
+.form label:not(.checkbox, .inline) {
+  display: grid;
+  grid-template-columns: var(--label-width) minmax(0, 1fr);
+  align-items: center;
+  gap: 4px var(--label-gap);
+  color: var(--text-strong);
+  font-weight: 500;
+  text-align: right;
+}
+.form label:not(.checkbox, .inline) > * {
+  grid-column: 2;
+  font-weight: 400;
+  text-align: left;
+}
+.form label:not(.checkbox, .inline) > textarea {
+  align-self: start;
+}
+.form label.checkbox,
+.form .form-actions {
+  padding-left: calc(var(--label-width) + var(--label-gap));
+}
+.form .hint {
+  font-size: 13px;
+}
+.form label label.checkbox {
+  padding-left: 0;
+  justify-self: start;
+}
+.form fieldset > legend {
+  margin-bottom: 2px;
 }
 label.checkbox {
   flex-direction: row;
   align-items: center;
   gap: 8px;
+  color: var(--text-strong);
+}
+@media (width <= 768px) {
+  .form label:not(.checkbox, .inline) {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    text-align: left;
+  }
+  .form label.checkbox,
+  .form .form-actions {
+    padding-left: 0;
+  }
 }
 textarea {
   font: inherit;
-  font-family: ui-monospace, monospace;
+  font-family: "Ubuntu Mono", Menlo, Monaco, Consolas, monospace;
   color: var(--text);
-  background: var(--bg);
-  border: 1px solid var(--border);
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
   border-radius: var(--radius);
-  padding: 6px 8px;
+  padding: 6px 12px;
 }
 button.danger {
   border-color: var(--error);
@@ -757,7 +831,7 @@ button.danger {
 /* --- Settings --- */
 
 .form.settings {
-  max-width: 640px;
+  max-width: 860px;
 }
 .form-actions {
   display: flex;
