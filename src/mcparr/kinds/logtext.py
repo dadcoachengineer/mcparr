@@ -6,7 +6,9 @@ qbit_manage (MIT; ``modules/logs.py`` at v5.0.0) took its logger from Kometa (MI
     [<YYYY-MM-DD HH:MM:SS,mmm>] [<file>:<line>]   [<LEVEL>]   | <message, padded> |
 
 Each logs a message with a newline as several lines, and every line after the first has 65
-spaces in place of the time and the file, so it matches no record: a message cannot forge one.
+spaces in place of the time and the file, so it matches no record. Kometa makes one exception: a
+later line that starts with a bar gets a full prefix of its own, so in its log a message can make
+records (:mod:`mcparr.kinds.kometa` reads only the structure of a run's end, for that reason).
 """
 
 from __future__ import annotations

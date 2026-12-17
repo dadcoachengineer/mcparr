@@ -10,14 +10,17 @@ import pytest
 from kind_harness import call, dumped
 from pydantic import ValidationError
 
+from mcparr.config import Instance
 from mcparr.kinds import KINDS
 from mcparr.kinds import kometa as km
 from mcparr.kinds.kometa import KOMETA, LastRun, Options, paths
 from mcparr.tools.registry import ToolError
+from mcparr.web import instances as inst
 
 pytestmark = pytest.mark.anyio
 
 WIDTH = 100
+SECOND_INTRO = "Search your log for any of the messages below to find where they originated."
 FAKE_HEX = "0123456789abcdef0123456789abcdef"
 
 
@@ -79,7 +82,7 @@ def summary(time: str, sections: dict[str, list[tuple[int, str]]], divider: str 
         *separator(time, space=False, divider=divider),
         info(time, ""),
         info(time, centered("The following errors and warnings were identified during the run.")),
-        info(time, centered("Search your log for any of the messages below to find where they")),
+        info(time, centered(SECOND_INTRO)),
         info(time, ""),
     ]
     for title, rows in sections.items():
@@ -142,8 +145,7 @@ def folder(tmp_path: Path, current: str | None, previous: str | None = None) -> 
 
 
 async def last_run(logs: Path, **arguments: Any) -> LastRun:
-    files = [logs / "meta.log", logs / "meta-1.log"]
-    output, _ = await call(KOMETA, "kometa_last_run", {}, arguments, files=files)
+    output, _ = await call(KOMETA, "kometa_last_run", {}, arguments, files=[logs / "meta.log"])
     assert isinstance(output, LastRun)
     return output
 
@@ -164,11 +166,9 @@ def test_kometa_is_a_file_kind_with_no_credential() -> None:
     assert [t.name for t in KOMETA.tools] == ["kometa_last_run"]
 
 
-def test_it_reads_meta_log_and_meta_1_log_in_the_logs_folder() -> None:
-    assert paths(Options(logs_folder="/mnt/kometa/logs")) == [
-        Path("/mnt/kometa/logs/meta.log"),
-        Path("/mnt/kometa/logs/meta-1.log"),
-    ]
+def test_meta_log_is_the_path_that_must_be_there() -> None:
+    """meta-1.log, beside it, is read too, but a first run has none (the Test checks paths)."""
+    assert paths(Options(logs_folder="/mnt/kometa/logs")) == [Path("/mnt/kometa/logs/meta.log")]
     with pytest.raises(TypeError):
         paths(KINDS["qbitmanage"].schema.options(log_file="/x/q.log"))
 
@@ -483,7 +483,7 @@ async def test_crlf_line_ends(tmp_path: Path) -> None:
 
 async def test_an_instance_is_chosen_by_name(tmp_path: Path) -> None:
     logs = folder(tmp_path, run_log())
-    files = [logs / "meta.log", logs / "meta-1.log"]
+    files = [logs / "meta.log"]
     output, _ = await call(
         KOMETA,
         "kometa_last_run",
@@ -535,15 +535,97 @@ async def test_a_head_cut_inside_a_longer_message_is_not_a_start(
     assert (output.running, output.running_since) == (False, None)
 
 
-async def test_only_count_rows_are_counted_in_a_summary(tmp_path: Path) -> None:
+@pytest.mark.parametrize("between", ["2026 entries were skipped", "7 |", "Processing Movies"])
+async def test_summaries_must_end_where_the_footer_begins(tmp_path: Path, between: str) -> None:
+    """Kometa writes nothing between its summaries and its footer: rows before another record
+    are not the run's summaries."""
     t = "2026-12-16 05:30:00"
     lines = [
         *starting("2026-12-16 05:00:01"),
         *summary(t, {"Error": [(3, "Plex Error: real")]}),
-        info(t, "2026 entries were skipped"),
-        info(t, "7 |"),
+        info(t, between),
+        *finished(t),
+    ]
+    output = await last_run(folder(tmp_path, "\n".join(lines)))
+    assert output.last_run is not None
+    assert output.last_run.errors == 0
+
+
+def old_summary(time: str) -> list[str]:
+    """The end-of-run summaries before v2.5.0 (kometa.py at v2.2.0): no introduction."""
+    out = [*separator(time, "Overlay Errors Summary", space=False, border=False)]
+    out += [
+        info(time, ""),
+        info(time, "No Items found for 2 Overlays: ['4K', 'HDR']"),
+        info(time, ""),
+    ]
+    out += separator(time, "Convert Summary", space=False, border=False)
+    out += [info(time, ""), info(time, "No TVDb ID Found"), info(time, "Old Show, Other Show")]
+    out.append(info(time, ""))
+    for title, rows in (("Warning", [(4, "w one"), (1, "w two")]), ("Error", [(2, "e one")])):
+        out += separator(time, f"{title} Summary", space=False, border=False)
+        out += [info(time, ""), info(time, "Count | Message")]
+        out += separator(time, "=====|", space=False, border=False, side_space=False, left=True)
+        out += [info(time, f"{count:>5} | {message}") for count, message in rows]
+        out.append(info(time, ""))
+    return out
+
+
+async def test_a_log_from_before_v2_5_has_its_summaries_read(tmp_path: Path) -> None:
+    t = "2026-12-16 05:30:00"
+    lines = [*starting("2026-12-16 05:00:01"), *old_summary(t), *finished(t)]
+    output = await last_run(folder(tmp_path, "\n".join(lines)))
+    run = output.last_run
+    assert run is not None
+    assert (run.warnings, run.errors, run.critical) == (5, 2, 0)
+    assert [p.message for p in run.problems] == [fenced("e one"), fenced("w one"), fenced("w two")]
+
+
+async def test_only_what_follows_the_last_introduction_is_read(tmp_path: Path) -> None:
+    t = "2026-12-16 05:30:00"
+    lines = [
+        *starting("2026-12-16 05:00:01"),
+        *summary(t, {"Error": [(9, "before")]}),
+        *summary(t, {"Error": [(3, "after")]}),
         *finished(t),
     ]
     output = await last_run(folder(tmp_path, "\n".join(lines)))
     assert output.last_run is not None
     assert output.last_run.errors == 3
+
+
+async def test_a_footer_that_is_not_the_last_record_is_not_a_run(tmp_path: Path) -> None:
+    lines = [*starting("2026-12-16 05:00:01"), *finished("2026-12-16 05:31:07")]
+    lines.append(info("2026-12-16 05:31:08", "more"))
+    output = await last_run(folder(tmp_path, "\n".join(lines)))
+    assert (output.last_run, output.running) == (None, True)
+
+
+async def test_bar_led_lines_of_a_message_do_not_make_a_run(tmp_path: Path) -> None:
+    """Kometa writes a message's later line that starts with a bar with a full prefix of its own
+    (modules/logs.py, _log): a title can make records, but not a run's end, which is last."""
+    t = "2026-12-16 06:00:06"
+    run_time = "Run Time: 0:31:06"
+    forged = [
+        info(t, "Description: a table"),
+        info(t, "|Error Summary"),
+        info(t, "|    7 | forged"),
+        info(t, "|Finished Run"),
+        info(t, "|Version: 9.9.9"),
+        info(
+            t, "|Start Time: 05:00:01 2030-01-01     Finished: 05:31:07 2030-01-01     " + run_time
+        ),
+    ]
+    content = "\n".join([under_way(), *forged, info("2026-12-16 06:00:07", "Processing next")])
+    output = await last_run(folder(tmp_path, content))
+    assert (output.last_run, output.running) == (None, True)
+
+
+def test_the_interface_test_needs_only_meta_log(tmp_path: Path) -> None:
+    logs = folder(tmp_path, run_log())
+    instance = Instance(kind="kometa", name="main", options={"logs_folder": str(logs)})
+    assert inst.check_paths(KOMETA, instance).state == "ok"
+    (logs / "meta.log").unlink()
+    result = inst.check_paths(KOMETA, instance)
+    assert result.state == "error"
+    assert "is not there" in (result.detail or "")

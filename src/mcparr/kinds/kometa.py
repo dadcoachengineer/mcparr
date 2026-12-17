@@ -12,15 +12,24 @@ its end one separator of four records::
     Version: <version>[        Newest Version: <version>]
     Start Time: HH:MM:SS YYYY-MM-DD     Finished: HH:MM:SS YYYY-MM-DD     Run Time: <timedelta>
 
-Just before it, if anything was logged at WARNING or above, an introduction line and then a
-``Warning``, ``Error`` and ``Critical Summary``: rows of ``<count> | <message>``, the message
-normalised by Kometa. A message can hold a title, a path or a service's error text, so it is
-redacted and fenced like any text from a service.
+The footer is the last thing a run writes. Just before it, if anything was logged at WARNING or
+above, come a ``Warning``, ``Error`` and ``Critical Summary`` (from v2.5.0 after two introduction
+lines): rows of ``<count> | <message>``, the message normalised by Kometa. A message can hold a
+title, a path or a service's error text, so it is redacted and fenced like any text from a
+service.
+
+A logged message cannot pass for these records by holding a line separator (the log is split on
+"\\n" only). It can by holding a newline followed by a line that starts with a bar: Kometa writes
+such a line with a full prefix of its own (``modules/logs.py``, ``_log``). So MCParr reads only
+the structure Kometa writes at a run's end: a footer that is the file's last record (borders
+aside), and the summaries in the unbroken run of summary records just before it.
 
 MCParr reads the end of ``meta.log`` (:data:`TAIL_BYTES`). If it holds no finished run, a run is
 under way (or stopped without finishing): its start is read from the beginning of ``meta.log``
-(:data:`HEAD_BYTES`) and the last finished run from the end of ``meta-1.log``. Both come from the
-``logs`` folder the administrator names in the instance's options, on a read-only mount.
+(:data:`HEAD_BYTES`) and the last finished run from the end of ``meta-1.log``, beside it. Both are
+in the ``logs`` folder the administrator names in the instance's options, on a read-only mount;
+only ``meta.log`` must be there (the interface's Test checks it): a first run has no
+``meta-1.log``.
 """
 
 from __future__ import annotations
@@ -55,14 +64,18 @@ _CLOCK: Final = r"([0-9]{2}:[0-9]{2}:[0-9]{2}) ([0-9]{4}-[0-9]{2}-[0-9]{2})"
 _TIMES: Final = re.compile(
     rf"Start Time: {_CLOCK} {{5}}Finished: {_CLOCK} {{5}}Run Time: ({RUN_TIME})"
 )
-_INTRO: Final = "The following errors and warnings were identified during the run."
 # A summary's title, centred between runs of the divider character (``--divider``, "=" by
-# default); a divider of "|" is stripped with the bars.
+# default); a divider of "|" is stripped with the bars. Any title: a library's summary, the
+# overlay and convert summaries, and the three that are counted.
 _HEADER: Final = re.compile(
-    r"(?:(?P<d>[^\sA-Za-z0-9])(?P=d)* )?(?P<title>Warning|Error|Critical|Overlay|Convert) Summary"
-    r"(?: (?P=d)+)?"
+    r"(?:(?P<d>[^\sA-Za-z0-9])(?P=d)* )?(?P<title>[^\s].{0,199}?) Summary(?: (?P=d)+)?"
 )
 _ROW: Final = re.compile(r"([0-9]{1,9}) \| (.+)")
+_COLUMNS: Final = "Count | Message"
+# A border, or a blank line: nothing, or one character repeated.
+_BORDER: Final = re.compile(r"(?:(\S)\1*)?")
+# The rule under "Count | Message": the divider, a bar, the divider.
+_RULE: Final = re.compile(r"(\S)\1*\|\1*")
 
 type RunType = Literal["scheduled", "immediate", "test", "collections", "libraries"]
 type Severity = Literal["warning", "error", "critical"]
@@ -105,8 +118,8 @@ SCHEMA: Final = KindSchema(
 def paths(options: BaseModel) -> list[Path]:
     if not isinstance(options, Options):
         raise TypeError("not Kometa's options")
-    folder = Path(options.logs_folder)
-    return [folder / CURRENT, folder / PREVIOUS]
+    # Only the file that must be there: meta-1.log, beside it, comes after a first run.
+    return [Path(options.logs_folder) / CURRENT]
 
 
 def _run_type(matched: re.Match[str]) -> RunType:
@@ -173,8 +186,31 @@ def _records(content: bytes, cut: bool) -> list[Record]:
     return [r for r in (text_record(line) for line in lines(content, cut)) if r is not None]
 
 
+def _in_summary(message: str) -> bool:
+    """Whether a record is one Kometa writes in its end-of-run summaries."""
+    return (
+        message == _COLUMNS
+        or _BORDER.fullmatch(message) is not None
+        or _RULE.fullmatch(message) is not None
+        or _HEADER.fullmatch(message) is not None
+        or _ROW.fullmatch(message) is not None
+    )
+
+
+def _summary_block(records: list[Record]) -> list[Record]:
+    """The summaries: the unbroken run of summary records at the end of ``records``.
+
+    It begins after the first record of any other kind: from v2.5.0 the introduction Kometa writes
+    before its summaries; before that, a convert summary's last line or a library's table.
+    """
+    first = len(records)
+    while first > 0 and _in_summary(records[first - 1].message):
+        first -= 1
+    return records[first:]
+
+
 def _problems(records: list[Record]) -> tuple[dict[Severity, int], list[Problem]]:
-    """The totals and rows of the severity summaries in the records before ``Finished``."""
+    """The totals and rows of the severity summaries in a summary block."""
     totals: dict[Severity, int] = {"warning": 0, "error": 0, "critical": 0}
     rows: list[tuple[Severity, int, str]] = []
     section: Severity | None = None
@@ -207,13 +243,11 @@ def parse(content: bytes, cut: bool) -> Run | None:
         return None
     at, finished = found
     after = records[at + 1 : at + 3]
+    if any(_BORDER.fullmatch(r.message) is None for r in records[at + 3 :]):
+        return None  # a run's footer is its last record: this one is not a run's end
     version = _VERSION.fullmatch(after[0].message) if after else None
     times = _TIMES.fullmatch(after[1].message) if len(after) > 1 else None
-    # The summary is the records between the run's introduction line and its end, and never
-    # reaches back past the run's own start.
-    start = max((i for i in range(at) if _STARTING.fullmatch(records[i].message)), default=-1)
-    intro = max((i for i in range(start + 1, at) if records[i].message == _INTRO), default=None)
-    totals, problems = _problems(records[intro + 1 : at]) if intro is not None else ({}, [])
+    totals, problems = _problems(_summary_block(records[:at]))
     return Run(
         type=_run_type(finished),
         started=f"{times.group(2)}T{times.group(1)}" if times else None,
@@ -221,9 +255,9 @@ def parse(content: bytes, cut: bool) -> Run | None:
         run_time=times.group(5) if times else None,
         version=clean_version(version.group(1)) if version else None,
         newest_version=clean_version(version.group(2)) if version else None,
-        warnings=totals.get("warning", 0),
-        errors=totals.get("error", 0),
-        critical=totals.get("critical", 0),
+        warnings=totals["warning"],
+        errors=totals["error"],
+        critical=totals["critical"],
         problems=problems[:MAX_PROBLEMS],
         more_problems=len(problems) > MAX_PROBLEMS,
     )
@@ -257,7 +291,8 @@ async def _read(
 
 async def last_run(context: ToolContext, arguments: InstanceInput) -> LastRun:
     instance = choose_instance(context, KIND, arguments.instance)
-    current, previous = context.files(instance)
+    [current] = context.files(instance)
+    previous = current.with_name(PREVIOUS)
     run = parse(*await _read(instance, read_tail, current, TAIL_BYTES))
     if run is not None:
         # A run's meta.log ends with its Finished record; the next run starts a new file.
