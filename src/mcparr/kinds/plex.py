@@ -54,6 +54,7 @@ from mcparr.kinds.common import (
     flag,
     fold,
     get_json,
+    number,
     text,
     whole,
     word,
@@ -66,6 +67,7 @@ KIND: Final = "plex"
 MAX_LIBRARIES: Final = 200
 MAX_SESSIONS: Final = 100
 MAX_EXTERNAL_IDS: Final = 10
+MAX_MEDIA: Final = 5
 
 _PAGE: Final = {"X-Plex-Container-Start": "0"}
 _SIZE: Final = frozenset({"X-Plex-Container-Size"})
@@ -420,6 +422,56 @@ class ItemInput(InstanceInput):
     rating_key: int = Field(ge=1, le=999_999_999, description="The item's id (its rating key)")
 
 
+class MediaVersion(ToolItem):
+    """One version of an item's media, as Plex's database has it; never its file's path."""
+
+    duration_seconds: float | None = Field(description="Its running time, as the container says")
+    size_bytes: int | None = Field(description="The size of its files together")
+    container: str | None
+    bitrate: int | None = Field(
+        description="Its overall bitrate, as Plex reports it: Plex does not document the unit"
+    )
+    video_codec: str | None
+    video_resolution: str | None = Field(description="Plex's label: sd, 480, 720, 1080, 4k...")
+    width: int | None
+    height: int | None
+    video_bitrate: int | None = Field(description="The video stream's bitrate, in Plex's unit")
+    video_frame_rate: float | None = Field(description="The video stream's frames per second")
+
+
+def _positive(value: object) -> int | None:
+    found = _id(value)
+    return found if found is not None and found > 0 else None
+
+
+def _video_stream(parts: list[dict[str, Any]], instance: str) -> dict[str, Any]:
+    for part in parts:
+        for stream in _items(part, "Stream", instance):
+            if _id(stream.get("streamType")) == 1:
+                return stream
+    return {}
+
+
+def _media(media: Mapping[str, Any], instance: str) -> MediaVersion:
+    parts = _items(media, "Part", instance)
+    sizes = [_id(part.get("size")) for part in parts]
+    stream = _video_stream(parts, instance)
+    duration = _positive(media.get("duration"))
+    rate = number(stream.get("frameRate"))
+    return MediaVersion(
+        duration_seconds=round(duration / 1000, 2) if duration is not None else None,
+        size_bytes=sum(s for s in sizes if s is not None) if sizes and None not in sizes else None,
+        container=word(media.get("container"), max_length=20),
+        bitrate=_positive(media.get("bitrate")),
+        video_codec=word(media.get("videoCodec"), max_length=20),
+        video_resolution=word(media.get("videoResolution"), max_length=20),
+        width=_positive(media.get("width")),
+        height=_positive(media.get("height")),
+        video_bitrate=_positive(stream.get("bitrate")),
+        video_frame_rate=round(rate, 3) if rate is not None and 0 < rate < 1000 else None,
+    )
+
+
 class ItemDetail(ToolOutput):
     instance: str
     item: Item
@@ -433,6 +485,10 @@ class ItemDetail(ToolOutput):
     agent: str | None = Field(description="Its library section's agent (an item has none)")
     external_ids: list[str] = Field(description="imdb://, tmdb:// and tvdb:// ids")
     updated: str | None
+    media: list[MediaVersion] = Field(
+        description="Each version of its media (an episode or film may have several): running "
+        "time, size, codec, resolution and bitrates. Plex gives no frame count"
+    )
 
     def text(self) -> str:
         return (
@@ -472,6 +528,7 @@ async def item(context: ToolContext, arguments: ItemInput) -> ItemDetail:
         agent=agent,
         external_ids=external[:MAX_EXTERNAL_IDS],
         updated=_epoch(meta.get("updatedAt")),
+        media=[_media(m, instance) for m in _items(meta, "Media", instance)[:MAX_MEDIA]],
     )
 
 

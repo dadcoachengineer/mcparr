@@ -787,3 +787,142 @@ async def test_collection_arguments_are_closed(name: str, arguments: dict[str, A
 )
 def test_a_smart_flag_is_a_boolean_or_its_digit(value: object, expected: bool | None) -> None:
     assert px._bit(value) is expected
+
+
+# --- plex_item: media (#118) ---------------------------------------------------------------------
+
+VERSIONS = [
+    {
+        "id": 1,
+        "duration": 1306050,
+        "bitrate": 4495,
+        "container": "mkv",
+        "videoCodec": "hevc",
+        "videoResolution": "1080",
+        "width": 1920,
+        "height": 1080,
+        "videoFrameRate": "24p",
+        "Part": [
+            {
+                "id": 11,
+                "key": "/library/parts/11/1765900800/file.mkv",
+                "file": "/media/tv/Example Show/Season 2/x.mkv",
+                "size": 733884416,
+                "Stream": [
+                    {"streamType": 2, "codec": "aac", "bitrate": 128},
+                    {"streamType": "1", "codec": "hevc", "bitrate": 1490, "frameRate": 23.976},
+                ],
+            }
+        ],
+    },
+    {
+        "duration": "x",
+        "bitrate": -5,
+        "container": f"mkv {LEAKY}",
+        "width": True,
+        "Part": [
+            {"size": 100, "file": "/media/other/y.mkv"},
+            {"file": "/media/other/z.mkv"},  # no size: the total is unknown
+        ],
+    },
+]
+
+
+async def test_an_items_media_gives_its_running_time_size_and_bitrates() -> None:
+    meta = {**ITEM["MediaContainer"]["Metadata"][0], "Media": VERSIONS}
+    answer = container(size=1, Metadata=[meta])
+    output, _ = await call(
+        PLEX, "plex_item", answers(**{"/library/metadata/4348": answer}), {"rating_key": 4348}
+    )
+    assert isinstance(output, px.ItemDetail)
+    first, second = output.media
+    assert first.model_dump() == {
+        "duration_seconds": 1306.05,
+        "size_bytes": 733884416,
+        "container": "mkv",
+        "bitrate": 4495,
+        "video_codec": "hevc",
+        "video_resolution": "1080",
+        "width": 1920,
+        "height": 1080,
+        "video_bitrate": 1490,
+        "video_frame_rate": 23.976,
+    }
+    assert second.model_dump() == {
+        "duration_seconds": None,
+        "size_bytes": None,
+        "container": None,
+        "bitrate": None,
+        "video_codec": None,
+        "video_resolution": None,
+        "width": None,
+        "height": None,
+        "video_bitrate": None,
+        "video_frame_rate": None,
+    }
+    out = dumped(output)
+    for leak in ("/media", "/library/parts", "file.mkv", "user@example.com"):
+        assert leak not in out
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [
+        ({"Part": [{"size": 100}, {"size": "200"}]}, {"size_bytes": 300}),
+        ({"Part": []}, {"size_bytes": None}),
+        ({"duration": 0, "bitrate": 0}, {"duration_seconds": None, "bitrate": None}),
+        ({"duration": 1306051}, {"duration_seconds": 1306.05}),
+        (
+            {"Part": [{"Stream": [{"streamType": 1, "frameRate": 0}]}]},
+            {"video_frame_rate": None},
+        ),
+        (
+            {"Part": [{"Stream": [{"streamType": 1, "frameRate": 1000}]}]},
+            {"video_frame_rate": None},
+        ),
+        (
+            {"Part": [{"Stream": [{"streamType": 1, "frameRate": "23.976"}]}]},
+            {"video_frame_rate": None},
+        ),
+        (
+            # The first video stream counts, from whichever part holds it.
+            {
+                "Part": [
+                    {"Stream": [{"streamType": 2, "bitrate": 128}]},
+                    {
+                        "Stream": [
+                            {"streamType": 1, "bitrate": 900},
+                            {"streamType": 1, "bitrate": 5},
+                        ]
+                    },
+                ]
+            },
+            {"video_bitrate": 900},
+        ),
+    ],
+)
+def test_a_media_version_reads_only_what_it_can_trust(
+    version: dict[str, Any], expected: dict[str, object]
+) -> None:
+    found = px._media(version, "main").model_dump()
+    assert {key: found[key] for key in expected} == expected
+
+
+async def test_an_item_keeps_at_most_five_media_versions() -> None:
+    meta = {**ITEM["MediaContainer"]["Metadata"][0], "Media": [VERSIONS[0]] * 7}
+    answer = container(size=1, Metadata=[meta])
+    output, _ = await call(
+        PLEX, "plex_item", answers(**{"/library/metadata/4348": answer}), {"rating_key": 4348}
+    )
+    assert isinstance(output, px.ItemDetail)
+    assert len(output.media) == px.MAX_MEDIA
+
+
+@pytest.mark.parametrize("media", [{"x": 1}, "x", [{"Part": {"file": "/media/x.mkv"}}]])
+async def test_media_out_of_shape_is_an_error(media: object) -> None:
+    meta = {**ITEM["MediaContainer"]["Metadata"][0], "Media": media}
+    answer = container(size=1, Metadata=[meta])
+    with pytest.raises(ToolError):
+        await call(
+            PLEX, "plex_item", answers(**{"/library/metadata/4348": answer}), {"rating_key": 4348}
+        )

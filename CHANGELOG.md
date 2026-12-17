@@ -63,6 +63,10 @@ heading to the next, as the notes of that version's GitHub Release.
   job gives the frames decoded, the running time reached and their ratio (`implied_fps`), so a
   file that has lost most of its video, while the container still reports its full length, shows
   as a ratio far below its frame rate.
+- **Media fields in `plex_item`** (part of #118). Each version of an item's media gives its
+  running time, size, container, codec, resolution, and the overall and video bitrates and frame
+  rate, from the request `plex_item` already sends, to set beside a short decode that `tdarr_job`
+  shows.
 
 ## 0.1.0
 
