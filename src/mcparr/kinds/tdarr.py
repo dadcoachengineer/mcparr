@@ -160,6 +160,15 @@ _REPORT_NAME: Final = re.compile(
 )
 _ERROR: Final = re.compile(r"\b(?:error|errors|failed|failure)\b", re.IGNORECASE)
 _ETA: Final = re.compile(r"[0-9]{1,4}(?::[0-9]{2}){1,2}")
+# What a report line can carry that the README rules out, and is reduced before it is returned:
+# Tdarr's own file record, the job, node and worker that wrote the line, and folder paths.
+_FILE_RECORD: Final = re.compile(r"fileVfileVersionLogJSONString:.*", re.DOTALL)
+_WRITER: Final = re.compile(r"(?:[A-Za-z0-9_-]{1,64}:)?Node\[[^\]\n]*\]:Worker\[[^\]\n]*\]:\s*")
+_NAMED: Final = re.compile(r"\b(Node|Worker)\[[^\]\n]*\]")
+_QUOTED_PATH: Final = re.compile(r"""(["'])((?:[A-Za-z]:)?[\\/][^"'\n]*)\1""")
+_FOLDERS: Final = re.compile(
+    r"(?<![\w.:/\\-])(?:[A-Za-z]:)?[\\/](?:[^\s\\/\"'<>]+[\\/])+(?=[^\s\\/\"'<>])"
+)
 # Epoch times later than this are taken as milliseconds: in seconds it is the year 5138.
 _MILLISECONDS: Final = 10**11
 _EARLIEST: Final = datetime(2000, 1, 1, tzinfo=UTC).timestamp()
@@ -654,12 +663,30 @@ async def _report(client: ServiceClient, job_id: str) -> dict[str, Any]:
     return as_dict(answer, KIND, client.instance)
 
 
+def _last_part(path: str) -> str:
+    """The last part of ``path``: a file's name, or a folder's own name."""
+    parts = [part for part in re.split(r"[\\/]", path) if part]
+    return parts[-1] if parts else ""
+
+
+def _reduced(line: str) -> str:
+    """``line`` without what the README says is never returned: Tdarr's file-record JSON, the
+    job, node and worker that wrote it, and the folders of any path (only its last part is kept).
+    A path with spaces is found only in quotes; unquoted, its folders up to a space may remain."""
+    line = _FILE_RECORD.sub("[Tdarr's file record left out]", line)
+    line = _WRITER.sub("", line)
+    line = _NAMED.sub(r"\1[]", line)
+    line = _QUOTED_PATH.sub(lambda m: f"{m[1]}{_last_part(m[2])}{m[1]}", line)
+    return _FOLDERS.sub("", line)
+
+
 def _lines(report: dict[str, Any]) -> list[str]:
-    """The end of a report's text, its blank lines left out."""
+    """The end of a report's text, reduced (see :func:`_reduced`), its blank lines left out."""
     body = report.get("text")
     if not isinstance(body, str):
         return []
-    return [line.strip() for line in body.splitlines()[-MAX_SCANNED_LINES:] if line.strip()]
+    lines = (_reduced(line).strip() for line in body.splitlines()[-MAX_SCANNED_LINES:])
+    return [line for line in lines if line]
 
 
 def _error(lines: list[str]) -> str | None:

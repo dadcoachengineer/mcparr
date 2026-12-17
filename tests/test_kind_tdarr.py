@@ -1385,21 +1385,29 @@ async def test_one_files_jobs_latest_first() -> None:
         "lines": [
             fenced("report.line", line)
             for line in (
-                "2025-12-06T05:46:40.000Z fp:Node[node-busy-1]:Worker[w]:Job start",
-                'Running: ffmpeg -i "/media/shows/Example Show/Example Show S01E02.mkv" out.mkv',
+                "2025-12-06T05:46:40.000Z Job start",
+                'Running: ffmpeg -i "Example Show S01E02.mkv" out.mkv',
                 "Plugin log: notify [REDACTED-EMAIL] [REDACTED-IP] "
                 "http://[REDACTED-IP]/x?apikey=[REDACTED]",
                 "No errors in stream 0:1",
                 "[hevc @ 0x55d0] Error while decoding stream #0:0: Invalid data found",
                 "Conversion failed!",
-                "2025-12-06T05:47:40.000Z fp:Node[node-busy-1]:Worker[w]:Job end",
+                "2025-12-06T05:47:40.000Z Job end",
             )
         ],
         "lines_truncated": False,
     }
     assert old.error == fenced("report.error", "old report: everything failed")
     out = dumped(output)
-    for secret in ("/app/server", "download", "BusyNode", "user@example.com", "203.0.113.5"):
+    for secret in (
+        "/app/server",
+        "download",
+        "BusyNode",
+        "node-busy-1",
+        "/media",
+        "user@example.com",
+        "203.0.113.5",
+    ):
         assert secret not in out
     assert "2 job reports for fp-show-2" in output.text()
 
@@ -1411,9 +1419,7 @@ async def test_jobs_and_lines_are_bounded() -> None:
     assert [r.url.path for r in context.sent if r.method == "GET"] == [report_path("job-new")]
     assert (output.total, output.truncated) == (2, True)
     [new] = output.jobs
-    assert new.lines == [
-        fenced("report.line", "2025-12-06T05:47:40.000Z fp:Node[node-busy-1]:Worker[w]:Job end")
-    ]
+    assert new.lines == [fenced("report.line", "2025-12-06T05:47:40.000Z Job end")]
     assert new.lines_truncated
     assert new.error == fenced("report.error", "Conversion failed!")  # found beyond the lines shown
 
@@ -1529,3 +1535,72 @@ async def test_the_budget_stops_at_the_first_line_that_does_not_fit(
     [job] = output.jobs
     assert job.lines == short[1:]  # contiguous from the end: short 1 is not taken after a gap
     assert job.lines_truncated  # cut by the budget, though fewer lines than asked for
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        # The writer of a line: its job, node and worker.
+        (
+            "2025-12-06T05:46:40.000Z job-1:Node[example-node]:Worker[brave-fox]:Job start",
+            "2025-12-06T05:46:40.000Z Job start",
+        ),
+        ("Worker[brave-fox] on Node[example-node] stopped", "Worker[] on Node[] stopped"),
+        # A quoted path keeps only its last part, with spaces and on Windows too.
+        (
+            'Error encountered when processing "/media/TV/Example Show/Season 01/Ep 1.mkv"',
+            'Error encountered when processing "Ep 1.mkv"',
+        ),
+        ("copy 'C:\\Media\\Films\\Film.mkv' failed", "copy 'Film.mkv' failed"),
+        ('a folder "/media/shows/"', 'a folder "shows"'),
+        # An unquoted path without spaces too.
+        ("-i /mnt/cache/work-dir/file.mkv -o D:\\out\\x.mkv", "-i file.mkv -o x.mkv"),
+        # Tdarr's file record, with its own paths and library id, is left out whole.
+        (
+            'Health check error fileVfileVersionLogJSONString:{"lastCliCommand":"",'
+            '"sourceFile":{"_id":"/media/a/b.mkv","DB":"lib-1"}}',
+            "Health check error [Tdarr's file record left out]",
+        ),
+        # What is not a path is kept.
+        (
+            "see http://example.org/a/b, 12/05/2024, a/b/c, ./rel/x and 1/2",
+            "see http://example.org/a/b, 12/05/2024, a/b/c, ./rel/x and 1/2",
+        ),
+        (
+            "[hevc @ 0x55d0] Error while decoding stream #0:0",
+            "[hevc @ 0x55d0] Error while decoding stream #0:0",
+        ),
+    ],
+)
+async def test_report_lines_lose_their_writer_folders_and_file_record(
+    line: str, expected: str
+) -> None:
+    text = f"{line}\nConversion failed!"
+    answers = failed_answers()
+    answers[report_path("job-new")] = report("job-new", text=text)
+    output, _ = await call(TDARR, "tdarr_job", answers, {"footprint_id": "fp-show-2", "jobs": 1})
+    assert isinstance(output, td.Jobs)
+    assert output.jobs[0].lines == [
+        fenced("report.line", expected),
+        fenced("report.line", "Conversion failed!"),
+    ]
+
+
+async def test_an_error_line_is_reduced_as_report_lines_are() -> None:
+    text = (
+        "2025-12-06T05:46:40.000Z job-1:Node[example-node]:Worker[brave-fox]:"
+        'Error encountered when processing "/media/tv/Show/Season 01/Ep.mkv" '
+        'fileVfileVersionLogJSONString:{"sourceFile":{"_id":"/media/tv/Show/Ep.mkv"}}'
+    )
+    answers = failed_answers()
+    answers[report_path("job-new")] = report("job-new", text=text)
+    output, _ = await call(TDARR, "tdarr_job", answers, {"footprint_id": "fp-show-2", "jobs": 1})
+    assert isinstance(output, td.Jobs)
+    assert output.jobs[0].error == fenced(
+        "report.error",
+        '2025-12-06T05:46:40.000Z Error encountered when processing "Ep.mkv" '
+        "[Tdarr's file record left out]",
+    )
+    out = dumped(output)
+    for leak in ("/media", "example-node", "brave-fox", "sourceFile", "Season 01"):
+        assert leak not in out

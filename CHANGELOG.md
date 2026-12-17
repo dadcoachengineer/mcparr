@@ -18,6 +18,10 @@ heading to the next, as the notes of that version's GitHub Release.
 - **A long list is cut to fit, not refused** (#106). A list tool whose result passed the 256 KiB limit,
   at a `limit` its schema allows, answered only "the result is too large". It now returns as many
   items as fit, from the start, marked `truncated`.
+- **Tdarr report lines lose folders, node names and file records** (#105). The error line of
+  `tdarr_failed` and `tdarr_job`, and `tdarr_job`'s report lines, could carry a file's full path,
+  the node and worker that wrote them, and a piece of Tdarr's file record. A path now keeps only its
+  last part, the node and worker names are removed, and the file record is left out.
 
 ## 0.1.0
 
