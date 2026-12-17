@@ -97,7 +97,8 @@ def build_registry(kinds: Mapping[str, ServiceKind], stack_sources: StackSources
     for kind in kinds.values():
         specs.extend(kind.tools)
     rules = {name: kind.rule_names for name, kind in kinds.items()}
-    return Registry.build(specs, rules)
+    files = frozenset(name for name, kind in kinds.items() if kind.paths is not None)
+    return Registry.build(specs, rules, files)
 
 
 class _Context:

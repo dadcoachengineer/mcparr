@@ -232,9 +232,13 @@ class Registry:
 
     @classmethod
     def build(
-        cls, specs: Iterable[ToolSpec], request_rules: Mapping[str, frozenset[str]]
+        cls,
+        specs: Iterable[ToolSpec],
+        request_rules: Mapping[str, frozenset[str]],
+        file_kinds: frozenset[str] = frozenset(),
     ) -> Registry:
-        """Check and index ``specs``. ``request_rules`` maps a service to its R1 rule names."""
+        """Check and index ``specs``. ``request_rules`` maps a service to its R1 rule names;
+        ``file_kinds`` names the services that are also read from files."""
         tools: dict[str, ToolSpec] = {}
         for spec in specs:
             if spec.name in tools:
@@ -244,7 +248,9 @@ class Registry:
                 raise RegistryError(f"{spec.name}: a tool name starts with its service")
             check_input_schema(spec.name, spec.input_schema)
             rules = request_rules.get(spec.service, frozenset())
-            if rules and not spec.requests:
+            # A tool of a kind that is also read from files may send nothing: its client then
+            # holds no rule at all, so it can only read the instance's files.
+            if rules and not spec.requests and spec.service not in file_kinds:
                 raise RegistryError(f"{spec.name}: a tool names the R1 requests it sends")
             unknown = set(spec.requests) - rules
             if unknown:

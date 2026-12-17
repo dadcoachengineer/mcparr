@@ -22,6 +22,18 @@ Automated renders and caches on request; ``/opds/search/<term>``, which reads ``
 server variable that not every server sets; the metadata search, which asks external providers;
 and the updater, which asks GitHub.
 
+``calibreweb_ingest`` sends no request. It lists Calibre-Web Automated's ingest folder (v4.0.8,
+``root/etc/s6-overlay/s6-rc.d/cwa-ingest-service/run`` and ``scripts/ingest_processor.py``) from a
+read-only mount the administrator names in the instance's options: each regular file's path in the
+folder, size and modified time, at most :data:`INGEST_DEPTH` subfolders down and
+:data:`INGEST_ENTRIES` entries, following no link. Calibre-Web Automated watches the folder and its
+subfolders, and after processing a file it usually removes it: it keeps, for example, files of a
+format its settings ignore, and one it timed out waiting on. A name ending in one of its temporary
+suffixes (``.crdownload``, ``.download``, ``.part``, ``.uploading``, ``.temp``) is reported as
+partial, and its ``.cwa.json`` and ``.cwa.failed.json`` manifests as manifests. Its processing
+state is in its config folder, which MCParr does not read, so a file being imported is not told
+from one waiting. Paths are redacted and fenced like any text from a service.
+
 A feed is parsed with ``defusedxml``, refusing any DTD, entity or external reference. A book's
 comment text, tags, series, ratings, custom columns and links are never returned.
 """
@@ -29,16 +41,21 @@ comment text, tags, series, ratings, custom columns and links are never returned
 from __future__ import annotations
 
 import base64
+import json
 import re
-from collections.abc import Mapping
-from typing import Annotated, Final
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Annotated, Final, Literal
 from xml.etree.ElementTree import Element, ParseError
 
+import anyio.to_thread
 from defusedxml import DefusedXmlException
 from defusedxml.ElementTree import fromstring
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from mcparr.config import KindSchema
+from mcparr.files import FoundFile, walk_files
 from mcparr.kinds.base import Probe, ServiceKind
 from mcparr.kinds.common import (
     InstanceInput,
@@ -52,7 +69,6 @@ from mcparr.kinds.common import (
     when,
     whole,
 )
-from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.tools.registry import (
@@ -66,13 +82,48 @@ from mcparr.tools.registry import (
 )
 
 KIND: Final = "calibreweb"
+# The ingest folder is walked this many subfolders down, and no further than this many entries.
+INGEST_DEPTH: Final = 8
+INGEST_ENTRIES: Final = 20_000
+# What one listing may take of the result (the rest of a page is left out, and said to be).
+INGEST_BUDGET: Final = 192 * 1024
+# Endings Calibre-Web Automated v4.0.8 treats as a file still being written (its ingest service's
+# TEMP_SUFFIXES, and "temp" in its ingest processor), and its own manifests.
+_PARTIAL: Final = tuple(f".{s}" for s in ("crdownload", "download", "part", "uploading", "temp"))
+_MANIFEST: Final = (".cwa.json", ".cwa.failed.json")
+
+
+class Options(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ingest_folder: Annotated[
+        str | None,
+        Field(
+            min_length=2,
+            max_length=1024,
+            pattern=r"^/[^\x00-\x1f\x7f]*$",
+            title="Ingest folder",
+            description=(
+                "Calibre-Web Automated only, for calibreweb_ingest: the absolute path of its "
+                "ingest folder on a read-only mount. Leave it empty if there is none"
+            ),
+        ),
+    ] = None
+
 
 SCHEMA: Final = KindSchema(
     name=KIND,
     credential_parts=frozenset({"username", "password"}),
     required_parts=frozenset({"username", "password"}),
-    options=NoOptions,
+    options=Options,
 )
+
+
+def paths(options: BaseModel) -> list[Path]:
+    if not isinstance(options, Options):
+        raise TypeError("not Calibre-Web's options")
+    return [Path(options.ingest_folder)] if options.ingest_folder is not None else []
+
 
 REQUESTS: Final = RequestList(
     kind=KIND,
@@ -281,6 +332,105 @@ async def find(context: ToolContext, arguments: FindInput) -> Books:
     )
 
 
+class IngestFile(ToolItem):
+    name: str = Field(description="Its path inside the ingest folder")
+    size: int = Field(description="Its size in bytes")
+    modified: str | None = Field(description="When it last changed")
+    state: Literal["file", "partial", "manifest"] = Field(
+        description="partial: a name Calibre-Web Automated takes for a file still being written; "
+        "manifest: Calibre-Web Automated's own note about a file; file: any other file"
+    )
+
+
+class Ingest(Paged):
+    files: list[IngestFile] = Field(description="The files, the longest unchanged first")
+    partial: int = Field(description="How many of all the files are partial")
+    manifests: int = Field(description="How many of all the files are manifests")
+    complete: bool = Field(
+        description="False if part of the folder was not listed: too many entries, subfolders "
+        "too deep, or a subfolder that could not be read"
+    )
+
+    def text(self) -> str:
+        head = f"{KIND} {self.instance}: {self.total} files in the ingest folder"
+        if self.partial or self.manifests:
+            head += f" ({self.partial} partial, {self.manifests} manifests)"
+        if not self.complete:
+            head += "; part of the folder was not listed"
+        lines = [head]
+        lines.extend(
+            f"{f.name}: {f.size} bytes, {f.state}, changed {f.modified or '?'}" for f in self.files
+        )
+        if self.truncated:
+            lines.append(f"(showing {self.returned} of {self.total})")
+        return "\n".join(lines)
+
+
+def _state(name: str) -> Literal["file", "partial", "manifest"]:
+    if name.endswith(_MANIFEST):
+        return "manifest"
+    return "partial" if name.endswith(_PARTIAL) else "file"
+
+
+def _modified(seconds: float) -> str | None:
+    try:
+        moment = datetime.fromtimestamp(seconds, tz=UTC)
+    except (OverflowError, OSError, ValueError):
+        return None
+    return moment.isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _shown(parts: Sequence[str]) -> str:
+    """A path from the folder, as text: a name the file system could not decode is replaced."""
+    joined = "/".join(parts)
+    return joined.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+
+
+async def ingest(context: ToolContext, arguments: PagedInput) -> Ingest:
+    instance = choose_instance(context, KIND, arguments.instance)
+    folders = context.files(instance)
+    if not folders:
+        raise ToolError(f"{KIND} instance {instance!r} has no ingest folder set")
+    [folder] = folders
+    try:
+        found, complete = await anyio.to_thread.run_sync(
+            walk_files, folder, INGEST_DEPTH, INGEST_ENTRIES
+        )
+    except OSError as error:
+        name = type(error).__name__
+        raise ToolError(
+            f"{KIND} instance {instance!r}: its ingest folder cannot be read ({name})"
+        ) from None
+    states = [_state(f.parts[-1]) for f in found]
+    ordered: list[tuple[FoundFile, Literal["file", "partial", "manifest"]]] = sorted(
+        zip(found, states, strict=True), key=lambda pair: (pair[0].modified, pair[0].parts)
+    )
+    shown: list[IngestFile] = []
+    budget = INGEST_BUDGET
+    for entry, state in ordered[: arguments.limit]:
+        item = IngestFile(
+            name=text(KIND, "ingest.file", _shown(entry.parts)) or "",
+            size=entry.size,
+            modified=_modified(entry.modified),
+            state=state,
+        )
+        cost = len(json.dumps(item.model_dump())) + 2
+        if cost > budget:
+            break
+        budget -= cost
+        shown.append(item)
+    return Ingest(
+        instance=instance,
+        total=len(found),
+        returned=len(shown),
+        truncated=len(shown) < len(found) or not complete,
+        files=shown,
+        partial=states.count("partial"),
+        manifests=states.count("manifest"),
+        complete=complete,
+    )
+
+
 TOOLS: Final = (
     ToolSpec(
         name="calibreweb_find",
@@ -315,6 +465,18 @@ TOOLS: Final = (
         run=stats,
         requests=("stats",),
     ),
+    ToolSpec(
+        name="calibreweb_ingest",
+        title="Calibre-Web ingest folder",
+        description="The files in Calibre-Web Automated's ingest folder, from a read-only mount: "
+        "each file's path in the folder, size and last change, the longest unchanged first, and "
+        "whether its name marks it as still being written or as Calibre-Web Automated's own "
+        "manifest. Calibre-Web Automated usually removes a file once it has processed it.",
+        service=KIND,
+        input_model=PagedInput,
+        output_model=Ingest,
+        run=ingest,
+    ),
 )
 
 CALIBREWEB: Final = ServiceKind(
@@ -324,4 +486,5 @@ CALIBREWEB: Final = ServiceKind(
     probe_requests=("stats",),
     headers=headers,
     tools=TOOLS,
+    paths=paths,
 )

@@ -219,6 +219,13 @@ def test_a_bad_tool_stops_the_registry() -> None:
 def test_a_service_tool_names_its_requests() -> None:
     with pytest.raises(RegistryError, match="names the R1 requests"):
         Registry.build([spec("fakearr_status", Empty, requests=())], RULES)
+    # A kind that is also read from files may have a tool that sends nothing.
+    built = Registry.build(
+        [spec("fakearr_status", Empty, requests=())], RULES, frozenset({"fakearr"})
+    )
+    assert built.tools["fakearr_status"].requests == ()
+    with pytest.raises(RegistryError, match="names the R1 requests"):
+        Registry.build([spec("fakearr_status", Empty, requests=())], RULES, frozenset({"other"}))
 
 
 @pytest.mark.parametrize(
