@@ -3,7 +3,11 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## 0.1.1
+## 0.2.0
+
+The first release on PyPI. It adds Plex collection reads, extends the Plex item and Tdarr job
+reads, makes the instance form easier, and fixes what the first use of 0.1.0 against a running
+stack found.
 
 - **On PyPI.** MCParr is published to PyPI: run it with `uvx mcparr`, or install it with
   `pip install mcparr` (Python 3.12 or later). The upload uses PyPI's trusted publishing, with
