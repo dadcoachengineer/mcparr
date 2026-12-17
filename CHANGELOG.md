@@ -37,6 +37,10 @@ heading to the next, as the notes of that version's GitHub Release.
   off could leave its place in the export saved after the exporter cleared it, if a batch was being
   saved at that moment, so switching it on again resent the records written while it was off. The
   exporter now waits for the destination's task to finish before it clears the place.
+- **Credential fields read as they should** (#102). The instance form listed a kind's credential
+  parts alphabetically, so a password came before its user name, and masked the user name too. It
+  now shows a user name first and as typed, then the password, then any other part, each with a
+  label (`API key`, not `api_key`).
 
 ## 0.1.0
 

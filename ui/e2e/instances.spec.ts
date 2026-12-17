@@ -47,7 +47,7 @@ test("adding an instance asks for the password, and the form follows the kind", 
   const dialog = page.getByRole("dialog", { name: "Add fakearr" });
   // An optional credential part starts not set, and is left out.
   await expect(
-    dialog.getByRole("group", { name: "Credential: username (optional)" }).getByLabel("Source"),
+    dialog.getByRole("group", { name: "User name (optional)" }).getByLabel("Source"),
   ).toHaveValue("none");
   await dialog.getByLabel("Name").fill("main");
   await dialog.getByLabel("URL").fill(URL);
@@ -165,7 +165,7 @@ test("a credential can name an environment variable or a file instead", async ({
     await expect(dialog).toBeHidden();
   }
   let dialog = await edit(page);
-  const apiKey = dialog.getByRole("group", { name: "Credential: api_key" });
+  const apiKey = dialog.getByRole("group", { name: "API key" });
   await apiKey.getByLabel("Source").selectOption("env");
   await apiKey.getByLabel("Variable name").fill("ARR_KEY");
   await saveWithPassword();
@@ -261,8 +261,8 @@ test("a kind given one of two credentials says so in its form", async ({ page })
   fake.kind = {
     ...KIND,
     credential_parts: [
-      { name: "api_key", required: false },
-      { name: "username", required: false },
+      { name: "username", label: "User name", required: false, secret: false },
+      { name: "api_key", label: "API key", required: false, secret: true },
     ],
     alternatives: [["api_key"], ["username"]],
   };
@@ -270,7 +270,7 @@ test("a kind given one of two credentials says so in its form", async ({ page })
   await page.getByRole("button", { name: "Add instance" }).click();
   await page.getByRole("button", { name: "fakearr" }).click();
   const dialog = page.getByRole("dialog", { name: "Add fakearr" });
-  await expect(dialog.getByText("Give one credential: api_key, or username.")).toBeVisible();
+  await expect(dialog.getByText("Give one credential: API key, or User name.")).toBeVisible();
 });
 
 test("a kind with one credential shows no choice", async ({ page }) => {
@@ -342,4 +342,17 @@ test("a dialog's close button stays legible on hover in the light theme", async 
   const close = page.getByRole("dialog").getByRole("button", { name: "Close" });
   await close.hover();
   await expect(close).toHaveCSS("color", "rgb(13, 148, 136)");
+});
+
+test("a user name is shown as typed and listed before the key", async ({ page }) => {
+  await open(page, new FakeInstances());
+  await page.getByRole("button", { name: "Add instance" }).click();
+  await page.getByRole("button", { name: "fakearr" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add fakearr" });
+  await expect(dialog.locator("fieldset legend")).toHaveText([/^User name/, /^API key/, "Options"]);
+  const user = dialog.getByRole("group", { name: "User name (optional)" });
+  await user.getByLabel("Source").selectOption("stored");
+  await expect(user.getByLabel("Value")).toHaveAttribute("type", "text");
+  const key = dialog.getByRole("group", { name: "API key" });
+  await expect(key.getByLabel("Value")).toHaveAttribute("type", "password");
 });

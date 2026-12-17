@@ -683,5 +683,11 @@ def test_the_instance_form_offers_the_login_or_the_key() -> None:
     from mcparr.web.instances import kind_views
 
     [view] = kind_views({"qbittorrent": QBITTORRENT})
-    assert view["alternatives"] == [["password", "username"], ["api_key"]]
+    assert view["alternatives"] == [["username", "password"], ["api_key"]]
     assert all(not part["required"] for part in view["credential_parts"])
+    # A user name first and in clear text, then the password, then the key (#102).
+    assert [(p["name"], p["label"], p["secret"]) for p in view["credential_parts"]] == [
+        ("username", "User name", False),
+        ("password", "Password", True),
+        ("api_key", "API key", True),
+    ]

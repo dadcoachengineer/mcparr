@@ -21,6 +21,9 @@ from mcparr.config import (
     effective_bind,
     load_config,
     parse_config,
+    part_is_secret,
+    part_label,
+    part_order,
 )
 
 ARR = {
@@ -533,7 +536,7 @@ def test_one_whole_alternative_is_accepted(parts: set[str]) -> None:
 )
 def test_anything_but_one_whole_alternative_stops_startup(parts: set[str]) -> None:
     with pytest.raises(
-        ConfigError, match="give exactly one credential: password and username, or api_key"
+        ConfigError, match="give exactly one credential: username and password, or api_key"
     ):
         parse({"instances": [_qbit(dict.fromkeys(parts))]}, {"fakeqbit": PAIR_OR_KEY}, frozenset())
 
@@ -559,3 +562,20 @@ def test_a_kind_cannot_declare_impossible_alternatives(
             options=FAKE_KINDS["fakearr"].options,
             alternative_parts=alternatives,
         )
+
+
+def test_credential_parts_are_shown_user_name_first_with_labels() -> None:
+    parts = ["token", "api_key", "password", "username", "cookie_name"]
+    assert sorted(parts, key=part_order) == [
+        "username",
+        "password",
+        "api_key",
+        "cookie_name",
+        "token",
+    ]
+    assert [part_label(p) for p in ("username", "api_key", "cookie_name")] == [
+        "User name",
+        "API key",
+        "Cookie name",
+    ]
+    assert [part_is_secret(p) for p in ("username", "password", "token")] == [False, True, True]

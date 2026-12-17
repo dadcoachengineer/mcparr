@@ -45,6 +45,9 @@ from mcparr.config import (
     Instance,
     StoredCredential,
     parse_config,
+    part_is_secret,
+    part_label,
+    part_order,
 )
 from mcparr.credentials import (
     CredentialError,
@@ -173,10 +176,15 @@ def kind_views(kinds: Mapping[str, ServiceKind]) -> list[dict[str, Any]]:
                 "name": name,
                 "url_required": schema.url_required,
                 "credential_parts": [
-                    {"name": part, "required": part in schema.required_parts}
-                    for part in sorted(schema.credential_parts)
+                    {
+                        "name": part,
+                        "label": part_label(part),
+                        "required": part in schema.required_parts,
+                        "secret": part_is_secret(part),
+                    }
+                    for part in sorted(schema.credential_parts, key=part_order)
                 ],
-                "alternatives": [sorted(alt) for alt in schema.alternative_parts],
+                "alternatives": [sorted(alt, key=part_order) for alt in schema.alternative_parts],
                 "options": schema.options.model_json_schema(),
                 "testable": kind.probe is not None or kind.paths is not None,
             }

@@ -19,8 +19,8 @@ export const KIND = {
   name: "fakearr",
   url_required: true,
   credential_parts: [
-    { name: "api_key", required: true },
-    { name: "username", required: false },
+    { name: "username", label: "User name", required: false, secret: false },
+    { name: "api_key", label: "API key", required: true, secret: true },
   ],
   alternatives: [] as string[][],
   options: {
