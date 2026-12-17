@@ -686,4 +686,4 @@ async def test_the_list_text_shows_the_digest_of_a_container_named_by_image_id()
     output, _ = await call(
         DOCKER, "docker_containers", {LIST: [summary("web", "running", Image=DIGEST)]}
     )
-    assert output.text().endswith(f"Up 3 hours</>> ({DIGEST})")
+    assert output.text().endswith(f"Up 3 hours<</>> ({DIGEST})")
