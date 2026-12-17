@@ -140,19 +140,12 @@ async def _fetch(client: ServiceClient) -> list[Sample]:
     return _samples(response.content)
 
 
-def _version(samples: list[Sample]) -> str | None:
-    for name, labels, _ in samples:
-        if name == "app_version":
-            return clean_version(labels.get("version"))
-    return None
-
-
 async def probe(client: ServiceClient) -> Probe:
-    samples = await _fetch(client)
+    for name, labels, _ in await _fetch(client):
+        if name == "app_version":
+            return Probe(version=clean_version(labels.get("version")))
     # Kuma always reports its version: metrics without it are another exporter's.
-    if not any(name == "app_version" for name, _, _ in samples):
-        raise ToolError("the answer is not Uptime Kuma's metrics")
-    return Probe(version=_version(samples))
+    raise ToolError("the answer is not Uptime Kuma's metrics")
 
 
 class MonitorStatus(StrEnum):
