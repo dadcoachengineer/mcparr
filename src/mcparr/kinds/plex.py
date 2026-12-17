@@ -1,4 +1,5 @@
-"""Plex Media Server (PRD sections 4 and 5): libraries, recently added, one item, and sessions.
+"""Plex Media Server (PRD sections 4 and 5): libraries, recently added, one item, sessions, and
+collections.
 
 Plex's API is documented at developer.plex.tv/pms (read 2026-12-16), with the community OpenAPI
 description ``LukeHagar/plex-api-spec`` (MIT) and python-plexapi (BSD-3-Clause) read for facts
@@ -18,6 +19,8 @@ with an id only as a whole number (PRD R1):
   with ``includeGuids=1`` for its external ids. No parameter that checks files, refreshes,
   augments or reaches a provider is ever sent;
 - ``GET /status/sessions`` (the server owner's token: the OpenAPI description marks it admin only).
+- ``GET /library/sections/{id}/collections`` and ``GET /library/collections/{id}/items`` (a
+  collection's members), paged like the rest; ``PUT`` on the second adds items, and is never sent.
 
 Never returned: file and folder paths (``Part.file``, ``Location.path``), players' addresses
 (``address``, ``remotePublicAddress``), machine ids and device names, user ids and avatars, and the
@@ -86,6 +89,20 @@ REQUESTS: Final = RequestList(
             fixed_query={"skipRefresh": "1", "includeGuids": "1"},
         ),
         RequestRule("sessions", "GET", "/status/sessions"),
+        RequestRule(
+            "collections",
+            "GET",
+            "/library/sections/{section:int}/collections",
+            fixed_query=_PAGE,
+            free_query=_SIZE,
+        ),
+        RequestRule(
+            "collection_items",
+            "GET",
+            "/library/collections/{collection:int}/items",
+            fixed_query=_PAGE,
+            free_query=_SIZE,
+        ),
         # A section's items whose title holds a text (a "contains" filter), for stack_find.
         RequestRule(
             "titles",
@@ -458,6 +475,143 @@ async def item(context: ToolContext, arguments: ItemInput) -> ItemDetail:
     )
 
 
+# --- plex_collections and plex_collection -------------------------------------------------------
+
+
+class CollectionsInput(PagedInput):
+    section_id: int = Field(ge=1, le=999_999, description="The library (from plex_libraries)")
+
+
+class Collection(ToolItem):
+    rating_key: int | None = Field(description="Plex's id for the collection: plex_collection")
+    title: str | None
+    subtype: str | None = Field(description="What it holds: movie, show, artist, album...")
+    items: int | None = Field(description="How many items it holds")
+    smart: bool | None = Field(description="True for a smart collection (filled by a filter)")
+    updated: str | None
+
+
+class Collections(Paged):
+    items_field = "collections"
+
+    section_id: int
+    collections: list[Collection]
+
+    def text(self) -> str:
+        lines = [
+            f"{KIND} {self.instance}: {self.returned} of {self.total} collections in library "
+            f"{self.section_id}"
+        ]
+        lines.extend(
+            f"{c.rating_key}: {c.title or '?'} ({c.items if c.items is not None else '?'} items"
+            f"{', smart' if c.smart else ''})"
+            for c in self.collections
+        )
+        return "\n".join(lines)
+
+
+def _bit(value: object) -> bool | None:
+    """A flag Plex sends as a boolean, 0 or 1, or "0" or "1" (as ``smart``)."""
+    if isinstance(value, bool):
+        return value
+    if value in (0, 1, "0", "1"):
+        return value in (1, "1")
+    return None
+
+
+def _collection(meta: Mapping[str, Any]) -> Collection:
+    return Collection(
+        rating_key=_id(meta.get("ratingKey")),
+        title=text(KIND, "collection.title", meta.get("title")),
+        subtype=word(meta.get("subtype"), max_length=20),
+        items=_id(meta.get("childCount")),
+        smart=_bit(meta.get("smart")),
+        updated=_epoch(meta.get("updatedAt")),
+    )
+
+
+def _page(container: Mapping[str, Any], metadata: list[dict[str, Any]], shown: int) -> int:
+    """The total Plex reports, never fewer than it sent."""
+    reported = _id(container.get("totalSize"))
+    return max(reported if reported is not None else 0, len(metadata), shown)
+
+
+async def collections(context: ToolContext, arguments: CollectionsInput) -> Collections:
+    instance = choose_instance(context, KIND, arguments.instance)
+    client = context.client(instance)
+    try:
+        answer = await get_json(
+            client,
+            "collections",
+            path={"section": arguments.section_id},
+            query={"X-Plex-Container-Size": arguments.limit},
+        )
+    finally:
+        await client.aclose()
+    container = _container(answer, instance)
+    metadata = _items(container, "Metadata", instance)
+    found = [_collection(m) for m in metadata[: arguments.limit]]
+    total = _page(container, metadata, len(found))
+    return Collections(
+        instance=instance,
+        section_id=arguments.section_id,
+        total=total,
+        returned=len(found),
+        truncated=total > len(found),
+        collections=found,
+    )
+
+
+class CollectionInput(PagedInput):
+    rating_key: int = Field(
+        ge=1, le=999_999_999, description="The collection's id (from plex_collections)"
+    )
+
+
+class CollectionItems(Paged):
+    items_field = "items"
+
+    rating_key: int
+    items: list[Item]
+
+    def text(self) -> str:
+        lines = [
+            f"{KIND} {self.instance}: {self.returned} of {self.total} in collection "
+            f"{self.rating_key}"
+        ]
+        lines.extend(
+            f"{i.rating_key}: {_item_text(i)} ({i.type or '?'}, {i.year or '?'})"
+            for i in self.items
+        )
+        return "\n".join(lines)
+
+
+async def collection(context: ToolContext, arguments: CollectionInput) -> CollectionItems:
+    instance = choose_instance(context, KIND, arguments.instance)
+    client = context.client(instance)
+    try:
+        answer = await get_json(
+            client,
+            "collection_items",
+            path={"collection": arguments.rating_key},
+            query={"X-Plex-Container-Size": arguments.limit},
+        )
+    finally:
+        await client.aclose()
+    container = _container(answer, instance)
+    metadata = _items(container, "Metadata", instance)
+    members = [_item(m) for m in metadata[: arguments.limit]]
+    total = _page(container, metadata, len(members))
+    return CollectionItems(
+        instance=instance,
+        rating_key=arguments.rating_key,
+        total=total,
+        returned=len(members),
+        truncated=total > len(members),
+        items=members,
+    )
+
+
 # --- plex_sessions -------------------------------------------------------------------------------
 
 
@@ -583,6 +737,32 @@ TOOLS: Final = (
         output_model=Sessions,
         run=sessions,
         requests=("sessions",),
+    ),
+    ToolSpec(
+        name="plex_collections",
+        title="Plex collections",
+        description=(
+            "The collections in one Plex library: each one's rating key (for plex_collection), "
+            "title, what it holds, how many items, whether it is smart, and when it was updated."
+        ),
+        service=KIND,
+        input_model=CollectionsInput,
+        output_model=Collections,
+        run=collections,
+        requests=("collections",),
+    ),
+    ToolSpec(
+        name="plex_collection",
+        title="Plex collection",
+        description=(
+            "The items in one Plex collection, by its rating key: each one's rating key (for "
+            "plex_item), type, title, show, season and episode, and year. No file paths."
+        ),
+        service=KIND,
+        input_model=CollectionInput,
+        output_model=CollectionItems,
+        run=collection,
+        requests=("collection_items",),
     ),
 )
 
