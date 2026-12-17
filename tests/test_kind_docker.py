@@ -16,6 +16,7 @@ from mcparr.kinds import docker as dk
 from mcparr.kinds.docker import DOCKER, REQUESTS
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.safety.redact import redact
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -633,3 +634,49 @@ async def test_crlf_frames_lose_their_carriage_return() -> None:
         "<<untrusted:docker.log.line>>one<</>>",
         "<<untrusted:docker.log.line>>two<</>>",
     ]
+
+
+DIGEST = "sha256:" + "0123456789abcdef" * 4
+
+
+@pytest.mark.parametrize(
+    ("image", "name", "digest"),
+    [
+        (f"example/app:1.0@{DIGEST}", "example/app:1.0", DIGEST),
+        (f"registry.example.org/team/app@{DIGEST}", "registry.example.org/team/app", DIGEST),
+        (DIGEST, None, DIGEST),  # an image id: no name to show
+        ("example/app:1.0", "example/app:1.0", None),
+        # Not a digest in Docker's form: kept in the name, where the redactor still applies.
+        (f"example/app@{DIGEST.upper()}", "example/app@SHA256:[REDACTED]", None),
+        (f"example/app@{DIGEST}0", "example/app@sha256:[REDACTED]", None),
+        (f"example/app@sha512:{'ab' * 32}", "example/app@sha512:[REDACTED]", None),
+    ],
+)
+async def test_an_image_digest_is_returned_whole_beside_the_name(
+    image: str, name: str | None, digest: str | None
+) -> None:
+    listed = [summary("web", "running", Image=image)]
+    output, _ = await call(DOCKER, "docker_containers", {LIST: listed})
+    assert isinstance(output, dk.Containers)
+    [web] = output.containers
+    assert web.image == (
+        None if name is None else f"<<untrusted:docker.container.image>>{name}<</>>"
+    )
+    assert web.image_digest == digest
+
+
+async def test_a_container_in_detail_shows_its_pinned_digest() -> None:
+    found = inspection()
+    found["Config"]["Image"] = f"example/app:1.0@{DIGEST}"
+    output, _ = await call(
+        DOCKER, "docker_container", {"/containers/web/json": found}, {"container": "web"}
+    )
+    assert isinstance(output, dk.Detail)
+    assert output.image == "<<untrusted:docker.container.image>>example/app:1.0<</>>"
+    assert output.image_digest == DIGEST
+    assert f"image {output.image} @{DIGEST}," in output.text()
+
+
+def test_a_digest_in_free_text_is_still_redacted() -> None:
+    # Only the image field takes a digest out: the redactor itself is unchanged.
+    assert redact(f"pulled example/app@{DIGEST}") == "pulled example/app@sha256:[REDACTED]"

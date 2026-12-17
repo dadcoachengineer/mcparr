@@ -28,6 +28,7 @@ Every log line is redacted and fenced.
 from __future__ import annotations
 
 import json
+import re
 import struct
 from collections import deque
 from collections.abc import Iterator, Mapping
@@ -163,6 +164,9 @@ class Port(ToolItem):
 class Container(ToolItem):
     name: str | None
     image: str | None
+    image_digest: str | None = Field(
+        description="The image's digest, sha256:..., when the container names its image by one"
+    )
     state: State | None
     status: str | None = Field(description="Docker's own summary, such as 'Up 3 hours'")
     created: str | None
@@ -181,7 +185,8 @@ class Containers(Paged):
         tally = ", ".join(f"{n} {s}" for s, n in sorted(self.counts.items()))
         lines = [f"{KIND} {self.instance}: {self.total} containers ({tally or 'none'})"]
         lines.extend(
-            f"{c.name or '?'}: {c.state or '?'}, {c.status or '?'} ({c.image or '?'})"
+            f"{c.name or '?'}: {c.state or '?'}, {c.status or '?'} "
+            f"({c.image or c.image_digest or '?'})"
             for c in self.containers
         )
         if self.truncated:
@@ -223,12 +228,32 @@ def _created(value: object) -> str | None:
     return moment.isoformat().replace("+00:00", "Z")
 
 
+# An image digest, or an image id, in the one form Docker writes it: public, not a secret, and the
+# one value that says exactly what runs, so it is returned whole rather than redacted as hex.
+_DIGEST: Final = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def _image(value: object) -> tuple[str | None, str | None]:
+    """An image reference, redacted and fenced, and apart from it its digest, if it has one: a
+    reference pinned by digest (``name:tag@sha256:...``), or an image id (``sha256:...``)."""
+    if not isinstance(value, str):
+        return None, None
+    name, at, digest = value.rpartition("@")
+    if at and _DIGEST.fullmatch(digest):
+        return text(KIND, "container.image", name, max_length=200), digest
+    if _DIGEST.fullmatch(value):
+        return None, value
+    return text(KIND, "container.image", value, max_length=200), None
+
+
 def _summary(item: Mapping[str, Any]) -> Container:
     names = _items(item.get("Names"))
     project, service = _compose(item.get("Labels"))
+    image, digest = _image(item.get("Image"))
     return Container(
         name=_name(names[0]) if names else None,
-        image=text(KIND, "container.image", item.get("Image"), max_length=200),
+        image=image,
+        image_digest=digest,
         state=_state(item.get("State")),
         status=text(KIND, "container.status", item.get("Status"), max_length=100),
         created=_created(item.get("Created")),
@@ -285,6 +310,9 @@ class Detail(ToolOutput):
     instance: str
     name: str | None
     image: str | None
+    image_digest: str | None = Field(
+        description="The image's digest, sha256:..., when the container names its image by one"
+    )
     state: State | None
     exit_code: int | None
     error: str | None = Field(description="Docker's error for the container, if any")
@@ -305,7 +333,8 @@ class Detail(ToolOutput):
         head = f"{KIND} {self.instance}: {self.name or '?'} is {self.state or '?'}"
         if self.health:
             head += f", health {self.health}"
-        lines = [head, f"image {self.image or '?'}, restarts {self.restart_count}"]
+        pinned = f" @{self.image_digest}" if self.image_digest else ""
+        lines = [head, f"image {self.image or '?'}{pinned}, restarts {self.restart_count}"]
         if self.error:
             lines.append(f"error: {self.error}")
         lines.extend(f"check {c.end or '?'}: exit {c.exit_code}" for c in self.health_checks)
@@ -360,15 +389,12 @@ def _detail(instance: str, found: Mapping[str, Any]) -> Detail:
     policy = host.get("RestartPolicy") if isinstance(host, dict) else None
     project, service = _compose(config.get("Labels") if isinstance(config, dict) else None)
     health, streak, checks = _health(state.get("Health"))
+    image, digest = _image(config.get("Image") if isinstance(config, dict) else None)
     return Detail(
         instance=instance,
         name=_name(found.get("Name")),
-        image=text(
-            KIND,
-            "container.image",
-            config.get("Image") if isinstance(config, dict) else None,
-            max_length=200,
-        ),
+        image=image,
+        image_digest=digest,
         state=_state(state.get("Status")),
         exit_code=whole(state.get("ExitCode")),
         error=message(KIND, "container.error", state.get("Error")),
