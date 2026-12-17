@@ -102,6 +102,10 @@ Each must be proven by a test.
   for an API that carries the operation in a parameter or the body, by that value too: Tautulli's `cmd`
   (every call is `GET /api/v2?cmd=<name>`, reads and deletes alike), and Tdarr's `data.collection` and
   `data.mode` in `POST /api/v2/cruddb` (only read modes; its modes include insert, update and removeOne).
+  One exception is accepted, because `tautulli_activity` (section 5) has no other source: Tautulli's
+  `get_activity` asks Plex for its sessions as it answers, and when a session's user is not yet in
+  Tautulli's database, Tautulli first refreshes its own user list from plex.tv. That changes no media,
+  library or download, and contacts no indexer, tracker or metadata provider.
   Some reads are POSTs (logins, Tdarr's API), so the method is part of the pin. The HTTP client follows no
   redirects and has a timeout on every request.
   A rejected login is never retried: the rejection is stored in the shared database (section 8), keyed by
