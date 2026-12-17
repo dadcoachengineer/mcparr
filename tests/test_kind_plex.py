@@ -183,6 +183,17 @@ def test_the_request_list_is_exactly_these_reads() -> None:
         ),
         ("GET", "/library/metadata/{item:int}", (("includeGuids", "1"), ("skipRefresh", "1"))),
         ("GET", "/status/sessions", ()),
+        ("GET", "/library/sections/{section:int}/all", (("X-Plex-Container-Start", "0"),)),
+        (
+            "GET",
+            "/library/sections/{section:int}/all",
+            (("X-Plex-Container-Start", "0"), ("type", "9")),
+        ),
+    }
+    titles = {r.name: r.free_query for r in REQUESTS.rules if r.path.endswith("/all")}
+    assert titles == {
+        "titles": frozenset({"title", "X-Plex-Container-Size"}),
+        "albums": frozenset({"title", "X-Plex-Container-Size"}),
     }
 
 
@@ -207,6 +218,12 @@ def test_the_request_list_is_exactly_these_reads() -> None:
         "/:/rate",
         "/photo/:/transcode?url=http://203.0.113.5/x",
         "/library/search?query=x",
+        "/library/sections/2/all",  # every item: only a title filter is sent
+        "/library/sections/2/all?X-Plex-Container-Start=0&title=x&includeExternalMedia=1",
+        "/library/sections/2/all?X-Plex-Container-Start=0&title!=x",
+        "/library/sections/2/all?X-Plex-Container-Start=0&type=8&title=x",
+        "/library/sections/2/all?X-Plex-Container-Start=0&title=x&sort=addedAt",
+        "/library/sections/all/all?X-Plex-Container-Start=0&title=x",
         "/hubs/search?query=x",
         "/security/token",
         "/status/sessions/terminate?sessionId=x",

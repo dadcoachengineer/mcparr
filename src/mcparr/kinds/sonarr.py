@@ -31,6 +31,7 @@ from mcparr.kinds.common import (
     as_list,
     choose_instance,
     flag,
+    fold,
     message,
     number,
     read,
@@ -54,6 +55,7 @@ from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_STRING_LENGTH,
     ToolContext,
+    ToolError,
     ToolItem,
     ToolOutput,
     ToolSpec,
@@ -464,7 +466,7 @@ def _matches(item: Mapping[str, Any], wanted: str) -> bool:
     alternates = item.get("alternateTitles")
     if isinstance(alternates, list):
         titles.extend(a.get("title") for a in alternates if isinstance(a, dict))
-    return any(isinstance(t, str) and wanted in t.casefold() for t in titles)
+    return any(isinstance(t, str) and wanted in fold(t) for t in titles)
 
 
 async def item(context: ToolContext, arguments: ItemInput) -> Items:
@@ -473,7 +475,11 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
         one = await read(context, instance, "series", path={"id": arguments.id})
         found = [as_dict(one, KIND, instance)]
     else:
-        wanted = (arguments.title or "").casefold()
+        wanted = fold(arguments.title or "")
+        if not wanted.strip():
+            raise ToolError(
+                "title: give at least one letter, digit or other mark that is not a space"
+            )
         library = as_list(await read(context, instance, "library"), KIND, instance)
         found = [s for s in library if isinstance(s, dict) and _matches(s, wanted)]
     projected = [_series(s) for s in found[:MAX_ITEMS]]

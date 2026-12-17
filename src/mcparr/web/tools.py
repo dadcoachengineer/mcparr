@@ -14,7 +14,7 @@ from typing import Any, Final
 from mcparr.config import Config, ConfigError, ToolDefault, parse_config
 from mcparr.kinds.base import ServiceKind
 from mcparr.outbound.rules import RequestRule
-from mcparr.service import build_registry
+from mcparr.service import allowed_for, build_registry
 from mcparr.tools.registry import ToolSpec
 from mcparr.tools.stack import StackSources
 from mcparr.web.instances import InstanceError, Workspace, config_document, kind_schemas
@@ -41,20 +41,18 @@ def rule_view(kind: str, rule: RequestRule) -> dict[str, Any]:
     }
 
 
-def _rules(kind: ServiceKind, names: tuple[str, ...]) -> list[dict[str, Any]]:
-    if kind.request_list is None:
-        return []
-    by_name = {rule.name: rule for rule in kind.request_list.rules}
-    return [rule_view(kind.schema.name, by_name[name]) for name in names]
-
-
 def requests_of(spec: ToolSpec, kinds: Mapping[str, ServiceKind]) -> list[dict[str, Any]]:
-    """The requests a tool may send: its own rules and those it reads of other kinds, or for
-    ``stack_health`` each kind's probe."""
-    if spec.service == "stack":
-        return [r for k in kinds.values() for r in _rules(k, k.probe_requests)]
-    own = _rules(kinds[spec.service], spec.requests)
-    return own + [r for kind, names in spec.reads for r in _rules(kinds[kind], names)]
+    """The requests a tool may send, exactly as the server allows them (``allowed_for``): by kind,
+    each kind's rules in its request list's order."""
+    views: list[dict[str, Any]] = []
+    for name, rules in allowed_for(spec, kinds).items():
+        kind = kinds[name]
+        if kind.request_list is None:
+            continue
+        views.extend(
+            rule_view(name, rule) for rule in kind.request_list.rules if rule.name in rules
+        )
+    return views
 
 
 def tool_views(kinds: Mapping[str, ServiceKind], config: Config) -> list[dict[str, Any]]:
