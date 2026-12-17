@@ -67,6 +67,9 @@ test("the theme switch cycles and is kept", async ({ page }) => {
   await expect(html).toHaveAttribute("data-theme", "light");
   await page.reload();
   await expect(html).toHaveAttribute("data-theme", "light");
+  // The mark keeps its teal; text on the light theme's dark sidebar takes a lighter shade to stay legible.
+  await expect(page.locator(".brand .brand-mark")).toHaveCSS("color", "rgb(20, 184, 166)");
+  await expect(page.locator(".nav-link.active")).toHaveCSS("color", "rgb(94, 234, 212)");
 });
 
 test("the page loads with no content security policy violation", async ({ page }) => {
@@ -79,4 +82,14 @@ test("the page loads with no content security policy violation", async ({ page }
   await page.goto("./");
   await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
   expect(violations).toEqual([]);
+});
+
+test("the page names MCParr's own icon, and the server sends it as SVG", async ({ page, request }) => {
+  await page.goto("./");
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href", "./favicon.svg");
+  await expect(page.locator(".auth-panel .brand-mark")).toBeVisible();
+  const response = await request.get("favicon.svg");
+  expect(response.status()).toBe(200);
+  expect(response.headers()["content-type"]).toContain("image/svg+xml");
+  expect(await response.text()).toContain("<title>MCParr</title>");
 });
