@@ -16,12 +16,12 @@ account.
 > tests run against recorded and hand-built fixtures, never a live service. Release 0.1.0 has also
 > been run against one self-hosted stack; what that found is fixed or tracked in the
 > [issues](https://github.com/dadcoachengineer/mcparr/issues). Releases are published as the
-> container image, and from 0.1.1 also to PyPI; each has a GitHub Release with its notes, which are
+> container image, and from 0.2.0 also to PyPI; each has a GitHub Release with its notes, which are
 > also in [`CHANGELOG.md`](https://github.com/dadcoachengineer/mcparr/blob/main/CHANGELOG.md).
 
 ## Running
 
-From PyPI, from release 0.1.1 (Python 3.12 or later), with [uv](https://docs.astral.sh/uv/):
+From PyPI, from release 0.2.0 (Python 3.12 or later), with [uv](https://docs.astral.sh/uv/):
 
 ```sh
 uvx mcparr --version
