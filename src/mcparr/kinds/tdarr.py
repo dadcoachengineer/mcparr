@@ -24,6 +24,21 @@ can call every endpoint, so only the request list keeps MCParr to reads (R1, R2)
 - ``POST /api/v2/stats/get-pies`` with ``data.libraryId`` (since ``2.24.01``): one library's file
   counts by transcode and health-check status, codec, container and resolution. Tdarr lists only
   the categories that hold at least one file.
+- ``POST /api/v2/client/status-tables`` with ``data.opts.table`` pinned to ``table3`` (transcode
+  error or cancelled) or ``table6`` (health-check error or cancelled), ``data.start`` to 0,
+  ``data.filters`` and ``data.sorts`` to empty arrays, and only ``data.pageSize`` free: the files
+  whose last transcode or health check failed, in Tdarr's order. The same endpoint rewrites every
+  file record when its ``opts`` hold ``setAll`` and ``updatedObj``, and another ``clientType``
+  in its path can act on workers, so both are pinned.
+- ``POST /api/v2/list-footprintId-reports`` with ``data.footprintId``: the file names of one file's
+  job reports, ``<footprint>()<version>()<kind>()<jobId>()<start>.txt`` (as Tdarr's own plugins
+  read them, ``Tdarr_Plugins``). ``GET /api/v2/job-reports/{jobId}`` (in the ``3.12.00``
+  document): one report's text, and its job record (outcome, start and end).
+
+Tdarr stores no error message for a failed file: the error is in its job report. So a failure's
+error is the last line of its latest report that names an error or a failure. Flow names are not
+read: they are in ``FlowsJSONDB``, beside each flow plugin's inputs, which can hold another app's
+API key.
 
 A file being transcoded or health-checked keeps its ``Queued`` status, and no answer says which
 library a worker's file is in, so the queue reports processing per instance, from the workers.
@@ -31,10 +46,13 @@ library a worker's file is in, so the queue reports processing per instance, fro
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Any, Final
 
 from pydantic import Field
@@ -48,13 +66,16 @@ from mcparr.kinds.common import (
     choose_instance,
     flag,
     get_json,
+    message,
     number,
     text,
     word,
 )
 from mcparr.kinds.servarr import NoOptions
-from mcparr.outbound.client import ServiceClient
+from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
+from mcparr.safety.fence import fence
+from mcparr.safety.redact import redact
 from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_STRING_LENGTH,
@@ -93,6 +114,26 @@ REQUESTS: Final = RequestList(
             body=BodyKind.JSON,
             free_body=frozenset({"data.libraryId"}),
         ),
+        *(
+            RequestRule(
+                name,
+                "POST",
+                "/api/v2/client/status-tables",
+                body=BodyKind.JSON,
+                fixed_body={"data.start": 0, "data.opts.table": table},
+                free_body=frozenset({"data.pageSize"}),
+                empty_arrays=frozenset({"data.filters", "data.sorts"}),
+            )
+            for name, table in (("failed_transcodes", "table3"), ("failed_health_checks", "table6"))
+        ),
+        RequestRule(
+            "reports",
+            "POST",
+            "/api/v2/list-footprintId-reports",
+            body=BodyKind.JSON,
+            free_body=frozenset({"data.footprintId"}),
+        ),
+        RequestRule("report", "GET", "/api/v2/job-reports/{job_id}"),
     ),
 )
 
@@ -100,10 +141,24 @@ MAX_NODES: Final = 50
 MAX_JOBS: Final = 64
 MAX_LIBRARIES: Final = 50
 MAX_CATEGORIES: Final = 50
+MAX_FAILED: Final = 25
+MAX_REPORTS: Final = 10
+MAX_LINES: Final = 500
+# Only the end of a long report is searched for an error, or returned.
+MAX_SCANNED_LINES: Final = 5000
+# The report lines of one tdarr_job result, in bytes of JSON: the server refuses a result over
+# 256 KiB, and the rest of it (ten jobs, each with an error line of at most 500 characters) fits
+# in what is left.
+LINES_BUDGET: Final = 160 * 1024
 
 WORKER_TYPES: Final = ("transcodecpu", "transcodegpu", "healthcheckcpu", "healthcheckgpu")
 
 _ID: Final = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_REPORT_NAME: Final = re.compile(
+    r"(?P<footprint>[A-Za-z0-9_-]{1,64})\(\)[A-Za-z0-9._-]{1,40}\(\)(?P<kind>[A-Za-z0-9_-]{1,40})"
+    r"\(\)(?P<job>[A-Za-z0-9_-]{1,64})\(\)(?P<start>[0-9]{1,16})\.txt"
+)
+_ERROR: Final = re.compile(r"\b(?:error|errors|failed|failure)\b", re.IGNORECASE)
 _ETA: Final = re.compile(r"[0-9]{1,4}(?::[0-9]{2}){1,2}")
 # Epoch times later than this are taken as milliseconds: in seconds it is the year 5138.
 _MILLISECONDS: Final = 10**11
@@ -137,15 +192,24 @@ def _count(value: object) -> int | None:
     return int(found)
 
 
-def _epoch(value: object) -> str | None:
-    """An epoch time in seconds or milliseconds (Tdarr's unit is not documented), as ISO 8601."""
+def _seconds(value: object) -> float | None:
+    """An epoch time in seconds or milliseconds (Tdarr's unit is not documented), in seconds."""
     found = number(value)
     if found is None:
         return None
     seconds = found / 1000 if found >= _MILLISECONDS else found
-    if not _EARLIEST <= seconds < _LATEST:
+    return seconds if _EARLIEST <= seconds < _LATEST else None
+
+
+def _iso(seconds: float | None) -> str | None:
+    if seconds is None:
         return None
     return datetime.fromtimestamp(seconds, UTC).isoformat().replace("+00:00", "Z")
+
+
+def _epoch(value: object) -> str | None:
+    """An epoch time in seconds or milliseconds, as ISO 8601."""
+    return _iso(_seconds(value))
 
 
 def _percent(value: object) -> float | None:
@@ -177,6 +241,7 @@ class Job(ToolItem):
     worker_type: str | None
     job_type: str | None = Field(description="transcode or healthcheck, as Tdarr reports it")
     job_id: str | None
+    footprint_id: str | None = Field(description="The file's footprint id, for tdarr_job")
     status: str | None = Field(description="The worker's status, such as Transcoding")
     file: str | None = Field(description="The name of the file being worked on, without folders")
     percentage: float | None
@@ -232,6 +297,7 @@ def _job(worker: dict[str, Any]) -> Job:
         worker_type=worker_type if worker_type in WORKER_TYPES else None,
         job_type=word(job.get("type")),
         job_id=_id(job.get("jobId")),
+        footprint_id=_id(job.get("footprintId")),
         status=word(worker.get("status"), max_length=60),
         file=_file_name(worker.get("file")),
         percentage=_percent(worker.get("percentage")),
@@ -551,6 +617,290 @@ async def stats(context: ToolContext, arguments: LibraryInput) -> Stats:
     )
 
 
+# --- job reports
+
+
+@dataclass(frozen=True)
+class ReportName:
+    """One job report, as its file name gives it."""
+
+    name: str
+    kind: str
+    job_id: str
+    started: float | None
+
+
+async def _report_names(client: ServiceClient, footprint: str) -> list[ReportName]:
+    """One file's job reports, latest first; a name not in Tdarr's form, or of another file, is
+    left out."""
+    answer = as_list(
+        await get_json(client, "reports", body={"data.footprintId": footprint}),
+        KIND,
+        client.instance,
+    )
+    found: list[ReportName] = []
+    for name in answer:
+        matched = _REPORT_NAME.fullmatch(name) if isinstance(name, str) else None
+        if matched is None or matched["footprint"] != footprint:
+            continue
+        found.append(
+            ReportName(name, matched["kind"], matched["job"], _seconds(int(matched["start"])))
+        )
+    return sorted(found, key=lambda r: r.started or 0.0, reverse=True)
+
+
+async def _report(client: ServiceClient, job_id: str) -> dict[str, Any]:
+    answer = await get_json(client, "report", path={"job_id": job_id})
+    return as_dict(answer, KIND, client.instance)
+
+
+def _lines(report: dict[str, Any]) -> list[str]:
+    """The end of a report's text, its blank lines left out."""
+    body = report.get("text")
+    if not isinstance(body, str):
+        return []
+    return [line.strip() for line in body.splitlines()[-MAX_SCANNED_LINES:] if line.strip()]
+
+
+def _error(lines: list[str]) -> str | None:
+    """The last line that names an error or a failure: Tdarr stores no error message."""
+    found = next((line for line in reversed(lines) if _ERROR.search(line)), None)
+    return message(KIND, "report.error", found)
+
+
+# --- the failed files
+
+
+class Check(StrEnum):
+    TRANSCODE = "transcode"
+    HEALTH_CHECK = "health_check"
+
+
+_TABLES: Final = {
+    Check.TRANSCODE: ("failed_transcodes", "TranscodeDecisionMaker", "lastTranscodeDate"),
+    Check.HEALTH_CHECK: ("failed_health_checks", "HealthCheck", "lastHealthCheckDate"),
+}
+
+
+class FailedInput(InstanceInput):
+    check: Check | None = Field(
+        default=None, description="Only failed transcodes, or only failed health checks"
+    )
+    limit: int = Field(
+        default=10, ge=1, le=MAX_FAILED, description=f"Most files to return (1 to {MAX_FAILED})"
+    )
+
+
+class FailedFile(ToolItem):
+    check: Check
+    file: str | None = Field(description="The file's name, without folders")
+    library_id: str | None
+    library: str | None
+    status: str | None = Field(
+        description="As Tdarr reports it: Transcode error, Transcode cancelled, Error or Cancelled"
+    )
+    failed_at: str | None = Field(description="When the transcode or health check last ran")
+    footprint_id: str | None = Field(description="The file's footprint id, for tdarr_job")
+    error: str | None = Field(
+        description="The last line of the file's latest job report that names an error or a "
+        "failure: Tdarr stores no error message"
+    )
+
+
+class Failed(ToolOutput):
+    instance: str
+    files: list[FailedFile]
+    total: int
+    returned: int
+    truncated: bool
+    reports_unavailable: int = Field(
+        description="Files whose job report could not be read, and so have no error line"
+    )
+
+    def text(self) -> str:
+        lines = [f"{self.instance}: {self.total} failed files, {self.returned} shown"]
+        lines.extend(
+            f"{f.check.value} {f.status or 'failed'}: {f.file or 'file'}: {f.error or ''}"
+            for f in self.files
+        )
+        return "\n".join(lines)
+
+
+def _failed_file(
+    check: Check, row: dict[str, Any], names: Mapping[str, str | None]
+) -> tuple[float | None, FailedFile]:
+    _, status_key, date_key = _TABLES[check]
+    library_id = _id(row.get("DB"))
+    when = _seconds(row.get(date_key))
+    return when, FailedFile(
+        check=check,
+        file=_file_name(row.get("file")),
+        library_id=library_id,
+        library=names.get(library_id) if library_id is not None else None,
+        status=word(row.get(status_key), max_length=60),
+        failed_at=_iso(when),
+        footprint_id=_id(row.get("footprintId")),
+        error=None,
+    )
+
+
+async def _error_of(client: ServiceClient, footprint: str) -> str | None:
+    """The error line of a file's latest job report, or None if it has no report."""
+    names = await _report_names(client, footprint)
+    if not names:
+        return None
+    return _error(_lines(await _report(client, names[0].job_id)))
+
+
+async def failed(context: ToolContext, arguments: FailedInput) -> Failed:
+    instance = choose_instance(context, KIND, arguments.instance)
+    checks = [arguments.check] if arguments.check is not None else list(Check)
+    client = context.client(instance)
+    rows: list[tuple[float | None, FailedFile]] = []
+    total = 0
+    unavailable = 0
+    try:
+        names = {lib.library_id: lib.name for lib in await _libraries(client, None)}
+        for check in checks:
+            answer = as_dict(
+                await get_json(client, _TABLES[check][0], body={"data.pageSize": arguments.limit}),
+                KIND,
+                instance,
+            )
+            items = [r for r in as_list(answer.get("array"), KIND, instance) if isinstance(r, dict)]
+            total += max(_count(answer.get("totalCount")) or 0, len(items))
+            rows.extend(_failed_file(check, row, names) for row in items)
+        # Newest first; a file with no readable time last.
+        rows.sort(key=lambda row: (row[0] is not None, row[0] or 0.0), reverse=True)
+        files: list[FailedFile] = []
+        for _, found in rows[: arguments.limit]:
+            if found.footprint_id is not None:
+                try:
+                    found = found.model_copy(
+                        update={"error": await _error_of(client, found.footprint_id)}
+                    )
+                except (ToolError, ServiceError):
+                    unavailable += 1
+            files.append(found)
+    finally:
+        await client.aclose()
+    return Failed(
+        instance=instance,
+        files=files,
+        total=total,
+        returned=len(files),
+        truncated=total > len(files),
+        reports_unavailable=unavailable,
+    )
+
+
+# --- one file's jobs
+
+
+class JobInput(InstanceInput):
+    footprint_id: str = Field(
+        pattern=r"^[A-Za-z0-9_-]{1,64}$",
+        max_length=64,
+        description="The file's footprint id, as tdarr_failed or tdarr_nodes give it",
+    )
+    jobs: int = Field(
+        default=3,
+        ge=1,
+        le=MAX_REPORTS,
+        description=f"Most jobs to read, latest first (1 to {MAX_REPORTS})",
+    )
+    lines: int = Field(
+        default=50,
+        ge=1,
+        le=MAX_LINES,
+        description=f"Most lines to return from the end of each job's report (1 to {MAX_LINES})",
+    )
+
+
+class JobReport(ToolItem):
+    job_id: str
+    kind: str | None = Field(description="The job's kind, as the report's name gives it")
+    outcome: str | None = Field(description="The job's status, as Tdarr records it")
+    running: bool | None
+    started: str | None
+    ended: str | None
+    error: str | None = Field(
+        description="The last line of the report that names an error or a failure"
+    )
+    lines: list[str] = Field(
+        description="The end of the job's report, redacted; fewer than asked for when the "
+        "result would be too large, the latest job's lines kept first"
+    )
+    lines_truncated: bool
+
+
+class Jobs(ToolOutput):
+    instance: str
+    footprint_id: str
+    jobs: list[JobReport]
+    total: int
+    truncated: bool
+
+    def text(self) -> str:
+        lines = [f"{self.instance}: {self.total} job reports for {self.footprint_id}"]
+        lines.extend(
+            f"{j.job_id} {j.kind or ''} {j.outcome or 'unknown'} {j.started or ''}: {j.error or ''}"
+            for j in self.jobs
+        )
+        return "\n".join(lines)
+
+
+def _job_report(
+    name: ReportName, report: dict[str, Any], wanted: int, budget: list[int]
+) -> JobReport:
+    """One job, with at most ``wanted`` lines from the end of its report, while ``budget[0]``
+    (bytes of JSON left for lines in this result) lasts."""
+    record = _obj(report.get("jobRecord"))
+    lines = _lines(report)
+    shown: list[str] = []
+    for raw in reversed(lines[-wanted:]):
+        # A report line is never blank (see _lines), so it is always fenced text.
+        line = fence(KIND, "report.line", redact(raw))
+        cost = len(json.dumps(line)) + 2
+        if cost > budget[0]:
+            break
+        budget[0] -= cost
+        shown.append(line)
+    shown.reverse()
+    return JobReport(
+        job_id=name.job_id,
+        kind=word(name.kind),
+        outcome=word(record.get("status"), max_length=60),
+        running=flag(report.get("isJobRunning")),
+        started=_epoch(record.get("start")) or _iso(name.started),
+        ended=_epoch(record.get("end")),
+        error=_error(lines),
+        lines=shown,
+        lines_truncated=len(shown) < len(lines),
+    )
+
+
+async def jobs(context: ToolContext, arguments: JobInput) -> Jobs:
+    instance = choose_instance(context, KIND, arguments.instance)
+    client = context.client(instance)
+    try:
+        names = await _report_names(client, arguments.footprint_id)
+        budget = [LINES_BUDGET]
+        found = [
+            _job_report(name, await _report(client, name.job_id), arguments.lines, budget)
+            for name in names[: arguments.jobs]
+        ]
+    finally:
+        await client.aclose()
+    return Jobs(
+        instance=instance,
+        footprint_id=arguments.footprint_id,
+        jobs=found,
+        total=len(names),
+        truncated=len(names) > len(found),
+    )
+
+
 TOOLS: Final = (
     ToolSpec(
         name="tdarr_nodes",
@@ -586,6 +936,30 @@ TOOLS: Final = (
         output_model=Stats,
         run=stats,
         requests=("libraries", "pies"),
+    ),
+    ToolSpec(
+        name="tdarr_failed",
+        title="Tdarr failed files",
+        description="Files whose last Tdarr transcode or health check failed or was cancelled: "
+        "the first ones Tdarr lists of each, newest first. Each file's name, library, status, "
+        "time, footprint id, and the last line of its latest job report that names an error "
+        "(Tdarr stores no error message).",
+        service=KIND,
+        input_model=FailedInput,
+        output_model=Failed,
+        run=failed,
+        requests=("libraries", "failed_transcodes", "failed_health_checks", "reports", "report"),
+    ),
+    ToolSpec(
+        name="tdarr_job",
+        title="Tdarr job reports",
+        description="One file's Tdarr jobs, latest first, by its footprint id: each job's kind, "
+        "outcome, start and end, its error line, and the end of its report, redacted.",
+        service=KIND,
+        input_model=JobInput,
+        output_model=Jobs,
+        run=jobs,
+        requests=("reports", "report"),
     ),
 )
 

@@ -3,7 +3,8 @@
 Each service kind has a :class:`RequestList`: the only requests MCParr may send to it. A
 :class:`RequestRule` pins a request by its HTTP method and an exact path template, and, for an API
 that carries the operation in a parameter or the body, by that value too (Tautulli's ``cmd``,
-Tdarr's ``data.collection`` and ``data.mode``). There is no prefix matching.
+Tdarr's ``data.collection`` and ``data.mode``). There is no prefix matching. A JSON body holds only
+scalars, and the empty arrays its rule names.
 
 :meth:`RequestList.match` checks a request as finally sent: its method, its raw path split into
 segments, its query string and its body. :func:`build_request` encodes every argument as a single
@@ -55,7 +56,8 @@ class RequestRule:
     cannot take its place. ``fixed_query`` and ``fixed_body``
     pin parameters to exact values; ``free_query`` and ``free_body`` name the parameters MCParr may
     set to any single scalar. A body key is a dotted path into a JSON object (``data.mode``) or a
-    form field name.
+    form field name. ``empty_arrays`` names JSON keys that must hold an empty array (Tdarr's
+    status tables take ``filters: []``); no other array, and no array with an item, is allowed.
     """
 
     name: str
@@ -66,6 +68,7 @@ class RequestRule:
     body: BodyKind = BodyKind.NONE
     fixed_body: Mapping[str, Scalar] = field(default_factory=dict)
     free_body: frozenset[str] = frozenset()
+    empty_arrays: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         if self.method not in {"GET", "POST"}:
@@ -86,10 +89,19 @@ class RequestRule:
             raise ValueError(f"{self.name}: body keys given for a request with no body")
         if set(self.fixed_body) & self.free_body:
             raise ValueError(f"{self.name}: a body key is both fixed and free")
+        if self.empty_arrays and self.body is not BodyKind.JSON:
+            raise ValueError(f"{self.name}: an empty array needs a JSON body")
+        if self.empty_arrays & (set(self.fixed_body) | self.free_body):
+            raise ValueError(f"{self.name}: a body key is both an empty array and a value")
         key_pattern = _DOTTED if self.body is BodyKind.JSON else _NAME
-        for key in [*self.fixed_body, *self.free_body]:
+        keys = [*self.fixed_body, *self.free_body, *self.empty_arrays]
+        for key in keys:
             if not key_pattern.fullmatch(key):
                 raise ValueError(f"{self.name}: bad body key {key!r}")
+        if self.body is BodyKind.JSON and any(
+            other.startswith(f"{key}.") for key in keys for other in keys
+        ):
+            raise ValueError(f"{self.name}: a body key holds another")
         object.__setattr__(self, "fixed_query", MappingProxyType(dict(self.fixed_query)))
         object.__setattr__(self, "fixed_body", MappingProxyType(dict(self.fixed_body)))
 
@@ -179,15 +191,20 @@ def _query_matches(rule: RequestRule, raw_query: str, auth_query: frozenset[str]
     return set(params) <= allowed
 
 
-def _flatten(value: object, prefix: str, out: dict[str, Scalar]) -> bool:
+def _flatten(value: object, prefix: str, out: dict[str, Scalar], arrays: set[str]) -> bool:
     if isinstance(value, dict):
         if not value and prefix:
             return False
         for key, item in value.items():
             if not isinstance(key, str) or "." in key:
                 return False
-            if not _flatten(item, f"{prefix}.{key}" if prefix else key, out):
+            if not _flatten(item, f"{prefix}.{key}" if prefix else key, out, arrays):
                 return False
+        return True
+    if isinstance(value, list):
+        if value or not prefix:
+            return False
+        arrays.add(prefix)
         return True
     if isinstance(value, str | int | float | bool) or value is None:
         if not prefix:
@@ -208,11 +225,14 @@ def _no_constant(name: str) -> object:
     raise ValueError(f"JSON constant {name} is not allowed")
 
 
-def _body_fields(rule: RequestRule, request: httpx.Request) -> dict[str, Scalar] | None:
+def _body_fields(
+    rule: RequestRule, request: httpx.Request
+) -> tuple[dict[str, Scalar], frozenset[str]] | None:
+    """The body's scalars by dotted key, and the keys of its empty arrays; None if it is neither."""
     content = request.content
     content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
     if rule.body is BodyKind.NONE:
-        return {} if not content else None
+        return ({}, frozenset()) if not content else None
     if rule.body is BodyKind.JSON:
         if content_type != "application/json":
             return None
@@ -223,9 +243,10 @@ def _body_fields(rule: RequestRule, request: httpx.Request) -> dict[str, Scalar]
         except ValueError:
             return None
         flat: dict[str, Scalar] = {}
-        if not isinstance(parsed, dict) or not _flatten(parsed, "", flat):
+        arrays: set[str] = set()
+        if not isinstance(parsed, dict) or not _flatten(parsed, "", flat, arrays):
             return None
-        return flat
+        return flat, frozenset(arrays)
     if content_type != "application/x-www-form-urlencoded":
         return None
     try:
@@ -235,12 +256,15 @@ def _body_fields(rule: RequestRule, request: httpx.Request) -> dict[str, Scalar]
     names = [name for name, _ in pairs]
     if len(names) != len(set(names)):
         return None
-    return dict(pairs)
+    return dict(pairs), frozenset()
 
 
 def _body_matches(rule: RequestRule, request: httpx.Request) -> bool:
-    fields = _body_fields(rule, request)
-    if fields is None:
+    found = _body_fields(rule, request)
+    if found is None:
+        return False
+    fields, arrays = found
+    if arrays != rule.empty_arrays:
         return False
     for key, value in rule.fixed_body.items():
         if key not in fields:
@@ -284,7 +308,7 @@ def encode_segment(value: ArgValue) -> str:
     return quote(text, safe="")
 
 
-def _nest(flat: Mapping[str, Scalar]) -> dict[str, object]:
+def _nest(flat: Mapping[str, object]) -> dict[str, object]:
     root: dict[str, object] = {}
     for dotted, value in flat.items():
         node = root
@@ -363,7 +387,8 @@ def build_request(
     content: bytes | None = None
     headers: dict[str, str] = {}
     if rule.body is BodyKind.JSON:
-        content = json.dumps(_nest(fields), separators=(",", ":"), allow_nan=False).encode()
+        nested = _nest({**fields, **{key: [] for key in sorted(rule.empty_arrays)}})
+        content = json.dumps(nested, separators=(",", ":"), allow_nan=False).encode()
         headers["content-type"] = "application/json"
     elif rule.body is BodyKind.FORM:
         form = {k: ("" if v is None else str(v)) for k, v in fields.items()}

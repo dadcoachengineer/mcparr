@@ -16,7 +16,7 @@ from mcparr.kinds import tdarr as td
 from mcparr.kinds.tdarr import REQUESTS, TDARR
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed, build_request
-from mcparr.service import allowed_for
+from mcparr.service import MAX_RESULT_BYTES, allowed_for
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -42,7 +42,13 @@ def worker(**fields: Any) -> dict[str, Any]:
         "ETA": "0:01:30",
         "status": "Transcoding",
         "statusTs": 1765000100,
-        "job": {"version": "2", "start": 1765000000000, "type": "transcode", "jobId": "job-abc-1"},
+        "job": {
+            "version": "2",
+            "start": 1765000000000,
+            "type": "transcode",
+            "jobId": "job-abc-1",
+            "footprintId": "fp-show-1",
+        },
         "process": {"connected": True, "pid": 54321, "cliType": "ffmpeg"},
         "lastPluginDetails": {"source": "community", "id": "Example_Plugin", "number": "3"},
         "startTime": 1765000050,
@@ -189,11 +195,12 @@ def test_the_request_list_is_exactly_these_reads() -> None:
             tuple(sorted(r.free_body)),
             tuple(r.fixed_query.items()),
             tuple(r.free_query),
+            tuple(sorted(r.empty_arrays)),
         )
         for r in REQUESTS.rules
     } == {
-        ("GET", "/api/v2/status", "none", (), (), (), ()),
-        ("GET", "/api/v2/get-nodes", "none", (), (), (), ()),
+        ("GET", "/api/v2/status", "none", (), (), (), (), ()),
+        ("GET", "/api/v2/get-nodes", "none", (), (), (), (), ()),
         (
             "POST",
             "/api/v2/cruddb",
@@ -202,8 +209,33 @@ def test_the_request_list_is_exactly_these_reads() -> None:
             (),
             (),
             (),
+            (),
         ),
-        ("POST", "/api/v2/stats/get-pies", "json", (), ("data.libraryId",), (), ()),
+        ("POST", "/api/v2/stats/get-pies", "json", (), ("data.libraryId",), (), (), ()),
+        *(
+            (
+                "POST",
+                "/api/v2/client/status-tables",
+                "json",
+                (("data.opts.table", table), ("data.start", 0)),
+                ("data.pageSize",),
+                (),
+                (),
+                ("data.filters", "data.sorts"),
+            )
+            for table in ("table3", "table6")
+        ),
+        (
+            "POST",
+            "/api/v2/list-footprintId-reports",
+            "json",
+            (),
+            ("data.footprintId",),
+            (),
+            (),
+            (),
+        ),
+        ("GET", "/api/v2/job-reports/{job_id}", "none", (), (), (), (), ()),
     }
 
 
@@ -350,7 +382,13 @@ def test_the_kind_is_registered_with_an_optional_key() -> None:
     assert KINDS["tdarr"] is TDARR
     assert TDARR.schema.credential_parts == frozenset({"api_key"})
     assert TDARR.schema.required_parts == frozenset()
-    assert [t.name for t in TDARR.tools] == ["tdarr_nodes", "tdarr_queue", "tdarr_stats"]
+    assert [t.name for t in TDARR.tools] == [
+        "tdarr_nodes",
+        "tdarr_queue",
+        "tdarr_stats",
+        "tdarr_failed",
+        "tdarr_job",
+    ]
 
 
 def test_each_tool_holds_only_its_own_requests() -> None:
@@ -360,6 +398,14 @@ def test_each_tool_holds_only_its_own_requests() -> None:
     }
     assert allowed_for(tool(TDARR, "tdarr_stats"), KINDS) == {
         "tdarr": frozenset({"libraries", "pies"})
+    }
+    assert allowed_for(tool(TDARR, "tdarr_failed"), KINDS) == {
+        "tdarr": frozenset(
+            {"libraries", "failed_transcodes", "failed_health_checks", "reports", "report"}
+        )
+    }
+    assert allowed_for(tool(TDARR, "tdarr_job"), KINDS) == {
+        "tdarr": frozenset({"reports", "report"})
     }
 
 
@@ -494,6 +540,7 @@ async def test_nodes_are_projected_without_addresses_config_or_folders() -> None
         "worker_type": "transcodecpu",
         "job_type": "transcode",
         "job_id": "job-abc-1",
+        "footprint_id": "fp-show-1",
         "status": "Transcoding",
         "file": fenced("worker.file", "Example Show S01E01.mkv"),
         "percentage": 45.75,
@@ -915,3 +962,570 @@ async def test_of_two_libraries_with_one_name_the_first_is_read() -> None:
     assert isinstance(output, td.Stats)
     assert [s.library_id for s in output.libraries] == ["lib-a"]
     assert bodies(context.sent, PIES) == [{"data": {"libraryId": "lib-a"}}]
+
+
+# --- tdarr_failed and tdarr_job: the requests (R1) -----------------------------------------------
+
+TABLES = "/api/v2/client/status-tables"
+REPORTS = "/api/v2/list-footprintId-reports"
+
+
+def report_path(job_id: str) -> str:
+    return f"/api/v2/job-reports/{job_id}"
+
+
+def table_body(table: str, **data: object) -> dict[str, object]:
+    return {
+        "data": {
+            "start": 0,
+            "pageSize": 10,
+            "filters": [],
+            "sorts": [],
+            "opts": {"table": table},
+            **data,
+        }
+    }
+
+
+def test_the_failed_tables_match_as_built() -> None:
+    for name, table in (("failed_transcodes", "table3"), ("failed_health_checks", "table6")):
+        request = build_request(REQUESTS, name, BASE, body={"data.pageSize": 10})
+        assert json.loads(request.content) == table_body(table)
+        assert REQUESTS.match(request).name == name
+        assert REQUESTS.match(post(TABLES, table_body(table))).name == name
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        table_body("table1"),  # the queues are not on the list
+        table_body("table4"),
+        table_body("table0"),
+        table_body("table3", start=50),
+        table_body("table3", filters=[{"id": "DB", "value": "lib-video-01"}]),
+        table_body("table3", sorts=[{"id": "lastTranscodeDate", "desc": True}]),
+        table_body("table3", opts={"table": "table3", "dbID": "lib-video-01"}),
+        table_body("table3", opts={"table": "table3", "setAll": True, "updatedObj": {"a": 1}}),
+        table_body("table3", opts={"table": "table3", "applyToAllStaged": True, "verdict": "x"}),
+        table_body("table3", opts={"table": "table3", "csv": True}),
+        table_body("table3", opts={}),
+        {"data": {"start": 0, "pageSize": 10, "filters": [], "opts": {"table": "table3"}}},
+        {"data": {"start": 0, "pageSize": 10, "opts": {"table": "table3"}}},
+        {"data": table_body("table3")["data"], "opts": {"setAll": True}},
+    ],
+)
+def test_a_status_table_body_off_its_pin_is_refused(body: object) -> None:
+    with pytest.raises(RequestNotAllowed):
+        REQUESTS.match(post(TABLES, body))
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/api/v2/client/kill-worker"),
+        ("POST", "/api/v2/client/alter-worker-limit"),
+        ("POST", "/api/v2/client/staged"),
+        ("POST", "/api/v2/client/status-tables/x"),
+        ("POST", "/api/v2/read-job-file"),
+        ("POST", "/api/v2/search-job-reports"),
+        ("POST", "/api/v2/delete-job-report"),
+        ("POST", "/api/v2/delete-job-reports"),
+        ("POST", "/api/v2/job-reports/job-1"),
+        ("GET", "/api/v2/job-reports"),
+        ("GET", "/api/v2/job-reports/job-1/download"),
+        ("GET", "/api/v2/job-reports/a/b"),
+        ("GET", "/api/v2/list-footprintId-reports"),
+    ],
+)
+def test_other_table_and_report_requests_are_refused(method: str, path: str) -> None:
+    body = table_body("table3") if method == "POST" else None
+    request = post(path, body) if body is not None else httpx.Request(method, f"{BASE}{path}")
+    with pytest.raises(RequestNotAllowed):
+        REQUESTS.match(request)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"data": {"footprintId": "fp-1", "jobId": "job-1"}},
+        {"data": {"footprintId": {"$ne": ""}}},
+        {"data": {"footprintId": []}},
+        {"data": {"footprintId": "fp-1"}, "x": 1},
+    ],
+)
+def test_a_reports_body_off_its_pin_is_refused(body: object) -> None:
+    with pytest.raises(RequestNotAllowed):
+        REQUESTS.match(post(REPORTS, body))
+
+
+def test_a_job_id_is_one_path_segment() -> None:
+    request = build_request(REQUESTS, "report", BASE, path={"job_id": "job-1"})
+    assert request.url.path == "/api/v2/job-reports/job-1"
+    for bad in ("a/b", "..", ""):
+        with pytest.raises(ValueError, match="path argument"):
+            build_request(REQUESTS, "report", BASE, path={"job_id": bad})
+
+
+# --- tdarr_failed --------------------------------------------------------------------------------
+
+
+def row(**fields: Any) -> dict[str, Any]:
+    return {
+        "_id": "/media/shows/Example Show/Example Show S01E02.mkv",
+        "file": "/media/shows/Example Show/Example Show S01E02.mkv",
+        "DB": "lib-video-01",
+        "footprintId": "fp-show-2",
+        "TranscodeDecisionMaker": "Transcode error",
+        "HealthCheck": "Success",
+        "lastTranscodeDate": 1765000300000,
+        "lastHealthCheckDate": 1765000000000,
+        "file_size": 4500.0,
+        "ffProbeData": {"format": {"filename": "/media/shows/x.mkv", "tags": {"title": LEAKY}}},
+        "history": "x",
+        **fields,
+    }
+
+
+TRANSCODE_ROWS = [
+    row(),
+    row(
+        file="/media/films/Example Film (2001).mp4",
+        DB="lib-film-01",
+        footprintId="fp-film-1",
+        TranscodeDecisionMaker="Transcode cancelled",
+        lastTranscodeDate=1765000100,
+    ),
+]
+HEALTH_ROWS = [
+    row(
+        file="/media/shows/Example Show/Broken.mkv",
+        footprintId="fp-broken",
+        TranscodeDecisionMaker="Queued",
+        HealthCheck="Error",
+        lastHealthCheckDate=1765000200000,
+    ),
+]
+
+REPORT_TEXT = "\n".join(
+    [
+        "2025-12-06T05:46:40.000Z fp:Node[node-busy-1]:Worker[w]:Job start",
+        'Running: ffmpeg -i "/media/shows/Example Show/Example Show S01E02.mkv" out.mkv',
+        f"Plugin log: notify {LEAKY}",
+        "No errors in stream 0:1",
+        "[hevc @ 0x55d0] Error while decoding stream #0:0: Invalid data found",
+        "Conversion failed!",
+        "",
+        "2025-12-06T05:47:40.000Z fp:Node[node-busy-1]:Worker[w]:Job end",
+        "   ",
+    ]
+)
+
+
+def report(job_id: str, text: object = REPORT_TEXT, **record: Any) -> dict[str, Any]:
+    return {
+        "jobId": job_id,
+        "filename": f"/app/server/Tdarr/DB2/JobReports/fp()2()transcode()({job_id})()1.txt",
+        "downloadPath": f"/api/v2/job-reports/{job_id}/download",
+        "text": text,
+        "isJobRunning": False,
+        "jobReportExists": True,
+        "sizeBytes": 812,
+        "job": {"jobId": job_id, "type": "transcode", "fileId": "/media/shows/x.mkv"},
+        "jobRecord": {
+            "status": "Transcode error",
+            "start": 1765000005000,  # the job record's start, after the report name's
+            "end": 1765000060000,
+            "nodeNames": ["BusyNode"],
+            "job": {"fileId": "/media/shows/x.mkv"},
+            **record,
+        },
+    }
+
+
+def name(footprint: str, job_id: str, start: int, kind: str = "transcode") -> str:
+    return f"{footprint}()2(){kind}(){job_id}(){start}.txt"
+
+
+REPORT_NAMES = {
+    "fp-show-2": [
+        name("fp-show-2", "job-old", 1764000000000),
+        name("fp-show-2", "job-new", 1765000000000),
+        name("fp-other", "job-other", 1766000000000),  # another file's report
+        # later, but not in Tdarr's form: never read, and never a path
+        name("fp-show-2", "a/b", 1767000000000),
+        name("fp-show-2", "..", 1767000000000),
+        name("fp-show-2", "job%2F1", 1767000000000),
+        name("fp-show-2", "jöb", 1767000000000),
+        "fp-show-2()2()transcode()job-x()\u0661\u0667\u0666\u0667.txt",
+        name("fp-show-2", "x" * 65, 1767000000000),
+        "not a report name.txt",
+        7,
+    ],
+    "fp-film-1": [],
+    "fp-broken": [name("fp-broken", "job-hc", 1765000200000, kind="healthcheck")],
+}
+
+
+def tables_answer(transcode: object = None, health: object = None) -> Any:
+    by_table = {
+        "table3": {"array": TRANSCODE_ROWS, "totalCount": 7} if transcode is None else transcode,
+        "table6": {"array": HEALTH_ROWS, "totalCount": 1} if health is None else health,
+    }
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        table = json.loads(request.content)["data"]["opts"]["table"]
+        return httpx.Response(200, json=by_table[table])
+
+    return answer
+
+
+def names_answer(by_footprint: dict[str, object] = REPORT_NAMES) -> Any:
+    def answer(request: httpx.Request) -> httpx.Response:
+        wanted = json.loads(request.content)["data"]["footprintId"]
+        return httpx.Response(200, json=by_footprint.get(wanted, []))
+
+    return answer
+
+
+def failed_answers(**overrides: object) -> dict[str, object]:
+    return {
+        CRUD: LIBRARIES,
+        TABLES: tables_answer(),
+        REPORTS: names_answer(),
+        report_path("job-new"): report("job-new"),
+        report_path("job-old"): report("job-old", text="old report: everything failed"),
+        report_path("job-hc"): report("job-hc", text="Health check\nffprobe: error reading header"),
+        **overrides,
+    }
+
+
+async def test_failed_files_newest_first_with_their_error_lines() -> None:
+    output, context = await call(TDARR, "tdarr_failed", failed_answers())
+    assert isinstance(output, td.Failed)
+    assert bodies(context.sent, TABLES) == [table_body("table3"), table_body("table6")]
+    assert bodies(context.sent, REPORTS) == [
+        {"data": {"footprintId": "fp-show-2"}},
+        {"data": {"footprintId": "fp-broken"}},
+        {"data": {"footprintId": "fp-film-1"}},
+    ]
+    assert [r.url.path for r in context.sent if r.method == "GET"] == [
+        report_path("job-new"),  # the latest of fp-show-2's reports, not the old one
+        report_path("job-hc"),
+    ]
+    show, broken, film = output.files
+    assert show.model_dump() == {
+        "check": "transcode",
+        "file": fenced("worker.file", "Example Show S01E02.mkv"),
+        "library_id": "lib-video-01",
+        "library": fenced("library.name", "Shows"),
+        "status": "Transcode error",
+        "failed_at": "2025-12-06T05:51:40Z",
+        "footprint_id": "fp-show-2",
+        "error": fenced("report.error", "Conversion failed!"),
+    }
+    assert broken.check == "health_check"
+    assert broken.status == "Error"
+    assert broken.failed_at == "2025-12-06T05:50:00Z"
+    assert broken.error == fenced("report.error", "ffprobe: error reading header")
+    assert film.status == "Transcode cancelled"
+    assert film.error is None  # no report
+    assert (output.total, output.returned, output.truncated) == (8, 3, True)
+    assert output.reports_unavailable == 0
+    out = dumped(output)
+    for secret in ("/media", "user@example.com", "fake-api-key-6666", "ffProbe", "203.0.113.5"):
+        assert secret not in out
+    assert "8 failed files, 3 shown" in output.text()
+
+
+async def test_failed_files_of_one_check_only() -> None:
+    output, context = await call(TDARR, "tdarr_failed", failed_answers(), {"check": "health_check"})
+    assert isinstance(output, td.Failed)
+    assert bodies(context.sent, TABLES) == [table_body("table6")]
+    assert [f.check for f in output.files] == ["health_check"]
+    assert (output.total, output.truncated) == (1, False)
+
+
+async def test_the_limit_is_the_page_size_and_the_cut() -> None:
+    output, context = await call(TDARR, "tdarr_failed", failed_answers(), {"limit": 1})
+    assert isinstance(output, td.Failed)
+    assert [b["data"]["pageSize"] for b in bodies(context.sent, TABLES)] == [1, 1]  # type: ignore[index]
+    assert [f.footprint_id for f in output.files] == ["fp-show-2"]
+    assert bodies(context.sent, REPORTS) == [{"data": {"footprintId": "fp-show-2"}}]
+
+
+async def test_a_file_with_no_time_is_last_and_one_without_a_footprint_has_no_report() -> None:
+    rows = [row(lastTranscodeDate="soon", footprintId="a/b"), row(footprintId="fp-show-2")]
+    answer = tables_answer(transcode={"array": rows, "totalCount": 2}, health={"array": []})
+    output, context = await call(TDARR, "tdarr_failed", failed_answers(**{TABLES: answer}))
+    assert isinstance(output, td.Failed)
+    assert [(f.footprint_id, f.failed_at) for f in output.files] == [
+        ("fp-show-2", "2025-12-06T05:51:40Z"),
+        (None, None),
+    ]
+    assert bodies(context.sent, REPORTS) == [{"data": {"footprintId": "fp-show-2"}}]
+
+
+@pytest.mark.parametrize(
+    ("overrides", "unavailable"),
+    [
+        ({report_path("job-new"): None}, 1),  # 404
+        ({report_path("job-new"): ["not", "an", "object"]}, 1),
+        # the list of reports fails for each file
+        ({REPORTS: lambda _: httpx.Response(200, json={"names": []})}, 2),
+        ({REPORTS: lambda _: httpx.Response(500)}, 2),
+    ],
+)
+async def test_a_report_that_cannot_be_read_costs_only_its_error_line(
+    overrides: dict[str, object], unavailable: int
+) -> None:
+    output, _ = await call(
+        TDARR, "tdarr_failed", failed_answers(**overrides), {"check": "transcode"}
+    )
+    assert isinstance(output, td.Failed)
+    assert [f.error for f in output.files] == [None, None]
+    assert output.reports_unavailable == unavailable
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("all fine\nno problem here", None),
+        ("an error early\nthen fine", "an error early"),
+        ("Task finished with error code 1\nCleaning up", "Task finished with error code 1"),
+        ("ERRORS: 2\nok", "ERRORS: 2"),
+        ("terrorist.mkv done\nmirrored", None),  # a word, not an error
+        (7, None),
+        (None, None),
+    ],
+)
+async def test_the_error_line_is_the_last_that_names_an_error(
+    text: object, expected: str | None
+) -> None:
+    answers_ = failed_answers(**{report_path("job-new"): report("job-new", text=text)})
+    output, _ = await call(TDARR, "tdarr_failed", answers_, {"check": "transcode", "limit": 1})
+    assert isinstance(output, td.Failed)
+    assert output.files[0].error == (fenced("report.error", expected) if expected else None)
+
+
+async def test_only_the_end_of_a_long_report_is_searched(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(td, "MAX_SCANNED_LINES", 2)
+    text = "the error is here\nfine\nfine"
+    answers_ = failed_answers(**{report_path("job-new"): report("job-new", text=text)})
+    output, _ = await call(TDARR, "tdarr_failed", answers_, {"check": "transcode", "limit": 1})
+    assert isinstance(output, td.Failed)
+    assert output.files[0].error is None
+
+
+@pytest.mark.parametrize(
+    ("transcode", "health"),
+    [
+        ({"rows": []}, {"array": []}),
+        ({"array": "x"}, {"array": []}),
+        ([], {"array": []}),
+        ({"array": []}, "x"),
+    ],
+)
+async def test_a_status_table_out_of_shape_is_an_error(transcode: object, health: object) -> None:
+    answer = tables_answer(transcode=transcode, health=health)
+    with pytest.raises(ToolError, match="expected shape"):
+        await call(TDARR, "tdarr_failed", failed_answers(**{TABLES: answer}))
+
+
+async def test_odd_rows_are_skipped_and_counts_kept() -> None:
+    answer = tables_answer(
+        transcode={"array": ["x", row(DB=7, TranscodeDecisionMaker="<b>")], "totalCount": -3},
+        health={"array": [], "totalCount": 2.5},
+    )
+    output, _ = await call(TDARR, "tdarr_failed", failed_answers(**{TABLES: answer}))
+    assert isinstance(output, td.Failed)
+    [found] = output.files
+    assert (found.library_id, found.library, found.status) == (None, None, None)
+    assert (output.total, output.truncated) == (1, False)
+
+
+async def test_no_failed_files() -> None:
+    answer = tables_answer(transcode={"array": [], "totalCount": 0}, health={"array": []})
+    output, context = await call(TDARR, "tdarr_failed", failed_answers(**{TABLES: answer}))
+    assert isinstance(output, td.Failed)
+    assert (output.files, output.total, output.truncated) == ([], 0, False)
+    assert bodies(context.sent, REPORTS) == []
+
+
+@pytest.mark.parametrize(
+    "arguments", [{"limit": 26}, {"limit": 0}, {"check": "transcodes"}, {"footprint_id": "x"}]
+)
+async def test_failed_arguments_are_closed(arguments: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        await call(TDARR, "tdarr_failed", failed_answers(), arguments)
+
+
+# --- tdarr_job -----------------------------------------------------------------------------------
+
+
+async def test_one_files_jobs_latest_first() -> None:
+    output, context = await call(
+        TDARR, "tdarr_job", failed_answers(), {"footprint_id": "fp-show-2"}
+    )
+    assert isinstance(output, td.Jobs)
+    assert bodies(context.sent, REPORTS) == [{"data": {"footprintId": "fp-show-2"}}]
+    assert [r.url.path for r in context.sent if r.method == "GET"] == [
+        report_path("job-new"),
+        report_path("job-old"),
+    ]
+    assert (output.footprint_id, output.total, output.truncated) == ("fp-show-2", 2, False)
+    new, old = output.jobs
+    assert new.model_dump() == {
+        "job_id": "job-new",
+        "kind": "transcode",
+        "outcome": "Transcode error",
+        "running": False,
+        "started": "2025-12-06T05:46:45Z",
+        "ended": "2025-12-06T05:47:40Z",
+        "error": fenced("report.error", "Conversion failed!"),
+        "lines": [
+            fenced("report.line", line)
+            for line in (
+                "2025-12-06T05:46:40.000Z fp:Node[node-busy-1]:Worker[w]:Job start",
+                'Running: ffmpeg -i "/media/shows/Example Show/Example Show S01E02.mkv" out.mkv',
+                "Plugin log: notify [REDACTED-EMAIL] [REDACTED-IP] "
+                "http://[REDACTED-IP]/x?apikey=[REDACTED]",
+                "No errors in stream 0:1",
+                "[hevc @ 0x55d0] Error while decoding stream #0:0: Invalid data found",
+                "Conversion failed!",
+                "2025-12-06T05:47:40.000Z fp:Node[node-busy-1]:Worker[w]:Job end",
+            )
+        ],
+        "lines_truncated": False,
+    }
+    assert old.error == fenced("report.error", "old report: everything failed")
+    out = dumped(output)
+    for secret in ("/app/server", "download", "BusyNode", "user@example.com", "203.0.113.5"):
+        assert secret not in out
+    assert "2 job reports for fp-show-2" in output.text()
+
+
+async def test_jobs_and_lines_are_bounded() -> None:
+    arguments = {"footprint_id": "fp-show-2", "jobs": 1, "lines": 1}
+    output, context = await call(TDARR, "tdarr_job", failed_answers(), arguments)
+    assert isinstance(output, td.Jobs)
+    assert [r.url.path for r in context.sent if r.method == "GET"] == [report_path("job-new")]
+    assert (output.total, output.truncated) == (2, True)
+    [new] = output.jobs
+    assert new.lines == [
+        fenced("report.line", "2025-12-06T05:47:40.000Z fp:Node[node-busy-1]:Worker[w]:Job end")
+    ]
+    assert new.lines_truncated
+    assert new.error == fenced("report.error", "Conversion failed!")  # found beyond the lines shown
+
+
+async def test_a_job_without_its_record_takes_its_start_from_its_name() -> None:
+    bare = {"text": "fine", "isJobRunning": "yes", "jobRecord": "x"}
+    answers_ = failed_answers(**{report_path("job-hc"): bare})
+    output, _ = await call(TDARR, "tdarr_job", answers_, {"footprint_id": "fp-broken"})
+    assert isinstance(output, td.Jobs)
+    [job] = output.jobs
+    assert (job.kind, job.outcome, job.running, job.ended) == ("healthcheck", None, None, None)
+    assert job.started == "2025-12-06T05:50:00Z"
+    assert (job.error, job.lines) == (None, [fenced("report.line", "fine")])
+
+
+async def test_a_file_with_no_reports() -> None:
+    output, context = await call(
+        TDARR, "tdarr_job", failed_answers(), {"footprint_id": "fp-film-1"}
+    )
+    assert isinstance(output, td.Jobs)
+    assert (output.jobs, output.total, output.truncated) == ([], 0, False)
+    assert [r.method for r in context.sent] == ["POST"]
+
+
+async def test_a_report_that_cannot_be_read_fails_the_call() -> None:
+    answers_ = failed_answers(**{report_path("job-new"): None})
+    with pytest.raises(ServiceError):
+        await call(TDARR, "tdarr_job", answers_, {"footprint_id": "fp-show-2"})
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {},
+        {"footprint_id": "../x"},
+        {"footprint_id": "fp 1"},
+        {"footprint_id": '","x":"'},
+        {"footprint_id": "x" * 65},
+        {"footprint_id": ""},
+        {"footprint_id": "fp-1", "jobs": 11},
+        {"footprint_id": "fp-1", "lines": 501},
+        {"footprint_id": "fp-1", "lines": 0},
+    ],
+)
+async def test_job_arguments_are_closed(arguments: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        await call(TDARR, "tdarr_job", failed_answers(), arguments)
+
+
+async def test_at_the_largest_arguments_the_result_fits() -> None:
+    """The server refuses a result over 256 KiB: report lines share a byte budget."""
+    footprint = "fp-big"
+    names = [name(footprint, f"job-{n}", 1765000000000 + n) for n in range(12)]
+    worst = ["&" * 299 + "\U0001f600", "\U0001f600" * 300, "x" * 100]
+    answers_: dict[str, object] = {REPORTS: names_answer({footprint: names})}
+    for n in range(12):
+        lines = [f"{worst[i % 3]} {i}" for i in range(600)]
+        answers_[report_path(f"job-{n}")] = report(f"job-{n}", text="\n".join(lines))
+    arguments = {"footprint_id": footprint, "jobs": td.MAX_REPORTS, "lines": td.MAX_LINES}
+    output, _ = await call(TDARR, "tdarr_job", answers_, arguments)
+    assert isinstance(output, td.Jobs)
+    assert len(dumped(output)) <= MAX_RESULT_BYTES
+    assert len(output.jobs) == td.MAX_REPORTS
+    assert all(job.lines_truncated for job in output.jobs)
+    latest = output.jobs[0]
+    assert latest.job_id == "job-11"
+    assert latest.lines[-1].endswith(" 599<</>>")  # the end of the report is kept
+    assert len(latest.lines) >= len(output.jobs[-1].lines)
+
+
+async def test_lines_are_kept_from_the_end_while_the_budget_lasts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    one = len(json.dumps(fenced("report.line", "line 9"))) + 2
+    monkeypatch.setattr(td, "LINES_BUDGET", 3 * one)
+    text = "\n".join(f"line {n}" for n in range(10))
+    answers_ = failed_answers(
+        **{
+            report_path("job-new"): report("job-new", text=text),
+            report_path("job-old"): report("job-old", text=text),
+        }
+    )
+    output, _ = await call(TDARR, "tdarr_job", answers_, {"footprint_id": "fp-show-2", "lines": 5})
+    assert isinstance(output, td.Jobs)
+    new, old = output.jobs
+    assert new.lines == [fenced("report.line", f"line {n}") for n in (7, 8, 9)]
+    assert new.lines_truncated
+    assert old.lines == []
+    assert old.lines_truncated
+
+
+async def test_every_line_asked_for_fits_a_short_report() -> None:
+    answers_ = failed_answers(**{report_path("job-new"): report("job-new", text="a\nb")})
+    output, _ = await call(
+        TDARR, "tdarr_job", answers_, {"footprint_id": "fp-show-2", "jobs": 1, "lines": 2}
+    )
+    assert isinstance(output, td.Jobs)
+    assert [len(j.lines) for j in output.jobs] == [2]
+    assert not output.jobs[0].lines_truncated
+
+
+async def test_the_budget_stops_at_the_first_line_that_does_not_fit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    short = [fenced("report.line", f"short {n}") for n in (1, 2, 3)]
+    monkeypatch.setattr(td, "LINES_BUDGET", sum(len(json.dumps(s)) + 2 for s in short))
+    text = "\n".join(["short 1", "L" * 200, "short 2", "short 3"])
+    answers_ = failed_answers(**{report_path("job-new"): report("job-new", text=text)})
+    output, _ = await call(
+        TDARR, "tdarr_job", answers_, {"footprint_id": "fp-show-2", "jobs": 1, "lines": 10}
+    )
+    assert isinstance(output, td.Jobs)
+    [job] = output.jobs
+    assert job.lines == short[1:]  # contiguous from the end: short 1 is not taken after a gap
+    assert job.lines_truncated  # cut by the budget, though fewer lines than asked for
