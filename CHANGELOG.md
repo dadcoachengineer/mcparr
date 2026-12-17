@@ -29,6 +29,10 @@ heading to the next, as the notes of that version's GitHub Release.
 - **Activity and Logs read better** (#101). Arguments are shown as typed (`Séance`, not
   `S\u00e9ance`); a call that named no instance is listed under the one its tool chose; and a
   failed Test is logged with its reason, such as `request failed (HTTP 401)`.
+- **A destination switched off and on again starts afresh** (#115). Switching a log destination
+  off could leave its place in the export saved after the exporter cleared it, if a batch was being
+  saved at that moment, so switching it on again resent the records written while it was off. The
+  exporter now waits for the destination's task to finish before it clears the place.
 
 ## 0.1.0
 

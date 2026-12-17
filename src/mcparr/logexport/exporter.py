@@ -97,7 +97,7 @@ class Exporter:
         self._gaps: dict[str, int] = {}
 
     async def run(self) -> None:
-        running: dict[str, tuple[LogDestination, anyio.CancelScope]] = {}
+        running: dict[str, tuple[LogDestination, anyio.CancelScope, anyio.Event]] = {}
         renewed_at: float | None = None
         held = False
         forgotten: frozenset[tuple[str, str]] | None = None
@@ -109,7 +109,21 @@ class Exporter:
                     if wanted and (renewed_at is None or now - renewed_at >= self._renew):
                         held = await self._take_lease()
                         renewed_at = now
-                    elif not wanted and held:
+                    target = {d.name: d for d in wanted} if held else {}
+                    stopped = []
+                    for name, (destination, scope, done) in list(running.items()):
+                        if target.get(name) != destination:
+                            scope.cancel()
+                            stopped.append(done)
+                            del running[name]
+                            for key in health_keys(name):
+                                self._health.clear(key)
+                            self._gaps.pop(name, None)
+                    # A cancelled task still finishes a database call it is in, such as saving a
+                    # place: wait for it, so no place is saved after it is forgotten below.
+                    for done in stopped:
+                        await done.wait()
+                    if not wanted and held:
                         # A lease not released expires by itself; it is not retried.
                         await self._forget(set())
                         await self._release_lease()
@@ -117,19 +131,12 @@ class Exporter:
                         renewed_at = None
                         forgotten = None
                     self._lease_health(held, bool(wanted))
-                    target = {d.name: d for d in wanted} if held else {}
-                    for name, (destination, scope) in list(running.items()):
-                        if target.get(name) != destination:
-                            scope.cancel()
-                            del running[name]
-                            for key in health_keys(name):
-                                self._health.clear(key)
-                            self._gaps.pop(name, None)
                     for name, destination in target.items():
                         if name not in running:
                             scope = anyio.CancelScope()
-                            running[name] = (destination, scope)
-                            group.start_soon(self._destination, destination, scope)
+                            done = anyio.Event()
+                            running[name] = (destination, scope, done)
+                            group.start_soon(self._destination, destination, scope, done)
                     # Places of what is off go once its task is cancelled, whenever that changes.
                     keep = frozenset(_streams_on(wanted))
                     if held and keep != forgotten:
@@ -179,9 +186,14 @@ class Exporter:
         else:
             self._health.clear(LEASE_HEALTH_KEY)
 
-    async def _destination(self, destination: LogDestination, scope: anyio.CancelScope) -> None:
-        with scope:
-            await self._export(destination)
+    async def _destination(
+        self, destination: LogDestination, scope: anyio.CancelScope, done: anyio.Event
+    ) -> None:
+        try:
+            with scope:
+                await self._export(destination)
+        finally:
+            done.set()
 
     async def _export(self, destination: LogDestination) -> None:
         streams = [
