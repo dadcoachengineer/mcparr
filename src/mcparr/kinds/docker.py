@@ -1,0 +1,573 @@
+"""Docker (PRD sections 4 and 5): containers and allowed logs, through a read-only socket proxy.
+
+MCParr never mounts the Docker socket. The instance's URL is a socket proxy that passes GET
+requests to the Docker Engine API and refuses the rest. MCParr's own request list (R1) pins four
+reads, from the Engine API's specification (moby ``api/swagger.yaml``, read 2026-12-16 at v27.5.1,
+API 1.47, and v28.0.0, API 1.48; Apache-2.0), unversioned so the daemon answers at its own version:
+
+- ``GET /version``: the probe (``Version``).
+- ``GET /containers/json?all=true``: every container, running or not (``docker_containers``).
+- ``GET /containers/{name}/json``: one container's inspection (``docker_container``, and the
+  check before ``docker_logs``).
+- ``GET /containers/{name}/logs?stdout=true&stderr=true&timestamps=true&tail=N``: the last lines
+  of a container's log, for a container the administrator named in the instance's
+  ``log_containers`` option (``docker_logs``). ``follow`` is never sent, so the answer ends.
+
+Never returned: a container's environment, command, entrypoint and arguments, labels other than
+Compose's project and service, mounts' host paths, and published ports' host addresses; any of
+them can hold a secret. A container with a TTY writes its log as one raw stream; any other is
+multiplexed in frames of an 8-byte header (stream type, three zero bytes, a big-endian size) and
+its payload. MCParr tells them apart by the inspection's ``Config.Tty``, not by the answer's
+``Content-Type``. A log is split into lines at ``\n`` only, and only the last lines asked for are
+built, each cut to ``MAX_LINE_BYTES`` before it is read, so a body of other separators (a progress
+bar's ``\r``) or one huge line costs no more than its size. The parsing runs in a worker thread.
+The specification says logs work with the ``json-file`` and ``journald`` logging drivers.
+Every log line is redacted and fenced.
+"""
+
+from __future__ import annotations
+
+import json
+import struct
+from collections import deque
+from collections.abc import Iterator, Mapping
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Annotated, Any, Final, Literal
+
+import anyio
+from pydantic import BaseModel, ConfigDict, Field
+
+from mcparr.config import KindSchema
+from mcparr.kinds.base import Probe, ServiceKind, clean_version
+from mcparr.kinds.common import (
+    InstanceInput,
+    Paged,
+    PagedInput,
+    as_dict,
+    as_list,
+    choose_instance,
+    flag,
+    get_json,
+    message,
+    text,
+    when,
+    whole,
+    word,
+)
+from mcparr.outbound.client import ServiceClient
+from mcparr.outbound.rules import RequestList, RequestRule
+from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
+
+KIND: Final = "docker"
+# A container name as Docker accepts it (``[a-zA-Z0-9][a-zA-Z0-9_.-]+``), or a hexadecimal id.
+NAME_PATTERN: Final = r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$"
+MAX_LOG_CONTAINERS: Final = 200
+MAX_LINES: Final = 500
+# What one page of log lines may take of the result (the rest is left out, and said to be).
+LOG_BUDGET: Final = 192 * 1024
+# What of one log line is read; a line is shown to 500 characters.
+MAX_LINE_BYTES: Final = 8 * 1024
+MAX_HEALTH_LOG: Final = 3
+COMPOSE_PROJECT: Final = "com.docker.compose.project"
+COMPOSE_SERVICE: Final = "com.docker.compose.service"
+
+type ContainerName = Annotated[str, Field(pattern=NAME_PATTERN)]
+
+
+class Options(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    log_containers: Annotated[
+        list[ContainerName],
+        Field(
+            max_length=MAX_LOG_CONTAINERS,
+            title="Containers whose logs may be read",
+            description=(
+                "The names of the containers docker_logs may read, as a list such as "
+                '["sonarr", "radarr"]. Empty, it allows none'
+            ),
+        ),
+    ] = []
+
+
+SCHEMA: Final = KindSchema(
+    name=KIND,
+    credential_parts=frozenset(),
+    required_parts=frozenset(),
+    options=Options,
+)
+
+REQUESTS: Final = RequestList(
+    kind=KIND,
+    rules=(
+        RequestRule("version", "GET", "/version"),
+        RequestRule("containers", "GET", "/containers/json", fixed_query={"all": "true"}),
+        RequestRule("inspect", "GET", "/containers/{name}/json"),
+        RequestRule(
+            "logs",
+            "GET",
+            "/containers/{name}/logs",
+            fixed_query={"stdout": "true", "stderr": "true", "timestamps": "true"},
+            free_query=frozenset({"tail"}),
+        ),
+    ),
+)
+
+
+async def probe(client: ServiceClient) -> Probe:
+    answer = as_dict(await get_json(client, "version"), KIND, client.instance)
+    return Probe(version=clean_version(answer.get("Version")))
+
+
+class State(StrEnum):
+    created = "created"
+    running = "running"
+    paused = "paused"
+    restarting = "restarting"
+    removing = "removing"
+    exited = "exited"
+    dead = "dead"
+
+
+def _items(value: object) -> list[Any]:
+    """A nested list a container may lack: empty if it is not one."""
+    return value if isinstance(value, list) else []
+
+
+def _state(value: object) -> State | None:
+    return State(value) if isinstance(value, str) and value in State.__members__ else None
+
+
+def _name(value: object) -> str | None:
+    """A container name as Docker reports it, without its leading slash."""
+    if not isinstance(value, str):
+        return None
+    return text(KIND, "container.name", value.removeprefix("/"), max_length=128)
+
+
+def _compose(labels: object) -> tuple[str | None, str | None]:
+    found = labels if isinstance(labels, dict) else {}
+    return (
+        text(KIND, "compose.project", found.get(COMPOSE_PROJECT), max_length=128),
+        text(KIND, "compose.service", found.get(COMPOSE_SERVICE), max_length=128),
+    )
+
+
+class Port(ToolItem):
+    private: int
+    public: int | None = Field(description="The port published on the host, if any")
+    protocol: str | None
+
+
+class Container(ToolItem):
+    name: str | None
+    image: str | None
+    state: State | None
+    status: str | None = Field(description="Docker's own summary, such as 'Up 3 hours'")
+    created: str | None
+    compose_project: str | None
+    compose_service: str | None
+    ports: list[Port]
+
+
+class Containers(Paged):
+    counts: dict[str, int] = Field(description="Every container, by state")
+    containers: list[Container] = Field(description="By name")
+
+    def text(self) -> str:
+        tally = ", ".join(f"{n} {s}" for s, n in sorted(self.counts.items()))
+        lines = [f"{KIND} {self.instance}: {self.total} containers ({tally or 'none'})"]
+        lines.extend(
+            f"{c.name or '?'}: {c.state or '?'}, {c.status or '?'} ({c.image or '?'})"
+            for c in self.containers
+        )
+        if self.truncated:
+            lines.append(f"(showing {self.returned} of {self.total})")
+        return "\n".join(lines)
+
+
+class ContainersInput(PagedInput):
+    state: State | None = Field(default=None, description="Only containers in this state")
+
+
+def _ports(value: object) -> list[Port]:
+    found: list[Port] = []
+    for item in _items(value)[:50]:
+        if not isinstance(item, dict):
+            continue
+        private = whole(item.get("PrivatePort"))
+        if private is None or not 0 < private < 65536:
+            continue
+        public = whole(item.get("PublicPort"))
+        found.append(
+            Port(
+                private=private,
+                public=public if public is not None and 0 < public < 65536 else None,
+                protocol=word(item.get("Type")),
+            )
+        )
+    return found
+
+
+def _created(value: object) -> str | None:
+    seconds = whole(value)
+    if seconds is None:
+        return None
+    try:
+        moment = datetime.fromtimestamp(seconds, tz=UTC)
+    except (OverflowError, OSError, ValueError):
+        return None
+    return moment.isoformat().replace("+00:00", "Z")
+
+
+def _summary(item: Mapping[str, Any]) -> Container:
+    names = _items(item.get("Names"))
+    project, service = _compose(item.get("Labels"))
+    return Container(
+        name=_name(names[0]) if names else None,
+        image=text(KIND, "container.image", item.get("Image"), max_length=200),
+        state=_state(item.get("State")),
+        status=text(KIND, "container.status", item.get("Status"), max_length=100),
+        created=_created(item.get("Created")),
+        compose_project=project,
+        compose_service=service,
+        ports=_ports(item.get("Ports")),
+    )
+
+
+async def containers(context: ToolContext, arguments: ContainersInput) -> Containers:
+    instance = choose_instance(context, KIND, arguments.instance)
+    client = context.client(instance)
+    try:
+        listed = as_list(await get_json(client, "containers"), KIND, instance)
+    finally:
+        await client.aclose()
+    every = [_summary(item) for item in listed if isinstance(item, dict)]
+    counts: dict[str, int] = {}
+    for c in every:
+        key = c.state.value if c.state is not None else "unknown"
+        counts[key] = counts.get(key, 0) + 1
+    wanted = [c for c in every if arguments.state is None or c.state == arguments.state]
+    wanted.sort(key=lambda c: c.name or "")
+    shown = wanted[: arguments.limit]
+    return Containers(
+        instance=instance,
+        total=len(wanted),
+        returned=len(shown),
+        truncated=len(shown) < len(wanted),
+        counts=counts,
+        containers=shown,
+    )
+
+
+class ContainerInput(InstanceInput):
+    container: str = Field(
+        pattern=NAME_PATTERN, max_length=128, description="The container's name or id"
+    )
+
+
+class HealthCheck(ToolItem):
+    end: str | None
+    exit_code: int | None
+    output: str | None = Field(description="The check's output, redacted")
+
+
+class Mount(ToolItem):
+    destination: str | None = Field(description="Where it is mounted in the container")
+    type: str | None
+    read_write: bool | None
+
+
+class Detail(ToolOutput):
+    instance: str
+    name: str | None
+    image: str | None
+    state: State | None
+    exit_code: int | None
+    error: str | None = Field(description="Docker's error for the container, if any")
+    oom_killed: bool | None
+    started: str | None
+    finished: str | None
+    restart_count: int | None
+    restart_policy: str | None
+    health: str | None = Field(description="none, starting, healthy or unhealthy")
+    failing_streak: int | None
+    health_checks: list[HealthCheck] = Field(description="The last few health checks")
+    compose_project: str | None
+    compose_service: str | None
+    networks: list[str]
+    mounts: list[Mount]
+
+    def text(self) -> str:
+        head = f"{KIND} {self.instance}: {self.name or '?'} is {self.state or '?'}"
+        if self.health:
+            head += f", health {self.health}"
+        lines = [head, f"image {self.image or '?'}, restarts {self.restart_count}"]
+        if self.error:
+            lines.append(f"error: {self.error}")
+        lines.extend(f"check {c.end or '?'}: exit {c.exit_code}" for c in self.health_checks)
+        return "\n".join(lines)
+
+
+def _when(value: object) -> str | None:
+    # Docker writes 0001-01-01T00:00:00Z for a time that has not happened.
+    found = when(value)
+    return None if found is None or found.startswith("0001-") else found
+
+
+def _health(value: object) -> tuple[str | None, int | None, list[HealthCheck]]:
+    if not isinstance(value, dict):
+        return None, None, []
+    checks = [
+        HealthCheck(
+            end=_when(entry.get("End")),
+            exit_code=whole(entry.get("ExitCode")),
+            output=message(KIND, "health.output", entry.get("Output")),
+        )
+        for entry in _items(value.get("Log"))[-MAX_HEALTH_LOG:]
+        if isinstance(entry, dict)
+    ]
+    status = value.get("Status")
+    known = status if status in ("none", "starting", "healthy", "unhealthy") else None
+    return known, whole(value.get("FailingStreak")), checks
+
+
+def _mounts(value: object) -> list[Mount]:
+    return [
+        Mount(
+            destination=text(KIND, "mount.destination", item.get("Destination"), max_length=200),
+            type=word(item.get("Type")),
+            read_write=flag(item.get("RW")),
+        )
+        for item in _items(value)[:50]
+        if isinstance(item, dict)
+    ]
+
+
+async def _inspect(client: ServiceClient, name: str) -> dict[str, Any]:
+    return as_dict(await get_json(client, "inspect", path={"name": name}), KIND, client.instance)
+
+
+def _detail(instance: str, found: Mapping[str, Any]) -> Detail:
+    state = as_dict(found.get("State"), KIND, instance) if "State" in found else {}
+    config = found.get("Config") if isinstance(found.get("Config"), dict) else {}
+    host = found.get("HostConfig") if isinstance(found.get("HostConfig"), dict) else {}
+    network = found.get("NetworkSettings")
+    networks = network.get("Networks") if isinstance(network, dict) else None
+    policy = host.get("RestartPolicy") if isinstance(host, dict) else None
+    project, service = _compose(config.get("Labels") if isinstance(config, dict) else None)
+    health, streak, checks = _health(state.get("Health"))
+    return Detail(
+        instance=instance,
+        name=_name(found.get("Name")),
+        image=text(
+            KIND,
+            "container.image",
+            config.get("Image") if isinstance(config, dict) else None,
+            max_length=200,
+        ),
+        state=_state(state.get("Status")),
+        exit_code=whole(state.get("ExitCode")),
+        error=message(KIND, "container.error", state.get("Error")),
+        oom_killed=flag(state.get("OOMKilled")),
+        started=_when(state.get("StartedAt")),
+        finished=_when(state.get("FinishedAt")),
+        restart_count=whole(found.get("RestartCount")),
+        restart_policy=word(policy.get("Name")) if isinstance(policy, dict) else None,
+        health=health,
+        failing_streak=streak,
+        health_checks=checks,
+        compose_project=project,
+        compose_service=service,
+        networks=sorted(
+            n
+            for n in (
+                text(KIND, "network.name", key, max_length=128)
+                for key in (networks if isinstance(networks, dict) else {})
+            )
+            if n is not None
+        )[:20],
+        mounts=_mounts(found.get("Mounts")),
+    )
+
+
+async def container(context: ToolContext, arguments: ContainerInput) -> Detail:
+    instance = choose_instance(context, KIND, arguments.instance)
+    client = context.client(instance)
+    try:
+        found = await _inspect(client, arguments.container)
+    finally:
+        await client.aclose()
+    return _detail(instance, found)
+
+
+class LogsInput(InstanceInput):
+    container: str = Field(
+        pattern=NAME_PATTERN,
+        max_length=128,
+        description="The container's name, as listed in the instance's log_containers",
+    )
+    lines: int = Field(default=100, ge=1, le=MAX_LINES, description="How many of the last lines")
+
+
+class LogLine(ToolItem):
+    time: str | None
+    stream: Literal["stdout", "stderr"] | None = Field(
+        description="Unknown for a container with a TTY, whose output is one stream"
+    )
+    text: str | None
+
+
+class Logs(ToolOutput):
+    instance: str
+    container: str
+    lines: list[LogLine] = Field(description="Oldest first")
+    truncated: bool = Field(description="True if older lines were left out to fit the result")
+
+    def text(self) -> str:
+        head = f"{KIND} {self.instance}: the last {len(self.lines)} lines of {self.container}"
+        if self.truncated:
+            head += " (older lines left out)"
+        body = [f"{ln.time or '?'} {ln.stream or '-'}: {ln.text or ''}" for ln in self.lines]
+        return "\n".join([head, *body])
+
+
+_STREAMS: Final[Mapping[int, Literal["stdout", "stderr"]]] = {0: "stdout", 1: "stdout", 2: "stderr"}
+
+
+type Stream = Literal["stdout", "stderr"]
+
+
+def frames(content: bytes) -> Iterator[tuple[Stream, bytes]]:
+    """The payloads of a multiplexed stream, one at a time; ToolError if it is not one."""
+    at = 0
+    while at < len(content):
+        header = content[at : at + 8]
+        if len(header) < 8 or header[0] not in _STREAMS or header[1:4] != b"\0\0\0":
+            raise ToolError("the answer is not a Docker log stream")
+        (size,) = struct.unpack(">I", header[4:8])
+        payload = content[at + 8 : at + 8 + size]
+        if len(payload) < size:
+            raise ToolError("the answer is not a Docker log stream")
+        yield _STREAMS[header[0]], payload
+        at += 8 + size
+
+
+def last_lines(payload: bytes, count: int) -> list[bytes]:
+    """The last ``count`` lines of ``payload``, split at ``\n``, leaving the rest unsplit."""
+    pieces = payload.rsplit(b"\n", count + 1)
+    if pieces[-1] == b"":
+        pieces.pop()
+    return pieces[-count:] if pieces else []
+
+
+def _line(stream: Stream | None, raw: bytes) -> LogLine:
+    """A line of ``<RFC 3339 time> <text>``, as Docker writes it with timestamps."""
+    decoded = raw[:MAX_LINE_BYTES].removesuffix(b"\r").decode("utf-8", "replace")
+    stamp, _, rest = decoded.partition(" ")
+    moment = when(stamp)
+    return LogLine(
+        time=moment,
+        stream=stream,
+        text=message(KIND, "log.line", rest if moment is not None else decoded),
+    )
+
+
+def parse_logs(content: bytes, tty: bool, count: int) -> list[LogLine]:
+    """The last ``count`` lines of a log answer, oldest first."""
+    if tty:
+        return [_line(None, raw) for raw in last_lines(content, count)]
+    kept: deque[tuple[Stream, bytes]] = deque(maxlen=count)
+    for stream, payload in frames(content):
+        kept.extend((stream, raw) for raw in last_lines(payload, count))
+    return [_line(stream, raw) for stream, raw in kept]
+
+
+def _fit(lines: list[LogLine]) -> tuple[list[LogLine], bool]:
+    """The newest lines that fit the budget, oldest first."""
+    kept: list[LogLine] = []
+    budget = LOG_BUDGET
+    for line in reversed(lines):
+        cost = len(json.dumps(line.model_dump())) + 2
+        if cost > budget:
+            break
+        budget -= cost
+        kept.append(line)
+    kept.reverse()
+    return kept, len(kept) < len(lines)
+
+
+async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
+    instance = choose_instance(context, KIND, arguments.instance)
+    options = context.options(instance)
+    if not isinstance(options, Options) or arguments.container not in options.log_containers:
+        raise ToolError(
+            f"{KIND} instance {instance!r}: the logs of {arguments.container!r} may not be read; "
+            "its administrator can add it to the instance's log_containers"
+        )
+    client = context.client(instance)
+    try:
+        found = await _inspect(client, arguments.container)
+        # The allowlist names a container; an id that resolves to it is not the same request.
+        if found.get("Name") != f"/{arguments.container}":
+            raise ToolError(f"{KIND} instance {instance!r}: no container named it")
+        config = found.get("Config")
+        tty = flag(config.get("Tty")) if isinstance(config, dict) else None
+        if tty is None:
+            raise ToolError(f"{KIND} instance {instance!r}: the inspection has no TTY setting")
+        response = await client.send(
+            "logs", path={"name": arguments.container}, query={"tail": arguments.lines}
+        )
+    finally:
+        await client.aclose()
+    parsed = await anyio.to_thread.run_sync(parse_logs, response.content, tty, arguments.lines)
+    shown, cut = _fit(parsed)
+    return Logs(instance=instance, container=arguments.container, lines=shown, truncated=cut)
+
+
+TOOLS: Final = (
+    ToolSpec(
+        name="docker_containers",
+        title="Docker containers",
+        description="Every container, running or not, through a read-only socket proxy: each "
+        "one's name, image, state, Docker's status summary, creation time, Compose project and "
+        "service, and ports. Never its environment, command or other labels.",
+        service=KIND,
+        input_model=ContainersInput,
+        output_model=Containers,
+        run=containers,
+        requests=("containers",),
+    ),
+    ToolSpec(
+        name="docker_container",
+        title="Docker container",
+        description="One container in detail: its state, exit code and error, start and finish "
+        "times, restarts, health and its last checks, Compose project and service, networks and "
+        "where volumes are mounted inside it. Never its environment, command or host paths.",
+        service=KIND,
+        input_model=ContainerInput,
+        output_model=Detail,
+        run=container,
+        requests=("inspect",),
+    ),
+    ToolSpec(
+        name="docker_logs",
+        title="Docker logs",
+        description="The last lines of a container's log, with times and streams, redacted. "
+        "Only for a container its administrator listed in the instance's log_containers.",
+        service=KIND,
+        input_model=LogsInput,
+        output_model=Logs,
+        run=logs,
+        requests=("inspect", "logs"),
+    ),
+)
+
+DOCKER: Final = ServiceKind(
+    schema=SCHEMA,
+    request_list=REQUESTS,
+    probe=probe,
+    probe_requests=("version",),
+    tools=TOOLS,
+)

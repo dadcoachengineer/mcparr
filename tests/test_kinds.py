@@ -112,6 +112,16 @@ def test_the_context_gives_a_file_tool_only_its_instance_paths(tmp_path: Path) -
     )
     with pytest.raises(ToolError, match="does not read fakefile"):
         other.files("logs")
+    with pytest.raises(ToolError, match="does not read fakefile"):
+        other.options("logs")
+    # Options are a fresh copy each call: a tool that changes one changes no configuration (R7).
+    first = context.options("logs")
+    assert first.model_dump()["folder"] == "/mnt/logs"
+    object.__setattr__(first, "folder", "/elsewhere")
+    assert context.options("logs").model_dump()["folder"] == "/mnt/logs"
+    assert context.files("logs") == [Path("/mnt/logs")]
+    with pytest.raises(ToolError, match="no enabled instance"):
+        context.options("off")
 
 
 def test_the_context_refuses_a_client_of_a_kind_the_tool_does_not_read(tmp_path: Path) -> None:

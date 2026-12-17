@@ -131,10 +131,17 @@ class _Context:
         kind = self._kinds[config.kind]
         if kind.paths is None:
             raise ToolError(f"{config.kind} instance {instance!r} is not read from files")
+        return list(kind.paths(self.options(instance)))
+
+    def options(self, instance: str) -> BaseModel:
+        config = next((i for i in self._runtime.config.instances if i.name == instance), None)
+        if config is None or not config.enabled:
+            raise ToolError(f"no enabled instance named {instance!r}")
         if config.kind not in self._allowed:
             raise ToolError(f"this tool does not read {config.kind} instances")
+        kind = self._kinds[config.kind]
         options: BaseModel = kind.schema.options.model_validate(dict(config.options))
-        return list(kind.paths(options))
+        return options
 
     def client(self, instance: str) -> ServiceClient:
         config = next((i for i in self._runtime.config.instances if i.name == instance), None)
