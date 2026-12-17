@@ -7,6 +7,7 @@ from typing import Final
 from mcparr.kinds.autobrr import AUTOBRR
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.bazarr import BAZARR
+from mcparr.kinds.calibreweb import CALIBREWEB
 from mcparr.kinds.flaresolverr import FLARESOLVERR
 from mcparr.kinds.kometa import KOMETA
 from mcparr.kinds.maintainerr import MAINTAINERR
@@ -44,6 +45,7 @@ KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
             SEERR,
             TDARR,
             READMEABOOK,
+            CALIBREWEB,
         )
     }
 )
