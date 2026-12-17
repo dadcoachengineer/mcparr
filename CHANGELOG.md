@@ -22,6 +22,13 @@ heading to the next, as the notes of that version's GitHub Release.
   `stack_find` and the titles of `seerr_requests`, read the whole library, and failed with
   "response too large" past 16 MiB of JSON (about 5,300 movies). The library is now read one entry
   at a time, keeping only what the search needs, up to 128 MiB.
+- **Image digests are shown** (#100). `docker_containers` and `docker_container` redacted the
+  digest of an image pinned by digest, as they redact any long hex. A digest in Docker's own form,
+  `sha256:` and 64 lower-case hex digits, after `@` or as an image id, is now returned whole in
+  `image_digest`. The redactor itself is unchanged.
+- **Activity and Logs read better** (#101). Arguments are shown as typed (`Séance`, not
+  `S\u00e9ance`); a call that named no instance is listed under the one its tool chose; and a
+  failed Test is logged with its reason, such as `request failed (HTTP 401)`.
 - **Tdarr report lines lose folders, node names and file records** (#105). The error line of
   `tdarr_failed` and `tdarr_job`, and `tdarr_job`'s report lines, could carry a file's full path,
   the node and worker that wrote them, and a piece of Tdarr's file record. A path now keeps only its
