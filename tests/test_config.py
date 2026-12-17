@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fake_kinds import FAKE_KINDS
 
 from mcparr.config import (
     DEFAULT_PORT,
@@ -493,3 +494,68 @@ def test_trusted_proxies_are_networks(
         "2001:db8::/48",
     ]
     assert parse({}, kinds, tools).server.trusted_proxies == ()
+
+
+# --- a credential given one of several ways (qBittorrent's login or API key) --------------------
+
+PAIR_OR_KEY = KindSchema(
+    name="fakeqbit",
+    credential_parts=frozenset({"username", "password", "api_key"}),
+    required_parts=frozenset(),
+    options=FAKE_KINDS["fakearr"].options,
+    alternative_parts=(frozenset({"username", "password"}), frozenset({"api_key"})),
+)
+
+
+def _qbit(credential: Mapping[str, Any]) -> dict[str, Any]:
+    stored = {part: {"stored": True} for part in credential}
+    return {"kind": "fakeqbit", "name": "main", "url": "http://192.0.2.10", "credential": stored}
+
+
+@pytest.mark.parametrize("parts", [{"username", "password"}, {"api_key"}], ids=["login", "key"])
+def test_one_whole_alternative_is_accepted(parts: set[str]) -> None:
+    config = parse(
+        {"instances": [_qbit(dict.fromkeys(parts))]}, {"fakeqbit": PAIR_OR_KEY}, frozenset()
+    )
+    assert set(config.instances[0].credential) == parts
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        set(),
+        {"username"},
+        {"password"},
+        {"username", "api_key"},
+        {"username", "password", "api_key"},
+    ],
+    ids=["none", "half", "other-half", "mixed", "both"],
+)
+def test_anything_but_one_whole_alternative_stops_startup(parts: set[str]) -> None:
+    with pytest.raises(
+        ConfigError, match="give exactly one credential: password and username, or api_key"
+    ):
+        parse({"instances": [_qbit(dict.fromkeys(parts))]}, {"fakeqbit": PAIR_OR_KEY}, frozenset())
+
+
+@pytest.mark.parametrize(
+    ("alternatives", "required", "message"),
+    [
+        ((frozenset({"api_key"}),), frozenset(), "two or more"),
+        ((frozenset({"api_key"}), frozenset()), frozenset(), "two or more"),
+        ((frozenset({"api_key"}), frozenset({"api_key", "username"})), frozenset(), "overlap"),
+        ((frozenset({"api_key"}), frozenset({"token"})), frozenset(), "required or unknown"),
+        ((frozenset({"api_key"}), frozenset({"username"})), frozenset({"username"}), "required"),
+    ],
+)
+def test_a_kind_cannot_declare_impossible_alternatives(
+    alternatives: tuple[frozenset[str], ...], required: frozenset[str], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        KindSchema(
+            name="fakeqbit",
+            credential_parts=frozenset({"username", "password", "api_key"}),
+            required_parts=required,
+            options=FAKE_KINDS["fakearr"].options,
+            alternative_parts=alternatives,
+        )

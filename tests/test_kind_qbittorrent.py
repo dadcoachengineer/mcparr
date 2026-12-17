@@ -102,8 +102,12 @@ def paths(sent: list[httpx.Request]) -> list[str]:
 
 def test_qbittorrent_is_registered() -> None:
     assert KINDS["qbittorrent"] is QBITTORRENT
-    assert QBITTORRENT.schema.credential_parts == {"username", "password"}
-    assert QBITTORRENT.schema.required_parts == {"username", "password"}
+    assert QBITTORRENT.schema.credential_parts == {"username", "password", "api_key"}
+    assert QBITTORRENT.schema.required_parts == set()
+    assert QBITTORRENT.schema.alternative_parts == (
+        frozenset({"username", "password"}),
+        frozenset({"api_key"}),
+    )
 
 
 def test_the_request_list_is_the_login_and_four_reads() -> None:
@@ -184,6 +188,73 @@ async def test_a_tool_logs_in_then_reads_with_the_session() -> None:
     )
     assert read.headers["cookie"] == f"SID={FAKE_SESSION}"
     assert FAKE_PASSWORD not in dumped(output)
+
+
+# --- the API key (5.2 and later) -----------------------------------------------------------------
+
+FAKE_API_KEY = "qbt_fakefakefakefakefakefakefake"
+
+
+async def test_an_api_key_is_sent_as_a_bearer_token_and_nothing_logs_in() -> None:
+    output, context = await call(
+        QBITTORRENT,
+        "qbittorrent_transfer",
+        {"/api/v2/transfer/info": TRANSFER},
+        credentials={"api_key": FAKE_API_KEY},
+    )
+    assert paths(context.sent) == ["/api/v2/transfer/info"]
+    [read] = context.sent
+    assert read.headers["authorization"] == f"Bearer {FAKE_API_KEY}"
+    assert "cookie" not in read.headers
+    assert FAKE_API_KEY not in dumped(output)
+
+
+async def test_a_login_sends_no_bearer_token() -> None:
+    _, context = await call(
+        QBITTORRENT, "qbittorrent_transfer", {"/api/v2/transfer/info": TRANSFER}
+    )
+    assert all("authorization" not in request.headers for request in context.sent)
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "fake-api-key-0000",
+        "qbt_short",
+        FAKE_API_KEY + "x",
+        "qbt_fakefakefakefakefakefake\r\nX: y",
+        "qbt_fakefakefakefakefakefak!",
+    ],
+)
+async def test_a_key_not_shaped_as_qbittorrent_issues_is_not_sent(
+    key: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level("WARNING"):
+        _, context = await call(
+            QBITTORRENT,
+            "qbittorrent_transfer",
+            {"/api/v2/transfer/info": TRANSFER},
+            credentials={"api_key": key},
+        )
+    # Sent with no credential and no login: qBittorrent refuses it, and nothing counts as a failed
+    # login.
+    assert paths(context.sent) == ["/api/v2/transfer/info"]
+    assert "authorization" not in context.sent[0].headers
+    assert "api_key is not sent" in caplog.text
+    assert key not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("credentials", "logs_in"),
+    [
+        ({"username": FAKE_USER, "password": FAKE_PASSWORD}, True),
+        ({"api_key": FAKE_API_KEY}, False),
+        ({}, False),
+    ],
+)
+def test_only_a_username_and_password_log_in(credentials: dict[str, str], logs_in: bool) -> None:
+    assert QBITTORRENT.login is not None
+    assert QBITTORRENT.login.applies_to(credentials) is logs_in
 
 
 @pytest.mark.parametrize(
@@ -606,3 +677,11 @@ async def test_the_probe_reports_a_rejected_login() -> None:
         await probe(client)
     await client.aclose()
     assert paths(sent) == [LOGIN]
+
+
+def test_the_instance_form_offers_the_login_or_the_key() -> None:
+    from mcparr.web.instances import kind_views
+
+    [view] = kind_views({"qbittorrent": QBITTORRENT})
+    assert view["alternatives"] == [["password", "username"], ["api_key"]]
+    assert all(not part["required"] for part in view["credential_parts"])

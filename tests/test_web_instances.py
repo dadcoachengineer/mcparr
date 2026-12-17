@@ -141,6 +141,7 @@ async def test_kinds_describe_their_forms(site: Site) -> None:
         kinds = {k["name"]: k for k in (await c.get("/api/v1/kinds")).json()["kinds"]}
     assert kinds["fakearr"]["url_required"] is True
     assert kinds["fakearr"]["credential_parts"] == [{"name": "api_key", "required": True}]
+    assert kinds["fakearr"]["alternatives"] == []
     assert "page_size" in kinds["fakearr"]["options"]["properties"]
     assert kinds["fakearr"]["testable"] is True
     assert kinds["fakefile"]["url_required"] is False

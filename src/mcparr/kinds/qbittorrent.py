@@ -7,6 +7,14 @@ and master 0d3d240) needs a session: ``POST /api/v2/auth/login`` with the form f
 5.2; an address banned after repeated failures answers 403. A refusal is stored and never retried
 until the credential changes (PRD rule R1, :mod:`mcparr.outbound.login`).
 
+From 5.2 the credential may be an API key instead (``webapplication.cpp``, ``BEARER_AUTH`` and
+``apiKeySessionInitialize``; ``utils/apikey.cpp``: ``qbt_`` and 28 letters or digits). It is sent
+as ``Authorization: Bearer`` on every read, and no login is made: a key session needs none, and
+``auth/*`` is refused to one. A wrong key starts no session, so the read is refused: 403 in the
+releases read (5.2.0 to 5.3.1), 401 on master after them. Either way it is not counted as a failed
+login, so it cannot get MCParr's address banned. Versions before 5.2 ignore the header (they count
+failures only in ``auth/login``) and refuse the read with 403.
+
 The reads, each a report of the session's state:
 
 - ``GET /api/v2/app/version``: the version, for the status check;
@@ -25,6 +33,7 @@ hash, paths, comment and creator, and a category's save path.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -66,11 +75,15 @@ _HOST: Final = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9-]
 _EARLIEST: Final = 946684800
 _LATEST: Final = 4102444800
 
+_log = logging.getLogger(__name__)
+_API_KEY: Final = re.compile(r"qbt_[A-Za-z0-9]{28}")
+
 SCHEMA: Final = KindSchema(
     name=KIND,
-    credential_parts=frozenset({"username", "password"}),
-    required_parts=frozenset({"username", "password"}),
+    credential_parts=frozenset({"username", "password", "api_key"}),
+    required_parts=frozenset(),
     options=NoOptions,
+    alternative_parts=(frozenset({"username", "password"}), frozenset({"api_key"})),
 )
 
 REQUESTS: Final = RequestList(
@@ -114,7 +127,23 @@ LOGIN: Final = LoginForm(
     rule="login",
     fields=lambda c: {"username": c["username"], "password": c["password"]},
     session=_session,
+    parts=frozenset({"username", "password"}),
 )
+
+
+def headers(credentials: Mapping[str, str]) -> Mapping[str, str]:
+    """An API key, as a bearer token; a username and password log in instead. A key that is not
+    the shape qBittorrent issues is not sent: the read is refused (403), and the log says why."""
+    key = credentials.get("api_key")
+    if key is None:
+        return {}
+    if not _API_KEY.fullmatch(key):
+        _log.warning(
+            "qbittorrent api_key is not sent: it is not qbt_ and 28 letters or digits, the shape "
+            "qBittorrent issues"
+        )
+        return {}
+    return {"Authorization": f"Bearer {key}"}
 
 
 async def probe(client: ServiceClient) -> Probe:
@@ -364,4 +393,5 @@ QBITTORRENT: Final = ServiceKind(
     probe_requests=("version",),
     tools=TOOLS,
     login=LOGIN,
+    headers=headers,
 )

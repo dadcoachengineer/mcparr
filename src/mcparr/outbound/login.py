@@ -35,13 +35,19 @@ class LoginForm:
     from the instance's credential. ``session`` reads a successful answer: the ``Cookie`` header
     value to send with every read (or None if the service sent no session), or raises
     :class:`LoginRejected` if the answer refuses the credential. A refusal by HTTP status is given
-    by ``rejected_statuses``.
+    by ``rejected_statuses``. ``parts`` are the credential parts the login sends: a credential
+    without them (qBittorrent's API key) is sent another way, and no login is made.
     """
 
     rule: str
     fields: Callable[[Mapping[str, str]], Mapping[str, Scalar]]
     session: Callable[[Response], str | None]
     rejected_statuses: frozenset[int] = frozenset({401})
+    parts: frozenset[str] = frozenset()
+
+    def applies_to(self, credentials: Mapping[str, str]) -> bool:
+        """Whether a client holding ``credentials`` logs in."""
+        return self.parts <= credentials.keys()
 
 
 @dataclass(frozen=True)

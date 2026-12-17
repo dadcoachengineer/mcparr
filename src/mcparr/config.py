@@ -298,7 +298,9 @@ class Instance(_Strict):
 class KindSchema:
     """What a service kind accepts in an instance: its credential parts and its options model.
 
-    ``url_required`` is false for a kind read only from mounted files.
+    ``url_required`` is false for a kind read only from mounted files. ``alternative_parts`` are
+    the ways a kind can be given its credential (qBittorrent's username and password, or its API
+    key): an instance gives exactly one of them, whole, and no part of another.
     """
 
     name: str
@@ -306,6 +308,20 @@ class KindSchema:
     required_parts: frozenset[str]
     options: type[BaseModel]
     url_required: bool = True
+    alternative_parts: tuple[frozenset[str], ...] = ()
+
+    def __post_init__(self) -> None:
+        alternatives = self.alternative_parts
+        if len(alternatives) == 1 or any(not alt for alt in alternatives):
+            raise ValueError(f"{self.name}: alternatives are two or more non-empty sets of parts")
+        if sum(len(alt) for alt in alternatives) != len(frozenset().union(*alternatives)):
+            raise ValueError(f"{self.name}: alternative credential parts overlap")
+        if not frozenset().union(*alternatives) <= self.credential_parts - self.required_parts:
+            raise ValueError(f"{self.name}: an alternative names a required or unknown part")
+
+    def alternatives_text(self) -> str:
+        """The alternatives, for a person: ``username and password, or api_key``."""
+        return ", or ".join(" and ".join(sorted(alt)) for alt in self.alternative_parts)
 
 
 # --- log export (PRD section 8): syslog destinations the server process sends its logs to.
@@ -494,6 +510,12 @@ def _validate_instances(config: Config, kinds: Mapping[str, KindSchema]) -> None
         missing = schema.required_parts - set(instance.credential)
         if missing:
             raise ConfigError(f"{where}: missing credential parts {sorted(missing)}")
+        if schema.alternative_parts:
+            given = set(instance.credential) & frozenset().union(*schema.alternative_parts)
+            if given not in schema.alternative_parts:
+                raise ConfigError(
+                    f"{where}: give exactly one credential: {schema.alternatives_text()}"
+                )
         try:
             schema.options.model_validate(dict(instance.options))
         except ValidationError as error:
