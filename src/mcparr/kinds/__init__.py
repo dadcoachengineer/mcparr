@@ -20,6 +20,7 @@ from mcparr.kinds.recyclarr import RECYCLARR
 from mcparr.kinds.seerr import SEERR
 from mcparr.kinds.sonarr import SONARR
 from mcparr.kinds.tautulli import TAUTULLI
+from mcparr.kinds.tdarr import TDARR
 
 KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
     {
@@ -40,6 +41,7 @@ KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
             TAUTULLI,
             MAINTAINERR,
             SEERR,
+            TDARR,
         )
     }
 )

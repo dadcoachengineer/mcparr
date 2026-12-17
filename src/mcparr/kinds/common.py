@@ -72,9 +72,10 @@ async def get_json(
     *,
     path: Mapping[str, ArgValue] | None = None,
     query: Mapping[str, Scalar] | None = None,
+    body: Mapping[str, Scalar] | None = None,
 ) -> Any:
     """Send ``rule`` and parse the answer as JSON."""
-    response: Response = await client.send(rule, path=path, query=query)
+    response: Response = await client.send(rule, path=path, query=query, body=body)
     try:
         return json.loads(response.content)
     except (UnicodeDecodeError, ValueError):
