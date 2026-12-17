@@ -1,0 +1,47 @@
+# Changelog
+
+Each release's notes, newest first. The Release workflow publishes a version's section, from its
+heading to the next, as the notes of that version's GitHub Release.
+
+## 0.1.1
+
+- **On PyPI.** MCParr is published to PyPI: run it with `uvx mcparr`, or install it with
+  `pip install mcparr` (Python 3.12 or later). The upload uses PyPI's trusted publishing, with
+  PyPI's own attestations, and the sdist and wheel also carry a GitHub build provenance attestation.
+- **GitHub Releases.** Each release has a GitHub Release with these notes and the sdist and wheel.
+- **The sdist holds the web interface.** It was left out of the sdist, so a wheel built from the sdist
+  (as `uv build` and pip build one) served no interface. The 0.1.0 image was not affected: its build
+  makes the wheel from the source tree.
+
+## 0.1.0
+
+The first release, published as a container image. MCParr is pre-alpha: it is tested against
+recorded and hand-built fixtures, not yet against a running stack.
+
+- **57 read-only MCP tools.** 55 cover 21 services: Sonarr, Radarr, Bazarr, Prowlarr, autobrr,
+  FlareSolverr, MouseHole, qBittorrent, qbit_manage, Kometa, Recyclarr, Plex, Tautulli, Maintainerr,
+  Seerr (also Overseerr and Jellyseerr), Tdarr, ReadMeABook, Shelfmark, Calibre-Web (also Calibre-Web
+  Automated), Uptime Kuma and, optionally, Docker through a read-only socket proxy. `stack_health` and
+  `stack_find` work across them. OpenAudible is not in this release.
+- **The hard rules are code** (PRD R1-R7):
+  - every request is on a pinned list, with no redirects;
+  - nothing is written;
+  - arguments are typed;
+  - results are projected by allowlist and redacted;
+  - untrusted text is fenced;
+  - failures close;
+  - a tool cannot reconfigure MCParr.
+
+  No tool makes an app search an indexer, contact a tracker or change a download.
+- **Transports.** MCP over stdio (`mcparr --stdio`), and over HTTP at `/mcp`. HTTP is off by default
+  and needs a bearer token; Host and Origin allowlists apply to the whole port.
+- **A web interface** in the style of the Servarr apps, with light and dark themes:
+  - instances, with each credential confirmed by the administrator before it is sent;
+  - tools switched on and off, with the requests each may send;
+  - activity, logs and settings.
+- **Log export** of the application and activity logs to syslog collectors, over UDP, TCP or TLS, as
+  RFC 5424 or RFC 3164, in text or JSON.
+- **The container image** `ghcr.io/dadcoachengineer/mcparr:0.1.0`:
+  - for linux/amd64 and linux/arm64;
+  - runs as a user that is not root;
+  - carries a signed build provenance attestation.

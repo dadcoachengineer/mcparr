@@ -1,4 +1,4 @@
-<img src="ui/public/favicon.svg" alt="MCParr's mark" width="64" height="64">
+<img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/ui/public/favicon.svg" alt="MCParr's mark" width="64" height="64">
 
 # MCParr
 
@@ -11,12 +11,21 @@ a tracker, refresh metadata, test a connection, scan a library or change a downl
 for users of private trackers, where an automated search or a stalled torrent has consequences for the
 account.
 
-> **Status: pre-alpha.** Every service in [`docs/PRD.md`](docs/PRD.md) section 11 is built except
+> **Status: pre-alpha.** Every service in [`docs/PRD.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/PRD.md) section 11 is built except
 > OpenAudible, along with the web interface and the [container image](#the-container-image). It is
 > tested only against recorded and hand-built fixtures, not yet against a running stack. Releases
-> are published as the container image; there is no PyPI package yet.
+> are published to PyPI and as the container image; each has a GitHub Release with its notes, which
+> are also in [`CHANGELOG.md`](https://github.com/dadcoachengineer/mcparr/blob/main/CHANGELOG.md).
 
 ## Running
+
+From PyPI (Python 3.12 or later), with [uv](https://docs.astral.sh/uv/):
+
+```sh
+uvx mcparr --version
+```
+
+or `pip install mcparr`; or use [the container image](#the-container-image).
 
 MCParr keeps its state in one data directory: `--data-dir`, else `$MCPARR_DATA_DIR`, else
 `~/.config/mcparr` (`/config` in the container). It holds `config.yaml`, the `0600` credential file
@@ -223,7 +232,7 @@ log_export:
 
 ## Hard rules
 
-MCParr's hard rules (R1-R7) are in [`docs/PRD.md`, section 6](docs/PRD.md#6-hard-rules).
+MCParr's hard rules (R1-R7) are in [`docs/PRD.md`, section 6](https://github.com/dadcoachengineer/mcparr/blob/main/docs/PRD.md#6-hard-rules).
 
 ## Services
 
@@ -284,19 +293,27 @@ npm run test:e2e                     # end-to-end tests against a real server
 that server with `MCPARR_ALLOWED_ORIGINS=http://localhost:5173` so the dev page's changes pass the
 Origin allowlist.
 
-A release is a pull request that sets `version` in `pyproject.toml` (then `uv lock`), and, once it is
-merged, a tag `vMAJOR.MINOR.PATCH` on that commit of `main`. The Release workflow refuses a tag that
-is not on `main` or does not match the version. It builds the image, smoke-tests it and checks the
-version it reports, then builds both platforms, pushes them and attests them. A pull request that
-changes the `Dockerfile` or the release scripts runs the same build without pushing, as does
-`scripts/release_image.sh VERSION` on a machine with Docker.
+A release is a pull request that sets `version` in `pyproject.toml` (then `uv lock`) and adds the
+version's notes to `CHANGELOG.md`, and, once it is merged, a tag `vMAJOR.MINOR.PATCH` on that commit
+of `main`. The Release workflow refuses a tag that is not on `main`, does not match the version or
+has no notes. It then publishes, in order:
 
-Contributors and AI agents follow [`AGENTS.md`](AGENTS.md).
+1. **The image.** It builds and smoke-tests the image and checks the version it reports, then builds
+   both platforms, pushes them and attests them (`scripts/release_image.sh`).
+2. **PyPI.** It builds the sdist and the wheel (`scripts/release_dists.sh`), installs each, checks
+   that each serves the interface, then attests them and uploads them to PyPI by trusted publishing,
+   from the `pypi` environment.
+3. **The GitHub Release,** with the notes (`scripts/release_notes.sh`) and the two files.
+
+A pull request that changes the release's build runs every build and check without publishing, as
+the scripts do on a machine with Docker, uv and Node.js.
+
+Contributors and AI agents follow [`AGENTS.md`](https://github.com/dadcoachengineer/mcparr/blob/main/AGENTS.md).
 
 ## Security
 
-See [`SECURITY.md`](SECURITY.md).
+See [`SECURITY.md`](https://github.com/dadcoachengineer/mcparr/blob/main/SECURITY.md).
 
 ## License
 
-MIT, see [`LICENSE`](LICENSE). Third-party notices are in [`THIRD_PARTY_NOTICES`](THIRD_PARTY_NOTICES).
+MIT, see [`LICENSE`](https://github.com/dadcoachengineer/mcparr/blob/main/LICENSE). Third-party notices are in [`THIRD_PARTY_NOTICES`](https://github.com/dadcoachengineer/mcparr/blob/main/THIRD_PARTY_NOTICES).

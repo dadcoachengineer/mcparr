@@ -1,8 +1,12 @@
 name: Release
 
-# A tag vMAJOR.MINOR.PATCH on main publishes the container image to GitHub Container Registry, for
-# linux/amd64 and linux/arm64, with a signed build provenance attestation. A pull request that changes
-# how the image is built, or a manual run, builds both platforms and pushes nothing.
+# A tag vMAJOR.MINOR.PATCH on main publishes a release, in this order:
+# 1. the container image to GitHub Container Registry (linux/amd64 and linux/arm64), with a signed
+#    build provenance attestation;
+# 2. the sdist and wheel to PyPI by trusted publishing, attested the same way;
+# 3. a GitHub Release with the version's notes from CHANGELOG.md and the two files.
+# A pull request that changes how a release is built, or a manual run, builds all of it and publishes
+# nothing, with read-only permissions.
 
 on:
   push:
@@ -10,9 +14,11 @@ on:
   pull_request:
     paths:
       - .github/workflows/release.yml
-      - scripts/release_image.sh
+      - scripts/release_*.sh
       - scripts/smoke_container.sh
       - Dockerfile
+      - pyproject.toml
+      - CHANGELOG.md
   workflow_dispatch:
 
 permissions:
@@ -23,11 +29,43 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  check:
-    name: Release build (no push)
-    if: github.event_name != 'push'
+  target:
+    name: Release target
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.target.outputs.version }}
+      publish: ${{ steps.target.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: target
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          declared="$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml)"
+          if [ "$EVENT" = push ]; then
+            tag="$GITHUB_REF_NAME"
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$tag is not vMAJOR.MINOR.PATCH"; exit 1; }
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$tag is not on main"; exit 1; }
+            [ "$declared" = "${tag#v}" ] || { echo "::error::pyproject.toml says $declared, the tag ${tag#v}"; exit 1; }
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+          scripts/release_notes.sh "$declared" > /dev/null
+          echo "version=$declared" >> "$GITHUB_OUTPUT"
+
+  image-check:
+    name: Container image (no push)
+    needs: target
+    if: needs.target.outputs.publish != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.target.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,11 +77,12 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           driver-opts: image=docker.io/moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
-      - run: scripts/release_image.sh "$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml)"
+      - run: scripts/release_image.sh "$VERSION"
 
-  publish:
+  image:
     name: Publish the container image
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: target
+    if: needs.target.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -51,19 +90,12 @@ jobs:
       packages: write
       id-token: write
       attestations: write
+    env:
+      VERSION: ${{ needs.target.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - name: Check the tag is a version on main
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$TAG is not vMAJOR.MINOR.PATCH"; exit 1; }
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$TAG is not on main"; exit 1; }
-          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
-          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           image: docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
@@ -74,7 +106,9 @@ jobs:
       - name: Log in to GitHub Container Registry
         env:
           TOKEN: ${{ github.token }}
-        run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        run: |
+          printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
       - name: Build, smoke-test and push
         id: push
         run: scripts/release_image.sh "$VERSION" "$IMAGE"
@@ -84,3 +118,79 @@ jobs:
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
           create-storage-record: false
+
+  dists:
+    name: Python distributions
+    needs: target
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.target.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - run: scripts/release_dists.sh "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dists
+          path: |
+            dist/*.tar.gz
+            dist/*.whl
+          if-no-files-found: error
+          retention-days: 7
+
+  pypi:
+    name: Publish to PyPI
+    needs: [target, image, dists]
+    if: needs.target.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/mcparr/${{ needs.target.outputs.version }}/
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dists
+          path: dist
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  github-release:
+    name: GitHub Release
+    needs: [target, pypi]
+    if: needs.target.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.target.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dists
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          scripts/release_notes.sh "$VERSION" > "$RUNNER_TEMP/notes.md"
+          gh release create "v$VERSION" dist/*.tar.gz dist/*.whl --verify-tag \
+            --title "MCParr $VERSION" --notes-file "$RUNNER_TEMP/notes.md"

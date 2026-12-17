@@ -1,6 +1,6 @@
 [project]
 name = "mcparr"
-version = "0.1.0"
+version = "0.1.1"
 description = "A read-only MCP server for a self-hosted media stack: it reads only state the apps have stored."
 readme = "README.md"
 license = "MIT"
@@ -46,10 +46,13 @@ dev = [
 requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
+[tool.hatch.build]
+# The interface, built into the package by `npm run build` in ui/ and ignored by git. Both targets
+# take it: the sdist too, so a wheel built from the sdist (as `uv build` does) still has it.
+artifacts = ["src/mcparr/web/static/**"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/mcparr"]
-# The interface, built into the package by `npm run build` in ui/ and ignored by git.
-artifacts = ["src/mcparr/web/static/**"]
 
 [tool.ruff]
 line-length = 100
