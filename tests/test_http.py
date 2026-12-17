@@ -468,7 +468,9 @@ async def test_the_server_process_exports_its_logs(tmp_path: Path) -> None:
             # Opened only once the server has made it, so the data directory is the server's.
             await until(lambda: (tmp_path / "mcparr.db").exists(), 30)
             db = Database(tmp_path / "mcparr.db")
-            await until(lambda: db.export_cursors("collector") != {}, 30)
+            # The exporter sets its app-stream cursor to the newest entry when it starts, so an
+            # entry written before then would be skipped.
+            await until(lambda: "app" in db.export_cursors("collector"), 30)
             # Stamped now: an older entry could be pruned, by the prune the server runs at start,
             # before it is exported.
             db.add_log(
