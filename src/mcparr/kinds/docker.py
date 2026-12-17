@@ -17,7 +17,10 @@ Never returned: a container's environment, command, entrypoint and arguments, la
 Compose's project and service, mounts' host paths, and published ports' host addresses; any of
 them can hold a secret. A container with a TTY writes its log as one raw stream; any other is
 multiplexed in frames of an 8-byte header (stream type, three zero bytes, a big-endian size) and
-its payload. The logs endpoint sets no content type, so the inspection's ``Config.Tty`` decides.
+its payload. MCParr tells them apart by the inspection's ``Config.Tty``, not by the answer's
+``Content-Type``. A log is split into lines at ``\n`` only, and only the last lines asked for are
+built, each cut to ``MAX_LINE_BYTES`` before it is read, so a body of other separators (a progress
+bar's ``\r``) or one huge line costs no more than its size. The parsing runs in a worker thread.
 The specification says logs work with the ``json-file`` and ``journald`` logging drivers.
 Every log line is redacted and fenced.
 """
@@ -26,11 +29,13 @@ from __future__ import annotations
 
 import json
 import struct
-from collections.abc import Mapping
+from collections import deque
+from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Annotated, Any, Final, Literal
 
+import anyio
 from pydantic import BaseModel, ConfigDict, Field
 
 from mcparr.config import KindSchema
@@ -61,6 +66,8 @@ MAX_LOG_CONTAINERS: Final = 200
 MAX_LINES: Final = 500
 # What one page of log lines may take of the result (the rest is left out, and said to be).
 LOG_BUDGET: Final = 192 * 1024
+# What of one log line is read; a line is shown to 500 characters.
+MAX_LINE_BYTES: Final = 8 * 1024
 MAX_HEALTH_LOG: Final = 3
 COMPOSE_PROJECT: Final = "com.docker.compose.project"
 COMPOSE_SERVICE: Final = "com.docker.compose.service"
@@ -429,9 +436,11 @@ class Logs(ToolOutput):
 _STREAMS: Final[Mapping[int, Literal["stdout", "stderr"]]] = {0: "stdout", 1: "stdout", 2: "stderr"}
 
 
-def frames(content: bytes) -> list[tuple[Literal["stdout", "stderr"], bytes]]:
-    """The payloads of a multiplexed stream; ToolError if it is not one."""
-    found: list[tuple[Literal["stdout", "stderr"], bytes]] = []
+type Stream = Literal["stdout", "stderr"]
+
+
+def frames(content: bytes) -> Iterator[tuple[Stream, bytes]]:
+    """The payloads of a multiplexed stream, one at a time; ToolError if it is not one."""
     at = 0
     while at < len(content):
         header = content[at : at + 8]
@@ -441,25 +450,38 @@ def frames(content: bytes) -> list[tuple[Literal["stdout", "stderr"], bytes]]:
         payload = content[at + 8 : at + 8 + size]
         if len(payload) < size:
             raise ToolError("the answer is not a Docker log stream")
-        found.append((_STREAMS[header[0]], payload))
+        yield _STREAMS[header[0]], payload
         at += 8 + size
-    return found
 
 
-def _split(stream: Literal["stdout", "stderr"] | None, payload: bytes) -> list[LogLine]:
-    """Lines of ``<RFC 3339 time> <text>``, as Docker writes them with timestamps."""
-    found: list[LogLine] = []
-    for raw in payload.decode("utf-8", "replace").splitlines():
-        stamp, _, rest = raw.partition(" ")
-        moment = when(stamp)
-        found.append(
-            LogLine(
-                time=moment,
-                stream=stream,
-                text=message(KIND, "log.line", rest if moment is not None else raw),
-            )
-        )
-    return found
+def last_lines(payload: bytes, count: int) -> list[bytes]:
+    """The last ``count`` lines of ``payload``, split at ``\n``, leaving the rest unsplit."""
+    pieces = payload.rsplit(b"\n", count + 1)
+    if pieces[-1] == b"":
+        pieces.pop()
+    return pieces[-count:] if pieces else []
+
+
+def _line(stream: Stream | None, raw: bytes) -> LogLine:
+    """A line of ``<RFC 3339 time> <text>``, as Docker writes it with timestamps."""
+    decoded = raw[:MAX_LINE_BYTES].removesuffix(b"\r").decode("utf-8", "replace")
+    stamp, _, rest = decoded.partition(" ")
+    moment = when(stamp)
+    return LogLine(
+        time=moment,
+        stream=stream,
+        text=message(KIND, "log.line", rest if moment is not None else decoded),
+    )
+
+
+def parse_logs(content: bytes, tty: bool, count: int) -> list[LogLine]:
+    """The last ``count`` lines of a log answer, oldest first."""
+    if tty:
+        return [_line(None, raw) for raw in last_lines(content, count)]
+    kept: deque[tuple[Stream, bytes]] = deque(maxlen=count)
+    for stream, payload in frames(content):
+        kept.extend((stream, raw) for raw in last_lines(payload, count))
+    return [_line(stream, raw) for stream, raw in kept]
 
 
 def _fit(lines: list[LogLine]) -> tuple[list[LogLine], bool]:
@@ -499,13 +521,8 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
         )
     finally:
         await client.aclose()
-    if tty:
-        parsed = _split(None, response.content)
-    else:
-        parsed = [
-            line for stream, body in frames(response.content) for line in _split(stream, body)
-        ]
-    shown, cut = _fit(parsed[-arguments.lines :])
+    parsed = await anyio.to_thread.run_sync(parse_logs, response.content, tty, arguments.lines)
+    shown, cut = _fit(parsed)
     return Logs(instance=instance, container=arguments.container, lines=shown, truncated=cut)
 
 

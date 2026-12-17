@@ -536,3 +536,100 @@ def test_the_allowlist_holds_docker_names_only() -> None:
 def test_a_created_time_out_of_range_is_unknown() -> None:
     assert dk._created(10**20) is None
     assert dk._created(0) == "1970-01-01T00:00:00Z"
+
+
+@pytest.mark.parametrize(
+    ("payload", "count", "expected"),
+    [
+        (b"", 3, []),
+        (b"\n", 3, [b""]),
+        (b"a", 3, [b"a"]),
+        (b"a\n", 3, [b"a"]),
+        (b"a\nb\nc\n", 1, [b"c"]),
+        (b"a\nb\nc\n", 2, [b"b", b"c"]),
+        (b"a\nb\nc", 2, [b"b", b"c"]),
+        (b"a\nb\nc\n", 5, [b"a", b"b", b"c"]),
+        (b"a\r\nb\r\n", 5, [b"a\r", b"b\r"]),
+    ],
+)
+def test_last_lines(payload: bytes, count: int, expected: list[bytes]) -> None:
+    assert dk.last_lines(payload, count) == expected
+
+
+def counting(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    built = [0]
+    real = dk._line
+
+    def line(stream: Any, raw: bytes) -> dk.LogLine:
+        built[0] += 1
+        return real(stream, raw)
+
+    monkeypatch.setattr(dk, "_line", line)
+    return built
+
+
+@pytest.mark.parametrize(
+    ("tty", "body"),
+    [
+        (True, b"x\r" * 1_000_000 + b"\n2026-12-16T10:00:00Z last\n"),  # a progress bar
+        (True, b"\n" * 2_000_000 + b"2026-12-16T10:00:00Z last\n"),
+        (False, frame(1, b"x\r" * 1_000_000 + b"\n2026-12-16T10:00:00Z last\n")),
+        (False, frame(1, b"\n" * 1_000_000) + frame(2, b"2026-12-16T10:00:00Z last\n")),
+        (False, frame(1, b"a\n") * 200_000 + frame(1, b"2026-12-16T10:00:00Z last\n")),
+    ],
+)
+async def test_a_flood_of_lines_builds_only_those_asked_for(
+    monkeypatch: pytest.MonkeyPatch, tty: bool, body: bytes
+) -> None:
+    built = counting(monkeypatch)
+    output, _ = await call(
+        DOCKER,
+        "docker_logs",
+        {"/containers/web/json": inspection(tty=tty), LOGS: body},
+        {"container": "web", "lines": 3},
+        options=ALLOWED,
+    )
+    assert isinstance(output, dk.Logs)
+    assert built[0] <= 3
+    assert len(output.lines) <= 3
+    assert output.lines[-1].text == "<<untrusted:docker.log.line>>last<</>>"
+
+
+async def test_a_huge_line_is_cut_before_it_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    read: list[int] = []
+    real = dk.message
+
+    def message(service: str, field: str, value: object) -> str | None:
+        read.append(len(str(value)))
+        return real(service, field, value)
+
+    monkeypatch.setattr(dk, "message", message)
+    body = frame(1, b"2026-12-16T10:00:00Z " + b"y" * 4_000_000 + b"\n")
+    output, _ = await call(
+        DOCKER,
+        "docker_logs",
+        {"/containers/web/json": inspection(), LOGS: body},
+        {"container": "web"},
+        options=ALLOWED,
+    )
+    assert isinstance(output, dk.Logs)
+    [line] = output.lines
+    assert line.time == "2026-12-16T10:00:00Z"
+    assert 0 < len(str(line.text)) < dk.MAX_LINE_BYTES
+    assert read == [dk.MAX_LINE_BYTES - len("2026-12-16T10:00:00Z ")]
+
+
+async def test_crlf_frames_lose_their_carriage_return() -> None:
+    body = frame(1, b"2026-12-16T10:00:00Z one\r\n2026-12-16T10:00:01Z two\r\n")
+    output, _ = await call(
+        DOCKER,
+        "docker_logs",
+        {"/containers/web/json": inspection(), LOGS: body},
+        {"container": "web"},
+        options=ALLOWED,
+    )
+    assert isinstance(output, dk.Logs)
+    assert [ln.text for ln in output.lines] == [
+        "<<untrusted:docker.log.line>>one<</>>",
+        "<<untrusted:docker.log.line>>two<</>>",
+    ]
