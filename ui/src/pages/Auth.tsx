@@ -35,7 +35,7 @@ export function LoginPage({ onSession }: AuthProps): ReactNode {
           <Brand size={30} />
         </h1>
         <form className="auth-panel-body" onSubmit={(event) => void submit(event)}>
-          <p className="auth-caption">Sign in to continue</p>
+          <p className="auth-caption">Log in to continue</p>
           <label>
             <span className="visually-hidden">Username</span>
             <input
@@ -107,47 +107,43 @@ export function SetupPage({ onSession }: AuthProps): ReactNode {
             MCParr&apos;s data directory. You can also run <code>mcparr admin create</code> instead.
           </p>
           <label>
-            <span className="visually-hidden">Setup token</span>
+            Setup token
             <input
               name="token"
               autoComplete="off"
-              placeholder="Setup token"
               value={token}
               onChange={(event) => setToken(event.target.value)}
               required
             />
           </label>
           <label>
-            <span className="visually-hidden">Username</span>
+            Username
             <input
               name="username"
               autoComplete="username"
-              placeholder="Username"
               value={username}
               onChange={(event) => setUsername(event.target.value)}
               required
             />
           </label>
           <label>
-            <span className="visually-hidden">Password (12 characters or more)</span>
+            Password (12 characters or more)
             <input
               name="password"
               type="password"
               autoComplete="new-password"
               minLength={12}
-              placeholder="Password (12 characters or more)"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               required
             />
           </label>
           <label>
-            <span className="visually-hidden">Repeat the password</span>
+            Repeat the password
             <input
               name="repeat"
               type="password"
               autoComplete="new-password"
-              placeholder="Repeat the password"
               value={repeat}
               onChange={(event) => setRepeat(event.target.value)}
               required

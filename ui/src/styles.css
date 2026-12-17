@@ -23,11 +23,13 @@
   --input-border: #4a4a4a;
   --text: #cccccc;
   --text-strong: #eeeeee;
-  --muted: #909293;
+  --muted: #a0a2a3;
   --border: #3d3d3d;
   --accent: #5d9cec;
-  --accent-hover: #4b91ea;
+  --primary: #2f6dbf;
+  --primary-hover: #285fa8;
   --accent-text: #ffffff;
+  --placeholder: #a3a5a6;
   --ok: #27c24c;
   --warning: #ff902b;
   --error: #f05050;
@@ -55,10 +57,10 @@
   --input-border: #cfd5db;
   --text: #515253;
   --text-strong: #2a2b2c;
-  --muted: #6f7173;
+  --muted: #66686a;
   --border: #e1e4e8;
-  --accent: #3e85de;
-  --accent-hover: #2f76d0;
+  --accent: #2f6dbf;
+  --placeholder: #6a6c6e;
   --ok: #1e9c3c;
   --warning: #d9731a;
   --error: #d9443f;
@@ -431,15 +433,15 @@ button:disabled {
 }
 
 button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--primary);
+  border-color: var(--primary);
   color: var(--accent-text);
   justify-content: center;
 }
 
 button.primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
 }
 
 button.more {
@@ -456,6 +458,12 @@ select {
   box-shadow: inset 0 1px 1px rgb(0 0 0 / 8%);
 }
 
+input::placeholder,
+textarea::placeholder {
+  color: var(--placeholder);
+  opacity: 1;
+}
+
 input:focus,
 select:focus,
 textarea:focus {
@@ -463,7 +471,7 @@ textarea:focus {
   outline: 0;
   box-shadow:
     inset 0 1px 1px rgb(0 0 0 / 8%),
-    0 0 8px rgb(102 175 233 / 60%);
+    0 0 0 3px rgb(102 175 233 / 35%);
 }
 
 input[type="checkbox"] {
@@ -536,6 +544,11 @@ label.inline {
 
 .auth-panel-body .hint {
   margin: 0;
+  font-size: 13px;
+}
+
+.auth-panel-body label {
+  color: var(--text-strong);
   font-size: 13px;
 }
 
