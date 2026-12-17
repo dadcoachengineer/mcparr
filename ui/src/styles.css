@@ -25,14 +25,14 @@
   --text-strong: #eeeeee;
   --muted: #a0a2a3;
   --border: #3d3d3d;
-  --accent: #5d9cec;
+  --accent: #62a0ee;
   --primary: #2f6dbf;
   --primary-hover: #285fa8;
   --accent-text: #ffffff;
   --placeholder: #a3a5a6;
   --ok: #27c24c;
   --warning: #ff902b;
-  --error: #f05050;
+  --error: #f36b6b;
   --focus: #66afe9;
   --row-hover: rgb(255 255 255 / 6%);
   --on-status: #111111;
@@ -62,9 +62,10 @@
   --border: #e1e4e8;
   --accent: #2f6dbf;
   --placeholder: #6a6c6e;
-  --ok: #1e9c3c;
-  --warning: #d9731a;
-  --error: #d9443f;
+  --ok: #187a2f;
+  --warning: #a85508;
+  --error: #c2312c;
+  --on-status: #ffffff;
   --focus: #3e85de;
   --row-hover: rgb(0 0 0 / 4%);
 }
@@ -373,13 +374,13 @@ code {
 
 .level-warning {
   background: var(--warning);
-  color: #ffffff;
+  color: var(--on-status);
 }
 
 .level-error,
 .level-critical {
   background: var(--error);
-  color: #ffffff;
+  color: var(--on-status);
 }
 
 .about {
@@ -631,8 +632,6 @@ label.inline {
   display: flex;
   gap: 6px;
   min-height: 20px;
-}
-.pills {
   margin-top: 6px;
 }
 /* A state, as a small square label. Text on a status colour is dark: white on these oranges and
@@ -861,7 +860,7 @@ button.danger {
   display: inline-block;
   padding: 1px 6px;
   border-radius: 2px;
-  color: #ffffff;
+  color: var(--on-status);
   font-size: 12px;
   font-weight: 500;
 }
