@@ -1,0 +1,16 @@
+# Only what the image's build reads: pyproject.toml, uv.lock, the notices, src/ and ui/.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!THIRD_PARTY_NOTICES
+!src/
+!ui/
+src/mcparr/web/static/
+**/__pycache__/
+ui/node_modules/
+**/.env
+**/.env.*
+ui/test-results/
+ui/playwright-report/
