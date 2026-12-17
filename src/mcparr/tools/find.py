@@ -1,0 +1,294 @@
+"""``stack_find``: a title across the stack's stored data, never an app's external search.
+
+Each enabled instance of these kinds is read at once, through requests on its own R1 list:
+
+- Sonarr and Radarr: their own library (``GET /api/v3/series``, ``/api/v3/movie``), matched here
+  as ``sonarr_item`` and ``radarr_item`` match it, never their lookup, which asks TVDB or TMDB.
+- Plex: each movie, show and music section, filtered by title (a music section's albums).
+- Calibre-Web: its OPDS search of Calibre's own database, as ``calibreweb_find`` reads it.
+- ReadMeABook: the newest requests it returns (at most 100), matched here by book title.
+
+One instance that fails, or takes too long, is reported with the others, not raised.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Awaitable, Callable, Sequence
+from typing import Annotated, Final, Literal
+
+import anyio
+from pydantic import Field
+
+from mcparr.kinds import calibreweb, plex, radarr, readmeabook, sonarr
+from mcparr.kinds.common import fold
+from mcparr.outbound.client import ServiceError
+from mcparr.safety.redact import redact
+from mcparr.tools.registry import (
+    FREE_TEXT,
+    MAX_STRING_LENGTH,
+    ToolContext,
+    ToolError,
+    ToolInput,
+    ToolItem,
+    ToolOutput,
+    ToolSpec,
+)
+
+_log = logging.getLogger("mcparr.tools.find")
+
+DEADLINE_SECONDS: Final = 15.0
+MAX_PER_INSTANCE: Final = 10
+
+READS: Final = (
+    ("sonarr", ("library",)),
+    ("radarr", ("library",)),
+    ("plex", ("sections", "titles", "albums")),
+    ("calibreweb", ("search",)),
+    ("readmeabook", ("requests",)),
+)
+
+
+class FindInput(ToolInput):
+    title: Annotated[
+        str,
+        Field(
+            min_length=1,
+            max_length=MAX_STRING_LENGTH,
+            description="Part of a title, matched in each app's stored data only",
+            json_schema_extra={FREE_TEXT: True},
+        ),
+    ]
+    limit: Annotated[
+        int,
+        Field(
+            ge=1,
+            le=MAX_PER_INSTANCE,
+            description=f"Most matches from each instance (1 to {MAX_PER_INSTANCE})",
+        ),
+    ] = 5
+
+
+class Match(ToolItem):
+    service: str
+    instance: str
+    type: str | None = Field(description="series, movie, show, album, book or request")
+    id: str | None = Field(description="The service's own id, as its item tool takes it")
+    title: str | None
+    year: int | None
+    detail: str | None = Field(description="Its state in that service, in a few words")
+
+
+class Source(ToolItem):
+    service: str
+    instance: str
+    state: Literal["ok", "error", "timed_out"]
+    matches: int
+    more: bool = Field(
+        description="True if the instance had, or may have had, more matches than were kept"
+    )
+    detail: str | None
+
+
+class StackFind(ToolOutput):
+    matches: list[Match] = Field(description="By service, then instance, in each one's order")
+    sources: list[Source] = Field(description="Every instance read, and how it went")
+
+    def text(self) -> str:
+        lines = [f"stack_find: {len(self.matches)} matches"]
+        for m in self.matches:
+            year = f" ({m.year})" if m.year is not None else ""
+            lines.append(
+                f"{m.service} {m.instance}: {m.type or '?'} {m.title or '?'}{year}"
+                + (f", {m.detail}" if m.detail else "")
+            )
+        lines.extend(
+            f"{s.service} {s.instance}: {s.state}" + (f" ({s.detail})" if s.detail else "")
+            for s in self.sources
+            if s.state != "ok"
+        )
+        return "\n".join(lines)
+
+
+type Found = tuple[list[Match], bool]
+type Finder = Callable[[ToolContext, str, str, int], Awaitable[Found]]
+
+
+def _id(value: object) -> str | None:
+    return None if value is None else str(value)
+
+
+def _year(date: str | None) -> int | None:
+    head = (date or "")[:4]
+    return int(head) if head.isascii() and head.isdigit() else None
+
+
+async def _sonarr(context: ToolContext, instance: str, wanted: str, limit: int) -> Found:
+    found = await sonarr.item(context, sonarr.ItemInput(instance=instance, title=wanted))
+    matches = []
+    for s in found.items[:limit]:
+        counted = (
+            f", {s.episodes_with_files} of {s.episodes} episodes with files"
+            if s.episodes is not None and s.episodes_with_files is not None
+            else ""
+        )
+        detail = f"{s.status or 'status unknown'}{counted}"
+        matches.append(
+            Match(
+                service="sonarr",
+                instance=instance,
+                type="series",
+                id=_id(s.id),
+                title=s.title,
+                year=s.year,
+                detail=detail,
+            )
+        )
+    return matches, found.total > len(matches)
+
+
+async def _radarr(context: ToolContext, instance: str, wanted: str, limit: int) -> Found:
+    found = await radarr.item(context, radarr.ItemInput(instance=instance, title=wanted))
+    matches = [
+        Match(
+            service="radarr",
+            instance=instance,
+            type="movie",
+            id=_id(m.id),
+            title=m.title,
+            year=m.year,
+            detail={True: "has its file", False: "no file", None: None}[m.has_file],
+        )
+        for m in found.items[:limit]
+    ]
+    return matches, found.total > len(matches)
+
+
+async def _plex(context: ToolContext, instance: str, wanted: str, limit: int) -> Found:
+    items, more = await plex.find_titles(context, instance, wanted, limit)
+    matches = [
+        Match(
+            service="plex",
+            instance=instance,
+            type=i.type,
+            id=_id(i.rating_key),
+            title=i.title,
+            year=i.year,
+            detail=f"in {i.library}" if i.library else None,
+        )
+        for i in items
+    ]
+    return matches, more
+
+
+async def _calibreweb(context: ToolContext, instance: str, wanted: str, limit: int) -> Found:
+    arguments = calibreweb.FindInput(instance=instance, words=wanted, limit=limit)
+    found = await calibreweb.find(context, arguments)
+    matches = [
+        Match(
+            service="calibreweb",
+            instance=instance,
+            type="book",
+            id=_id(b.book_id),
+            title=b.title,
+            year=_year(b.published),
+            detail=f"by {', '.join(b.authors[:3])}" if b.authors else None,
+        )
+        for b in found.books
+    ]
+    return matches, found.truncated
+
+
+async def _readmeabook(context: ToolContext, instance: str, wanted: str, limit: int) -> Found:
+    requests, more = await readmeabook.find_titles(context, instance, wanted, limit)
+    matches = [
+        Match(
+            service="readmeabook",
+            instance=instance,
+            type="request",
+            id=r.request_id,
+            title=r.title,
+            year=None,
+            detail=", ".join(
+                part for part in (r.type, r.status, f"by {r.author}" if r.author else None) if part
+            )
+            or None,
+        )
+        for r in requests
+    ]
+    return matches, more
+
+
+FINDERS: Final[Sequence[tuple[str, Finder]]] = (
+    ("sonarr", _sonarr),
+    ("radarr", _radarr),
+    ("plex", _plex),
+    ("calibreweb", _calibreweb),
+    ("readmeabook", _readmeabook),
+)
+
+
+async def _one(
+    context: ToolContext, service: str, finder: Finder, instance: str, wanted: str, limit: int
+) -> tuple[list[Match], Source]:
+    base = {"service": service, "instance": instance}
+    try:
+        with anyio.fail_after(DEADLINE_SECONDS):
+            matches, more = await finder(context, instance, wanted, limit)
+    except TimeoutError:
+        return [], Source(**base, state="timed_out", matches=0, more=False, detail=None)
+    except ToolError as error:
+        detail = redact(str(error))
+        return [], Source(**base, state="error", matches=0, more=False, detail=detail)
+    except ServiceError as error:
+        detail = error.reason if error.status is None else f"{error.reason} (HTTP {error.status})"
+        return [], Source(**base, state="error", matches=0, more=False, detail=detail)
+    except Exception:  # noqa: BLE001 - one odd instance must not hide the others
+        _log.exception("stack_find in %s failed", instance)
+        detail = "unexpected response"
+        return [], Source(**base, state="error", matches=0, more=False, detail=detail)
+    source = Source(**base, state="ok", matches=len(matches), more=more, detail=None)
+    return matches, source
+
+
+async def find(context: ToolContext, arguments: FindInput) -> StackFind:
+    wanted = arguments.title.strip()
+    # A title of combining marks alone folds to nothing, and nothing is in every title.
+    if not fold(wanted).strip():
+        raise ToolError("title: give at least one letter, digit or other mark that is not a space")
+    jobs = [
+        (service, finder, instance)
+        for service, finder in FINDERS
+        for instance in context.instances(service)
+    ]
+    results: list[tuple[list[Match], Source] | None] = [None] * len(jobs)
+
+    async def run(index: int, service: str, finder: Finder, instance: str) -> None:
+        results[index] = await _one(context, service, finder, instance, wanted, arguments.limit)
+
+    async with anyio.create_task_group() as group:
+        for index, (service, finder, instance) in enumerate(jobs):
+            group.start_soon(run, index, service, finder, instance)
+    done = [r for r in results if r is not None]
+    return StackFind(
+        matches=[m for matches, _ in done for m in matches],
+        sources=[source for _, source in done],
+    )
+
+
+STACK_FIND: Final = ToolSpec(
+    name="stack_find",
+    title="Find a title",
+    description=(
+        "A title across the stack's stored data: Sonarr's and Radarr's libraries, Plex's movie, "
+        "show and music libraries (a music library's albums), Calibre-Web's own catalogue "
+        "(whose search also matches authors, tags and series) and ReadMeABook's newest 100 "
+        "requests. Never an app's search that asks an external provider. Each Calibre-Web "
+        "instance gets one OPDS request, which counts toward its limit of three a minute."
+    ),
+    service="stack",
+    input_model=FindInput,
+    output_model=StackFind,
+    run=find,
+    reads=READS,
+)

@@ -338,7 +338,7 @@ async def test_the_server_process_end_to_end(tmp_path: Path) -> None:
             async with httpx.AsyncClient() as anonymous:
                 refused = await anonymous.post(url, json=INITIALIZE, headers=MCP_HEADERS)
         stop.set()
-    assert [t.name for t in tools] == ["stack_health"]
+    assert [t.name for t in tools] == ["stack_health", "stack_find"]
     assert result.structured_content is not None
     assert refused.status_code == 401
     db = Database(tmp_path / "mcparr.db")
