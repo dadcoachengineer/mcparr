@@ -16,7 +16,7 @@ import yaml
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
-from mcparr.cli import main, serve_http, transport_health
+from mcparr.cli import main, serve_http, transport_health, unreachable_warning
 from mcparr.config import ConfigError, host_without_port
 from mcparr.credentials import (
     CREDENTIAL_FILE,
@@ -364,6 +364,28 @@ async def test_the_environment_bind_is_where_the_server_listens(tmp_path: Path) 
                     await anyio.sleep(0.05)
         stop.set()
     assert answer.status_code < 500
+
+
+@pytest.mark.parametrize(
+    ("server", "env", "warned"),
+    [
+        ({}, {"MCPARR_BIND": "0.0.0.0"}, True),  # noqa: S104 - a value
+        ({}, {"MCPARR_BIND": "::"}, True),
+        ({"bind": "0.0.0.0"}, {}, True),  # noqa: S104 - a value
+        ({"bind": "0.0.0.0"}, {"MCPARR_BIND": "127.0.0.1"}, False),  # noqa: S104 - a value
+        ({}, {"MCPARR_BIND": "0.0.0.0", "MCPARR_ALLOWED_HOSTS": "mcparr.example.com"}, False),  # noqa: S104
+        ({"bind": "::", "allowed_hosts": ["mcparr.example.com"]}, {}, False),
+        ({}, {}, False),
+    ],
+)
+def test_a_server_on_every_address_that_answers_only_localhost_says_so(
+    tmp_path: Path, server: dict[str, Any], env: dict[str, str], warned: bool
+) -> None:
+    write_config(tmp_path, server)
+    warning = unreachable_warning(load(tmp_path, env=env, create=True))
+    assert (warning is not None) == warned
+    if warning is not None:
+        assert "MCPARR_ALLOWED_HOSTS" in warning
 
 
 def test_a_bad_environment_bind_stops_startup(tmp_path: Path) -> None:
