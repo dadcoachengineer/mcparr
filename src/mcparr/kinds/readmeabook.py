@@ -35,6 +35,7 @@ from mcparr.kinds.common import (
     as_dict,
     as_list,
     choose_instance,
+    fold,
     get_json,
     read,
     text,
@@ -198,6 +199,24 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
         requests=found,
         counts=counts,
     )
+
+
+async def find_titles(
+    context: ToolContext, instance: str, wanted: str, limit: int
+) -> tuple[list[Request], bool]:
+    """Requests among the newest ReadMeABook returns (its cap) whose book's title holds
+    ``wanted``, and whether there were more."""
+    folded = fold(wanted)
+    data = as_dict(
+        await read(context, instance, "requests", query={"take": MAX_REQUESTS}), KIND, instance
+    )
+    found = []
+    for item in as_list(data.get("requests"), KIND, instance)[:MAX_REQUESTS]:
+        book = item.get("audiobook") if isinstance(item, dict) else None
+        title = book.get("title") if isinstance(book, dict) else None
+        if isinstance(item, dict) and isinstance(title, str) and folded in fold(title):
+            found.append(_request(item))
+    return found[:limit], len(found) > limit
 
 
 TOOLS: Final = (

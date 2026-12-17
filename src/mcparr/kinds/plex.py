@@ -48,6 +48,7 @@ from mcparr.kinds.common import (
     as_list,
     choose_instance,
     flag,
+    fold,
     get_json,
     text,
     whole,
@@ -84,6 +85,21 @@ REQUESTS: Final = RequestList(
             fixed_query={"skipRefresh": "1", "includeGuids": "1"},
         ),
         RequestRule("sessions", "GET", "/status/sessions"),
+        # A section's items whose title holds a text (a "contains" filter), for stack_find.
+        RequestRule(
+            "titles",
+            "GET",
+            "/library/sections/{section:int}/all",
+            fixed_query=_PAGE,
+            free_query=frozenset({"title", "X-Plex-Container-Size"}),
+        ),
+        RequestRule(
+            "albums",
+            "GET",
+            "/library/sections/{section:int}/all",
+            fixed_query={**_PAGE, "type": "9"},
+            free_query=frozenset({"title", "X-Plex-Container-Size"}),
+        ),
     ),
 )
 
@@ -280,6 +296,53 @@ async def libraries(context: ToolContext, arguments: InstanceInput) -> Libraries
         libraries=[_library(s) for s in sections[:MAX_LIBRARIES]],
         more_libraries=len(sections) > MAX_LIBRARIES,
     )
+
+
+# --- titles, for stack_find --------------------------------------------------------------------
+
+# Which sections are read, and how: a music section's titles are read as albums (type 9), where an
+# audiobook library keeps its books.
+TITLE_RULES: Final[Mapping[str, str]] = {"movie": "titles", "show": "titles", "artist": "albums"}
+
+
+def _holds(meta: Mapping[str, Any], wanted: str) -> bool:
+    titles = (meta.get("title"), meta.get("originalTitle"), meta.get("titleSort"))
+    return any(isinstance(t, str) and wanted in fold(t) for t in titles)
+
+
+async def find_titles(
+    context: ToolContext, instance: str, wanted: str, limit: int
+) -> tuple[list[Item], bool]:
+    """Movies, shows and albums whose title holds ``wanted``, and whether there were more.
+
+    Plex filters each section by title; every item is checked again here, since the media query
+    language uses a comma for "or", so a comma in the title may widen what Plex returns.
+    """
+    folded = fold(wanted)
+    found: list[Item] = []
+    more = False
+    client = context.client(instance)
+    try:
+        for section in (await _sections(client))[:MAX_LIBRARIES]:
+            rule = TITLE_RULES.get(str(section.get("type")))
+            section_id = _id(section.get("key"))
+            if rule is None or section_id is None:
+                continue
+            query: dict[str, str | int] = {"title": wanted, "X-Plex-Container-Size": limit}
+            answer = await get_json(client, rule, path={"section": section_id}, query=query)
+            container = _container(answer, instance)
+            metadata = _items(container, "Metadata", instance)
+            reported = _id(container.get("totalSize"))
+            more = more or (reported is not None and reported > len(metadata))
+            library = text(KIND, "item.library", section.get("title"), max_length=100)
+            found.extend(
+                _item(m).model_copy(update={"library": library})
+                for m in metadata[:limit]
+                if _holds(m, folded)
+            )
+    finally:
+        await client.aclose()
+    return found[:limit], more or len(found) > limit
 
 
 # --- plex_recent ---------------------------------------------------------------------------------

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+import unicodedata
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Annotated, Any, Final
@@ -50,6 +51,12 @@ class Paged(ToolOutput):
     total: int
     returned: int
     truncated: bool
+
+
+def fold(value: str) -> str:
+    """``value`` without accents and case, to match a title the way a person reads it."""
+    parts = unicodedata.normalize("NFKD", value)
+    return "".join(c for c in parts if not unicodedata.combining(c)).casefold()
 
 
 def choose_instance(context: ToolContext, kind: str, wanted: str | None) -> str:

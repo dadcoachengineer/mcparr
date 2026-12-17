@@ -43,6 +43,7 @@ from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import Runtime
 from mcparr.safety.fence import clean_text
 from mcparr.safety.redact import redact
+from mcparr.tools.find import STACK_FIND
 from mcparr.tools.registry import Registry, ToolError, ToolOutput, ToolSpec
 from mcparr.tools.stack import StackSources, stack_health_tool
 
@@ -84,8 +85,11 @@ class _Server(Server[Any]):
 
 def allowed_for(spec: ToolSpec, kinds: Mapping[str, ServiceKind]) -> dict[str, frozenset[str]]:
     """The R1 rules a call of ``spec`` may send, by kind: its own, and those it reads of others."""
-    if spec.service == "stack":
+    if spec.service == "stack" and not spec.reads:
+        # stack_health: every kind's probe, and nothing else.
         return {name: frozenset(kind.probe_requests) for name, kind in kinds.items()}
+    if spec.service == "stack":
+        return {kind: frozenset(names) for kind, names in spec.reads}
     allowed = {spec.service: frozenset(spec.requests)}
     allowed.update((kind, frozenset(names)) for kind, names in spec.reads)
     return allowed
@@ -94,6 +98,9 @@ def allowed_for(spec: ToolSpec, kinds: Mapping[str, ServiceKind]) -> dict[str, f
 def build_registry(kinds: Mapping[str, ServiceKind], stack_sources: StackSources) -> Registry:
     """Every tool: the stack's and each kind's, checked against the registry's rules."""
     specs: list[ToolSpec] = [stack_health_tool(stack_sources)]
+    # stack_find reads the kinds it names; a registry without one of them (a test's) omits it.
+    if all(kind in kinds for kind, _ in STACK_FIND.reads):
+        specs.append(STACK_FIND)
     for kind in kinds.values():
         specs.extend(kind.tools)
     rules = {name: kind.rule_names for name, kind in kinds.items()}
