@@ -18,10 +18,14 @@ sdist="dist/mcparr-$version.tar.gz"
 wheel="dist/mcparr-$version-py3-none-any.whl"
 [ -f "$sdist" ] && [ -f "$wheel" ] || { echo "dist/ does not hold the sdist and the wheel" >&2; exit 1; }
 [ "$(find dist -type f ! -name .gitignore | wc -l)" -eq 2 ] || { echo "dist/ holds more than the sdist and the wheel" >&2; exit 1; }
+# Each listing is read whole before it is searched: `grep -q` stops at its first match, and with
+# pipefail a lister writing on into the closed pipe would fail the check.
+sdist_files="$(tar -tzf "$sdist")"
+wheel_files="$(python3 -c 'import sys, zipfile; print("\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))' "$wheel")"
 for file in index.html favicon.svg; do
-    tar -tzf "$sdist" | grep -qx "mcparr-$version/src/mcparr/web/static/$file" \
+    grep -qx "mcparr-$version/src/mcparr/web/static/$file" <<<"$sdist_files" \
         || { echo "the sdist has no web/static/$file" >&2; exit 1; }
-    python3 -m zipfile -l "$wheel" | grep -q "^mcparr/web/static/$file " \
+    grep -qx "mcparr/web/static/$file" <<<"$wheel_files" \
         || { echo "the wheel has no web/static/$file" >&2; exit 1; }
 done
 
