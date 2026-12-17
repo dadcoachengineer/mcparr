@@ -15,6 +15,9 @@ heading to the next, as the notes of that version's GitHub Release.
 - **The text block carries the whole result** (#104). A tool's text block held only a short summary,
   so a client that gives the model only the text lost fields such as a torrent's category and size
   or a Tdarr job's footprint id. It now holds the summary, then the structured result as JSON.
+- **A long list is cut to fit, not refused** (#106). A list tool whose result passed the 256 KiB limit,
+  at a `limit` its schema allows, answered only "the result is too large". It now returns as many
+  items as fit, from the start, marked `truncated`.
 
 ## 0.1.0
 

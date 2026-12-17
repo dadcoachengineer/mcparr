@@ -267,6 +267,8 @@ class Play(ToolItem):
 
 
 class History(Paged):
+    items_field = "items"
+
     items: list[Play]
 
     def text(self) -> str:
@@ -348,6 +350,8 @@ class Library(ToolItem):
 
 
 class Libraries(Paged):
+    items_field = "items"
+
     items: list[Library]
 
     def text(self) -> str:

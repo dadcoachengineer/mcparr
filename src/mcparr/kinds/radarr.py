@@ -164,6 +164,8 @@ class QueueItem(ToolItem):
 
 
 class Queue(Paged):
+    items_field = "items"
+
     items: list[QueueItem]
 
     def text(self) -> str:
@@ -246,6 +248,8 @@ class HistoryItem(ToolItem):
 
 
 class History(Paged):
+    items_field = "items"
+
     items: list[HistoryItem]
 
     def text(self) -> str:
@@ -331,6 +335,8 @@ def _movie_line(m: Movie) -> str:
 
 
 class Missing(Paged):
+    items_field = "items"
+
     items: list[Movie]
 
     def text(self) -> str:
@@ -362,6 +368,8 @@ class CalendarInput(PagedInput):
 
 
 class Calendar(Paged):
+    items_field = "items"
+
     start: str
     end: str
     items: list[Movie]
@@ -427,6 +435,8 @@ class ItemInput(InstanceInput):
 
 
 class Items(ToolOutput):
+    items_field = "items"
+
     instance: str
     total: int
     returned: int

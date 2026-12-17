@@ -708,6 +708,8 @@ class FailedFile(ToolItem):
 
 
 class Failed(ToolOutput):
+    items_field = "files"
+
     instance: str
     files: list[FailedFile]
     total: int

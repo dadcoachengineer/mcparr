@@ -207,6 +207,8 @@ class Book(ToolItem):
 
 
 class Books(Paged):
+    items_field = "books"
+
     books: list[Book]
 
     def text(self) -> str:
@@ -343,6 +345,8 @@ class IngestFile(ToolItem):
 
 
 class Ingest(Paged):
+    items_field = "files"
+
     files: list[IngestFile] = Field(description="The files, the longest unchanged first")
     partial: int = Field(description="How many of all the files are partial")
     manifests: int = Field(description="How many of all the files are manifests")

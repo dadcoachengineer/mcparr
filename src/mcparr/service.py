@@ -202,6 +202,26 @@ def _validation_message(error: ValidationError) -> str:
     return "invalid arguments: " + "; ".join(parts)
 
 
+def _fit(output: ToolOutput) -> tuple[ToolOutput, dict[str, Any], int] | None:
+    """A list result cut from the end to its most items within the size limit (#106).
+
+    None if ``output`` is not a list result, or if not even its first item fits.
+    """
+    if output.items_field is None:
+        return None
+    best: tuple[ToolOutput, dict[str, Any], int] | None = None
+    low, high = 1, len(getattr(output, output.items_field)) - 1
+    while low <= high:
+        count = (low + high) // 2
+        shorter = output.first(count)
+        structured = shorter.model_dump(mode="json")
+        if len(json.dumps(structured)) <= MAX_RESULT_BYTES:
+            best, low = (shorter, structured, count), count + 1
+        else:
+            high = count - 1
+    return best
+
+
 def _error_result(message: str) -> types.CallToolResult:
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=redact(message))], is_error=True
@@ -395,8 +415,18 @@ class McpService:
         structured = output.model_dump(mode="json")
         size = len(json.dumps(structured))
         if size > MAX_RESULT_BYTES:
-            _log.warning("%s returned %d bytes, over the limit", spec.name, size)
-            return _error_result(f"{spec.name}: the result is too large"), "error", size
+            fitted = _fit(output)
+            if fitted is None:
+                _log.warning("%s returned %d bytes, over the limit", spec.name, size)
+                return _error_result(f"{spec.name}: the result is too large"), "error", size
+            output, structured, count = fitted
+            _log.warning(
+                "%s returned %d bytes, over the limit: cut to its first %d items",
+                spec.name,
+                size,
+                count,
+            )
+            size = len(json.dumps(structured))
         return (
             types.CallToolResult(
                 content=[types.TextContent(type="text", text=result_text(output, structured))],

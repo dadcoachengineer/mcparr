@@ -21,8 +21,8 @@ from mcparr.cli import tool_names
 from mcparr.db import Database
 from mcparr.health import Health, Severity
 from mcparr.runtime import Runtime, load_runtime
-from mcparr.service import McpService
-from mcparr.tools.registry import STRUCTURED_HEADING, ToolInput
+from mcparr.service import MAX_RESULT_BYTES, McpService
+from mcparr.tools.registry import STRUCTURED_HEADING, ToolInput, ToolItem, ToolOutput
 
 pytestmark = pytest.mark.anyio
 
@@ -459,6 +459,71 @@ async def test_an_oversized_result_is_refused(setup: Setup) -> None:
         return Status(instance="main", version=None, name="x" * 300_000)
 
     swap(setup, "fakearr_status", run=huge)
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {"instance": "main"})
+    assert result.is_error
+    assert "too large" in result.content[0].text  # type: ignore[union-attr]
+    assert setup.db.recent_activity()[0].outcome == "error"
+
+
+class Row(ToolItem):
+    name: str
+
+
+class Rows(ToolOutput):
+    items_field = "items"
+
+    instance: str
+    total: int
+    returned: int
+    truncated: bool
+    items: list[Row]
+
+    def text(self) -> str:
+        return f"{self.instance}: {self.returned} of {self.total} rows"
+
+
+def rows(count: int, length: int) -> Rows:
+    items = [Row(name=f"{n:04d}" + "x" * length) for n in range(count)]
+    return Rows(instance="main", total=count, returned=count, truncated=False, items=items)
+
+
+def dumped_size(output: ToolOutput) -> int:
+    return len(json.dumps(output.model_dump(mode="json")))
+
+
+async def test_a_list_over_the_size_limit_is_cut_from_the_end_to_fit(setup: Setup) -> None:
+    full = rows(500, 1000)
+    assert dumped_size(full) > MAX_RESULT_BYTES
+
+    async def long_list(context: Any, arguments: Any) -> Rows:
+        return full
+
+    swap(setup, "fakearr_status", run=long_list, output_model=Rows)
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {"instance": "main"})
+    assert not result.is_error
+    structured = result.structured_content
+    assert structured is not None
+    count = structured["returned"]
+    assert 0 < count < 500
+    assert structured["truncated"] is True
+    assert structured["total"] == 500
+    # The first items, in order, as many as fit and no more.
+    assert [r["name"] for r in structured["items"]] == [r.name for r in full.items[:count]]
+    assert len(json.dumps(structured)) <= MAX_RESULT_BYTES
+    assert dumped_size(full.first(count + 1)) > MAX_RESULT_BYTES
+    assert result.content[0].text.startswith(f"main: {count} of 500 rows\n")  # type: ignore[union-attr]
+    [entry] = setup.db.recent_activity()
+    assert entry.outcome == "ok"
+    assert 0 < entry.result_bytes <= MAX_RESULT_BYTES
+
+
+async def test_a_list_whose_first_item_is_over_the_limit_is_refused(setup: Setup) -> None:
+    async def one_huge(context: Any, arguments: Any) -> Rows:
+        return rows(3, 300_000)
+
+    swap(setup, "fakearr_status", run=one_huge, output_model=Rows)
     async with client(setup) as c:
         result = await c.call_tool("fakearr_status", {"instance": "main"})
     assert result.is_error

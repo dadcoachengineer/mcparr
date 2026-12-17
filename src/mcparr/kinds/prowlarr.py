@@ -90,6 +90,8 @@ class Indexer(ToolItem):
 
 
 class Indexers(Paged):
+    items_field = "items"
+
     items: list[Indexer]
 
     def text(self) -> str:
@@ -177,6 +179,8 @@ class HistoryItem(ToolItem):
 
 
 class History(Paged):
+    items_field = "items"
+
     items: list[HistoryItem]
 
     def text(self) -> str:

@@ -268,6 +268,8 @@ class Torrents(ToolOutput):
     """A page of torrents. ``total`` is known only when no filter or category was asked for:
     qBittorrent counts every torrent, and a filtered count would mean reading them all."""
 
+    items_field = "items"
+
     instance: str
     total: int | None
     returned: int

@@ -207,6 +207,8 @@ class PendingItem(ToolOutput):
 
 
 class Pending(Paged):
+    items_field = "items"
+
     collection_id: int | None
     items: list[PendingItem]
     skipped_items: int = Field(

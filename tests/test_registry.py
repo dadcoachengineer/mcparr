@@ -15,9 +15,12 @@ from mcparr.tools.registry import (
     Registry,
     RegistryError,
     ToolInput,
+    ToolItem,
+    ToolOutput,
     ToolSpec,
     check_input_schema,
     check_name,
+    check_output_model,
 )
 from mcparr.tools.stack import StackSources
 
@@ -322,3 +325,72 @@ def test_a_call_may_send_its_own_rules_and_those_it_reads() -> None:
     assert allowed_for(spec("fakearr_status", Empty), FAKE_SERVICE_KINDS) == {
         "fakearr": frozenset({"status"})
     }
+
+
+class Entry(ToolItem):
+    name: str
+
+
+class Listed(ToolOutput):
+    items_field = "entries"
+
+    total: int
+    returned: int
+    truncated: bool
+    entries: list[Entry]
+
+
+class Unnamed(ToolOutput):
+    returned: int
+    truncated: bool
+    entries: list[Entry]
+
+
+class NotAList(ToolOutput):
+    items_field = "total"
+
+    total: int
+    returned: int
+    truncated: bool
+
+
+class NoCounts(ToolOutput):
+    items_field = "entries"
+
+    entries: list[Entry]
+
+
+def test_every_tool_with_a_list_result_names_its_items() -> None:
+    for kind in KINDS.values():
+        for tool in kind.tools:
+            check_output_model(tool.name, tool.output_model)
+    check_output_model("x_y", Listed)
+    check_output_model("x_y", Status)
+
+
+@pytest.mark.parametrize(
+    ("model", "message"),
+    [
+        (Unnamed, "names its items"),
+        (NotAList, "names a list"),
+        (NoCounts, "names a list"),
+    ],
+)
+def test_a_list_result_that_cannot_be_cut_is_refused(model: type[ToolOutput], message: str) -> None:
+    with pytest.raises(RegistryError, match=message):
+        check_output_model("x_y", model)
+
+
+def test_first_keeps_the_first_items_and_marks_the_result_truncated() -> None:
+    full = Listed(
+        total=3, returned=3, truncated=False, entries=[Entry(name=n) for n in ("a", "b", "c")]
+    )
+    short = full.first(2)
+    assert (short.returned, short.truncated, [e.name for e in short.entries]) == (
+        2,
+        True,
+        ["a", "b"],
+    )
+    assert full.returned == 3
+    with pytest.raises(TypeError):
+        Status(instance="main", version=None, name="x").first(1)

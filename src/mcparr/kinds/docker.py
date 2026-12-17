@@ -172,6 +172,8 @@ class Container(ToolItem):
 
 
 class Containers(Paged):
+    items_field = "containers"
+
     counts: dict[str, int] = Field(description="Every container, by state")
     containers: list[Container] = Field(description="By name")
 

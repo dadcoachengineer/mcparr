@@ -55,7 +55,9 @@ short text form (a count line and one line per item), then the line `The structu
 and the same structured content, serialized. A client that gives the model only the text block, as
 some do, still passes on every field, as the MCP specification recommends (2025-06-18, Tools,
 Structured Content). A result's structured content is limited to 256 KiB of JSON; the text block
-repeats it, so a whole answer can be about twice that.
+repeats it, so a whole answer can be about twice that. A list that would pass the limit, at any `limit`
+a tool accepts, is cut from the end to the most items that fit, with `returned` and `truncated` set as
+when it reaches `limit`; only a result that is still over the limit with one item is refused.
 
 ### The container image
 

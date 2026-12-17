@@ -219,6 +219,8 @@ class WantedItem(ToolItem):
 
 
 class Wanted(Paged):
+    items_field = "items"
+
     media: Media
     items: list[WantedItem]
 
@@ -271,6 +273,8 @@ class HistoryItem(ToolItem):
 
 
 class History(Paged):
+    items_field = "items"
+
     media: Media
     items: list[HistoryItem]
 
