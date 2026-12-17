@@ -29,6 +29,10 @@ heading to the next, as the notes of that version's GitHub Release.
 - **Activity and Logs read better** (#101). Arguments are shown as typed (`Séance`, not
   `S\u00e9ance`); a call that named no instance is listed under the one its tool chose; and a
   failed Test is logged with its reason, such as `request failed (HTTP 401)`.
+- **Tdarr report lines lose folders, node names and file records** (#105). The error line of
+  `tdarr_failed` and `tdarr_job`, and `tdarr_job`'s report lines, could carry a file's full path,
+  the node and worker that wrote them, and a piece of Tdarr's file record. A path now keeps only its
+  last part, the node and worker names are removed, and the file record is left out.
 
 ## 0.1.0
 

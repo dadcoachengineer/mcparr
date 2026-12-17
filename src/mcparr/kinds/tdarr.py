@@ -55,6 +55,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Final
 
+import anyio
 from pydantic import Field
 
 from mcparr.config import KindSchema
@@ -160,6 +161,28 @@ _REPORT_NAME: Final = re.compile(
 )
 _ERROR: Final = re.compile(r"\b(?:error|errors|failed|failure)\b", re.IGNORECASE)
 _ETA: Final = re.compile(r"[0-9]{1,4}(?::[0-9]{2}){1,2}")
+# What a report line can carry that the README rules out, and is reduced before it is returned:
+# Tdarr's own file record, the job, node and worker that wrote the line, and folder paths.
+_FILE_RECORD: Final = re.compile(r"fileVfileVersionLogJSONString:.*", re.DOTALL)
+# Every repeat is bounded, so a hostile line costs time linear in its length.
+_WRITER: Final = re.compile(
+    r"(?:(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{1,64}:)?"
+    r"Node\[[^\[\]\n]{0,128}\]:Worker\[[^\[\]\n]{0,128}\]:\s*"
+)
+_NAMED: Final = re.compile(r"\b(Node|Worker)\[[^\[\]\n]{0,128}\]")
+# A path in double quotes may hold an apostrophe or an escaped character; in single quotes, not.
+# An escaped quote never opens one, so no two attempts scan the same text: each stops at the next
+# quote that is not escaped, which either closes it or opens the next.
+_DOUBLE_QUOTED_PATH: Final = re.compile(r'(?<!\\)"((?:[A-Za-z]:)?[\\/](?:[^"\\\n]|\\.)*)"')
+_SINGLE_QUOTED_PATH: Final = re.compile(r"'((?:[A-Za-z]:)?[\\/][^'\n]*)'")
+# An unquoted path's folders: after a root (/, \, C:\ or C:/, a network \\server\ or //server/,
+# or a \\?\ prefix), each part up to its separators, when a last part follows. A space ends it.
+_FOLDERS: Final = re.compile(
+    r"(?<![\w.:/\\-])(?:\\\\\?\\(?:[A-Za-z]:\\)?|[A-Za-z]:[\\/]|[\\/]{1,2})"
+    r"(?:[^\s\\/\"<>]+[\\/]+)+(?=[^\s\\/\"<>])"
+)
+# A report line is cut to this before it is reduced; far more than the 500 characters returned.
+MAX_LINE_CHARS: Final = 2048
 # Epoch times later than this are taken as milliseconds: in seconds it is the year 5138.
 _MILLISECONDS: Final = 10**11
 _EARLIEST: Final = datetime(2000, 1, 1, tzinfo=UTC).timestamp()
@@ -654,12 +677,36 @@ async def _report(client: ServiceClient, job_id: str) -> dict[str, Any]:
     return as_dict(answer, KIND, client.instance)
 
 
+def _last_part(path: str) -> str:
+    """The last part of ``path``: a file's name, or a folder's own name."""
+    parts = [part for part in re.split(r"[\\/]", path) if part]
+    return parts[-1] if parts else ""
+
+
+def _reduced(line: str) -> str:
+    """``line`` without what the README says is never returned: Tdarr's file-record JSON, the
+    job, node and worker that wrote it, and the folders of any path (only its last part is kept).
+    A path with spaces is found only in quotes; unquoted, its folders up to a space may remain."""
+    line = _FILE_RECORD.sub("[Tdarr's file record left out]", line[:MAX_LINE_CHARS])
+    line = _WRITER.sub("", line)
+    line = _NAMED.sub(r"\1[]", line)
+    line = _DOUBLE_QUOTED_PATH.sub(lambda m: f'"{_last_part(m[1])}"', line)
+    line = _SINGLE_QUOTED_PATH.sub(lambda m: f"'{_last_part(m[1])}'", line)
+    return _FOLDERS.sub("", line)
+
+
 def _lines(report: dict[str, Any]) -> list[str]:
-    """The end of a report's text, its blank lines left out."""
+    """The end of a report's text, reduced (see :func:`_reduced`), its blank lines left out."""
     body = report.get("text")
     if not isinstance(body, str):
         return []
-    return [line.strip() for line in body.splitlines()[-MAX_SCANNED_LINES:] if line.strip()]
+    lines = (_reduced(line).strip() for line in body.splitlines()[-MAX_SCANNED_LINES:])
+    return [line for line in lines if line]
+
+
+async def _report_lines(report: dict[str, Any]) -> list[str]:
+    """:func:`_lines`, in a worker thread: a report can be megabytes of text to reduce."""
+    return await anyio.to_thread.run_sync(_lines, report)
 
 
 def _error(lines: list[str]) -> str | None:
@@ -751,7 +798,7 @@ async def _error_of(client: ServiceClient, footprint: str) -> str | None:
     names = await _report_names(client, footprint)
     if not names:
         return None
-    return _error(_lines(await _report(client, names[0].job_id)))
+    return _error(await _report_lines(await _report(client, names[0].job_id)))
 
 
 async def failed(context: ToolContext, arguments: FailedInput) -> Failed:
@@ -853,12 +900,11 @@ class Jobs(ToolOutput):
 
 
 def _job_report(
-    name: ReportName, report: dict[str, Any], wanted: int, budget: list[int]
+    name: ReportName, report: dict[str, Any], lines: list[str], wanted: int, budget: list[int]
 ) -> JobReport:
-    """One job, with at most ``wanted`` lines from the end of its report, while ``budget[0]``
-    (bytes of JSON left for lines in this result) lasts."""
+    """One job, with at most ``wanted`` of its report's ``lines`` from the end, while
+    ``budget[0]`` (bytes of JSON left for lines in this result) lasts."""
     record = _obj(report.get("jobRecord"))
-    lines = _lines(report)
     shown: list[str] = []
     for raw in reversed(lines[-wanted:]):
         # A report line is never blank (see _lines), so it is always fenced text.
@@ -888,10 +934,11 @@ async def jobs(context: ToolContext, arguments: JobInput) -> Jobs:
     try:
         names = await _report_names(client, arguments.footprint_id)
         budget = [LINES_BUDGET]
-        found = [
-            _job_report(name, await _report(client, name.job_id), arguments.lines, budget)
-            for name in names[: arguments.jobs]
-        ]
+        found = []
+        for name in names[: arguments.jobs]:
+            report = await _report(client, name.job_id)
+            lines = await _report_lines(report)
+            found.append(_job_report(name, report, lines, arguments.lines, budget))
     finally:
         await client.aclose()
     return Jobs(
