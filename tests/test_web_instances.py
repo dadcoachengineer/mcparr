@@ -805,3 +805,40 @@ def test_confirmations_are_kept_per_session_and_bounded() -> None:
     confirmations.record("late", "d")
     now[0] += inst.TEST_CONFIRMATION_SECONDS - 1
     assert confirmations.take("late", "d")
+
+
+@pytest.mark.parametrize("password", [None, "wrong-password-0000"])
+async def test_a_test_the_password_did_not_confirm_lets_no_save_skip_it(
+    site: Site, password: str | None
+) -> None:
+    # A stolen session, without the password, cannot use Test to skip it at Save.
+    body: dict[str, Any] = {"instance": arr()}
+    if password is not None:
+        body["password"] = password
+    async with site.client() as c:
+        refused = await c.post("/api/v1/instances/test", json=body)
+        response = await create(c, arr())
+    assert refused.status_code == 403
+    assert refused.json()["password_required"] is True
+    assert response.status_code == 403
+    assert response.json()["password_required"] is True
+    assert not (site.data_dir / CONFIG_FILE).exists()
+    assert site.net.requests == []
+
+
+async def test_a_test_of_a_confirmed_address_records_nothing(site: Site) -> None:
+    async with site.client() as c:
+        assert (await create(c, arr(), password=PASSWORD)).status_code == 201
+        # Bound already: Test needs no password, and so confirms nothing for later.
+        await c.post(
+            "/api/v1/instances/test", json={"instance": arr(value=None), "original": "main"}
+        )
+        moved = await c.put(
+            "/api/v1/instances/main",
+            json={
+                "revision": await revision(c),
+                "instance": arr(value=None, url="http://192.0.2.11:8989"),
+            },
+        )
+    assert moved.status_code == 403
+    assert moved.json()["password_required"] is True

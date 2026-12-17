@@ -129,7 +129,8 @@ export class FakeInstances {
     if (tested) {
       this.confirmedTest = null;
     }
-    if (!tested && this.needsPassword(call, this.before(call))) {
+    const needed = !tested && this.needsPassword(call, this.before(call));
+    if (needed) {
       if (password === undefined) {
         const error = "sending a credential to a new address needs your password";
         return [403, { error, password_required: true }, {}];
@@ -143,7 +144,8 @@ export class FakeInstances {
       }
     }
     if (isTest) {
-      if (password !== undefined) {
+      // Only a Test the password confirmed counts (it got here past the checks above).
+      if (needed) {
         this.confirmedTest = draftText;
       }
       return [200, { state: "error", version: null, detail: this.testDetail }, {}];

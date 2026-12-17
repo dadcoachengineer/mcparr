@@ -564,9 +564,10 @@ def confirmation_digest(unbound: tuple[tuple[str, str], ...], stored: Mapping[st
 
 class TestConfirmations:
     """The last Test of each session that the administrator's password confirmed, so the Save
-    that follows it, with the same values, does not ask for the password again: the Test has
-    already sent those credentials to those origins. Only a digest is kept, in memory, for
-    ``TEST_CONFIRMATION_SECONDS``, and a Save uses it once."""
+    that follows it, with the same values, does not ask for the password again: the password has
+    already confirmed those credentials for those origins. Only a digest is kept, in memory, for
+    ``TEST_CONFIRMATION_SECONDS``, and a Save uses it once. Record only after the password is
+    checked."""
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
