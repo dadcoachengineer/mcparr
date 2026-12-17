@@ -69,7 +69,7 @@ class FakeContext(ToolContext):
         if instance not in self._instances:
             raise ToolError(f"no enabled instance named {instance!r}")
         login: LoginGate | None = None
-        credentials = {"api_key": FAKE_KEY}
+        credentials = {part: FAKE_KEY for part in self._kind.schema.credential_parts}
         if self._kind.login is not None:
             credentials = {"username": FAKE_USER, "password": FAKE_PASSWORD}
             login = LoginGate(

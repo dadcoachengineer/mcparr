@@ -1,0 +1,608 @@
+"""Plex: its request list (R1; side-effecting GETs refused), projections (R4, R5), arguments."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+import pytest
+from kind_harness import FAKE_KEY, call, dumped
+from pydantic import ValidationError
+
+from mcparr.kinds import KINDS
+from mcparr.kinds import plex as px
+from mcparr.kinds.plex import PLEX, REQUESTS
+from mcparr.outbound.client import ServiceClient
+from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.tools.registry import ToolError
+
+pytestmark = pytest.mark.anyio
+
+BASE = "http://192.0.2.10:32400"
+LEAKY = "user@example.com 192.0.2.77 http://203.0.113.5/x?X-Plex-Token=fakeplextoken0000"
+
+
+def container(**fields: Any) -> dict[str, Any]:
+    return {"MediaContainer": {"size": 0, **fields}}
+
+
+SECTIONS = container(
+    size=2,
+    Directory=[
+        {
+            "key": "1",
+            "title": "Movies",
+            "type": "movie",
+            "agent": "tv.plex.agents.movie",
+            "scanner": "Plex Movie",
+            "language": "en-US",
+            "uuid": "fake-uuid-0000",
+            "refreshing": False,
+            "updatedAt": 1765900800,
+            "scannedAt": 1765900800,
+            "Location": [{"id": 1, "path": "/media/movies"}],
+        },
+        {
+            "key": "2",
+            "title": f"TV {LEAKY}",
+            "type": "show",
+            "agent": "com.plexapp.agents.thetvdb",
+            "scanner": "Plex Series Scanner",
+            "language": "en",
+            "refreshing": True,
+            "updatedAt": "x",
+            "Location": [{"id": 2, "path": "/media/tv"}],
+        },
+    ],
+)
+EPISODE: dict[str, Any] = {
+    "ratingKey": "4348",
+    "key": "/library/metadata/4348",
+    "type": "episode",
+    "title": "The Fifth",
+    "grandparentTitle": "Example Show",
+    "parentTitle": "Season 2",
+    "index": 5,
+    "parentIndex": 2,
+    "year": 2026,
+    "addedAt": 1765900800,
+    "updatedAt": 1765904400,
+    "librarySectionID": 2,
+    "librarySectionTitle": "TV",
+    "thumb": "/library/metadata/4348/thumb/1765900800",
+    "guid": "plex://episode/5d9c0874ffd9ef001e99607a",
+    "duration": 2400000,
+    "viewOffset": 600000,
+    "Media": [{"Part": [{"file": "/media/tv/Example Show/Season 2/x.mkv", "size": 1}]}],
+}
+MOVIE: dict[str, Any] = {
+    "ratingKey": 77,
+    "type": "movie",
+    "title": "Example Film",
+    "year": 2025,
+    "addedAt": 1765800000,
+    "librarySectionID": 1,
+    "librarySectionTitle": "Movies",
+    "guid": "local://77",
+    "grandparentTitle": "not a show",
+    "index": 9,
+    "parentIndex": 9,
+}
+SEASON: dict[str, Any] = {
+    "ratingKey": "4300",
+    "type": "season",
+    "title": "Season 2",
+    "parentTitle": "Example Show",
+    "index": 2,
+}
+RECENT = container(size=3, totalSize=40, Metadata=[EPISODE, MOVIE, SEASON])
+ITEM = container(
+    size=1,
+    Metadata=[
+        {
+            **EPISODE,
+            "Guid": [
+                {"id": "imdb://tt0000001"},
+                {"id": "tmdb://12345"},
+                {"id": "tvdb://67890"},
+                {"id": f"http://203.0.113.5/{LEAKY}"},
+                {"nope": 1},
+            ],
+        }
+    ],
+)
+PLAYING: dict[str, Any] = {
+    **EPISODE,
+    "sessionKey": "27",
+    "User": {
+        "id": "1",
+        "title": "Example Viewer",
+        "thumb": "https://plex.tv/users/0000/avatar?c=1",
+    },
+    "Player": {
+        "address": "192.0.2.50",
+        "remotePublicAddress": "203.0.113.9",
+        "machineIdentifier": "fake-machine-id-0000",
+        "title": "Example's Living Room TV",
+        "product": "Plex for Roku",
+        "platform": "Roku",
+        "state": "playing",
+        "local": True,
+    },
+    "Session": {"id": "fake-session-id-0000", "bandwidth": 4500, "location": "lan"},
+    "TranscodeSession": {"key": "/transcode/sessions/fake0000", "videoDecision": "transcode"},
+}
+SESSIONS = container(
+    size=2,
+    Metadata=[
+        PLAYING,
+        {
+            **MOVIE,
+            "duration": 6000000,
+            "viewOffset": 7000000,  # past the end: no progress
+            "User": [{"title": "Other Viewer"}],
+            "Player": [{"state": "paused", "product": "Plex Web"}],
+            "Session": [{"location": "wan", "bandwidth": "9000"}],
+        },
+    ],
+)
+IDENTITY = container(
+    claimed=True, machineIdentifier="fake-machine-id-1111", version="1.42.1.10060-4e8b05daf"
+)
+
+
+def answers(**overrides: object) -> dict[str, object]:
+    found: dict[str, object] = {
+        "/identity": IDENTITY,
+        "/library/sections": SECTIONS,
+        "/library/recentlyAdded": RECENT,
+        "/library/sections/2/recentlyAdded": RECENT,
+        "/library/metadata/4348": ITEM,
+        "/status/sessions": SESSIONS,
+    }
+    found.update(overrides)
+    return found
+
+
+def fenced(field: str, value: str) -> str:
+    return f"<<untrusted:plex.{field}>>{value}<</>>"
+
+
+# --- the request list (R1) -----------------------------------------------------------------------
+
+
+def test_the_request_list_is_exactly_these_reads() -> None:
+    assert {(r.method, r.path, tuple(sorted(r.fixed_query.items()))) for r in REQUESTS.rules} == {
+        ("GET", "/identity", ()),
+        ("GET", "/library/sections", ()),
+        ("GET", "/library/recentlyAdded", (("X-Plex-Container-Start", "0"),)),
+        (
+            "GET",
+            "/library/sections/{section:int}/recentlyAdded",
+            (("X-Plex-Container-Start", "0"),),
+        ),
+        ("GET", "/library/metadata/{item:int}", (("includeGuids", "1"), ("skipRefresh", "1"))),
+        ("GET", "/status/sessions", ()),
+    }
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "/library/sections/2/refresh",
+        "/library/sections/2/optimize",
+        "/library/sections/2/emptyTrash",
+        "/library/sections/all/refresh",
+        "/library/sections/all/recentlyAdded?X-Plex-Container-Start=0",
+        "/library/optimize",
+        "/library/metadata/4348",  # without skipRefresh=1, Plex may refresh the item
+        "/library/metadata/4348?skipRefresh=0&includeGuids=1",
+        "/library/metadata/4348?skipRefresh=1&includeGuids=1&checkFiles=1",
+        "/library/metadata/4348?skipRefresh=1&includeGuids=1&asyncAugmentMetadata=1",
+        "/library/metadata/4348/refresh",
+        "/library/metadata/4348/matches",
+        "/library/metadata/4348,4349?skipRefresh=1&includeGuids=1",
+        "/library/metadata/abc?skipRefresh=1&includeGuids=1",
+        "/:/scrobble?key=4348&identifier=com.plexapp.plugins.library",
+        "/:/rate",
+        "/photo/:/transcode?url=http://203.0.113.5/x",
+        "/library/search?query=x",
+        "/hubs/search?query=x",
+        "/security/token",
+        "/status/sessions/terminate?sessionId=x",
+        "/status/sessions?X-Plex-Token=x",
+        "/library/recentlyAdded",
+        "/library/recentlyAdded?X-Plex-Container-Start=10",
+        "/",
+        "/butler",
+    ],
+)
+def test_any_other_request_is_refused(target: str) -> None:
+    with pytest.raises(RequestNotAllowed):
+        REQUESTS.match(httpx.Request("GET", f"{BASE}{target}"))
+
+
+def test_a_put_or_post_is_refused() -> None:
+    for method in ("PUT", "POST", "DELETE"):
+        with pytest.raises(RequestNotAllowed):
+            REQUESTS.match(httpx.Request(method, f"{BASE}/library/sections"))
+
+
+async def test_the_token_goes_in_a_header_with_json_asked_for() -> None:
+    _, context = await call(PLEX, "plex_libraries", answers())
+    [request] = context.sent
+    assert request.headers["X-Plex-Token"] == FAKE_KEY
+    assert request.headers["Accept"] == "application/json"
+    assert FAKE_KEY not in str(request.url)
+
+
+def make_client(answer: httpx.MockTransport) -> ServiceClient:
+    return ServiceClient(
+        "main",
+        BASE,
+        PLEX.narrowed(PLEX.probe_requests),
+        headers=PLEX.headers({"token": FAKE_KEY}),
+        transport=answer,
+    )
+
+
+async def test_the_probe_reads_the_version_and_tests_the_token() -> None:
+    sent: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.path)
+        return httpx.Response(200, json=answers()[request.url.path])
+
+    client = make_client(httpx.MockTransport(answer))
+    assert PLEX.probe is not None
+    result = await PLEX.probe(client)
+    await client.aclose()
+    assert result.version == "1.42.1.10060-4e8b05daf"
+    assert sent == ["/identity", "/library/sections"]
+
+
+async def test_a_probe_with_a_bad_token_fails() -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/identity":
+            return httpx.Response(200, json=IDENTITY)
+        return httpx.Response(401)
+
+    client = make_client(httpx.MockTransport(answer))
+    assert PLEX.probe is not None
+    with pytest.raises(Exception, match="HTTP 401"):
+        await PLEX.probe(client)
+    await client.aclose()
+
+
+def test_the_kind_is_registered_with_a_token() -> None:
+    assert KINDS["plex"] is PLEX
+    assert PLEX.schema.credential_parts == frozenset({"token"})
+    assert [t.name for t in PLEX.tools] == [
+        "plex_libraries",
+        "plex_recent",
+        "plex_item",
+        "plex_sessions",
+    ]
+
+
+# --- plex_libraries ------------------------------------------------------------------------------
+
+
+async def test_libraries_are_projected_without_paths() -> None:
+    output, _ = await call(PLEX, "plex_libraries", answers())
+    assert isinstance(output, px.Libraries)
+    movies, tv = output.libraries
+    assert (movies.section_id, movies.type, movies.agent) == (1, "movie", "tv.plex.agents.movie")
+    assert movies.title == fenced("library.title", "Movies")
+    assert (movies.scanner, movies.language, movies.refreshing) == ("Plex Movie", "en-US", False)
+    assert (movies.updated, movies.scanned) == ("2025-12-16T16:00:00Z", "2025-12-16T16:00:00Z")
+    assert (tv.agent, tv.refreshing, tv.updated, tv.scanned) == (
+        "com.plexapp.agents.thetvdb",
+        True,
+        None,
+        None,
+    )
+    text = dumped(output)
+    for secret in ("/media/", "fake-uuid", "example.com", "192.0.2", "fakeplextoken"):
+        assert secret not in text, secret
+    assert output.more_libraries is False
+
+
+async def test_libraries_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(px, "MAX_LIBRARIES", 1)
+    output, _ = await call(PLEX, "plex_libraries", answers())
+    assert isinstance(output, px.Libraries)
+    assert (len(output.libraries), output.more_libraries) == (1, True)
+
+
+async def test_no_libraries() -> None:
+    output, _ = await call(PLEX, "plex_libraries", answers(**{"/library/sections": container()}))
+    assert isinstance(output, px.Libraries)
+    assert output.libraries == []
+
+
+# --- plex_recent ---------------------------------------------------------------------------------
+
+
+async def test_recent_items_are_projected_and_paged() -> None:
+    output, context = await call(PLEX, "plex_recent", answers(), {"limit": 3})
+    assert isinstance(output, px.Recent)
+    assert context.sent[0].url.path == "/library/recentlyAdded"
+    assert dict(context.sent[0].url.params) == {
+        "X-Plex-Container-Start": "0",
+        "X-Plex-Container-Size": "3",
+    }
+    episode, movie, season = output.items
+    assert (episode.rating_key, episode.type, episode.season, episode.episode) == (
+        4348,
+        "episode",
+        2,
+        5,
+    )
+    assert episode.title == fenced("item.title", "The Fifth")
+    assert episode.show == fenced("item.show", "Example Show")
+    assert (episode.year, episode.added) == (2026, "2025-12-16T16:00:00Z")
+    assert episode.library == fenced("item.library", "TV")
+    assert (movie.rating_key, movie.show, movie.season, movie.episode) == (77, None, None, None)
+    assert (season.show, season.season, season.episode) == (
+        fenced("item.show", "Example Show"),
+        2,
+        None,
+    )
+    assert (output.total, output.returned, output.truncated) == (40, 3, True)
+    assert "/media/" not in dumped(output)
+    assert "Example Show<</>> - S02E05 <<untrusted:plex.item.title>>The Fifth" in output.text()
+
+
+async def test_recent_of_one_section() -> None:
+    output, context = await call(PLEX, "plex_recent", answers(), {"section_id": 2, "limit": 1})
+    assert isinstance(output, px.Recent)
+    assert context.sent[0].url.path == "/library/sections/2/recentlyAdded"
+    assert (output.section_id, output.returned, output.total) == (2, 1, 40)
+
+
+async def test_recent_without_a_total_counts_what_came() -> None:
+    answer = container(size=1, Metadata=[MOVIE])
+    output, _ = await call(PLEX, "plex_recent", answers(**{"/library/recentlyAdded": answer}))
+    assert isinstance(output, px.Recent)
+    assert (output.total, output.returned, output.truncated) == (1, 1, False)
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"section_id": 0},
+        {"section_id": "2/refresh"},
+        {"section_id": -1},
+        {"limit": 0},
+        {"limit": 501},
+    ],
+)
+async def test_recent_arguments_are_closed(arguments: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        await call(PLEX, "plex_recent", answers(), arguments)
+
+
+# --- plex_item -----------------------------------------------------------------------------------
+
+
+async def test_an_item_with_its_guids_and_its_sections_agent() -> None:
+    output, context = await call(PLEX, "plex_item", answers(), {"rating_key": 4348})
+    assert isinstance(output, px.ItemDetail)
+    assert [r.url.path for r in context.sent] == ["/library/metadata/4348", "/library/sections"]
+    assert dict(context.sent[0].url.params) == {"skipRefresh": "1", "includeGuids": "1"}
+    assert output.guid == "plex://episode/5d9c0874ffd9ef001e99607a"
+    assert (output.match, output.agent) == ("matched", "com.plexapp.agents.thetvdb")
+    assert output.external_ids == ["imdb://tt0000001", "tmdb://12345", "tvdb://67890"]
+    assert output.updated == "2025-12-16T17:00:00Z"
+    assert output.item.title == fenced("item.title", "The Fifth")
+    text = dumped(output)
+    for secret in ("/media/", "203.0.113", "example.com", "fakeplextoken"):
+        assert secret not in text, secret
+
+
+@pytest.mark.parametrize(
+    ("guid", "match"),
+    [
+        ("plex://movie/5d7768ba96b655001fdc0408", "matched"),
+        ("com.plexapp.agents.imdb://tt0000001?lang=en", "matched"),
+        ("com.plexapp.agents.none://abc", "unmatched"),
+        ("local://77", "unmatched"),
+        ("tv.plex.agents.none://77", None),
+        ("not a guid", None),
+        (None, None),
+    ],
+)
+async def test_matched_is_read_from_the_guids_scheme(guid: str | None, match: str | None) -> None:
+    meta = {**EPISODE, "guid": guid, "librarySectionID": None}
+    output, context = await call(
+        PLEX,
+        "plex_item",
+        answers(**{"/library/metadata/4348": container(Metadata=[meta])}),
+        {"rating_key": 4348},
+    )
+    assert isinstance(output, px.ItemDetail)
+    assert output.match == match
+    assert output.agent is None
+    assert [r.url.path for r in context.sent] == ["/library/metadata/4348"]
+
+
+async def test_an_item_in_a_section_plex_does_not_list_has_no_agent() -> None:
+    meta = {**EPISODE, "librarySectionID": 9}
+    output, _ = await call(
+        PLEX,
+        "plex_item",
+        answers(**{"/library/metadata/4348": container(Metadata=[meta])}),
+        {"rating_key": 4348},
+    )
+    assert isinstance(output, px.ItemDetail)
+    assert (output.agent, output.external_ids) == (None, [])
+
+
+async def test_a_missing_item_is_an_error() -> None:
+    with pytest.raises(ToolError, match="no item"):
+        await call(
+            PLEX,
+            "plex_item",
+            answers(**{"/library/metadata/4348": container()}),
+            {"rating_key": 4348},
+        )
+
+
+async def test_external_ids_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(px, "MAX_EXTERNAL_IDS", 2)
+    output, _ = await call(PLEX, "plex_item", answers(), {"rating_key": 4348})
+    assert isinstance(output, px.ItemDetail)
+    assert output.external_ids == ["imdb://tt0000001", "tmdb://12345"]
+
+
+@pytest.mark.parametrize("rating_key", [0, -1, "4348/refresh", "4348,4349", 1_000_000_000, None])
+async def test_the_rating_key_is_a_whole_number(rating_key: object) -> None:
+    with pytest.raises(ValidationError):
+        await call(PLEX, "plex_item", answers(), {"rating_key": rating_key})
+
+
+# --- plex_sessions -------------------------------------------------------------------------------
+
+
+async def test_sessions_are_projected_without_addresses_devices_or_ids() -> None:
+    output, _ = await call(PLEX, "plex_sessions", answers())
+    assert isinstance(output, px.Sessions)
+    playing, paused = output.sessions
+    assert playing.user == fenced("session.user", "Example Viewer")
+    assert (playing.state, playing.progress_percent, playing.transcoding) == ("playing", 25.0, True)
+    assert playing.product == fenced("session.product", "Plex for Roku")
+    assert playing.platform == fenced("session.platform", "Roku")
+    assert (playing.location, playing.bandwidth_kbps) == ("lan", 4500)
+    assert playing.item.rating_key == 4348
+    assert paused.user == fenced("session.user", "Other Viewer")
+    assert (paused.state, paused.progress_percent, paused.transcoding) == ("paused", None, False)
+    assert (paused.location, paused.bandwidth_kbps, paused.platform) == ("wan", 9000, None)
+    assert output.count == 2
+    text = dumped(output)
+    for secret in (
+        "192.0.2",
+        "203.0.113",
+        "fake-machine-id",
+        "Living Room",
+        "fake-session-id",
+        "avatar",
+        "/media/",
+        "/transcode/",
+    ):
+        assert secret not in text, secret
+    assert "2 sessions" in output.text()
+    assert "25%, transcoding" in output.text()
+
+
+async def test_no_sessions() -> None:
+    output, _ = await call(PLEX, "plex_sessions", answers(**{"/status/sessions": container()}))
+    assert isinstance(output, px.Sessions)
+    assert (output.count, output.sessions, output.more_sessions) == (0, [], False)
+
+
+async def test_sessions_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(px, "MAX_SESSIONS", 1)
+    output, _ = await call(PLEX, "plex_sessions", answers())
+    assert isinstance(output, px.Sessions)
+    assert (len(output.sessions), output.more_sessions, output.count) == (1, True, 2)
+
+
+@pytest.mark.parametrize(
+    ("offset", "duration", "expected"),
+    [
+        (0, 100, 0.0),
+        (100, 100, 100.0),
+        (1, 3, 33.3),
+        (101, 100, None),
+        (5, 0, None),
+        (None, 10, None),
+    ],
+)
+def test_progress(offset: object, duration: object, expected: float | None) -> None:
+    assert px._progress({"viewOffset": offset, "duration": duration}) == expected
+
+
+# --- shapes --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "path", "arguments"),
+    [
+        ("plex_libraries", "/library/sections", {}),
+        ("plex_recent", "/library/recentlyAdded", {}),
+        ("plex_item", "/library/metadata/4348", {"rating_key": 4348}),
+        ("plex_sessions", "/status/sessions", {}),
+    ],
+)
+@pytest.mark.parametrize(
+    "answer",
+    [[], {}, {"MediaContainer": []}, {"MediaContainer": {"Metadata": {}, "Directory": {}}}],
+)
+async def test_an_answer_out_of_shape_is_an_error(
+    name: str, path: str, arguments: dict[str, Any], answer: object
+) -> None:
+    with pytest.raises(ToolError):
+        await call(PLEX, name, answers(**{path: answer}), arguments)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("12", 12),
+        (12, 12),
+        (-1, None),
+        ("-1", None),
+        ("1e3", None),
+        ("٣", None),
+        (True, None),
+        ("1" * 13, None),
+    ],
+)
+def test_an_id_is_a_whole_number_or_its_digits(value: object, expected: int | None) -> None:
+    assert px._id(value) == expected
+
+
+def test_a_child_element_is_an_object_or_a_list_of_one() -> None:
+    assert px._one({"a": 1}) == {"a": 1}
+    assert px._one([{"a": 1}, {"b": 2}]) == {"a": 1}
+    assert px._one([]) == {}
+    assert px._one(["x"]) == {}
+    assert px._one(None) == {}
+
+
+@pytest.mark.parametrize("value", [-1, "x", 32503680001, True])
+def test_a_bad_time_is_none(value: object) -> None:
+    assert px._epoch(value) is None
+
+
+async def test_exactly_as_many_as_shown_is_not_more(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(px, "MAX_LIBRARIES", 2)
+    monkeypatch.setattr(px, "MAX_SESSIONS", 2)
+    libraries, _ = await call(PLEX, "plex_libraries", answers())
+    sessions, _ = await call(PLEX, "plex_sessions", answers())
+    assert isinstance(libraries, px.Libraries)
+    assert isinstance(sessions, px.Sessions)
+    assert (len(libraries.libraries), libraries.more_libraries) == (2, False)
+    assert (len(sessions.sessions), sessions.more_sessions) == (2, False)
+
+
+async def test_an_agent_out_of_shape_is_dropped() -> None:
+    directory = {**SECTIONS["MediaContainer"]["Directory"][0], "agent": f"agent {LEAKY}"}
+    answer = container(Directory=[directory])
+    output, _ = await call(PLEX, "plex_libraries", answers(**{"/library/sections": answer}))
+    assert isinstance(output, px.Libraries)
+    assert output.libraries[0].agent is None
+
+
+@pytest.mark.parametrize(
+    "guid", ["plex://movie/x y", f"plex://movie/{LEAKY}", "plex://<b>", "PLEX://x", "plex:/x"]
+)
+async def test_a_guid_out_of_shape_is_dropped(guid: str) -> None:
+    meta = {**EPISODE, "guid": guid}
+    answer = container(Metadata=[meta])
+    output, _ = await call(
+        PLEX, "plex_item", answers(**{"/library/metadata/4348": answer}), {"rating_key": 4348}
+    )
+    assert isinstance(output, px.ItemDetail)
+    assert (output.guid, output.match) == (None, None)
