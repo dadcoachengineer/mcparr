@@ -1,0 +1,528 @@
+"""Plex Media Server (PRD sections 4 and 5): libraries, recently added, one item, and sessions.
+
+Plex's API is documented at developer.plex.tv/pms (read 2026-12-16), with the community OpenAPI
+description ``LukeHagar/plex-api-spec`` (MIT) and python-plexapi (BSD-3-Clause) read for facts
+only. The token goes in the ``X-Plex-Token`` header, never a URL, and ``Accept: application/json``
+asks for JSON (the default is XML). Plex has no read-only token: a transient token
+(``/security/token``) has the caller's own access, and the server owner's token can change
+everything. Several of Plex's side-effecting requests are GETs (a section's ``refresh``,
+``optimize`` and ``emptyTrash``; ``/:/scrobble``), so each request is pinned by its exact path,
+with an id only as a whole number (PRD R1):
+
+- ``GET /identity`` (the probe's version; it needs no token) and ``GET /library/sections`` (the
+  probe's check of the token, and ``plex_libraries``);
+- ``GET /library/recentlyAdded`` and ``GET /library/sections/{id}/recentlyAdded``, paged by
+  ``X-Plex-Container-Start`` and ``X-Plex-Container-Size``;
+- ``GET /library/metadata/{id}`` with ``skipRefresh=1`` pinned: without it Plex may refresh the
+  item from its local media and analyse it as it answers (``skipRefresh`` defaults to false), and
+  with ``includeGuids=1`` for its external ids. No parameter that checks files, refreshes,
+  augments or reaches a provider is ever sent;
+- ``GET /status/sessions`` (the server owner's token: the OpenAPI description marks it admin only).
+
+Never returned: file and folder paths (``Part.file``, ``Location.path``), players' addresses
+(``address``, ``remotePublicAddress``), machine ids and device names, user ids and avatars, and the
+plex.tv account name. A user is named by their display name only.
+
+Whether an item is matched is read from its GUID's scheme (``plex://`` and a legacy
+``com.plexapp.agents.<agent>://`` matched; ``local://`` and ``com.plexapp.agents.none://`` not).
+Plex documents only the ``plex://`` form, so this is a heuristic, and the tool says so. An item has
+no agent of its own: its library section's is reported.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from typing import Any, Final, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from mcparr.config import KindSchema
+from mcparr.kinds.base import Probe, ServiceKind, clean_version
+from mcparr.kinds.common import (
+    InstanceInput,
+    Paged,
+    PagedInput,
+    as_dict,
+    as_list,
+    choose_instance,
+    flag,
+    get_json,
+    text,
+    whole,
+    word,
+)
+from mcparr.outbound.client import ServiceClient
+from mcparr.outbound.rules import RequestList, RequestRule
+from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
+
+KIND: Final = "plex"
+MAX_LIBRARIES: Final = 200
+MAX_SESSIONS: Final = 100
+MAX_EXTERNAL_IDS: Final = 10
+
+_PAGE: Final = {"X-Plex-Container-Start": "0"}
+_SIZE: Final = frozenset({"X-Plex-Container-Size"})
+REQUESTS: Final = RequestList(
+    kind=KIND,
+    rules=(
+        RequestRule("identity", "GET", "/identity"),
+        RequestRule("sections", "GET", "/library/sections"),
+        RequestRule("recent", "GET", "/library/recentlyAdded", fixed_query=_PAGE, free_query=_SIZE),
+        RequestRule(
+            "section_recent",
+            "GET",
+            "/library/sections/{section:int}/recentlyAdded",
+            fixed_query=_PAGE,
+            free_query=_SIZE,
+        ),
+        RequestRule(
+            "item",
+            "GET",
+            "/library/metadata/{item:int}",
+            fixed_query={"skipRefresh": "1", "includeGuids": "1"},
+        ),
+        RequestRule("sessions", "GET", "/status/sessions"),
+    ),
+)
+
+
+class NoOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+SCHEMA: Final = KindSchema(
+    name=KIND,
+    credential_parts=frozenset({"token"}),
+    required_parts=frozenset({"token"}),
+    options=NoOptions,
+)
+
+
+def headers(credentials: Mapping[str, str]) -> Mapping[str, str]:
+    return {"X-Plex-Token": credentials["token"], "Accept": "application/json"}
+
+
+def _container(value: object, instance: str) -> dict[str, Any]:
+    return as_dict(as_dict(value, KIND, instance).get("MediaContainer"), KIND, instance)
+
+
+def _items(container: Mapping[str, Any], key: str, instance: str) -> list[dict[str, Any]]:
+    """A container's children: Plex leaves the key out when there are none."""
+    return [i for i in as_list(container.get(key, []), KIND, instance) if isinstance(i, dict)]
+
+
+async def probe(client: ServiceClient) -> Probe:
+    """The version from ``/identity``, which needs no token; then a read that does, to test it."""
+    identity = _container(await get_json(client, "identity"), client.instance)
+    _container(await get_json(client, "sections"), client.instance)
+    return Probe(version=clean_version(identity.get("version")))
+
+
+def _one(value: object) -> dict[str, Any]:
+    """A child element: an object, or (as Plex writes some) a list of one."""
+    if isinstance(value, list) and value and isinstance(value[0], dict):
+        return value[0]
+    return value if isinstance(value, dict) else {}
+
+
+def _id(value: object) -> int | None:
+    """An id Plex sends as a number or a string of digits (``ratingKey``, a section's ``key``)."""
+    if isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 12:
+        return int(value)
+    found = whole(value)
+    return found if found is not None and found >= 0 else None
+
+
+def _epoch(value: object) -> str | None:
+    """A time Plex keeps in Unix seconds, as ISO 8601 UTC."""
+    seconds = _id(value)
+    if seconds is None or seconds > 32503680000:  # the year 3000
+        return None
+    return datetime.fromtimestamp(seconds, UTC).isoformat().replace("+00:00", "Z")
+
+
+_AGENT: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+_GUID: Final = re.compile(r"[a-z][a-z0-9.]{0,59}://[A-Za-z0-9._~/:?=&%-]{1,200}")
+_EXTERNAL: Final = re.compile(r"(?:imdb|tmdb|tvdb)://[A-Za-z0-9._-]{1,40}")
+
+
+def _agent(value: object) -> str | None:
+    return value if isinstance(value, str) and _AGENT.fullmatch(value) else None
+
+
+def _guid(value: object) -> str | None:
+    return value if isinstance(value, str) and _GUID.fullmatch(value) else None
+
+
+type Match = Literal["matched", "unmatched"]
+
+
+def _match(guid: str | None) -> Match | None:
+    """Matched or not, from the GUID's scheme (a heuristic; see the module's notes)."""
+    if guid is None:
+        return None
+    scheme = guid.split("://", 1)[0]
+    if scheme in ("local", "com.plexapp.agents.none"):
+        return "unmatched"
+    if scheme == "plex" or scheme.startswith("com.plexapp.agents."):
+        return "matched"
+    return None
+
+
+# --- what the item tools share -------------------------------------------------------------------
+
+
+class Item(ToolItem):
+    rating_key: int | None = Field(description="Plex's id for the item: plex_item takes it")
+    type: str | None = Field(description="movie, show, season, episode, artist, album, track...")
+    title: str | None
+    show: str | None = Field(description="The show or artist, for an episode, season or track")
+    season: int | None
+    episode: int | None
+    year: int | None
+    library: str | None
+    added: str | None = Field(description="When Plex added it (UTC)")
+
+
+def _item(meta: Mapping[str, Any]) -> Item:
+    kind = word(meta.get("type"), max_length=20)
+    numbered = kind in ("episode", "track")
+    show = meta.get("grandparentTitle") if numbered else None
+    if kind in ("season", "album"):
+        show = meta.get("parentTitle")
+    return Item(
+        rating_key=_id(meta.get("ratingKey")),
+        type=kind,
+        title=text(KIND, "item.title", meta.get("title")),
+        show=text(KIND, "item.show", show),
+        season=_id(meta.get("parentIndex")) if numbered else _season(kind, meta),
+        episode=_id(meta.get("index")) if numbered else None,
+        year=_id(meta.get("year")),
+        library=text(KIND, "item.library", meta.get("librarySectionTitle"), max_length=100),
+        added=_epoch(meta.get("addedAt")),
+    )
+
+
+def _season(kind: str | None, meta: Mapping[str, Any]) -> int | None:
+    return _id(meta.get("index")) if kind in ("season", "album") else None
+
+
+def _item_text(item: Item) -> str:
+    number = ""
+    if item.season is not None and item.episode is not None:
+        number = f" S{item.season:02d}E{item.episode:02d}"
+    title = item.title or "(unknown)"
+    return f"{item.show} -{number} {title}" if item.show else title
+
+
+# --- plex_libraries ------------------------------------------------------------------------------
+
+
+class Library(ToolItem):
+    section_id: int | None = Field(description="plex_recent takes it")
+    title: str | None
+    type: str | None = Field(description="movie, show, artist or photo")
+    agent: str | None
+    scanner: str | None
+    language: str | None
+    refreshing: bool | None = Field(description="True while Plex is scanning it")
+    updated: str | None
+    scanned: str | None
+
+
+class Libraries(ToolOutput):
+    instance: str
+    libraries: list[Library]
+    more_libraries: bool
+
+    def text(self) -> str:
+        lines = [f"{KIND} {self.instance}: {len(self.libraries)} libraries"]
+        lines.extend(
+            f"{lib.section_id}: {lib.title or '?'} ({lib.type or '?'}, {lib.agent or '?'})"
+            for lib in self.libraries
+        )
+        return "\n".join(lines)
+
+
+def _library(section: Mapping[str, Any]) -> Library:
+    return Library(
+        section_id=_id(section.get("key")),
+        title=text(KIND, "library.title", section.get("title"), max_length=100),
+        type=word(section.get("type"), max_length=20),
+        agent=_agent(section.get("agent")),
+        scanner=word(section.get("scanner"), max_length=60),
+        language=word(section.get("language"), max_length=20),
+        refreshing=flag(section.get("refreshing")),
+        updated=_epoch(section.get("updatedAt")),
+        scanned=_epoch(section.get("scannedAt")),
+    )
+
+
+async def _sections(client: ServiceClient) -> list[dict[str, Any]]:
+    return _items(
+        _container(await get_json(client, "sections"), client.instance),
+        "Directory",
+        client.instance,
+    )
+
+
+async def libraries(context: ToolContext, arguments: InstanceInput) -> Libraries:
+    instance = choose_instance(context, KIND, arguments.instance)
+    client = context.client(instance)
+    try:
+        sections = await _sections(client)
+    finally:
+        await client.aclose()
+    return Libraries(
+        instance=instance,
+        libraries=[_library(s) for s in sections[:MAX_LIBRARIES]],
+        more_libraries=len(sections) > MAX_LIBRARIES,
+    )
+
+
+# --- plex_recent ---------------------------------------------------------------------------------
+
+
+class RecentInput(PagedInput):
+    section_id: int | None = Field(
+        default=None, ge=1, le=999_999, description="Only this library (from plex_libraries)"
+    )
+
+
+class Recent(Paged):
+    section_id: int | None
+    items: list[Item]
+
+    def text(self) -> str:
+        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} recently added"]
+        lines.extend(f"{i.added or '?'}: {_item_text(i)} ({i.type or '?'})" for i in self.items)
+        return "\n".join(lines)
+
+
+async def recent(context: ToolContext, arguments: RecentInput) -> Recent:
+    instance = choose_instance(context, KIND, arguments.instance)
+    query = {"X-Plex-Container-Size": arguments.limit}
+    client = context.client(instance)
+    try:
+        if arguments.section_id is None:
+            answer = await get_json(client, "recent", query=query)
+        else:
+            path = {"section": arguments.section_id}
+            answer = await get_json(client, "section_recent", path=path, query=query)
+    finally:
+        await client.aclose()
+    container = _container(answer, instance)
+    metadata = _items(container, "Metadata", instance)
+    items = [_item(m) for m in metadata[: arguments.limit]]
+    reported = _id(container.get("totalSize"))
+    total = max(reported if reported is not None else 0, len(metadata))
+    return Recent(
+        instance=instance,
+        section_id=arguments.section_id,
+        total=total,
+        returned=len(items),
+        truncated=total > len(items),
+        items=items,
+    )
+
+
+# --- plex_item -----------------------------------------------------------------------------------
+
+
+class ItemInput(InstanceInput):
+    rating_key: int = Field(ge=1, le=999_999_999, description="The item's id (its rating key)")
+
+
+class ItemDetail(ToolOutput):
+    instance: str
+    item: Item
+    guid: str | None = Field(
+        description="Plex's GUID for it: plex://, local:// or a legacy agent's"
+    )
+    match: Match | None = Field(
+        description="matched or unmatched, read from the GUID's scheme: a heuristic, since Plex "
+        "documents only plex:// (matched); null if the scheme is not one MCParr knows"
+    )
+    agent: str | None = Field(description="Its library section's agent (an item has none)")
+    external_ids: list[str] = Field(description="imdb://, tmdb:// and tvdb:// ids")
+    updated: str | None
+
+    def text(self) -> str:
+        return (
+            f"{KIND} {self.instance}: {_item_text(self.item)} ({self.item.type or '?'}, "
+            f"{self.match or 'match unknown'}, agent {self.agent or '?'}): "
+            f"{self.guid or 'no guid'}; {', '.join(self.external_ids) or 'no external ids'}"
+        )
+
+
+async def item(context: ToolContext, arguments: ItemInput) -> ItemDetail:
+    instance = choose_instance(context, KIND, arguments.instance)
+    client = context.client(instance)
+    try:
+        answer = await get_json(client, "item", path={"item": arguments.rating_key})
+        metadata = _items(_container(answer, instance), "Metadata", instance)
+        if not metadata:
+            raise ToolError(f"{KIND} instance {instance!r}: no item with that rating key")
+        meta = metadata[0]
+        section = _id(meta.get("librarySectionID"))
+        agent = None
+        if section is not None:
+            found = [s for s in await _sections(client) if _id(s.get("key")) == section]
+            agent = _agent(found[0].get("agent")) if found else None
+    finally:
+        await client.aclose()
+    guid = _guid(meta.get("guid"))
+    external = [
+        g["id"]
+        for g in _items(meta, "Guid", instance)
+        if isinstance(g.get("id"), str) and _EXTERNAL.fullmatch(g["id"])
+    ]
+    return ItemDetail(
+        instance=instance,
+        item=_item(meta),
+        guid=guid,
+        match=_match(guid),
+        agent=agent,
+        external_ids=external[:MAX_EXTERNAL_IDS],
+        updated=_epoch(meta.get("updatedAt")),
+    )
+
+
+# --- plex_sessions -------------------------------------------------------------------------------
+
+
+class Session(ToolItem):
+    user: str | None = Field(description="The user's display name")
+    item: Item
+    state: str | None = Field(description="playing, paused or buffering")
+    progress_percent: float | None
+    transcoding: bool = Field(description="True if Plex is transcoding it")
+    product: str | None = Field(description="The Plex app playing it")
+    platform: str | None
+    location: str | None = Field(description="lan or wan")
+    bandwidth_kbps: int | None
+
+
+class Sessions(ToolOutput):
+    instance: str
+    count: int
+    sessions: list[Session]
+    more_sessions: bool
+
+    def text(self) -> str:
+        lines = [f"{KIND} {self.instance}: {self.count} sessions"]
+        for s in self.sessions:
+            progress = "?" if s.progress_percent is None else f"{s.progress_percent:.0f}"
+            lines.append(
+                f"{s.user or '?'}: {_item_text(s.item)} ({s.state or '?'}, {progress}%"
+                + (", transcoding)" if s.transcoding else ")")
+            )
+        return "\n".join(lines)
+
+
+def _progress(meta: Mapping[str, Any]) -> float | None:
+    offset, duration = _id(meta.get("viewOffset")), _id(meta.get("duration"))
+    if offset is None or not duration or offset > duration:
+        return None
+    return round(100 * offset / duration, 1)
+
+
+def _session(meta: Mapping[str, Any]) -> Session:
+    player = _one(meta.get("Player"))
+    session = _one(meta.get("Session"))
+    return Session(
+        user=text(KIND, "session.user", _one(meta.get("User")).get("title"), max_length=100),
+        item=_item(meta),
+        state=word(player.get("state"), max_length=20),
+        progress_percent=_progress(meta),
+        transcoding=bool(_one(meta.get("TranscodeSession"))),
+        product=text(KIND, "session.product", player.get("product"), max_length=100),
+        platform=text(KIND, "session.platform", player.get("platform"), max_length=100),
+        location=word(session.get("location"), max_length=10),
+        bandwidth_kbps=_id(session.get("bandwidth")),
+    )
+
+
+async def sessions(context: ToolContext, arguments: InstanceInput) -> Sessions:
+    instance = choose_instance(context, KIND, arguments.instance)
+    client = context.client(instance)
+    try:
+        container = _container(await get_json(client, "sessions"), instance)
+    finally:
+        await client.aclose()
+    metadata = _items(container, "Metadata", instance)
+    return Sessions(
+        instance=instance,
+        count=len(metadata),
+        sessions=[_session(m) for m in metadata[:MAX_SESSIONS]],
+        more_sessions=len(metadata) > MAX_SESSIONS,
+    )
+
+
+TOOLS: Final = (
+    ToolSpec(
+        name="plex_libraries",
+        title="Plex libraries",
+        description=(
+            "Plex's libraries: each one's section id, title, type, agent and scanner, and when it "
+            "was last scanned. No folder paths."
+        ),
+        service=KIND,
+        input_model=InstanceInput,
+        output_model=Libraries,
+        run=libraries,
+        requests=("sections",),
+    ),
+    ToolSpec(
+        name="plex_recent",
+        title="Plex recently added",
+        description=(
+            "What Plex added most recently, newest first, from all libraries or one: each item's "
+            "rating key (for plex_item), title, show, season and episode, and when it was added."
+        ),
+        service=KIND,
+        input_model=RecentInput,
+        output_model=Recent,
+        run=recent,
+        requests=("recent", "section_recent"),
+    ),
+    ToolSpec(
+        name="plex_item",
+        title="Plex item",
+        description=(
+            "One Plex item by rating key: its title, type, GUID, external ids, its library's "
+            "agent, whether it is matched (read from the GUID's scheme, a heuristic), and when it "
+            "was added. Read from Plex's database without a refresh; no file paths."
+        ),
+        service=KIND,
+        input_model=ItemInput,
+        output_model=ItemDetail,
+        run=item,
+        requests=("item", "sections"),
+    ),
+    ToolSpec(
+        name="plex_sessions",
+        title="Plex sessions",
+        description=(
+            "What Plex is playing now: for each session the user's display name, the item, its "
+            "state and progress, whether it is transcoded, the app, and lan or wan. No addresses, "
+            "device names or user ids. Needs the server owner's token."
+        ),
+        service=KIND,
+        input_model=InstanceInput,
+        output_model=Sessions,
+        run=sessions,
+        requests=("sessions",),
+    ),
+)
+
+PLEX: Final = ServiceKind(
+    schema=SCHEMA,
+    request_list=REQUESTS,
+    probe=probe,
+    probe_requests=("identity", "sections"),
+    headers=headers,
+    tools=TOOLS,
+)
