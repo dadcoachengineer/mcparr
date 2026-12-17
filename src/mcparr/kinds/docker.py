@@ -58,6 +58,7 @@ from mcparr.kinds.common import (
 )
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
+from mcparr.safety.redact import cut_held, held_margin
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "docker"
@@ -490,9 +491,20 @@ def last_lines(payload: bytes, count: int) -> list[bytes]:
     return pieces[-count:] if pieces else []
 
 
+def _decoded(raw: bytes) -> str:
+    """``raw`` cut to ``MAX_LINE_BYTES`` and decoded; a held credential the cut would split is
+    removed whole, so no first part of it is left (GHSA-g586-q6f4-wwfc)."""
+    head = raw[:MAX_LINE_BYTES].removesuffix(b"\r").decode("utf-8", "replace")
+    margin = held_margin()
+    if len(raw) <= MAX_LINE_BYTES or not margin:
+        return head
+    # A character of a held value is at most 4 bytes of UTF-8.
+    return cut_held(raw[: MAX_LINE_BYTES + 4 * margin].decode("utf-8", "replace"), len(head))
+
+
 def _line(stream: Stream | None, raw: bytes) -> LogLine:
     """A line of ``<RFC 3339 time> <text>``, as Docker writes it with timestamps."""
-    decoded = raw[:MAX_LINE_BYTES].removesuffix(b"\r").decode("utf-8", "replace")
+    decoded = _decoded(raw)
     stamp, _, rest = decoded.partition(" ")
     moment = when(stamp)
     return LogLine(

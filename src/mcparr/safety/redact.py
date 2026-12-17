@@ -232,6 +232,7 @@ class HeldSecrets:
         # Longest first, so a value that holds another is replaced whole.
         forms = sorted({f for v in values if v for f in _forms(v)}, key=lambda f: (-len(f), f))
         self._forms = tuple(forms)
+        self.longest = len(forms[0]) if forms else 0
         # The same forms as they read inside JSON text, for a quick look at a whole answer.
         self._in_json = tuple(
             dict.fromkeys(
@@ -254,6 +255,19 @@ class HeldSecrets:
         if self._pattern is None or not any(form in text for form in self._forms):
             return text
         return self._pattern.sub(REDACTED, text)
+
+    def cut(self, text: str, limit: int) -> str:
+        """``text`` cut to ``limit`` characters, except that a held value the cut would split is
+        replaced whole by the marker: no first part of it is left at the cut."""
+        if len(text) <= limit:
+            return text
+        if self._pattern is not None:
+            for match in self._pattern.finditer(text, 0, limit + self.longest):
+                if match.start() >= limit:
+                    break
+                if match.end() > limit:
+                    return text[: match.start()] + REDACTED
+        return text[:limit]
 
     def appears_in(self, dumped: str) -> bool:
         """Whether a held value may appear in ``dumped``, a JSON text: a quick check before
@@ -286,6 +300,20 @@ def holding(held: HeldSecrets) -> Iterator[None]:
         yield
     finally:
         _HELD.reset(token)
+
+
+def held_margin() -> int:
+    """During a tool call, the length of the longest form of a held value; otherwise 0. Text
+    read this far past a cut holds any value the cut would split."""
+    held = _HELD.get()
+    return held.longest if held is not None else 0
+
+
+def cut_held(text: str, limit: int) -> str:
+    """``text[:limit]``, for service text cut before it is redacted: during a tool call, a held
+    value the cut would split is replaced whole (see :meth:`HeldSecrets.cut`)."""
+    held = _HELD.get()
+    return held.cut(text, limit) if held is not None else text[:limit]
 
 
 def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH) -> str:

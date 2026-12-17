@@ -250,11 +250,12 @@ def test_watch_candidates_with_a_fifo_config(tmp_path: Path) -> None:
     assert len(watch_candidates(tmp_path)) == 2
 
 
-def test_held_values_are_every_secret_part_of_every_instance(
+def test_held_values_are_every_part_of_every_instance(
     tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
 ) -> None:
     # GHSA-g586-q6f4-wwfc: stored, file and environment values, of enabled and disabled
-    # instances alike; a user name is shown as typed, so it is not held.
+    # instances alike, the user name included: a password typed in its place, which an app
+    # writes back with each failed login, is held too.
     key_file = tmp_path / "arr.env"
     key_file.write_text("KEY=fake-file-key-0000\n", encoding="utf-8")
     credentials = open_credential_file(tmp_path, create=True)
@@ -281,18 +282,33 @@ def test_held_values_are_every_secret_part_of_every_instance(
                 "url": "http://192.0.2.13:8080",
                 "credential": {"username": {"stored": True}, "password": {"stored": True}},
             },
+            {
+                "kind": "fakelogin",
+                "name": "swapped",
+                "url": "http://192.0.2.14:8080",
+                "credential": {"username": {"env": "SWAPPED_USER"}, "password": {"env": "SWAPPED"}},
+            },
         ],
     )
-    runtime = load(tmp_path, kinds, tools, {"A_KEY": "fake-env-key-0000", "OFF_KEY": "fake-off"})
+    env = {
+        "A_KEY": "fake-env-key-0000",
+        "OFF_KEY": "fake-off",
+        "SWAPPED_USER": "fake-password-typed-as-user",
+        "SWAPPED": "fake-swapped",
+    }
+    runtime = load(tmp_path, kinds, tools, env)
     assert sorted(runtime.held_values()) == [
         "fake-env-key-0000",
         "fake-file-key-0000",
         "fake-off",
+        "fake-password-typed-as-user",
         "fake-stored-password",
+        "fake-swapped",
+        "fake-user",
     ]
 
 
-def test_a_disabled_reference_that_does_not_resolve_is_skipped_and_stray_stored_values_held(
+def test_a_disabled_reference_that_does_not_resolve_is_skipped_and_stray_values_held(
     tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
 ) -> None:
     credentials = open_credential_file(tmp_path, create=True)
@@ -317,4 +333,4 @@ def test_a_disabled_reference_that_does_not_resolve_is_skipped_and_stray_stored_
     )
     runtime = load(tmp_path, kinds, tools, {})
     assert runtime.resolved == {}
-    assert runtime.held_values() == ["fake-stray-key-0000"]
+    assert runtime.held_values() == ["fake-stray-key-0000", "fake-user"]

@@ -30,7 +30,6 @@ from mcparr.config import (
     effective_allowlists,
     effective_bind,
     load_config,
-    part_is_secret,
 )
 from mcparr.credentials import (
     CREDENTIAL_FILE,
@@ -85,14 +84,10 @@ class Runtime:
         return None
 
     def held_values(self) -> list[str]:
-        """Every secret credential value MCParr holds, for every instance, enabled or not: the
-        values it removes from what it sends back. A user name is not secret, and is left."""
-        resolved = (
-            part.value
-            for parts in self.resolved.values()
-            for name, part in parts.items()
-            if part_is_secret(name)
-        )
+        """Every credential value MCParr holds, for every instance, enabled or not: the values
+        it removes from what it sends back. A user name is held too: a password typed in its
+        place would otherwise be written back in full by an app that logs a failed login."""
+        resolved = (part.value for parts in self.resolved.values() for part in parts.values())
         return list(dict.fromkeys([*resolved, *self.also_held]))
 
     def unbound_instances(self, db: Database) -> list[str]:
@@ -167,10 +162,7 @@ def load_runtime(
     credentials = open_credential_file(data_dir, create=create_credentials)
     resolved: dict[str, dict[str, ResolvedCredential]] = {}
     also_held: list[str] = [
-        value
-        for parts in credentials.stored.values()
-        for part, value in parts.items()
-        if part_is_secret(part)
+        value for parts in credentials.stored.values() for value in parts.values()
     ]
     watched: list[Path] = [data_dir / CONFIG_FILE, data_dir / CREDENTIAL_FILE]
     for instance in config.instances:
@@ -179,10 +171,9 @@ def load_runtime(
             if isinstance(source, FileReference):
                 watched.append(source.file)
             if not instance.enabled:
-                if part_is_secret(part):
-                    also_held.extend(
-                        _resolve_if_possible(source, instance.name, part, credentials, env)
-                    )
+                also_held.extend(
+                    _resolve_if_possible(source, instance.name, part, credentials, env)
+                )
                 continue
             value = resolve_reference(
                 source, instance=instance.name, part=part, credentials=credentials, env=env

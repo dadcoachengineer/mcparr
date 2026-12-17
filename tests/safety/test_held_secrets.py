@@ -9,7 +9,14 @@ import anyio
 import pytest
 
 from mcparr.kinds.common import message
-from mcparr.safety.redact import REDACTED, HeldSecrets, holding, redact
+from mcparr.safety.redact import (
+    REDACTED,
+    HeldSecrets,
+    cut_held,
+    held_margin,
+    holding,
+    redact,
+)
 
 # Passwords with no secret shape: the shape-based redactor leaves every one of them.
 PLAIN = "correct horse battery"
@@ -150,3 +157,39 @@ async def test_holding_reaches_a_worker_thread_and_a_child_task() -> None:
         async with anyio.create_task_group() as group:
             group.start_soon(child)
     assert seen == [REDACTED, REDACTED]
+
+
+# --- A cut made before the redactor runs ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("split", [1, 5, len(PLAIN) - 1])
+def test_a_cut_that_would_split_a_held_value_removes_it_whole(split: int) -> None:
+    text = "x" * 20 + PLAIN + " and more"
+    held = HeldSecrets([PLAIN])
+    assert held.cut(text, 20 + split) == "x" * 20 + REDACTED
+
+
+@pytest.mark.parametrize("limit", [20, 20 + len(PLAIN), 50])
+def test_a_cut_at_or_away_from_a_held_value_is_a_plain_cut(limit: int) -> None:
+    text = "x" * 20 + PLAIN + " and more" + "y" * 40
+    assert HeldSecrets([PLAIN]).cut(text, limit) == text[:limit]
+
+
+def test_a_cut_sees_a_held_value_in_any_form_and_after_others() -> None:
+    encoded = quote(AWKWARD, safe="")
+    text = f"{SHORT} then {encoded} end"
+    limit = text.index(encoded) + 4
+    assert HeldSecrets([SHORT, AWKWARD]).cut(text, limit) == f"{SHORT} then {REDACTED}"
+
+
+def test_a_short_text_is_not_cut() -> None:
+    assert HeldSecrets([PLAIN]).cut(f"a {PLAIN}", 100) == f"a {PLAIN}"
+    assert HeldSecrets([]).cut("abcdef", 3) == "abc"
+
+
+def test_cut_held_and_the_margin_apply_only_while_holding() -> None:
+    text = "x" * 10 + PLAIN
+    assert (cut_held(text, 12), held_margin()) == (text[:12], 0)
+    with holding(HeldSecrets([PLAIN, SHORT])):
+        assert cut_held(text, 12) == "x" * 10 + REDACTED
+        assert held_margin() == len(quote(PLAIN, safe=""))

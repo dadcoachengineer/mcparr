@@ -11,12 +11,15 @@ upgrade.
 
 - **A credential MCParr holds is never returned.** The redactor masks text by its shape, so a
   credential with no recognisable shape, which an app writes back into text MCParr returns (a log
-  line, an error), could pass it. MCParr now removes the values themselves: every secret credential
-  it holds (stored, read from a file or from the environment, for enabled and disabled instances; a
-  user name excepted), as is, JSON-escaped, percent-encoded or markup-escaped, from every tool
-  result, error and Activity entry. A value is removed before free text is cut to length, so no
-  part of it is left at the cut, and again from each whole result. A result that is no longer valid
-  once cleaned is refused rather than returned.
+  line, an error), could pass it. MCParr now removes the values themselves: every credential part
+  it holds (stored, read from a file or from the environment, for enabled and disabled instances,
+  the user name included, in case a password was typed in its place), as is, JSON-escaped,
+  percent-encoded or markup-escaped, from every tool result, error and Activity entry. A value is
+  removed before free text is cut to length, and a Docker or Tdarr log line cut before it is
+  redacted loses a value the cut would split whole, so no part of one is left at a cut. Values are
+  removed again from each whole result; a result that is no longer valid once cleaned is refused
+  rather than returned. A user name shorter than 8 characters is matched only as a whole word, so
+  a short one such as `admin` is masked where it stands alone in an answer.
 
 ## 0.2.0
 

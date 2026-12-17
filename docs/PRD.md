@@ -138,11 +138,12 @@ Each must be proven by a test.
   runs, email addresses, and IPv4 and IPv6 addresses. The IPv4 pattern matches four parts, each a whole number from 0 to 255,
   with no further `.digit` part on either side, so a version such as Sonarr's `4.0.20.3014` is left intact;
   structured version fields are projected by allowlist and never pass the redactor.
-  Before that redactor, and again over each whole result, the value of every credential MCParr holds
-  (stored, read from a file or from the environment, for every instance, enabled or not; a user name
-  excepted) is removed as itself, whatever its shape: as is, JSON-escaped, percent-encoded and
-  markup-escaped, from every result, error and Activity entry. A result that is no longer valid once
-  cleaned is not returned.
+  Before that redactor, and again over each whole result, the value of every credential part MCParr
+  holds (stored, read from a file or from the environment, for every instance, enabled or not, the
+  user name included) is removed as itself, whatever its shape: as is, JSON-escaped, percent-encoded
+  and markup-escaped, from every result, error and Activity entry. Where service text is cut before
+  the redactor runs, a held value the cut would split is removed whole. A result that is no longer
+  valid once cleaned is not returned.
   Errors carry the service, instance and HTTP status, never the URL.
 - R5. **Untrusted text is data.** Every free-text value from a service (titles, release names, torrent
   names, announces, log lines) is fenced as `<<untrusted:SERVICE.FIELD>>…<</>>`, its own angle brackets

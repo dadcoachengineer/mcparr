@@ -16,7 +16,7 @@ from mcparr.kinds import docker as dk
 from mcparr.kinds.docker import DOCKER, REQUESTS
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
-from mcparr.safety.redact import redact
+from mcparr.safety.redact import REDACTED, HeldSecrets, holding, redact
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -687,3 +687,58 @@ async def test_the_list_text_shows_the_digest_of_a_container_named_by_image_id()
         DOCKER, "docker_containers", {LIST: [summary("web", "running", Image=DIGEST)]}
     )
     assert output.text().endswith(f"Up 3 hours<</>> ({DIGEST})")
+
+
+# --- GHSA-g586-q6f4-wwfc: a held value across the line cut ----------------------------------------
+
+HELD_PASSWORD = "Zq7-fake-password-0000"
+WIDE_PASSWORD = "Zq7é-fake-密码-0000"  # 2- and 3-byte characters across the byte cut
+
+
+@pytest.mark.parametrize(
+    ("password", "split"),
+    [(HELD_PASSWORD, 3), (HELD_PASSWORD, 8), (HELD_PASSWORD, 15), (WIDE_PASSWORD, 5)],
+)
+async def test_a_held_value_across_the_line_cut_leaves_no_part_of_it(
+    password: str, split: int
+) -> None:
+    # A long hex run before the value shrinks to the marker once redacted, which brings the cut,
+    # 8 KiB in, inside what is shown: the first `split` characters of the value are before it.
+    stamp, said = b"2026-12-16T10:00:00Z ", b' OPDS Login failed for user "'
+    run = b"0123456789abcdef" * dk.MAX_LINE_BYTES
+    head = stamp + run[: dk.MAX_LINE_BYTES - len(stamp) - len(said) - split] + said
+    body = frame(1, head + password.encode() + b'"\n')
+    answers = {"/containers/web/json": inspection(), LOGS: body}
+    arguments = {"container": "web"}
+    unheld, _ = await call(DOCKER, "docker_logs", answers, arguments, options=ALLOWED)
+    assert isinstance(unheld, dk.Logs)
+    # Without the held value, its first part shows: the cut is where the test means it to be.
+    assert password.encode()[:split].decode() in str(unheld.lines[0].text)
+    with holding(HeldSecrets([password])):
+        output, _ = await call(DOCKER, "docker_logs", answers, arguments, options=ALLOWED)
+    assert isinstance(output, dk.Logs)
+    [line] = output.lines
+    assert str(line.text).endswith(f'failed for user "{REDACTED}<</>>')
+    assert password[:3] not in str(line.text)
+    assert password[:3] not in dumped(output)
+
+
+async def test_a_held_value_inside_the_cut_is_removed_and_the_line_kept() -> None:
+    stamp = b"2026-12-16T10:00:00Z "
+    line = stamp + b"user " + HELD_PASSWORD.encode() + b" " + b"z" * dk.MAX_LINE_BYTES
+    answers = {"/containers/web/json": inspection(), LOGS: frame(1, line + b"\n")}
+    with holding(HeldSecrets([HELD_PASSWORD])):
+        output, _ = await call(
+            DOCKER, "docker_logs", answers, {"container": "web"}, options=ALLOWED
+        )
+    assert isinstance(output, dk.Logs)
+    assert str(output.lines[0].text).startswith(f"<<untrusted:docker.log.line>>user {REDACTED} zzz")
+
+
+@pytest.mark.parametrize("tail", [b"z", "é".encode(), b"\r"])
+def test_holding_cuts_a_line_without_a_held_value_where_it_always_did(tail: bytes) -> None:
+    raw = b"a" * (dk.MAX_LINE_BYTES - 1) + tail * 8
+    unheld = dk._decoded(raw)
+    with holding(HeldSecrets([HELD_PASSWORD])):
+        assert dk._decoded(raw) in (unheld, unheld.removesuffix("�") + "é")
+    assert len(unheld) == dk.MAX_LINE_BYTES - (tail == b"\r")

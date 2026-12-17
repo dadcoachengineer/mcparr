@@ -17,6 +17,7 @@ from mcparr.kinds import tdarr as td
 from mcparr.kinds.tdarr import REQUESTS, TDARR
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed, build_request
+from mcparr.safety.redact import REDACTED, HeldSecrets, holding
 from mcparr.service import MAX_RESULT_BYTES, allowed_for
 from mcparr.tools.registry import ToolError
 
@@ -1814,3 +1815,17 @@ async def test_two_progress_records_on_one_line_give_the_later() -> None:
         health_report("frame=  100 fps=0 time=00:00:04.17 frame= 8206 fps=593 time=00:21:46.05")
     )
     assert (job.frames, job.decoded_seconds) == (8206, 1306.05)
+
+
+@pytest.mark.parametrize("split", [3, 8])
+def test_a_held_value_across_the_line_cut_leaves_no_part_of_it(split: int) -> None:
+    # GHSA-g586-q6f4-wwfc: a long path before the value shrinks to its last part once reduced,
+    # which brings the cut, 2,048 characters in, inside what is shown.
+    said = " x-api-key "
+    path = "/media/" + "d/" * td.MAX_LINE_CHARS + "Ep.mkv"
+    head = path[: td.MAX_LINE_CHARS - len(said) - split] + said
+    assert FAKE_KEY[:split] in td._reduced(head + FAKE_KEY)
+    with holding(HeldSecrets([FAKE_KEY])):
+        reduced = td._reduced(head + FAKE_KEY)
+    assert reduced.endswith(f"x-api-key {REDACTED}")
+    assert FAKE_KEY[:3] not in reduced
