@@ -36,6 +36,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any, Final, Literal
 
+import anyio
 from pydantic import BaseModel, ConfigDict, Field
 
 from mcparr.config import KindSchema
@@ -341,7 +342,9 @@ async def find_titles(
                 if _holds(m, folded)
             )
     finally:
-        await client.aclose()
+        # A deadline may cancel the search; the connection is closed all the same.
+        with anyio.CancelScope(shield=True):
+            await client.aclose()
     return found[:limit], more or len(found) > limit
 
 

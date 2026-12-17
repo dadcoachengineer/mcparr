@@ -205,18 +205,20 @@ async def find_titles(
     context: ToolContext, instance: str, wanted: str, limit: int
 ) -> tuple[list[Request], bool]:
     """Requests among the newest ReadMeABook returns (its cap) whose book's title holds
-    ``wanted``, and whether there were more."""
+    ``wanted``, and whether there may be more: there were, or a full page left older requests
+    unread."""
     folded = fold(wanted)
     data = as_dict(
         await read(context, instance, "requests", query={"take": MAX_REQUESTS}), KIND, instance
     )
     found = []
-    for item in as_list(data.get("requests"), KIND, instance)[:MAX_REQUESTS]:
+    items = as_list(data.get("requests"), KIND, instance)
+    for item in items[:MAX_REQUESTS]:
         book = item.get("audiobook") if isinstance(item, dict) else None
         title = book.get("title") if isinstance(book, dict) else None
         if isinstance(item, dict) and isinstance(title, str) and folded in fold(title):
             found.append(_request(item))
-    return found[:limit], len(found) > limit
+    return found[:limit], len(found) > limit or len(items) >= MAX_REQUESTS
 
 
 TOOLS: Final = (

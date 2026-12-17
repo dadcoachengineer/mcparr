@@ -21,6 +21,7 @@ import anyio
 from pydantic import Field
 
 from mcparr.kinds import calibreweb, plex, radarr, readmeabook, sonarr
+from mcparr.kinds.common import fold
 from mcparr.outbound.client import ServiceError
 from mcparr.safety.redact import redact
 from mcparr.tools.registry import (
@@ -83,7 +84,9 @@ class Source(ToolItem):
     instance: str
     state: Literal["ok", "error", "timed_out"]
     matches: int
-    more: bool = Field(description="True if the instance had more matches than were kept")
+    more: bool = Field(
+        description="True if the instance had, or may have had, more matches than were kept"
+    )
     detail: str | None
 
 
@@ -250,8 +253,9 @@ async def _one(
 
 async def find(context: ToolContext, arguments: FindInput) -> StackFind:
     wanted = arguments.title.strip()
-    if not wanted:
-        raise ToolError("title: give at least one character that is not a space")
+    # A title of combining marks alone folds to nothing, and nothing is in every title.
+    if not fold(wanted).strip():
+        raise ToolError("title: give at least one letter, digit or other mark that is not a space")
     jobs = [
         (service, finder, instance)
         for service, finder in FINDERS

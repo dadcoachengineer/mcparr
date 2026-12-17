@@ -7,7 +7,7 @@ from typing import Any
 
 import httpx
 import pytest
-from kind_harness import FakeContext, dumped
+from kind_harness import FakeContext, call, dumped
 from pydantic import ValidationError
 from test_kind_calibreweb import SECOND, entry, feed
 
@@ -23,6 +23,7 @@ from mcparr.tools import find as fd
 from mcparr.tools.find import STACK_FIND, FindInput, StackFind
 from mcparr.tools.registry import ToolError
 from mcparr.tools.stack import StackSources
+from mcparr.web.tools import requests_of
 
 pytestmark = pytest.mark.anyio
 
@@ -411,3 +412,45 @@ async def test_every_source_keeps_to_the_limit() -> None:
     assert book_match.detail is not None
     assert "Three" in book_match.detail
     assert "Four" not in book_match.detail
+
+
+def test_the_tools_page_lists_exactly_what_the_server_allows() -> None:
+    listed = {(r["kind"], r["method"], r["path"]) for r in requests_of(STACK_FIND, KINDS)}
+    assert listed == {
+        ("sonarr", "GET", "/api/v3/series"),
+        ("radarr", "GET", "/api/v3/movie"),
+        ("plex", "GET", "/library/sections"),
+        ("plex", "GET", "/library/sections/{section:int}/all"),
+        ("calibreweb", "GET", "/opds/search"),
+        ("readmeabook", "GET", "/api/requests"),
+    }
+    assert len(requests_of(STACK_FIND, KINDS)) == 7  # titles and albums share a path
+    registry = build_registry(KINDS, StackSources(instances=tuple, kinds=KINDS, messages=list))
+    for spec in registry.tools.values():
+        allowed = allowed_for(spec, KINDS)
+        views = requests_of(spec, KINDS)
+        assert sum(len(names) for names in allowed.values()) == len(views), spec.name
+        assert {r["kind"] for r in views} <= set(allowed), spec.name
+
+
+@pytest.mark.parametrize("title", ["́", " ́̈ "])
+async def test_a_title_that_folds_to_nothing_is_refused(title: str) -> None:
+    with pytest.raises(ToolError, match="not a space"):
+        await run({"title": title})
+
+
+@pytest.mark.parametrize("kind", [SONARR, RADARR])
+async def test_the_item_tools_refuse_a_title_that_folds_to_nothing(kind: Any) -> None:
+    with pytest.raises(ToolError, match="not a space"):
+        await call(kind, f"{kind.name}_item", {}, {"title": "́"})
+
+
+async def test_a_full_page_of_requests_may_hide_older_matches() -> None:
+    full = {"requests": [{"id": UUID, "audiobook": {"title": "Other"}}] * 100}
+    output, _ = await run({"title": "expanse"}, rmab=(READMEABOOK, {"/api/requests": full}))
+    [rmab] = [s for s in output.sources if s.service == "readmeabook"]
+    assert (rmab.matches, rmab.more) == (0, True)
+    almost = {"requests": [{"id": UUID, "audiobook": {"title": "Other"}}] * 99}
+    output, _ = await run({"title": "expanse"}, rmab=(READMEABOOK, {"/api/requests": almost}))
+    [rmab] = [s for s in output.sources if s.service == "readmeabook"]
+    assert (rmab.matches, rmab.more) == (0, False)

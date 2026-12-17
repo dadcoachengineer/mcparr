@@ -55,6 +55,7 @@ from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_STRING_LENGTH,
     ToolContext,
+    ToolError,
     ToolItem,
     ToolOutput,
     ToolSpec,
@@ -475,6 +476,10 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
         found = [as_dict(one, KIND, instance)]
     else:
         wanted = fold(arguments.title or "")
+        if not wanted.strip():
+            raise ToolError(
+                "title: give at least one letter, digit or other mark that is not a space"
+            )
         library = as_list(await read(context, instance, "library"), KIND, instance)
         found = [s for s in library if isinstance(s, dict) and _matches(s, wanted)]
     projected = [_series(s) for s in found[:MAX_ITEMS]]
