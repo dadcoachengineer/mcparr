@@ -38,8 +38,9 @@ def login_gate(
     credential_file: CredentialFile,
     lock: anyio.Lock,
 ) -> LoginGate | None:
-    """The gate a client of ``instance`` logs in through, or None if ``kind`` has no login."""
-    if kind.login is None:
+    """The gate a client of ``instance`` logs in through, or None if ``kind`` has no login or the
+    credential is not one it logs in with."""
+    if kind.login is None or not kind.login.applies_to(credentials):
         return None
     digest = credential_hmac(credential_file, credentials)
     return LoginGate(

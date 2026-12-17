@@ -50,8 +50,10 @@ class FakeContext(ToolContext):
         files: Sequence[Path] = (),
         others: Mapping[str, Other] | None = None,
         options: Mapping[str, Any] | None = None,
+        credentials: Mapping[str, str] | None = None,
     ) -> None:
         self._kind = kind
+        self._credentials = dict(credentials) if credentials is not None else None
         self._options = dict(options or {})
         self._others = dict(others or {})
         self.read_from: list[tuple[str, httpx.Request]] = []
@@ -88,6 +90,9 @@ class FakeContext(ToolContext):
         credentials = {part: FAKE_KEY for part in self._kind.schema.credential_parts}
         if self._kind.login is not None:
             credentials = {"username": FAKE_USER, "password": FAKE_PASSWORD}
+        if self._credentials is not None:
+            credentials = self._credentials
+        if self._kind.login is not None and self._kind.login.applies_to(credentials):
             login = LoginGate(
                 form=self._kind.login,
                 credentials=credentials,
@@ -164,9 +169,10 @@ async def call(
     files: Sequence[Path] = (),
     others: Mapping[str, Other] | None = None,
     options: Mapping[str, Any] | None = None,
+    credentials: Mapping[str, str] | None = None,
 ) -> tuple[ToolOutput, FakeContext]:
     spec = tool(kind, name)
-    context = FakeContext(kind, spec, answers, instances, files, others, options)
+    context = FakeContext(kind, spec, answers, instances, files, others, options, credentials)
     # As the server does: arguments arrive as JSON and are validated as JSON.
     model: BaseModel = spec.input_model.model_validate_json(json.dumps(dict(arguments or {})))
     output = await spec.run(context, model)

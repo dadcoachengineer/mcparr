@@ -22,6 +22,7 @@ export const KIND = {
     { name: "api_key", required: true },
     { name: "username", required: false },
   ],
+  alternatives: [] as string[][],
   options: {
     type: "object",
     title: "FakeOptions",
@@ -41,6 +42,7 @@ type Json = Record<string, unknown>;
 
 export class FakeInstances {
   readonly calls: Call[] = [];
+  kind: Json = KIND;
   instances: Json[] = [];
   revision = "r1";
   testDetail = "unreachable";
@@ -104,7 +106,7 @@ export class FakeInstances {
 
   private answer(call: Call): [number, unknown, Record<string, string>] {
     if (call.method === "GET" && call.path === "kinds") {
-      return [200, { kinds: [KIND] }, {}];
+      return [200, { kinds: [this.kind] }, {}];
     }
     if (call.method === "GET" && call.path === "instances") {
       return [200, { revision: this.revision, instances: this.instances }, {}];

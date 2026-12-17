@@ -421,6 +421,12 @@ function InstanceEditor({ kind, instance, revision, onClose, onSaved }: EditorPr
           />
           Enabled
         </label>
+        {kind.alternatives.length > 0 && (
+          <p className="hint">
+            Give one credential:{" "}
+            {kind.alternatives.map((parts) => parts.join(" and ")).join(", or ")}.
+          </p>
+        )}
         {kind.credential_parts.map((part) => {
           const form = sources[part.name];
           return form === undefined ? null : (

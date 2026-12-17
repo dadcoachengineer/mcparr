@@ -176,6 +176,7 @@ def kind_views(kinds: Mapping[str, ServiceKind]) -> list[dict[str, Any]]:
                     {"name": part, "required": part in schema.required_parts}
                     for part in sorted(schema.credential_parts)
                 ],
+                "alternatives": [sorted(alt) for alt in schema.alternative_parts],
                 "options": schema.options.model_json_schema(),
                 "testable": kind.probe is not None or kind.paths is not None,
             }

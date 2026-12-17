@@ -88,15 +88,22 @@ class HeldNet(Net):
 
 
 class Stack:
-    def __init__(self, data_dir: Path, net: Net, env: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        data_dir: Path,
+        net: Net,
+        env: dict[str, str] | None = None,
+        instance: dict[str, Any] | None = None,
+    ) -> None:
         self.data_dir = data_dir
         self.env = env or dict(ENV)
+        chosen: dict[str, Any] = instance or INSTANCE
         (data_dir / "config.yaml").write_text(
-            yaml.safe_dump(json.loads(json.dumps({"instances": [INSTANCE]}))), encoding="utf-8"
+            yaml.safe_dump(json.loads(json.dumps({"instances": [chosen]}))), encoding="utf-8"
         )
         self.db = Database(data_dir / "mcparr.db")
-        for reference in ("env:QBT_USER", "env:QBT_PASS"):
-            self.db.confirm_binding(reference, URL)
+        for source in chosen["credential"].values():
+            self.db.confirm_binding(f"env:{source['env']}", URL)
         self.net = net
         self.runtime = self.load(create=True)
         self.service = McpService(
@@ -143,6 +150,17 @@ async def test_a_tool_logs_in_with_the_instance_credential(tmp_path: Path) -> No
     )
     assert stack.net.requests[1].headers["cookie"] == "SID=fake-session-0000"
     assert "fake-password-0000" not in json.dumps(result.structured_content)
+
+
+async def test_an_api_key_reads_with_a_bearer_token_and_never_logs_in(tmp_path: Path) -> None:
+    key = "qbt_fakefakefakefakefakefakefake"
+    instance = {**INSTANCE, "credential": {"api_key": {"env": "QBT_KEY"}}}
+    stack = Stack(tmp_path, Net(), env={"QBT_KEY": key}, instance=instance)
+    assert not (await stack.call("qbittorrent_transfer")).is_error
+    assert not (await stack.call("stack_health")).is_error
+    assert LOGIN not in stack.net.paths
+    assert stack.net.paths == ["/api/v2/transfer/info", "/api/v2/app/version"]
+    assert {r.headers["authorization"] for r in stack.net.requests} == {f"Bearer {key}"}
 
 
 async def test_a_rejected_login_is_stored_and_not_sent_again_by_any_caller(tmp_path: Path) -> None:

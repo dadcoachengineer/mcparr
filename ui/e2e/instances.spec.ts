@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { FakeInstances, logIn, PASSWORD } from "./fake-api";
+import { FakeInstances, KIND, logIn, PASSWORD } from "./fake-api";
 
 const SECRET = "fake-api-key-0000";
 const URL = "http://192.0.2.10:8989";
@@ -254,6 +254,33 @@ test("a click on Save after a Test's password prompt saves, and tests nothing mo
     ["POST", "instances/test", undefined],
     ["PUT", "instances/main", PASSWORD],
   ]);
+});
+
+test("a kind given one of two credentials says so in its form", async ({ page }) => {
+  const fake = new FakeInstances();
+  fake.kind = {
+    ...KIND,
+    credential_parts: [
+      { name: "api_key", required: false },
+      { name: "username", required: false },
+    ],
+    alternatives: [["api_key"], ["username"]],
+  };
+  await open(page, fake);
+  await page.getByRole("button", { name: "Add instance" }).click();
+  await page.getByRole("button", { name: "fakearr" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add fakearr" });
+  await expect(dialog.getByText("Give one credential: api_key, or username.")).toBeVisible();
+});
+
+test("a kind with one credential shows no choice", async ({ page }) => {
+  const fake = new FakeInstances();
+  await open(page, fake);
+  await page.getByRole("button", { name: "Add instance" }).click();
+  await page.getByRole("button", { name: "fakearr" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add fakearr" });
+  await expect(dialog.getByLabel("Name")).toBeVisible();
+  await expect(dialog.getByText("Give one credential")).toHaveCount(0);
 });
 
 test("an empty password is never sent", async ({ page }) => {
