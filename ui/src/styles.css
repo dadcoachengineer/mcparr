@@ -698,6 +698,10 @@ label.inline {
   margin-right: -10px;
   color: var(--muted);
 }
+/* On a dialog, not the dark chrome: the border shade, so the light theme's hover reads on white. */
+.modal-header .icon-button:hover:not(:disabled) {
+  color: var(--brand-line);
+}
 .modal-body {
   padding: 28px;
 }
