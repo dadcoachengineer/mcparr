@@ -5,6 +5,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useState,
 } from "react";
@@ -228,9 +229,6 @@ export function InstancesPage(): ReactNode {
   );
 }
 
-// The order of the picker's groups; one the server names that is not here comes after them.
-const KIND_GROUPS = ["Arr apps", "Downloads", "Media", "Books", "System", "Other"];
-
 // Letters and digits only, without case: "calibre web" finds Calibre-Web, "qbit manage" qbit_manage.
 function searchable(text: string): string {
   return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
@@ -252,13 +250,12 @@ function KindPicker({
   const shown = kinds
     .filter((kind) => kindMatches(kind, filter))
     .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
-  const rank = (group: string): number => {
-    const index = KIND_GROUPS.indexOf(group);
-    return index === -1 ? KIND_GROUPS.length : index;
-  };
-  const groups = [...new Set(shown.map((kind) => kind.group))].sort(
-    (a, b) => rank(a) - rank(b) || a.localeCompare(b),
+  // The groups in the server's order (group_rank), each once.
+  const ranks = new Map(shown.map((kind) => [kind.group, kind.group_rank]));
+  const groups = [...ranks.keys()].sort(
+    (a, b) => (ranks.get(a) ?? 0) - (ranks.get(b) ?? 0) || a.localeCompare(b),
   );
+  const groupId = useId();
   return (
     <>
       <label>
@@ -272,7 +269,9 @@ function KindPicker({
           onChange={(event) => setFilter(event.target.value)}
           onKeyDown={(event) => {
             const [only] = shown;
-            if (event.key === "Enter" && shown.length === 1 && only !== undefined) {
+            // Enter that ends an input method's composition is not a choice.
+            const composing = event.nativeEvent.isComposing;
+            if (event.key === "Enter" && !composing && shown.length === 1 && only !== undefined) {
               event.preventDefault();
               onPick(only);
             }
@@ -280,9 +279,14 @@ function KindPicker({
         />
       </label>
       {shown.length === 0 && <p className="hint">No app matches.</p>}
-      {groups.map((group) => (
-        <section key={group} className="kind-group" aria-label={group}>
-          <h3>{group}</h3>
+      {groups.map((group, index) => (
+        <div
+          key={group}
+          className="kind-group"
+          role="group"
+          aria-labelledby={`${groupId}-${index}`}
+        >
+          <h3 id={`${groupId}-${index}`}>{group}</h3>
           <div className="kind-list">
             {shown
               .filter((kind) => kind.group === group)
@@ -290,12 +294,15 @@ function KindPicker({
                 <button key={kind.name} type="button" onClick={() => onPick(kind)}>
                   <span className="kind-title">{kind.title}</span>
                   {kind.also.length > 0 && (
-                    <span className="kind-also">also {kind.also.join(", ")}</span>
+                    <>
+                      {" "}
+                      <span className="kind-also">also {kind.also.join(", ")}</span>
+                    </>
                   )}
                 </button>
               ))}
           </div>
-        </section>
+        </div>
       ))}
     </>
   );
@@ -690,15 +697,15 @@ function BasicPart({
           autoComplete="off"
           spellCheck={false}
           placeholder={form.isSet ? "set; type to replace it" : ""}
-        value={form.value}
-        onChange={(event) => {
-          const value = event.target.value;
-          // Typed, it is stored; left empty, a part already set keeps its value, and an optional
-          // part never set stays not set.
-          const stored = value !== "" || form.isSet || part.required;
-          onChange(part.name, { value, source: stored ? "stored" : "none" });
-        }}
-      />
+          value={form.value}
+          onChange={(event) => {
+            const value = event.target.value;
+            // Typed, it is stored; left empty, a part already set keeps its value, and an optional
+            // part never set stays not set.
+            const stored = value !== "" || form.isSet || part.required;
+            onChange(part.name, { value, source: stored ? "stored" : "none" });
+          }}
+        />
       </label>
       {form.isSet && !part.required && (
         <p className="hint">{part.label} is set. To remove it, use Show advanced.</p>

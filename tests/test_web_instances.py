@@ -159,6 +159,7 @@ async def test_kinds_describe_their_forms(site: Site) -> None:
     assert kinds["fakefile"]["url_required"] is False
     # A kind the picker has no label for is shown by its name, last.
     assert (kinds["fakearr"]["title"], kinds["fakearr"]["group"]) == ("fakearr", "Other")
+    assert kinds["fakearr"]["group_rank"] == len(inst.KIND_GROUPS) - 1
     assert kinds["fakearr"]["also"] == []
 
 
@@ -173,6 +174,7 @@ def test_a_labelled_kind_is_shown_by_its_app_name() -> None:
     views = {v["name"]: v for v in inst.kind_views({"seerr": KINDS["seerr"]})}
     assert (views["seerr"]["title"], views["seerr"]["group"]) == ("Seerr", "Media")
     assert views["seerr"]["also"] == ["Overseerr", "Jellyseerr"]
+    assert views["seerr"]["group_rank"] == inst.KIND_GROUPS.index("Media")
 
 
 async def test_the_instance_routes_need_a_session(site: Site) -> None:

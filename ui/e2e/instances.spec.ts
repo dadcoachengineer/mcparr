@@ -521,11 +521,20 @@ test("Basic mode says how to remove an optional part already set", async ({ page
 
 // --- the kind picker (#102) ----------------------------------------------------------------------
 
+// Groups whose order (the server's group_rank) is not their alphabetical order.
 function pickerKinds(fake: FakeInstances): void {
   fake.moreKinds = [
-    { ...KIND, name: "fakeplex", title: "Fake Plex", group: "Media" },
-    { ...KIND, name: "fakeseerr", title: "Fakeseerr", group: "Media", also: ["Overfake"] },
-    { ...KIND, name: "fakesonarr", title: "Fake Sonarr", group: "Arr apps" },
+    { ...KIND, name: "fakeplex", title: "Fake Plex", group: "Media", group_rank: 2 },
+    {
+      ...KIND,
+      name: "fakeseerr",
+      title: "Fakeseerr",
+      group: "Media",
+      group_rank: 2,
+      also: ["Overfake"],
+    },
+    { ...KIND, name: "fakebook", title: "Fake Books", group: "Books", group_rank: 3 },
+    { ...KIND, name: "fakeqbit", title: "Fake qBit", group: "Downloads", group_rank: 1 },
   ];
 }
 
@@ -536,16 +545,16 @@ test("the kind picker groups the apps by role and shows their own names", async 
   await page.getByRole("button", { name: "Add instance" }).click();
   const picker = page.getByRole("dialog", { name: "Add instance" });
   await expect(picker.getByRole("heading", { level: 3 })).toHaveText([
-    "Arr apps",
+    "Downloads",
     "Media",
+    "Books",
     "Other",
   ]);
-  await expect(picker.getByRole("region", { name: "Media" }).getByRole("button")).toHaveText([
-    "Fake Plex",
-    "Fakeseerralso Overfake",
-  ]);
-  await picker.getByRole("button", { name: "Fake Sonarr" }).click();
-  await expect(page.getByRole("dialog", { name: "Add Fake Sonarr" })).toBeVisible();
+  const media = picker.getByRole("group", { name: "Media" }).getByRole("button");
+  await expect(media).toHaveText(["Fake Plex", "Fakeseerr also Overfake"]);
+  await expect(media.nth(1)).toHaveAccessibleName("Fakeseerr also Overfake");
+  await picker.getByRole("button", { name: "Fake qBit" }).click();
+  await expect(page.getByRole("dialog", { name: "Add Fake qBit" })).toBeVisible();
 });
 
 test("the kind picker filters as you type, and Enter picks the only match", async ({ page }) => {
@@ -558,12 +567,20 @@ test("the kind picker filters as you type, and Enter picks the only match", asyn
   await expect(find).toBeFocused();
   // Case, spaces and punctuation are ignored, and another name the app covers is found.
   await find.fill("over-FAKE");
-  await expect(picker.getByRole("button", { name: /Fake/ })).toHaveText(["Fakeseerralso Overfake"]);
+  await expect(picker.getByRole("button", { name: /Fake/ })).toHaveText([
+    "Fakeseerr also Overfake",
+  ]);
+  // Enter picks nothing while more than one app, or none, is shown.
   await find.fill("fake");
   await find.press("Enter");
   await expect(picker).toBeVisible();
   await find.fill("zzz");
   await expect(picker.getByText("No app matches.")).toBeVisible();
+  await find.press("Enter");
+  await expect(picker).toBeVisible();
+  // A filter of only punctuation and spaces hides nothing.
+  await find.fill(" - ");
+  await expect(picker.getByRole("button", { name: /fake/i })).toHaveCount(5);
   await find.fill("plex");
   await find.press("Enter");
   await expect(page.getByRole("dialog", { name: "Add Fake Plex" })).toBeVisible();

@@ -19,6 +19,7 @@ export const KIND = {
   name: "fakearr",
   title: "fakearr",
   group: "Other",
+  group_rank: 5,
   also: [] as string[],
   url_required: true,
   credential_parts: [

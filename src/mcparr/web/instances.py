@@ -215,6 +215,7 @@ def kind_views(kinds: Mapping[str, ServiceKind]) -> list[dict[str, Any]]:
                 "name": name,
                 "title": label.title,
                 "group": label.group,
+                "group_rank": KIND_GROUPS.index(label.group),
                 "also": list(label.also),
                 "url_required": schema.url_required,
                 "credential_parts": [

@@ -196,9 +196,11 @@ export interface CredentialPart {
 
 export interface Kind {
   name: string;
-  // The app's own name, its group in the kind picker, and other names it covers.
+  // The app's own name, its group in the kind picker (shown in group_rank order), and other names
+  // it covers.
   title: string;
   group: string;
+  group_rank: number;
   also: string[];
   url_required: boolean;
   credential_parts: CredentialPart[];
