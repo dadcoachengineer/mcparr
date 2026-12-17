@@ -16,6 +16,7 @@ from mcparr.kinds.qbittorrent import QBITTORRENT
 from mcparr.kinds.radarr import RADARR
 from mcparr.kinds.recyclarr import RECYCLARR
 from mcparr.kinds.sonarr import SONARR
+from mcparr.kinds.tautulli import TAUTULLI
 
 KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
     {
@@ -32,6 +33,7 @@ KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
             QBITMANAGE,
             KOMETA,
             RECYCLARR,
+            TAUTULLI,
         )
     }
 )
