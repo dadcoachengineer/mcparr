@@ -477,7 +477,7 @@ async def test_a_removed_destination_saves_no_place_after_it_is_forgotten(
         add(db, "first")
         await until(entered.is_set)
         del destinations[0]
-        await anyio.sleep(0.2)  # ten polls: the exporter sees the destination gone
+        await anyio.sleep(0.2)  # many polls: the exporter sees the destination gone
         release.set()
         await until(lambda: db.export_cursors("collector") == {})
         await anyio.sleep(0.2)
