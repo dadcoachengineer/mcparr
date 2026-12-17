@@ -795,7 +795,7 @@ VERSIONS = [
     {
         "id": 1,
         "duration": 1306050,
-        "bitrate": 1624,
+        "bitrate": 4495,
         "container": "mkv",
         "videoCodec": "hevc",
         "videoResolution": "1080",
@@ -840,7 +840,7 @@ async def test_an_items_media_gives_its_running_time_size_and_bitrates() -> None
         "duration_seconds": 1306.05,
         "size_bytes": 733884416,
         "container": "mkv",
-        "bitrate": 1624,
+        "bitrate": 4495,
         "video_codec": "hevc",
         "video_resolution": "1080",
         "width": 1920,
@@ -871,6 +871,7 @@ async def test_an_items_media_gives_its_running_time_size_and_bitrates() -> None
         ({"Part": [{"size": 100}, {"size": "200"}]}, {"size_bytes": 300}),
         ({"Part": []}, {"size_bytes": None}),
         ({"duration": 0, "bitrate": 0}, {"duration_seconds": None, "bitrate": None}),
+        ({"duration": 1306051}, {"duration_seconds": 1306.05}),
         (
             {"Part": [{"Stream": [{"streamType": 1, "frameRate": 0}]}]},
             {"video_frame_rate": None},
@@ -915,3 +916,13 @@ async def test_an_item_keeps_at_most_five_media_versions() -> None:
     )
     assert isinstance(output, px.ItemDetail)
     assert len(output.media) == px.MAX_MEDIA
+
+
+@pytest.mark.parametrize("media", [{"x": 1}, "x", [{"Part": {"file": "/media/x.mkv"}}]])
+async def test_media_out_of_shape_is_an_error(media: object) -> None:
+    meta = {**ITEM["MediaContainer"]["Metadata"][0], "Media": media}
+    answer = container(size=1, Metadata=[meta])
+    with pytest.raises(ToolError):
+        await call(
+            PLEX, "plex_item", answers(**{"/library/metadata/4348": answer}), {"rating_key": 4348}
+        )

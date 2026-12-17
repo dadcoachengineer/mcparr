@@ -429,8 +429,7 @@ class MediaVersion(ToolItem):
     size_bytes: int | None = Field(description="The size of its files together")
     container: str | None
     bitrate: int | None = Field(
-        description="Its overall bitrate as Plex reports it; its unit is not documented (the "
-        "values read as kilobits per second)"
+        description="Its overall bitrate, as Plex reports it: Plex does not document the unit"
     )
     video_codec: str | None
     video_resolution: str | None = Field(description="Plex's label: sd, 480, 720, 1080, 4k...")

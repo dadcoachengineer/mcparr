@@ -65,8 +65,8 @@ heading to the next, as the notes of that version's GitHub Release.
   as a ratio far below its frame rate.
 - **Media fields in `plex_item`** (part of #118). Each version of an item's media gives its
   running time, size, container, codec, resolution, and the overall and video bitrates and frame
-  rate, from the request `plex_item` already sends. A very low video bitrate for its resolution
-  can back up a short decode that `tdarr_job` shows.
+  rate, from the request `plex_item` already sends, to set beside a short decode that `tdarr_job`
+  shows.
 
 ## 0.1.0
 
