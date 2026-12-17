@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from mcparr.kinds import KINDS
 from mcparr.kinds.radarr import RADARR, REQUESTS
+from mcparr.outbound.client import ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.tools.registry import ToolError
 
@@ -192,6 +193,47 @@ async def test_missing_and_calendar_project_movies() -> None:
     data = output.model_dump()
     assert (data["total"], data["returned"], data["truncated"]) == (2, 1, True)
     assert "/movies" not in dumped(output)
+
+
+def large_library(count: int) -> list[dict[str, Any]]:
+    """``count`` movies of about 3.1 KiB of JSON each, the size real Radarr entries run to."""
+    return [
+        {
+            **MOVIE,
+            "id": n,
+            "title": f"Film {n}",
+            "sortTitle": f"film {n}",
+            "originalTitle": None,
+            "alternateTitles": [],
+            "overview": "o" * 2600,
+        }
+        for n in range(1, count + 1)
+    ]
+
+
+async def test_a_title_is_found_in_a_library_of_ten_thousand_movies() -> None:
+    # About 31 MiB of JSON: twice the whole-response limit, read one movie at a time (#99).
+    library = large_library(10_000)
+    library[-1] = {**library[-1], "title": "Needle", "sortTitle": "needle"}
+    body = json.dumps(library).encode()
+    assert len(body) > 30 * 1024 * 1024
+    output, _ = await call(RADARR, "radarr_item", {"/api/v3/movie": body}, {"title": "needle"})
+    found = output.model_dump()
+    assert (found["total"], found["truncated"]) == (1, False)
+    assert [m["id"] for m in found["items"]] == [10_000]
+    output, _ = await call(RADARR, "radarr_item", {"/api/v3/movie": body}, {"title": "film"})
+    everything = output.model_dump()
+    assert (everything["total"], everything["returned"], everything["truncated"]) == (
+        9_999,
+        10,
+        True,
+    )
+    assert [m["id"] for m in everything["items"]] == list(range(1, 11))
+
+
+async def test_a_library_answer_that_is_not_a_list_is_an_error() -> None:
+    with pytest.raises(ServiceError, match="answer is not a JSON list"):
+        await call(RADARR, "radarr_item", {"/api/v3/movie": {"records": []}}, {"title": "x"})
 
 
 async def test_item_by_id_and_by_a_title_in_the_library() -> None:
