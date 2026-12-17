@@ -36,7 +36,7 @@ def entry(
     title: str = "Example Book",
     uuid: str = UUID1,
     authors: tuple[str, ...] = ("Example Author",),
-    added: str = "2026-12-10T08:00:00+00:00",
+    updated: str = "2026-12-10T08:00:00+00:00",
     published: str = "2001-05-01T00:00:00+00:00",
     links: tuple[str, ...] = (
         '<link rel="http://opds-spec.org/acquisition" href="/opds/download/42/epub/" '
@@ -49,7 +49,7 @@ def entry(
     names = "".join(f"<author><name>{escape(a)}</name></author>" for a in authors)
     return (
         f"<entry><title>{escape(title)}</title><id>urn:uuid:{uuid}</id>"
-        f"<updated>{added}</updated>{names}"
+        f"<updated>{updated}</updated>{names}"
         "<publisher><name>Example Press</name></publisher>"
         f"<published>{published}</published>"
         "<dcterms:language>eng</dcterms:language>"
@@ -87,7 +87,7 @@ SECOND = entry(
     title=f"Other {LEAKY}",
     uuid=UUID2,
     authors=("Second Author", "Third Author"),
-    added="2026-12-01T08:00:00+00:00",
+    updated="2026-12-01T08:00:00+00:00",
     published="0101-01-01T00:00:00+00:00",  # Calibre's unknown date
     links=('<link rel="http://opds-spec.org/acquisition" href="/books/opds/download/7/mobi/"/>',),
 )
@@ -255,7 +255,7 @@ async def test_recent_books_are_projected_without_comments_tags_or_links() -> No
         "uuid": UUID1,
         "title": fenced("book.title", "Example Book"),
         "authors": [fenced("book.author", "Example Author")],
-        "added": "2026-12-10T08:00:00Z",
+        "updated": "2026-12-10T08:00:00Z",
         "published": "2001-05-01T00:00:00Z",
         "formats": ["epub", "pdf"],
     }
@@ -399,7 +399,7 @@ async def test_odd_entries_keep_only_what_is_well_formed() -> None:
         title="",
         uuid="NOT-A-UUID",
         authors=tuple(f"Author {n}" for n in range(15)),
-        added="yesterday",
+        updated="yesterday",
         published="2001-13-40T00:00:00+00:00",
         links=(
             '<link rel="http://opds-spec.org/acquisition" href="http://203.0.113.5/opds/download/9/epub/"/>',
@@ -421,14 +421,14 @@ async def test_odd_entries_keep_only_what_is_well_formed() -> None:
     assert first.title is None
     assert first.uuid is None
     assert len(first.authors) == cw.MAX_AUTHORS
-    assert (first.added, first.published) == (None, None)
+    assert (first.updated, first.published) == (None, None)
     assert (first.book_id, first.formats) == (9, ["azw3"])
     assert second.model_dump() == {
         "book_id": None,
         "uuid": None,
         "title": None,
         "authors": [],
-        "added": None,
+        "updated": None,
         "published": None,
         "formats": [],
     }
@@ -451,3 +451,46 @@ async def test_an_untrusted_title_is_redacted_and_fenced() -> None:
     assert title.startswith("<<untrusted:calibreweb.book.title>>Other ")
     for secret in ("user@example.com", "192.0.2.77", "fake-api-key-6666"):
         assert secret not in title
+
+
+@pytest.mark.parametrize("encoding", ["bogus", "UCS-4"])
+async def test_an_unknown_encoding_fails_closed(encoding: str) -> None:
+    body = feed(FIRST).replace(b'encoding="UTF-8"', f'encoding="{encoding}"'.encode())
+    with pytest.raises(ToolError, match="not an OPDS feed"):
+        await call(CALIBREWEB, "calibreweb_find", answers(**{SEARCH: body}), {"words": "x"})
+
+
+@pytest.mark.parametrize("value", ["0001-01-01T00:00:00+05:00", "9999-12-31T23:59:59-05:00"])
+async def test_a_time_moved_out_of_range_is_unknown(value: str) -> None:
+    odd = entry(updated=value, published=value)
+    output, _ = await call(
+        CALIBREWEB, "calibreweb_find", answers(**{SEARCH: feed(odd)}), {"words": "x"}
+    )
+    assert isinstance(output, cw.Books)
+    assert (output.books[0].updated, output.books[0].published) == (None, None)
+
+
+async def test_calibre_format_names_with_underscores_and_hyphens_are_kept() -> None:
+    named = entry(
+        links=(
+            f'<link rel="{ACQ}" href="/opds/download/8/original_epub/"/>',
+            f'<link rel="{ACQ}" href="/opds/download/8/kfx-zip/"/>',
+            f'<link rel="{ACQ}" href="/opds/download/8/_epub/"/>',
+            f'<link rel="{ACQ}" href="/opds/download/8/{"x" * 17}/"/>',
+        )
+    )
+    output, _ = await call(
+        CALIBREWEB, "calibreweb_find", answers(**{SEARCH: feed(named)}), {"words": "x"}
+    )
+    assert isinstance(output, cw.Books)
+    assert (output.books[0].book_id, output.books[0].formats) == (8, ["original_epub", "kfx-zip"])
+
+
+async def test_a_published_year_before_1000_is_unknown() -> None:
+    old = entry(published="0999-12-31T00:00:00+00:00")
+    later = entry(published="1000-01-01T00:00:00+00:00")
+    output, _ = await call(
+        CALIBREWEB, "calibreweb_find", answers(**{SEARCH: feed(old, later)}), {"words": "x"}
+    )
+    assert isinstance(output, cw.Books)
+    assert [b.published for b in output.books] == [None, "1000-01-01T00:00:00Z"]

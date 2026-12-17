@@ -90,7 +90,9 @@ _UUID: Final = re.compile(
     r"urn:uuid:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
 )
 # ``/opds/download/<book id>/<format>/``, after any URL prefix Calibre-Web is served under.
-_DOWNLOAD: Final = re.compile(r"(?:/[^/?#]+)*/opds/download/([0-9]{1,10})/([a-z0-9]{1,10})/")
+_DOWNLOAD: Final = re.compile(
+    r"(?:/[^/?#]+)*/opds/download/([0-9]{1,10})/([a-z0-9][a-z0-9_-]{0,15})/"
+)
 _STATS: Final = ("books", "authors", "categories", "series")
 
 
@@ -144,7 +146,10 @@ class Book(ToolItem):
     uuid: str | None
     title: str | None
     authors: list[str]
-    added: str | None = Field(description="When the book was added to the library")
+    updated: str | None = Field(
+        description="The entry's time: in Calibre-Web, its last metadata or cover change (the date "
+        "added if it has none); in Calibre-Web Automated, the date added"
+    )
     published: str | None
     formats: list[str] = Field(description="The formats the library holds, such as epub")
 
@@ -156,7 +161,9 @@ class Books(Paged):
         lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} books"]
         for b in self.books:
             by = ", ".join(b.authors) or "?"
-            lines.append(f"{b.added or '?'}: {b.title or '?'} by {by} ({', '.join(b.formats)})")
+            lines.append(
+                f"{b.title or '?'} by {by} ({', '.join(b.formats)}), updated {b.updated or '?'}"
+            )
         return "\n".join(lines)
 
 
@@ -170,7 +177,7 @@ async def _feed(
         await client.aclose()
     try:
         root = fromstring(response.content, forbid_dtd=True)
-    except (ParseError, DefusedXmlException, ValueError):
+    except (ParseError, DefusedXmlException, ValueError, LookupError):
         raise ToolError(f"{KIND} instance {instance!r}: the answer is not an OPDS feed") from None
     if root.tag != f"{_ATOM}feed":
         raise ToolError(f"{KIND} instance {instance!r}: the answer is not an OPDS feed")
@@ -210,7 +217,7 @@ def _book(entry: Element) -> Book:
         uuid=uuid.group(1) if uuid else None,
         title=text(KIND, "book.title", _child_text(entry, "title")),
         authors=[name for name in names if name is not None],
-        added=when((_child_text(entry, "updated") or "").strip()),
+        updated=when((_child_text(entry, "updated") or "").strip()),
         published=_published((_child_text(entry, "published") or "").strip()),
         formats=formats,
     )
@@ -278,7 +285,7 @@ TOOLS: Final = (
         name="calibreweb_find",
         title="Calibre-Web find",
         description="Books in Calibre-Web's own catalogue that match some words, through OPDS: "
-        "each book's title, authors, when it was added, publication date, formats and ids. "
+        "each book's title, authors, last change, publication date, formats and ids. "
         "Nothing is looked up at an external provider.",
         service=KIND,
         input_model=FindInput,
