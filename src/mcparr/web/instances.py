@@ -19,11 +19,13 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import hashlib
+import hmac
 import json
 import os
 import stat
 import tempfile
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -545,6 +547,49 @@ class TestPlan:
     kind: ServiceKind
     stored: Mapping[str, str] = field(repr=False)
     unbound: tuple[tuple[str, str], ...]
+
+
+TEST_CONFIRMATION_SECONDS: Final = 300.0
+MAX_TEST_CONFIRMATIONS: Final = 64
+
+
+def confirmation_digest(unbound: tuple[tuple[str, str], ...], stored: Mapping[str, str]) -> str:
+    """A digest of the bindings a Test or a Save needs and the stored values it would send: the
+    same digest means the same credentials going to the same origins."""
+    data = json.dumps(
+        {"unbound": sorted(unbound), "stored": sorted(stored.items())}, separators=(",", ":")
+    )
+    return hashlib.sha256(data.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+class TestConfirmations:
+    """The last Test of each session that the administrator's password confirmed, so the Save
+    that follows it, with the same values, does not ask for the password again: the password has
+    already confirmed those credentials for those origins. Only a digest is kept, in memory, for
+    ``TEST_CONFIRMATION_SECONDS``, and a Save uses it once. Record only after the password is
+    checked."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._entries: dict[str, tuple[float, str]] = {}
+
+    def record(self, session: str, digest: str) -> None:
+        now = self._clock()
+        self._entries = {k: v for k, v in self._entries.items() if v[0] > now}
+        self._entries.pop(session, None)
+        while len(self._entries) >= MAX_TEST_CONFIRMATIONS:
+            del self._entries[next(iter(self._entries))]
+        self._entries[session] = (now + TEST_CONFIRMATION_SECONDS, digest)
+
+    def take(self, session: str, digest: str) -> bool:
+        """True, once, if ``session``'s last confirmed Test had ``digest`` and has not expired."""
+        entry = self._entries.get(session)
+        if entry is None or entry[0] <= self._clock():
+            return False
+        if not hmac.compare_digest(entry[1], digest):
+            return False
+        del self._entries[session]
+        return True
 
 
 def plan_test(ws: Workspace, draft: Draft, previous: str | None) -> TestPlan:

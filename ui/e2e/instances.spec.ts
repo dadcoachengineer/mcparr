@@ -367,6 +367,27 @@ test("a user name is shown as typed and listed before the key", async ({ page })
   await expect(key.getByLabel("Value")).toHaveAttribute("type", "password");
 });
 
+test("a Save after a Test the password confirmed, with the same values, asks no more", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  fake.instances = [{ ...SAVED, confirmed: false }];
+  await open(page, fake);
+  const dialog = await edit(page);
+  await dialog.getByRole("button", { name: "Test" }).click();
+  await dialog.getByLabel("Your password").fill(PASSWORD);
+  await dialog.getByRole("button", { name: "Test" }).click();
+  await expect(dialog.getByRole("status")).toHaveText("Test: error: unreachable");
+  await expect(dialog.getByLabel("Your password")).toBeHidden();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  expect(fake.writes().map((call) => [call.method, call.path, call.body?.["password"]])).toEqual([
+    ["POST", "instances/test", undefined],
+    ["POST", "instances/test", PASSWORD],
+    ["PUT", "instances/main", undefined],
+  ]);
+});
+
 // --- Basic and Advanced (#108) -------------------------------------------------------------------
 
 test("Basic mode shows each credential as a labelled field and stores what is typed", async ({

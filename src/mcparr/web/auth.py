@@ -157,6 +157,11 @@ def change_login(db: Database, username: str, new_password: str | None) -> None:
 # --- sessions -----------------------------------------------------------------------------------
 
 
+def session_key(cookie: str) -> str:
+    """What a session is known by in the server's memory: never the cookie itself."""
+    return _session_hash(cookie)
+
+
 def _session_hash(cookie: str) -> str:
     return hashlib.sha256(cookie.encode("utf-8", "replace")).hexdigest()
 
