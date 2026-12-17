@@ -238,6 +238,24 @@ test("Enter in the password prompt repeats Test, and never saves", async ({ page
   ]);
 });
 
+test("a click on Save after a Test's password prompt saves, and tests nothing more", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  fake.instances = [{ ...SAVED, confirmed: false }];
+  await open(page, fake);
+  const dialog = await edit(page);
+  await dialog.getByRole("button", { name: "Test" }).click();
+  await expect(dialog.getByText("needs your password")).toBeVisible();
+  await dialog.getByLabel("Your password").fill(PASSWORD);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  expect(fake.writes().map((call) => [call.method, call.path, call.body?.["password"]])).toEqual([
+    ["POST", "instances/test", undefined],
+    ["PUT", "instances/main", PASSWORD],
+  ]);
+});
+
 test("an empty password is never sent", async ({ page }) => {
   const fake = new FakeInstances();
   fake.instances = [{ ...SAVED, confirmed: false }];
