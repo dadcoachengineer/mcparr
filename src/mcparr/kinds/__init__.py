@@ -9,6 +9,7 @@ from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.bazarr import BAZARR
 from mcparr.kinds.flaresolverr import FLARESOLVERR
 from mcparr.kinds.kometa import KOMETA
+from mcparr.kinds.maintainerr import MAINTAINERR
 from mcparr.kinds.mousehole import MOUSEHOLE
 from mcparr.kinds.plex import PLEX
 from mcparr.kinds.prowlarr import PROWLARR
@@ -36,6 +37,7 @@ KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
             RECYCLARR,
             PLEX,
             TAUTULLI,
+            MAINTAINERR,
         )
     }
 )
