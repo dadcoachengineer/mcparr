@@ -65,13 +65,15 @@ _CREDENTIAL_SUFFIXES: Final = (
 # A scheme word before a credential (``token=Bearer x``) is part of the value. Bearer, Basic and
 # ApiKey always carry one value. Digest, Token and MediaBrowser may carry parameters instead
 # (``MediaBrowser Token="x"``): when a ``key=`` follows one of them, the same pass redacts that
-# key on its own. A key's ``=`` is followed by a quote, letter or digit, or has spaces on both
-# sides (``Token token = x``), so base64 padding (``Token abc= x``) is not a key. Spaces and tabs
-# only: a scheme word never ends a line.
+# key on its own. A key's ``=`` is followed by a quote, letter or digit, so base64 padding is not
+# a key. A word with spaces after its ``=`` (``Token token = x``, ``Token abc= x``) cannot be told
+# from a value, so the word, the ``=`` and the value after it are all taken as the value. Spaces
+# and tabs only: a scheme word never ends a line.
 _AUTH_SCHEME: Final = (
     r"(?:(?:bearer|basic|apikey)[ \t]{1,64}"
+    r"|(?:digest|token|mediabrowser)[ \t]{1,64}[A-Za-z0-9_.-]{1,64}[ \t]{0,8}=[ \t]{1,8}"
     r"|(?:digest|token|mediabrowser)[ \t]{1,64}"
-    r"(?![A-Za-z0-9_.-]{1,64}(?:[ \t]{0,8}=|[ \t]{1,8}=[ \t]{1,8})[\"'A-Za-z0-9]))?"
+    r"(?![A-Za-z0-9_.-]{1,64}[ \t]{0,8}=[\"'A-Za-z0-9]))?"
 )
 _NAME_CHARS: Final = r"A-Za-z0-9_.-"
 _SEP: Final = r"(?:\s{0,8}(?:[=:]|%3[DdAa])\s{0,8})"

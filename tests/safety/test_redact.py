@@ -286,6 +286,10 @@ def test_jwt_scan_is_fast_on_repeated_headers() -> None:
         ("authorization=Token\ttoken\t=\tfake-SECRETtok0123", "fake-SECRETtok"),
         ('auth=Digest username="u", response = "' + "a" * 32 + '"', "a" * 32),
         ('authorization: Token token = "fake-SECRETtok0123"', "fake-SECRETtok"),
+        # A word with spaces after its "=" may itself be the secret: both go.
+        ("token=Token fake-SECRETtok01 = fake-OTHERtok02", "fake-SECRETtok01"),
+        ("token=Token fake-SECRETtok01 = fake-OTHERtok02", "fake-OTHERtok02"),
+        ("auth=Token token=  fake-SECRETtok0123", "fake-SECRETtok"),
         # Base64 padding then text: the value is still the scheme's.
         ("token=Token Zk3xQ9vLm2Rt8= x", "Zk3xQ9vLm2Rt8"),
         ("token=Token Zk3xQ9vLm2Rt8=  then", "Zk3xQ9vLm2Rt8"),
