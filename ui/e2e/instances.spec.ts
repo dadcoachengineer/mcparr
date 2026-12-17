@@ -333,3 +333,13 @@ test("a bad option is refused in the form, and delete asks first", async ({ page
   ]);
   await expect(page.getByText("No instances yet")).toBeVisible();
 });
+
+test("a dialog's close button stays legible on hover in the light theme", async ({ page }) => {
+  await open(page, new FakeInstances());
+  await page.getByRole("button", { name: /Change theme/ }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.getByRole("button", { name: "Add instance" }).click();
+  const close = page.getByRole("dialog").getByRole("button", { name: "Close" });
+  await close.hover();
+  await expect(close).toHaveCSS("color", "rgb(13, 148, 136)");
+});

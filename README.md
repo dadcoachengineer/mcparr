@@ -1,3 +1,5 @@
+<img src="ui/public/favicon.svg" alt="MCParr's mark" width="64" height="64">
+
 # MCParr
 
 An MCP server that lets an AI assistant read the state of a self-hosted media stack: the arr apps, the
