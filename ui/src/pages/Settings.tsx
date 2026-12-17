@@ -218,6 +218,7 @@ function ServerForm({
       ? settings.effective.error
       : null;
   const hostsFromEnv = effective?.allowed_hosts.source === "environment";
+  const bindFromEnv = effective?.bind?.source === "environment";
   const originsFromEnv = effective?.allowed_origins.source === "environment";
   const restart = settings.restart_fields ?? [];
   const dirty = (Object.keys(draft) as (keyof Draft)[]).some((key) => draft[key] !== initial[key]);
@@ -268,7 +269,12 @@ function ServerForm({
         <legend>Listening (applies at the next restart)</legend>
         <label>
           Bind address
-          <input value={draft.bind} onChange={(event) => set("bind", event.target.value)} />
+          <input
+            disabled={bindFromEnv}
+            value={bindFromEnv ? (effective?.bind?.value ?? "") : draft.bind}
+            onChange={(event) => set("bind", event.target.value)}
+          />
+          {bindFromEnv && <span className="hint">Set by MCPARR_BIND; change it there.</span>}
         </label>
         <label>
           Port

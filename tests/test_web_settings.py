@@ -11,7 +11,7 @@ import httpx
 import pytest
 from test_web_instances import ORIGIN, PASSWORD, Site
 
-from mcparr.config import CONFIG_FILE, ENV_ALLOWED_HOSTS
+from mcparr.config import CONFIG_FILE, ENV_ALLOWED_HOSTS, ENV_BIND
 from mcparr.credentials import read_credential_file
 
 pytestmark = pytest.mark.anyio
@@ -132,6 +132,22 @@ async def test_the_environment_wins_over_the_hosts_in_the_file(tmp_path: Path) -
         "values": ["localhost"],
         "source": "environment",
     }
+
+
+async def test_the_bind_in_force_and_where_it_comes_from(tmp_path: Path) -> None:
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+    async with Site(tmp_path / "a").client() as c:
+        assert (await general(c))["effective"]["bind"] == {
+            "value": "127.0.0.1",
+            "source": "default",
+        }
+    async with Site(tmp_path / "b", env={ENV_BIND: "::"}).client() as c:
+        response = await save(c, {"bind": "192.0.2.4"}, password=PASSWORD)
+        assert response.status_code == 200
+        # The file keeps what was saved; the environment's value is what is in force.
+        assert response.json()["server"]["bind"] == "192.0.2.4"
+        assert response.json()["effective"]["bind"] == {"value": "::", "source": "environment"}
 
 
 @pytest.mark.parametrize(

@@ -165,6 +165,7 @@ test("an untouched field is sent back as loaded, and an environment list is read
         effective: {
           allowed_hosts: { values: ["mcparr.example.com"], source: "environment" },
           allowed_origins: { values: ["http://127.0.0.1:9799"], source: "config" },
+          bind: { value: "::", source: "environment" },
         },
         restart_fields: ["bind", "port", "url_base"],
         token_set: false,
@@ -177,6 +178,10 @@ test("an untouched field is sent back as loaded, and an environment list is read
   await expect(hosts).toBeDisabled();
   await expect(hosts).toHaveValue("mcparr.example.com");
   await expect(form.getByText("Set by MCPARR_ALLOWED_HOSTS; change it there.")).toBeVisible();
+  const bind = form.getByLabel("Bind address");
+  await expect(bind).toBeDisabled();
+  await expect(bind).toHaveValue("::");
+  await expect(form.getByText("Set by MCPARR_BIND; change it there.")).toBeVisible();
 
   await form.getByLabel("Keep log records (days)").fill("21");
   await saveServer(form, PASSWORD);

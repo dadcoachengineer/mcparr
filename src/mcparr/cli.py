@@ -286,9 +286,8 @@ async def serve_http(
         service, data_dir, kinds, env, health, also=lambda new: transport_health(new, health)
     )
     settings = runtime.config.server
-    if ipaddress.ip_address(settings.bind).is_unspecified and runtime.allowed_hosts.source == (
-        "default"
-    ):
+    bind = runtime.bind.value
+    if ipaddress.ip_address(bind).is_unspecified and runtime.allowed_hosts.source == ("default"):
         log.warning(
             "bound to every address, but the Host allowlist holds only localhost: set "
             "server.allowed_hosts or MCPARR_ALLOWED_HOSTS to reach MCParr by another name"
@@ -296,7 +295,7 @@ async def serve_http(
     server = uvicorn.Server(
         uvicorn.Config(
             app,
-            host=settings.bind,
+            host=bind,
             port=settings.port,
             lifespan="on",
             log_config=None,
@@ -310,7 +309,7 @@ async def serve_http(
         await event.wait()
         server.should_exit = True
 
-    log.info("mcparr %s serving on %s port %d", __version__, settings.bind, settings.port)
+    log.info("mcparr %s serving on %s port %d", __version__, bind, settings.port)
     async with anyio.create_task_group() as group:
         group.start_soon(reloader.run)
         group.start_soon(_prune_forever, db, lambda: service.runtime)
