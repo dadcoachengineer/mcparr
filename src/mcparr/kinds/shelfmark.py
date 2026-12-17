@@ -12,10 +12,12 @@ off (it then checks none).
   titles or user names: the probe, and ``shelfmark_stats``. Shelfmark reports no version to this
   key.
 
-No endpoint lists downloads with their titles without a side effect: ``GET /api/activity/snapshot``
-and ``GET /api/status`` need the admin key and, as they answer, write delivery states to
-Shelfmark's database and can reopen a failed request. So MCParr does not read them, and Shelfmark's
-download titles are not available (PRD section 5).
+Every endpoint that lists books by title needs a user's sign-in (a password) or the admin key, which
+Shelfmark's documentation calls root-equivalent: an admin can set a script the server runs. Of
+those, ``GET /api/activity/snapshot`` and ``GET /api/status`` (the download lists) also write
+delivery states to Shelfmark's database as they answer, and can reopen a failed request;
+``GET /api/admin/requests`` (requests) and ``GET /api/activity/history`` (downloads dismissed from
+view) read only. MCParr holds no admin key, so titles are not available (PRD section 5).
 """
 
 from __future__ import annotations
