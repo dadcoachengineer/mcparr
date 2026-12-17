@@ -52,6 +52,10 @@ heading to the next, as the notes of that version's GitHub Release.
 - **One password for Test, then Save** (#102). A new instance asked for the administrator's
   password at Test and again at Save. A Save from the same session within five minutes, of exactly
   the credentials and addresses a password-confirmed Test was to send, no longer asks again.
+- **Plex collections** (#103). `plex_collections` lists a library's collections, with each one's
+  item count, what it holds and whether it is smart; `plex_collection` lists one collection's
+  members. Both are paged reads by whole-number id, so an assistant can check a collection's
+  result in Plex itself.
 
 ## 0.1.0
 

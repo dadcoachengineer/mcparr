@@ -151,6 +151,36 @@ IDENTITY = container(
 )
 
 
+COLLECTIONS = container(
+    size=2,
+    totalSize=2,
+    Metadata=[
+        {
+            "ratingKey": "9001",
+            "key": "/library/collections/9001/children",
+            "type": "collection",
+            "subtype": "movie",
+            "title": "Example Saga",
+            "childCount": "3",
+            "smart": "0",
+            "updatedAt": 1765900800,
+            "summary": f"leaky {LEAKY}",
+            "content": "/library/sections/1/all?label=x",
+            "thumb": "/library/collections/9001/composite/1765900800",
+        },
+        {
+            "ratingKey": 9002,
+            "subtype": "movie",
+            "title": f"Smart {LEAKY}",
+            "childCount": 0,
+            "smart": True,
+            "updatedAt": "x",
+        },
+    ],
+)
+MEMBERS = container(size=2, totalSize=3, Metadata=[MOVIE, {**MOVIE, "ratingKey": "78"}])
+
+
 def answers(**overrides: object) -> dict[str, object]:
     found: dict[str, object] = {
         "/identity": IDENTITY,
@@ -159,6 +189,8 @@ def answers(**overrides: object) -> dict[str, object]:
         "/library/sections/2/recentlyAdded": RECENT,
         "/library/metadata/4348": ITEM,
         "/status/sessions": SESSIONS,
+        "/library/sections/1/collections": COLLECTIONS,
+        "/library/collections/9001/items": MEMBERS,
     }
     found.update(overrides)
     return found
@@ -183,6 +215,16 @@ def test_the_request_list_is_exactly_these_reads() -> None:
         ),
         ("GET", "/library/metadata/{item:int}", (("includeGuids", "1"), ("skipRefresh", "1"))),
         ("GET", "/status/sessions", ()),
+        (
+            "GET",
+            "/library/sections/{section:int}/collections",
+            (("X-Plex-Container-Start", "0"),),
+        ),
+        (
+            "GET",
+            "/library/collections/{collection:int}/items",
+            (("X-Plex-Container-Start", "0"),),
+        ),
         ("GET", "/library/sections/{section:int}/all", (("X-Plex-Container-Start", "0"),)),
         (
             "GET",
@@ -232,6 +274,16 @@ def test_the_request_list_is_exactly_these_reads() -> None:
         "/library/recentlyAdded?X-Plex-Container-Start=10",
         "/",
         "/butler",
+        "/library/collections",
+        "/library/collections/9001/items",  # a page always starts at 0
+        "/library/collections/9001/items?X-Plex-Container-Start=0&uri=x",
+        "/library/collections/x/items?X-Plex-Container-Start=0",
+        "/library/collections/9001/items/77?X-Plex-Container-Start=0",
+        "/library/collections/9001/composite/1765900800",
+        "/library/collections/9001/children?X-Plex-Container-Start=0",
+        "/library/sections/1/collections?X-Plex-Container-Start=0&includeExternalMedia=1",
+        "/library/sections/all/collections?X-Plex-Container-Start=0",
+        "/library/sections/1/collection/9001",
     ],
 )
 def test_any_other_request_is_refused(target: str) -> None:
@@ -243,6 +295,11 @@ def test_a_put_or_post_is_refused() -> None:
     for method in ("PUT", "POST", "DELETE"):
         with pytest.raises(RequestNotAllowed):
             REQUESTS.match(httpx.Request(method, f"{BASE}/library/sections"))
+    # A PUT on a collection's items adds items to it.
+    with pytest.raises(RequestNotAllowed):
+        REQUESTS.match(
+            httpx.Request("PUT", f"{BASE}/library/collections/9001/items?X-Plex-Container-Start=0")
+        )
 
 
 async def test_the_token_goes_in_a_header_with_json_asked_for() -> None:
@@ -299,6 +356,8 @@ def test_the_kind_is_registered_with_a_token() -> None:
         "plex_recent",
         "plex_item",
         "plex_sessions",
+        "plex_collections",
+        "plex_collection",
     ]
 
 
@@ -550,6 +609,8 @@ def test_progress(offset: object, duration: object, expected: float | None) -> N
         ("plex_recent", "/library/recentlyAdded", {}),
         ("plex_item", "/library/metadata/4348", {"rating_key": 4348}),
         ("plex_sessions", "/status/sessions", {}),
+        ("plex_collections", "/library/sections/1/collections", {"section_id": 1}),
+        ("plex_collection", "/library/collections/9001/items", {"rating_key": 9001}),
     ],
 )
 @pytest.mark.parametrize(
@@ -623,3 +684,106 @@ async def test_a_guid_out_of_shape_is_dropped(guid: str) -> None:
     )
     assert isinstance(output, px.ItemDetail)
     assert (output.guid, output.match) == (None, None)
+
+
+# --- plex_collections and plex_collection (#103) -------------------------------------------------
+
+
+async def test_a_library_lists_its_collections_with_counts() -> None:
+    output, context = await call(
+        PLEX, "plex_collections", answers(), {"section_id": 1, "limit": 10}
+    )
+    assert isinstance(output, px.Collections)
+    [request] = context.sent
+    assert request.url.path == "/library/sections/1/collections"
+    assert dict(request.url.params) == {
+        "X-Plex-Container-Start": "0",
+        "X-Plex-Container-Size": "10",
+    }
+    saga, smart = output.collections
+    assert saga.model_dump() == {
+        "rating_key": 9001,
+        "title": fenced("collection.title", "Example Saga"),
+        "subtype": "movie",
+        "items": 3,
+        "smart": False,
+        "updated": "2025-12-16T16:00:00Z",
+    }
+    assert (smart.rating_key, smart.items, smart.smart, smart.updated) == (9002, 0, True, None)
+    assert (output.total, output.returned, output.truncated) == (2, 2, False)
+    assert "9001: <<untrusted:plex.collection.title>>Example Saga<</>> (3 items)" in output.text()
+    assert "smart" in output.text()
+    out = dumped(output)
+    for leak in ("user@example.com", "192.0.2.77", "fakeplextoken", "composite", "label=x"):
+        assert leak not in out
+
+
+async def test_a_long_list_of_collections_is_cut_and_says_so() -> None:
+    output, _ = await call(PLEX, "plex_collections", answers(), {"section_id": 1, "limit": 1})
+    assert isinstance(output, px.Collections)
+    assert (output.total, output.returned, output.truncated) == (2, 1, True)
+
+
+async def test_a_collection_lists_its_members() -> None:
+    output, context = await call(
+        PLEX, "plex_collection", answers(), {"rating_key": 9001, "limit": 5}
+    )
+    assert isinstance(output, px.CollectionItems)
+    [request] = context.sent
+    assert request.url.path == "/library/collections/9001/items"
+    assert dict(request.url.params) == {
+        "X-Plex-Container-Start": "0",
+        "X-Plex-Container-Size": "5",
+    }
+    assert [(i.rating_key, i.type, i.year) for i in output.items] == [
+        (77, "movie", 2025),
+        (78, "movie", 2025),
+    ]
+    # Plex holds three and sent two: the page says so.
+    assert (output.total, output.returned, output.truncated) == (3, 2, True)
+    assert "77: <<untrusted:plex.item.title>>Example Film<</>> (movie, 2025)" in output.text()
+
+
+async def test_an_empty_collection_has_no_members() -> None:
+    output, _ = await call(
+        PLEX,
+        "plex_collection",
+        answers(**{"/library/collections/9001/items": container()}),
+        {"rating_key": 9001},
+    )
+    assert isinstance(output, px.CollectionItems)
+    assert (output.items, output.total, output.truncated) == ([], 0, False)
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [
+        ("plex_collections", {}),
+        ("plex_collections", {"section_id": 0}),
+        ("plex_collections", {"section_id": "1"}),
+        ("plex_collection", {"rating_key": -1}),
+        ("plex_collection", {"rating_key": "9001/../x"}),
+        ("plex_collection", {"rating_key": 9001, "limit": 501}),
+    ],
+)
+async def test_collection_arguments_are_closed(name: str, arguments: dict[str, Any]) -> None:
+    with pytest.raises((ValidationError, ToolError)):
+        await call(PLEX, name, answers(), arguments)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (True, True),
+        (False, False),
+        (1, True),
+        (0, False),
+        ("1", True),
+        ("0", False),
+        (2, None),
+        ("yes", None),
+        (None, None),
+    ],
+)
+def test_a_smart_flag_is_a_boolean_or_its_digit(value: object, expected: bool | None) -> None:
+    assert px._bit(value) is expected
