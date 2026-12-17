@@ -10,5 +10,7 @@
 src/mcparr/web/static/
 **/__pycache__/
 ui/node_modules/
+**/.env
+**/.env.*
 ui/test-results/
 ui/playwright-report/
