@@ -8,6 +8,8 @@ import pytest
 from mcparr.files import (
     FileTooLargeError,
     NotRegularFileError,
+    TooManyEntriesError,
+    file_names,
     read_head,
     read_regular,
     read_tail,
@@ -92,3 +94,30 @@ def test_a_head_is_read_only_from_a_regular_file(tmp_path: Path) -> None:
         read_head(fifo, 10)
     with pytest.raises(FileNotFoundError):
         read_head(tmp_path / "missing", 10)
+
+
+def test_a_folder_lists_its_regular_files_only(tmp_path: Path) -> None:
+    (tmp_path / "b.log").write_text("b")
+    (tmp_path / "a.log").write_text("a")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "deep.log").write_text("d")
+    (tmp_path / "link.log").symlink_to(tmp_path / "a.log")
+    os.mkfifo(tmp_path / "fifo.log")
+    assert sorted(file_names(tmp_path, 10)) == ["a.log", "b.log"]
+
+
+def test_a_folder_is_listed_only_up_to_its_cap(tmp_path: Path) -> None:
+    for i in range(3):
+        (tmp_path / f"{i}.log").write_text("x")
+    assert len(file_names(tmp_path, 3)) == 3
+    (tmp_path / "sub").mkdir()  # every entry counts toward the cap, not only files
+    with pytest.raises(TooManyEntriesError):
+        file_names(tmp_path, 3)
+
+
+def test_listing_a_missing_folder_or_a_file_fails(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        file_names(tmp_path / "missing", 10)
+    (tmp_path / "file").write_text("x")
+    with pytest.raises(NotADirectoryError):
+        file_names(tmp_path / "file", 10)

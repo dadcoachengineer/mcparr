@@ -1,0 +1,530 @@
+"""Recyclarr (PRD sections 4 and 5): its last sync, read from its log files.
+
+Recyclarr (MIT; read 2026-12-16 at v9.1.0, v8.8.1 and v7.4.0) has no API that MCParr uses: what a
+sync did is in its debug log, a text file of one record a line::
+
+    [<time> <LVL>] [<scope>: ]<message>
+
+with ``LVL`` one of VRB, DBG, INF, WRN, ERR, FTL, and string values written as they are (Serilog
+Expressions' ``{@m}``). The ``.verbose.log`` beside each debug log holds HTTP bodies: it is never
+read. There are two layouts:
+
+- ``logs/server/recyclarr-server_<yyyy-MM-dd_HH-mm-ss>.debug.log`` (v9; ``ServerLogger.cs``), one
+  file for each server process, which can hold many sync jobs and other server records. The time
+  is ``yyyy-MM-dd HH:mm:ss``. Jobs never overlap (one worker; ``SyncJobQueueRegistration.cs``).
+  When a job ends, ``SyncResultLogger`` writes ``Sync job <guid> completed with status <status>``
+  and then, for each instance, ``Sync instance <name> (<Sonarr|Radarr>) completed with status
+  <status> for job <guid>``, and may then log ``Failed to send notification``. A job's live records
+  come before: for each instance, scoped with its name, ``Processing <Sonarr|Radarr> server
+  <name>``, the counts, and ``Completed at <date>``. A job that times out, is canceled or faults
+  outside its instances logs no job line, only an error naming it (``SyncJobExecution.cs``): that
+  ends a job too, reported as such.
+- ``logs/cli/recyclarr_<yyyy-MM-dd_HH-mm-ss>.debug.log`` (v7 and v8;
+  ``FileLogSinkConfigurator.cs``), one file for each run of a command, so one sync at most. The
+  time is ``HH:mm:ss``, so the date comes from the file's name. ``Processing ...`` starts each
+  instance (unscoped and at DBG in v7, unscoped up to v8.3, scoped from v8.4, where every record
+  of an instance is). A run that ends normally logs ``Cleaning up logs using max files of <n>``;
+  one that fails logs ``Exiting due to fatal error`` (and the error's message), and one that is
+  stopped, in v7 only, ``Exiting due to signal interrupt``. Nothing in the file says whether an
+  instance failed but its ERR records.
+
+The counts are Recyclarr's own messages (``CustomFormatTransactionLogger``,
+``QualityProfileLogger``, ``QualitySizeSyncOperation``, the media naming and management
+pipelines). ``Completed at`` carries a date in the server's locale, so only the record's own time
+is used. Instance names, and warning and error text (which can relay Sonarr's or Radarr's own), are
+redacted and fenced.
+
+No log says whether a run was a preview (``sync --preview``, or a v9 job started with preview
+through Recyclarr's API; scheduled v9 jobs never are, ``ScheduledSyncTrigger.cs``): a preview is
+reported as a sync, with no counts from v8 on, and in v7 with the custom format counts it would
+have made (``CustomFormatPreviewPhase.cs``).
+
+The log is split on "\\n" only, so a line separator in a message makes no record. But Serilog writes
+the rest of a message that holds a newline as lines of their own, with no prefix: text Recyclarr
+relays (an error Sonarr or Radarr returns, an exception's message) that held a newline and a whole
+record could add that record. That text comes from the administrator's own services and from the
+guides Recyclarr syncs, not from a torrent or a title; a sync's counts and statuses are only as
+trustworthy as those.
+
+MCParr lists the ``server`` and ``cli`` folders of the ``logs`` folder the administrator names in
+the instance's options (on a read-only mount), reads the end (:data:`TAIL_BYTES`) of the newest
+debug logs there, at most :data:`MAX_FILES` in each (as many as Recyclarr keeps), and reports the
+sync that finished last.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Annotated, Final, Literal
+
+import anyio.to_thread
+from pydantic import BaseModel, ConfigDict, Field
+
+from mcparr.config import KindSchema
+from mcparr.files import file_names, read_tail
+from mcparr.kinds.base import ServiceKind
+from mcparr.kinds.common import InstanceInput, choose_instance, text, word
+from mcparr.kinds.logtext import lines
+from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
+
+KIND: Final = "recyclarr"
+TAIL_BYTES: Final = 2 * 1024 * 1024
+MAX_ENTRIES: Final = 1000
+MAX_FILES: Final = 10  # as many as Recyclarr keeps of each (its janitor's default)
+MAX_INSTANCES: Final = 20
+MAX_PROBLEMS: Final = 10
+
+type Source = Literal["server", "cli"]
+type Ended = Literal["completed", "fatal", "interrupted", "timed_out", "canceled", "faulted"]
+type Level = Literal["warning", "error", "fatal"]
+_LEVELS: Final[dict[str, Level]] = {"WRN": "warning", "ERR": "error", "FTL": "fatal"}
+_RANK: Final[dict[Level, int]] = {"fatal": 0, "error": 1, "warning": 2}
+
+_DATE: Final = r"[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])"
+_STAMP: Final = rf"({_DATE})_([01][0-9]|2[0-3])-([0-5][0-9])-([0-5][0-9])"
+_SERVER_FILE: Final = re.compile(rf"recyclarr-server_{_STAMP}\.debug\.log")
+_CLI_FILE: Final = re.compile(rf"recyclarr_{_STAMP}\.debug\.log")
+_LEVEL: Final = r"(VRB|DBG|INF|WRN|ERR|FTL)"
+_CLOCK: Final = r"((?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9])"
+_SERVER_LINE: Final = re.compile(rf"\[({_DATE}) {_CLOCK} {_LEVEL}\] (.*)")
+_CLI_LINE: Final = re.compile(rf"\[{_CLOCK} {_LEVEL}\] (.*)")
+
+_GUID: Final = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+_JOB: Final = re.compile(rf"Sync job ({_GUID}) completed with status ([A-Za-z]{{1,20}})")
+# A record logged with an exception ends with ": <its message>" (LogSetup's template).
+_EXCEPTION: Final = r"(?:: .*)?"
+_REFERENCE: Final = r"[0-9a-f]{32}"
+# A job that ends without a job line (SyncJobExecution.RunWithTimeLimitAsync).
+_UNFINISHED: Final[tuple[tuple[re.Pattern[str], Ended], ...]] = (
+    (
+        re.compile(
+            rf"Sync job {_GUID} exceeded the [0-9.,]{{1,12}}-minute limit "
+            rf"\(server\.sync_timeout\) and was canceled \({_REFERENCE}\){_EXCEPTION}"
+        ),
+        "timed_out",
+    ),
+    (re.compile(rf"Sync job {_GUID} was canceled \({_REFERENCE}\){_EXCEPTION}"), "canceled"),
+    (re.compile(rf"Unexpected sync job fault {_REFERENCE}{_EXCEPTION}"), "faulted"),
+)
+_PROCESSING: Final = re.compile(
+    r"(?:(?P<scope>.{1,100}?): )?Processing (?P<service>Sonarr|Radarr) server (?P<name>.{1,100})"
+)
+_COMPLETED: Final = re.compile(r"Completed at .{1,60}")
+_COUNTS: Final = (
+    (re.compile(r"Created ([0-9]{1,9}) New Custom Formats"), "custom_formats_created"),
+    (re.compile(r"Updated ([0-9]{1,9}) Existing Custom Formats"), "custom_formats_updated"),
+    (re.compile(r"Deleted ([0-9]{1,9}) Custom Formats"), "custom_formats_deleted"),
+    (re.compile(r"Created ([0-9]{1,9}) Profiles: .*"), "profiles_created"),
+    (re.compile(r"Updated ([0-9]{1,9}) Profiles: .*"), "profiles_updated"),
+    (
+        re.compile(r"Total of ([0-9]{1,9}) sizes were synced for quality definition .+"),
+        "sizes_synced",
+    ),
+)
+_UPDATED: Final = {
+    "Media naming has been updated": "media_naming_updated",
+    "Media management has been updated": "media_management_updated",
+}
+_ENDED: Final[tuple[tuple[re.Pattern[str], Ended], ...]] = (
+    (re.compile(r"Cleaning up logs using max files of [0-9]{1,6}"), "completed"),
+    (re.compile(rf"Exiting due to fatal error{_EXCEPTION}"), "fatal"),
+    (re.compile(r"Exiting due to signal interrupt"), "interrupted"),
+)
+
+
+class Options(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    logs_folder: Annotated[
+        str,
+        Field(
+            min_length=2,
+            max_length=1024,
+            pattern=r"^/[^\x00-\x1f\x7f]*$",
+            title="Logs folder",
+            description=(
+                "The absolute path of Recyclarr's logs folder on a read-only mount: logs in its "
+                "config directory (/config/logs in its container). MCParr reads the debug logs in "
+                "its server folder (v9) and cli folder (v7 and v8)"
+            ),
+        ),
+    ]
+
+
+SCHEMA: Final = KindSchema(
+    name=KIND,
+    credential_parts=frozenset(),
+    required_parts=frozenset(),
+    options=Options,
+    url_required=False,
+)
+
+
+def paths(options: BaseModel) -> list[Path]:
+    if not isinstance(options, Options):
+        raise TypeError("not Recyclarr's options")
+    return [Path(options.logs_folder)]
+
+
+@dataclass(frozen=True)
+class _Line:
+    time: str  # ISO 8601, Recyclarr's local time
+    level: str
+    message: str
+
+
+def _server_lines(content: bytes, cut: bool) -> list[_Line]:
+    out = []
+    for line in lines(content, cut):
+        if (m := _SERVER_LINE.fullmatch(line.removesuffix("\r"))) is not None:
+            out.append(_Line(f"{m.group(1)}T{m.group(2)}", m.group(3), m.group(4)))
+    return out
+
+
+def _cli_lines(content: bytes, cut: bool, began: dt.datetime) -> list[_Line]:
+    """Records with no date get the file's: a time earlier than the last one is the next day."""
+    out = []
+    day, last = began.date(), began.time()
+    for line in lines(content, cut):
+        if (m := _CLI_LINE.fullmatch(line.removesuffix("\r"))) is None:
+            continue
+        clock = dt.time.fromisoformat(m.group(1))
+        if clock < last:
+            day += dt.timedelta(days=1)
+        last = clock
+        out.append(_Line(f"{day.isoformat()}T{m.group(1)}", m.group(2), m.group(3)))
+    return out
+
+
+class InstanceSync(ToolItem):
+    name: str
+    service: Literal["sonarr", "radarr"]
+    status: str | None = Field(description="Its status for the job (v9 only)")
+    completed: bool = Field(description="True if it logged 'Completed at': its pipelines all ran")
+    custom_formats_created: int = 0
+    custom_formats_updated: int = 0
+    custom_formats_deleted: int = 0
+    profiles_created: int = 0
+    profiles_updated: int = 0
+    sizes_synced: int = Field(default=0, description="Quality sizes changed")
+    media_naming_updated: bool = False
+    media_management_updated: bool = False
+    warnings: int = 0
+    errors: int = Field(default=0, description="Errors and fatal errors")
+
+
+class Problem(ToolItem):
+    level: Level
+    message: str
+
+
+class Sync(ToolItem):
+    source: Source = Field(description="server: a v9 server log; cli: a v7 or v8 run's log")
+    started: str | None = Field(description="Recyclarr's local time, if known")
+    finished: str
+    status: str | None = Field(
+        description="The job's status (v9 only): Succeeded, Partial, Failed or Blocked"
+    )
+    ended: Ended | None = Field(
+        description="How the run ended. cli: completed (with or without failed instances), fatal "
+        "or interrupted (v7), or null if the log does not say. server: timed_out, canceled or "
+        "faulted for a job that ended with no status (then status is null), else null"
+    )
+    instances: list[InstanceSync]
+    more_instances: bool
+    warnings: int
+    errors: int
+    problems: list[Problem] = Field(description="Its errors first, then its warnings, as logged")
+    more_problems: bool
+
+
+class LastRun(ToolOutput):
+    instance: str
+    last_sync: Sync | None = Field(description="The sync that finished last, or null")
+    files_read: int
+
+    def text(self) -> str:
+        if (sync := self.last_sync) is None:
+            return f"{KIND} {self.instance}: no sync found in its newest logs"
+        state = f"status {sync.status}" if sync.status else f"ended {sync.ended or 'unknown'}"
+        out = [
+            f"{KIND} {self.instance}: last sync finished {sync.finished} ({state}); "
+            f"{sync.warnings} warnings, {sync.errors} errors"
+        ]
+        for i in sync.instances:
+            out.append(
+                f"{i.name} ({i.service}): custom formats +{i.custom_formats_created} "
+                f"~{i.custom_formats_updated} -{i.custom_formats_deleted}; profiles "
+                f"+{i.profiles_created} ~{i.profiles_updated}; sizes {i.sizes_synced}"
+                + ("" if i.completed else "; did not complete")
+            )
+        out.extend(f"{p.level}: {p.message}" for p in sync.problems)
+        return "\n".join(out)
+
+
+@dataclass
+class _Instance:
+    name: str
+    service: Literal["sonarr", "radarr"]
+    status: str | None = None
+    completed: bool = False
+    counts: dict[str, int] = field(default_factory=dict)
+    updated: set[str] = field(default_factory=set)
+    warnings: int = 0
+    errors: int = 0
+
+
+def _instances(records: list[_Line]) -> dict[str, _Instance]:
+    """Each instance's records: those scoped with its name, and (v7) the unscoped records after
+    its unscoped ``Processing`` record."""
+    found: dict[str, _Instance] = {}
+    current: _Instance | None = None
+    for record in records:
+        processing = _PROCESSING.fullmatch(record.message)
+        if processing is not None and processing.group("scope") in (None, processing.group("name")):
+            name = processing.group("name")
+            service: Literal["sonarr", "radarr"] = (
+                "sonarr" if processing.group("service") == "Sonarr" else "radarr"
+            )
+            instance = found.setdefault(name, _Instance(name, service))
+            # An unscoped Processing (v7) owns the unscoped records after it; a scoped one (v8,
+            # v9) owns only its scoped records.
+            current = instance if processing.group("scope") is None else None
+            continue
+        owner, message = _owner(record.message, found, current)
+        if owner is None:
+            continue
+        if record.level in ("ERR", "FTL"):
+            owner.errors += 1
+        elif record.level == "WRN":
+            owner.warnings += 1
+        elif record.level == "INF":
+            _count(owner, message)
+    return found
+
+
+def _owner(
+    message: str, found: dict[str, _Instance], current: _Instance | None
+) -> tuple[_Instance | None, str]:
+    """The instance a record belongs to, and its message without the instance's scope."""
+    for name, instance in sorted(found.items(), key=lambda item: -len(item[0])):
+        if message.startswith(f"{name}: "):
+            return instance, message[len(name) + 2 :]
+    return current, message
+
+
+def _count(owner: _Instance, message: str) -> None:
+    if _COMPLETED.fullmatch(message):
+        owner.completed = True
+    elif message in _UPDATED:
+        owner.updated.add(_UPDATED[message])
+    else:
+        for pattern, name in _COUNTS:
+            if (m := pattern.fullmatch(message)) is not None:
+                owner.counts[name] = owner.counts.get(name, 0) + int(m.group(1))
+                return
+
+
+def _problems(records: list[_Line]) -> list[tuple[Level, str]]:
+    found = [(_LEVELS[r.level], r.message) for r in records if r.level in _LEVELS]
+    return sorted(found, key=lambda p: _RANK[p[0]])  # stable: as logged within a level
+
+
+def _sync(
+    source: Source,
+    started: str | None,
+    finished: str,
+    status: str | None,
+    ended: Ended | None,
+    instances: dict[str, _Instance],
+    records: list[_Line],
+) -> Sync:
+    problems = _problems(records)
+    listed = list(instances.values())
+    return Sync(
+        source=source,
+        started=started,
+        finished=finished,
+        status=status,
+        ended=ended,
+        instances=[
+            InstanceSync(
+                name=text(KIND, "instance.name", i.name, max_length=100) or "",
+                service=i.service,
+                status=i.status,
+                completed=i.completed,
+                media_naming_updated="media_naming_updated" in i.updated,
+                media_management_updated="media_management_updated" in i.updated,
+                warnings=i.warnings,
+                errors=i.errors,
+                **i.counts,
+            )
+            for i in listed[:MAX_INSTANCES]
+        ],
+        more_instances=len(listed) > MAX_INSTANCES,
+        warnings=sum(1 for level, _ in problems if level == "warning"),
+        errors=sum(1 for level, _ in problems if level != "warning"),
+        problems=[
+            Problem(level=level, message=text(KIND, "problem.message", m, max_length=300) or "")
+            for level, m in problems[:MAX_PROBLEMS]
+        ],
+        more_problems=len(problems) > MAX_PROBLEMS,
+    )
+
+
+def _job_end(record: _Line) -> tuple[re.Match[str] | None, Ended | None] | None:
+    """A record that ends a v9 job: its job line, or a timeout, cancellation or fault."""
+    if (job := _JOB.fullmatch(record.message)) is not None:
+        return job, None
+    for pattern, state in _UNFINISHED:
+        if pattern.fullmatch(record.message):
+            return None, state
+    return None
+
+
+def parse_server(content: bytes, cut: bool) -> Sync | None:
+    """The last sync job in a part of a v9 server log, or None."""
+    records = _server_lines(content, cut)
+    ends = [(i, e) for i, r in enumerate(records) if (e := _job_end(r)) is not None]
+    if not ends:
+        return None
+    at, (job, ended) = ends[-1]
+    # Jobs never overlap, and each instance starts with a Processing record: the job's records
+    # run from its first one after the job before ended (which leaves out that job's results, a
+    # failed notification and the server's records between jobs) to its end.
+    since = ends[-2][0] + 1 if len(ends) > 1 else 0
+    first = next((i for i in range(since, at) if _PROCESSING.fullmatch(records[i].message)), at)
+    # A job that ended without a job line ended with an error: it is one of the job's.
+    last = at if job is not None else at + 1
+    live = records[first:last]
+    instances = _instances(live)
+    if job is not None:
+        status = re.compile(
+            rf"Sync instance (.{{1,100}}) \((?:Sonarr|Radarr)\) completed with status "
+            rf"([A-Za-z]{{1,20}}) for job {job.group(1)}"
+        )
+        for record in records[at + 1 :]:
+            if (m := status.fullmatch(record.message)) is not None and m.group(1) in instances:
+                instances[m.group(1)].status = word(m.group(2), max_length=20)
+    return _sync(
+        "server",
+        records[first].time if first < at else None,
+        records[at].time,
+        None if job is None else word(job.group(2), max_length=20),
+        ended,
+        instances,
+        live,
+    )
+
+
+def parse_cli(content: bytes, cut: bool, began: dt.datetime) -> Sync | None:
+    """The sync in a part of a v7 or v8 run's log, or None if the run was no sync."""
+    records = _cli_lines(content, cut, began)
+    instances = _instances(records)
+    if not instances:
+        return None
+    ended = next(
+        (
+            state
+            for r in reversed(records)
+            for pattern, state in _ENDED
+            if pattern.fullmatch(r.message)
+        ),
+        None,
+    )
+    return _sync("cli", began.isoformat(), records[-1].time, None, ended, instances, records)
+
+
+def _began(matched: re.Match[str]) -> dt.datetime | None:
+    """The time in a log's name, or None if it is no date (a 30 February)."""
+    day, hour, minute, second = matched.groups()
+    try:
+        return dt.datetime.fromisoformat(f"{day}T{hour}:{minute}:{second}")
+    except ValueError:
+        return None
+
+
+def _unreadable(instance: str, error: OSError) -> ToolError:
+    """The error names the error's type only: never the path, which is the administrator's."""
+    name = type(error).__name__
+    return ToolError(f"{KIND} instance {instance!r}: its logs cannot be read ({name})")
+
+
+def _newest(instance: str, folder: Path, pattern: re.Pattern[str]) -> list[tuple[str, dt.datetime]]:
+    """The newest debug logs in a folder, by the time in their names; none if it is absent."""
+    try:
+        names = file_names(folder, MAX_ENTRIES)
+    except FileNotFoundError:
+        return []
+    except OSError as error:
+        raise _unreadable(instance, error) from None
+    dated = [
+        (name, began)
+        for name in names
+        if (m := pattern.fullmatch(name)) is not None and (began := _began(m)) is not None
+    ]
+    return sorted(dated, key=lambda d: d[1], reverse=True)[:MAX_FILES]
+
+
+def _read(instance: str, folder: Path, name: str) -> tuple[bytes, bool]:
+    try:
+        return read_tail(folder / name, TAIL_BYTES)
+    except OSError as error:
+        raise _unreadable(instance, error) from None
+
+
+def find(instance: str, logs: Path) -> tuple[Sync | None, int]:
+    """The sync that finished last in the newest logs of both layouts, and how many were read."""
+    try:
+        file_names(logs, MAX_ENTRIES)  # the folder itself must be there, a folder, and readable
+    except OSError as error:
+        raise _unreadable(instance, error) from None
+    found: list[Sync] = []
+    read = 0
+    for folder, pattern in ((logs / "server", _SERVER_FILE), (logs / "cli", _CLI_FILE)):
+        for name, began in _newest(instance, folder, pattern):
+            content, cut = _read(instance, folder, name)
+            read += 1
+            sync = (
+                parse_server(content, cut)
+                if pattern is _SERVER_FILE
+                else parse_cli(content, cut, began)
+            )
+            if sync is not None:
+                found.append(sync)
+                break
+    return max(found, key=lambda s: s.finished, default=None), read
+
+
+async def last_run(context: ToolContext, arguments: InstanceInput) -> LastRun:
+    instance = choose_instance(context, KIND, arguments.instance)
+    [logs] = context.files(instance)
+    sync, read = await anyio.to_thread.run_sync(find, instance, logs)
+    return LastRun(instance=instance, last_sync=sync, files_read=read)
+
+
+TOOLS: Final = (
+    ToolSpec(
+        name="recyclarr_last_run",
+        title="Recyclarr last run",
+        description=(
+            "Recyclarr's last sync, from its logs: when it finished (Recyclarr's local time), its "
+            "status, and for each Sonarr or Radarr instance what it synced (custom formats "
+            "created, updated and deleted; quality profiles; quality sizes; media naming and "
+            "management) and whether it completed; with its warnings and errors. A v9 job that "
+            "timed out, was canceled or faulted is reported as such. Recyclarr's logs do not say "
+            "whether a run was a preview: one is reported as a sync."
+        ),
+        service=KIND,
+        input_model=InstanceInput,
+        output_model=LastRun,
+        run=last_run,
+    ),
+)
+
+RECYCLARR: Final = ServiceKind(
+    schema=SCHEMA, request_list=None, probe=None, tools=TOOLS, paths=paths
+)

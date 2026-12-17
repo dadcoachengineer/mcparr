@@ -1,0 +1,688 @@
+"""Recyclarr: its last sync, from the newest debug logs of a v9 server or a v7 or v8 run."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+from kind_harness import call, dumped
+from pydantic import ValidationError
+
+from mcparr.config import Instance
+from mcparr.kinds import KINDS
+from mcparr.kinds import recyclarr as rc
+from mcparr.kinds.recyclarr import RECYCLARR, LastRun, Options, paths
+from mcparr.tools.registry import ToolError
+from mcparr.web import instances as inst
+
+pytestmark = pytest.mark.anyio
+
+GUID = "0f8e6c2a-1b3d-4e5f-8a9b-0c1d2e3f4a5b"
+OTHER = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+FAKE_HEX = "0123456789abcdef0123456789abcdef"
+
+
+# --- Recyclarr's file formats (LogSetup.cs at v9.1.0; FileLogSinkConfigurator.cs at v7.4.0) -----
+
+
+def srv(time: str, level: str, message: str, day: str = "2026-12-16") -> str:
+    return f"[{day} {time} {level}] {message}"
+
+
+def cli(time: str, level: str, message: str) -> str:
+    return f"[{time} {level}] {message}"
+
+
+def job(guid: str = GUID, status: str = "Partial", hour: str = "03") -> list[str]:
+    """One v9 sync job of two instances, as the live records and SyncResultLogger write it."""
+    t = f"{hour}:00"
+    return [
+        srv(f"{t}:00", "INF", f"Scheduled sync at 12/16/2026 {t}:00 -05:00 queued as job {guid}"),
+        srv(f"{t}:01", "DBG", "Batch acquisition of 0 triggers"),
+        srv(f"{t}:06", "INF", "main: Processing Sonarr server main"),
+        srv(f"{t}:07", "DBG", "main: Sonarr Version: 4.0.16.2944"),
+        srv(f"{t}:09", "INF", "main: Created 2 New Custom Formats"),
+        srv(f"{t}:09", "INF", "main: Updated 1 Existing Custom Formats"),
+        srv(f"{t}:09", "INF", "main: Deleted 1 Custom Formats"),
+        srv(f"{t}:09", "INF", "main: Total of 4 custom formats were synced"),
+        srv(f"{t}:10", "INF", 'main: Updated 1 Profiles: ["WEB-1080p"]'),
+        srv(
+            f"{t}:10",
+            "INF",
+            "main: A total of 1 profiles were synced. 0 contain quality changes and 1 contain "
+            "updated scores",
+        ),
+        srv(f"{t}:10", "INF", "main: Total of 4 sizes were synced for quality definition series"),
+        srv(f"{t}:10", "INF", "main: Media naming has been updated"),
+        srv(f"{t}:11", "INF", f"main: Completed at 12/16/2026 {t}:11"),
+        srv(f"{t}:11", "INF", "4k: Processing Radarr server 4k"),
+        srv(f"{t}:12", "ERR", "4k: HTTP error: Recyclarr is unauthorized to talk to the service"),
+        srv(f"{t}:12", "WRN", "4k: Skipping QualityProfile: dependency CustomFormat failed"),
+        srv(f"{t}:12", "WRN", f"Sync job {guid} completed with status {status}"),
+        srv(
+            f"{t}:12",
+            "INF",
+            f"Sync instance main (Sonarr) completed with status Succeeded for job {guid}",
+        ),
+        srv(
+            f"{t}:12",
+            "INF",
+            f"Pipeline CustomFormat for main completed with status Succeeded for job {guid}",
+        ),
+        srv(
+            f"{t}:12",
+            "INF",
+            f'Pipeline change for main/CustomFormat: Create {{"Name":"x"}} (job {guid})',
+        ),
+        srv(
+            f"{t}:12",
+            "WRN",
+            f"Sync instance 4k (Radarr) completed with status Partial for job {guid}",
+        ),
+        srv(
+            f"{t}:12",
+            "WRN",
+            f"Pipeline QualityProfile for 4k completed with status Skipped for job {guid}",
+        ),
+    ]
+
+
+def v7_run() -> list[str]:
+    """A v7.4 run of two instances (unscoped; Processing at DBG), as in its public issues."""
+    return [
+        cli("23:58:44", "DBG", "Recyclarr Version: 7.4.1+Branch.master.Sha.0000000"),
+        cli("23:58:45", "DBG", "Processing Radarr server movies"),
+        cli("23:58:45", "DBG", "Radarr Version: 5.19.3.9730"),
+        cli("23:58:46", "INF", "Created 32 New Custom Formats"),
+        cli("23:58:46", "INF", "Total of 32 custom formats were synced"),
+        cli("23:58:47", "INF", 'Created 1 Profiles: ["HD Bluray + WEB"]'),
+        cli("23:58:47", "INF", "Total of 14 sizes were synced for quality definition movie"),
+        cli("23:58:48", "INF", "Completed at 12/16/2026 23:58:48"),
+        cli("23:59:59", "DBG", "Processing Sonarr server series"),
+        cli("00:00:01", "ERR", "HTTP error"),
+        cli("00:00:01", "ERR", "Reason: Recyclarr is unauthorized to talk to the service."),
+        cli("00:00:02", "DBG", "Cleaning up logs using max files of 20"),
+    ]
+
+
+def logs(
+    tmp_path: Path,
+    server: dict[str, list[str]] | None = None,
+    cli_: dict[str, list[str]] | None = None,
+) -> Path:
+    root = tmp_path / "logs"
+    root.mkdir(exist_ok=True)
+    for sub, files in (("server", server), ("cli", cli_)):
+        if files is None:
+            continue
+        (root / sub).mkdir(exist_ok=True)
+        for name, content in files.items():
+            (root / sub / name).write_text("\n".join(content) + "\n", encoding="utf-8")
+    return root
+
+
+SERVER_FILE = "recyclarr-server_2026-12-16_02-59-00.debug.log"
+CLI_FILE = "recyclarr_2026-12-16_23-58-44.debug.log"
+
+
+async def last_run(folder: Path, **arguments: Any) -> LastRun:
+    output, _ = await call(RECYCLARR, "recyclarr_last_run", {}, arguments, files=[folder])
+    assert isinstance(output, LastRun)
+    return output
+
+
+def fenced(field: str, value: str) -> str:
+    return f"<<untrusted:recyclarr.{field}>>{value}<</>>"
+
+
+# --- the kind -----------------------------------------------------------------------------------
+
+
+def test_recyclarr_is_a_file_kind_with_no_credential() -> None:
+    assert KINDS["recyclarr"] is RECYCLARR
+    assert RECYCLARR.schema.url_required is False
+    assert RECYCLARR.schema.credential_parts == frozenset()
+    assert RECYCLARR.request_list is None
+    assert RECYCLARR.probe is None
+    assert [t.name for t in RECYCLARR.tools] == ["recyclarr_last_run"]
+
+
+def test_the_logs_folder_is_its_one_path() -> None:
+    assert paths(Options(logs_folder="/mnt/recyclarr/logs")) == [Path("/mnt/recyclarr/logs")]
+    with pytest.raises(TypeError):
+        paths(KINDS["qbitmanage"].schema.options(log_file="/x/q.log"))
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {},
+        {"logs_folder": "logs"},
+        {"logs_folder": "/"},
+        {"logs_folder": "/a\nb"},
+        {"logs_folder": "/a", "x": 1},
+    ],
+)
+def test_bad_options_are_refused(options: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        Options(**options)
+
+
+def test_the_interface_test_checks_the_logs_folder(tmp_path: Path) -> None:
+    folder = logs(tmp_path)
+    instance = Instance(kind="recyclarr", name="main", options={"logs_folder": str(folder)})
+    assert inst.check_paths(RECYCLARR, instance).state == "ok"
+    gone = Instance(kind="recyclarr", name="main", options={"logs_folder": str(tmp_path / "no")})
+    assert inst.check_paths(RECYCLARR, gone).state == "error"
+
+
+# --- a v9 server log ----------------------------------------------------------------------------
+
+
+async def test_the_last_job_of_a_server_log(tmp_path: Path) -> None:
+    output = await last_run(logs(tmp_path, server={SERVER_FILE: job()}))
+    sync = output.last_sync
+    assert sync is not None
+    assert (sync.source, sync.status, sync.ended) == ("server", "Partial", None)
+    assert (sync.started, sync.finished) == ("2026-12-16T03:00:06", "2026-12-16T03:00:12")
+    main, uhd = sync.instances
+    assert main.name == fenced("instance.name", "main")
+    assert (main.service, main.status, main.completed) == ("sonarr", "Succeeded", True)
+    counts = (
+        main.custom_formats_created,
+        main.custom_formats_updated,
+        main.custom_formats_deleted,
+        main.profiles_created,
+        main.profiles_updated,
+        main.sizes_synced,
+    )
+    assert counts == (2, 1, 1, 0, 1, 4)
+    assert (main.media_naming_updated, main.media_management_updated) == (True, False)
+    assert (main.warnings, main.errors) == (0, 0)
+    assert uhd.name == fenced("instance.name", "4k")
+    assert (uhd.service, uhd.status, uhd.completed, uhd.warnings, uhd.errors) == (
+        "radarr",
+        "Partial",
+        False,
+        1,
+        1,
+    )
+    assert (sync.warnings, sync.errors) == (1, 1)
+    assert [p.level for p in sync.problems] == ["error", "warning"]
+    assert sync.problems[0].message == fenced(
+        "problem.message", "4k: HTTP error: Recyclarr is unauthorized to talk to the service"
+    )
+    assert output.files_read == 1
+    assert "last sync finished 2026-12-16T03:00:12 (status Partial)" in output.text()
+    assert "did not complete" in output.text()
+
+
+async def test_only_the_last_jobs_records_are_counted(tmp_path: Path) -> None:
+    content = [*job(OTHER, "Succeeded", hour="02"), *job(GUID, "Succeeded", hour="03")]
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert sync.started == "2026-12-16T03:00:06"
+    assert sync.instances[0].custom_formats_created == 2
+    assert (sync.warnings, sync.errors) == (1, 1)
+
+
+async def test_a_job_starts_at_its_first_instance_not_when_it_was_queued(tmp_path: Path) -> None:
+    # A job queued while the one before ran waits: its queued record is not its start.
+    content = [*job(OTHER, "Succeeded", hour="02"), *job(GUID, "Succeeded", hour="03")]
+    queued = content.pop(len(job()))
+    content.insert(3, queued)
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert sync.started == "2026-12-16T03:00:06"
+
+
+async def test_instance_results_of_another_job_are_not_this_jobs(tmp_path: Path) -> None:
+    content = [line.replace(f"for job {GUID}", f"for job {OTHER}") for line in job()]
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert [i.status for i in sync.instances] == [None, None]
+
+
+async def test_a_server_log_with_no_job_yet_leads_to_the_one_before(tmp_path: Path) -> None:
+    newest = [srv("09:19:24", "INF", "Quartz Scheduler created")]
+    files = {SERVER_FILE: job(), "recyclarr-server_2026-12-17_09-19-05.debug.log": newest}
+    output = await last_run(logs(tmp_path, server=files))
+    assert output.last_sync is not None
+    assert output.last_sync.finished == "2026-12-16T03:00:12"
+    assert output.files_read == 2
+
+
+async def test_only_the_newest_files_are_read(tmp_path: Path) -> None:
+    empty = [srv("09:00:00", "INF", "Quartz Scheduler created")]
+    files = {
+        f"recyclarr-server_2026-12-2{i}_00-00-00.debug.log": empty for i in range(rc.MAX_FILES)
+    }
+    files[SERVER_FILE] = job()  # older than all of them
+    output = await last_run(logs(tmp_path, server=files))
+    assert output.last_sync is None
+    assert output.files_read == rc.MAX_FILES
+
+
+async def test_server_noise_in_a_job_is_not_an_instances(tmp_path: Path) -> None:
+    content = job()
+    content.insert(
+        6, srv("03:00:08", "INF", "Executing endpoint 'HTTP: GET /api/v1/config-templates'")
+    )
+    content.insert(
+        6, srv("03:00:08", "INF", "QualityProfile: Retrieved 39 Radarr quality profiles")
+    )
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert len(sync.instances) == 2
+
+
+# --- a v7 or v8 run's log -----------------------------------------------------------------------
+
+
+async def test_a_v7_run(tmp_path: Path) -> None:
+    output = await last_run(logs(tmp_path, cli_={CLI_FILE: v7_run()}))
+    sync = output.last_sync
+    assert sync is not None
+    assert (sync.source, sync.status, sync.ended) == ("cli", None, "completed")
+    # The date comes from the file's name; a time earlier than the last is the next day.
+    assert (sync.started, sync.finished) == ("2026-12-16T23:58:44", "2026-12-17T00:00:02")
+    movies, series = sync.instances
+    assert movies.name == fenced("instance.name", "movies")
+    assert (movies.service, movies.completed, movies.custom_formats_created) == ("radarr", True, 32)
+    assert (movies.profiles_created, movies.sizes_synced) == (1, 14)
+    assert (series.service, series.completed, series.errors) == ("sonarr", False, 2)
+    assert sync.errors == 2
+
+
+async def test_a_v8_run_is_scoped(tmp_path: Path) -> None:
+    content = [
+        cli("11:07:51", "INF", "sonarr_main: Processing Sonarr server sonarr_main"),
+        cli("11:07:51", "INF", "sonarr_main: All custom formats are already up to date!"),
+        cli("11:07:51", "INF", "sonarr_main: Updated 3 Existing Custom Formats"),
+        cli("11:07:51", "INF", "sonarr_main: Completed at 02/23/2026 11:07:51"),
+        cli("11:07:52", "INF", "Updated 9 Existing Custom Formats"),  # no instance's scope
+    ]
+    name = "recyclarr_2026-12-16_11-07-50.debug.log"
+    sync = (await last_run(logs(tmp_path, cli_={name: content}))).last_sync
+    assert sync is not None
+    [only] = sync.instances
+    assert (only.custom_formats_updated, only.completed) == (3, True)
+    assert sync.ended is None
+
+
+@pytest.mark.parametrize(
+    ("last", "ended"),
+    [
+        (cli("00:00:02", "ERR", "Exiting due to fatal error: Sonarr said no"), "fatal"),
+        (cli("00:00:02", "INF", "Exiting due to signal interrupt"), "interrupted"),
+    ],
+)
+async def test_how_a_run_ended(tmp_path: Path, last: str, ended: str) -> None:
+    content = [*v7_run()[:-1], last]
+    sync = (await last_run(logs(tmp_path, cli_={CLI_FILE: content}))).last_sync
+    assert sync is not None
+    assert sync.ended == ended
+
+
+async def test_a_run_of_another_command_is_not_a_sync(tmp_path: Path) -> None:
+    other = [cli("09:00:00", "DBG", "Recyclarr Version: 7.4.1"), cli("09:00:01", "INF", "Listing")]
+    files = {CLI_FILE: v7_run(), "recyclarr_2026-12-17_09-00-00.debug.log": other}
+    output = await last_run(logs(tmp_path, cli_=files))
+    assert output.last_sync is not None
+    assert output.last_sync.started == "2026-12-16T23:58:44"
+    assert output.files_read == 2
+
+
+async def test_the_later_of_a_server_and_a_cli_sync_is_returned(tmp_path: Path) -> None:
+    older_cli = {"recyclarr_2026-12-15_04-00-00.debug.log": v7_run()}
+    output = await last_run(logs(tmp_path, server={SERVER_FILE: job()}, cli_=older_cli))
+    assert output.last_sync is not None
+    assert output.last_sync.source == "server"
+    output = await last_run(logs(tmp_path, cli_={CLI_FILE: v7_run()}))
+    assert output.last_sync is not None
+    assert output.last_sync.source == "cli"  # 2026-12-17 beats the server's 2026-12-16
+
+
+# --- files and folders --------------------------------------------------------------------------
+
+
+async def test_no_logs_yet(tmp_path: Path) -> None:
+    output = await last_run(logs(tmp_path))
+    assert (output.last_sync, output.files_read) == (None, 0)
+    assert "no sync found" in output.text()
+
+
+async def test_other_names_and_kinds_of_entry_are_not_read(tmp_path: Path) -> None:
+    folder = logs(tmp_path, server={"recyclarr-server_2026-12-16_02-59-00.verbose.log": job()})
+    (folder / "server" / "recyclarr-server_2026-12-17_00-00-00.debug.log").mkdir()
+    os.mkfifo(folder / "server" / "recyclarr-server_2026-12-18_00-00-00.debug.log")
+    (folder / "server" / "notes.debug.log").write_text("\n".join(job()))
+    output = await last_run(folder)
+    assert (output.last_sync, output.files_read) == (None, 0)
+
+
+async def test_an_unreadable_folder_is_an_error_without_its_path(tmp_path: Path) -> None:
+    with pytest.raises(ToolError) as raised:
+        await last_run(tmp_path / "secret-dir")
+    assert "FileNotFoundError" in str(raised.value)
+    assert "secret-dir" not in str(raised.value)
+    folder = logs(tmp_path)
+    (folder / "server").write_text("not a folder")
+    with pytest.raises(ToolError, match="NotADirectoryError"):
+        await last_run(folder)
+
+
+async def test_a_folder_with_too_many_entries_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rc, "MAX_ENTRIES", 2)
+    folder = logs(tmp_path, server={f"x{i}": [] for i in range(3)})
+    with pytest.raises(ToolError, match="TooManyEntriesError"):
+        await last_run(folder)
+
+
+async def test_only_the_end_of_a_log_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = "\n".join(job()) + "\n"
+    monkeypatch.setattr(rc, "TAIL_BYTES", len(body.encode()) + 3)
+    early = srv("01:00:00", "INF", "main: Processing Sonarr server early")
+    folder = logs(tmp_path, server={SERVER_FILE: [early, *job()]})
+    sync = (await last_run(folder)).last_sync
+    assert sync is not None
+    assert [i.name for i in sync.instances] == [fenced("instance.name", n) for n in ("main", "4k")]
+
+
+# --- untrusted text -----------------------------------------------------------------------------
+
+
+async def test_a_problem_is_redacted_and_fenced(tmp_path: Path) -> None:
+    content = job()
+    content.insert(15, srv("03:00:12", "ERR", f"4k: Reason: key {FAKE_HEX} refused"))
+    output = await last_run(logs(tmp_path, server={SERVER_FILE: content}))
+    assert FAKE_HEX not in dumped(output)
+    assert output.last_sync is not None
+    assert all(
+        p.message.startswith("<<untrusted:recyclarr.problem.message>>")
+        for p in output.last_sync.problems
+    )
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x85", "\x1c", "\x0b", "\x0c"])
+async def test_a_message_cannot_forge_a_record_with_a_line_separator(
+    tmp_path: Path, separator: str
+) -> None:
+    forged = separator + srv("04:00:00", "WRN", f"Sync job {OTHER} completed with status Succeeded")
+    content = [*job(), srv("03:30:00", "ERR", "Reason: bad" + forged)]
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert sync.finished == "2026-12-16T03:00:12"
+
+
+async def test_crlf_line_ends(tmp_path: Path) -> None:
+    folder = logs(tmp_path)
+    (folder / "cli").mkdir()
+    (folder / "cli" / CLI_FILE).write_text("\r\n".join(v7_run()) + "\r\n", encoding="utf-8")
+    sync = (await last_run(folder)).last_sync
+    assert sync is not None
+    assert (sync.ended, sync.instances[0].custom_formats_created) == ("completed", 32)
+
+
+async def test_instances_and_problems_are_bounded(tmp_path: Path) -> None:
+    content = []
+    for i in range(rc.MAX_INSTANCES + 2):
+        content.append(cli("10:00:00", "DBG", f"Processing Sonarr server s{i}"))
+        content.append(cli("10:00:01", "ERR", f"error {i}"))
+    name = "recyclarr_2026-12-16_10-00-00.debug.log"
+    sync = (await last_run(logs(tmp_path, cli_={name: content}))).last_sync
+    assert sync is not None
+    assert (len(sync.instances), sync.more_instances) == (rc.MAX_INSTANCES, True)
+    assert (len(sync.problems), sync.more_problems) == (rc.MAX_PROBLEMS, True)
+    assert sync.errors == rc.MAX_INSTANCES + 2
+
+
+async def test_an_instance_is_chosen_by_name(tmp_path: Path) -> None:
+    folder = logs(tmp_path, server={SERVER_FILE: job()})
+    output, _ = await call(
+        RECYCLARR, "recyclarr_last_run", {}, {"instance": "b"}, instances=("a", "b"), files=[folder]
+    )
+    assert isinstance(output, LastRun)
+    assert output.instance == "b"
+    with pytest.raises(ToolError):
+        await call(RECYCLARR, "recyclarr_last_run", {}, {}, instances=("a", "b"), files=[folder])
+
+
+def test_the_documented_limits() -> None:
+    """The README names these limits."""
+    assert rc.TAIL_BYTES == 2 * 1024 * 1024
+    assert (rc.MAX_FILES, rc.MAX_ENTRIES) == (10, 1000)
+    assert (rc.MAX_INSTANCES, rc.MAX_PROBLEMS) == (20, 10)
+
+
+async def test_a_log_that_cannot_be_opened_is_an_error(tmp_path: Path) -> None:
+    folder = logs(tmp_path, server={SERVER_FILE: job()})
+    log = folder / "server" / SERVER_FILE
+    log.chmod(0)
+    try:
+        with pytest.raises(ToolError, match="PermissionError"):
+            await last_run(folder)
+    finally:
+        log.chmod(0o644)
+
+
+async def test_a_server_log_with_crlf_line_ends(tmp_path: Path) -> None:
+    folder = logs(tmp_path)
+    (folder / "server").mkdir()
+    (folder / "server" / SERVER_FILE).write_text("\r\n".join(job()) + "\r\n", encoding="utf-8")
+    sync = (await last_run(folder)).last_sync
+    assert sync is not None
+    assert (sync.status, sync.instances[0].custom_formats_created) == ("Partial", 2)
+
+
+async def test_the_last_jobs_problems_leave_out_the_job_before(tmp_path: Path) -> None:
+    content = [*job(OTHER, "Partial", hour="02"), *job(GUID, "Succeeded", hour="03")]
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert (sync.warnings, sync.errors) == (1, 1)  # not the earlier job's Partial results
+
+
+async def test_a_fatal_record_is_an_error(tmp_path: Path) -> None:
+    content = job()
+    content.insert(14, srv("03:00:12", "FTL", "4k: fatal"))
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert sync.instances[1].errors == 2
+    assert [p.level for p in sync.problems] == ["fatal", "error", "warning"]
+
+
+async def test_errors_come_before_warnings(tmp_path: Path) -> None:
+    content = job()
+    content[14], content[15] = content[15], content[14]  # the warning logged first
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert [p.level for p in sync.problems] == ["error", "warning"]
+
+
+async def test_counts_are_read_only_at_info_and_summed(tmp_path: Path) -> None:
+    content = job()
+    content.insert(5, srv("03:00:09", "DBG", "main: Created 50 New Custom Formats"))
+    content.insert(
+        5, srv("03:00:10", "INF", "main: Total of 3 sizes were synced for quality definition anime")
+    )
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert (sync.instances[0].custom_formats_created, sync.instances[0].sizes_synced) == (2, 7)
+
+
+async def test_a_processing_record_scoped_with_another_name_is_no_instance(tmp_path: Path) -> None:
+    content = job()
+    content.insert(2, srv("03:00:05", "INF", "main: Processing Sonarr server other"))
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert len(sync.instances) == 2
+
+
+async def test_a_result_for_an_instance_that_did_not_run_adds_none(tmp_path: Path) -> None:
+    content = [
+        *job(),
+        srv(
+            "03:00:12",
+            "INF",
+            f"Sync instance ghost (Sonarr) completed with status Failed for job {GUID}",
+        ),
+    ]
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert len(sync.instances) == 2
+
+
+async def test_exactly_as_many_instances_as_shown_is_not_more(tmp_path: Path) -> None:
+    content = [
+        cli("10:00:00", "DBG", f"Processing Sonarr server s{i}") for i in range(rc.MAX_INSTANCES)
+    ]
+    name = "recyclarr_2026-12-16_10-00-00.debug.log"
+    sync = (await last_run(logs(tmp_path, cli_={name: content}))).last_sync
+    assert sync is not None
+    assert (len(sync.instances), sync.more_instances) == (rc.MAX_INSTANCES, False)
+
+
+async def test_reading_stops_at_the_newest_file_with_a_sync(tmp_path: Path) -> None:
+    files = {
+        "recyclarr-server_2026-12-17_09-19-05.debug.log": [
+            srv("09:19:24", "INF", "Quartz Scheduler created")
+        ],
+        SERVER_FILE: job(),
+        "recyclarr-server_2026-12-15_00-00-00.debug.log": job(OTHER, hour="01"),
+    }
+    output = await last_run(logs(tmp_path, server=files))
+    assert output.files_read == 2
+
+
+# --- what lies between v9 jobs, and jobs that end with no job line (SyncJobExecution.cs) -------
+
+TIMEOUT = (
+    f"Sync job {GUID} exceeded the 60-minute limit (server.sync_timeout) and was canceled "
+    f"({FAKE_HEX}): A task was canceled."
+)
+
+
+async def test_records_after_a_jobs_results_are_not_the_next_jobs(tmp_path: Path) -> None:
+    first = job(OTHER, "Failed", hour="02")
+    after = [
+        srv("02:00:12", "ERR", f"Sync job {OTHER} completed with fault {FAKE_HEX}"),
+        srv("02:00:13", "WRN", "Failed to send notification: Response status code 500"),
+        srv("02:30:00", "WRN", "Quartz misfire: the trigger was late"),
+    ]
+    content = [*first, *after, *job(GUID, "Partial", hour="03")]
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert (sync.status, sync.warnings, sync.errors) == ("Partial", 1, 1)
+    assert all("notification" not in p.message and OTHER not in p.message for p in sync.problems)
+
+
+@pytest.mark.parametrize(
+    ("end", "ended"),
+    [
+        (srv("04:00:30", "ERR", TIMEOUT), "timed_out"),
+        (
+            srv(
+                "04:00:30",
+                "INF",
+                f"Sync job {GUID} was canceled ({FAKE_HEX}): The operation was canceled.",
+            ),
+            "canceled",
+        ),
+        (srv("04:00:30", "ERR", f"Unexpected sync job fault {FAKE_HEX}: boom"), "faulted"),
+    ],
+)
+async def test_a_job_with_no_job_line_is_reported_as_it_ended(
+    tmp_path: Path, end: str, ended: str
+) -> None:
+    unfinished = [
+        srv("04:00:05", "INF", "main: Processing Sonarr server main"),
+        srv("04:00:06", "INF", "main: Created 7 New Custom Formats"),
+        end,
+    ]
+    content = [*job(OTHER, "Succeeded", hour="03"), *unfinished]
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert (sync.status, sync.ended) == (None, ended)
+    assert (sync.started, sync.finished) == ("2026-12-16T04:00:05", "2026-12-16T04:00:30")
+    [main] = sync.instances
+    assert (main.custom_formats_created, main.completed, main.status) == (7, False, None)
+    if ended != "canceled":  # logged at INF
+        assert sync.errors == 1
+
+
+async def test_a_job_after_one_that_timed_out_has_only_its_own_records(tmp_path: Path) -> None:
+    timed_out = [
+        srv("02:30:05", "INF", "main: Processing Sonarr server main"),
+        srv("02:30:06", "INF", "main: Created 7 New Custom Formats"),
+        srv("02:59:59", "ERR", TIMEOUT.replace(GUID, OTHER)),
+    ]
+    content = [*job(OTHER, "Succeeded", hour="02"), *timed_out, *job(GUID, "Partial", hour="03")]
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert (sync.status, sync.ended, sync.started) == ("Partial", None, "2026-12-16T03:00:06")
+    assert sync.instances[0].custom_formats_created == 2
+    assert sync.errors == 1
+
+
+async def test_a_job_with_no_instance_has_no_start(tmp_path: Path) -> None:
+    content = [srv("04:00:30", "ERR", f"Unexpected sync job fault {FAKE_HEX}")]
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert (sync.started, sync.ended, sync.instances, sync.errors) == (None, "faulted", [], 1)
+
+
+async def test_the_last_end_marker_of_a_run_is_how_it_ended(tmp_path: Path) -> None:
+    content = [*v7_run(), cli("00:00:03", "ERR", "Exiting due to fatal error: late")]
+    sync = (await last_run(logs(tmp_path, cli_={CLI_FILE: content}))).last_sync
+    assert sync is not None
+    assert sync.ended == "fatal"
+
+
+async def test_an_instance_name_with_a_colon_keeps_its_records(tmp_path: Path) -> None:
+    content = [
+        cli("11:07:51", "INF", "a: Processing Radarr server a"),
+        cli("11:07:51", "INF", "a: Created 1 New Custom Formats"),
+        cli("11:07:52", "INF", "a: b: Processing Sonarr server a: b"),
+        cli("11:07:52", "INF", "a: b: Created 4 New Custom Formats"),
+    ]
+    name = "recyclarr_2026-12-16_11-07-50.debug.log"
+    sync = (await last_run(logs(tmp_path, cli_={name: content}))).last_sync
+    assert sync is not None
+    assert [i.custom_formats_created for i in sync.instances] == [1, 4]
+
+
+async def test_impossible_times_are_not_records_and_impossible_names_not_logs(
+    tmp_path: Path,
+) -> None:
+    content = [*v7_run()[:-1], "[99:99:99 INF] Created 5 New Custom Formats", v7_run()[-1]]
+    files = {
+        CLI_FILE: content,
+        "recyclarr_2026-02-30_00-00-00.debug.log": v7_run(),
+        "recyclarr_2026-13-01_00-00-00.debug.log": v7_run(),
+    }
+    output = await last_run(logs(tmp_path, cli_=files))
+    assert output.files_read == 1
+    assert output.last_sync is not None
+    assert output.last_sync.started == "2026-12-16T23:58:44"
+    assert output.last_sync.instances[1].custom_formats_created == 0
+    server = [
+        srv("03:00:12", "WRN", f"Sync job {GUID} completed with status Partial", "2026-13-01")
+    ]
+    (tmp_path / "s").mkdir()
+    output = await last_run(logs(tmp_path / "s", server={SERVER_FILE: server}))
+    assert output.last_sync is None
+
+
+async def test_newest_is_by_the_time_in_the_name(tmp_path: Path) -> None:
+    older = {"recyclarr_2026-12-15_23-00-00.debug.log": v7_run()}
+    newer = [line.replace("Created 32", "Created 3") for line in v7_run()]
+    files = {**older, "recyclarr_2026-12-16_01-00-00.debug.log": newer}
+    sync = (await last_run(logs(tmp_path, cli_=files))).last_sync
+    assert sync is not None
+    assert sync.instances[0].custom_formats_created == 3
