@@ -3,6 +3,21 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## 0.2.1
+
+A security fix for 0.1.0 and 0.2.0
+([GHSA-g586-q6f4-wwfc](https://github.com/dadcoachengineer/mcparr/security/advisories/GHSA-g586-q6f4-wwfc)):
+upgrade.
+
+- **A credential MCParr holds is never returned.** The redactor masks text by its shape, so a
+  credential with no recognisable shape, which an app writes back into text MCParr returns (a log
+  line, an error), could pass it. MCParr now removes the values themselves: every secret credential
+  it holds (stored, read from a file or from the environment, for enabled and disabled instances; a
+  user name excepted), as is, JSON-escaped, percent-encoded or markup-escaped, from every tool
+  result, error and Activity entry. A value is removed before free text is cut to length, so no
+  part of it is left at the cut, and again from each whole result. A result that is no longer valid
+  once cleaned is refused rather than returned.
+
 ## 0.2.0
 
 The first release on PyPI. It adds Plex collection reads, extends the Plex item and Tdarr job

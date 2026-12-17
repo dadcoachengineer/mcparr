@@ -11,7 +11,8 @@ and a fix or a decision, through the advisory.
 
 ## Supported versions
 
-MCParr is pre-release. Until a first release, only the `main` branch is supported.
+MCParr is pre-release. Only the latest release and the `main` branch are supported: a fix is published
+as a new release, with a security advisory that names the versions it affects.
 
 ## What counts as a vulnerability
 

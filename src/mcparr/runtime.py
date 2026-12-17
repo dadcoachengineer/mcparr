@@ -24,11 +24,13 @@ from mcparr.config import (
     Bind,
     Config,
     ConfigError,
+    CredentialSource,
     FileReference,
     KindSchema,
     effective_allowlists,
     effective_bind,
     load_config,
+    part_is_secret,
 )
 from mcparr.credentials import (
     CREDENTIAL_FILE,
@@ -61,6 +63,8 @@ class Runtime:
     allowed_origins: Allowlist
     bind: Bind
     watched: tuple[Path, ...]
+    # Values held but not handed out: those of disabled instances, and any stored value.
+    also_held: tuple[str, ...] = field(default=(), repr=False)
 
     def credentials_for(self, instance: str, db: Database) -> dict[str, str] | None:
         """The instance's credential parts if every one is bound to its origin; otherwise None.
@@ -79,6 +83,17 @@ class Runtime:
         if all(db.is_bound(part.identity, origin) for part in parts.values()):
             return {name: part.value for name, part in parts.items()}
         return None
+
+    def held_values(self) -> list[str]:
+        """Every secret credential value MCParr holds, for every instance, enabled or not: the
+        values it removes from what it sends back. A user name is not secret, and is left."""
+        resolved = (
+            part.value
+            for parts in self.resolved.values()
+            for name, part in parts.items()
+            if part_is_secret(name)
+        )
+        return list(dict.fromkeys([*resolved, *self.also_held]))
 
     def unbound_instances(self, db: Database) -> list[str]:
         """Names of enabled instances whose credential is not yet bound to their origin."""
@@ -151,6 +166,12 @@ def load_runtime(
     bind = effective_bind(config, env)
     credentials = open_credential_file(data_dir, create=create_credentials)
     resolved: dict[str, dict[str, ResolvedCredential]] = {}
+    also_held: list[str] = [
+        value
+        for parts in credentials.stored.values()
+        for part, value in parts.items()
+        if part_is_secret(part)
+    ]
     watched: list[Path] = [data_dir / CONFIG_FILE, data_dir / CREDENTIAL_FILE]
     for instance in config.instances:
         parts: dict[str, ResolvedCredential] = {}
@@ -158,6 +179,10 @@ def load_runtime(
             if isinstance(source, FileReference):
                 watched.append(source.file)
             if not instance.enabled:
+                if part_is_secret(part):
+                    also_held.extend(
+                        _resolve_if_possible(source, instance.name, part, credentials, env)
+                    )
                 continue
             value = resolve_reference(
                 source, instance=instance.name, part=part, credentials=credentials, env=env
@@ -174,7 +199,27 @@ def load_runtime(
         allowed_origins=origins,
         bind=bind,
         watched=tuple(dict.fromkeys(watched)),
+        also_held=tuple(also_held),
     )
+
+
+def _resolve_if_possible(
+    source: CredentialSource,
+    instance: str,
+    part: str,
+    credentials: CredentialFile,
+    env: Mapping[str, str],
+) -> list[str]:
+    """A disabled instance's value, to hold; nothing if it does not resolve, which a disabled
+    instance may do without stopping startup."""
+    try:
+        return [
+            resolve_reference(
+                source, instance=instance, part=part, credentials=credentials, env=env
+            )
+        ]
+    except CredentialError:
+        return []
 
 
 __all__ = [

@@ -1,0 +1,152 @@
+"""Credential values MCParr holds, removed from what it sends back (GHSA-g586-q6f4-wwfc)."""
+
+from __future__ import annotations
+
+import json
+from urllib.parse import quote, quote_plus
+
+import anyio
+import pytest
+
+from mcparr.kinds.common import message
+from mcparr.safety.redact import REDACTED, HeldSecrets, holding, redact
+
+# Passwords with no secret shape: the shape-based redactor leaves every one of them.
+PLAIN = "correct horse battery"
+SHORT = "hunter2"
+AWKWARD = 'p<a"ss&w\\ord/é+1'
+HEX = "abcdef0123456789abcdef0123456789"
+
+
+@pytest.mark.parametrize("value", [PLAIN, SHORT, AWKWARD])
+def test_the_values_have_no_secret_shape(value: str) -> None:
+    assert redact(f"Login failed for user {value}") == f"Login failed for user {value}"
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        AWKWARD,
+        json.dumps(AWKWARD)[1:-1],
+        json.dumps(AWKWARD, ensure_ascii=False)[1:-1],
+        quote(AWKWARD, safe=""),
+        quote(AWKWARD),
+        quote_plus(AWKWARD, safe=""),
+        AWKWARD.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"),
+    ],
+)
+def test_a_held_value_is_removed_in_each_form_an_app_or_the_fence_writes(written: str) -> None:
+    held = HeldSecrets([AWKWARD])
+    scrubbed = held.scrub(f'OPDS Login failed for user "{written}" from somewhere')
+    assert written not in scrubbed
+    assert scrubbed == f'OPDS Login failed for user "{REDACTED}" from somewhere'
+
+
+def test_a_value_with_spaces_is_removed_as_a_form_encodes_it() -> None:
+    held = HeldSecrets([PLAIN])
+    for written in (quote_plus(PLAIN, safe=""), quote(PLAIN, safe=""), PLAIN):
+        assert held.scrub(f"q={written}&x=1") == f"q={REDACTED}&x=1"
+
+
+def test_a_key_is_removed_in_capitals_and_in_lower_case() -> None:
+    held = HeldSecrets([HEX.upper()])
+    assert held.scrub(f"key {HEX} and {HEX.upper()}") == f"key {REDACTED} and {REDACTED}"
+
+
+def test_a_long_value_is_removed_wherever_it_is() -> None:
+    held = HeldSecrets([PLAIN])
+    assert held.scrub(f"x{PLAIN}y") == f"x{REDACTED}y"
+
+
+def test_a_short_value_is_removed_only_as_a_whole_word() -> None:
+    held = HeldSecrets([SHORT])
+    text = f"{SHORT} ({SHORT}) _{SHORT}_ x{SHORT} {SHORT}x é{SHORT}"
+    assert held.scrub(text) == f"{REDACTED} ({REDACTED}) _{REDACTED}_ x{SHORT} {SHORT}x é{SHORT}"
+
+
+def test_a_value_inside_a_longer_one_does_not_leave_the_rest_behind() -> None:
+    held = HeldSecrets(["fake-password-0000", "fake-password-0000-and-more"])
+    assert held.scrub("a fake-password-0000-and-more b") == f"a {REDACTED} b"
+
+
+def test_values_with_regex_characters_are_taken_literally() -> None:
+    held = HeldSecrets(["a.b*c+d?e(f)[g]{h}|i^j$k"])
+    assert held.scrub("a.b*c+d?e(f)[g]{h}|i^j$k") == REDACTED
+    assert held.scrub("aXbbbcd") == "aXbbbcd"
+
+
+def test_no_held_values_change_nothing() -> None:
+    for held in (HeldSecrets(()), HeldSecrets(["", ""])):
+        assert not held
+        assert held.scrub(f"{SHORT} {PLAIN}") == f"{SHORT} {PLAIN}"
+        assert not held.appears_in(json.dumps({"a": SHORT}))
+
+
+def test_a_json_value_is_scrubbed_through_and_through_keys_included() -> None:
+    held = HeldSecrets([PLAIN])
+    value = {"a": [PLAIN, {PLAIN: f"x {PLAIN}", "n": 3, "t": True, "z": None}], "b": "ok"}
+    assert held.appears_in(json.dumps(value))
+    assert held.scrub_json(value) == {
+        "a": [REDACTED, {REDACTED: f"x {REDACTED}", "n": 3, "t": True, "z": None}],
+        "b": "ok",
+    }
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        AWKWARD,
+        AWKWARD.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"),
+        quote(AWKWARD, safe=""),
+    ],
+)
+def test_the_quick_check_sees_a_value_in_json_text_in_every_form(written: str) -> None:
+    # A value with a quote or a backslash reads differently inside JSON text; the check must still
+    # see it, or the whole answer would go out unscrubbed.
+    held = HeldSecrets([AWKWARD])
+    assert held.appears_in(json.dumps({"line": f"user {written}"}))
+    assert held.appears_in(json.dumps({"line": f"user {written}"}, ensure_ascii=False))
+    assert not held.appears_in(json.dumps({"line": "user someone-else"}))
+
+
+def test_redact_removes_held_values_only_while_holding() -> None:
+    held = HeldSecrets([PLAIN])
+    assert redact(f"user {PLAIN}") == f"user {PLAIN}"
+    with holding(held):
+        assert redact(f"user {PLAIN}") == f"user {REDACTED}"
+    assert redact(f"user {PLAIN}") == f"user {PLAIN}"
+
+
+def test_holding_nests_and_restores() -> None:
+    outer, inner = HeldSecrets([PLAIN]), HeldSecrets([SHORT])
+    with holding(outer):
+        with holding(inner):
+            assert redact(f"{PLAIN} {SHORT}") == f"{PLAIN} {REDACTED}"
+        assert redact(f"{PLAIN} {SHORT}") == f"{REDACTED} {SHORT}"
+
+
+def test_a_value_is_removed_before_the_text_is_cut() -> None:
+    # Cut first, a value across the cut would leave its first characters behind.
+    held = HeldSecrets([PLAIN])
+    with holding(held):
+        redacted = redact("z" * 95 + PLAIN, max_length=100)
+        fenced = message("fakearr", "log.line", "z" * 495 + PLAIN)
+    assert PLAIN[:5] not in redacted
+    assert fenced is not None
+    assert PLAIN[:5] not in fenced
+    assert REDACTED[:5] in fenced
+
+
+@pytest.mark.anyio
+async def test_holding_reaches_a_worker_thread_and_a_child_task() -> None:
+    held = HeldSecrets([PLAIN])
+    seen: list[str] = []
+
+    async def child() -> None:
+        seen.append(redact(PLAIN))
+
+    with holding(held):
+        seen.append(await anyio.to_thread.run_sync(redact, PLAIN))
+        async with anyio.create_task_group() as group:
+            group.start_soon(child)
+    assert seen == [REDACTED, REDACTED]

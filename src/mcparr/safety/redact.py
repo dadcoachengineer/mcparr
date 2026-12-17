@@ -3,6 +3,10 @@
 Structured results are projected by allowlist; this redactor is the backstop for free text (log
 lines, error bodies). It replaces, in this order:
 
+0. during a tool call, the values of the credentials MCParr holds (:class:`HeldSecrets`): a
+   credential that an app writes back, such as a password in its log of a failed login, has no
+   shape to match. They are removed before anything else, and before the text is cut;
+
 1. credential-bearing headers (``Authorization``, ``Cookie``, ``X-Api-Key``, ``X-Plex-Token`` and
    similar), in ``Name: value`` form and in double- or single-quoted key forms;
 2. user information in a URL (``scheme://user:password@``);
@@ -43,8 +47,15 @@ from __future__ import annotations
 
 import ipaddress
 import itertools
+import json
 import re
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Final
+from urllib.parse import quote, quote_plus
+
+from mcparr.safety.fence import MARKUP_ESCAPES
 
 REDACTED: Final = "[REDACTED]"
 REDACTED_URL: Final = "[REDACTED-URL]"
@@ -193,8 +204,95 @@ def _token_like(match: re.Match[str]) -> str:
     return REDACTED if changes * 3 >= len(run) else run
 
 
+# A held value shorter than this is matched only as a whole word, so a short password does not
+# cut ordinary words apart; a longer one is matched wherever it appears.
+_WHOLE_WORD_BELOW: Final = 8
+
+
+def _forms(value: str) -> set[str]:
+    """``value`` as an app or MCParr may write it: as is, JSON-escaped, percent-encoded, each with
+    the fence's markup escapes, and each in upper and lower case (a hex key shown in capitals)."""
+    written = {
+        value,
+        json.dumps(value)[1:-1],
+        json.dumps(value, ensure_ascii=False)[1:-1],
+        quote(value, safe=""),
+        quote(value),
+        quote_plus(value, safe=""),
+    }
+    escaped = written | {form.translate(MARKUP_ESCAPES) for form in written}
+    return {f for form in escaped for f in (form, form.upper(), form.lower()) if f}
+
+
+class HeldSecrets:
+    """The values of the credentials MCParr holds, removed from everything it sends back
+    (GHSA-g586-q6f4-wwfc). Not their shape: the values themselves, whatever they look like."""
+
+    def __init__(self, values: Iterable[str]) -> None:
+        # Longest first, so a value that holds another is replaced whole.
+        forms = sorted({f for v in values if v for f in _forms(v)}, key=lambda f: (-len(f), f))
+        self._forms = tuple(forms)
+        # The same forms as they read inside JSON text, for a quick look at a whole answer.
+        self._in_json = tuple(
+            dict.fromkeys(
+                json.dumps(f, ensure_ascii=ascii_only)[1:-1]
+                for f in forms
+                for ascii_only in (True, False)
+            )
+        )
+        alternatives = [
+            re.escape(f) if len(f) >= _WHOLE_WORD_BELOW else rf"(?<![^\W_]){re.escape(f)}(?![^\W_])"
+            for f in forms
+        ]
+        self._pattern = re.compile("|".join(alternatives)) if alternatives else None
+
+    def __bool__(self) -> bool:
+        return self._pattern is not None
+
+    def scrub(self, text: str) -> str:
+        """``text`` with every held value replaced by the marker."""
+        if self._pattern is None or not any(form in text for form in self._forms):
+            return text
+        return self._pattern.sub(REDACTED, text)
+
+    def appears_in(self, dumped: str) -> bool:
+        """Whether a held value may appear in ``dumped``, a JSON text: a quick check before
+        :meth:`scrub_json` walks it."""
+        return any(form in dumped for form in self._in_json)
+
+    def scrub_json(self, value: object) -> object:
+        """``value``, a JSON value, with every string (keys included) scrubbed."""
+        if isinstance(value, str):
+            return self.scrub(value)
+        if isinstance(value, list):
+            return [self.scrub_json(v) for v in value]
+        if isinstance(value, dict):
+            return {
+                self.scrub(k) if isinstance(k, str) else k: self.scrub_json(v)
+                for k, v in value.items()
+            }
+        return value
+
+
+_HELD: ContextVar[HeldSecrets | None] = ContextVar("mcparr_held_secrets", default=None)
+
+
+@contextmanager
+def holding(held: HeldSecrets) -> Iterator[None]:
+    """Within this block (a tool call, and the tasks and threads it starts), :func:`redact` also
+    removes ``held``'s values."""
+    token = _HELD.set(held)
+    try:
+        yield
+    finally:
+        _HELD.reset(token)
+
+
 def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH) -> str:
-    """Return ``text`` with every secret-shaped value replaced by a marker."""
+    """Return ``text`` with every secret-shaped value, and every held one, replaced by a marker."""
+    held = _HELD.get()
+    if held is not None:
+        text = held.scrub(text)
     if len(text) > max_length:
         text = text[:max_length] + TRUNCATED
     text = _HEADER_KEYED.sub(rf"\1{REDACTED}", text)

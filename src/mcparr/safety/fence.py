@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from typing import Final
 
 FENCE_CLOSE = "<</>>"
 TRUNCATION_MARKER = "…[truncated]"
@@ -37,7 +38,8 @@ _INVISIBLE = frozenset(
     | {chr(c) for c in range(0xFE00, 0xFE0E)}
     | {chr(c) for c in range(0xE0100, 0xE01F0)}
 )
-_ESCAPES = str.maketrans({"&": "&amp;", "<": "&lt;", ">": "&gt;"})
+# The markup a fence escapes; the redactor also removes a held credential in this form.
+MARKUP_ESCAPES: Final = str.maketrans({"&": "&amp;", "<": "&lt;", ">": "&gt;"})
 
 
 def clean_text(value: str) -> str:
@@ -67,4 +69,4 @@ def fence(service: str, field: str, value: str, *, max_length: int = DEFAULT_MAX
     text = clean_text(raw)
     if len(text) > max_length or len(raw) < len(value):
         text = text[:max_length] + TRUNCATION_MARKER
-    return f"<<untrusted:{service}.{field}>>{text.translate(_ESCAPES)}{FENCE_CLOSE}"
+    return f"<<untrusted:{service}.{field}>>{text.translate(MARKUP_ESCAPES)}{FENCE_CLOSE}"

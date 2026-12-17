@@ -43,7 +43,7 @@ from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import Runtime
 from mcparr.safety.fence import clean_text
-from mcparr.safety.redact import redact
+from mcparr.safety.redact import HeldSecrets, holding, redact
 from mcparr.tools.find import STACK_FIND
 from mcparr.tools.registry import Registry, ToolError, ToolOutput, ToolSpec, result_text
 from mcparr.tools.stack import StackSources, stack_health_tool
@@ -274,6 +274,8 @@ class McpService:
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.runtime = runtime
+        self._held_from: Runtime | None = None
+        self._held_secrets = HeldSecrets(())
         self._kinds = kinds
         self._db = db
         self._health = health
@@ -327,6 +329,14 @@ class McpService:
                     f"tool {tool} is switched on but no enabled instance serves it",
                 )
 
+    @property
+    def _held(self) -> HeldSecrets:
+        """The credential values the running configuration holds (GHSA-g586-q6f4-wwfc)."""
+        if self._held_from is not self.runtime:
+            self._held_secrets = HeldSecrets(self.runtime.held_values())
+            self._held_from = self.runtime
+        return self._held_secrets
+
     def use(self, runtime: Runtime) -> None:
         """Serve from a reloaded runtime. :meth:`notify_tools_changed` then tells the clients."""
         self.runtime = runtime
@@ -379,7 +389,7 @@ class McpService:
         self._track(ctx)
         started = time.monotonic()
         arguments = dict(params.arguments or {})
-        tool = _label(params.name)
+        tool = _label(self._held.scrub(params.name))
         spec = next((s for s in self.offered() if s.name == params.name), None)
         outcome = "cancelled"
         result_bytes = 0
@@ -387,7 +397,7 @@ class McpService:
         try:
             if spec is None:
                 outcome = "refused"
-                result = _error_result(f"no tool named {tool!r} is offered")
+                result = _error_result(self._held.scrub(f"no tool named {tool!r} is offered"))
             else:
                 result, outcome, result_bytes = await self._run(spec, arguments, used)
             return result
@@ -402,8 +412,14 @@ class McpService:
                 time=time.time(),
                 client=_client_name(ctx),
                 tool=tool,
-                instance=_label(instance) or None if isinstance(instance, str) else None,
-                arguments=redact(_arguments_text(arguments))[:MAX_ACTIVITY_ARGUMENTS],
+                instance=(
+                    _label(self._held.scrub(instance)) or None
+                    if isinstance(instance, str)
+                    else None
+                ),
+                arguments=redact(self._held.scrub(_arguments_text(arguments)))[
+                    :MAX_ACTIVITY_ARGUMENTS
+                ],
                 outcome=outcome,
                 duration_ms=round((time.monotonic() - started) * 1000),
                 result_bytes=result_bytes,
@@ -422,7 +438,8 @@ class McpService:
             # enumerations from their values.
             parsed = spec.input_model.model_validate_json(json.dumps(arguments))
         except ValidationError as error:
-            return _error_result(f"{spec.name}: {_validation_message(error)}"), "invalid", 0
+            invalid = self._held.scrub(f"{spec.name}: {_validation_message(error)}")
+            return _error_result(invalid), "invalid", 0
         context = _Context(
             self.runtime,
             self._db,
@@ -432,10 +449,13 @@ class McpService:
             self.login_locks,
             used,
         )
+        held = self._held
         output: ToolOutput | None = None
         message: str | None = None
         try:
-            with anyio.move_on_after(CALL_DEADLINE_SECONDS):
+            # Within the call, the redactor also removes every value MCParr holds, before any text
+            # is cut to length.
+            with holding(held), anyio.move_on_after(CALL_DEADLINE_SECONDS):
                 output = await spec.run(context, parsed)
             if output is None:
                 message = f"{spec.name}: timed out"
@@ -448,9 +468,22 @@ class McpService:
             _log.exception("%s failed", spec.name)
             message = f"{spec.name}: internal error; see MCParr's log"
         if output is None:
-            return _error_result(message or f"{spec.name}: failed"), "error", 0
+            return _error_result(held.scrub(message or f"{spec.name}: failed")), "error", 0
         structured = output.model_dump(mode="json")
-        size = len(json.dumps(structured))
+        dumped = json.dumps(structured)
+        if held and held.appears_in(dumped):
+            # A value that reached the result without passing the redactor: removed from the
+            # whole result, which must still be a valid result of its tool, or none is returned.
+            try:
+                output = spec.output_model.model_validate_json(
+                    json.dumps(held.scrub_json(structured))
+                )
+            except ValidationError:
+                _log.warning("%s: a result that held a credential could not be cleaned", spec.name)
+                return _error_result(f"{spec.name}: the result could not be returned"), "error", 0
+            structured = output.model_dump(mode="json")
+            dumped = json.dumps(structured)
+        size = len(dumped)
         if size > MAX_RESULT_BYTES:
             fitted = _fit(output)
             if fitted is None:

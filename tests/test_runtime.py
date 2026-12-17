@@ -8,7 +8,12 @@ import pytest
 import yaml
 
 from mcparr.config import ConfigError, KindSchema
-from mcparr.credentials import CredentialError
+from mcparr.credentials import (
+    CredentialError,
+    CredentialFile,
+    open_credential_file,
+    save_credential_file,
+)
 from mcparr.db import Database
 from mcparr.runtime import (
     Runtime,
@@ -243,3 +248,73 @@ def test_an_unreadable_data_dir_is_a_credential_error(tmp_path: Path) -> None:
 def test_watch_candidates_with_a_fifo_config(tmp_path: Path) -> None:
     os.mkfifo(tmp_path / "config.yaml")
     assert len(watch_candidates(tmp_path)) == 2
+
+
+def test_held_values_are_every_secret_part_of_every_instance(
+    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    # GHSA-g586-q6f4-wwfc: stored, file and environment values, of enabled and disabled
+    # instances alike; a user name is shown as typed, so it is not held.
+    key_file = tmp_path / "arr.env"
+    key_file.write_text("KEY=fake-file-key-0000\n", encoding="utf-8")
+    credentials = open_credential_file(tmp_path, create=True)
+    save_credential_file(
+        tmp_path,
+        CredentialFile(
+            credentials.install_secret,
+            {"login": {"username": "fake-user", "password": "fake-stored-password"}},
+        ),
+    )
+    write_config(
+        tmp_path,
+        [
+            arr("a", "http://192.0.2.10:8989", {"env": "A_KEY"}),
+            arr(
+                "b",
+                "http://192.0.2.11:7878",
+                {"file": str(key_file), "format": "dotenv", "key": "KEY"},
+            ),
+            arr("off", "http://192.0.2.12:7878", {"env": "OFF_KEY"}, enabled=False),
+            {
+                "kind": "fakelogin",
+                "name": "login",
+                "url": "http://192.0.2.13:8080",
+                "credential": {"username": {"stored": True}, "password": {"stored": True}},
+            },
+        ],
+    )
+    runtime = load(tmp_path, kinds, tools, {"A_KEY": "fake-env-key-0000", "OFF_KEY": "fake-off"})
+    assert sorted(runtime.held_values()) == [
+        "fake-env-key-0000",
+        "fake-file-key-0000",
+        "fake-off",
+        "fake-stored-password",
+    ]
+
+
+def test_a_disabled_reference_that_does_not_resolve_is_skipped_and_stray_stored_values_held(
+    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    credentials = open_credential_file(tmp_path, create=True)
+    save_credential_file(
+        tmp_path,
+        CredentialFile(
+            credentials.install_secret,
+            {"gone": {"api_key": "fake-stray-key-0000", "username": "fake-user"}},
+        ),
+    )
+    write_config(
+        tmp_path,
+        [
+            arr("off", "http://192.0.2.12:7878", {"env": "UNSET_KEY"}, enabled=False),
+            arr(
+                "gone-file",
+                "http://192.0.2.14:7878",
+                {"file": str(tmp_path / "absent")},
+                enabled=False,
+            ),
+        ],
+    )
+    runtime = load(tmp_path, kinds, tools, {})
+    assert runtime.resolved == {}
+    assert runtime.held_values() == ["fake-stray-key-0000"]
