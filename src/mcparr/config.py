@@ -294,6 +294,33 @@ class Instance(_Strict):
     options: Mapping[str, Any] = Field(default_factory=dict)
 
 
+# How a credential part is shown: a user name first and in clear text, then the password, then
+# any other part by name.
+_LEADING_PARTS: Final = ("username", "password")
+_PART_LABELS: Final = {
+    "username": "User name",
+    "password": "Password",
+    "api_key": "API key",
+    "token": "Token",
+}
+
+
+def part_order(part: str) -> tuple[int, str]:
+    """A sort key for credential parts, in the order a form shows them."""
+    leading = _LEADING_PARTS.index(part) if part in _LEADING_PARTS else len(_LEADING_PARTS)
+    return leading, part
+
+
+def part_label(part: str) -> str:
+    """A credential part's name for a person: ``API key`` for ``api_key``."""
+    return _PART_LABELS.get(part) or part.replace("_", " ").capitalize()
+
+
+def part_is_secret(part: str) -> bool:
+    """False for a user name, which a form shows as typed; every other part is masked."""
+    return part != "username"
+
+
 @dataclass(frozen=True)
 class KindSchema:
     """What a service kind accepts in an instance: its credential parts and its options model.
@@ -321,7 +348,9 @@ class KindSchema:
 
     def alternatives_text(self) -> str:
         """The alternatives, for a person: ``username and password, or api_key``."""
-        return ", or ".join(" and ".join(sorted(alt)) for alt in self.alternative_parts)
+        return ", or ".join(
+            " and ".join(sorted(alt, key=part_order)) for alt in self.alternative_parts
+        )
 
 
 # --- log export (PRD section 8): syslog destinations the server process sends its logs to.

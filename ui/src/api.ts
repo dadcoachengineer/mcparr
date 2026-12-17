@@ -187,7 +187,11 @@ export interface JsonSchema {
 
 export interface CredentialPart {
   name: string;
+  // The part's name for a person, such as "API key".
+  label: string;
   required: boolean;
+  // False for a user name, which is shown as typed; every other part is masked.
+  secret: boolean;
 }
 
 export interface Kind {

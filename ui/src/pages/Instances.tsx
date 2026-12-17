@@ -88,6 +88,10 @@ function sourceForm(instance: Instance | null, part: CredentialPart): SourceForm
   }
 }
 
+function partLabel(kind: Kind, name: string): string {
+  return kind.credential_parts.find((part) => part.name === name)?.label ?? name;
+}
+
 function sourceDraft(form: SourceForm): SourceDraft | null {
   switch (form.source) {
     case "none":
@@ -424,7 +428,10 @@ function InstanceEditor({ kind, instance, revision, onClose, onSaved }: EditorPr
         {kind.alternatives.length > 0 && (
           <p className="hint">
             Give one credential:{" "}
-            {kind.alternatives.map((parts) => parts.join(" and ")).join(", or ")}.
+            {kind.alternatives
+              .map((parts) => parts.map((name) => partLabel(kind, name)).join(" and "))
+              .join(", or ")}
+            .
           </p>
         )}
         {kind.credential_parts.map((part) => {
@@ -432,7 +439,7 @@ function InstanceEditor({ kind, instance, revision, onClose, onSaved }: EditorPr
           return form === undefined ? null : (
             <fieldset key={part.name}>
               <legend>
-                Credential: {part.name}
+                {part.label}
                 {part.required ? "" : " (optional)"}
               </legend>
               <label>
@@ -456,8 +463,9 @@ function InstanceEditor({ kind, instance, revision, onClose, onSaved }: EditorPr
                 <label>
                   Value
                   <input
-                    type="password"
+                    type={part.secret ? "password" : "text"}
                     autoComplete="off"
+                    spellCheck={false}
                     placeholder={form.isSet ? "set; type to replace it" : ""}
                     value={form.value}
                     onChange={(event) => setSource(part.name, { value: event.target.value })}
