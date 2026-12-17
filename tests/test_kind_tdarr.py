@@ -16,7 +16,7 @@ from mcparr.kinds import tdarr as td
 from mcparr.kinds.tdarr import REQUESTS, TDARR
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed, build_request
-from mcparr.service import allowed_for
+from mcparr.service import MAX_RESULT_BYTES, allowed_for
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -1151,6 +1151,13 @@ REPORT_NAMES = {
         name("fp-show-2", "job-old", 1764000000000),
         name("fp-show-2", "job-new", 1765000000000),
         name("fp-other", "job-other", 1766000000000),  # another file's report
+        # later, but not in Tdarr's form: never read, and never a path
+        name("fp-show-2", "a/b", 1767000000000),
+        name("fp-show-2", "..", 1767000000000),
+        name("fp-show-2", "job%2F1", 1767000000000),
+        name("fp-show-2", "jöb", 1767000000000),
+        "fp-show-2()2()transcode()job-x()\u0661\u0667\u0666\u0667.txt",
+        name("fp-show-2", "x" * 65, 1767000000000),
         "not a report name.txt",
         7,
     ],
@@ -1454,3 +1461,71 @@ async def test_a_report_that_cannot_be_read_fails_the_call() -> None:
 async def test_job_arguments_are_closed(arguments: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         await call(TDARR, "tdarr_job", failed_answers(), arguments)
+
+
+async def test_at_the_largest_arguments_the_result_fits() -> None:
+    """The server refuses a result over 256 KiB: report lines share a byte budget."""
+    footprint = "fp-big"
+    names = [name(footprint, f"job-{n}", 1765000000000 + n) for n in range(12)]
+    worst = ["&" * 299 + "\U0001f600", "\U0001f600" * 300, "x" * 100]
+    answers_: dict[str, object] = {REPORTS: names_answer({footprint: names})}
+    for n in range(12):
+        lines = [f"{worst[i % 3]} {i}" for i in range(600)]
+        answers_[report_path(f"job-{n}")] = report(f"job-{n}", text="\n".join(lines))
+    arguments = {"footprint_id": footprint, "jobs": td.MAX_REPORTS, "lines": td.MAX_LINES}
+    output, _ = await call(TDARR, "tdarr_job", answers_, arguments)
+    assert isinstance(output, td.Jobs)
+    assert len(dumped(output)) <= MAX_RESULT_BYTES
+    assert len(output.jobs) == td.MAX_REPORTS
+    assert all(job.lines_truncated for job in output.jobs)
+    latest = output.jobs[0]
+    assert latest.job_id == "job-11"
+    assert latest.lines[-1].endswith(" 599<</>>")  # the end of the report is kept
+    assert len(latest.lines) >= len(output.jobs[-1].lines)
+
+
+async def test_lines_are_kept_from_the_end_while_the_budget_lasts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    one = len(json.dumps(fenced("report.line", "line 9"))) + 2
+    monkeypatch.setattr(td, "LINES_BUDGET", 3 * one)
+    text = "\n".join(f"line {n}" for n in range(10))
+    answers_ = failed_answers(
+        **{
+            report_path("job-new"): report("job-new", text=text),
+            report_path("job-old"): report("job-old", text=text),
+        }
+    )
+    output, _ = await call(TDARR, "tdarr_job", answers_, {"footprint_id": "fp-show-2", "lines": 5})
+    assert isinstance(output, td.Jobs)
+    new, old = output.jobs
+    assert new.lines == [fenced("report.line", f"line {n}") for n in (7, 8, 9)]
+    assert new.lines_truncated
+    assert old.lines == []
+    assert old.lines_truncated
+
+
+async def test_every_line_asked_for_fits_a_short_report() -> None:
+    answers_ = failed_answers(**{report_path("job-new"): report("job-new", text="a\nb")})
+    output, _ = await call(
+        TDARR, "tdarr_job", answers_, {"footprint_id": "fp-show-2", "jobs": 1, "lines": 2}
+    )
+    assert isinstance(output, td.Jobs)
+    assert [len(j.lines) for j in output.jobs] == [2]
+    assert not output.jobs[0].lines_truncated
+
+
+async def test_the_budget_stops_at_the_first_line_that_does_not_fit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    short = [fenced("report.line", f"short {n}") for n in (1, 2, 3)]
+    monkeypatch.setattr(td, "LINES_BUDGET", sum(len(json.dumps(s)) + 2 for s in short))
+    text = "\n".join(["short 1", "L" * 200, "short 2", "short 3"])
+    answers_ = failed_answers(**{report_path("job-new"): report("job-new", text=text)})
+    output, _ = await call(
+        TDARR, "tdarr_job", answers_, {"footprint_id": "fp-show-2", "jobs": 1, "lines": 10}
+    )
+    assert isinstance(output, td.Jobs)
+    [job] = output.jobs
+    assert job.lines == short[1:]  # contiguous from the end: short 1 is not taken after a gap
+    assert job.lines_truncated  # cut by the budget, though fewer lines than asked for

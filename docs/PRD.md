@@ -121,13 +121,13 @@ Each must be proven by a test.
   needs a write to be read (SQLite in WAL mode writes its `-shm` file) is read through the app's API,
   never as a mounted file.
 - R3. **No passthrough.** No tool takes a URL, an API path, a query string or SQL. Arguments are typed. A
-  free-text argument (a title to find) is only matched against stored data, by MCParr or by the app's
-  own store (Calibre-Web's catalogue), never by an external provider. An argument sent to an app is
-  encoded as a single path segment, a single query value or, for an API that takes its arguments in a
-  JSON body (Tdarr's `cruddb`), a single JSON scalar at a fixed key set by the JSON serializer, never by
-  building text; so it can add no segment, parameter or key, nor change one the R1 list pins. The R1
-  list is matched against the request as finally sent, its serialized body included. An enumerated argument is checked against
-  a closed list.
+  free-text argument (a title to find) is only matched against stored data, by MCParr or by the app's own
+  store (Calibre-Web's catalogue), never by an external provider. An argument sent to an app is encoded
+  as a single path segment, a single query value or, for an API that takes its arguments in a JSON body
+  (Tdarr's `cruddb`, status tables and report list), a single JSON scalar at a fixed key set by the JSON
+  serializer, never by building text; so it can add no segment, parameter or key, nor change one the R1
+  list pins. The R1 list is matched against the request as finally sent, its serialized body included. An
+  enumerated argument is checked against a closed list.
 - R4. **No secrets out.** No API key, password, cookie, session id, passkey, announce URL, Plex token,
   user email or IP address in any result or error. Structured results are projected by allowlist. A log
   read from a known format returns only an allowlist of record types and fields (for OpenAudible, whose

@@ -94,9 +94,14 @@ class RequestRule:
         if self.empty_arrays & (set(self.fixed_body) | self.free_body):
             raise ValueError(f"{self.name}: a body key is both an empty array and a value")
         key_pattern = _DOTTED if self.body is BodyKind.JSON else _NAME
-        for key in [*self.fixed_body, *self.free_body, *self.empty_arrays]:
+        keys = [*self.fixed_body, *self.free_body, *self.empty_arrays]
+        for key in keys:
             if not key_pattern.fullmatch(key):
                 raise ValueError(f"{self.name}: bad body key {key!r}")
+        if self.body is BodyKind.JSON and any(
+            other.startswith(f"{key}.") for key in keys for other in keys
+        ):
+            raise ValueError(f"{self.name}: a body key holds another")
         object.__setattr__(self, "fixed_query", MappingProxyType(dict(self.fixed_query)))
         object.__setattr__(self, "fixed_body", MappingProxyType(dict(self.fixed_body)))
 

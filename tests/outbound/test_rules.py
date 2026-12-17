@@ -627,6 +627,26 @@ def test_a_rule_without_empty_arrays_refuses_one() -> None:
             },
             "bad body key",
         ),
+        (
+            {
+                "method": "POST",
+                "path": "/a",
+                "body": BodyKind.JSON,
+                "fixed_body": {"data.a.b": 1},
+                "empty_arrays": frozenset({"data.a"}),
+            },
+            "holds another",
+        ),
+        (
+            {
+                "method": "POST",
+                "path": "/a",
+                "body": BodyKind.JSON,
+                "fixed_body": {"data": 1},
+                "free_body": frozenset({"data.x"}),
+            },
+            "holds another",
+        ),
     ],
 )
 def test_invalid_rules_are_refused(kwargs: dict[str, object], message: str) -> None:
@@ -652,22 +672,16 @@ def test_request_list_refuses_duplicate_names_and_credential_name_reuse() -> Non
         )
 
 
-def test_conflicting_body_keys_are_refused_when_building() -> None:
-    rl = RequestList(
-        kind="x",
-        rules=(
-            RequestRule(
-                "r",
-                "POST",
-                "/a",
-                body=BodyKind.JSON,
-                fixed_body={"a": 1},
-                free_body=frozenset({"a.b"}),
-            ),
-        ),
-    )
-    with pytest.raises(ValueError, match="conflicts"):
-        build_request(rl, "r", BASE, body={"a.b": 2})
+def test_conflicting_body_keys_are_refused_when_the_rule_is_made() -> None:
+    with pytest.raises(ValueError, match="holds another"):
+        RequestRule(
+            "r",
+            "POST",
+            "/a",
+            body=BodyKind.JSON,
+            fixed_body={"a": 1},
+            free_body=frozenset({"a.b"}),
+        )
 
 
 @pytest.mark.parametrize(

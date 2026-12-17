@@ -46,6 +46,7 @@ library a worker's file is in, so the queue reports processing per instance, fro
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from collections.abc import Mapping
@@ -73,6 +74,8 @@ from mcparr.kinds.common import (
 from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
+from mcparr.safety.fence import fence
+from mcparr.safety.redact import redact
 from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_STRING_LENGTH,
@@ -143,6 +146,10 @@ MAX_REPORTS: Final = 10
 MAX_LINES: Final = 500
 # Only the end of a long report is searched for an error, or returned.
 MAX_SCANNED_LINES: Final = 5000
+# The report lines of one tdarr_job result, in bytes of JSON: the server refuses a result over
+# 256 KiB, and the rest of it (ten jobs, each with an error line of at most 500 characters) fits
+# in what is left.
+LINES_BUDGET: Final = 160 * 1024
 
 WORKER_TYPES: Final = ("transcodecpu", "transcodegpu", "healthcheckcpu", "healthcheckgpu")
 
@@ -820,7 +827,10 @@ class JobReport(ToolItem):
     error: str | None = Field(
         description="The last line of the report that names an error or a failure"
     )
-    lines: list[str] = Field(description="The end of the job's report, redacted")
+    lines: list[str] = Field(
+        description="The end of the job's report, redacted; fewer than asked for when the "
+        "result would be too large, the latest job's lines kept first"
+    )
     lines_truncated: bool
 
 
@@ -840,14 +850,23 @@ class Jobs(ToolOutput):
         return "\n".join(lines)
 
 
-def _job_report(name: ReportName, report: dict[str, Any], wanted: int) -> JobReport:
+def _job_report(
+    name: ReportName, report: dict[str, Any], wanted: int, budget: list[int]
+) -> JobReport:
+    """One job, with at most ``wanted`` lines from the end of its report, while ``budget[0]``
+    (bytes of JSON left for lines in this result) lasts."""
     record = _obj(report.get("jobRecord"))
     lines = _lines(report)
-    shown = [
-        line
-        for line in (text(KIND, "report.line", raw) for raw in lines[-wanted:])
-        if line is not None
-    ]
+    shown: list[str] = []
+    for raw in reversed(lines[-wanted:]):
+        # A report line is never blank (see _lines), so it is always fenced text.
+        line = fence(KIND, "report.line", redact(raw))
+        cost = len(json.dumps(line)) + 2
+        if cost > budget[0]:
+            break
+        budget[0] -= cost
+        shown.append(line)
+    shown.reverse()
     return JobReport(
         job_id=name.job_id,
         kind=word(name.kind),
@@ -857,7 +876,7 @@ def _job_report(name: ReportName, report: dict[str, Any], wanted: int) -> JobRep
         ended=_epoch(record.get("end")),
         error=_error(lines),
         lines=shown,
-        lines_truncated=len(lines) > wanted,
+        lines_truncated=len(shown) < len(lines),
     )
 
 
@@ -866,8 +885,9 @@ async def jobs(context: ToolContext, arguments: JobInput) -> Jobs:
     client = context.client(instance)
     try:
         names = await _report_names(client, arguments.footprint_id)
+        budget = [LINES_BUDGET]
         found = [
-            _job_report(name, await _report(client, name.job_id), arguments.lines)
+            _job_report(name, await _report(client, name.job_id), arguments.lines, budget)
             for name in names[: arguments.jobs]
         ]
     finally:
@@ -920,9 +940,10 @@ TOOLS: Final = (
     ToolSpec(
         name="tdarr_failed",
         title="Tdarr failed files",
-        description="Files whose last Tdarr transcode or health check failed or was cancelled, "
-        "newest first: each file's name, library, status, time, footprint id, and the last line "
-        "of its latest job report that names an error (Tdarr stores no error message).",
+        description="Files whose last Tdarr transcode or health check failed or was cancelled: "
+        "the first ones Tdarr lists of each, newest first. Each file's name, library, status, "
+        "time, footprint id, and the last line of its latest job report that names an error "
+        "(Tdarr stores no error message).",
         service=KIND,
         input_model=FailedInput,
         output_model=Failed,
