@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import math
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Annotated, Any, Final
 
@@ -103,6 +103,23 @@ async def read(
     client = context.client(instance)
     try:
         return await get_json(client, rule, path=path, query=query)
+    finally:
+        await client.aclose()
+
+
+async def read_each(
+    context: ToolContext,
+    instance: str,
+    rule: str,
+    on_element: Callable[[Any], None],
+    *,
+    path: Mapping[str, ArgValue] | None = None,
+) -> None:
+    """Send one request whose answer is a JSON array, and pass each element to ``on_element`` as
+    it arrives, keeping none of them (:meth:`ServiceClient.send_each`)."""
+    client = context.client(instance)
+    try:
+        await client.send_each(rule, on_element, path=path)
     finally:
         await client.aclose()
 

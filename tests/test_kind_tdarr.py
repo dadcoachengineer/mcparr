@@ -4,6 +4,7 @@ and the projections of nodes, queues and stats (R4, R5)."""
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 import httpx
@@ -1555,6 +1556,14 @@ async def test_the_budget_stops_at_the_first_line_that_does_not_fit(
         ('a folder "/media/shows/"', 'a folder "shows"'),
         # An unquoted path without spaces too.
         ("-i /mnt/cache/work-dir/file.mkv -o D:\\out\\x.mkv", "-i file.mkv -o x.mkv"),
+        # A folder with an apostrophe, quoted or not, and an escaped quote in a quoted path.
+        ('"/media/Grey\'s Anatomy/S01/ep.mkv" failed', '"ep.mkv" failed'),
+        ("/media/tv/Grey's/ep.mkv failed", "ep.mkv failed"),
+        ('open "/media/a\\"b/c/d.mkv"', 'open "d.mkv"'),
+        # A UNC path and a long-path prefix, unquoted and quoted.
+        ("read \\\\nas\\share\\tv\\ep.mkv failed", "read ep.mkv failed"),
+        ("\\\\?\\C:\\media\\tv\\ep.mkv", "ep.mkv"),
+        ('"\\\\nas\\share\\x.mkv"', '"x.mkv"'),
         # Tdarr's file record, with its own paths and library id, is left out whole.
         (
             'Health check error fileVfileVersionLogJSONString:{"lastCliCommand":"",'
@@ -1604,3 +1613,29 @@ async def test_an_error_line_is_reduced_as_report_lines_are() -> None:
     out = dumped(output)
     for leak in ("/media", "example-node", "brave-fox", "sourceFile", "Season 01"):
         assert leak not in out
+
+
+async def test_a_failed_file_shows_its_reduced_error_line() -> None:
+    answers = failed_answers()
+    answers[report_path("job-new")] = report(
+        "job-new",
+        text="job-1:Node[example-node]:Worker[brave-fox]:Error processing /media/tv/Show/Ep.mkv",
+    )
+    output, _ = await call(TDARR, "tdarr_failed", answers)
+    assert isinstance(output, td.Failed)
+    assert output.files[0].error == fenced("report.error", "Error processing Ep.mkv")
+
+
+@pytest.mark.parametrize(
+    "unit",
+    ["Node[", "Worker[", "a:Node[x]:Worker[", '"/a', "'/", "/a", "\\\\", "x" * 63 + "]"],
+)
+async def test_a_hostile_report_is_reduced_in_linear_time(unit: str) -> None:
+    # 5,000 lines (as many as are read), each longer than the cap: unbounded repeats in the
+    # patterns took seconds for one such line.
+    line = unit * (3_000 // len(unit))
+    started = time.perf_counter()
+    lines = td._lines({"text": "\n".join([line] * td.MAX_SCANNED_LINES)})
+    assert time.perf_counter() - started < 10
+    assert len(lines) == td.MAX_SCANNED_LINES
+    assert all(len(x) <= td.MAX_LINE_CHARS for x in lines)
