@@ -18,6 +18,7 @@ so a tool that breaks a rule stops startup (R6) instead of reaching a client:
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -28,6 +29,9 @@ from pydantic import BaseModel, ConfigDict
 
 from mcparr.config import Tools
 from mcparr.outbound.client import ServiceClient
+
+STRUCTURED_HEADING: Final = "The structured result, as JSON:"
+"""The line in a result's text block between the short text form and the serialized result."""
 
 FREE_TEXT: Final = "x-mcparr-free-text"
 """JSON-schema marker for a string argument matched only against stored data (R3)."""
@@ -75,12 +79,28 @@ class ToolItem(BaseModel):
 
 
 class ToolOutput(BaseModel):
-    """Base for tool results. ``text`` is the short text form: a count line, one line per item."""
+    """Base for tool results. ``text`` is the short text form: a count line, one line per item.
+
+    A client gets the text form only as the start of the text block :func:`result_text` builds.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     def text(self) -> str:
         raise NotImplementedError
+
+
+def result_text(output: ToolOutput, structured: Mapping[str, Any]) -> str:
+    """The text block of a tool's result: the short text form, then ``structured`` as JSON.
+
+    ``structured`` is ``output`` as the server sends it as structured content. MCP (2025-06-18 and
+    later) says a tool that returns structured content should also return it serialized in a text
+    block, for clients that give the model only the text: with the short form alone, such a client
+    loses every field the form leaves out. Every value in it is already projected, redacted and
+    fenced, so the text block shows nothing the structured content does not.
+    """
+    serialized = json.dumps(structured, ensure_ascii=False, separators=(",", ":"))
+    return f"{output.text()}\n\n{STRUCTURED_HEADING}\n{serialized}"
 
 
 class ToolError(Exception):

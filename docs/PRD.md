@@ -276,8 +276,9 @@ MCParr can send its logs to one or more syslog collectors, so they land wherever
 Python 3.12 or later, the official MCP Python SDK, `httpx`, `pydantic` models for output schemas, an ASGI
 web framework (Starlette or FastAPI), SQLite for activity, and `pytest`. The interface is React with
 TypeScript in strict mode, built with Vite into static files that ship inside the package and the image.
-Every tool declares an output schema and returns structured content plus a short text form (a count line
-and one line per item).
+Every tool declares an output schema and returns structured content plus one text block: a short text
+form (a count line and one line per item), then the structured content serialized as JSON, as the MCP
+specification recommends for clients that give the model only text.
 
 ## 10. Quality bar and acceptance
 
