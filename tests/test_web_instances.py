@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -378,6 +379,23 @@ async def test_test_reports_an_unreachable_instance(site: Site) -> None:
     assert result.json()["state"] == "unreachable"
 
 
+async def test_a_failed_test_is_logged_with_its_reason(
+    site: Site, caplog: pytest.LogCaptureFixture
+) -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, text="no")
+
+    site.state.transport = httpx.MockTransport(refuse)
+    with caplog.at_level(logging.INFO, logger="mcparr"):
+        async with site.client() as c:
+            result = await c.post(
+                "/api/v1/instances/test", json={"instance": arr(), "password": PASSWORD}
+            )
+    assert result.json()["detail"] == "request failed (HTTP 401)"
+    logged = [r.getMessage() for r in caplog.records if "tested:" in r.getMessage()]
+    assert logged == ["instance main tested: error (request failed (HTTP 401))"]
+
+
 async def test_test_of_a_file_kind_checks_its_paths(site: Site, tmp_path: Path) -> None:
     folder = tmp_path / "mounted"
     folder.mkdir()
@@ -684,6 +702,19 @@ async def test_test_reports_an_unusable_path_without_failing(site: Site) -> None
             response = await c.post("/api/v1/instances/test", json={"instance": entry})
         assert response.status_code == 200
         assert response.json()["state"] == "error"
+
+
+async def test_a_failed_path_test_is_logged_with_the_path_the_page_shows(
+    site: Site, caplog: pytest.LogCaptureFixture
+) -> None:
+    entry = {"kind": "fakefile", "name": "files", "options": {"folder": "/srv/missing"}}
+    with caplog.at_level(logging.INFO, logger="mcparr"):
+        async with site.client() as c:
+            response = await c.post("/api/v1/instances/test", json={"instance": entry})
+    detail = response.json()["detail"]
+    assert "/srv/missing" in detail
+    logged = [r.getMessage() for r in caplog.records if "tested:" in r.getMessage()]
+    assert logged == [f"instance files tested: error ({detail})"]
 
 
 async def test_a_symlinked_config_is_written_through(site: Site, tmp_path: Path) -> None:

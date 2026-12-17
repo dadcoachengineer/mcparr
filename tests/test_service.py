@@ -531,6 +531,68 @@ async def test_a_list_whose_first_item_is_over_the_limit_is_refused(setup: Setup
     assert setup.db.recent_activity()[0].outcome == "error"
 
 
+class NoArguments(ToolInput):
+    pass
+
+
+async def test_the_instance_a_tool_chose_itself_is_recorded(tmp_path: Path) -> None:
+    setup = make_setup(tmp_path, {"instances": [ARR, {"kind": "fakefile", "name": "logs"}]})
+
+    async def chosen(context: Any, arguments: Any) -> Status:
+        client_ = context.client("main")
+        await client_.aclose()
+        return Status(instance="main", version=None, name="x")
+
+    swap(setup, "fakearr_status", run=chosen, input_model=NoArguments)
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {})
+    assert not result.is_error
+    [entry] = setup.db.recent_activity()
+    assert (entry.instance, entry.arguments) == ("main", "{}")
+
+
+async def test_no_instance_is_recorded_when_a_tool_read_several_of_its_own(tmp_path: Path) -> None:
+    setup = make_setup(tmp_path, {"instances": [ARR, {**ARR, "name": "second"}]})
+
+    async def both(context: Any, arguments: Any) -> Status:
+        for name in ("main", "second"):
+            await context.client(name).aclose()
+        return Status(instance="main", version=None, name="x")
+
+    swap(setup, "fakearr_status", run=both, input_model=NoArguments)
+    async with client(setup) as c:
+        await c.call_tool("fakearr_status", {})
+    [entry] = setup.db.recent_activity()
+    assert entry.instance is None
+
+
+async def test_arguments_are_recorded_as_typed_with_hidden_characters_escaped(
+    setup: Setup,
+) -> None:
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {"instance": "Séance\u202e\u2028"})
+    assert result.is_error  # not an instance name, but recorded all the same
+    [entry] = setup.db.recent_activity()
+    assert entry.arguments == '{"instance": "Séance\\u202e\\u2028"}'
+
+
+@pytest.mark.parametrize(
+    "hidden", ["\u00a0", "\u3000", "\u3164", "\u2800", "\u115f", "\ufe0f", "\U000e0100"]
+)
+async def test_characters_that_show_as_blank_are_escaped(setup: Setup, hidden: str) -> None:
+    async with client(setup) as c:
+        await c.call_tool("fakearr_status", {"instance": f"a{hidden}b"})
+    [entry] = setup.db.recent_activity()
+    assert entry.arguments == '{"instance": "a' + json.dumps(hidden)[1:-1] + 'b"}'
+
+
+async def test_a_stack_tool_is_not_recorded_under_the_instance_it_read(setup: Setup) -> None:
+    async with client(setup) as c:
+        await c.call_tool("stack_health", {})
+    [entry] = setup.db.recent_activity()
+    assert entry.instance is None
+
+
 async def test_one_odd_probe_does_not_hide_the_others(tmp_path: Path) -> None:
     second = {**ARR, "name": "second"}
     setup = make_setup(tmp_path, {"instances": [ARR, second]})

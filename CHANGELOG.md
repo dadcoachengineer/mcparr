@@ -26,6 +26,9 @@ heading to the next, as the notes of that version's GitHub Release.
   digest of an image pinned by digest, as they redact any long hex. A digest in Docker's own form,
   `sha256:` and 64 lower-case hex digits, after `@` or as an image id, is now returned whole in
   `image_digest`. The redactor itself is unchanged.
+- **Activity and Logs read better** (#101). Arguments are shown as typed (`Séance`, not
+  `S\u00e9ance`); a call that named no instance is listed under the one its tool chose; and a
+  failed Test is logged with its reason, such as `request failed (HTTP 401)`.
 
 ## 0.1.0
 
