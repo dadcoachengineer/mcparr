@@ -1,18 +1,22 @@
 """Bounded, non-blocking reads of files MCParr does not control."""
 
+import contextlib
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 from mcparr.files import (
     FileTooLargeError,
+    FoundFile,
     NotRegularFileError,
     TooManyEntriesError,
     file_names,
     read_head,
     read_regular,
     read_tail,
+    walk_files,
 )
 
 
@@ -121,3 +125,111 @@ def test_listing_a_missing_folder_or_a_file_fails(tmp_path: Path) -> None:
     (tmp_path / "file").write_text("x")
     with pytest.raises(NotADirectoryError):
         file_names(tmp_path / "file", 10)
+
+
+def tree(root: Path) -> None:
+    (root / "a" / "b").mkdir(parents=True)
+    (root / "top.epub").write_bytes(b"12345")
+    (root / "a" / "mid.pdf").write_bytes(b"1")
+    (root / "a" / "b" / "deep.mobi").write_bytes(b"")
+    os.utime(root / "top.epub", (1_000, 1_000))
+
+
+def test_a_walk_finds_every_file_with_its_path_size_and_time(tmp_path: Path) -> None:
+    tree(tmp_path)
+    found, complete = walk_files(tmp_path, 8, 100)
+    assert complete
+    assert sorted(f.parts for f in found) == [
+        ("a", "b", "deep.mobi"),
+        ("a", "mid.pdf"),
+        ("top.epub",),
+    ]
+    [top] = [f for f in found if f.parts == ("top.epub",)]
+    assert top == FoundFile(("top.epub",), 5, 1_000.0)
+
+
+def test_a_walk_follows_no_link(tmp_path: Path) -> None:
+    tree(tmp_path)
+    outside = tmp_path.parent / f"{tmp_path.name}-outside"
+    outside.mkdir()
+    (outside / "secret.epub").write_bytes(b"x")
+    os.symlink(outside, tmp_path / "linked-folder")
+    os.symlink(outside / "secret.epub", tmp_path / "linked.epub")
+    os.symlink(tmp_path, tmp_path / "a" / "loop")
+    found, complete = walk_files(tmp_path, 8, 100)
+    assert complete
+    assert {f.parts[-1] for f in found} == {"top.epub", "mid.pdf", "deep.mobi"}
+
+
+def test_a_walk_stops_at_its_depth(tmp_path: Path) -> None:
+    tree(tmp_path)
+    found, complete = walk_files(tmp_path, 1, 100)
+    assert not complete
+    assert sorted(f.parts for f in found) == [("a", "mid.pdf"), ("top.epub",)]
+    found, complete = walk_files(tmp_path, 2, 100)
+    assert complete
+    assert len(found) == 3
+    found, complete = walk_files(tmp_path, 0, 100)
+    assert (not complete, [f.parts for f in found]) == (True, [("top.epub",)])
+
+
+def test_a_walk_stops_at_its_entry_cap(tmp_path: Path) -> None:
+    tree(tmp_path)
+    # Five entries: top.epub, a, a/mid.pdf, a/b, a/b/deep.mobi.
+    assert walk_files(tmp_path, 8, 5)[1]
+    found, complete = walk_files(tmp_path, 8, 4)
+    assert not complete
+    assert len(found) <= 2
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_a_subfolder_that_cannot_be_read_is_left_out(tmp_path: Path) -> None:
+    tree(tmp_path)
+    (tmp_path / "a").chmod(0)
+    try:
+        found, complete = walk_files(tmp_path, 8, 100)
+    finally:
+        (tmp_path / "a").chmod(0o755)
+    assert not complete
+    assert [f.parts for f in found] == [("top.epub",)]
+
+
+def test_a_walk_of_a_folder_that_is_not_there_raises(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        walk_files(tmp_path / "gone", 8, 100)
+    (tmp_path / "f").write_bytes(b"")
+    with pytest.raises(NotADirectoryError):
+        walk_files(tmp_path / "f", 8, 100)
+
+
+class _Gone:
+    """A directory entry for a file removed before it is looked at."""
+
+    name = "gone.epub"
+    path = "/nowhere/gone.epub"
+
+    def is_dir(self, *, follow_symlinks: bool) -> bool:
+        return False
+
+    def is_file(self, *, follow_symlinks: bool) -> bool:
+        return True
+
+    def stat(self, *, follow_symlinks: bool) -> os.stat_result:
+        raise FileNotFoundError(self.path)
+
+
+def test_a_file_removed_during_a_walk_is_left_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "kept.epub").write_bytes(b"x")
+    real = os.scandir
+
+    @contextlib.contextmanager
+    def scandir(path: str) -> Iterator[list[object]]:
+        with real(path) as entries:
+            yield [_Gone(), *entries]
+
+    monkeypatch.setattr("mcparr.files.os.scandir", scandir)
+    found, complete = walk_files(tmp_path, 8, 100)
+    assert complete
+    assert [f.parts for f in found] == [("kept.epub",)]

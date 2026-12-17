@@ -583,7 +583,12 @@ async def run_test(
                 kind, instance.name, values, db, credential_file, login_locks(instance.name)
             ),
         )
-        return await run_probe(kind, client, instance.name)
+        probed = await run_probe(kind, client, instance.name)
+        if probed.state != "ok" or kind.paths is None:
+            return probed
+        # A kind read both ways (Calibre-Web and its ingest folder): its paths must be readable too.
+        checked = await anyio.to_thread.run_sync(check_paths, kind, instance)
+        return probed if checked.state == "ok" else checked
     return await anyio.to_thread.run_sync(check_paths, kind, instance)
 
 

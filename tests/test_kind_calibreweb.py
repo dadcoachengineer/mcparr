@@ -4,7 +4,10 @@ Basic authentication, safe XML parsing, and the book projection (R4, R5)."""
 from __future__ import annotations
 
 import base64
+import json
+import os
 import time
+from pathlib import Path
 from xml.sax.saxutils import escape
 
 import httpx
@@ -12,12 +15,18 @@ import pytest
 from kind_harness import FAKE_KEY, FAKE_PASSWORD, FAKE_USER, call, dumped
 from pydantic import ValidationError
 
+from mcparr.config import Instance
+from mcparr.credentials import open_credential_file
+from mcparr.db import Database
 from mcparr.kinds import KINDS
 from mcparr.kinds import calibreweb as cw
 from mcparr.kinds.calibreweb import CALIBREWEB, REQUESTS
+from mcparr.logins import LoginLocks
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.service import MAX_RESULT_BYTES, allowed_for
 from mcparr.tools.registry import ToolError
+from mcparr.web import instances as inst
 
 pytestmark = pytest.mark.anyio
 
@@ -160,7 +169,12 @@ def test_the_kind_is_registered() -> None:
         "calibreweb_find",
         "calibreweb_recent",
         "calibreweb_stats",
+        "calibreweb_ingest",
     ]
+    [ingest] = [t for t in CALIBREWEB.tools if t.name == "calibreweb_ingest"]
+    assert ingest.requests == ()
+    # Through the service its client holds no rule, so it can send nothing (R1).
+    assert allowed_for(ingest, KINDS) == {"calibreweb": frozenset()}
 
 
 def test_basic_credentials_go_in_a_header() -> None:
@@ -531,3 +545,189 @@ async def test_a_time_with_no_offset_is_utc_whatever_the_local_zone(
         time.tzset()
     assert isinstance(output, cw.Books)
     assert output.books[0].updated == "2026-12-10T08:00:00Z"
+
+
+# --- calibreweb_ingest ---------------------------------------------------------------------------
+
+
+def ingest_folder(root: Path) -> Path:
+    folder = root / "ingest"
+    (folder / "Some Author").mkdir(parents=True)
+    files = {
+        "old.epub": (b"x" * 10, 1_000),
+        "Some Author/book.mobi": (b"x" * 3, 3_000),
+        "coming.epub.part": (b"x", 2_000),
+        "old.epub.cwa.json": (b"{}", 4_000),
+        "gone.pdf.cwa.failed.json": (b"{}", 5_000),
+    }
+    for name, (content, moment) in files.items():
+        (folder / name).write_bytes(content)
+        os.utime(folder / name, (moment, moment))
+    return folder
+
+
+async def test_ingest_lists_the_folder_oldest_first(tmp_path: Path) -> None:
+    folder = ingest_folder(tmp_path)
+    output, context = await call(CALIBREWEB, "calibreweb_ingest", {}, files=[folder])
+    assert isinstance(output, cw.Ingest)
+    assert context.sent == []
+    assert [(f.name, f.size, f.modified, f.state) for f in output.files] == [
+        ("<<untrusted:calibreweb.ingest.file>>old.epub<</>>", 10, "1970-01-01T00:16:40Z", "file"),
+        (
+            "<<untrusted:calibreweb.ingest.file>>coming.epub.part<</>>",
+            1,
+            "1970-01-01T00:33:20Z",
+            "partial",
+        ),
+        (
+            "<<untrusted:calibreweb.ingest.file>>Some Author/book.mobi<</>>",
+            3,
+            "1970-01-01T00:50:00Z",
+            "file",
+        ),
+        (
+            "<<untrusted:calibreweb.ingest.file>>old.epub.cwa.json<</>>",
+            2,
+            "1970-01-01T01:06:40Z",
+            "manifest",
+        ),
+        (
+            "<<untrusted:calibreweb.ingest.file>>gone.pdf.cwa.failed.json<</>>",
+            2,
+            "1970-01-01T01:23:20Z",
+            "manifest",
+        ),
+    ]
+    assert (output.total, output.returned, output.truncated, output.complete) == (5, 5, False, True)
+    assert (output.partial, output.manifests) == (1, 2)
+    assert str(tmp_path) not in dumped(output)
+    assert output.text().splitlines()[0] == (
+        "calibreweb main: 5 files in the ingest folder (1 partial, 2 manifests)"
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "state"),
+    [
+        ("a.crdownload", "partial"),
+        ("a.download", "partial"),
+        ("a.uploading", "partial"),
+        ("a.temp", "partial"),
+        ("a.PART", "file"),
+        ("apart", "file"),
+        ("a.cwa.json.epub", "file"),
+        ("a.epub", "file"),
+    ],
+)
+async def test_a_file_is_partial_or_a_manifest_only_by_its_exact_ending(
+    tmp_path: Path, name: str, state: str
+) -> None:
+    (tmp_path / name).write_bytes(b"")
+    output, _ = await call(CALIBREWEB, "calibreweb_ingest", {}, files=[tmp_path])
+    assert isinstance(output, cw.Ingest)
+    assert [f.state for f in output.files] == [state]
+
+
+async def test_ingest_shows_a_page_and_counts_every_file(tmp_path: Path) -> None:
+    folder = ingest_folder(tmp_path)
+    output, _ = await call(CALIBREWEB, "calibreweb_ingest", {}, {"limit": 2}, files=[folder])
+    assert isinstance(output, cw.Ingest)
+    assert (output.total, output.returned, output.truncated) == (5, 2, True)
+    assert (output.partial, output.manifests) == (1, 2)
+    assert output.text().endswith("(showing 2 of 5)")
+
+
+async def test_an_empty_folder(tmp_path: Path) -> None:
+    output, _ = await call(CALIBREWEB, "calibreweb_ingest", {}, files=[tmp_path])
+    assert isinstance(output, cw.Ingest)
+    assert (output.total, output.files, output.truncated) == (0, [], False)
+    assert output.text() == "calibreweb main: 0 files in the ingest folder"
+
+
+async def test_a_folder_listed_in_part_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = ingest_folder(tmp_path)
+    monkeypatch.setattr(cw, "INGEST_DEPTH", 0)
+    output, _ = await call(CALIBREWEB, "calibreweb_ingest", {}, files=[folder])
+    assert isinstance(output, cw.Ingest)
+    assert (output.total, output.complete, output.truncated) == (4, False, True)
+    assert output.text().splitlines()[0].endswith("; part of the folder was not listed")
+
+
+async def test_a_listing_stays_inside_the_result_cap(tmp_path: Path) -> None:
+    for n in range(500):
+        (tmp_path / f"{n:03d}{'\u4e66' * 240}.epub").write_bytes(b"")
+    output, _ = await call(CALIBREWEB, "calibreweb_ingest", {}, {"limit": 500}, files=[tmp_path])
+    assert isinstance(output, cw.Ingest)
+    assert len(json.dumps(output.model_dump(mode="json"))) <= MAX_RESULT_BYTES
+    assert 0 < output.returned < 500
+    assert (output.total, output.truncated) == (500, True)
+
+
+async def test_ingest_needs_a_folder(tmp_path: Path) -> None:
+    with pytest.raises(ToolError, match="has no ingest folder set"):
+        await call(CALIBREWEB, "calibreweb_ingest", {})
+    with pytest.raises(ToolError, match=r"cannot be read \(FileNotFoundError\)") as raised:
+        await call(CALIBREWEB, "calibreweb_ingest", {}, files=[tmp_path / "gone"])
+    assert str(tmp_path) not in str(raised.value)
+
+
+def test_a_name_the_file_system_could_not_decode_is_replaced() -> None:
+    assert cw._shown(("a", "b\udcff.epub")) == "a/b\ufffd.epub"
+
+
+def test_a_time_out_of_range_is_unknown() -> None:
+    assert cw._modified(1e20) is None
+    assert cw._modified(0) == "1970-01-01T00:00:00Z"
+
+
+def test_the_ingest_folder_is_an_optional_absolute_path() -> None:
+    assert cw.paths(cw.Options()) == []
+    assert cw.paths(cw.Options(ingest_folder="/books/ingest")) == [Path("/books/ingest")]
+    for bad in ("relative/path", "/", "/a\nb"):
+        with pytest.raises(ValidationError):
+            cw.Options(ingest_folder=bad)
+    with pytest.raises(ValidationError):
+        cw.Options.model_validate({"ingest_folder": "/x", "other": 1})
+    with pytest.raises(TypeError):
+        cw.paths(cw.FindInput(words="x"))
+
+
+def plan_for(folder: Path | None) -> inst.TestPlan:
+    options = {"ingest_folder": str(folder)} if folder is not None else {}
+    instance = Instance(
+        kind="calibreweb", name="main", url="http://192.0.2.10:8083", options=options
+    )
+    return inst.TestPlan(instance, CALIBREWEB, {}, ())
+
+
+async def run_test(tmp_path: Path, plan: inst.TestPlan, status: int) -> tuple[str, str | None]:
+    def answer(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == STATS
+        return httpx.Response(status, json=COUNTED)
+
+    result = await inst.run_test(
+        plan,
+        {"username": FAKE_USER, "password": FAKE_PASSWORD},
+        httpx.MockTransport(answer),
+        Database(tmp_path / "mcparr.db"),
+        open_credential_file(tmp_path, create=True),
+        LoginLocks(),
+    )
+    return result.state, result.detail
+
+
+async def test_the_test_button_checks_the_ingest_folder_after_the_probe(tmp_path: Path) -> None:
+    folder = tmp_path / "ingest"
+    assert (await run_test(tmp_path, plan_for(None), 200))[0] == "ok"
+    state, detail = await run_test(tmp_path, plan_for(folder), 200)
+    assert state == "error"
+    assert "is not there" in (detail or "")
+    folder.mkdir()
+    assert (await run_test(tmp_path, plan_for(folder), 200))[0] == "ok"
+    # A failed probe is reported first.
+    folder.rmdir()
+    state, detail = await run_test(tmp_path, plan_for(folder), 401)
+    assert state == "error"
+    assert "is not there" not in (detail or "")

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import stat
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -100,3 +101,51 @@ def file_names(folder: Path, max_entries: int) -> list[str]:
             if entry.is_file(follow_symlinks=False):
                 names.append(entry.name)
     return names
+
+
+@dataclass(frozen=True)
+class FoundFile:
+    """A regular file found under a folder: its path from that folder, size and modified time."""
+
+    parts: tuple[str, ...]
+    size: int
+    modified: float
+
+
+def walk_files(folder: Path, max_depth: int, max_entries: int) -> tuple[list[FoundFile], bool]:
+    """The regular files under ``folder`` and up to ``max_depth`` subfolders down, and whether
+    every entry was seen.
+
+    No link is followed, to a file or a folder. The walk stops after ``max_entries`` entries of
+    any kind. A subfolder deeper than ``max_depth``, or one that cannot be read, is left out, and
+    so is a file that goes before it is looked at; the first two make the listing incomplete.
+    Raises OSError if ``folder`` itself cannot be listed.
+    """
+    found: list[FoundFile] = []
+    complete = True
+    seen = 0
+    pending: list[tuple[tuple[str, ...], str]] = [((), os.fspath(folder))]
+    while pending:
+        where, path = pending.pop()
+        try:
+            with os.scandir(path) as entries:
+                for entry in entries:
+                    seen += 1
+                    if seen > max_entries:
+                        return found, False
+                    if entry.is_dir(follow_symlinks=False):
+                        if len(where) < max_depth:
+                            pending.append(((*where, entry.name), entry.path))
+                        else:
+                            complete = False
+                    elif entry.is_file(follow_symlinks=False):
+                        try:
+                            info = entry.stat(follow_symlinks=False)
+                        except OSError:
+                            continue
+                        found.append(FoundFile((*where, entry.name), info.st_size, info.st_mtime))
+        except OSError:
+            if not where:
+                raise
+            complete = False
+    return found, complete
