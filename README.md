@@ -13,8 +13,8 @@ account.
 
 > **Status: pre-alpha.** Every service in [`docs/PRD.md`](docs/PRD.md) section 11 is built except
 > OpenAudible, along with the web interface and the [container image](#the-container-image). It is
-> tested only against recorded and hand-built fixtures, not yet against a running stack, and no
-> release is published.
+> tested only against recorded and hand-built fixtures, not yet against a running stack. Releases
+> are published as the container image; there is no PyPI package yet.
 
 ## Running
 
@@ -43,8 +43,17 @@ exists. An `MCPARR_BIND` that is not an IP address stops startup.
 
 ### The container image
 
-No image is published yet. Build one from a checkout; the build compiles the interface into the
-package, so it needs nothing installed but Docker:
+Each release is published as `ghcr.io/dadcoachengineer/mcparr`, for `linux/amd64` and `linux/arm64`,
+tagged with its version (`0.1.0`), its minor version (`0.1`, which moves to that minor version's
+newest release) and `latest`. Each carries a signed build provenance attestation, which the GitHub CLI
+checks:
+
+```sh
+gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.1.0 --owner dadcoachengineer
+```
+
+Or build an image from a checkout; the build compiles the interface into the package, so it needs
+nothing installed but Docker:
 
 ```sh
 docker build -t mcparr .
@@ -59,7 +68,7 @@ still admits only `localhost` until you set it, so give the name you will use:
 ```yaml
 services:
   mcparr:
-    image: mcparr
+    image: ghcr.io/dadcoachengineer/mcparr:0.1
     restart: unless-stopped
     ports:
       - "9797:9797"
@@ -274,6 +283,13 @@ npm run test:e2e                     # end-to-end tests against a real server
 `npm run dev` serves the interface with hot reload and sends `/api` to a server on port 9797; start
 that server with `MCPARR_ALLOWED_ORIGINS=http://localhost:5173` so the dev page's changes pass the
 Origin allowlist.
+
+A release is a pull request that sets `version` in `pyproject.toml` (then `uv lock`), and, once it is
+merged, a tag `vMAJOR.MINOR.PATCH` on that commit of `main`. The Release workflow refuses a tag that
+is not on `main` or does not match the version. It builds the image, smoke-tests it and checks the
+version it reports, then builds both platforms, pushes them and attests them. A pull request that
+changes the `Dockerfile` or the release scripts runs the same build without pushing, as does
+`scripts/release_image.sh VERSION` on a machine with Docker.
 
 Contributors and AI agents follow [`AGENTS.md`](AGENTS.md).
 

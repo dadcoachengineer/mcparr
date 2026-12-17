@@ -1,8 +1,9 @@
 # syntax=docker/dockerfile:1
 # MCParr's container image. Base images are pinned by digest; update a tag and its digest together.
 
-# The web interface, built into the package's static directory.
-FROM docker.io/library/node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS ui
+# The web interface, built into the package's static directory. Its files are the same on every
+# platform, so it is built on the build machine's own, also when the image is for another.
+FROM --platform=$BUILDPLATFORM docker.io/library/node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS ui
 WORKDIR /src/ui
 COPY ui/package.json ui/package-lock.json ./
 RUN npm ci --no-audit --no-fund
