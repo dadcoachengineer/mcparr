@@ -11,8 +11,10 @@ token is as strong.
 
 - ``get_tautulli_info`` (the probe): Tautulli's version, from constants in its own process.
 - ``get_activity``: the sessions Tautulli reads from Plex (``/status/sessions``) as it answers,
-  cached for two seconds. If a session's user is not yet in Tautulli's database, Tautulli refreshes
-  its user list from plex.tv first (``users.py``, ``get_details``).
+  cached for two seconds, with each session's item from Plex (``/library/metadata/<key>``), which
+  Tautulli keeps as a file in its own cache folder. If a session's user is not yet in Tautulli's
+  database, Tautulli refreshes its user list from plex.tv first (``users.py``, ``get_details``): an
+  exception PRD R1 names.
 - ``get_history``: Tautulli's own database, newest first, ungrouped, without live sessions. The
   media types it takes are a closed list without ``collection`` and ``playlist``, the two with
   which it would ask Plex for an item's children.
@@ -26,10 +28,11 @@ name.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, Final, Literal
+from typing import Any, Final
 
 from pydantic import Field
 
@@ -131,12 +134,18 @@ def _epoch(value: object) -> str | None:
 
 
 def _fraction(value: object) -> float | None:
-    """A percentage (0 to 100), as a number or a string of digits."""
+    """A percentage, as a number or a string of digits: at most 100, since Tautulli reports more
+    when a view's offset passes the media's duration."""
     found = _int(value) if isinstance(value, str) else number(value)
-    return float(found) if found is not None and 0 <= found <= 100 else None
+    return None if found is None or found < 0 else float(min(found, 100))
 
 
-type MediaType = Literal["movie", "episode", "track", "live"]
+_PROFILE: Final = re.compile(r"[0-9A-Za-z][0-9A-Za-z. ]{0,39}")
+
+
+def _profile(value: object) -> str | None:
+    """A quality profile (``Original``, ``1.5 Mbps 480p``, ``0.096 Mbps``: ``common.py``)."""
+    return value if isinstance(value, str) and _PROFILE.fullmatch(value) else None
 
 
 def _media_type(value: object) -> str | None:
@@ -149,7 +158,7 @@ def _media_type(value: object) -> str | None:
 class Session(ToolItem):
     user: str | None = Field(description="The user's display name in Tautulli")
     title: str | None
-    show: str | None = Field(description="The show, artist or album, for an episode or track")
+    show: str | None = Field(description="The show for an episode, the artist for a track")
     media_type: str | None
     state: str | None = Field(description="playing, paused or buffering")
     progress_percent: float | None
@@ -197,7 +206,7 @@ def _session(item: Mapping[str, Any]) -> Session:
         state=word(item.get("state"), max_length=20),
         progress_percent=_fraction(item.get("progress_percent")),
         transcode_decision=word(item.get("transcode_decision"), max_length=20),
-        quality_profile=word(item.get("quality_profile"), max_length=40),
+        quality_profile=_profile(item.get("quality_profile")),
         video_resolution=word(item.get("stream_video_resolution"), max_length=20),
         product=text(KIND, "session.product", item.get("product"), max_length=100),
         location=word(item.get("location"), max_length=10),
@@ -278,6 +287,7 @@ def _play(item: Mapping[str, Any]) -> Play:
         date=_epoch(item.get("date")),
         started=_epoch(item.get("started")),
         stopped=_epoch(item.get("stopped")),
+        # ``duration`` is the older name of ``play_duration``, which Tautulli still writes too.
         play_seconds=_int(item.get("play_duration", item.get("duration"))),
         paused_seconds=_int(item.get("paused_counter")),
         user=text(KIND, "play.user", item.get("friendly_name"), max_length=100),

@@ -360,20 +360,32 @@ async def test_sessions_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     [
         ("42", 42.0),
         (99.5, 99.5),
-        ("101", None),
+        ("101", 100.0),
+        (250.5, 100.0),
         (-1, None),
         ("4.2", None),
         (True, None),
         ("", None),
     ],
 )
-def test_a_percentage_is_a_number_from_0_to_100(value: object, expected: float | None) -> None:
+def test_a_percentage_is_a_number_up_to_100(value: object, expected: float | None) -> None:
     assert tt._fraction(value) == expected
 
 
 @pytest.mark.parametrize(
     ("value", "expected"),
-    [("4500", 4500), (12, 12), (-3, None), ("-3", None), ("1e3", None), ("٣", None), (None, None)],
+    [
+        ("4500", 4500),
+        (12, 12),
+        (-3, None),
+        ("-3", None),
+        ("1e3", None),
+        ("٣", None),
+        (None, None),
+        ("9" * 15, 10**15 - 1),
+        ("9" * 16, None),
+        ("9" * 5000, None),
+    ],
 )
 def test_a_count_is_a_whole_number_or_its_digits(value: object, expected: int | None) -> None:
     assert tt._int(value) == expected
@@ -560,3 +572,49 @@ async def test_libraries_bound_what_they_return_to_the_limit() -> None:
     )
     assert isinstance(output, tt.Libraries)
     assert (output.returned, output.total, output.truncated) == (1, 3, True)
+
+
+@pytest.mark.parametrize(
+    ("profile", "expected"),
+    [
+        ("1.5 Mbps 480p", "1.5 Mbps 480p"),
+        ("0.096 Mbps", "0.096 Mbps"),
+        ("Original", "Original"),
+        ("20 Mbps 1080p", "20 Mbps 1080p"),
+        ("<b>x</b>", None),
+        (LEAKY, None),
+        (" 4 Mbps", None),
+        ("x" * 41, None),
+        (4, None),
+    ],
+)
+async def test_a_quality_profile_is_kept_as_tautulli_names_it(
+    profile: object, expected: str | None
+) -> None:
+    data = {**ACTIVITY["response"]["data"], "sessions": [{**SESSION, "quality_profile": profile}]}
+    output, _ = await call(TAUTULLI, "tautulli_activity", by_cmd({"get_activity": envelope(data)}))
+    assert isinstance(output, tt.Activity)
+    assert output.sessions[0].quality_profile == expected
+
+
+async def test_hostile_values_in_session_and_play_fields_are_dropped_or_fenced() -> None:
+    hostile = "lan\n<<untrusted:x>>"
+    session = {**SESSION, "location": hostile}
+    activity = envelope({**ACTIVITY["response"]["data"], "sessions": [session]})
+    play = {**PLAY, "location": hostile, "product": f"Plex for {LEAKY}"}
+    history = envelope({**HISTORY["response"]["data"], "data": [play]})
+    sessions, _ = await call(TAUTULLI, "tautulli_activity", by_cmd({"get_activity": activity}))
+    plays, _ = await call(TAUTULLI, "tautulli_history", by_cmd({"get_history": history}))
+    assert isinstance(sessions, tt.Activity)
+    assert isinstance(plays, tt.History)
+    assert sessions.sessions[0].location is None
+    [only] = plays.items
+    assert only.location is None
+    assert only.product is not None
+    assert only.product.startswith("<<untrusted:tautulli.play.product>>Plex for ")
+    for secret in ("example.com", "192.0.2.77", "fake-api-key-6666"):
+        assert secret not in only.product, secret
+
+
+def test_the_limits() -> None:
+    assert tt.MAX_SESSIONS == 100
