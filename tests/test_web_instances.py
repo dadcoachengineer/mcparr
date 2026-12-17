@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
+import anyio
 import httpx
 import pytest
 import yaml
@@ -23,7 +24,14 @@ from mcparr.runtime import Runtime, load_runtime
 from mcparr.service import McpService
 from mcparr.web import auth
 from mcparr.web import instances as inst
-from mcparr.web.api import WebState, build_api
+from mcparr.web.api import (
+    TEST_LIMIT_PER_CLIENT,
+    TEST_WINDOW_SECONDS,
+    TESTS_AT_ONCE,
+    InstanceTestSlots,
+    WebState,
+    build_api,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -382,6 +390,88 @@ async def test_test_of_a_file_kind_checks_its_paths(site: Site, tmp_path: Path) 
     assert gone.json()["state"] == "error"
     assert "is not there" in gone.json()["detail"]
     assert site.net.requests == []
+
+
+async def test_tests_are_limited_per_client_even_with_no_credential(
+    site: Site, tmp_path: Path
+) -> None:
+    site.state.tests = auth.RateLimiter(per_client=2, overall=100, window_seconds=600)
+    entry = {"kind": "fakefile", "name": "files", "options": {"folder": str(tmp_path)}}
+    async with site.client() as c:
+        answers = [await c.post("/api/v1/instances/test", json={"instance": entry}) for _ in "abc"]
+    assert [a.status_code for a in answers] == [200, 200, 429]
+    assert answers[2].json()["error"] == "too many tests; try again later"
+    assert int(answers[2].headers["retry-after"]) > 0
+
+
+def test_the_default_test_limits(site: Site) -> None:
+    state = WebState(db=site.db, data_dir=site.data_dir, health=Health())
+    taken = [state.tests.reserve("192.0.2.1", now=0.0) for _ in range(TEST_LIMIT_PER_CLIENT)]
+    assert taken == [0] * TEST_LIMIT_PER_CLIENT
+    assert state.tests.reserve("192.0.2.1", now=1.0) > 0
+    # The window slides: the earliest attempts age out.
+    assert state.tests.reserve("192.0.2.1", now=TEST_WINDOW_SECONDS + 1) == 0
+    assert [state.test_slots.take() for _ in range(TESTS_AT_ONCE)] == [True] * TESTS_AT_ONCE
+    assert state.test_slots.take() is False
+    state.test_slots.release()
+    assert state.test_slots.take() is True
+
+
+async def test_a_refused_draft_uses_no_test(site: Site) -> None:
+    site.state.tests = auth.RateLimiter(per_client=1, overall=100, window_seconds=600)
+    async with site.client() as c:
+        bad = await c.post("/api/v1/instances/test", json={"instance": {**arr(), "kind": "nope"}})
+        ok = await c.post("/api/v1/instances/test", json={"instance": arr(), "password": PASSWORD})
+    assert bad.status_code == 400
+    assert ok.json()["state"] == "ok"
+
+
+async def test_only_a_few_tests_run_at_once_and_a_finished_one_frees_its_slot(site: Site) -> None:
+    site.state.test_slots = InstanceTestSlots(1)
+    entered, release = anyio.Event(), anyio.Event()
+
+    async def held(request: httpx.Request) -> httpx.Response:
+        entered.set()
+        await release.wait()
+        return httpx.Response(200, json={"version": "4.0.1.0"})
+
+    site.state.transport = httpx.MockTransport(held)
+    body = {"instance": arr(), "password": PASSWORD}
+    answers: list[httpx.Response] = []
+    async with site.client() as c:
+        async with anyio.create_task_group() as group:
+
+            async def first() -> None:
+                answers.append(await c.post("/api/v1/instances/test", json=body))
+
+            group.start_soon(first)
+            with anyio.fail_after(5):
+                await entered.wait()
+            busy = await c.post("/api/v1/instances/test", json=body)
+            release.set()
+        after = await c.post("/api/v1/instances/test", json=body)
+    assert busy.status_code == 429
+    assert busy.json()["error"] == "other tests are running; try again shortly"
+    assert answers[0].json()["state"] == "ok"
+    assert after.json()["state"] == "ok"
+
+
+async def test_a_failed_test_frees_its_slot(site: Site) -> None:
+    site.state.test_slots = InstanceTestSlots(1)
+
+    def broken(request: httpx.Request) -> httpx.Response:
+        raise RuntimeError("the transport broke")
+
+    site.state.transport = httpx.MockTransport(broken)
+    body = {"instance": arr(), "password": PASSWORD}
+    async with site.client() as c:
+        first = await c.post("/api/v1/instances/test", json=body)
+        site.state.transport = httpx.MockTransport(
+            lambda _: httpx.Response(200, json={"version": "4.0.1.0"})
+        )
+        second = await c.post("/api/v1/instances/test", json=body)
+    assert first.json()["state"] == "error"
+    assert second.json()["state"] == "ok"
 
 
 def test_the_written_document_round_trips(site: Site) -> None:

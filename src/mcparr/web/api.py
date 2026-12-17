@@ -65,6 +65,12 @@ CSRF_HEADER: Final = "x-csrf-token"
 MAX_BODY_BYTES: Final = 64 * 1024
 MAX_LOG_PAGE: Final = 500
 MAX_FILTER_LENGTH: Final = 200
+# Test sends a request to an address the draft names, so it is limited even for a kind that sends
+# no credential: per client and overall in a sliding window, and a few at a time.
+TEST_LIMIT_PER_CLIENT: Final = 60
+TEST_LIMIT_OVERALL: Final = 120
+TEST_WINDOW_SECONDS: Final = 600.0
+TESTS_AT_ONCE: Final = 4
 SECURITY_HEADERS: Final[tuple[tuple[bytes, bytes], ...]] = (
     (
         b"content-security-policy",
@@ -86,6 +92,31 @@ _LEVELS: Final = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 _log = logging.getLogger("mcparr.web")
 
 
+class InstanceTestSlots:
+    """How many Tests may run at once in this process. A Test that finds none free is refused,
+    not queued, so held slots cannot pile up waiting requests."""
+
+    def __init__(self, size: int = TESTS_AT_ONCE) -> None:
+        self._free = size
+
+    def take(self) -> bool:
+        if self._free <= 0:
+            return False
+        self._free -= 1
+        return True
+
+    def release(self) -> None:
+        self._free += 1
+
+
+def _test_limiter() -> auth.RateLimiter:
+    return auth.RateLimiter(
+        per_client=TEST_LIMIT_PER_CLIENT,
+        overall=TEST_LIMIT_OVERALL,
+        window_seconds=TEST_WINDOW_SECONDS,
+    )
+
+
 @dataclass
 class WebState:
     """What the API reads: the server process's database, data directory and health."""
@@ -96,6 +127,9 @@ class WebState:
     started_at: float = field(default_factory=time.time)
     logins: auth.RateLimiter = field(default_factory=auth.RateLimiter)
     setups: auth.RateLimiter = field(default_factory=auth.RateLimiter)
+    # Every Test counts, and none is refunded: the limit is on requests sent, not on failures.
+    tests: auth.RateLimiter = field(default_factory=_test_limiter)
+    test_slots: InstanceTestSlots = field(default_factory=InstanceTestSlots)
     trusted_proxies: Callable[[], tuple[Network, ...]] = field(default=lambda: ())
     kinds: Mapping[str, ServiceKind] = field(default_factory=dict)
     tools: frozenset[str] = frozenset()
@@ -793,9 +827,18 @@ async def _test_instance(request: Request, state: WebState) -> Response:
         values = inst.test_values(ws, plan)
     except inst.InstanceError as error:
         return _instance_error(error)
-    result = await inst.run_test(
-        plan, values, state.transport, ws.db, ws.credentials, state.login_locks
-    )
+    # No await from here to take(), so Tests sent in parallel are counted one by one.
+    wait = state.tests.reserve(_client(request, state.trusted_proxies()))
+    if wait:
+        raise _Refused(429, "too many tests; try again later", {"Retry-After": str(wait)})
+    if not state.test_slots.take():
+        raise _Refused(429, "other tests are running; try again shortly", {"Retry-After": "5"})
+    try:
+        result = await inst.run_test(
+            plan, values, state.transport, ws.db, ws.credentials, state.login_locks
+        )
+    finally:
+        state.test_slots.release()
     _log.info("instance %s tested: %s", plan.instance.name, result.state)
     return JSONResponse({"state": result.state, "version": result.version, "detail": result.detail})
 

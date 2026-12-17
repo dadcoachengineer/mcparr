@@ -116,6 +116,9 @@ The interface's Instances page edits `config.yaml` and the credential file for y
   for one address at a time. Wrong passwords count as failed logins.
 - Test sends the kind's status request only, never the app's own connection test. For a kind read
   from files, it checks that the files it needs are there and readable.
+- Test is limited, since it sends a request to the address the form names even for a kind with no
+  credential: 60 Tests per client address in ten minutes, 120 in all, and 4 at a time. Past that,
+  Test answers that it is busy or limited, and when to try again.
 
 ### Tools and Activity in the interface
 
