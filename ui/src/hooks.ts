@@ -132,3 +132,20 @@ export function useFormats(): [Formats, (next: Formats) => void] {
   }, []);
   return [current, choose];
 }
+
+// --- the instance form: Basic (each credential part a labelled field, stored by MCParr) by
+// default, or Advanced (every credential source: environment variables and files too); kept in
+// this browser.
+
+export const ADVANCED_KEY = "mcparr.instances.advanced";
+
+export function useAdvanced(): [boolean, (next: boolean) => void] {
+  const [advanced, setAdvanced] = useState(
+    () => window.localStorage.getItem(ADVANCED_KEY) === "true",
+  );
+  const choose = useCallback((next: boolean) => {
+    window.localStorage.setItem(ADVANCED_KEY, String(next));
+    setAdvanced(next);
+  }, []);
+  return [advanced, choose];
+}

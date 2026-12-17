@@ -45,6 +45,10 @@ heading to the next, as the notes of that version's GitHub Release.
   every session, the one that made the change included, so the page dropped to the login form. It
   still ends every other session; the one that made the change gets a new session id and CSRF token
   and stays signed in.
+- **Basic and Advanced instance forms** (#108). The instance form opened a source picker for every
+  credential. It now starts in Basic mode, one labelled field per credential stored by MCParr, and
+  **Show advanced** (kept in the browser) brings back environment variables and files. An instance
+  that already uses one is shown, not changed, in Basic mode.
 
 ## 0.1.0
 

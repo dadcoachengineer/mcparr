@@ -1,4 +1,4 @@
-import { Plus, RefreshCw, ShieldAlert } from "lucide-react";
+import { Plus, RefreshCw, ShieldAlert, SlidersHorizontal } from "lucide-react";
 import {
   type FormEvent,
   type KeyboardEvent,
@@ -28,6 +28,7 @@ import {
 } from "../api";
 import { ErrorNote, PageToolbar } from "../components/Layout";
 import { Modal } from "../components/Modal";
+import { useAdvanced } from "../hooks";
 import {
   defaultText,
   type Field,
@@ -116,6 +117,7 @@ export function InstancesPage(): ReactNode {
   const [error, setError] = useState<string | null>(null);
   const [choosing, setChoosing] = useState(false);
   const [editing, setEditing] = useState<{ kind: Kind; instance: Instance | null } | null>(null);
+  const [advanced, setAdvanced] = useAdvanced();
 
   const load = useCallback(async (): Promise<void> => {
     try {
@@ -150,6 +152,15 @@ export function InstancesPage(): ReactNode {
         <button type="button" onClick={() => void load()}>
           <RefreshCw size={16} aria-hidden />
           Refresh
+        </button>
+        <button
+          type="button"
+          aria-pressed={advanced}
+          title="Environment variables and files as credential sources"
+          onClick={() => setAdvanced(!advanced)}
+        >
+          <SlidersHorizontal size={16} aria-hidden />
+          Show advanced
         </button>
       </PageToolbar>
       <ErrorNote message={error} />
@@ -213,6 +224,7 @@ export function InstancesPage(): ReactNode {
           kind={editing.kind}
           instance={editing.instance}
           revision={revision}
+          advanced={advanced}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
@@ -228,11 +240,20 @@ interface EditorProps {
   kind: Kind;
   instance: Instance | null;
   revision: string;
+  // Basic shows each credential part as one labelled field; Advanced, every source.
+  advanced: boolean;
   onClose: () => void;
   onSaved: () => void;
 }
 
-function InstanceEditor({ kind, instance, revision, onClose, onSaved }: EditorProps): ReactNode {
+function InstanceEditor({
+  kind,
+  instance,
+  revision,
+  advanced,
+  onClose,
+  onSaved,
+}: EditorProps): ReactNode {
   const fields = useMemo(() => fieldsOf(kind.options), [kind.options]);
   const [name, setName] = useState(instance?.name ?? "");
   const [url, setUrl] = useState(instance?.url ?? "");
@@ -436,6 +457,9 @@ function InstanceEditor({ kind, instance, revision, onClose, onSaved }: EditorPr
         )}
         {kind.credential_parts.map((part) => {
           const form = sources[part.name];
+          if (form !== undefined && !advanced) {
+            return <BasicPart key={part.name} part={part} form={form} onChange={setSource} />;
+          }
           return form === undefined ? null : (
             <fieldset key={part.name}>
               <legend>
@@ -567,6 +591,50 @@ interface OptionProps {
   field: Field;
   value: FieldValue;
   onChange: (value: FieldValue) => void;
+}
+
+// A credential part in Basic mode: one field for a value MCParr stores. A part that comes from an
+// environment variable or a file is shown, not changed, and a Save keeps it.
+function BasicPart({
+  part,
+  form,
+  onChange,
+}: {
+  part: CredentialPart;
+  form: SourceForm;
+  onChange: (part: string, change: Partial<SourceForm>) => void;
+}): ReactNode {
+  const title = `${part.label}${part.required ? "" : " (optional)"}`;
+  if (form.source === "env" || form.source === "file") {
+    const from =
+      form.source === "env"
+        ? `the environment variable ${form.env}`
+        : `the file ${form.file}`;
+    return (
+      <p className="hint">
+        {title}: from {from}. Show advanced to change it.
+      </p>
+    );
+  }
+  return (
+    <label>
+      {title}
+      <input
+        type={part.secret ? "password" : "text"}
+        autoComplete="off"
+        spellCheck={false}
+        placeholder={form.isSet ? "set; type to replace it" : ""}
+        value={form.value}
+        onChange={(event) => {
+          const value = event.target.value;
+          // Typed, it is stored; left empty, a part already set keeps its value, and an optional
+          // part never set stays not set.
+          const stored = value !== "" || form.isSet || part.required;
+          onChange(part.name, { value, source: stored ? "stored" : "none" });
+        }}
+      />
+    </label>
+  );
 }
 
 function OptionField({ field, value, onChange }: OptionProps): ReactNode {
