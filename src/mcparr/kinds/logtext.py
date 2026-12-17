@@ -7,8 +7,9 @@ qbit_manage (MIT; ``modules/logs.py`` at v5.0.0) took its logger from Kometa (MI
 
 Each logs a message with a newline as several lines, and every line after the first has 65
 spaces in place of the time and the file, so it matches no record. Kometa makes one exception: a
-later line that starts with a bar gets a full prefix of its own, so in its log a message can make
-records (:mod:`mcparr.kinds.kometa` reads only the structure of a run's end, for that reason).
+later line that starts with a bar, and every line after it, gets a full prefix of its own, so in
+its log a message can make records (:mod:`mcparr.kinds.kometa` reads only the structure of a
+run's end, for that reason).
 """
 
 from __future__ import annotations

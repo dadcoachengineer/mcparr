@@ -629,3 +629,40 @@ def test_the_interface_test_needs_only_meta_log(tmp_path: Path) -> None:
     result = inst.check_paths(KOMETA, instance)
     assert result.state == "error"
     assert "is not there" in (result.detail or "")
+
+
+@pytest.mark.parametrize("severity", ["Warning", "Error", "Critical"])
+async def test_a_row_whose_message_ends_in_summary_is_a_row(tmp_path: Path, severity: str) -> None:
+    """A title can end a message with " Summary": that row is counted, and so are the rest."""
+    rows = [(5, "Metadata Error: No Summary"), (7, "Other"), (2, "Item Summary"), (1, "Foo")]
+    sections = {severity: rows, "Error" if severity != "Error" else "Warning": [(3, "x")]}
+    output = await last_run(folder(tmp_path, run_log(sections=sections)))
+    run = output.last_run
+    assert run is not None
+    totals = {"Warning": run.warnings, "Error": run.errors, "Critical": run.critical}
+    assert totals[severity] == 15
+    assert sum(totals.values()) == 18
+
+
+async def test_another_summary_ends_a_severity_section(tmp_path: Path) -> None:
+    t = "2026-12-16 05:30:00"
+    lines = [
+        *starting("2026-12-16 05:00:01"),
+        *summary(t, {"Warning": [(2, "w")], "Playlists": [(40, "not a warning")]}),
+        *finished(t),
+    ]
+    output = await last_run(folder(tmp_path, "\n".join(lines)))
+    assert output.last_run is not None
+    assert output.last_run.warnings == 2
+
+
+async def test_a_summary_at_the_first_record_read_is_read(tmp_path: Path) -> None:
+    t = "2026-12-16 05:30:00"
+    lines = [
+        *separator(t, "Error Summary", space=False, border=False),
+        info(t, "    3 | e"),
+        *finished(t),
+    ]
+    output = await last_run(folder(tmp_path, "\n".join(lines)))
+    assert output.last_run is not None
+    assert output.last_run.errors == 3

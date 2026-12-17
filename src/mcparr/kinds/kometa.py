@@ -20,7 +20,8 @@ service.
 
 A logged message cannot pass for these records by holding a line separator (the log is split on
 "\\n" only). It can by holding a newline followed by a line that starts with a bar: Kometa writes
-such a line with a full prefix of its own (``modules/logs.py``, ``_log``). So MCParr reads only
+that line, and every later line of the same message, with a full prefix of its own
+(``modules/logs.py``, ``_log``). So MCParr reads only
 the structure Kometa writes at a run's end: a footer that is the file's last record (borders
 aside), and the summaries in the unbroken run of summary records just before it.
 
@@ -215,11 +216,14 @@ def _problems(records: list[Record]) -> tuple[dict[Severity, int], list[Problem]
     rows: list[tuple[Severity, int, str]] = []
     section: Severity | None = None
     for record in records:
-        if (header := _HEADER.fullmatch(record.message)) is not None:
+        # A row first: one whose message ends in " Summary" (a title can) also fits a header,
+        # but a header never starts with a count and a bar.
+        if (row := _ROW.fullmatch(record.message)) is not None:
+            if section is not None:
+                totals[section] += int(row.group(1))
+                rows.append((section, int(row.group(1)), row.group(2)))
+        elif (header := _HEADER.fullmatch(record.message)) is not None:
             section = _SEVERITIES.get(header.group("title"))
-        elif section is not None and (row := _ROW.fullmatch(record.message)) is not None:
-            totals[section] += int(row.group(1))
-            rows.append((section, int(row.group(1)), row.group(2)))
     rows.sort(key=lambda r: _RANK[r[0]])  # stable: Kometa's own order within a severity
     problems = [
         Problem(severity=s, count=n, message=text(KIND, "problem.message", m, max_length=300) or "")
