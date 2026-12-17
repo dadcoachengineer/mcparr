@@ -7,6 +7,7 @@ import io
 import json
 import socket
 import ssl
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -445,3 +446,40 @@ async def test_a_collector_that_closes_after_every_batch_backs_off(db: Database)
     # Backoff doubles from 0.05 s instead of starting over after each batch.
     assert connections <= 8
     assert any(m.key == health_keys("collector")[0] for m in health.messages())
+
+
+@pytest.mark.parametrize("others", [0, 1])
+async def test_a_removed_destination_saves_no_place_after_it_is_forgotten(
+    db: Database, others: int
+) -> None:
+    # A batch's place is saved in a worker thread, which cancelling its task does not stop: the
+    # place must not be saved after the exporter forgets it, or the destination, added again,
+    # replays from there.
+    real_save = db.save_export_cursor
+    holding = threading.Event()
+    entered = threading.Event()
+    release = threading.Event()
+
+    def save(destination: str, stream: str, last_id: int) -> None:
+        if destination == "collector" and holding.is_set():
+            entered.set()
+            release.wait(10)
+        real_save(destination, stream, last_id)
+
+    db.save_export_cursor = save  # type: ignore[method-assign]
+    destinations = []
+    async with tcp_collector() as collected, anyio.create_task_group() as group:
+        destinations.append(dest(collected.port))
+        destinations.extend(dest(collected.port, name=f"other-{i}") for i in range(others))
+        running = await start(group, db, destinations, Health())
+        await until(lambda: db.export_cursors("collector") != {})
+        holding.set()
+        add(db, "first")
+        await until(entered.is_set)
+        del destinations[0]
+        await anyio.sleep(0.2)  # many polls: the exporter sees the destination gone
+        release.set()
+        await until(lambda: db.export_cursors("collector") == {})
+        await anyio.sleep(0.2)
+        assert db.export_cursors("collector") == {}
+        running.scope.cancel()

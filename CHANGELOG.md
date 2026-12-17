@@ -33,6 +33,10 @@ heading to the next, as the notes of that version's GitHub Release.
   `tdarr_failed` and `tdarr_job`, and `tdarr_job`'s report lines, could carry a file's full path,
   the node and worker that wrote them, and a piece of Tdarr's file record. A path now keeps only its
   last part, the node and worker names are removed, and the file record is left out.
+- **A destination switched off and on again starts afresh** (#115). Switching a log destination
+  off could leave its place in the export saved after the exporter cleared it, if a batch was being
+  saved at that moment, so switching it on again resent the records written while it was off. The
+  exporter now waits for the destination's task to finish before it clears the place.
 
 ## 0.1.0
 
