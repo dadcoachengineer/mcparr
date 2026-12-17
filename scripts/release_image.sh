@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Build MCParr's release image for linux/amd64 and linux/arm64 with docker buildx. The image for this
+# machine is built first and must pass scripts/smoke_container.sh and report VERSION; then both
+# platforms are built. Only with IMAGE given are they pushed, as IMAGE:VERSION, IMAGE:MAJOR.MINOR and
+# IMAGE:latest, and the pushed index's digest is written as `digest=...` to $GITHUB_OUTPUT (or to
+# standard output). VERSION must be the version in pyproject.toml.
+# Usage: scripts/release_image.sh VERSION [IMAGE]
+set -euo pipefail
+
+version="${1:?usage: release_image.sh VERSION [IMAGE]}"
+image="${2:-}"
+platforms="linux/amd64,linux/arm64"
+source_url="https://github.com/dadcoachengineer/mcparr"
+description="A read-only MCP server for a self-hosted media stack"
+
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "'$version' is not MAJOR.MINOR.PATCH" >&2; exit 1; }
+declared="$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml)"
+[ "$declared" = "$version" ] || { echo "pyproject.toml says '$declared', not '$version'" >&2; exit 1; }
+
+revision="$(git rev-parse HEAD)"
+args=(
+    --provenance=false
+    --label "org.opencontainers.image.title=MCParr"
+    --label "org.opencontainers.image.description=$description"
+    --label "org.opencontainers.image.source=$source_url"
+    --label "org.opencontainers.image.licenses=MIT"
+    --label "org.opencontainers.image.version=$version"
+    --label "org.opencontainers.image.revision=$revision"
+)
+
+docker buildx build "${args[@]}" --load -t mcparr:release .
+scripts/smoke_container.sh mcparr:release
+reported="$(docker run --rm mcparr:release --version)"
+[ "$reported" = "mcparr $version" ] || { echo "the image reports '$reported'" >&2; exit 1; }
+
+args+=(
+    --platform "$platforms"
+    --annotation "index:org.opencontainers.image.description=$description"
+    --annotation "index:org.opencontainers.image.source=$source_url"
+    --annotation "index:org.opencontainers.image.licenses=MIT"
+)
+if [ -z "$image" ]; then
+    docker buildx build "${args[@]}" --output type=cacheonly .
+    echo "built $platforms; nothing pushed"
+    exit 0
+fi
+
+metadata="$(mktemp)"
+trap 'rm -f "$metadata"' EXIT
+docker buildx build "${args[@]}" --push --metadata-file "$metadata" \
+    -t "$image:$version" -t "$image:${version%.*}" -t "$image:latest" .
+digest="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' "$metadata")"
+[[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no image digest in the build's metadata" >&2; exit 1; }
+echo "digest=$digest" >> "${GITHUB_OUTPUT:-/dev/stdout}"
