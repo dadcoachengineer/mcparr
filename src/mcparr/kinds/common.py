@@ -174,8 +174,10 @@ def when(value: object) -> str | None:
         return None
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        moved = parsed.astimezone(UTC)
+    except (ValueError, OverflowError):
+        # OverflowError: a time near year 1 or 9999 whose offset moves it out of range.
         return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=UTC)
-    return parsed.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    return moved.isoformat().replace("+00:00", "Z")
