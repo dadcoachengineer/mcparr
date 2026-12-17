@@ -657,7 +657,9 @@ async def test_a_folder_listed_in_part_says_so(
 
 async def test_a_listing_stays_inside_the_result_cap(tmp_path: Path) -> None:
     for n in range(500):
-        (tmp_path / f"{n:03d}{'\u4e66' * 240}.epub").write_bytes(b"")
+        # 248 bytes: within the 255-byte name limit of Linux file systems, and the longest page
+        # still passes the result cap without the budget.
+        (tmp_path / f"{n:03d}{'\u4e66' * 80}.epub").write_bytes(b"")
     output, _ = await call(CALIBREWEB, "calibreweb_ingest", {}, {"limit": 500}, files=[tmp_path])
     assert isinstance(output, cw.Ingest)
     assert len(json.dumps(output.model_dump(mode="json"))) <= MAX_RESULT_BYTES
