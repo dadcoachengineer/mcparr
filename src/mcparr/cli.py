@@ -110,10 +110,11 @@ def listen(bind: str, port: int) -> socket.socket:
         if ipv6:
             sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
         sock.bind((bind, port))
-    except OSError as error:
+    except (OSError, TypeError, ValueError) as error:
+        # TypeError or ValueError: a scope the socket module refuses (a NUL in it, say).
         if sock is not None:
             sock.close()
-        reason = error.strerror or type(error).__name__
+        reason = (error.strerror if isinstance(error, OSError) else None) or type(error).__name__
         # The address is the operator's own, but an IPv6 scope can hold any character.
         shown = "".join(c if c.isprintable() else f"\\x{ord(c):02x}" for c in bind)
         raise ListenError(f"cannot listen on {shown} port {port}: {reason}") from None
@@ -131,12 +132,14 @@ def bind_described(bind: Bind) -> str:
     """Which addresses the server listens on, in words: the log removes IP addresses, so the
     address itself would read as ``[REDACTED-IP]`` (#12)."""
     address = ipaddress.ip_address(bind.value)
+    family = f"IPv{address.version}"
+    # An IPv6 socket is IPv6 only (listen), so :: is every IPv6 address, not every address.
     where = (
-        "every address"
+        f"every {family} address"
         if address.is_unspecified
-        else "loopback only"
+        else f"{family} loopback only"
         if address.is_loopback
-        else "one address"
+        else f"one {family} address"
     )
     return f"{where}, from {_BIND_SOURCES[bind.source]}"
 

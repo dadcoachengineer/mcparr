@@ -389,7 +389,7 @@ async def test_the_environment_bind_is_where_the_server_listens(tmp_path: Path) 
     assert answer.status_code < 500
     # The startup line says which addresses in words: the log would blank the address (#12).
     lines = [r.message for r in Database(tmp_path / "mcparr.db").logs_after(0)]
-    assert f"serving on port {port} (loopback only, from MCPARR_BIND)" in "\n".join(lines)
+    assert f"serving on port {port} (IPv4 loopback only, from MCPARR_BIND)" in "\n".join(lines)
     assert not any("REDACTED" in line for line in lines if "serving on" in line)
 
 
@@ -404,6 +404,8 @@ def test_a_port_in_use_ends_the_start_with_one_line(
         write_config(tmp_path, {"port": port})
         assert main(["--data-dir", str(tmp_path)], env={}) == 2
     err = capsys.readouterr().err
+    # Before the log is opened: no database, so no log row, is left behind.
+    assert not (tmp_path / "mcparr.db").exists()
     assert err.startswith(f"mcparr: cannot listen on 127.0.0.1 port {port}: ")
     assert err.count("\n") == 1
     assert "Traceback" not in err
@@ -412,12 +414,12 @@ def test_a_port_in_use_ends_the_start_with_one_line(
 @pytest.mark.parametrize(
     ("value", "source", "expected"),
     [
-        ("0.0.0.0", "environment", "every address, from MCPARR_BIND"),  # noqa: S104 - a value
-        ("::", "config", "every address, from server.bind"),
-        ("127.0.0.1", "default", "loopback only, from the default"),
-        ("::1", "config", "loopback only, from server.bind"),
-        ("192.0.2.10", "config", "one address, from server.bind"),
-        ("2001:db8::10", "environment", "one address, from MCPARR_BIND"),
+        ("0.0.0.0", "environment", "every IPv4 address, from MCPARR_BIND"),  # noqa: S104 - a value
+        ("::", "config", "every IPv6 address, from server.bind"),
+        ("127.0.0.1", "default", "IPv4 loopback only, from the default"),
+        ("::1", "config", "IPv6 loopback only, from server.bind"),
+        ("192.0.2.10", "config", "one IPv4 address, from server.bind"),
+        ("2001:db8::10", "environment", "one IPv6 address, from MCPARR_BIND"),
     ],
 )
 def test_the_bind_in_words(
@@ -463,6 +465,12 @@ def test_the_listen_error_is_one_line_whatever_the_scope(monkeypatch: pytest.Mon
         listen("2001:db8::1%eth\n0", 9797)
     assert "\n" not in str(raised.value)
     assert "2001:db8::1%eth\\x0a0" in str(raised.value)
+
+
+def test_a_scope_the_socket_module_refuses_is_a_listen_error() -> None:
+    # A NUL in the scope passes ipaddress, but bind raises a TypeError, not an OSError.
+    with pytest.raises(ListenError, match="cannot listen on 2001:db8::1%x\\\\x00 port 0"):
+        listen("2001:db8::1%x\0", 0)
 
 
 @pytest.mark.parametrize(
