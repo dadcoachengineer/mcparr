@@ -1,8 +1,8 @@
 """tdarr_missing_video (#118): files that passed their health check but decoded too few frames.
 
 A fake Tdarr serves the healthy table (table5) newest first, a page at a time, each file's report
-names and each job's report, so a scan, its cursor, a later scan and the counts of files it could
-not judge are checked end to end through the real guarded client.
+names and each job's report, so a scan, the progress it keeps, a later scan and the counts of files
+it could not judge are checked end to end through the real guarded client.
 """
 
 from __future__ import annotations
@@ -83,9 +83,10 @@ class Job:
 class FakeTdarr:
     """Tdarr's healthy table and job reports. ``rows`` are newest first, as the pinned sort asks."""
 
-    rows: list[dict[str, Any]] = field(default_factory=list)
+    rows: list[Any] = field(default_factory=list)
     jobs: dict[str, list[Job]] = field(default_factory=dict)
     table_fails: int | None = None
+    bad_listing: dict[str, object] = field(default_factory=dict)
     pages: list[tuple[int, int]] = field(default_factory=list)
     report_reads: list[str] = field(default_factory=list)
 
@@ -108,6 +109,11 @@ class FakeTdarr:
             )
         if path == REPORTS:
             footprint = json.loads(request.content)["data"]["footprintId"]
+            if footprint in self.bad_listing:
+                bad = self.bad_listing[footprint]
+                if isinstance(bad, int):
+                    return httpx.Response(bad)
+                return httpx.Response(200, json=bad)
             jobs = self.jobs.get(footprint, [])
             # Oldest first, as a listing may come; the tool sorts them latest first.
             return httpx.Response(
@@ -216,7 +222,8 @@ async def test_finds_both_patterns_and_counts_what_it_cannot_judge() -> None:
         td.Unjudged.NO_EXPECTED: 1,
         td.Unjudged.UNREADABLE: 1,
     }
-    assert (found.healthy_files, found.scan_complete, found.cursor) == (10, True, None)
+    assert (found.healthy_files, found.scan_complete, found.rows_unreadable) == (10, True, 0)
+    assert json.loads(memory.kept["progress"]) == {}
     assert found.stopped_by is None
     # The libraries, one page, a listing per file and a report per health check.
     assert found.requests_sent == len(sent) == 1 + 1 + 10 + 9
@@ -259,15 +266,22 @@ def many(count: int, newest: int = 1766000000000) -> FakeTdarr:
     return tdarr
 
 
-async def test_a_scan_goes_on_with_its_cursor_and_a_later_one_reads_only_newer_checks() -> None:
+def kept_progress(memory: DictMemory) -> dict[str, int]:
+    found: dict[str, int] = json.loads(memory.kept["progress"])
+    return found
+
+
+async def test_a_scan_goes_on_where_it_stopped_and_a_later_one_reads_only_newer_checks() -> None:
     tdarr, memory = many(45), DictMemory()
     first, _ = await scan(tdarr, memory, files=20)
-    assert (first.judged_now, first.scan_complete, first.cursor) == (20, False, "20:1766000000000")
+    assert (first.judged_now, first.scan_complete) == (20, False)
+    assert kept_progress(memory) == {"offset": 20, "newest": 1766000000000, "last": 1765999981000}
     assert "scan" not in memory.kept
-    second, _ = await scan(tdarr, memory, files=20, cursor=first.cursor)
+    second, _ = await scan(tdarr, memory, files=20)
     assert (second.judged_now, second.scan_complete) == (20, False)
-    third, _ = await scan(tdarr, memory, files=20, cursor=second.cursor)
-    assert (third.judged_now, third.scan_complete, third.cursor) == (5, True, None)
+    third, _ = await scan(tdarr, memory, files=20)
+    assert (third.judged_now, third.scan_complete) == (5, True)
+    assert kept_progress(memory) == {}
     assert third.judged == 45
     assert len(tdarr.report_reads) == 45
     # Two new checks, and one file checked again, come to the top.
@@ -287,13 +301,12 @@ async def test_a_scan_goes_on_with_its_cursor_and_a_later_one_reads_only_newer_c
     assert json.loads(memory.kept["scan"]) == {"through": 1767000000002}
 
 
-async def test_a_file_leaving_the_table_above_the_cursor_skips_no_row() -> None:
+async def test_a_file_leaving_the_table_above_where_the_scan_stopped_skips_no_row() -> None:
     tdarr, memory = many(30), DictMemory()
-    first, _ = await scan(tdarr, memory, files=20)
-    assert first.cursor == "20:1766000000000"
+    await scan(tdarr, memory, files=20)
     # A judged file leaves the table: every later row moves up by one.
     tdarr.rows.pop(5)
-    second, _ = await scan(tdarr, memory, files=20, cursor=first.cursor)
+    second, _ = await scan(tdarr, memory, files=20)
     assert second.scan_complete
     assert second.judged == 30
     assert tdarr.pages[-1] == (20 - td.PAGE_OVERLAP, td.HEALTHY_PAGE)
@@ -323,10 +336,13 @@ async def test_a_call_reads_at_most_its_pages() -> None:
     found, _ = await scan(tdarr, memory, files=5)
     assert len(tdarr.pages) == td.MAX_HEALTHY_PAGES
     assert (found.judged_now, found.scan_complete) == (0, False)
-    assert found.cursor is not None
-    assert found.cursor.startswith(
-        f"{td.MAX_HEALTHY_PAGES * (td.HEALTHY_PAGE - td.PAGE_OVERLAP) + td.PAGE_OVERLAP}:"
+    assert kept_progress(memory)["offset"] == (
+        td.MAX_HEALTHY_PAGES * (td.HEALTHY_PAGE - td.PAGE_OVERLAP) + td.PAGE_OVERLAP
     )
+    # The next call goes on from there.
+    tdarr.pages.clear()
+    await scan(tdarr, memory, files=5)
+    assert tdarr.pages[0] == (100, td.HEALTHY_PAGE)
 
 
 async def test_a_failing_report_stops_the_call_where_it_is() -> None:
@@ -336,23 +352,22 @@ async def test_a_failing_report_stops_the_call_where_it_is() -> None:
     assert stopped.stopped_by is not None
     assert "HTTP 500" in stopped.stopped_by
     assert "192.0.2" not in stopped.stopped_by
-    assert (stopped.judged_now, stopped.scan_complete, stopped.cursor) == (
-        2,
-        False,
-        "2:1766000000000",
-    )
+    assert (stopped.judged_now, stopped.scan_complete) == (2, False)
+    assert kept_progress(memory)["offset"] == 2
     tdarr.jobs["fp-002"][0].fail = None
-    resumed, _ = await scan(tdarr, memory, cursor=stopped.cursor)
+    resumed, _ = await scan(tdarr, memory)
     assert (resumed.judged_now, resumed.scan_complete, resumed.judged) == (3, True, 5)
 
 
-async def test_a_failing_table_stops_the_call_with_its_cursor() -> None:
+async def test_a_failing_table_stops_the_call_and_keeps_its_progress() -> None:
     tdarr, memory = many(5), DictMemory()
+    memory.kept["progress"] = json.dumps({"offset": 40, "newest": 1766000000000})
     tdarr.table_fails = 503
-    stopped, _ = await scan(tdarr, memory, cursor="40:1766000000000")
+    stopped, _ = await scan(tdarr, memory)
     assert stopped.stopped_by is not None
     assert "HTTP 503" in stopped.stopped_by
-    assert (stopped.scan_complete, stopped.cursor) == (False, "40:1766000000000")
+    assert stopped.scan_complete is False
+    assert kept_progress(memory) == {"offset": 40, "newest": 1766000000000}
 
 
 async def test_only_the_latest_successful_health_check_counts() -> None:
@@ -460,6 +475,7 @@ async def test_a_row_without_an_id_or_a_date_is_passed_over() -> None:
     tdarr.rows.append({**row("fp-bool", 1765000000000), "lastHealthCheckDate": True})
     found, _ = await scan(tdarr, memory)
     assert (found.judged_now, found.judged, found.scan_complete) == (1, 1, True)
+    assert found.rows_unreadable == 3
 
 
 async def test_a_reason_from_a_later_version_still_counts_as_not_judged() -> None:
@@ -472,10 +488,10 @@ async def test_a_reason_from_a_later_version_still_counts_as_not_judged() -> Non
     assert found.judged == 0
 
 
-def test_the_cursor_argument_is_bounded() -> None:
-    for bad in ["", "1", "a:1", "1:2:3", "12345678:1", "-1:1"]:
-        with pytest.raises(ValueError, match="cursor"):
-            td.MissingVideoInput.model_validate({"cursor": bad})
+def test_the_arguments_are_bounded_and_take_no_position() -> None:
+    # Where a scan is comes only from Tdarr's answers, never from an argument (#158 review).
+    with pytest.raises(ValueError, match="cursor"):
+        td.MissingVideoInput.model_validate({"cursor": "0:9999999999999999"})
     for bad_percent in [0, 101]:
         with pytest.raises(ValueError, match="percent"):
             td.MissingVideoInput.model_validate({"frame_percent_below": bad_percent})
@@ -513,3 +529,93 @@ async def test_a_check_dated_exactly_at_the_last_pass_was_seen_in_it() -> None:
     found, _ = await scan(tdarr, memory)
     assert (found.judged_now, found.scan_complete) == (0, True)
     assert tdarr.report_reads == []
+
+
+async def test_a_full_memory_stops_the_call_and_still_lists_what_it_holds() -> None:
+    tdarr, memory = many(3), DictMemory()
+    tdarr.file("fp-short", 1765000000000, ok(8206, 1306.05), streams=TAGGED)
+    await scan(tdarr, memory)
+    tdarr.rows.insert(0, row("fp-new", 1767000000000, streams=TAGGED))
+    tdarr.jobs["fp-new"] = [ok(31300, 1305.5)]
+    memory.full = True
+    found, _ = await scan(tdarr, memory)
+    assert found.stopped_by is not None
+    assert "keeps no more" in found.stopped_by
+    assert (found.judged_now, found.scan_complete) == (0, False)
+    assert [s.footprint_id for s in found.suspects] == ["fp-short"]
+
+
+async def test_more_files_leaving_than_the_overlap_skips_no_row() -> None:
+    tdarr, memory = many(40), DictMemory()
+    await scan(tdarr, memory, files=20)
+    # Twelve judged files leave the table above where the scan stopped: more than the overlap.
+    del tdarr.rows[:12]
+    tdarr.pages.clear()
+    found, _ = await scan(tdarr, memory, files=50)
+    assert found.scan_complete
+    assert found.judged_now == 20
+    present = {r["footprintId"] for r in tdarr.rows}
+    assert present <= {k.removeprefix("file:") for k in memory.kept if k.startswith("file:")}
+    # It saw it had gone past the last row it went by, and stepped back.
+    assert tdarr.pages[:2] == [(20 - td.PAGE_OVERLAP, td.HEALTHY_PAGE), (0, td.HEALTHY_PAGE)]
+
+
+async def test_a_file_whose_reports_cannot_be_listed_is_unreadable_and_the_scan_goes_on() -> None:
+    tdarr, memory = many(4), DictMemory()
+    tdarr.bad_listing["fp-001"] = {"not": "a list"}
+    tdarr.bad_listing["fp-002"] = 400
+    found, _ = await scan(tdarr, memory)
+    assert (found.judged_now, found.scan_complete, found.stopped_by) == (4, True, None)
+    assert found.not_judged[td.Unjudged.UNREADABLE] == 2
+    # A refusal that is about every file stops the scan.
+    for status in (401, 429, 500):
+        tdarr, memory = many(4), DictMemory()
+        tdarr.bad_listing["fp-001"] = status
+        stopped, _ = await scan(tdarr, memory)
+        assert stopped.stopped_by is not None
+        assert f"HTTP {status}" in stopped.stopped_by
+        assert stopped.judged_now == 1
+
+
+async def test_a_report_refused_for_the_file_is_unreadable() -> None:
+    tdarr, memory = many(2), DictMemory()
+    tdarr.jobs["fp-000"][0].fail = 410
+    found, _ = await scan(tdarr, memory)
+    assert (found.judged_now, found.not_judged[td.Unjudged.UNREADABLE]) == (2, 1)
+
+
+async def test_kept_progress_out_of_shape_starts_a_new_pass() -> None:
+    for kept in ([1], {"offset": -1}, {"offset": True}, {"offset": 10**7}, {"offset": "3"}):
+        tdarr, memory = many(3), DictMemory()
+        memory.kept["progress"] = json.dumps(kept)
+        found, _ = await scan(tdarr, memory)
+        assert (found.judged_now, found.scan_complete) == (3, True)
+        assert tdarr.pages == [(0, td.HEALTHY_PAGE)]
+
+
+async def test_an_overrun_steps_back_a_page_at_a_time() -> None:
+    tdarr, memory = many(80), DictMemory()
+    await scan(tdarr, memory, files=50)
+    del tdarr.rows[:30]
+    tdarr.pages.clear()
+    found, _ = await scan(tdarr, memory, files=50)
+    assert tdarr.pages[:3] == [(40, td.HEALTHY_PAGE), (20, td.HEALTHY_PAGE), (0, td.HEALTHY_PAGE)]
+    assert (found.judged_now, found.scan_complete) == (30, True)
+
+
+async def test_rows_already_judged_move_the_scan_on() -> None:
+    tdarr, memory = many(60), DictMemory()
+    for row_ in tdarr.rows[1:]:
+        memory.kept[f"file:{row_['footprintId']}"] = json.dumps(
+            {"date": row_["lastHealthCheckDate"], "frames": 1, "reason": None}
+        )
+    found, _ = await scan(tdarr, memory, files=5)
+    assert (found.judged_now, found.scan_complete) == (1, True)
+    assert len(tdarr.pages) == 6
+
+
+async def test_a_row_out_of_shape_does_not_end_the_table() -> None:
+    tdarr, memory = many(25), DictMemory()
+    tdarr.rows[5] = "not a row"
+    found, _ = await scan(tdarr, memory, files=50)
+    assert (found.judged_now, found.scan_complete) == (24, True)

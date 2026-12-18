@@ -28,16 +28,17 @@ class DatabaseMemory(ToolMemory):
 
     async def read(self, prefix: str) -> dict[str, object]:
         try:
-            found = await anyio.to_thread.run_sync(
-                self._db.memory_read, self._kind, self._instance, prefix
-            )
+            # Read and decoded off the event loop: an instance may keep many values.
+            return await anyio.to_thread.run_sync(self._decoded, prefix)
         except DatabaseError as error:
             raise ToolError(f"MCParr's database could not be read: {error}") from None
+
+    def _decoded(self, prefix: str) -> dict[str, object]:
         values: dict[str, object] = {}
-        for key, text in found.items():
+        for key, text in self._db.memory_read(self._kind, self._instance, prefix).items():
             try:
                 values[key] = json.loads(text)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
         return values
 

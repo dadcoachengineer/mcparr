@@ -54,12 +54,15 @@ class DictMemory(ToolMemory):
     def __init__(self) -> None:
         self.kept: dict[str, str] = {}
         self.writes = 0
+        self.full = False
 
     async def read(self, prefix: str) -> dict[str, object]:
         return {k: json.loads(v) for k, v in self.kept.items() if k.startswith(prefix)}
 
     async def write(self, items: Mapping[str, object]) -> None:
         self.writes += 1
+        if self.full:
+            raise ToolError("main: MCParr keeps no more for this instance")
         for key, value in items.items():
             self.kept[key] = json.dumps(value, allow_nan=False)
 

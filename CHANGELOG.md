@@ -10,10 +10,11 @@ heading to the next, as the notes of that version's GitHub Release.
   than the release's `NUMBER_OF_FRAMES` tag (video missing anywhere, as gaps in the middle) or far
   fewer per second than the stream's frame rate (video that stops early), with both thresholds as
   arguments. It reads Tdarr's healthy table newest first through one new pinned request (`table5`,
-  its sort pinned to the health check's date), judges a capped number of files per call with a
-  cursor, and keeps what it judged in MCParr's database, so a later scan reads only newer checks. It
-  says how many files it could not judge, and why, and how many requests each call sent. Request
-  rules can now pin a JSON array to one exact value, compared with each value's type.
+  its sort pinned to the health check's date), judges a capped number of files per call, and keeps
+  what it judged and where the scan is in MCParr's database, so the next call goes on and a later
+  scan reads only newer checks. It says how many files it could not judge, and why, and how many
+  requests each call sent. Request rules can now pin a JSON array to one exact value, compared with
+  each value's type, and PRD R1 says so.
 - **A changed credential's old value is still removed for a while** (#148). After a credential
   changed, MCParr no longer held its old value, so an app's log line written before the change, such
   as a failed login, came back with it in clear. The old value is now removed from every answer for

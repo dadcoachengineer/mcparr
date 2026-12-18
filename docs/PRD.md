@@ -103,8 +103,11 @@ Each must be proven by a test.
   for an API that carries the operation in a parameter or the body, by that value too: Tautulli's `cmd`
   (every call is `GET /api/v2?cmd=<name>`, reads and deletes alike), and Tdarr's `data.collection` and
   `data.mode` in `POST /api/v2/cruddb` (only read modes; its modes include insert, update and removeOne).
-  A JSON body holds only scalars, and the empty arrays its rule pins (Tdarr's status tables take
-  `filters: []` and `sorts: []`); an array with an item is refused.
+  A JSON body holds only scalars and the arrays its rule pins: empty ones (Tdarr's status tables
+  take `filters: []` and `sorts: []`), or one pinned to one exact value, compared with each value's
+  JSON type and never an argument (Tdarr's healthy table, `table5`, is read with `sorts` pinned to
+  `[{"id": "lastHealthCheckDate", "desc": true}]`, newest check first, #118). Any other array, and
+  a pinned one with any other item, is refused (`tests/outbound/test_rules.py`).
   One exception is accepted, because `tautulli_activity` (section 5) has no other source: Tautulli's
   `get_activity` asks Plex for its sessions as it answers, and when a session's user is not yet in
   Tautulli's database, Tautulli first refreshes its own user list from plex.tv. That changes no media,
@@ -178,8 +181,9 @@ Each must be proven by a test.
   credential, the tool allowlist, the log level or a log export destination. Only the web interface,
   behind its own login, and the config file on disk change them; a test proves no tool reaches the
   interface's routes. A tool may keep what it read from an instance in MCParr's database, so a later
-  call need not read it again (`tdarr_missing_video`, #118): bounded, never configuration, and
-  dropped when its instance is removed or renamed.
+  call need not read it again (`tdarr_missing_video`, #118): bounded, never configuration, never
+  taken from an argument, and dropped at the hourly prune after its instance is removed or
+  renamed.
 
 ## 7. Web interface
 

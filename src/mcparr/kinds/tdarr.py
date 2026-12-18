@@ -30,6 +30,10 @@ can call every endpoint, so only the request list keeps MCParr to reads (R1, R2)
   whose last transcode or health check failed, in Tdarr's order. The same endpoint rewrites every
   file record when its ``opts`` hold ``setAll`` and ``updatedObj``, and another ``clientType``
   in its path can act on workers, so both are pinned.
+- ``POST /api/v2/client/status-tables`` with ``data.opts.table`` pinned to ``table5`` (health
+  check passed), ``data.sorts`` pinned to exactly ``[{"id": "lastHealthCheckDate", "desc":
+  true}]``, ``data.filters`` to an empty array, and only ``data.start`` and ``data.pageSize``
+  free: the healthy files, newest check first, for ``tdarr_missing_video``.
 - ``POST /api/v2/list-footprintId-reports`` with ``data.footprintId``: the file names of one file's
   job reports, ``<footprint>()<version>()<kind>()<jobId>()<start>.txt`` (as Tdarr's own plugins
   read them, ``Tdarr_Plugins``). ``GET /api/v2/job-reports/{jobId}`` (in the ``3.12.00``
@@ -1129,7 +1133,6 @@ _STILL_IMAGES: Final = frozenset({"png", "mjpeg", "jpeg", "jpg", "bmp", "gif", "
 _FRAME_TAG: Final = re.compile(r"NUMBER_OF_FRAMES(?:-.{1,32})?", re.IGNORECASE)
 _DECIMAL: Final = re.compile(r"[0-9]{1,10}")
 _RATIONAL: Final = re.compile(r"([0-9]{1,9})/([0-9]{1,9})")
-_CURSOR: Final = r"^[0-9]{1,7}:[0-9]{1,16}$"
 _FILE_KEY: Final = "file:"
 _SCAN_KEY: Final = "scan"
 
@@ -1142,6 +1145,10 @@ class Unjudged(StrEnum):
     UNREADABLE = "report_unreadable"
 
 
+# Refusals about the key, the proxy or the rate: they are about every file, so a scan stops.
+_STOPS: Final = frozenset({401, 403, 407, 429})
+_PROGRESS_KEY: Final = "progress"
+
 _UNJUDGED: Final = frozenset(reason.value for reason in Unjudged)
 
 
@@ -1152,12 +1159,6 @@ class MissingVideoInput(InstanceInput):
         le=MAX_NEW_FILES,
         description="Most newly checked files to judge in this call, each costing two or three "
         f"requests to Tdarr (1 to {MAX_NEW_FILES})",
-    )
-    cursor: str | None = Field(
-        default=None,
-        pattern=_CURSOR,
-        max_length=24,
-        description="The cursor a previous call returned, to go on with its scan",
     )
     frame_percent_below: int = Field(
         default=98,
@@ -1219,14 +1220,17 @@ class MissingVideo(ToolOutput):
         "of these is not a clean library"
     )
     healthy_files: int | None = Field(description="Files in Tdarr's healthy table now")
-    scan_complete: bool = Field(
-        description="Whether every healthy file Tdarr lists has been seen; if not, call again "
-        "with the cursor"
+    rows_unreadable: int = Field(
+        description="Rows of the healthy table this call passed over: no footprint id or no "
+        "check date in Tdarr's form"
     )
-    cursor: str | None
+    scan_complete: bool = Field(
+        description="Whether every healthy file Tdarr lists has been seen; if not, call again: "
+        "the scan goes on where this call stopped"
+    )
     stopped_by: str | None = Field(
-        description="Why this call stopped early: a request to Tdarr failed. Call again with the "
-        "cursor"
+        description="Why this call stopped early: a request to Tdarr failed, or MCParr could not "
+        "keep what it judged. A later call goes on from that file"
     )
 
     def text(self) -> str:
@@ -1234,7 +1238,7 @@ class MissingVideo(ToolOutput):
         lines = [
             f"{self.instance}: {self.total_suspects} suspects of {self.judged} files judged "
             f"({self.judged_now} now), {unjudged} not judged, "
-            + ("scan complete" if self.scan_complete else f"scan goes on: cursor {self.cursor}")
+            + ("scan complete" if self.scan_complete else "scan goes on: call again")
         ]
         lines.extend(
             f"{s.file or s.footprint_id}: {s.frames} frames"
@@ -1302,6 +1306,12 @@ def _stored_name(value: object) -> str | None:
     return name or None
 
 
+def _about_the_file(error: ServiceError) -> bool:
+    """Whether Tdarr refused a request about one file (a 4xx other than for the key or the
+    rate), so the scan can count the file as unreadable and go on; any other failure stops it."""
+    return error.status is not None and 400 <= error.status < 500 and error.status not in _STOPS
+
+
 async def _judged(
     client: ServiceClient, footprint: str, sent: list[int]
 ) -> tuple[str | None, Decoded | None, Unjudged | None]:
@@ -1309,7 +1319,14 @@ async def _judged(
     none. A report Tdarr no longer has (404) or cannot be read is unreadable; any other failure is
     raised, to stop the scan where it is."""
     sent[0] += 1
-    names = await _report_names(client, footprint)
+    try:
+        names = await _report_names(client, footprint)
+    except ToolError:
+        return None, None, Unjudged.UNREADABLE
+    except ServiceError as error:
+        if not _about_the_file(error):
+            raise
+        return None, None, Unjudged.UNREADABLE
     checks = [name for name in names if _check_of(name.kind) is Check.HEALTH_CHECK]
     if not checks:
         return None, None, Unjudged.NO_REPORT
@@ -1318,7 +1335,7 @@ async def _judged(
         try:
             report = await _report(client, name.job_id)
         except ServiceError as error:
-            if error.status != 404:
+            if not _about_the_file(error):
                 raise
             return name.job_id, None, Unjudged.UNREADABLE
         except ToolError:
@@ -1380,7 +1397,7 @@ def _suspect(
 ) -> Suspect:
     by_tag, by_rate = _ratios(entry)
     library = entry.get("library")
-    library_id = library if isinstance(library, str) else None
+    library_id = _id(library)
     frames = entry.get("frames")
     seconds, rate, tagged, job = (entry.get(k) for k in ("seconds", "rate", "tagged", "job"))
     return Suspect(
@@ -1401,19 +1418,30 @@ def _suspect(
 
 @dataclass
 class _Scan:
-    """Where one call's pass through the healthy table is: the row offset to read next, the
-    newest check date the pass started from, and whether it is done."""
+    """Where the pass through the healthy table is, kept in the tool's memory between calls and
+    taken only from Tdarr's answers: the row offset to read next, the newest check date the pass
+    started from, and the check date of the last row it went past."""
 
-    offset: int
-    newest: int | None
+    offset: int = 0
+    newest: int | None = None
+    last: int | None = None
     done: bool = False
 
+    def kept(self) -> dict[str, int]:
+        found = {"offset": self.offset, "newest": self.newest, "last": self.last}
+        return {key: value for key, value in found.items() if value is not None}
 
-def _cursor_of(value: str | None) -> _Scan:
-    if value is None:
-        return _Scan(0, None)
-    offset, newest = value.split(":")
-    return _Scan(int(offset), int(newest) or None)
+
+def _pass_of(value: object) -> _Scan:
+    found = _obj(value)
+    offset, newest, last = (found.get(key) for key in ("offset", "newest", "last"))
+    if not isinstance(offset, int) or isinstance(offset, bool) or not 0 <= offset < 10**7:
+        return _Scan()
+    return _Scan(
+        offset,
+        _check_date({"lastHealthCheckDate": newest}),
+        _check_date({"lastHealthCheckDate": last}),
+    )
 
 
 async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> MissingVideo:
@@ -1424,10 +1452,10 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
         for key, value in (await memory.read(_FILE_KEY)).items()
         if isinstance(value, dict) and _ID.fullmatch(key.removeprefix(_FILE_KEY))
     }
-    through = _obj((await memory.read(_SCAN_KEY)).get(_SCAN_KEY)).get("through")
-    through = through if isinstance(through, int) and not isinstance(through, bool) else None
-    scan = _cursor_of(arguments.cursor)
-    judged_now = 0
+    state = await memory.read(_SCAN_KEY)
+    through = _check_date({"lastHealthCheckDate": _obj(state.get(_SCAN_KEY)).get("through")})
+    scan = _pass_of((await memory.read(_PROGRESS_KEY)).get(_PROGRESS_KEY))
+    judged_now = unreadable = 0
     failure: str | None = None
     sent = [1]
     total: int | None = None
@@ -1450,9 +1478,16 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
             except ServiceError as error:
                 failure = str(error)
                 break
-            scan.offset = start
             total = _count(answer.get("totalCount"))
-            rows = [r for r in as_list(answer.get("array"), KIND, instance) if isinstance(r, dict)]
+            listed = as_list(answer.get("array"), KIND, instance)
+            rows = [r for r in listed if isinstance(r, dict)]
+            first = next((d for d in map(_check_date, rows) if d is not None), None)
+            if start > 0 and scan.last is not None and first is not None and first < scan.last:
+                # The page starts past the last row this pass went by: more files left the table
+                # above it than the overlap covers. Step back a page; rows seen cost nothing.
+                scan.offset = max(0, start - HEALTHY_PAGE + PAGE_OVERLAP)
+                continue
+            scan.offset = start
             stopped = False
             for row in rows:
                 date = _check_date(row)
@@ -1464,12 +1499,13 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
                     scan.done = stopped = True
                     break
                 footprint = _id(row.get("footprintId"))
-                if (
-                    footprint is None
-                    or date is None
-                    or _obj(kept.get(footprint)).get("date") == date
-                ):
+                if footprint is None or date is None:
+                    unreadable += 1
                     scan.offset += 1
+                    continue
+                if _obj(kept.get(footprint)).get("date") == date:
+                    scan.offset += 1
+                    scan.last = date
                     continue
                 if judged_now >= arguments.files:
                     stopped = True
@@ -1477,24 +1513,41 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
                 try:
                     job, decoded, reason = await _judged(client, footprint, sent)
                 except ServiceError as error:
-                    # Tdarr failing: stop here, so a call with the cursor judges this file again.
+                    # Tdarr failing: stop here, so the next call judges this file again.
                     failure = str(error)
                     stopped = True
                     break
                 entry = _entry(row, date, job, decoded, reason)
-                await memory.write({f"{_FILE_KEY}{footprint}": entry})
+                ahead = _Scan(scan.offset + 1, scan.newest, date)
+                try:
+                    await memory.write(
+                        {f"{_FILE_KEY}{footprint}": entry, _PROGRESS_KEY: ahead.kept()}
+                    )
+                except ToolError as error:
+                    # The memory is full, or MCParr's database failed: stop with what was found.
+                    failure = str(error)
+                    stopped = True
+                    break
                 kept[footprint] = entry
                 judged_now += 1
-                scan.offset += 1
+                scan.offset, scan.last = ahead.offset, date
             if stopped:
                 break
-            if len(rows) < HEALTHY_PAGE:
+            if len(listed) < HEALTHY_PAGE:
                 scan.done = True
                 break
     finally:
         await client.aclose()
-    if scan.done and scan.newest is not None:
-        await memory.write({_SCAN_KEY: {"through": max(scan.newest, through or 0)}})
+    try:
+        if scan.done:
+            done: dict[str, object] = {_PROGRESS_KEY: {}}
+            if scan.newest is not None:
+                done[_SCAN_KEY] = {"through": max(scan.newest, through or 0)}
+            await memory.write(done)
+        else:
+            await memory.write({_PROGRESS_KEY: scan.kept()})
+    except ToolError as error:
+        failure = failure or str(error)
     not_judged = {reason: 0 for reason in Unjudged}
     suspects: list[tuple[float, Suspect]] = []
     judged = 0
@@ -1530,9 +1583,9 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
         requests_sent=sent[0],
         not_judged=not_judged,
         healthy_files=total,
+        rows_unreadable=unreadable,
         scan_complete=scan.done,
         stopped_by=failure,
-        cursor=None if scan.done else f"{scan.offset}:{scan.newest or 0}",
     )
 
 
@@ -1604,8 +1657,8 @@ TOOLS: Final = (
         "decoded too few video frames: fewer than the release's NUMBER_OF_FRAMES tag (video "
         "missing anywhere), or far fewer per second than the stream's frame rate (video that "
         "stops early). Judges the newest checks first, a few files per call, and remembers what it "
-        "judged, so a later call reads only newer checks; call again with the cursor until the "
-        "scan is complete. Says how many files it could not judge, and why.",
+        "judged, so a later call reads only newer checks; call again until the scan is "
+        "complete. Says how many files it could not judge, and why.",
         service=KIND,
         input_model=MissingVideoInput,
         output_model=MissingVideo,
