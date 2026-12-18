@@ -8,8 +8,9 @@ so a tool that breaks a rule stops startup (R6) instead of reaching a client:
   name made of a write verb (``add``, ``delete``, ``pause``, ...) is refused.
 - R3: arguments are typed. The input schema is a flat object with no extra properties; each
   property is a bounded integer, a boolean, a closed enumeration, or a bounded string with a
-  pattern, and no property is named like a URL, a path, a query or a command. A free-text string
-  (a title to find in stored data) must be marked as such.
+  pattern, and no word of a property's name (split at ``_``, ``-`` and case) names a URL, a path,
+  a query or a command, but for the named exceptions in ``_PASSTHROUGH_ALLOWED`` (#164). A
+  free-text string (a title to find in stored data) must be marked as such.
 - R7: no tool is named for the configuration, a credential, the allowlist or the log settings, and a
   tool's function receives only a :class:`ToolContext`, which offers instance names, guarded
   service clients, the paths of a file-read instance (set by its administrator), and a memory of
@@ -64,6 +65,10 @@ _PASSTHROUGH_ARGUMENTS: Final = frozenset(
         "path", "query", "sql", "uri", "url",
     }
 )  # fmt: skip
+# Arguments allowed a word from the list above, each on purpose (#164). tdarr_file's file_path is
+# a file's path sent only as Tdarr's pinned data.docID: a value, not an API path (PRD R3, #162).
+_PASSTHROUGH_ALLOWED: Final = frozenset({("tdarr_file", "file_path")})
+_NAME_WORDS: Final = re.compile(r"[_\-]+|(?<=[a-z0-9])(?=[A-Z])")
 
 
 class ToolInput(BaseModel):
@@ -242,7 +247,8 @@ def check_name(name: str) -> None:
 
 def _check_property(tool: str, name: str, schema: Mapping[str, Any]) -> None:
     where = f"{tool}.{name}"
-    if name.lower() in _PASSTHROUGH_ARGUMENTS:
+    words = {word.lower() for word in _NAME_WORDS.split(name)}
+    if words & _PASSTHROUGH_ARGUMENTS and (tool, name) not in _PASSTHROUGH_ALLOWED:
         raise RegistryError(f"{where}: an argument cannot carry a URL, path, query or command (R3)")
     if "enum" in schema or "const" in schema:
         return

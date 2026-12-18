@@ -22,6 +22,10 @@ heading to the next, as the notes of that version's GitHub Release.
   kept running the old interface, so new controls were missing. When the status it polls every 30
   seconds reports another server version than the one the page first saw, a banner says MCParr was
   updated and offers to reload.
+- **The R3 name guard checks each word of an argument's name** (#164). A tool argument whose whole
+  name was `path`, `url`, `query` or the like was refused at startup, but `base_url` or `file_path`
+  passed. Each word of the name (split at `_`, `-` and case) is now checked, and `tdarr_file`'s
+  `file_path` is the one named exception, as PRD R3 allows.
 
 ## 0.2.5
 
