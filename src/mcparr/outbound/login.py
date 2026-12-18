@@ -1,8 +1,9 @@
 """A login before a service's reads, never retried once rejected (PRD rule R1).
 
 qBittorrent bans an address after repeated failed logins, so a rejected login is stored in the
-shared database, keyed by instance and an HMAC of the credential (section 8), and every process
-reads it before logging in: no login with that credential is sent again until it changes.
+shared database, found by an HMAC of the credential alone (section 8, #166), and every process
+reads it before logging in: no login with that credential is sent again until it changes, whatever
+the instance is called or however its address is written.
 
 A kind with a login describes it with :class:`LoginForm`; the server binds it to one instance's
 credential and to the rejection store as a :class:`LoginGate`, which a
@@ -54,9 +55,9 @@ class LoginForm:
 class LoginGate:
     """One instance's login with one credential, bound to the rejection store.
 
-    ``is_rejected`` and ``record_rejection`` read and write the stored rejection for this instance
-    and this credential's HMAC. ``lock`` serializes the logins of one process to one instance, so a
-    rejection is stored before the next login is tried.
+    ``is_rejected`` reads whether this credential was ever rejected, under any instance;
+    ``record_rejection`` stores a rejection under this instance. ``lock`` serializes the logins of
+    one process with one credential, so a rejection is stored before the next login is tried.
     """
 
     form: LoginForm

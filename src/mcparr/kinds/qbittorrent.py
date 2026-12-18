@@ -5,7 +5,7 @@ and master 0d3d240) needs a session: ``POST /api/v2/auth/login`` with the form f
 ``username`` and ``password``. A success answers 200 with a session cookie (``SID`` up to 5.1,
 ``QBT_SID_<port>`` from 5.2). A refused credential answers 200 ``Fails.`` up to 5.1 and 401 from
 5.2; an address banned after repeated failures answers 403. A refusal is stored and never retried
-until the credential changes (PRD rule R1, :mod:`mcparr.outbound.login`).
+until the credential changes, under any name or address (PRD rule R1, :mod:`mcparr.outbound.login`).
 
 From 5.2 the credential may be an API key instead (``webapplication.cpp``, ``BEARER_AUTH`` and
 ``apiKeySessionInitialize``; ``utils/apikey.cpp``: ``qbt_`` and 28 letters or digits). It is sent

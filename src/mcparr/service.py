@@ -287,7 +287,7 @@ class _Context:
                 credentials,
                 self._db,
                 self._runtime.credentials,
-                self._login_locks(instance),
+                self._login_locks,
             ),
         )
 
