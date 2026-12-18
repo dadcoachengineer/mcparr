@@ -512,8 +512,33 @@ async def test_a_rejection_under_another_name_and_address_blocks_the_credential(
     stack.db.record_login_rejection("a-name-since-changed", digest)
     result = await stack.call("qbittorrent_transfer")
     assert result.is_error
-    assert "change the credential" in text(result)
+    assert "rejected, by this or another instance; change the credential" in text(result)
     assert LOGIN not in stack.net.paths
+
+
+async def test_two_instances_with_one_credential_send_one_login_at_once(tmp_path: Path) -> None:
+    # Logins with one credential share one lock (#173): two instances, under different names and
+    # addresses, each call at once against a rejecting app, and only one login is ever sent.
+    other_url = "http://198.51.100.20:8080"
+    other = {**INSTANCE, "name": "qbt-two", "url": other_url}
+    stack = Stack(tmp_path, HeldNet())
+    (tmp_path / "config.yaml").write_text(
+        yaml.safe_dump(json.loads(json.dumps({"instances": [INSTANCE, other]}))),
+        encoding="utf-8",
+    )
+    for reference in ("env:QBT_USER", "env:QBT_PASS"):
+        stack.db.confirm_binding(reference, other_url)
+    service = McpService(
+        runtime=stack.load(),
+        kinds=KINDS,
+        db=stack.db,
+        health=Health(),
+        transport=httpx.MockTransport(stack.net),
+    )
+    async with Client(service.server, mode="legacy") as c, anyio.create_task_group() as tg:
+        for name in ("qbt", "qbt-two"):
+            tg.start_soon(c.call_tool, "qbittorrent_transfer", {"instance": name})
+    assert stack.net.paths == [LOGIN]
 
 
 @contextlib.contextmanager

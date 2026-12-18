@@ -9,6 +9,9 @@ heading to the next, as the notes of that version's GitHub Release.
   (qbit_manage, Kometa, Recyclarr, and Calibre-Web's ingest folder after its probe) in a shared
   worker thread with no deadline. It now checks them as a tool reads them (#186), and reports an
   error if they do not answer within 15 seconds.
+- **A withheld login says the credential was rejected, by this or another instance** (#173). Since
+  0.2.5 a rejection is found by the credential alone, so an instance can be blocked by a rejection
+  another instance recorded; the message no longer says its own login was rejected.
 
 ## 0.2.5
 
@@ -34,7 +37,10 @@ dates past 9999, deeply nested JSON, tool-switch saves, blocked site storage and
   credential share one lock. So another instance given a credential that was rejected is not logged
   in with it either: change the credential to try again. Stored rejections keep their form: one
   stored by 0.2.4 still counts, and a 0.2.4 process sharing the data directory still finds one
-  stored here under the instance that recorded it.
+  stored here under the instance that recorded it. (Note added 2026-12-18, #173.) So after the
+  upgrade, an instance still given a credential that any instance had rejected under 0.2.4 sends no
+  login until its credential changes, even if the instance that recorded the rejection has since
+  been given a new one.
 - **An answer nested too deeply to parse is "not JSON", not an internal error** (#163). A
   service's answer, a qbit_manage log line or a request body nested past Python's recursion limit
   raised `RecursionError` where a parse error was handled.
