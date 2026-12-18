@@ -31,7 +31,6 @@ from pathlib import Path
 from typing import Any, Final
 
 import anyio
-import anyio.to_thread
 import httpx
 import yaml
 from pydantic import BaseModel
@@ -61,7 +60,7 @@ from mcparr.credentials import (
     without_retired,
 )
 from mcparr.db import Database
-from mcparr.files import FileTooLargeError, read_regular
+from mcparr.files import FileReadsStuckError, FileTooLargeError, read_in_thread, read_regular
 from mcparr.kinds.base import ServiceKind
 from mcparr.logins import LoginLocks, login_gate
 from mcparr.outbound.client import ServiceClient
@@ -72,6 +71,8 @@ BACKUP_FILE: Final = "config.yaml.bak"
 MAX_VALUE_LENGTH: Final = 4096
 MAX_PARTS: Final = 16
 MAX_PATH_LENGTH: Final = 1024
+# How long Test waits for a file kind's paths: a hung mount ends the check, not the request.
+PATH_CHECK_SECONDS: Final = 15.0
 _FILE_FORMATS: Final = ("raw", "dotenv", "yaml")
 
 
@@ -698,9 +699,25 @@ async def run_test(
         if probed.state != "ok" or kind.paths is None:
             return probed
         # A kind read both ways (Calibre-Web and its ingest folder): its paths must be readable too.
-        checked = await anyio.to_thread.run_sync(check_paths, kind, instance)
+        checked = await _checked_in_time(kind, instance)
         return probed if checked.state == "ok" else checked
-    return await anyio.to_thread.run_sync(check_paths, kind, instance)
+    return await _checked_in_time(kind, instance)
+
+
+async def _checked_in_time(kind: ServiceKind, instance: Instance) -> ProbeResult:
+    """:func:`check_paths` through the capped file reads, ending at ``PATH_CHECK_SECONDS`` (#190).
+
+    A hung mount leaves the check behind, as it does a tool's read, rather than hold the request
+    and one of the worker threads the rest of MCParr shares.
+    """
+    with anyio.move_on_after(PATH_CHECK_SECONDS):
+        try:
+            return await read_in_thread(check_paths, kind, instance)
+        except FileReadsStuckError:
+            return ProbeResult("error", detail="too many file reads are under way; try again later")
+    return ProbeResult(
+        "error", detail=f"the paths did not answer within {PATH_CHECK_SECONDS:g} seconds"
+    )
 
 
 def check_paths(kind: ServiceKind, instance: Instance) -> ProbeResult:

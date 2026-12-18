@@ -5,6 +5,10 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The interface's Test no longer hangs on a hung mount** (#190). Test checked a file kind's paths
+  (qbit_manage, Kometa, Recyclarr, and Calibre-Web's ingest folder after its probe) in a shared
+  worker thread with no deadline. It now checks them as a tool reads them (#186), and reports an
+  error if they do not answer within 15 seconds.
 - **`tdarr_missing_video` words a suspect as an incomplete health check** (#188). A suspect is a
   file whose latest successful health check decoded too few frames; a check that stopped early looks
   the same as missing video, and in one installation the suspects played back played in full. The
