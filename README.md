@@ -52,7 +52,10 @@ Origin allowlists apply to the whole port. By default they admit only `localhost
 `MCPARR_ALLOWED_ORIGINS` (comma-separated, and they win), to reach MCParr by another name.
 The server listens on `server.bind`, `127.0.0.1` by default; `MCPARR_BIND` (an IP address, such as
 `0.0.0.0`) wins over it, so a container can listen on every address before any `config.yaml`
-exists. An `MCPARR_BIND` that is not an IP address stops startup.
+exists. An `MCPARR_BIND` that is not an IP address stops startup, and a port already in use ends
+it with one line and exit code 2. The log's startup line says in words which addresses the server
+listens on (every address, loopback only, or one address) and where that came from, since the log
+removes IP addresses (#12).
 
 Each tool answers with structured content, as its output schema describes, and one text block: a
 short text form (a count line and one line per item), then the line `The structured result, as JSON:`
@@ -128,6 +131,8 @@ without use, or a week after login. After five failed logins (or wrong setup tok
 address within 15 minutes, that address waits. After 30 from all addresses together, every
 address that has failed waits too; an address with no failures still gets its attempt, so
 failures from elsewhere cannot lock the administrator out. An IPv6 client counts by its /64.
+A refused login, setup token or password confirmation is written to MCParr's log at most once a
+minute for each of the three, and the next such line counts the ones in between (#12).
 
 Behind a reverse proxy MCParr sees only the proxy's address, so every client would share one
 limit. List the proxy in `server.trusted_proxies` (addresses or networks, such as

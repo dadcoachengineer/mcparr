@@ -15,6 +15,7 @@ import httpx
 import pytest
 import yaml
 
+from mcparr.applog import CoalescedLog
 from mcparr.credentials import new_mcp_token, open_credential_file, save_credential_file
 from mcparr.db import Database
 from mcparr.health import Health, Severity
@@ -237,6 +238,32 @@ async def test_failed_logins_are_rate_limited(site: Site) -> None:
         limited = await login(c)
     assert limited.status_code == 429
     assert "retry-after" in limited.headers
+
+
+async def test_refused_logins_and_setups_are_logged_once_a_minute(
+    site: Site, caplog: pytest.LogCaptureFixture
+) -> None:
+    # #12: the throttle is per client, so a client with many addresses could otherwise write a
+    # database row per attempt. Each kind of refusal gets its own line.
+    now = [1000.0]
+    site.state.refusals = CoalescedLog(logging.getLogger("mcparr.web"), 60.0, lambda: now[0])
+    caplog.set_level(logging.WARNING, logger="mcparr.web")
+    auth.write_setup_token(site.data_dir)
+    body = {"username": "admin", "password": PASSWORD}
+    async with site.client() as c:
+        for _ in range(3):
+            assert (await c.post("/api/v1/setup", json={**body, "token": "no"})).status_code == 403
+        site.admin()
+        for _ in range(4):
+            assert (await login(c, "wrong-password-00")).status_code == 401
+        now[0] += 60.0
+        assert (await login(c, "wrong-password-00")).status_code == 401
+    lines = [r.getMessage() for r in caplog.records if r.name == "mcparr.web"]
+    assert lines == [
+        "setup refused: wrong setup token",
+        "login refused",
+        "login refused (and 3 more since the last such line)",
+    ]
 
 
 async def test_a_session_ends_when_idle_or_old(site: Site) -> None:

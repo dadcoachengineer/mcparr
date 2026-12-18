@@ -30,6 +30,7 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from mcparr.applog import REFUSAL_LOG_SECONDS, CoalescedLog
 from mcparr.config import host_without_port, normalized_origin
 from mcparr.runtime import Runtime
 from mcparr.web.api import SECURITY_HEADERS
@@ -65,31 +66,16 @@ type _Refusal = tuple[int, str, list[tuple[bytes, bytes]]]
 
 _CHALLENGE: Final = [(b"www-authenticate", b'Bearer realm="mcparr"')]
 
-# A refusal is logged at most once a minute for each reason: anyone who can reach the port can be
-# refused, and every log line is a row written to the shared database (#12).
-REFUSAL_LOG_SECONDS: Final = 60.0
 
-
-class _RefusalLog:
+class _RefusalLog(CoalescedLog):
     """Logs ``request refused: <reason>`` at most once per :data:`REFUSAL_LOG_SECONDS` for each
     reason. The refusals in between are counted, and the next line says how many there were."""
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
-        self._clock = clock
-        self._last: dict[str, tuple[float, int]] = {}
+        super().__init__(_log, REFUSAL_LOG_SECONDS, clock)
 
-    def __call__(self, reason: str) -> None:
-        now = self._clock()
-        logged = self._last.get(reason)
-        if logged is not None and now - logged[0] < REFUSAL_LOG_SECONDS:
-            self._last[reason] = (logged[0], logged[1] + 1)
-            return
-        more = logged[1] if logged is not None else 0
-        if more:
-            _log.warning("request refused: %s (and %d more since the last such line)", reason, more)
-        else:
-            _log.warning("request refused: %s", reason)
-        self._last[reason] = (now, 0)
+    def __call__(self, message: str) -> None:
+        super().__call__(f"request refused: {message}")
 
 
 class HttpApp:

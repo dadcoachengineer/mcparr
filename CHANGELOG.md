@@ -34,6 +34,16 @@ heading to the next, as the notes of that version's GitHub Release.
   singular) is now checked, and `tdarr_file`'s `file_path` is the one named exception, as PRD R3
   allows. A run-together name such as `filepath` is still one word: each argument's type and
   pattern, not its name, is what keeps a URL or path out.
+- **A port in use ends the start with one line, and the startup line names no address** (#12).
+  The server opens its port before anything else, so a port in use prints
+  `mcparr: cannot listen on <address> port <port>: <reason>` and exits with code 2, in place of
+  a long traceback. The log's startup line said `serving on [REDACTED-IP] port …`, since the log
+  removes IP addresses; it now says in words which addresses it listens on and where that came
+  from, such as `serving on port 9797 (every address, from MCPARR_BIND)`.
+- **Refused logins, setup tokens and password confirmations are logged once a minute** (#12).
+  Each was one log line, and so one database row, per attempt: bounded per client by the login
+  throttle, but not overall. Each kind is now written at most once a minute, as refused requests
+  have been since 0.2.5 (#180), with the next line counting the ones in between.
 
 ## 0.2.5
 

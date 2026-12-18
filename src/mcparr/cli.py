@@ -27,6 +27,7 @@ import getpass
 import ipaddress
 import logging
 import os
+import socket
 import sqlite3
 import sys
 import time
@@ -40,7 +41,7 @@ from mcp.server.stdio import stdio_server
 
 from mcparr import __version__
 from mcparr.applog import configure_logging, set_level
-from mcparr.config import Config, ConfigError
+from mcparr.config import Bind, Config, ConfigError
 from mcparr.credentials import (
     CredentialError,
     new_mcp_token,
@@ -89,6 +90,46 @@ def unreachable_warning(runtime: Runtime) -> str | None:
             "server.allowed_hosts or MCPARR_ALLOWED_HOSTS to reach MCParr by another name"
         )
     return None
+
+
+class ListenError(Exception):
+    """The server's port could not be opened (in use, say): one line for the operator (#12)."""
+
+
+def listen(bind: str, port: int) -> socket.socket:
+    """A socket bound to the server's address and port, opened before uvicorn starts so a port in
+    use is one line and exit code 2, not uvicorn's exit inside a task group (#12)."""
+    family = socket.AF_INET6 if ipaddress.ip_address(bind).version == 6 else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((bind, port))
+    except OSError as error:
+        sock.close()
+        reason = error.strerror or type(error).__name__
+        raise ListenError(f"cannot listen on {bind} port {port}: {reason}") from None
+    return sock
+
+
+_BIND_SOURCES: Final = {
+    "environment": "MCPARR_BIND",
+    "config": "server.bind",
+    "default": "the default",
+}
+
+
+def bind_described(bind: Bind) -> str:
+    """Which addresses the server listens on, in words: the log removes IP addresses, so the
+    address itself would read as ``[REDACTED-IP]`` (#12)."""
+    address = ipaddress.ip_address(bind.value)
+    where = (
+        "every address"
+        if address.is_unspecified
+        else "loopback only"
+        if address.is_loopback
+        else "one address"
+    )
+    return f"{where}, from {_BIND_SOURCES[bind.source]}"
 
 
 def tool_names(kinds: Mapping[str, ServiceKind]) -> frozenset[str]:
@@ -310,55 +351,64 @@ async def serve_http(
 ) -> None:
     """Run the server process until it is stopped by a signal or, in tests, by ``stop``."""
     runtime = _load(data_dir, kinds, env, first_start=True)
-    # Its log removes held values from its first line (#134); the service keeps them current.
-    hold_for_process(HeldSecrets(runtime.held_values()))
-    db = Database(data_dir / DATABASE_FILE)
-    log = configure_logging(
-        db, process="server", level=runtime.config.server.log_level, stdio=False
-    )
-    health = Health()
-    service = McpService(runtime=runtime, kinds=kinds, db=db, health=health)
-    web = build_api(web_state(service, db, data_dir, health, kinds, env))
-    app = HttpApp(service.server, lambda: service.runtime, web)
-    transport_health(runtime, health)
-    has_admin = admin_setup(db, data_dir, health)
-
-    reloader = process_reloader(
-        service, data_dir, kinds, env, health, also=lambda new: transport_health(new, health)
-    )
-    settings = runtime.config.server
-    bind = runtime.bind.value
-    warning = unreachable_warning(runtime)
-    if warning is not None:
-        log.warning(warning)
-    server = uvicorn.Server(
-        uvicorn.Config(
-            app,
-            host=bind,
-            port=settings.port,
-            lifespan="on",
-            log_config=None,
-            access_log=False,
-            proxy_headers=False,
-            server_header=False,
+    # The port is opened first, before anything is logged or started: a port in use ends the
+    # start with one line (#12).
+    sock = listen(runtime.bind.value, runtime.config.server.port)
+    with sock:
+        # Its log removes held values from its first line (#134); the service keeps them current.
+        hold_for_process(HeldSecrets(runtime.held_values()))
+        db = Database(data_dir / DATABASE_FILE)
+        log = configure_logging(
+            db, process="server", level=runtime.config.server.log_level, stdio=False
         )
-    )
+        health = Health()
+        service = McpService(runtime=runtime, kinds=kinds, db=db, health=health)
+        web = build_api(web_state(service, db, data_dir, health, kinds, env))
+        app = HttpApp(service.server, lambda: service.runtime, web)
+        transport_health(runtime, health)
+        has_admin = admin_setup(db, data_dir, health)
 
-    async def stop_on(event: anyio.Event) -> None:
-        await event.wait()
-        server.should_exit = True
+        reloader = process_reloader(
+            service, data_dir, kinds, env, health, also=lambda new: transport_health(new, health)
+        )
+        settings = runtime.config.server
+        bind = runtime.bind.value
+        warning = unreachable_warning(runtime)
+        if warning is not None:
+            log.warning(warning)
+        server = uvicorn.Server(
+            uvicorn.Config(
+                app,
+                host=bind,
+                port=settings.port,
+                lifespan="on",
+                log_config=None,
+                access_log=False,
+                proxy_headers=False,
+                server_header=False,
+            )
+        )
 
-    log.info("mcparr %s serving on %s port %d", __version__, bind, settings.port)
-    async with anyio.create_task_group() as group:
-        group.start_soon(reloader.run)
-        group.start_soon(_prune_forever, db, data_dir, lambda: service.runtime)
-        group.start_soon(Exporter(db, lambda: service.runtime.config.log_export, health).run)
-        if not has_admin:
-            group.start_soon(_wait_for_admin, db, data_dir, health)
-        if stop is not None:
-            group.start_soon(stop_on, stop)
-        await server.serve()
-        group.cancel_scope.cancel()
+        async def stop_on(event: anyio.Event) -> None:
+            await event.wait()
+            server.should_exit = True
+
+        log.info(
+            "mcparr %s serving on port %d (%s)",
+            __version__,
+            settings.port,
+            bind_described(runtime.bind),
+        )
+        async with anyio.create_task_group() as group:
+            group.start_soon(reloader.run)
+            group.start_soon(_prune_forever, db, data_dir, lambda: service.runtime)
+            group.start_soon(Exporter(db, lambda: service.runtime.config.log_export, health).run)
+            if not has_admin:
+                group.start_soon(_wait_for_admin, db, data_dir, health)
+            if stop is not None:
+                group.start_soon(stop_on, stop)
+            await server.serve(sockets=[sock])
+            group.cancel_scope.cancel()
 
 
 def create_admin_command(
@@ -431,7 +481,7 @@ def main(
             return create_admin_command(data_dir, kinds, environment, args.username, prompt)
         serve = serve_stdio if args.stdio else serve_http
         anyio.run(functools.partial(serve, data_dir, kinds=kinds, env=environment))
-    except (ConfigError, CredentialError, DatabaseError) as error:
+    except (ConfigError, CredentialError, DatabaseError, ListenError) as error:
         sys.stderr.write(f"mcparr: {error}\n")
         return EXIT_CONFIG
     except OSError as error:

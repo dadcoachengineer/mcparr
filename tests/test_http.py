@@ -8,7 +8,7 @@ import socket
 import time
 from collections.abc import AsyncIterator, MutableMapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import anyio
 import anyio.lowlevel
@@ -19,8 +19,16 @@ import yaml
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
-from mcparr.cli import main, serve_http, transport_health, unreachable_warning
-from mcparr.config import ConfigError, host_without_port, normalized_origin
+from mcparr.applog import REFUSAL_LOG_SECONDS
+from mcparr.cli import (
+    bind_described,
+    listen,
+    main,
+    serve_http,
+    transport_health,
+    unreachable_warning,
+)
+from mcparr.config import Bind, ConfigError, host_without_port, normalized_origin
 from mcparr.credentials import (
     CREDENTIAL_FILE,
     CredentialError,
@@ -378,6 +386,53 @@ async def test_the_environment_bind_is_where_the_server_listens(tmp_path: Path) 
                     await anyio.sleep(0.05)
         stop.set()
     assert answer.status_code < 500
+    # The startup line says which addresses in words: the log would blank the address (#12).
+    lines = [r.message for r in Database(tmp_path / "mcparr.db").logs_after(0)]
+    assert f"serving on port {port} (loopback only, from MCPARR_BIND)" in "\n".join(lines)
+    assert not any("REDACTED" in line for line in lines if "serving on" in line)
+
+
+def test_a_port_in_use_ends_the_start_with_one_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # #12: not an ExceptionGroup traceback from inside uvicorn's task group.
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = taken.getsockname()[1]
+        write_config(tmp_path, {"port": port})
+        assert main(["--data-dir", str(tmp_path)], env={}) == 2
+    err = capsys.readouterr().err
+    assert err.startswith(f"mcparr: cannot listen on 127.0.0.1 port {port}: ")
+    assert err.count("\n") == 1
+    assert "Traceback" not in err
+
+
+@pytest.mark.parametrize(
+    ("value", "source", "expected"),
+    [
+        ("0.0.0.0", "environment", "every address, from MCPARR_BIND"),  # noqa: S104 - a value
+        ("::", "config", "every address, from server.bind"),
+        ("127.0.0.1", "default", "loopback only, from the default"),
+        ("::1", "config", "loopback only, from server.bind"),
+        ("192.0.2.10", "config", "one address, from server.bind"),
+        ("2001:db8::10", "environment", "one address, from MCPARR_BIND"),
+    ],
+)
+def test_the_bind_in_words(
+    value: str, source: Literal["default", "config", "environment"], expected: str
+) -> None:
+    assert bind_described(Bind(value, source)) == expected
+
+
+def test_listen_opens_an_ipv6_socket_for_an_ipv6_address() -> None:
+    try:
+        with socket.socket(socket.AF_INET6) as probe:
+            probe.bind(("::1", 0))
+    except OSError:
+        pytest.skip("this machine has no IPv6 loopback")
+    with listen("::1", 0) as sock:
+        assert sock.family == socket.AF_INET6
 
 
 @pytest.mark.parametrize(
@@ -511,7 +566,7 @@ async def test_refusals_are_logged_once_a_minute_with_a_count_of_the_rest(
     async with client(harness, "evil.example") as c:
         for _ in range(50):
             assert (await c.get("/")).status_code == 403
-        now[0] += http.REFUSAL_LOG_SECONDS - 1
+        now[0] += REFUSAL_LOG_SECONDS - 1
         assert (await c.get("/")).status_code == 403
         async with client(harness) as ok:
             for _ in range(3):

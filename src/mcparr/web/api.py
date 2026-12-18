@@ -40,6 +40,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mcparr import __version__
+from mcparr.applog import REFUSAL_LOG_SECONDS, CoalescedLog
 from mcparr.config import ConfigError
 from mcparr.credentials import (
     CredentialError,
@@ -139,6 +140,9 @@ class WebState:
     transport: httpx.AsyncBaseTransport | None = None
     # The MCP service's, so Test and tool calls never log in to one instance at once (R1).
     login_locks: LoginLocks = field(default_factory=LoginLocks)
+    # A refused login, setup or password confirmation, once a minute each (#12): the throttle is
+    # per client, and a client with many addresses could otherwise write a row per attempt.
+    refusals: CoalescedLog = field(default_factory=lambda: CoalescedLog(_log, REFUSAL_LOG_SECONDS))
     test_confirmations: inst.TestConfirmations = field(default_factory=inst.TestConfirmations)
 
 
@@ -330,7 +334,7 @@ async def _setup(request: Request, state: WebState) -> Response:
     if wait:
         raise _Refused(429, "too many attempts; try again later", {"Retry-After": str(wait)})
     if not auth.setup_token_matches(state.data_dir, body["token"]):
-        _log.warning("setup refused: wrong setup token")
+        state.refusals("setup refused: wrong setup token")
         raise _Refused(403, "the setup token is wrong")
     try:
         auth.create_admin(state.db, state.data_dir, body["username"], body["password"])
@@ -358,7 +362,7 @@ async def _login(request: Request, state: WebState) -> Response:
     if wait:
         raise _Refused(429, "too many failed logins; try again later", {"Retry-After": str(wait)})
     if not auth.login_matches(state.db, body["username"], body["password"]):
-        _log.warning("login refused")
+        state.refusals("login refused")
         raise _Refused(401, "the username or password is wrong")
     state.logins.succeeded(client)
     _log.info("administrator logged in")
@@ -532,7 +536,7 @@ def _confirm_with_password(
     if wait:
         raise _Refused(429, "too many failed logins; try again later", {"Retry-After": str(wait)})
     if not auth.login_matches(state.db, admin.username, password):
-        _log.warning("password confirmation refused")
+        state.refusals("password confirmation refused")
         raise inst.InstanceError(403, "the password is wrong", password_required=True)
     state.logins.succeeded(client)
 
