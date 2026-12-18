@@ -11,7 +11,7 @@ heading to the next, as the notes of that version's GitHub Release.
   it, and came out of the fence whole. The redactor now removes those characters before it matches
   a shape, and finds held values both as written and with those characters taken out, so neither
   a held value with one inside it nor one that holds or overlaps another leaves a part behind,
-  also where a kind removes held values before it shortens a path. A line break did the same where
+  also where a kind removes held values before it shortens a path (but not yet at a cut: #134). A line break did the same where
   the fence turns it into a space (`Bearer`, then a line break, then the token): text bound for a
   fence is now redacted as that one line. MCParr's own log keeps a record's lines.
 - **Renaming a qBittorrent instance no longer lets a rejected login be tried again** (#166). A

@@ -573,7 +573,9 @@ class McpService:
             return _error_result(held.scrub(message or f"{spec.name}: failed")), "error", 0
         structured = output.model_dump(mode="json")
         dumped = json.dumps(structured)
-        if held and held.appears_in(dumped):
+        # Every string looked at as scrub sees it, hidden characters taken out too (#167): the
+        # dump alone escapes them, so a value they split would not be seen there.
+        if held and (held.appears_in(dumped) or held.scrub_json(structured) != structured):
             # A value that reached the result without passing the redactor: removed from the
             # whole result, which must still be a valid result of its tool, or none is returned.
             try:

@@ -138,12 +138,12 @@ def test_a_held_value_written_with_tabs_for_its_spaces_is_removed() -> None:
 @pytest.mark.parametrize(
     ("held", "written", "hidden_part"),
     [
-        (["fakeuser", "fakeuser-Pw-77"], "auth fakeuser​-Pw-77 rejected", "Pw-77"),
+        (["fakeuser", "fakeuser-Pw-77"], "auth fakeuser\u200b-Pw-77 rejected", "Pw-77"),
         (["correct", "correct horse battery"], "failed for correct\thorse\tbattery", "horse"),
-        (["abcdefgh12", "gh12XYZ-secret9"], "x abcdefgh12XY​Z-secret9 y", "secret9"),
+        (["abcdefgh12", "gh12XYZ-secret9"], "x abcdefgh12XY\u200bZ-secret9 y", "secret9"),
         # A value holding a hidden character, written with another one (or none).
-        (["pa​ss-Word9"], "failed for pa‌ss-Word9 here", "ss-Word9"),
-        (["pa​ss-Word9"], "failed for pass-Word9 here", "ss-Word9"),
+        (["pa\u200bss-Word9"], "failed for pa\u200css-Word9 here", "ss-Word9"),
+        (["pa\u200bss-Word9"], "failed for pass-Word9 here", "ss-Word9"),
     ],
 )
 def test_held_values_are_found_whole_in_the_text_as_the_fence_shows_it(
@@ -204,12 +204,38 @@ def test_a_long_held_value_found_only_in_a_short_cleaned_form_is_matched_anywher
     # Written with another hidden character, only its cleaned form (7 characters) is found: it
     # is a long value, so it is matched glued to other letters too.
     with holding(HeldSecrets(["ab\xadcd\xadefg"])):
-        logged = redact("loginXab​cdefgY")
+        logged = redact("loginXab\u200bcdefgY")
     assert "abcdefg" not in logged
 
 
 def test_a_held_value_with_a_hidden_character_and_a_line_break_is_found_in_a_log() -> None:
     # MCParr's own log keeps line breaks: the value is found with only the hidden one taken out.
-    with holding(HeldSecrets(["fake​pw\nline-2-secret"])):
-        logged = redact("got fake‌pw\nline-2-secret back")
+    with holding(HeldSecrets(["fake\u200bpw\nline-2-secret"])):
+        logged = redact("got fake\u200cpw\nline-2-secret back")
     assert "line-2-secret" not in logged
+
+
+# The exact output: the span found in the stripped text maps back to the whole value, its first
+# and last characters included, wherever it stands (round 5 of #169's review).
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        ("login failed for s3cret\u200bValue99 here", "login failed for [REDACTED] here"),
+        ("s3cret\u200bValue99 tail", "[REDACTED] tail"),
+        ("head s3cret\u200bValue99", "head [REDACTED]"),
+        ("\u200bs3cret\u200bValue99\u200b", "[REDACTED]"),
+        ("x\u200b s3cret\u2060Value99 \u200by", "x [REDACTED] y"),
+        ("s\u200b3cretValue9\u200b9", "[REDACTED]"),
+    ],
+)
+def test_a_value_found_only_with_hidden_characters_out_is_removed_whole(
+    written: str, shown: str
+) -> None:
+    with holding(HeldSecrets(["s3cretValue99"])):
+        assert redact(written) == shown
+
+
+@pytest.mark.parametrize("held", [["abcdefg", "ab\xadcdefg"], ["ab\xadcdefg", "abcdefg"]])
+def test_a_form_two_values_share_is_matched_anywhere_if_either_is_long(held: list[str]) -> None:
+    with holding(HeldSecrets(held)):
+        assert redact("loginXabcdefgY") == "loginX[REDACTED]Y"

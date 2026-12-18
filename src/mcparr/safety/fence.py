@@ -59,11 +59,22 @@ def clean_text(value: str) -> str:
     return "".join(out)
 
 
+# Each line break as a space: text that reads as printable once its breaks are spaces, and holds
+# no named invisible character, has nothing to remove (checked at C speed).
+_BREAKS_AS_SPACES: Final = {ord(c): " " for c in _BREAKING_WHITESPACE}
+
+
+def _nothing_removed(value: str) -> bool:
+    return _INVISIBLE.isdisjoint(value) and (
+        value.isprintable() or value.translate(_BREAKS_AS_SPACES).isprintable()
+    )
+
+
 def strip_invisible(value: str) -> str:
     """Remove what :func:`clean_text` removes, and keep line breaks, so a character the fence
     drops cannot hide a secret from the redactor (#167). Text bound for a fence is redacted as
     :func:`clean_text` gives it, one line, so a line break cannot either."""
-    if value.isprintable() and _INVISIBLE.isdisjoint(value):
+    if _nothing_removed(value):
         return value  # the usual case, at C speed: nothing here is removed
     return "".join(c for c in value if c in _BREAKING_WHITESPACE or not _removed(c))
 
@@ -81,7 +92,7 @@ def one_line(value: str) -> str:
 def strip_invisible_map(value: str) -> tuple[str, list[int]] | None:
     """:func:`strip_invisible` of ``value`` and, for each character kept, where it stands in
     ``value``; None when nothing is removed. A held value is looked for in both (#167)."""
-    if value.isprintable() and _INVISIBLE.isdisjoint(value):
+    if _nothing_removed(value):
         return None
     kept = [i for i, c in enumerate(value) if c in _BREAKING_WHITESPACE or not _removed(c)]
     if len(kept) == len(value):
