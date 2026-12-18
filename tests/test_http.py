@@ -510,6 +510,29 @@ def test_a_second_start_cannot_take_a_port_the_first_has_bound() -> None:
             listen("127.0.0.1", port).close()
 
 
+def test_an_os_error_with_no_reason_is_named_by_its_class(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(*args: object) -> socket.socket:
+        raise PermissionError
+
+    monkeypatch.setattr(socket, "socket", refuse)
+    with pytest.raises(ListenError, match=r"port 9797: PermissionError$"):
+        listen("127.0.0.1", 9797)
+
+
+def test_a_wide_character_in_the_scope_is_escaped_unambiguously(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(*args: object) -> socket.socket:
+        raise OSError(99, "Cannot assign requested address")
+
+    monkeypatch.setattr(socket, "socket", refuse)
+    with pytest.raises(ListenError) as raised:
+        listen("2001:db8::1%a\u202eb", 9797)
+    assert "2001:db8::1%a\\u202eb port" in str(raised.value)
+
+
 def test_a_scope_the_idna_codec_refuses_is_a_listen_error() -> None:
     # A scope label longer than IDNA allows raises a UnicodeError, a ValueError, not an OSError.
     with pytest.raises(ListenError, match=r"port 0: the scope is not a usable interface name$"):
@@ -530,22 +553,25 @@ def test_an_address_that_does_not_resolve_is_a_listen_error(
 @pytest.mark.parametrize(
     ("server", "env", "warned"),
     [
-        ({}, {"MCPARR_BIND": "0.0.0.0"}, True),  # noqa: S104 - a value
-        ({}, {"MCPARR_BIND": "::"}, True),
-        ({"bind": "0.0.0.0"}, {}, True),  # noqa: S104 - a value
-        ({"bind": "0.0.0.0"}, {"MCPARR_BIND": "127.0.0.1"}, False),  # noqa: S104 - a value
-        ({}, {"MCPARR_BIND": "0.0.0.0", "MCPARR_ALLOWED_HOSTS": "mcparr.example.com"}, False),  # noqa: S104
-        ({"bind": "::", "allowed_hosts": ["mcparr.example.com"]}, {}, False),
-        ({}, {}, False),
+        ({}, {"MCPARR_BIND": "0.0.0.0"}, "IPv4"),  # noqa: S104 - a value
+        ({}, {"MCPARR_BIND": "::"}, "IPv6"),
+        ({"bind": "0.0.0.0"}, {}, "IPv4"),  # noqa: S104 - a value
+        ({"bind": "0.0.0.0"}, {"MCPARR_BIND": "127.0.0.1"}, None),  # noqa: S104 - a value
+        ({}, {"MCPARR_BIND": "0.0.0.0", "MCPARR_ALLOWED_HOSTS": "mcparr.example.com"}, None),  # noqa: S104
+        ({"bind": "::", "allowed_hosts": ["mcparr.example.com"]}, {}, None),
+        ({}, {}, None),
     ],
 )
 def test_a_server_on_every_address_that_answers_only_localhost_says_so(
-    tmp_path: Path, server: dict[str, Any], env: dict[str, str], warned: bool
+    tmp_path: Path, server: dict[str, Any], env: dict[str, str], warned: str | None
 ) -> None:
     write_config(tmp_path, server)
     warning = unreachable_warning(load(tmp_path, env=env, create=True))
-    assert (warning is not None) == warned
-    if warning is not None:
+    if warned is None:
+        assert warning is None
+    else:
+        assert warning is not None
+        assert warning.startswith(f"bound to every {warned} address, ")
         assert "MCPARR_ALLOWED_HOSTS" in warning
 
 

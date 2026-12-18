@@ -98,6 +98,14 @@ class ListenError(Exception):
     """The server's port could not be opened (in use, say): one line for the operator (#12)."""
 
 
+def _escaped(character: str) -> str:
+    """A character as a Python escape: ``\\x0a``, or ``\\u202e`` above 0xff, so it reads as one."""
+    code = ord(character)
+    if code <= 0xFF:
+        return f"\\x{code:02x}"
+    return f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}"
+
+
 def listen(bind: str, port: int) -> socket.socket:
     """A socket bound to the server's address and port, opened before uvicorn starts so a port in
     use is one line and exit code 2, not uvicorn's exit inside a task group (#12)."""
@@ -130,7 +138,7 @@ def listen(bind: str, port: int) -> socket.socket:
         else:
             reason = "the scope is not a usable interface name"
         # The address is the operator's own, but an IPv6 scope can hold any character.
-        shown = "".join(c if c.isprintable() else f"\\x{ord(c):02x}" for c in bind)
+        shown = "".join(c if c.isprintable() else _escaped(c) for c in bind)
         raise ListenError(f"cannot listen on {shown} port {port}: {reason}") from None
     return sock
 
