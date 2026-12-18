@@ -116,12 +116,19 @@ async def test_the_default_can_switch_every_tool_off(site: Site) -> None:
 @pytest.mark.parametrize(
     ("tools", "message"),
     [
-        ({"overrides": {"nosuch_tool": "enabled"}}, "unknown tools"),
-        ({"overrides": {"stack_health": "on"}}, "enabled or disabled"),
-        ({"default": True}, "enabled or disabled"),
-        ({"overrides": []}, "must be an object"),
-        ({"overrides": {f"t{i}": "enabled" for i in range(1001)}}, "at most 1000"),
-        ({"extra": 1}, "default and overrides"),
+        ({"default": "enabled", "overrides": {"nosuch_tool": "enabled"}}, "unknown tools"),
+        ({"default": "enabled", "overrides": {"stack_health": "on"}}, "enabled or disabled"),
+        ({"default": True, "overrides": {}}, "enabled or disabled"),
+        ({"default": "enabled", "overrides": []}, "must be an object"),
+        (
+            {"default": "enabled", "overrides": {f"t{i}": "enabled" for i in range(1001)}},
+            "at most 1000",
+        ),
+        ({"default": "enabled", "overrides": {}, "extra": 1}, "default and overrides"),
+        # A missing field is refused, not filled in: either would switch tools on (#23).
+        ({"overrides": {}}, "both required"),
+        ({"default": "disabled"}, "both required"),
+        ({}, "both required"),
         ("all", "default and overrides"),
     ],
 )
@@ -135,12 +142,37 @@ async def test_an_invalid_switch_is_refused_and_nothing_is_written(
     assert not (site.data_dir / CONFIG_FILE).exists()
 
 
+async def test_a_tools_put_missing_a_field_leaves_every_switch_as_it_was(site: Site) -> None:
+    # #23: a PUT without default (or without overrides) used to widen the allowlist.
+    async with site.client() as c:
+        await put_tools(c, {"default": "disabled", "overrides": {"stack_health": "enabled"}})
+        before = site.config()
+        partials: list[dict[str, Any]] = [{"overrides": {}}, {"default": "disabled"}]
+        for partial in partials:
+            assert (await put_tools(c, partial)).status_code == 400
+    assert site.config() == before
+    assert site.runtime().config.tools.is_enabled("fakearr_status") is False
+
+
+async def test_a_tools_put_changes_only_the_tools_section(site: Site) -> None:
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        before = site.config()
+        response = await put_tools(c, {"default": "disabled", "overrides": {}})
+    assert response.status_code == 200
+    after = site.config()
+    assert after.pop("tools") == {"default": "disabled"}
+    before.pop("tools", None)
+    assert after == before
+
+
 async def test_a_stale_tools_revision_is_refused(site: Site) -> None:
     async with site.client() as c:
         stale = await tools_revision(c)
-        await put_tools(c, {"default": "disabled"})
+        await put_tools(c, {"default": "disabled", "overrides": {}})
         response = await c.put(
-            "/api/v1/tools", json={"revision": stale, "tools": {"default": "enabled"}}
+            "/api/v1/tools",
+            json={"revision": stale, "tools": {"default": "enabled", "overrides": {}}},
         )
     assert response.status_code == 409
     assert site.runtime().config.tools.is_enabled("stack_health") is False
@@ -167,7 +199,7 @@ async def test_a_failed_write_is_a_plain_error(site: Site, monkeypatch: pytest.M
 
     async with site.client() as c:
         monkeypatch.setattr(inst, "write_config", fail)
-        response = await put_tools(c, {"default": "disabled"})
+        response = await put_tools(c, {"default": "disabled", "overrides": {}})
     assert response.status_code == 500
     assert "OSError" in response.json()["error"]
 
