@@ -1989,6 +1989,13 @@ async def test_a_job_sent_to_a_node_and_worker_names_neither_in_its_result() -> 
         ("Successful then cancelled", True),
         ("Never successful", True),
         ("Success with 2 failures", True),
+        ("Success with a failure", True),
+        ("Success but fails", True),
+        ("Success fail", True),
+        ("Success with 1 error", True),
+        ("Success then canceled", True),
+        # A status up to 60 characters is read.
+        ("Transcode success on the second node after a retry", False),
         ("Success notified", False),
         ("Transcode successful", False),
         (None, True),
@@ -2122,3 +2129,12 @@ async def test_a_mix_of_readable_and_unreadable_kinds_reads_only_the_failed_chec
     show, read = await _failed_show(names, **reports)
     assert show.error == fenced("report.error", "Conversion failed!")
     assert report_path("job-c") not in read
+
+
+async def test_a_failed_files_report_that_succeeded_reads_a_status_of_up_to_60_characters() -> None:
+    status = "Transcode success on the second node after a retry"
+    show, _ = await _failed_show(
+        [name("fp-show-2", "job-tx", 1765000000000, kind="transcode")],
+        **{"job-tx": report("job-tx", text="-v error\nDone", status=status)},
+    )
+    assert show.error is None
