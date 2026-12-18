@@ -22,6 +22,14 @@ heading to the next, as the notes of that version's GitHub Release.
   kept running the old interface, so new controls were missing. When the status it polls every 30
   seconds reports another server version than the one the page first saw, a banner says MCParr was
   updated and offers to reload.
+- **`tdarr_missing_video` and `tdarr_file` say when a health check's output was held up**
+  (#174). In one installation's field report, suspects showed `frame=1` over a file's whole
+  running time after repeated `Too many packets buffered for output stream` warnings, and played
+  normally. In ffmpeg's source, `frame=` counts the first video stream's packets the muxer took and
+  `time=` the furthest any stream reached, and that warning comes from the queue that holds
+  packets until every stream is ready. A suspect, and `tdarr_file`, now carry `check_held_up`
+  when the judged report holds the warning, and the text form says so beside the file. Such a
+  file is still listed; a check judged before this version has it null until its next check.
 
 ## 0.2.5
 

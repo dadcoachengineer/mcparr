@@ -853,6 +853,7 @@ async def test_one_file_by_its_path() -> None:
     assert (before.video_codec, before.tagged_frames) == ("hevc", 31300)
     assert before.stream_fps == pytest.approx(23.976, abs=1e-3)
     assert before.frames is None
+    assert before.check_held_up is None
     assert "frames decoded" not in before.text()
     # Exactly the pinned body, the path as its only free value.
     lookup = [json.loads(r.content) for r in sent if b"getById" in r.content]
@@ -862,6 +863,8 @@ async def test_one_file_by_its_path() -> None:
     after, _ = await file_call(tdarr, memory, path)
     assert after.frames == 8206
     assert "8206 frames decoded" in after.text()
+    assert after.check_held_up is False
+    assert "held up" not in after.text()
     assert after.frame_ratio == pytest.approx(8206 / 31300, abs=1e-4)
     assert after.rate_ratio is not None
     # A newer check than the one judged: its numbers are not this check's.
@@ -1677,3 +1680,66 @@ async def test_the_short_text_has_no_playback_hint_without_suspects() -> None:
     found, _ = await scan(tdarr, memory)
     assert found.total_suspects == 0
     assert "play the file" not in found.text()
+
+
+HELD_UP = "[mp4 @ 0x0] Too many packets buffered for output stream 0:1."
+
+
+def held_up(frames: int, seconds: float) -> Job:
+    return Job(f"Health check start\n{HELD_UP}\n{HELD_UP}\n{progress(frames, seconds)}\ndone")
+
+
+async def test_a_suspect_whose_check_was_held_up_says_so() -> None:
+    # #174: frame= counts the video packets muxed and time= the furthest stream, so a check whose
+    # output was held up can show one frame over the whole running time. It stays a suspect.
+    tdarr, base = FakeTdarr(), 1766000000000
+    tdarr.file("fp-held", base, held_up(1, 1306.05), streams=TAGGED)
+    tdarr.file("fp-short", base - 1, ok(8206, 1306.05), streams=TAGGED)
+    found, _ = await scan(tdarr, DictMemory())
+    by_id = {s.footprint_id: s for s in found.suspects}
+    assert by_id["fp-held"].frames == 1
+    assert by_id["fp-held"].check_held_up is True
+    assert by_id["fp-short"].check_held_up is False
+    lines = found.text().splitlines()
+    assert sum("check held up (too many packets buffered)" in line for line in lines) == 1
+    assert any("fp-held" in line and "check held up" in line for line in lines)
+
+
+async def test_a_kept_entry_from_before_the_flag_says_nothing_about_it() -> None:
+    tdarr, memory = FakeTdarr(), DictMemory()
+    tdarr.file("fp-short", 1766000000000, ok(8206, 1306.05), streams=TAGGED)
+    await scan(tdarr, memory)
+    [key] = [k for k in memory.kept if k.startswith("file:")]
+    entry = json.loads(memory.kept[key])
+    assert entry["held_up"] is False
+    del entry["held_up"]
+    memory.kept[key] = json.dumps(entry)
+    found, _ = await scan(tdarr, memory)
+    assert [s.check_held_up for s in found.suspects] == [None]
+    assert "check held up" not in found.text()
+
+
+async def test_tdarr_file_says_when_the_judged_check_was_held_up() -> None:
+    tdarr, memory = FakeTdarr(), DictMemory()
+    tdarr.file("fp-held", 1766000000000, held_up(1, 1306.05), streams=TAGGED)
+    await scan(tdarr, memory)
+    shown, _ = await file_call(tdarr, memory, tdarr.rows[0]["_id"])
+    assert (shown.frames, shown.check_held_up) == (1, True)
+    assert "1 frames decoded, check held up (too many packets buffered)" in shown.text()
+
+
+@pytest.mark.parametrize(
+    ("lines", "expected"),
+    [
+        ([HELD_UP, progress(1, 60.0)], True),
+        ([progress(1, 60.0), HELD_UP], True),
+        ([progress(1, 60.0)], False),
+        (["Too many packets", progress(1, 60.0)], False),
+    ],
+)
+def test_the_held_up_warning_is_found_anywhere_in_the_report(
+    lines: list[str], expected: bool
+) -> None:
+    decoded = td._decoded(lines)
+    assert decoded is not None
+    assert decoded.held_up is expected

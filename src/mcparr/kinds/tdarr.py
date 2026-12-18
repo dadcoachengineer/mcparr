@@ -804,6 +804,11 @@ _RATE: Final = re.compile(r"\bfps=")
 _TIME: Final = re.compile(
     r"\btime=\s{0,16}([0-9]{1,4}):([0-5][0-9]):([0-5][0-9](?:\.[0-9]{1,6})?)(?![0-9.])"
 )
+# ffmpeg's warning that a stream's packets piled up waiting for the output's other streams
+# (fftools' pre-muxing queue). A progress record's frame= counts the first video stream's packets
+# the muxer accepted while its time= is the furthest any stream reached, so with this warning a
+# low frame count can be the check's own, not the file's (#174).
+_HELD_UP: Final = re.compile(r"Too many packets buffered for output stream")
 
 
 @dataclass(frozen=True)
@@ -812,6 +817,8 @@ class Decoded:
 
     frames: int
     seconds: float | None
+    # The report holds ffmpeg's warning that the check's output was held up (#174).
+    held_up: bool = False
 
     @property
     def rate(self) -> float | None:
@@ -834,7 +841,8 @@ def _decoded(lines: list[str]) -> Decoded | None:
         if found is not None:
             hours, minutes, rest = found.groups()
             seconds = round(int(hours) * 3600 + int(minutes) * 60 + float(rest), 2)
-        return Decoded(int(record[1]), seconds)
+        held_up = any(_HELD_UP.search(earlier) for earlier in lines)
+        return Decoded(int(record[1]), seconds, held_up)
     return None
 
 
@@ -1226,6 +1234,12 @@ class Suspect(ToolItem):
     )
     frame_ratio: float | None = Field(description="frames / tagged_frames")
     rate_ratio: float | None = Field(description="(frames / decoded_seconds) / stream_fps")
+    check_held_up: bool | None = Field(
+        description="Whether that health check's report says ffmpeg held its output up (too "
+        "many packets buffered): its frames are counted as the muxer accepts them, so a low "
+        "count is then likely the check's, not the file's. Null for a file judged by an MCParr "
+        "before 0.2.6, until its next check"
+    )
 
 
 class MissingVideo(ToolOutput):
@@ -1276,6 +1290,7 @@ class MissingVideo(ToolOutput):
             f"{s.file or s.footprint_id}: {s.frames} frames"
             + (f", {s.frame_ratio:.3f} of the tag" if s.frame_ratio is not None else "")
             + (f", {s.rate_ratio:.3f} of the rate" if s.rate_ratio is not None else "")
+            + (", check held up (too many packets buffered)" if s.check_held_up else "")
             for s in self.suspects
         )
         if self.suspects:
@@ -1458,6 +1473,7 @@ def _entry(
         "job": job,
         "frames": decoded.frames if decoded is not None else None,
         "seconds": decoded.seconds if decoded is not None else None,
+        "held_up": decoded.held_up if decoded is not None else None,
         "rate": rate,
         "tagged": tagged,
         "reason": reason.value if reason is not None else None,
@@ -1506,6 +1522,7 @@ def _suspect(
         tagged_frames=tagged if isinstance(tagged, int) else None,
         frame_ratio=by_tag,
         rate_ratio=by_rate,
+        check_held_up=held if isinstance(held := entry.get("held_up"), bool) else None,
     )
 
 
@@ -1816,6 +1833,10 @@ class TdarrFile(ToolOutput):
     )
     frame_ratio: float | None = Field(description="frames / tagged_frames")
     rate_ratio: float | None = Field(description="(frames / decoded seconds) / stream_fps")
+    check_held_up: bool | None = Field(
+        description="Whether the judged health check's report says ffmpeg held its output up "
+        "(too many packets buffered), as on tdarr_missing_video's suspects (#174)"
+    )
 
     def text(self) -> str:
         if not self.found:
@@ -1827,6 +1848,8 @@ class TdarrFile(ToolOutput):
         ]
         if self.frames is not None:
             parts.append(f"{self.frames} frames decoded")
+        if self.check_held_up:
+            parts.append("check held up (too many packets buffered)")
         return ", ".join(parts)
 
 
@@ -1860,6 +1883,7 @@ async def tdarr_file(context: ToolContext, arguments: FileInput) -> TdarrFile:
             frames=None,
             frame_ratio=None,
             rate_ratio=None,
+            check_held_up=None,
         )
     footprint = _id(row.get("footprintId"))
     library_id = _id(row.get("DB"))
@@ -1893,6 +1917,7 @@ async def tdarr_file(context: ToolContext, arguments: FileInput) -> TdarrFile:
         frames=frames if isinstance(frames, int) and not isinstance(frames, bool) else None,
         frame_ratio=by_tag,
         rate_ratio=by_rate,
+        check_held_up=held if isinstance(held := judged.get("held_up"), bool) else None,
     )
 
 
