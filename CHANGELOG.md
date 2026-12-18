@@ -33,7 +33,8 @@ heading to the next, as the notes of that version's GitHub Release.
   app wrote back could reach a log line through an error's text written outside a tool call (a
   reload, the interface's Test, a background task), where only the shape-based redactor ran; the
   log is shown in the interface and can be sent off the host. Each process now holds the running
-  configuration's values for its log from the start and after every reload.
+  configuration's values for its log from its first line and after every reload, and the
+  interface's Test also holds the values it sends, saved or not.
 
 ## 0.2.4
 

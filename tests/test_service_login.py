@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import json
-from collections.abc import AsyncIterator, Callable
+import logging
+from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +17,8 @@ import pytest
 import yaml
 from mcp import Client
 
+from mcparr import cli
+from mcparr.applog import configure_logging
 from mcparr.cli import tool_names, web_state
 from mcparr.credentials import open_credential_file
 from mcparr.db import Database
@@ -23,6 +27,7 @@ from mcparr.http import HttpApp
 from mcparr.kinds.qbittorrent import QBITTORRENT
 from mcparr.logins import credential_hmac
 from mcparr.runtime import Runtime, load_runtime
+from mcparr.safety.redact import HeldSecrets, hold_for_process
 from mcparr.service import McpService
 from mcparr.web import auth
 from mcparr.web import instances as inst
@@ -510,21 +515,81 @@ async def test_a_rejection_under_another_name_and_address_blocks_the_credential(
     assert LOGIN not in stack.net.paths
 
 
+@contextlib.contextmanager
+def own_log(stack: Stack) -> Iterator[io.StringIO]:
+    """MCParr's log for ``stack``'s database and a console stream, its handlers removed after."""
+    stream = io.StringIO()
+    configure_logging(stack.db, process="server", level="info", stdio=False, stream=stream)
+    try:
+        yield stream
+    finally:
+        for logger in (logging.getLogger("mcparr"), logging.getLogger()):
+            for handler in list(logger.handlers):
+                logger.removeHandler(handler)
+                handler.close()
+
+
 async def test_mcparrs_own_log_removes_held_values_outside_a_tool_call(tmp_path: Path) -> None:
     # #134: a value an app writes back can reach MCParr's log through an error's text, outside
     # any tool call; the log is shown in the interface and can be sent off the host.
-    import io
-
-    from mcparr.applog import configure_logging
-
     stack = Stack(tmp_path, Net())
-    stream = io.StringIO()
-    logger = configure_logging(stack.db, process="server", level="info", stdio=False, stream=stream)
-    logger.getChild("test").warning("the app said: no user for %s", ENV["QBT_PASS"])
-    assert ENV["QBT_PASS"] not in stack.db.logs_after()[-1].message
-    assert ENV["QBT_PASS"] not in stream.getvalue()
-    # A reload holds the new values from then on.
-    stack.env = {**ENV, "QBT_PASS": "fake-password-0001"}
-    stack.service.use(stack.load())
-    logger.getChild("test").warning("the app said: no user for %s", "fake-password-0001")
-    assert "fake-password-0001" not in stack.db.logs_after()[-1].message
+    with own_log(stack) as stream:
+        logging.getLogger("mcparr.test").warning("the app said: no user for %s", ENV["QBT_PASS"])
+        assert ENV["QBT_PASS"] not in stack.db.logs_after()[-1].message
+        # Another library's record, which goes to the console only.
+        logging.getLogger("uvicorn.error").warning("bad request: %s", ENV["QBT_PASS"])
+        assert "bad request: [REDACTED]" in stream.getvalue()
+        assert ENV["QBT_PASS"] not in stream.getvalue()
+        # A reload holds the new values from then on.
+        stack.env = {**ENV, "QBT_PASS": "fake-password-0001"}
+        stack.service.use(stack.load())
+        logging.getLogger("mcparr.test").warning(
+            "the app said: no user for %s", "fake-password-0001"
+        )
+        assert "fake-password-0001" not in stack.db.logs_after()[-1].message
+
+
+async def test_mcparrs_own_log_holds_values_from_its_first_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #134: a line the server writes before its MCP service exists has held values removed too.
+    stack = Stack(tmp_path, Net())
+    hold_for_process(HeldSecrets(()))  # as a fresh process starts
+
+    class Started(Exception):
+        pass
+
+    def first_line(**_: object) -> None:
+        logging.getLogger("mcparr.test").warning("early: %s", ENV["QBT_PASS"])
+        raise Started
+
+    monkeypatch.setattr(cli, "McpService", first_line)
+    try:
+        with pytest.raises(Started):
+            await cli.serve_http(tmp_path, kinds=KINDS, env=ENV)
+        assert "early: [REDACTED]" in stack.db.logs_after()[-1].message
+    finally:
+        for logger in (logging.getLogger("mcparr"), logging.getLogger()):
+            for handler in list(logger.handlers):
+                logger.removeHandler(handler)
+                handler.close()
+
+
+async def test_an_interface_test_holds_the_values_it_sends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #134: a password typed into the form and tested before it is saved is not held yet; a line
+    # the Test writes (an app's error, a traceback) has it removed all the same.
+    stack = Stack(tmp_path, Net())
+    run_test = inst.run_test
+
+    async def logging_run_test(plan: Any, values: Any, *args: Any) -> Any:
+        logging.getLogger("mcparr.test").warning("the app said: %s", values["password"])
+        return await run_test(plan, values, *args)
+
+    monkeypatch.setattr(inst, "run_test", logging_run_test)
+    with own_log(stack) as stream:
+        async with interface(stack) as c:
+            await press_test(c, "fake-password-0003")
+        assert "fake-password-0003" not in stream.getvalue()
+        assert "the app said: [REDACTED]" in stream.getvalue()

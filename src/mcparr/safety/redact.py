@@ -283,8 +283,9 @@ class HeldSecrets:
     (GHSA-g586-q6f4-wwfc). Not their shape: the values themselves, whatever they look like."""
 
     def __init__(self, values: Iterable[str]) -> None:
+        self.values = tuple(v for v in values if v)
         # Longest first, so a value that holds another is replaced whole.
-        forms = sorted({f for v in values if v for f in _forms(v)}, key=lambda f: (-len(f), f))
+        forms = sorted({f for v in self.values for f in _forms(v)}, key=lambda f: (-len(f), f))
         self._forms = tuple(forms)
         self.longest = len(forms[0]) if forms else 0
         # The same forms as they read inside JSON text, for a quick look at a whole answer.
@@ -433,6 +434,15 @@ def hold_for_process(held: HeldSecrets) -> None:
     """Make ``held`` the values :func:`redact_for_log` removes outside a tool call."""
     global _PROCESS_HELD
     _PROCESS_HELD = held
+
+
+@contextmanager
+def holding_also(values: Iterable[str]) -> Iterator[None]:
+    """Within this block, ``values`` are held as well as the process's own (#134): credentials
+    typed into the interface's Test, sent before they are saved and so before they are held."""
+    base = _PROCESS_HELD.values if _PROCESS_HELD is not None else ()
+    with holding(HeldSecrets([*base, *values])):
+        yield
 
 
 def redact_for_log(text: str) -> str:
