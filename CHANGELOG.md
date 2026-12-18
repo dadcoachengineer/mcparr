@@ -29,6 +29,10 @@ heading to the next, as the notes of that version's GitHub Release.
   `localStorage` threw, so the page stayed blank; saving the theme, the date and time formats or the
   Basic/Advanced choice threw too, and the choice was not applied. Each choice now applies to the
   page and is only not kept.
+- **A refused request is logged at most once a minute for each reason** (#12). Anyone who can
+  reach the port can be refused (a Host or Origin off the allowlist, a wrong bearer token), and each
+  log line is a row in the shared database, so a client could fill the application log. The next
+  line says how many refusals of that kind it stands for.
 
 ## 0.2.4
 
