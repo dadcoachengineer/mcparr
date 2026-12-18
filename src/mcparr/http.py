@@ -12,17 +12,20 @@ Every request passes, in this order:
    has its own login; the bearer token opens nothing there (R7).
 
 Paths outside the URL base are not found. The allowlists and the token are read from the running
-configuration on every request, so a reload applies at once.
+configuration on every request, so a reload applies at once. An MCP response still open (a client's
+event stream) ends at the next message it would carry if by then the token it was let in with
+has been replaced or the transport is switched off (#12).
 """
 
 from __future__ import annotations
 
 import logging
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, MutableMapping
 from contextlib import asynccontextmanager
 from typing import Any, Final
 
+import anyio
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -59,6 +62,8 @@ async def _respond(send: Send, status: int, text: str, headers: list[tuple[bytes
 
 
 type _Refusal = tuple[int, str, list[tuple[bytes, bytes]]]
+
+_CHALLENGE: Final = [(b"www-authenticate", b'Bearer realm="mcparr"')]
 
 # A refusal is logged at most once a minute for each reason: anyone who can reach the port can be
 # refused, and every log line is a row written to the shared database (#12).
@@ -125,7 +130,7 @@ class HttpApp:
             if path == f"{url_base}{MCP_PATH}":
                 refusal = self._mcp_refusal(scope, runtime)
                 if refusal is None:
-                    await self.manager.handle_request(scope, receive, send)
+                    await self._serve_mcp(scope, receive, send, runtime)
                     return
             elif self._web is not None and (path == url_base or path.startswith(f"{url_base}/")):
                 await self._web({**scope, "root_path": url_base}, receive, send)
@@ -134,6 +139,47 @@ class HttpApp:
                 refusal = 404, "Not found\n", []
         status, text, headers = refusal
         await _respond(send, status, text, headers)
+
+    async def _serve_mcp(
+        self, scope: Scope, receive: Receive, send: Send, runtime: Runtime
+    ) -> None:
+        """The MCP request, ended at its next message if by then the token it was let in with is no
+        longer the token (or the transport is off; one switched off and on again between two
+        messages is not noticed): a stream opened before a rotation
+        does not go on serving the old token (#12). The MCP SDK's event streams carry a ping every
+        15 seconds (sse-starlette's default), so even a quiet one ends within that."""
+        admitted = runtime.credentials.mcp_token_sha256
+        started = closed = False
+        with anyio.CancelScope() as request:
+
+            async def guarded(message: MutableMapping[str, Any]) -> None:
+                nonlocal started, closed
+                if closed:
+                    return
+                current = self._runtime()
+                enabled = current.config.server.http_transport.enabled
+                if enabled and current.credentials.mcp_token_sha256 == admitted:
+                    started = started or message["type"] == "http.response.start"
+                    await send(message)
+                    return
+                closed = True
+                # The last message is sent before the request is cancelled, so the cancel cannot
+                # cut it off while the client is slow to read.
+                try:
+                    if not enabled:
+                        self._refused("MCP transport switched off while a response was open")
+                    else:
+                        self._refused("bearer token replaced while a response was open")
+                    if started:
+                        await send({"type": "http.response.body", "body": b"", "more_body": False})
+                    elif not enabled:
+                        await _respond(send, 404, "Not found\n", [])
+                    else:
+                        await _respond(send, 401, "Bearer token required\n", _CHALLENGE)
+                finally:
+                    request.cancel()
+
+            await self.manager.handle_request(scope, receive, guarded)
 
     async def _lifespan(self, receive: Receive, send: Send) -> None:
         await receive()
@@ -161,12 +207,16 @@ class HttpApp:
     def _mcp_refusal(self, scope: Scope, runtime: Runtime) -> _Refusal | None:
         if not runtime.config.server.http_transport.enabled:
             return 404, "Not found\n", []
-        challenge = [(b"www-authenticate", b'Bearer realm="mcparr"')]
+        challenge = _CHALLENGE
         authorization = _header(scope, b"authorization")
         if len(authorization) != 1:
             return 401, "Bearer token required\n", challenge
         scheme, _, token = authorization[0].partition(" ")
-        if scheme.lower() != "bearer" or not runtime.credentials.mcp_token_matches(token.strip()):
+        # Only the spaces and tabs HTTP allows around a value: a token is never padded with other
+        # characters (a no-break space) and still accepted (#12).
+        if scheme.lower() != "bearer" or not runtime.credentials.mcp_token_matches(
+            token.strip(" \t")
+        ):
             self._refused("bearer token missing or wrong")
             return 401, "Bearer token required\n", challenge
         return None
