@@ -148,6 +148,19 @@ The interface's Instances page edits `config.yaml` and the credential file for y
   found by other names it covers (Overseerr and Jellyseerr for Seerr). Enter picks the only match.
 - A credential entered in the form is kept in the credential file, and is never shown again; the
   form only says that one is set. A credential can also name an environment variable or a file.
+- When a credential changes, its old value is still removed from every answer for
+  `server.changed_credentials_held_days` (30 by default; 0 turns this off), since an app's log can
+  still hold it, as a failed login written before the change. An old stored value is kept in the
+  credential file until then, so it survives a restart, and the hourly prune then removes it from
+  the file; an old value from an environment variable or a file is kept in memory only, so a restart
+  (an upgrade, say) ends its hold. Renaming an instance keeps its old values (a change to
+  `config.yaml` that removes one instance and adds another of the same app is taken for a rename, so
+  its old values held in memory move to the new one); deleting it on the Instances page drops them
+  at once (an instance removed by editing `config.yaml` keeps its stored ones until their time).
+  Setting 0 under Settings, General removes every old value from the credential file at once. At
+  most 16 are kept per instance, and fewer if the credential file would otherwise grow past the 64
+  KiB MCParr reads, those held shortest dropped first; a value too long for the file at all is
+  refused. Old values are never sent to an app.
 - The form has two modes, switched by **Show advanced** on the Instances page and kept in the
   browser. **Basic**, the default, shows each credential as one labelled field (API key, or user
   name and password) whose value MCParr stores; an optional field left empty stays not set, or,
@@ -188,7 +201,9 @@ could not be used.
 Settings, General edits the `server` section of `config.yaml`, makes the HTTP transport's bearer
 token, and changes the administrator's login. Each change asks for your password again, because
 these settings decide who can reach MCParr. The bind address, port and URL base apply at the next
-restart; new retention periods at the next hourly prune; everything else at once. A change that
+restart; new retention periods at the next hourly prune; everything else at once (a new period for
+hiding changed credentials applies to values that change after it, and 0 also stops hiding the old
+values kept so far). A change that
 would refuse the page you are using (its host or origin left off the allowlists) is refused.
 MCParr cannot check a new bind address or URL base the same way: after the restart, the page is
 at the new address and path. A new bearer token is shown once and only its hash is kept.

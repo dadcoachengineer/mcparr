@@ -393,6 +393,7 @@ export interface ServerSettings {
   log_level: ServerLogLevel;
   activity_retention_days: number;
   log_retention_days: number;
+  changed_credentials_held_days: number;
 }
 
 export interface Allowlist {

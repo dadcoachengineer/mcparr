@@ -12,13 +12,19 @@ import pytest
 from mcparr.config import EnvReference, FileFormat, FileReference, StoredCredential
 from mcparr.credentials import (
     CREDENTIAL_FILE,
+    MAX_RETIRED_PER_INSTANCE,
     CredentialError,
     CredentialFile,
+    fits,
     open_credential_file,
+    prune_retired,
     read_credential_file,
     resolve_reference,
     save_credential_file,
     source_identity,
+    with_retired,
+    without_expired,
+    without_retired,
 )
 
 FAKE = "fake-secret-0000"
@@ -80,6 +86,27 @@ def test_an_unreadable_file_stops_startup(tmp_path: Path) -> None:
         (
             b'{"version": 1, "install_secret": "' + b"A" * 43 + b'=", "stored": {"a": {"b": 1}}}',
             "invalid stored",
+        ),
+        *(
+            (
+                b'{"version": 1, "install_secret": "'
+                + b"A" * 43
+                + b'=", "retired": '
+                + retired
+                + b"}",
+                "invalid old credentials",
+            )
+            for retired in (
+                b"[]",
+                b'{"a": {}}',
+                b'{"a": [1]}',
+                b'{"a": [{"value": "", "until": 1}]}',
+                b'{"a": [{"value": 1, "until": 1}]}',
+                b'{"a": [{"value": "x"}]}',
+                b'{"a": [{"value": "x", "until": "1"}]}',
+                b'{"a": [{"value": "x", "until": true}]}',
+                b'{"a": [{"value": "x", "until": 1.5}]}',
+            )
         ),
     ],
 )
@@ -439,3 +466,175 @@ def test_a_credential_file_swapped_for_a_fifo_is_refused(tmp_path: Path) -> None
     os.mkfifo(tmp_path / "credentials.json", 0o600)
     with pytest.raises(CredentialError, match="not a regular file"):
         read_credential_file(tmp_path / "credentials.json")
+
+
+DAY = 86_400
+NOW = 1_800_000_000.0
+
+
+def test_old_stored_values_round_trip_and_are_held_until_their_time(tmp_path: Path) -> None:
+    # #148: an old stored value is kept in the credential file, held until a time.
+    credentials = open_credential_file(tmp_path, create=True)
+    retired = {"main": {"fake-old-0001": int(NOW) + DAY, "fake-older-0002": int(NOW) - 1}}
+    save_credential_file(tmp_path, CredentialFile(credentials.install_secret, {}, None, retired))
+    reread = open_credential_file(tmp_path, create=True)
+    assert reread.retired == retired
+    assert reread.retired_until(NOW) == ["fake-old-0001"]
+    assert reread.retired_until(NOW + DAY) == []
+    assert "fake-old-0001" not in repr(reread)
+    # A file with none writes no section, as before.
+    save_credential_file(tmp_path, CredentialFile(credentials.install_secret, {}))
+    assert "retired" not in json.loads((tmp_path / CREDENTIAL_FILE).read_text())
+
+
+def test_a_value_named_twice_keeps_its_latest_time(tmp_path: Path) -> None:
+    path = tmp_path / CREDENTIAL_FILE
+    secret = '"' + "A" * 43 + '="'
+    entries = '[{"value": "x", "until": 5}, {"value": "x", "until": 9}, {"value": "x", "until": 7}]'
+    path.write_text(
+        '{"version": 1, "install_secret": ' + secret + ', "retired": {"a": ' + entries + "}}"
+    )
+    os.chmod(path, 0o600)
+    assert read_credential_file(path).retired == {"a": {"x": 9}}
+
+
+def test_with_retired_holds_old_values_for_the_days_given() -> None:
+    base = CredentialFile(b"s" * 32, {"main": {"api_key": "fake-new-0003"}})
+    held = with_retired(base, "main", ["fake-old-0001"], now=NOW, days=30)
+    assert held.retired == {"main": {"fake-old-0001": int(NOW) + 30 * DAY}}
+    # A later change keeps the earlier old value and adds the new one; an expired one is dropped,
+    # and so is one the instance has again.
+    stale = CredentialFile(
+        b"s" * 32,
+        {"main": {"api_key": "fake-old-0001"}},
+        None,
+        {
+            "main": {
+                "fake-old-0001": int(NOW) + DAY,
+                "fake-gone": int(NOW) - 1,
+                "fake-kept": int(NOW) + 5,
+            }
+        },
+    )
+    again = with_retired(stale, "main", ["fake-new-0003"], now=NOW, days=30)
+    assert again.retired == {
+        "main": {"fake-new-0003": int(NOW) + 30 * DAY, "fake-kept": int(NOW) + 5}
+    }
+    # Holding a value again never shortens its time.
+    later = CredentialFile(b"s" * 32, {}, None, {"main": {"fake-x": int(NOW) + 99 * DAY}})
+    assert with_retired(later, "main", ["fake-x"], now=NOW, days=1).retired == {
+        "main": {"fake-x": int(NOW) + 99 * DAY}
+    }
+    # Other instances are left as they are.
+    other = CredentialFile(b"s" * 32, {}, None, {"other": {"fake-o": int(NOW) + DAY}})
+    assert with_retired(other, "main", ["fake-m"], now=NOW, days=1).retired == {
+        "other": {"fake-o": int(NOW) + DAY},
+        "main": {"fake-m": int(NOW) + DAY},
+    }
+
+
+def test_with_retired_follows_a_rename_and_zero_days_keeps_nothing() -> None:
+    before = CredentialFile(b"s" * 32, {}, None, {"old-name": {"fake-a": int(NOW) + DAY}})
+    renamed = with_retired(before, "new-name", ["fake-b"], previous="old-name", now=NOW, days=2)
+    assert renamed.retired == {"new-name": {"fake-a": int(NOW) + DAY, "fake-b": int(NOW) + 2 * DAY}}
+    assert with_retired(before, "old-name", ["fake-b"], now=NOW, days=0).retired == {}
+    assert with_retired(before, "old-name", [], now=NOW, days=3).retired == {
+        "old-name": {"fake-a": int(NOW) + DAY}
+    }
+
+
+def test_with_retired_keeps_at_most_the_latest_per_instance() -> None:
+    many = {f"fake-{i:02d}": int(NOW) + i for i in range(1, 21)}
+    base = CredentialFile(b"s" * 32, {}, None, {"main": many})
+    kept = with_retired(base, "main", [], now=NOW, days=1).retired["main"]
+    assert len(kept) == MAX_RETIRED_PER_INSTANCE
+    assert set(kept) == {f"fake-{i:02d}" for i in range(21 - MAX_RETIRED_PER_INSTANCE, 21)}
+
+
+def test_without_retired_drops_one_instance() -> None:
+    base = CredentialFile(b"s" * 32, {}, None, {"a": {"x": 1}, "b": {"y": 2}})
+    assert without_retired(base, "a").retired == {"b": {"y": 2}}
+
+
+def test_expired_old_values_are_taken_off_the_disk(tmp_path: Path) -> None:
+    # #148: an old value is not kept in the file past its time, nor at all with 0 days.
+    credentials = open_credential_file(tmp_path, create=True)
+    retired = {"a": {"fake-live": int(NOW) + DAY, "fake-dead": int(NOW) - 1}, "b": {"x": 1}}
+    save_credential_file(
+        tmp_path, CredentialFile(credentials.install_secret, {"a": {"k": "v"}}, None, retired)
+    )
+    assert (
+        without_expired(read_credential_file(tmp_path / CREDENTIAL_FILE), now=NOW, days=0).retired
+        == {}
+    )
+    assert prune_retired(tmp_path, now=NOW, days=30) is True
+    reread = read_credential_file(tmp_path / CREDENTIAL_FILE)
+    assert reread.retired == {"a": {"fake-live": int(NOW) + DAY}}
+    assert reread.stored == {"a": {"k": "v"}}
+    assert "fake-dead" not in (tmp_path / CREDENTIAL_FILE).read_text()
+    # Nothing to drop: the file is not written again.
+    before = (tmp_path / CREDENTIAL_FILE).stat().st_mtime_ns
+    assert prune_retired(tmp_path, now=NOW, days=30) is False
+    assert (tmp_path / CREDENTIAL_FILE).stat().st_mtime_ns == before
+    assert prune_retired(tmp_path, now=NOW, days=0) is True
+    assert read_credential_file(tmp_path / CREDENTIAL_FILE).retired == {}
+    assert "fake-live" not in (tmp_path / CREDENTIAL_FILE).read_text()
+
+
+def test_old_values_held_shortest_are_dropped_to_keep_the_file_readable(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    secret = open_credential_file(tmp_path, create=True).install_secret
+    big = {
+        name: {f"fake-{name}-{i:02d}-" + "x" * 4000: int(NOW) + i * DAY for i in range(16)}
+        for name in ("a", "b")
+    }
+    credentials = CredentialFile(secret, {}, None, big)
+    assert fits(credentials)
+    save_credential_file(tmp_path, credentials)
+    path = tmp_path / CREDENTIAL_FILE
+    assert path.stat().st_size <= 64 * 1024
+    kept = read_credential_file(path).retired
+    times = sorted(u for values in kept.values() for u in values.values())
+    dropped = sorted(u for values in big.values() for u in values.values())[: 32 - len(times)]
+    assert max(dropped) <= min(times)
+    assert "old credential values dropped to keep the credential file small" in caplog.text
+
+
+def test_a_file_too_large_without_old_values_is_refused_and_the_old_one_kept(
+    tmp_path: Path,
+) -> None:
+    credentials = open_credential_file(tmp_path, create=True)
+    before = (tmp_path / CREDENTIAL_FILE).read_bytes()
+    stored = {name: {"api_key": "é" * 4096} for name in ("a", "b", "c")}
+    large = CredentialFile(credentials.install_secret, stored, None)
+    assert not fits(large)
+    with pytest.raises(CredentialError, match="would be too large"):
+        save_credential_file(tmp_path, large)
+    assert (tmp_path / CREDENTIAL_FILE).read_bytes() == before
+
+
+def test_with_retired_drops_every_instance_s_expired_values_and_keeps_new_ones_first() -> None:
+    held = {f"fake-long-{i:02d}": int(NOW) + 100 * DAY for i in range(MAX_RETIRED_PER_INSTANCE)}
+    credentials = CredentialFile(
+        b"x" * 32,
+        {},
+        None,
+        {"a": held, "other": {"fake-gone": int(NOW) - 1, "fake-on": 9_000_000_000_000}},
+    )
+    after = with_retired(credentials, "a", ["fake-new"], now=NOW, days=1)
+    assert after.retired["a"]["fake-new"] == int(NOW) + DAY
+    assert len(after.retired["a"]) == MAX_RETIRED_PER_INSTANCE
+    assert after.retired["other"] == {"fake-on": 9_000_000_000_000}
+    assert with_retired(credentials, "a", ["fake-new"], now=NOW, days=0).retired == {}
+
+
+def test_a_rename_keeps_the_later_time_of_a_value_held_under_both_names() -> None:
+    credentials = CredentialFile(
+        b"x" * 32,
+        {},
+        None,
+        {"old": {"fake-v": int(NOW) + 5 * DAY}, "new": {"fake-v": int(NOW) + DAY}},
+    )
+    after = with_retired(credentials, "new", [], previous="old", now=NOW, days=30)
+    assert after.retired == {"new": {"fake-v": int(NOW) + 5 * DAY}}

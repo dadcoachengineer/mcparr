@@ -166,6 +166,8 @@ def test_invalid_credential_sources_stop_startup(
         ({"url_base": "mcparr"}, "url_base"),
         ({"url_base": "/a b"}, "url_base"),
         ({"activity_retention_days": 0}, "activity_retention_days"),
+        ({"changed_credentials_held_days": -1}, "changed_credentials_held_days"),
+        ({"changed_credentials_held_days": 3651}, "changed_credentials_held_days"),
         ({"log_level": "verbose"}, "log_level"),
         ({"allowed_hosts": ["host:8080"]}, "not a host name"),
         ({"allowed_hosts": ["http://host"]}, "not a host name"),

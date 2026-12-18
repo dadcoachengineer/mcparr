@@ -6,13 +6,26 @@ import os
 import stat
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
 import anyio
 import pytest
 from fake_kinds import FAKE_SERVICE_KINDS
 from mcp import Client, StdioServerParameters
 
-from mcparr.cli import default_data_dir, main
+from mcparr import cli
+from mcparr.cli import default_data_dir, main, prune_old_credentials
+from mcparr.config import Config
+from mcparr.credentials import (
+    CREDENTIAL_FILE,
+    CredentialFile,
+    open_credential_file,
+    read_credential_file,
+    save_credential_file,
+)
+from mcparr.db import Database
+from mcparr.runtime import Runtime
 
 
 def test_data_dir_comes_from_the_environment_then_xdg_then_home(tmp_path: Path) -> None:
@@ -200,3 +213,37 @@ async def test_a_stdio_process_applies_a_reload(
             await inputs[0].aclose()
     finally:
         logger.setLevel(previous)
+
+
+def test_the_hourly_prune_takes_expired_old_credential_values_off_the_disk(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # #148: an old value is not kept on disk past its time.
+    credentials = open_credential_file(tmp_path, create=True)
+    save_credential_file(
+        tmp_path,
+        CredentialFile(credentials.install_secret, {}, None, {"main": {"fake-old-0008": 1}}),
+    )
+    prune_old_credentials(tmp_path, 30)
+    assert read_credential_file(tmp_path / CREDENTIAL_FILE).retired == {}
+    # A file it cannot read is logged, never raised: the loop goes on.
+    (tmp_path / CREDENTIAL_FILE).write_text("not json")
+    prune_old_credentials(tmp_path, 30)
+    assert "old credential values not pruned" in caplog.text
+
+
+@pytest.mark.anyio
+async def test_the_prune_loop_takes_old_credential_values_off_the_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    credentials = open_credential_file(tmp_path, create=True)
+    save_credential_file(
+        tmp_path,
+        CredentialFile(credentials.install_secret, {}, None, {"main": {"fake-old-0008": 1}}),
+    )
+    monkeypatch.setattr(cli, "PRUNE_INTERVAL_SECONDS", 3600)
+    runtime = SimpleNamespace(config=Config())
+    with anyio.move_on_after(2):
+        db = Database(tmp_path / "mcparr.db")
+        await cli._prune_forever(db, tmp_path, lambda: cast(Runtime, runtime))
+    assert read_credential_file(tmp_path / CREDENTIAL_FILE).retired == {}

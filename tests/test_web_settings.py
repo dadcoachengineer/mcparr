@@ -12,7 +12,14 @@ import pytest
 from test_web_instances import ORIGIN, PASSWORD, Site
 
 from mcparr.config import CONFIG_FILE, ENV_ALLOWED_HOSTS, ENV_BIND
-from mcparr.credentials import read_credential_file
+from mcparr.credentials import (
+    CREDENTIAL_FILE,
+    CredentialError,
+    CredentialFile,
+    read_credential_file,
+    save_credential_file,
+)
+from mcparr.web import api
 
 pytestmark = pytest.mark.anyio
 
@@ -281,3 +288,37 @@ async def test_the_server_section_must_be_an_object(site: Site) -> None:
         )
     assert response.status_code == 400
     assert "must be an object" in response.json()["error"]
+
+
+async def test_zero_days_takes_old_credential_values_off_the_disk_at_once(site: Site) -> None:
+    # #148: an old stored value kept for a while leaves the credential file when holding is off.
+    path = site.data_dir / CREDENTIAL_FILE
+    credentials = read_credential_file(path)
+    save_credential_file(
+        site.data_dir,
+        CredentialFile(
+            credentials.install_secret, {}, None, {"main": {"fake-old-0007": 4_000_000_000}}
+        ),
+    )
+    async with site.client() as c:
+        kept = await save(c, {"log_level": "debug"}, password=PASSWORD)
+        assert kept.status_code == 200
+        assert read_credential_file(path).retired == {"main": {"fake-old-0007": 4_000_000_000}}
+        off = await save(c, {"changed_credentials_held_days": 0}, password=PASSWORD)
+    assert off.status_code == 200
+    assert read_credential_file(path).retired == {}
+    assert "fake-old-0007" not in path.read_text()
+
+
+async def test_a_credential_file_that_cannot_be_pruned_does_not_fail_the_save(
+    site: Site, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(*args: Any, **kwargs: Any) -> bool:
+        raise CredentialError("credential file cannot be replaced: OSError")
+
+    monkeypatch.setattr(api, "prune_retired", broken)
+    async with site.client() as c:
+        response = await save(c, {"changed_credentials_held_days": 0}, password=PASSWORD)
+    assert response.status_code == 200
+    assert site.runtime().config.server.changed_credentials_held_days == 0
+    assert "old credential values could not be pruned: CredentialError" in caplog.text

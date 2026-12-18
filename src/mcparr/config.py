@@ -150,6 +150,7 @@ class Server(_Strict):
     log_level: LogLevel = LogLevel.INFO
     activity_retention_days: Annotated[int, Field(ge=1, le=3650)] = 30
     log_retention_days: Annotated[int, Field(ge=1, le=3650)] = 14
+    changed_credentials_held_days: Annotated[int, Field(ge=0, le=3650)] = 30
 
     @field_validator("bind")
     @classmethod

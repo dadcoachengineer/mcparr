@@ -24,7 +24,7 @@ from mcparr.config import ConfigError
 from mcparr.credentials import CredentialError
 from mcparr.files import FileTooLargeError, NotRegularFileError, read_regular
 from mcparr.health import Health, Severity
-from mcparr.runtime import Runtime
+from mcparr.runtime import Runtime, carry_changed
 
 HEALTH_KEY: Final = "config"
 DEFAULT_INTERVAL_SECONDS: Final = 2.0
@@ -97,7 +97,8 @@ class Reloader:
             self._refuse(f"unexpected {type(error).__name__}; see MCParr's log")
             return None
         self._seen = self._fingerprints(runtime.watched)
-        return runtime
+        # A credential that changed is still held for a while: old log lines may hold it (#148).
+        return carry_changed(self.runtime, runtime)
 
     def _refuse(self, reason: str) -> None:
         """Keep the running runtime, say why, and also watch the files the failed config names."""

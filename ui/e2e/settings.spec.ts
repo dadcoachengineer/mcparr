@@ -163,6 +163,7 @@ test("an untouched field is sent back as loaded, and an environment list is read
     log_level: "info",
     activity_retention_days: 30,
     log_retention_days: 14,
+    changed_credentials_held_days: 30,
   };
   const sent: unknown[] = [];
   await page.route(/\/api\/v1\/settings\/general$/, async (route) => {
@@ -196,11 +197,12 @@ test("an untouched field is sent back as loaded, and an environment list is read
   await expect(form.getByText("Set by MCPARR_BIND; change it there.")).toBeVisible();
 
   await form.getByLabel("Keep log records (days)").fill("21");
+  await form.getByLabel("Hide changed credentials (days)").fill("7");
   await saveServer(form, PASSWORD);
   await expect.poll(() => sent.length).toBe(1);
   expect(sent[0]).toEqual({
     revision: "r1",
-    server: { ...server, log_retention_days: 21 },
+    server: { ...server, log_retention_days: 21, changed_credentials_held_days: 7 },
     password: PASSWORD,
   });
 });

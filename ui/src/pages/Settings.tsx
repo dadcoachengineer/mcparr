@@ -35,6 +35,7 @@ interface Draft {
   log_level: LogLevel;
   activity_retention_days: string;
   log_retention_days: string;
+  changed_credentials_held_days: string;
 }
 
 function draftOf(server: ServerSettings): Draft {
@@ -49,6 +50,7 @@ function draftOf(server: ServerSettings): Draft {
     log_level: server.log_level,
     activity_retention_days: String(server.activity_retention_days),
     log_retention_days: String(server.log_retention_days),
+    changed_credentials_held_days: String(server.changed_credentials_held_days),
   };
 }
 
@@ -96,6 +98,9 @@ function serverOf(loaded: ServerSettings, initial: Draft, draft: Draft): ServerS
     log_retention_days: changed("log_retention_days")
       ? wholeNumber(draft.log_retention_days, "Log retention")
       : loaded.log_retention_days,
+    changed_credentials_held_days: changed("changed_credentials_held_days")
+      ? wholeNumber(draft.changed_credentials_held_days, "Hiding changed credentials")
+      : loaded.changed_credentials_held_days,
   };
 }
 
@@ -397,6 +402,20 @@ function ServerForm({
             value={draft.log_retention_days}
             onChange={(event) => set("log_retention_days", event.target.value)}
           />
+        </label>
+        <label>
+          Hide changed credentials (days)
+          <input
+            inputMode="numeric"
+            value={draft.changed_credentials_held_days}
+            onChange={(event) => set("changed_credentials_held_days", event.target.value)}
+          />
+          <span className="hint">
+            After a credential changes, its old value is still removed from answers for this
+            many days, since apps&apos; logs may hold it. An old value from an environment
+            variable or a file is held only until MCParr restarts. 0 turns this off and removes
+            the old values kept so far.
+          </span>
         </label>
       </fieldset>
       <PasswordField value={password} onChange={setPassword} />

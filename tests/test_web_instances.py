@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -672,6 +673,119 @@ async def test_a_source_swap_drops_the_stored_value_and_its_binding(tmp_path: Pa
     assert back.status_code == 403
 
 
+def retired(site: Site) -> dict[str, Any]:
+    data = json.loads((site.data_dir / CREDENTIAL_FILE).read_text())
+    found = data.get("retired", {})
+    assert isinstance(found, dict)
+    return found
+
+
+async def test_a_replaced_stored_value_is_still_held_but_never_sent(site: Site) -> None:
+    # #148: an app's log can still hold the value it replaced.
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        before = time.time()
+        saved = await c.put(
+            "/api/v1/instances/main",
+            json={
+                "revision": await revision(c),
+                "instance": arr(value="fake-new-key-0005"),
+                "password": PASSWORD,
+            },
+        )
+        after = time.time()
+    assert saved.status_code == 200
+    [entry] = retired(site)["main"]
+    assert entry["value"] == SECRET
+    assert before + 30 * 86_400 - 1 <= entry["until"] <= after + 30 * 86_400
+    runtime = site.runtime()
+    assert sorted(runtime.held_values()) == sorted([SECRET, "fake-new-key-0005"])
+    assert runtime.credentials_for("main", site.db) == {"api_key": "fake-new-key-0005"}
+    # Saving again without a new value changes nothing.
+    async with site.client() as c:
+        again = await c.put(
+            "/api/v1/instances/main",
+            json={"revision": await revision(c), "instance": arr(value=None, enabled=False)},
+        )
+    assert again.status_code == 200
+    assert [e["value"] for e in retired(site)["main"]] == [SECRET]
+
+
+async def test_old_values_follow_a_rename_and_go_with_the_instance(site: Site) -> None:
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        await c.put(
+            "/api/v1/instances/main",
+            json={
+                "revision": await revision(c),
+                "instance": arr(value="fake-new-key-0005"),
+                "password": PASSWORD,
+            },
+        )
+        await c.put(
+            "/api/v1/instances/main",
+            json={
+                "revision": await revision(c),
+                "instance": arr("renamed", value=None),
+                "password": PASSWORD,
+            },
+        )
+        assert [e["value"] for e in retired(site)["renamed"]] == [SECRET]
+        assert "main" not in retired(site)
+        deleted = await c.request(
+            "DELETE", "/api/v1/instances/renamed", json={"revision": await revision(c)}
+        )
+    assert deleted.status_code == 200
+    assert retired(site) == {}
+    assert site.runtime().held_values() == []
+
+
+async def test_a_rename_with_a_new_value_holds_the_old_one_under_the_new_name(site: Site) -> None:
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        saved = await c.put(
+            "/api/v1/instances/main",
+            json={
+                "revision": await revision(c),
+                "instance": arr("renamed", value="fake-new-key-0005"),
+                "password": PASSWORD,
+            },
+        )
+    assert saved.status_code == 200
+    assert [e["value"] for e in retired(site)["renamed"]] == [SECRET]
+    assert "main" not in retired(site)
+
+
+async def test_a_source_swap_holds_the_dropped_stored_value(tmp_path: Path) -> None:
+    site = Site(tmp_path, env={"ARR_KEY": "fake-env-key-0006"})
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        swapped = {**arr(), "credential": {"api_key": {"source": "env", "env": "ARR_KEY"}}}
+        await c.put(
+            "/api/v1/instances/main",
+            json={"revision": await revision(c), "instance": swapped, "password": PASSWORD},
+        )
+    assert [e["value"] for e in retired(site)["main"]] == [SECRET]
+    assert sorted(site.runtime().held_values()) == sorted([SECRET, "fake-env-key-0006"])
+
+
+async def test_zero_days_keeps_no_old_value(site: Site) -> None:
+    (site.data_dir / CONFIG_FILE).write_text(
+        yaml.safe_dump({"server": {"changed_credentials_held_days": 0}}), encoding="utf-8"
+    )
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        await c.put(
+            "/api/v1/instances/main",
+            json={
+                "revision": await revision(c),
+                "instance": arr(value="fake-new-key-0005"),
+                "password": PASSWORD,
+            },
+        )
+    assert retired(site) == {}
+
+
 async def test_file_errors_are_not_shown_before_the_password(site: Site, tmp_path: Path) -> None:
     probe = {**arr(), "credential": {"api_key": {"source": "file", "file": "/nonexistent/key"}}}
     async with site.client() as c:
@@ -861,3 +975,74 @@ async def test_a_test_of_a_confirmed_address_records_nothing(site: Site) -> None
         )
     assert moved.status_code == 403
     assert moved.json()["password_required"] is True
+
+
+async def test_long_values_changed_again_keep_the_credential_file_readable(site: Site) -> None:
+    values = [f"fake{i:02d}" + "é" * 4090 for i in range(3)]
+    async with site.client() as c:
+        await create(c, arr(value=values[0]), password=PASSWORD)
+        for value in values[1:]:
+            saved = await c.put(
+                "/api/v1/instances/main",
+                json={
+                    "revision": await revision(c),
+                    "instance": arr(value=value),
+                    "password": PASSWORD,
+                },
+            )
+            assert saved.status_code == 200
+        listed = await c.get("/api/v1/instances")
+    assert listed.status_code == 200
+    assert "error" not in listed.json() or not listed.json()["error"]
+    assert (site.data_dir / CREDENTIAL_FILE).stat().st_size <= 64 * 1024
+    assert site.runtime().resolved["main"]["api_key"].value == values[-1]
+
+
+async def test_a_value_too_long_for_the_credential_file_is_refused(site: Site) -> None:
+    async with site.client() as c:
+        for name in ("one", "two"):
+            await create(c, arr(name, value="é" * 4096), password=PASSWORD)
+        before = (site.data_dir / CREDENTIAL_FILE).read_bytes()
+        refused = await c.post(
+            "/api/v1/instances",
+            json={
+                "revision": await revision(c),
+                "instance": arr("three", value="é" * 4096),
+                "password": PASSWORD,
+            },
+        )
+    assert refused.status_code == 422
+    assert "too large" in refused.json()["error"]
+    assert (site.data_dir / CREDENTIAL_FILE).read_bytes() == before
+
+
+async def test_a_save_that_changes_nothing_leaves_the_credential_file(site: Site) -> None:
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        path = site.data_dir / CREDENTIAL_FILE
+        before = path.stat().st_mtime_ns
+        saved = await c.put(
+            "/api/v1/instances/main",
+            json={"revision": await revision(c), "instance": arr(value=None)},
+        )
+    assert saved.status_code == 200
+    assert path.stat().st_mtime_ns == before
+
+
+async def test_a_rename_too_long_to_write_beside_the_old_name_is_refused(site: Site) -> None:
+    # A rename writes the new name's values beside the old name's before config.yaml changes.
+    async with site.client() as c:
+        await create(c, arr("one", value="é" * 4096), password=PASSWORD)
+        await create(c, arr(value="è" * 4096), password=PASSWORD)
+        before = (site.data_dir / CREDENTIAL_FILE).read_bytes()
+        refused = await c.put(
+            "/api/v1/instances/main",
+            json={
+                "revision": await revision(c),
+                "instance": arr("renamed", value="ê" * 4096),
+                "password": PASSWORD,
+            },
+        )
+    assert refused.status_code == 422
+    assert "too large" in refused.json()["error"]
+    assert (site.data_dir / CREDENTIAL_FILE).read_bytes() == before

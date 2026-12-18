@@ -54,8 +54,11 @@ from mcparr.config import (
 from mcparr.credentials import (
     CredentialError,
     CredentialFile,
+    fits,
     resolve_reference,
     source_identity,
+    with_retired,
+    without_retired,
 )
 from mcparr.db import Database
 from mcparr.files import FileTooLargeError, read_regular
@@ -527,11 +530,15 @@ def _merged(credentials: CredentialFile, name: str, stored: Mapping[str, str]) -
     return dataclasses.replace(credentials, stored=merged)
 
 
-def plan_save(ws: Workspace, draft: Draft, previous: str | None) -> Change:
+def plan_save(
+    ws: Workspace, draft: Draft, previous: str | None, *, now: float | None = None
+) -> Change:
     """Validate saving ``draft`` (new, or replacing the instance named ``previous``).
 
-    Credential references are resolved later, by :func:`check_references`, once any needed
-    password has been checked, so their errors tell a session without it nothing about files."""
+    A stored value the instance no longer has is kept in the credential file, held, for the
+    configured days from ``now`` (#148). Credential references are resolved later, by
+    :func:`check_references`, once any needed password has been checked, so their errors tell a
+    session without it nothing about files."""
     entries = _documents(ws.config)
     before: Instance | None = None
     if previous is None:
@@ -547,7 +554,18 @@ def plan_save(ws: Workspace, draft: Draft, previous: str | None) -> Change:
     if previous is not None and previous != instance.name:
         final = with_stored(final, previous, {})
     final = with_stored(final, instance.name, stored)
+    had = ws.credentials.stored.get(previous if previous is not None else instance.name, {})
+    final = with_retired(
+        final,
+        instance.name,
+        [value for value in had.values() if value not in stored.values()],
+        previous=previous,
+        now=time.time() if now is None else now,
+        days=config.server.changed_credentials_held_days,
+    )
     interim = _merged(ws.credentials, instance.name, stored)
+    if not (fits(interim) and fits(final)):
+        raise InstanceError(422, "the credential file would be too large: store shorter values")
     old_identities = _all_stored_identities(ws, before) if before is not None else set()
     new_identities = _all_stored_identities(ws, instance)
     kept = {
@@ -573,7 +591,7 @@ def plan_delete(ws: Workspace, name: str) -> Change:
     del entries[index]
     config = _with_instances(ws, entries)
     removed = tuple(sorted(_all_stored_identities(ws, old)))
-    credentials = with_stored(ws.credentials, name, {})
+    credentials = without_retired(with_stored(ws.credentials, name, {}), name)
     return Change(config, ws.credentials, credentials, None, (), removed)
 
 
