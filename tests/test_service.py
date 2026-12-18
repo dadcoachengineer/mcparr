@@ -715,6 +715,16 @@ async def test_a_short_held_value_in_a_field_name_does_not_refuse_the_result(set
     }
 
 
+async def test_stack_health_returns_with_a_held_word_of_its_field_names(setup: Setup) -> None:
+    # The tool #143 found refused: a held word of its own keys leaves them, and the result, whole.
+    hold(setup, "version")
+    async with client(setup) as c:
+        result = await c.call_tool("stack_health", {})
+    assert not result.is_error
+    assert isinstance(result.structured_content, dict)
+    assert set(result.structured_content) == set(StackHealth.model_fields)
+
+
 def test_field_names_reach_into_nested_models() -> None:
     names = field_names(StackHealth)
     assert {"mcparr_version", "instances", "state", "detail", "messages"} <= names

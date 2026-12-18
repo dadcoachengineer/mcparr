@@ -5,13 +5,13 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
-- **A short held user name no longer stops `stack_health`** (#143). Since 0.2.1, a held value under
-  8 characters that is a word of one of a result's own field names (here `stack_health`'s) was
-  scrubbed from that key too, so the result no longer validated and every call was refused. A
-  result's field names are MCParr's own text and are now left as they are; every value and every key
-  a service supplies is still cleaned. Such a user name still masks the same word where it stands
-  alone in a service's data, such as a container or image name in `docker_containers`; a user name
-  that is not an ordinary word in the stack avoids that.
+- **A short held user name no longer makes a tool refuse its result** (#143). Since 0.2.1, a held
+  value under 8 characters that is a word of one of a result's own field names was scrubbed from
+  that key too, so the result no longer validated and the tool refused every call. A key that is
+  exactly one of the tool's output field names is MCParr's own text and is now kept wherever it
+  appears; every value, and every other key, is still cleaned. Such a user name still masks the same
+  word where it stands alone in a service's data, such as a container or image name in
+  `docker_containers`; a user name that is not an ordinary word in the stack avoids that.
 
 ## 0.2.2
 
