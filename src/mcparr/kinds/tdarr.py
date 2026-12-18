@@ -1123,10 +1123,10 @@ HEALTHY_PAGE: Final = 20
 PAGE_OVERLAP: Final = 10
 MAX_HEALTHY_PAGES: Final = 10
 NO_HEADWAY: Final = (
-    "this call judged no file and ended no further through Tdarr's healthy table than it began: "
-    "more files left the table above the scan than it could step back over in one call, or "
-    "Tdarr returns files checked at the same moment in a different order on each read. Call "
-    "again; if this keeps happening while no files leave the table, it is the order"
+    "this call judged no file and ended, by row number, no further through Tdarr's healthy "
+    "table than it began: files left the table above the scan, or Tdarr returns files checked "
+    "at the same moment in a different order on each read. Call again; if this keeps happening "
+    "while no files leave the table, it is the order"
 )
 MAX_NEW_FILES: Final = 50
 MAX_SUSPECTS: Final = 100

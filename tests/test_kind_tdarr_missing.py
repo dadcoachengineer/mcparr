@@ -19,6 +19,7 @@ from kind_harness import DictMemory, call
 
 from mcparr.kinds import tdarr as td
 from mcparr.kinds.tdarr import TDARR
+from mcparr.safety.redact import HeldSecrets, holding
 
 pytestmark = pytest.mark.anyio
 
@@ -79,6 +80,8 @@ class Job:
     status: str = "Success"
     kind: str = "healthcheck"
     fail: int | None = None
+    # A report's whole answer, in place of the text and the status: bytes are sent as they are.
+    answer: object = None
 
 
 @dataclass
@@ -137,6 +140,10 @@ class FakeTdarr:
         self.report_reads.append(job_id)
         if job.fail is not None:
             return httpx.Response(job.fail)
+        if isinstance(job.answer, bytes):
+            return httpx.Response(200, content=job.answer)
+        if job.answer is not None:
+            return httpx.Response(200, json=job.answer)
         return httpx.Response(200, json={"text": job.text, "jobRecord": {"status": job.status}})
 
 
@@ -943,3 +950,56 @@ async def test_a_call_that_moves_on_over_files_already_judged_has_nothing_to_say
     found, _ = await scan(tdarr, memory, files=50)
     assert (found.judged_now, found.scan_complete, found.stopped_by) == (0, False, None)
     assert kept_progress(memory)["offset"] > 0
+
+
+@pytest.mark.parametrize("answer", [[1, 2], "a report", b"not json at all", b"{"])
+async def test_a_report_not_in_the_shape_expected_is_unreadable_and_the_scan_goes_on(
+    answer: object,
+) -> None:
+    tdarr, memory = many(4), DictMemory()
+    tdarr.jobs["fp-001"] = [Job("", answer=answer)]
+    found, _ = await scan(tdarr, memory)
+    assert (found.judged_now, found.scan_complete, found.stopped_by) == (4, True, None)
+    assert found.not_judged[td.Unjudged.UNREADABLE] == 1
+    assert json.loads(memory.kept["file:fp-001"])["reason"] == "report_unreadable"
+
+
+async def test_a_held_value_in_a_file_path_is_kept_and_shown_nowhere() -> None:
+    # A held value can hold a slash: it is removed before the folders are, so no part is left.
+    held = "fake-pw1/part2-0000"
+    tdarr, memory = FakeTdarr(), DictMemory()
+    tdarr.file(
+        "fp-held",
+        1766000000000,
+        ok(8206, 1306.05),
+        file=f"/media/shows/{held} S01E01.mkv",
+        streams=TAGGED,
+    )
+    with holding(HeldSecrets([held])):
+        found, _ = await scan(tdarr, memory)
+    stored = json.loads(memory.kept["file:fp-held"])["file"]
+    shown = found.suspects[0].file
+    assert stored is not None
+    assert shown is not None
+    for part in ("fake-pw1", "part2-0000", "part2"):
+        assert part not in stored
+        assert part not in shown
+    assert "S01E01.mkv" in shown
+
+
+async def test_a_file_field_that_is_not_text_keeps_no_name() -> None:
+    tdarr, memory = FakeTdarr(), DictMemory()
+    tdarr.file("fp-odd", 1766000000000, ok(8206, 1306.05), streams=TAGGED)
+    tdarr.rows[0]["file"] = 12345
+    found, _ = await scan(tdarr, memory)
+    assert json.loads(memory.kept["file:fp-odd"])["file"] is None
+    assert [(s.footprint_id, s.file) for s in found.suspects] == [("fp-odd", None)]
+
+
+async def test_a_kept_entry_whose_frames_are_not_a_count_is_never_a_suspect() -> None:
+    tdarr, memory = many(1), DictMemory()
+    await scan(tdarr, memory)
+    entry = json.loads(memory.kept["file:fp-000"])
+    memory.kept["file:fp-000"] = json.dumps({**entry, "frames": "8206"})
+    found, _ = await scan(tdarr, memory, frame_percent_below=100, rate_percent_below=100)
+    assert found.suspects == []
