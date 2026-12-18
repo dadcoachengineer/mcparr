@@ -24,7 +24,7 @@ import os
 import sqlite3
 import stat
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -553,6 +553,14 @@ class Database:
         except _TooManyRows:
             return False
         return True
+
+    def memory_forget(self, kind: str, instance: str, keys: Sequence[str]) -> None:
+        """Delete what ``instance`` of ``kind`` keeps under ``keys``."""
+        with self._connect() as conn:
+            conn.executemany(
+                "DELETE FROM tool_memory WHERE kind = ? AND instance = ? AND key = ?",
+                [(kind, instance, key) for key in keys],
+            )
 
     def keep_memory(self, keep: set[tuple[str, str]]) -> None:
         """Delete what every instance keeps but the (kind, instance) pairs in ``keep``: one that

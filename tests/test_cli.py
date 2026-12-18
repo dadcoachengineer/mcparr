@@ -185,8 +185,16 @@ async def test_a_stdio_process_applies_a_reload(
     from mcparr import cli
     from mcparr.applog import LOGGER_NAME
 
+    kept = {
+        "kind": "fakearr",
+        "name": "main",
+        "url": "http://192.0.2.10:8989",
+        "credential": {"api_key": {"env": "ARR_KEY"}},
+    }
+
     def write(level: str) -> None:
-        (tmp_path / "config.yaml").write_text(yaml.safe_dump({"server": {"log_level": level}}))
+        config = {"server": {"log_level": level}, "instances": [kept]}
+        (tmp_path / "config.yaml").write_text(yaml.safe_dump(config))
 
     inputs: list[Any] = []
 
@@ -203,17 +211,24 @@ async def test_a_stdio_process_applies_a_reload(
     # A stdio process has no hourly prune: it drops at its start the memory of an instance that
     # is no longer configured (#118).
     open_credential_file(tmp_path, create=True)
-    Database(tmp_path / "mcparr.db").memory_write("tdarr", "gone", {"k": "v"}, max_rows=10)
+    for kind, name in [("tdarr", "gone"), ("fakearr", "main")]:
+        Database(tmp_path / "mcparr.db").memory_write(kind, name, {"k": "v"}, max_rows=10)
     logger = logging.getLogger(LOGGER_NAME)
     previous = logger.level
     try:
         async with anyio.create_task_group() as group:
-            group.start_soon(lambda: cli.serve_stdio(tmp_path, kinds=FAKE_SERVICE_KINDS, env={}))
+            group.start_soon(
+                lambda: cli.serve_stdio(
+                    tmp_path, kinds=FAKE_SERVICE_KINDS, env={"ARR_KEY": "fake-api-key-0000"}
+                )
+            )
             with anyio.fail_after(30):
                 while not inputs:
                     await anyio.sleep(0.05)
                 assert logger.level == logging.INFO
-                assert Database(tmp_path / "mcparr.db").memory_read("tdarr", "gone", "") == {}
+                kept_db = Database(tmp_path / "mcparr.db")
+                assert kept_db.memory_read("tdarr", "gone", "") == {}
+                assert kept_db.memory_read("fakearr", "main", "") == {"k": "v"}
                 write("debug")
                 while logger.level != logging.DEBUG:
                     await anyio.sleep(0.05)

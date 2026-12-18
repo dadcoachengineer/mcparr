@@ -130,3 +130,25 @@ async def test_a_value_that_is_not_json_is_a_tool_error(db: Database, value: obj
     with pytest.raises(ToolError, match="not JSON"):
         await memory.write({"k": value})
     assert db.memory_read("tdarr", "a", "") == {}
+
+
+async def test_forget_drops_only_the_keys_named(db: Database) -> None:
+    memory = DatabaseMemory(db, "tdarr", "a")
+    other = DatabaseMemory(db, "tdarr", "b")
+    await memory.write({"file:1": 1, "file:2": 2, "scan": 3})
+    await other.write({"file:1": "b"})
+    await memory.forget(["file:1", "file:9"])
+    await memory.forget([])
+    assert await memory.read("") == {"file:2": 2, "scan": 3}
+    assert await other.read("") == {"file:1": "b"}
+
+
+async def test_forget_on_a_failing_database_is_a_tool_error(
+    db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*args: object) -> None:
+        raise DatabaseError("OperationalError")
+
+    monkeypatch.setattr(db, "memory_forget", broken)
+    with pytest.raises(ToolError, match="could not be written"):
+        await DatabaseMemory(db, "tdarr", "a").forget(["k"])
