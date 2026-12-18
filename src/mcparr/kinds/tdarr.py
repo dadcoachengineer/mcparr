@@ -879,7 +879,8 @@ def _failed_file(
 
 def _check_of(kind: str) -> Check | None:
     """Which check a report name's kind is, ``transcode`` or ``healthcheck`` with case, spaces,
-    ``-`` and ``_`` ignored (Tdarr's spelling is not documented), or None if it is neither."""
+    ``-`` and ``_`` ignored, or None if it is neither. Tdarr does not document the spelling; one
+    installation's report names all used these two, in lower case (#137)."""
     letters = re.sub(r"[\s_-]", "", kind.lower())
     return {"transcode": Check.TRANSCODE, "healthcheck": Check.HEALTH_CHECK}.get(letters)
 
