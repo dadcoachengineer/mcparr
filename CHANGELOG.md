@@ -5,6 +5,14 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **`tdarr_file`, and suspects whose file is gone drop out** (#118). `tdarr_file` reads one file
+  Tdarr knows by its full path through one new pinned request (`cruddb`, collection `FileJSONDB`,
+  mode `getById`, the path its only free value): its name, library, health-check and transcode
+  status and times, footprint id, video stream, and the frames its latest health check decoded when
+  `tdarr_missing_video` judged it. `tdarr_missing_video` now keeps each judged file's path, never
+  returned, and lists a suspect only while Tdarr still has its file, so a file replaced after it was
+  found drops out with what was kept of it. PRD R3 states that a file's path sent this way is a
+  value, not an API path.
 - **`tdarr_missing_video`: files whose video is missing, library-wide** (#118). Lists files that
   passed Tdarr's health check but whose latest successful check decoded too few video frames: fewer
   than the release's `NUMBER_OF_FRAMES` tag (video missing anywhere, as gaps in the middle) or far

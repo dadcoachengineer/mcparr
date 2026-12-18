@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar, Final, Protocol, Self, get_origin
@@ -133,6 +133,10 @@ class ToolMemory(Protocol):
 
     async def write(self, items: Mapping[str, object]) -> None:
         """Keep ``items``, each replacing any value under its key."""
+        ...
+
+    async def forget(self, keys: Collection[str]) -> None:
+        """Keep nothing more under ``keys``."""
         ...
 
 

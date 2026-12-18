@@ -213,6 +213,17 @@ def test_the_request_list_is_exactly_these_reads() -> None:
             (),
             (),
         ),
+        # One file's record, by its path only (#118): no other collection or mode.
+        (
+            "POST",
+            "/api/v2/cruddb",
+            "json",
+            (("data.collection", "FileJSONDB"), ("data.mode", "getById")),
+            ("data.docID",),
+            (),
+            (),
+            (),
+        ),
         ("POST", "/api/v2/stats/get-pies", "json", (), ("data.libraryId",), (), (), ()),
         *(
             (
@@ -406,6 +417,7 @@ def test_the_kind_is_registered_with_an_optional_key() -> None:
         "tdarr_failed",
         "tdarr_job",
         "tdarr_missing_video",
+        "tdarr_file",
     ]
 
 
@@ -426,7 +438,10 @@ def test_each_tool_holds_only_its_own_requests() -> None:
         "tdarr": frozenset({"reports", "report"})
     }
     assert allowed_for(tool(TDARR, "tdarr_missing_video"), KINDS) == {
-        "tdarr": frozenset({"libraries", "healthy", "reports", "report"})
+        "tdarr": frozenset({"libraries", "healthy", "reports", "report", "file"})
+    }
+    assert allowed_for(tool(TDARR, "tdarr_file"), KINDS) == {
+        "tdarr": frozenset({"libraries", "file"})
     }
 
 

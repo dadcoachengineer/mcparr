@@ -12,7 +12,7 @@ and by :data:`LOGIN_OK` if they leave it out.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -65,6 +65,10 @@ class DictMemory(ToolMemory):
             raise ToolError("main: MCParr keeps no more for this instance")
         for key, value in items.items():
             self.kept[key] = json.dumps(value, allow_nan=False)
+
+    async def forget(self, keys: Collection[str]) -> None:
+        for key in keys:
+            self.kept.pop(key, None)
 
 
 class FakeContext(ToolContext):

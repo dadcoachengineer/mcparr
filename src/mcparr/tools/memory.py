@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import functools
 import json
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 
 import anyio
 
@@ -63,3 +63,12 @@ class DatabaseMemory(ToolMemory):
             raise ToolError(f"MCParr's database could not be written: {error}") from None
         if not kept:
             raise ToolError(f"{self._instance}: MCParr keeps no more for this instance")
+
+    async def forget(self, keys: Collection[str]) -> None:
+        if not keys:
+            return
+        forget = functools.partial(self._db.memory_forget, self._kind, self._instance, list(keys))
+        try:
+            await anyio.to_thread.run_sync(forget)
+        except DatabaseError as error:
+            raise ToolError(f"MCParr's database could not be written: {error}") from None

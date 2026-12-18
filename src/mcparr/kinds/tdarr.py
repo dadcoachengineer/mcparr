@@ -18,9 +18,11 @@ can call every endpoint, so only the request list keeps MCParr to reads (R1, R2)
   Node addresses, the node's ``config`` and process ids are never read into a result, and of a
   worker's file only its name is kept.
 - ``POST /api/v2/cruddb`` with ``data.collection`` pinned to ``LibrarySettingsJSONDB`` and
-  ``data.mode`` to ``getAll``: the libraries, of which only the id and the name are kept. No other
-  collection or mode can be sent: ``cruddb`` also inserts, updates and removes, and other
-  collections hold users, API keys and settings.
+  ``data.mode`` to ``getAll``: the libraries, of which only the id and the name are kept; or with
+  ``data.collection`` pinned to ``FileJSONDB``, ``data.mode`` to ``getById`` and only
+  ``data.docID`` free: one file's record, by its path (``tdarr_file``, and the check that a
+  suspect's file is still there). No other collection or mode can be sent: ``cruddb`` also
+  inserts, updates and removes, and other collections hold users, API keys and settings.
 - ``POST /api/v2/stats/get-pies`` with ``data.libraryId`` (since ``2.24.01``): one library's file
   counts by transcode and health-check status, codec, container and resolution. Tdarr lists only
   the categories that hold at least one file.
@@ -63,7 +65,7 @@ from enum import StrEnum
 from typing import Any, Final
 
 import anyio
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
@@ -114,6 +116,14 @@ REQUESTS: Final = RequestList(
             "/api/v2/cruddb",
             body=BodyKind.JSON,
             fixed_body={"data.collection": "LibrarySettingsJSONDB", "data.mode": "getAll"},
+        ),
+        RequestRule(
+            "file",
+            "POST",
+            "/api/v2/cruddb",
+            body=BodyKind.JSON,
+            fixed_body={"data.collection": "FileJSONDB", "data.mode": "getById"},
+            free_body=frozenset({"data.docID"}),
         ),
         RequestRule(
             "pies",
@@ -173,6 +183,11 @@ LINES_BUDGET: Final = 160 * 1024
 WORKER_TYPES: Final = ("transcodecpu", "transcodegpu", "healthcheckcpu", "healthcheckgpu")
 
 _ID: Final = re.compile(r"[A-Za-z0-9_-]{1,64}")
+MAX_PATH: Final = 1024
+MAX_PATH_ARGUMENT: Final = 200
+# A file's path as Tdarr keys its record: from a root (/, a drive such as C:\ or C:/, or a network
+# share \\server\share), with no control character.
+_ROOTED: Final = re.compile(r"(?:/|[A-Za-z]:[\\/]|\\\\)[^\x00-\x1f\x7f]*")
 _REPORT_NAME: Final = re.compile(
     r"(?P<footprint>[A-Za-z0-9_-]{1,64})\(\)[A-Za-z0-9._-]{1,40}\(\)(?P<kind>[A-Za-z0-9_-]{1,40})"
     r"\(\)(?P<job>[A-Za-z0-9_-]{1,64})\(\)(?P<start>[0-9]{1,16})\.txt"
@@ -1307,6 +1322,40 @@ def _check_date(row: dict[str, Any]) -> int | None:
     return value
 
 
+def _file_path(value: object) -> str | None:
+    """``value`` if it is a file's path as Tdarr keys its record: rooted, at most
+    :data:`MAX_PATH` characters, no control character, and no ``.`` or ``..`` part."""
+    if not isinstance(value, str) or not 0 < len(value) <= MAX_PATH or not _ROOTED.fullmatch(value):
+        return None
+    if any(part in {".", ".."} for part in re.split(r"[/\\]", value)):
+        return None
+    return value
+
+
+def _stored_path(value: object) -> str | None:
+    """A file's path to keep, only to ask Tdarr later whether it still has the file: never
+    returned, and not kept when it holds a value MCParr hides."""
+    path = _file_path(value)
+    return path if path is not None and scrub_held(path) == path else None
+
+
+async def _present(client: ServiceClient, path: str) -> bool | None:
+    """Whether Tdarr still has a file record under ``path``: False for an empty answer, ``null``,
+    ``{}`` or another file's record, None for an answer that says neither."""
+    response = await client.send("file", body={"data.docID": path})
+    if not response.content.strip():
+        return False
+    try:
+        answer = json.loads(response.content)
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return None
+    if answer is None or answer == {}:
+        return False
+    if not isinstance(answer, dict) or not isinstance(answer.get("_id"), str):
+        return None
+    return bool(answer["_id"] == path)
+
+
 def _stored_name(value: object) -> str | None:
     """A file's name to keep: its last part, held values removed, never a folder."""
     if not isinstance(value, str):
@@ -1377,6 +1426,7 @@ def _entry(
     return {
         "date": date,
         "file": _stored_name(row.get("file")),
+        "path": _stored_path(row.get("_id")),
         "library": _id(row.get("DB")),
         "job": job,
         "frames": decoded.frames if decoded is not None else None,
@@ -1641,14 +1691,43 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
         if low:
             suspects.append((min(low), _suspect(footprint, entry, names)))
     suspects.sort(key=lambda found: found[0])
-    shown = [suspect for _, suspect in suspects[: arguments.limit]]
+    shown: list[Suspect] = []
+    gone: list[str] = []
+    client = context.client(instance)
+    try:
+        # A suspect is listed only while Tdarr still has its file: one replaced, or removed,
+        # leaves the table and would otherwise stay a suspect for good.
+        checking = True
+        for _, suspect in suspects:
+            if len(shown) >= arguments.limit:
+                break
+            path = _file_path(kept[suspect.footprint_id].get("path"))
+            if checking and path is not None and len(gone) < MAX_SUSPECTS:
+                sent[0] += 1
+                try:
+                    present = await _present(client, path)
+                except ServiceError as error:
+                    # Listed unchecked from here: Tdarr is failing, not the files.
+                    failure, checking, present = failure or str(error), False, None
+                if present is False:
+                    gone.append(suspect.footprint_id)
+                    continue
+            shown.append(suspect)
+    finally:
+        await client.aclose()
+    if gone:
+        try:
+            await memory.forget([f"{_FILE_KEY}{footprint}" for footprint in gone])
+        except ToolError as error:
+            failure = failure or str(error)
+    total_suspects = len(suspects) - len(gone)
     return MissingVideo(
         instance=instance,
         suspects=shown,
-        total_suspects=len(suspects),
+        total_suspects=total_suspects,
         returned=len(shown),
-        truncated=len(suspects) > len(shown),
-        judged=judged,
+        truncated=total_suspects > len(shown),
+        judged=judged - len(gone),
         judged_now=judged_now,
         requests_sent=sent[0],
         not_judged=not_judged,
@@ -1656,6 +1735,129 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
         rows_unreadable=unreadable,
         scan_complete=scan.done,
         stopped_by=failure,
+    )
+
+
+# --- one file, by its path
+
+
+class FileInput(InstanceInput):
+    file_path: str = Field(
+        min_length=1,
+        max_length=MAX_PATH_ARGUMENT,
+        pattern=f"^{_ROOTED.pattern}$",
+        description="The file's full path as Tdarr knows it, from its root (/, C:\\ or "
+        "\\\\server\\share), with no . or .. part",
+    )
+
+    @field_validator("file_path")
+    @classmethod
+    def _rooted(cls, value: str) -> str:
+        if _file_path(value) is None:
+            raise ValueError("file_path must be a full path from a root, with no . or .. part")
+        return value
+
+
+class TdarrFile(ToolOutput):
+    instance: str
+    found: bool = Field(description="Whether Tdarr has a file record under that path")
+    file: str | None = Field(description="The file's name, without folders")
+    library_id: str | None
+    library: str | None
+    footprint_id: str | None = Field(description="The file's footprint id, for tdarr_job")
+    health_check: str | None = Field(description="Its health-check status, as Tdarr reports it")
+    health_checked_at: str | None
+    transcode: str | None = Field(description="Its transcode status, as Tdarr reports it")
+    transcoded_at: str | None
+    video_codec: str | None = Field(description="The video stream's codec, from Tdarr's probe")
+    stream_fps: float | None = Field(description="The video stream's frame rate")
+    tagged_frames: int | None = Field(
+        description="The frame count of the release's NUMBER_OF_FRAMES tag"
+    )
+    frames: int | None = Field(
+        description="Video frames its latest successful health check decoded, as "
+        "tdarr_missing_video judged it, when it judged this check"
+    )
+    frame_ratio: float | None = Field(description="frames / tagged_frames")
+    rate_ratio: float | None = Field(description="(frames / decoded seconds) / stream_fps")
+
+    def text(self) -> str:
+        if not self.found:
+            return f"{self.instance}: Tdarr has no file with that path"
+        parts = [
+            f"{self.instance}: {self.file or 'file'}",
+            f"health check {self.health_check or 'unknown'}",
+            f"transcode {self.transcode or 'unknown'}",
+        ]
+        if self.frames is not None:
+            parts.append(f"{self.frames} frames decoded")
+        return ", ".join(parts)
+
+
+async def tdarr_file(context: ToolContext, arguments: FileInput) -> TdarrFile:
+    instance = choose_instance(context, KIND, arguments.instance)
+    client = context.client(instance)
+    try:
+        names = {lib.library_id: lib.name for lib in await _libraries(client, None)}
+        try:
+            answer = await get_json(client, "file", body={"data.docID": arguments.file_path})
+        except ToolError:
+            # An empty answer is how a missing record may come back; any other is not a record.
+            answer = None
+    finally:
+        await client.aclose()
+    row = answer if isinstance(answer, dict) and answer.get("_id") == arguments.file_path else None
+    if row is None:
+        return TdarrFile(
+            instance=instance,
+            found=False,
+            file=None,
+            library_id=None,
+            library=None,
+            footprint_id=None,
+            health_check=None,
+            health_checked_at=None,
+            transcode=None,
+            transcoded_at=None,
+            video_codec=None,
+            stream_fps=None,
+            tagged_frames=None,
+            frames=None,
+            frame_ratio=None,
+            rate_ratio=None,
+        )
+    footprint = _id(row.get("footprintId"))
+    library_id = _id(row.get("DB"))
+    stream = _video_stream(row)
+    judged: Mapping[str, object] = {}
+    date = _check_date(row)
+    if footprint is not None and date is not None:
+        kept = _obj(
+            (await context.memory(instance).read(f"{_FILE_KEY}{footprint}")).get(
+                f"{_FILE_KEY}{footprint}"
+            )
+        )
+        if kept.get("date") == date and kept.get("reason") is None:
+            judged = kept
+    by_tag, by_rate = _ratios(judged) if judged else (None, None)
+    frames = judged.get("frames")
+    return TdarrFile(
+        instance=instance,
+        found=True,
+        file=text(KIND, "file", _stored_name(row.get("file"))),
+        library_id=library_id,
+        library=names.get(library_id) if library_id is not None else None,
+        footprint_id=footprint,
+        health_check=word(row.get("HealthCheck"), max_length=60),
+        health_checked_at=_epoch(row.get("lastHealthCheckDate")),
+        transcode=word(row.get("TranscodeDecisionMaker"), max_length=60),
+        transcoded_at=_epoch(row.get("lastTranscodeDate")),
+        video_codec=word(stream.get("codec_name"), max_length=40) if stream else None,
+        stream_fps=_stream_rate(stream) if stream else None,
+        tagged_frames=_tagged_frames(stream) if stream else None,
+        frames=frames if isinstance(frames, int) and not isinstance(frames, bool) else None,
+        frame_ratio=by_tag,
+        rate_ratio=by_rate,
     )
 
 
@@ -1733,7 +1935,20 @@ TOOLS: Final = (
         input_model=MissingVideoInput,
         output_model=MissingVideo,
         run=missing_video,
-        requests=("libraries", "healthy", "reports", "report"),
+        requests=("libraries", "healthy", "reports", "report", "file"),
+    ),
+    ToolSpec(
+        name="tdarr_file",
+        title="Tdarr file",
+        description="One file Tdarr knows, by its full path: its name, library, health-check and "
+        "transcode status and times, footprint id (for tdarr_job), its video stream's codec, "
+        "frame rate and NUMBER_OF_FRAMES tag, and, when tdarr_missing_video judged its latest "
+        "health check, the frames that check decoded.",
+        service=KIND,
+        input_model=FileInput,
+        output_model=TdarrFile,
+        run=tdarr_file,
+        requests=("libraries", "file"),
     ),
 )
 
