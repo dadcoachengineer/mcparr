@@ -28,6 +28,12 @@ heading to the next, as the notes of that version's GitHub Release.
   exception and stack text are redacted now; a held value that is a word of a message is still
   removed there. A logger whose name ends in a credential word (such as `mcparr.web.auth`) no
   longer has the first word of each message masked.
+- **The R3 name guard checks each word of an argument's name** (#164). A tool argument whose whole
+  name was `path`, `url`, `query` or the like was refused at startup, but `base_url` or `file_path`
+  passed. Each word of the name (split at `_`, `-`, digits and case, a plural read as its
+  singular) is now checked, and `tdarr_file`'s `file_path` is the one named exception, as PRD R3
+  allows. A run-together name such as `filepath` is still one word: each argument's type and
+  pattern, not its name, is what keeps a URL or path out.
 
 ## 0.2.5
 
