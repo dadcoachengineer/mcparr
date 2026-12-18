@@ -638,3 +638,68 @@ def test_a_rename_keeps_the_later_time_of_a_value_held_under_both_names() -> Non
     )
     after = with_retired(credentials, "new", [], previous="old", now=NOW, days=30)
     assert after.retired == {"new": {"fake-v": int(NOW) + 5 * DAY}}
+
+
+def test_a_deeply_nested_credential_file_is_refused_not_raised(tmp_path: Path) -> None:
+    # #157: json.loads raises RecursionError on deep nesting; the prune loop catches only this.
+    (tmp_path / CREDENTIAL_FILE).write_text("[" * 60_000, encoding="utf-8")
+    (tmp_path / CREDENTIAL_FILE).chmod(0o600)
+    with pytest.raises(CredentialError, match="not valid JSON"):
+        read_credential_file(tmp_path / CREDENTIAL_FILE)
+    with pytest.raises(CredentialError, match="not valid JSON"):
+        prune_retired(tmp_path, now=NOW, days=30)
+
+
+def test_of_values_held_as_long_the_one_just_replaced_is_dropped_last(tmp_path: Path) -> None:
+    # #157: values replaced in the same second share their time; new ones are kept first.
+    secret = open_credential_file(tmp_path, create=True).install_secret
+    old = {f"fake-old-{i:02d}-" + "x" * 4500: int(NOW) + DAY for i in range(15)}
+    credentials = CredentialFile(secret, {}, None, {"a": old})
+    new = "fake-new-" + "y" * 4500
+    replaced = with_retired(credentials, "a", [new], now=NOW, days=1)
+    assert set(replaced.retired["a"].values()) == {int(NOW) + DAY}
+    save_credential_file(tmp_path, replaced)
+    kept = read_credential_file(tmp_path / CREDENTIAL_FILE).retired["a"]
+    assert new in kept
+    assert len(kept) < 16
+    # The ones dropped are the last held: the order is kept through a save and a read.
+    assert list(kept)[1:] == list(old)[: len(kept) - 1]
+    again = with_retired(read_credential_file(tmp_path / CREDENTIAL_FILE), "a", [], now=NOW, days=1)
+    save_credential_file(tmp_path, again)
+    assert new in read_credential_file(tmp_path / CREDENTIAL_FILE).retired["a"]
+
+
+def test_a_rename_keeps_the_later_time_held_under_the_new_name() -> None:
+    credentials = CredentialFile(
+        b"x" * 32,
+        {},
+        None,
+        {"old": {"fake-v": int(NOW) + DAY}, "new": {"fake-v": int(NOW) + 5 * DAY}},
+    )
+    after = with_retired(credentials, "new", [], previous="old", now=NOW, days=30)
+    assert after.retired == {"new": {"fake-v": int(NOW) + 5 * DAY}}
+
+
+def test_a_value_is_held_until_its_second_and_no_longer() -> None:
+    credentials = CredentialFile(
+        b"x" * 32, {}, None, {"a": {"fake-ends": int(NOW), "fake-stays": int(NOW) + 1}}
+    )
+    assert without_expired(credentials, now=NOW, days=30).retired == {
+        "a": {"fake-stays": int(NOW) + 1}
+    }
+
+
+def test_a_file_of_exactly_the_largest_size_keeps_every_value(tmp_path: Path) -> None:
+    secret = open_credential_file(tmp_path, create=True).install_secret
+    path = tmp_path / CREDENTIAL_FILE
+
+    def held(size: int) -> CredentialFile:
+        return CredentialFile(secret, {}, None, {"a": {"fake-" + "z" * size: int(NOW) + DAY}})
+
+    save_credential_file(tmp_path, held(1000))
+    exact = 1000 + 64 * 1024 - path.stat().st_size
+    save_credential_file(tmp_path, held(exact))
+    assert path.stat().st_size == 64 * 1024
+    assert read_credential_file(path).retired != {}
+    save_credential_file(tmp_path, held(exact + 1))
+    assert read_credential_file(path).retired == {}

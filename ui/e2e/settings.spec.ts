@@ -198,6 +198,8 @@ test("an untouched field is sent back as loaded, and an environment list is read
 
   await form.getByLabel("Keep log records (days)").fill("21");
   await form.getByLabel("Hide changed credentials (days)").fill("7");
+  // #157: the hint says an old value can go before its time.
+  await expect(form.getByText(/At most 16 are kept for an\s+instance/)).toBeVisible();
   await saveServer(form, PASSWORD);
   await expect.poll(() => sent.length).toBe(1);
   expect(sent[0]).toEqual({
