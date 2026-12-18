@@ -33,7 +33,6 @@ from pydantic import Field
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
-    InstanceInput,
     Paged,
     PagedInput,
     as_dict,
@@ -54,7 +53,7 @@ from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.fence import clean_text
 from mcparr.safety.redact import HELD_MARK, REDACTED, mark_room, redact, scrub_held
-from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput, ToolSpec
+from mcparr.tools.registry import ToolContext, ToolItem, ToolSpec
 
 KIND: Final = "autobrr"
 MAX_ERRORS: Final = 5
@@ -171,6 +170,9 @@ def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]
 
 # --- autobrr_irc ----------------------------------------------------------------------------------
 
+# A network's channels and a filter's indexers, at most (#43): each list beside a page is capped.
+MAX_NESTED: Final = 100
+
 
 class Channel(ToolItem):
     name: str | None
@@ -191,16 +193,20 @@ class Network(ToolItem):
     healthy: bool | None
     errors: list[str]
     channels: list[Channel]
+    channels_total: int
+    channels_truncated: bool
 
 
-class Irc(ToolOutput):
-    instance: str
+class Irc(Paged):
+    items_field = "networks"
+
     networks: list[Network]
 
     def text(self) -> str:
         unhealthy = sum(1 for n in self.networks if n.enabled and not n.healthy)
         lines = [
-            f"{KIND} {self.instance}: {len(self.networks)} IRC networks, {unhealthy} unhealthy"
+            f"{KIND} {self.instance}: {self.returned} of {self.total} IRC networks, "
+            f"{unhealthy} of these unhealthy"
         ]
         for n in self.networks:
             state = "connected" if n.connected else "not connected"
@@ -209,6 +215,8 @@ class Irc(ToolOutput):
             lines.append(f"{n.name}: {state}, healthy {n.healthy}")
             for c in n.channels:
                 lines.append(f"  {c.name}: {c.state or ''}, last announce {c.last_announce}")
+            if n.channels_truncated:
+                lines.append(f"  ({len(n.channels)} of {n.channels_total} channels)")
         return "\n".join(lines)
 
 
@@ -224,14 +232,16 @@ def _channel(item: Mapping[str, Any], secrets: list[str]) -> Channel:
     )
 
 
-async def irc(context: ToolContext, arguments: InstanceInput) -> Irc:
+async def irc(context: ToolContext, arguments: PagedInput) -> Irc:
     instance = choose_instance(context, KIND, arguments.instance)
-    listed = as_list(await read(context, instance, "irc"), KIND, instance)
+    listed = [
+        item
+        for item in as_list(await read(context, instance, "irc"), KIND, instance)
+        if isinstance(item, dict)
+    ]
     networks = []
-    for item in listed:
-        if not isinstance(item, dict):
-            continue
-        channels = item.get("channels")
+    for item in listed[: arguments.limit]:
+        channels = [c for c in _list(item.get("channels")) if isinstance(c, dict)]
         secrets = _secrets(item)
         networks.append(
             Network(
@@ -242,14 +252,22 @@ async def irc(context: ToolContext, arguments: InstanceInput) -> Irc:
                 connected_since=_time(item.get("connected_since")),
                 healthy=flag(item.get("healthy")),
                 errors=_errors("network.error", item.get("connection_errors"), secrets),
-                channels=[
-                    _channel(c, secrets)
-                    for c in (channels if isinstance(channels, list) else [])
-                    if isinstance(c, dict)
-                ],
+                channels=[_channel(c, secrets) for c in channels[:MAX_NESTED]],
+                channels_total=len(channels),
+                channels_truncated=len(channels) > MAX_NESTED,
             )
         )
-    return Irc(instance=instance, networks=networks)
+    return Irc(
+        instance=instance,
+        total=len(listed),
+        returned=len(networks),
+        truncated=len(listed) > len(networks),
+        networks=networks,
+    )
+
+
+def _list(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
 
 
 # --- autobrr_filters ------------------------------------------------------------------------------
@@ -295,6 +313,8 @@ class Filter(ToolItem):
     enabled: bool | None
     priority: int | None
     indexers: list[str]
+    indexers_total: int
+    indexers_truncated: bool
     actions_count: int | None
     actions_enabled_count: int | None
     # Only for one filter, read by its id.
@@ -336,12 +356,8 @@ def _match_value(key: str, value: object) -> MatchValue | None:
 
 
 def _filter(item: Mapping[str, Any], *, detail: bool) -> Filter:
-    indexers = item.get("indexers")
-    names = (
-        text(KIND, "indexer.name", i.get("name"))
-        for i in (indexers if isinstance(indexers, list) else [])
-        if isinstance(i, dict)
-    )
+    indexers = [i for i in _list(item.get("indexers")) if isinstance(i, dict)]
+    names = (text(KIND, "indexer.name", i.get("name")) for i in indexers[:MAX_NESTED])
     match: dict[str, MatchValue] | None = None
     actions: list[Action] | None = None
     if detail:
@@ -366,6 +382,8 @@ def _filter(item: Mapping[str, Any], *, detail: bool) -> Filter:
         enabled=flag(item.get("enabled")),
         priority=whole(item.get("priority")),
         indexers=[name for name in names if name is not None],
+        indexers_total=len(indexers),
+        indexers_truncated=len(indexers) > MAX_NESTED,
         actions_count=whole(item.get("actions_count")),
         actions_enabled_count=whole(item.get("actions_enabled_count")),
         match=match,
@@ -526,7 +544,7 @@ TOOLS: Final = (
             "not, last announce, connection errors. Never servers, nicks or passwords."
         ),
         service=KIND,
-        input_model=InstanceInput,
+        input_model=PagedInput,
         output_model=Irc,
         run=irc,
         requests=("irc",),

@@ -43,6 +43,9 @@ heading to the next, as the notes of that version's GitHub Release.
   reach the port can be refused (a Host or Origin off the allowlist, a wrong bearer token), and each
   log line is a row in the shared database, so a client could fill the application log. The next
   line says how many refusals of that kind it stands for.
+- **`autobrr_irc` is paged** (#43). It takes `limit` and returns `total`, `returned` and
+  `truncated`, as every other list does. A network's channels and a filter's indexers are capped at
+  100, with `channels_total`/`channels_truncated` and `indexers_total`/`indexers_truncated`.
 - **MCParr's own log removes held values outside a tool call too** (#134). A credential value an
   app wrote back could reach a log line through an error's text written outside a tool call (a
   reload, the interface's Test, a background task), where only the shape-based redactor ran; the
