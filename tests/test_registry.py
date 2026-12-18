@@ -397,7 +397,26 @@ def test_first_keeps_the_first_items_and_marks_the_result_truncated() -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["base_url", "file_path", "filePath", "searchQuery", "run-command", "PATH", "url"]
+    "name",
+    [
+        "base_url",
+        "file_path",
+        "filePath",
+        "searchQuery",
+        "run-command",
+        "PATH",
+        "url",
+        "URLPath",
+        "HTTPUrl",
+        "SQLQuery",
+        "fileURL",
+        "path2",
+        "search_query1",
+        "paths",
+        "queries",
+        "baseURLs",
+        "extra_headers",
+    ],
 )
 def test_an_argument_with_a_passthrough_word_in_its_name_is_refused(name: str) -> None:
     # #164: each word of the name is checked, not only the whole name.

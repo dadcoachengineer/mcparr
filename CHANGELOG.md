@@ -24,8 +24,9 @@ heading to the next, as the notes of that version's GitHub Release.
   updated and offers to reload.
 - **The R3 name guard checks each word of an argument's name** (#164). A tool argument whose whole
   name was `path`, `url`, `query` or the like was refused at startup, but `base_url` or `file_path`
-  passed. Each word of the name (split at `_`, `-` and case) is now checked, and `tdarr_file`'s
-  `file_path` is the one named exception, as PRD R3 allows.
+  passed. Each word of the name (split at `_`, `-`, digits and case, a plural read as its
+  singular) is now checked, and `tdarr_file`'s `file_path` is the one named exception, as PRD R3
+  allows.
 
 ## 0.2.5
 
