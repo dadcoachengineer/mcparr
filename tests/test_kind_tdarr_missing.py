@@ -12,16 +12,19 @@ import logging
 import random
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 from kind_harness import DictMemory, call
 
+from mcparr.db import Database
 from mcparr.kinds import tdarr as td
 from mcparr.kinds.tdarr import TDARR
 from mcparr.safety.redact import HeldSecrets, holding
-from mcparr.tools.registry import ToolError
+from mcparr.tools.memory import DatabaseMemory
+from mcparr.tools.registry import ToolError, ToolMemory
 
 pytestmark = pytest.mark.anyio
 
@@ -112,7 +115,8 @@ class FakeTdarr:
                 return httpx.Response(200, json=LIBRARIES)
             self.lookups.append(data["docID"])
             found = [r for r in self.rows if isinstance(r, dict) and r["_id"] == data["docID"]]
-            # An empty answer for a record Tdarr does not have, as its in-process lookup gives.
+            # An empty answer for a record Tdarr does not have: assumed, as its documentation
+            # does not say (the README states it).
             return httpx.Response(200, json=found[0]) if found else httpx.Response(200)
         if path == TABLES:
             if self.table_fails is not None:
@@ -157,7 +161,7 @@ class FakeTdarr:
 
 
 async def scan(
-    tdarr: FakeTdarr, memory: DictMemory, **arguments: Any
+    tdarr: FakeTdarr, memory: ToolMemory, **arguments: Any
 ) -> tuple[td.MissingVideo, list[httpx.Request]]:
     output, context = await call(
         TDARR,
@@ -756,7 +760,8 @@ async def test_a_suspect_tdarr_no_longer_has_is_dropped_with_what_was_kept_of_it
         (httpx.Response(200), False),
         (httpx.Response(200, json=None), False),
         (httpx.Response(200, json={}), False),
-        (httpx.Response(200, json={"_id": "/media/other.mkv"}), False),
+        # Another file's record is a wrong answer, not a missing file: the suspect stays.
+        (httpx.Response(200, json={"_id": "/media/other.mkv"}), True),
         (httpx.Response(200, json=[]), True),
         (httpx.Response(200, json={"file": "no id"}), True),
         (httpx.Response(200, content=b"not json"), True),
@@ -795,7 +800,7 @@ async def test_a_failing_lookup_lists_the_rest_unchecked() -> None:
 
     tdarr.handle = lookup  # type: ignore[method-assign]
     found, sent = await scan(tdarr, memory)
-    assert [s.footprint_id for s in found.suspects] == ["fp-a", "fp-b"]
+    assert sorted(s.footprint_id for s in found.suspects) == ["fp-a", "fp-b"]
     assert found.stopped_by is not None
     assert "HTTP 503" in found.stopped_by
     assert sum(1 for r in sent if b"getById" in r.content) == 1
@@ -873,14 +878,36 @@ async def test_one_file_by_its_path() -> None:
         httpx.Response(200),
         httpx.Response(200, json=None),
         httpx.Response(200, json={}),
-        httpx.Response(200, json={"_id": "/media/other.mkv", "file": "other.mkv"}),
-        httpx.Response(200, json=[{"_id": "/media/a.mkv"}]),
-        httpx.Response(200, text="not json"),
-        httpx.Response(200, text="{"),
     ],
 )
 async def test_a_path_tdarr_has_no_record_for(answer: httpx.Response) -> None:
-    tdarr, memory = FakeTdarr(), DictMemory()
+    found, _ = await file_call(answering(answer), DictMemory(), "/media/a.mkv")
+    assert not found.found
+    assert found.file is None
+    assert "no file with that path" in found.text()
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(200, json={"_id": "/media/other.mkv", "file": "other.mkv"}),
+        httpx.Response(200, json=[{"_id": "/media/a.mkv"}]),
+        httpx.Response(200, json={"file": "a.mkv"}),
+        httpx.Response(200, text="not json"),
+        httpx.Response(200, text="{"),
+        httpx.Response(200, text="[" * 100_000),
+    ],
+)
+async def test_an_answer_that_is_not_the_files_record_is_an_error(answer: httpx.Response) -> None:
+    # Not "no file with that path": what Tdarr said could not be read as either.
+    with pytest.raises(ToolError, match="not that file's record") as raised:
+        await file_call(answering(answer), DictMemory(), "/media/a.mkv")
+    assert "/media/" not in str(raised.value)
+
+
+def answering(answer: httpx.Response) -> FakeTdarr:
+    """A Tdarr that gives ``answer`` to every file lookup."""
+    tdarr = FakeTdarr()
     handle = tdarr.handle
 
     def lookup(request: httpx.Request) -> httpx.Response:
@@ -889,10 +916,7 @@ async def test_a_path_tdarr_has_no_record_for(answer: httpx.Response) -> None:
         return handle(request)
 
     tdarr.handle = lookup  # type: ignore[method-assign]
-    found, _ = await file_call(tdarr, memory, "/media/a.mkv")
-    assert not found.found
-    assert found.file is None
-    assert "no file with that path" in found.text()
+    return tdarr
 
 
 @pytest.mark.parametrize(
@@ -903,6 +927,9 @@ async def test_a_path_tdarr_has_no_record_for(answer: httpx.Response) -> None:
         "/media/./a.mkv",
         "C:a.mkv",
         "/a\nb",
+        "/a\x7fb",
+        "/a\x85b",
+        "/a\x9fb",
         "/" + "x" * 200,
         "",
     ],
@@ -913,7 +940,15 @@ def test_the_path_is_a_plain_full_path(bad: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "good", ["/media/a b/c.mkv", "C:\\Media\\a.mkv", "D:/m/a.mkv", "\\\\nas\\share\\a.mkv", "/"]
+    "good",
+    [
+        "/media/\U0001f468\u200d\U0001f469 Show/a.mkv",
+        "/media/a b/c.mkv",
+        "C:\\Media\\a.mkv",
+        "D:/m/a.mkv",
+        "\\\\nas\\share\\a.mkv",
+        "/",
+    ],
 )
 def test_rooted_paths_of_each_form_are_taken(good: str) -> None:
     assert td.FileInput.model_validate({"file_path": good}).file_path == good
@@ -1504,3 +1539,38 @@ async def test_a_status_or_codec_is_shown_only_up_to_its_length(extra: int, show
     found, _ = await file_call(tdarr, memory, tdarr.rows[0]["_id"])
     assert (found.health_check is not None, found.transcode is not None) == (shown, shown)
     assert (found.video_codec is not None) is shown
+
+
+async def test_a_long_path_of_escaped_characters_is_not_kept_and_the_scan_goes_on(
+    tmp_path: Path,
+) -> None:
+    # Through MCParr's own memory, which refuses a value over its size: a name and path of
+    # characters JSON writes as \uXXXX\uXXXX (12 bytes each) would not fit beside each other.
+    memory = DatabaseMemory(Database(tmp_path / "mcparr.db"), "tdarr", "main")
+    tdarr = FakeTdarr()
+    wide = "\U0001f600"
+    name = wide * 251 + ".mkv"
+    tdarr.file("fp-a", 1766000000001, ok(8206, 1306.05), streams=TAGGED)
+    tdarr.rows[0] |= {"_id": "/" + (wide * 99 + "/") * 7 + name, "file": name}
+    assert len(tdarr.rows[0]["_id"]) <= td.MAX_PATH
+    tdarr.file("fp-b", 1766000000000, ok(8206, 1306.05), streams=TAGGED)
+    found, _ = await scan(tdarr, memory)
+    assert (found.judged, found.scan_complete, found.stopped_by) == (2, True, None)
+    kept = await memory.read("file:")
+    assert kept["file:fp-a"]["path"] is None  # type: ignore[index]
+    assert kept["file:fp-a"]["file"] == name  # type: ignore[index]
+    assert kept["file:fp-b"]["path"] == tdarr.rows[1]["_id"]  # type: ignore[index]
+    # Unchecked, as its path was not kept: still listed.
+    assert sorted(s.footprint_id for s in found.suspects) == ["fp-a", "fp-b"]
+
+
+async def test_no_lookup_is_sent_once_tdarr_failed_during_the_scan() -> None:
+    tdarr, memory = FakeTdarr(), DictMemory()
+    tdarr.file("fp-a", 1766000000000, ok(8206, 1306.05), streams=TAGGED)
+    await scan(tdarr, memory)
+    tdarr.lookups.clear()
+    tdarr.table_fails = 429
+    found, _ = await scan(tdarr, memory)
+    assert tdarr.lookups == []
+    assert [s.footprint_id for s in found.suspects] == ["fp-a"]
+    assert found.stopped_by is not None

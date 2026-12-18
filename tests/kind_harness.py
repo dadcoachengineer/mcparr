@@ -23,6 +23,8 @@ from mcparr.kinds.base import ServiceKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.login import LoginGate
 from mcparr.tools.registry import (
+    MAX_MEMORY_KEY,
+    MAX_MEMORY_VALUE,
     STRUCTURED_HEADING,
     ToolContext,
     ToolError,
@@ -64,6 +66,11 @@ class DictMemory(ToolMemory):
         if self.full:
             raise ToolError("main: MCParr keeps no more for this instance")
         for key, value in items.items():
+            # The limits MCParr's own memory enforces, so a value it would refuse fails here too.
+            if not 0 < len(key) <= MAX_MEMORY_KEY:
+                raise ToolError("a value to keep is too large")
+            if len(json.dumps(value, separators=(",", ":")).encode()) > MAX_MEMORY_VALUE:
+                raise ToolError("a value to keep is too large")
             self.kept[key] = json.dumps(value, allow_nan=False)
 
     async def forget(self, keys: Collection[str]) -> None:

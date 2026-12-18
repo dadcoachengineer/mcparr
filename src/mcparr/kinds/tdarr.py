@@ -88,6 +88,7 @@ from mcparr.safety.fence import fence
 from mcparr.safety.redact import cut_held, mark_room, redact, scrub_held
 from mcparr.tools.registry import (
     FREE_TEXT,
+    MAX_MEMORY_VALUE,
     MAX_STRING_LENGTH,
     ToolContext,
     ToolError,
@@ -186,8 +187,9 @@ _ID: Final = re.compile(r"[A-Za-z0-9_-]{1,64}")
 MAX_PATH: Final = 1024
 MAX_PATH_ARGUMENT: Final = 200
 # A file's path as Tdarr keys its record: from a root (/, a drive such as C:\ or C:/, or a network
-# share \\server\share), with no control character.
-_ROOTED: Final = re.compile(r"(?:/|[A-Za-z]:[\\/]|\\\\)[^\x00-\x1f\x7f]*")
+# share \\server\share), with no control character (Unicode's Cc: C0, DEL and C1). Format
+# characters (Cf) are taken: file names hold them (an emoji's zero-width joiner).
+_ROOTED: Final = re.compile(r"(?:/|[A-Za-z]:[\\/]|\\\\)[^\x00-\x1f\x7f-\x9f]*")
 _REPORT_NAME: Final = re.compile(
     r"(?P<footprint>[A-Za-z0-9_-]{1,64})\(\)[A-Za-z0-9._-]{1,40}\(\)(?P<kind>[A-Za-z0-9_-]{1,40})"
     r"\(\)(?P<job>[A-Za-z0-9_-]{1,64})\(\)(?P<start>[0-9]{1,16})\.txt"
@@ -1200,7 +1202,8 @@ class MissingVideoInput(InstanceInput):
         default=25,
         ge=1,
         le=MAX_SUSPECTS,
-        description=f"Most suspects to return (1 to {MAX_SUSPECTS})",
+        description=f"Most suspects to return (1 to {MAX_SUSPECTS}); each one listed costs "
+        "a request to Tdarr, to check it still has the file",
     )
 
 
@@ -1339,21 +1342,35 @@ def _stored_path(value: object) -> str | None:
     return path if path is not None and scrub_held(path) == path else None
 
 
-async def _present(client: ServiceClient, path: str) -> bool | None:
-    """Whether Tdarr still has a file record under ``path``: False for an empty answer, ``null``,
-    ``{}`` or another file's record, None for an answer that says neither."""
-    response = await client.send("file", body={"data.docID": path})
-    if not response.content.strip():
-        return False
+class _NotARecord(Exception):
+    """A lookup's answer that is neither ``path``'s record nor an empty one."""
+
+
+def _file_record(content: bytes, path: str) -> dict[str, Any] | None:
+    """``path``'s record from a lookup's answer, or None for an empty answer, ``null`` or ``{}``
+    (taken as no record: Tdarr's documentation does not say how a missing one comes back).
+    Anything else, another file's record included, raises :class:`_NotARecord`."""
+    if not content.strip():
+        return None
     try:
-        answer = json.loads(response.content)
+        answer = json.loads(content)
     except (UnicodeDecodeError, ValueError, RecursionError):
-        return None
+        raise _NotARecord from None
     if answer is None or answer == {}:
-        return False
-    if not isinstance(answer, dict) or not isinstance(answer.get("_id"), str):
         return None
-    return bool(answer["_id"] == path)
+    if isinstance(answer, dict) and answer.get("_id") == path:
+        return answer
+    raise _NotARecord
+
+
+async def _present(client: ServiceClient, path: str) -> bool | None:
+    """Whether Tdarr still has a file record under ``path``: False for an empty answer, ``null``
+    or ``{}``, None for one that says neither (another file's record keeps the suspect)."""
+    response = await client.send("file", body={"data.docID": path})
+    try:
+        return _file_record(response.content, path) is not None
+    except _NotARecord:
+        return None
 
 
 def _stored_name(value: object) -> str | None:
@@ -1423,7 +1440,7 @@ def _entry(
     tagged = _tagged_frames(stream) if stream is not None else None
     if reason is None and rate is None and tagged is None:
         reason = Unjudged.NO_EXPECTED
-    return {
+    entry: dict[str, object] = {
         "date": date,
         "file": _stored_name(row.get("file")),
         "path": _stored_path(row.get("_id")),
@@ -1435,6 +1452,10 @@ def _entry(
         "tagged": tagged,
         "reason": reason.value if reason is not None else None,
     }
+    if len(json.dumps(entry, separators=(",", ":")).encode()) > MAX_MEMORY_VALUE:
+        # A long path of characters JSON escapes: kept without it, so the file is still judged.
+        entry["path"] = None
+    return entry
 
 
 def _ratios(entry: Mapping[str, object]) -> tuple[float | None, float | None]:
@@ -1568,6 +1589,8 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
     began = scan.offset
     judged_now = unreadable = counted = 0
     failure: str | None = None
+    # Suspects are checked unless Tdarr failed while the scan read it.
+    checking = True
     sent = [1]
     total: int | None = None
     client = context.client(instance)
@@ -1587,7 +1610,7 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
                     instance,
                 )
             except ServiceError as error:
-                failure = str(error)
+                failure, checking = str(error), False
                 break
             total = _count(answer.get("totalCount"))
             listed = as_list(answer.get("array"), KIND, instance)
@@ -1631,7 +1654,7 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
                     job, decoded, reason = await _judged(client, footprint, sent)
                 except ServiceError as error:
                     # Tdarr failing: stop here, so the next call judges this file again.
-                    failure = str(error)
+                    failure, checking = str(error), False
                     stopped = True
                     break
                 entry = _entry(row, date, job, decoded, reason)
@@ -1695,9 +1718,9 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
     gone: list[str] = []
     client = context.client(instance)
     try:
-        # A suspect is listed only while Tdarr still has its file: one replaced, or removed,
-        # leaves the table and would otherwise stay a suspect for good.
-        checking = True
+        # A suspect whose file Tdarr no longer has is dropped: one replaced under another path,
+        # or removed, leaves the table and would otherwise stay a suspect for good. Unchecked:
+        # one whose path was not kept, and all once Tdarr fails or MAX_SUSPECTS are found gone.
         for _, suspect in suspects:
             if len(shown) >= arguments.limit:
                 break
@@ -1760,7 +1783,10 @@ class FileInput(InstanceInput):
 
 class TdarrFile(ToolOutput):
     instance: str
-    found: bool = Field(description="Whether Tdarr has a file record under that path")
+    found: bool = Field(
+        description="Whether Tdarr has a file record under that path: false when its answer is "
+        "empty, null or {}"
+    )
     file: str | None = Field(description="The file's name, without folders")
     library_id: str | None
     library: str | None
@@ -1799,14 +1825,13 @@ async def tdarr_file(context: ToolContext, arguments: FileInput) -> TdarrFile:
     client = context.client(instance)
     try:
         names = {lib.library_id: lib.name for lib in await _libraries(client, None)}
-        try:
-            answer = await get_json(client, "file", body={"data.docID": arguments.file_path})
-        except ToolError:
-            # An empty answer is how a missing record may come back; any other is not a record.
-            answer = None
+        response = await client.send("file", body={"data.docID": arguments.file_path})
     finally:
         await client.aclose()
-    row = answer if isinstance(answer, dict) and answer.get("_id") == arguments.file_path else None
+    try:
+        row = _file_record(response.content, arguments.file_path)
+    except _NotARecord:
+        raise ToolError(f"{instance}: Tdarr's answer is not that file's record") from None
     if row is None:
         return TdarrFile(
             instance=instance,
