@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import io
 import json
 import logging
@@ -549,8 +550,9 @@ async def test_mcparrs_own_log_removes_held_values_outside_a_tool_call(tmp_path:
         assert "fake-password-0001" not in stack.db.logs_after()[-1].message
 
 
+@pytest.mark.parametrize("serve", ["serve_http", "serve_stdio"])
 async def test_mcparrs_own_log_holds_values_from_its_first_line(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, serve: str
 ) -> None:
     # #134: a line the server writes before its MCP service exists has held values removed too.
     stack = Stack(tmp_path, Net())
@@ -566,7 +568,7 @@ async def test_mcparrs_own_log_holds_values_from_its_first_line(
     monkeypatch.setattr(cli, "McpService", first_line)
     try:
         with pytest.raises(Started):
-            await cli.serve_http(tmp_path, kinds=KINDS, env=ENV)
+            await getattr(cli, serve)(tmp_path, kinds=KINDS, env=ENV)
         assert "early: [REDACTED]" in stack.db.logs_after()[-1].message
     finally:
         for logger in (logging.getLogger("mcparr"), logging.getLogger()):
@@ -585,7 +587,9 @@ async def test_an_interface_test_holds_the_values_it_sends(
 
     async def logging_run_test(plan: Any, values: Any, *args: Any) -> Any:
         logging.getLogger("mcparr.test").warning("the app said: %s", values["password"])
-        return await run_test(plan, values, *args)
+        result = await run_test(plan, values, *args)
+        # A detail that carries the value, as the Test's own line shows it.
+        return dataclasses.replace(result, detail=f"rejected {values['password']}")
 
     monkeypatch.setattr(inst, "run_test", logging_run_test)
     with own_log(stack) as stream:
@@ -593,3 +597,4 @@ async def test_an_interface_test_holds_the_values_it_sends(
             await press_test(c, "fake-password-0003")
         assert "fake-password-0003" not in stream.getvalue()
         assert "the app said: [REDACTED]" in stream.getvalue()
+        assert "(rejected [REDACTED])" in stream.getvalue()

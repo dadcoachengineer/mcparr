@@ -398,7 +398,7 @@ class McpService:
                 messages=health.messages,
             ),
         )
-        _ = self._held  # this process's log removes them from the start (#134)
+        self._hold_for_log()
         self.bus = InMemorySubscriptionBus()
         self._legacy_connections: weakref.WeakSet[Connection] = weakref.WeakSet()
         self.server: Server[Any] = _Server(
@@ -445,14 +445,17 @@ class McpService:
         if self._held_from is not self.runtime:
             self._held_secrets = HeldSecrets(self.runtime.held_values())
             self._held_from = self.runtime
-            hold_for_process(self._held_secrets)
         return self._held_secrets
+
+    def _hold_for_log(self) -> None:
+        """This process's log removes the running configuration's values from now on (#134)."""
+        hold_for_process(self._held)
 
     def use(self, runtime: Runtime) -> None:
         """Serve from a reloaded runtime. :meth:`notify_tools_changed` then tells the clients."""
         self.runtime = runtime
         self._update_health()
-        _ = self._held  # this process's log removes the reloaded values from now on (#134)
+        self._hold_for_log()
 
     async def notify_tools_changed(self) -> None:
         await self.bus.publish(ToolsListChanged())
