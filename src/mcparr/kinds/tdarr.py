@@ -38,8 +38,9 @@ can call every endpoint, so only the request list keeps MCParr to reads (R1, R2)
 Tdarr stores no error message for a failed file: the error is in its job report. So a failure's
 error is the last line that names an error or a failure in its latest report of the check that
 failed (or its latest report, when no report's name gives a check), and none when that job succeeded
-or was not required, or the file has no report of that check. Flow names are not read: they are in
-``FlowsJSONDB``, beside each flow plugin's inputs, which can hold another app's API key.
+or its outcome is ``Not required``, or the file has no report of that check. Flow names are not
+read: they are in ``FlowsJSONDB``, beside each flow plugin's inputs, which can hold another app's
+API key.
 
 A file being transcoded or health-checked keeps its ``Queued`` status, and no answer says which
 library a worker's file is in, so the queue reports processing per instance, from the workers.
@@ -719,7 +720,7 @@ def _succeeded(outcome: str) -> bool:
 
 
 def _no_error(outcome: str | None) -> bool:
-    """Whether a job's status says it succeeded or was not required: such a job has no error."""
+    """Whether a job's status says it succeeded or is ``Not required``: such a job has no error."""
     return outcome is not None and (
         _succeeded(outcome) or _NOT_REQUIRED.fullmatch(outcome) is not None
     )
@@ -847,7 +848,7 @@ class FailedFile(ToolItem):
         description="The last line that names an error or a failure in the file's latest job "
         "report of the check that failed, or in its latest report when no report's name gives a "
         "check: Tdarr stores no error message. Null when that job's outcome says it succeeded "
-        "or was not required, or when the file has no report of that check"
+        "or is Not required, or when the file has no report of that check"
     )
 
 
@@ -902,7 +903,7 @@ def _check_of(kind: str) -> Check | None:
 async def _error_of(client: ServiceClient, footprint: str, check: Check) -> str | None:
     """The error line of a file's latest job report of the check that failed (#137), or of its
     latest report when no report's kind can be read; None when there is no such report, or when
-    that job's outcome says it succeeded or was not required."""
+    that job's outcome says it succeeded or is ``Not required``."""
     names = await _report_names(client, footprint)
     if any(_check_of(name.kind) is not None for name in names):
         names = [name for name in names if _check_of(name.kind) is check]
@@ -990,7 +991,7 @@ class JobReport(ToolItem):
     error: str | None = Field(
         description=(
             "The last line of the report that names an error or a failure; null for a job whose "
-            "outcome says it succeeded or was not required"
+            "outcome says it succeeded or is Not required"
         )
     )
     frames: int | None = Field(

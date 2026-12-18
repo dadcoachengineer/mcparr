@@ -5,12 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
-- **A Tdarr job that was not required has no error** (#150). Since 0.2.3, a job whose outcome is
-  `Not required`, Tdarr's outcome when a flow decides a file needs no transcode, counted as not
-  succeeded because of its `not`, so `tdarr_job` (and the report `tdarr_failed` reads) took its
-  error from a report line that only mentions errors, such as a corruption check's clean summary.
-  That whole outcome, in any case or spacing, now has no error, as a success has; an outcome that
-  only contains it, such as `Not required yet`, does not.
+- **A Tdarr job that was not required has no error** (#150). A job whose outcome is `Not required`,
+  Tdarr's outcome when a flow decides a file needs no transcode, never said it succeeded, so
+  `tdarr_job` (and the report `tdarr_failed` reads) took its error from a report line that only
+  mentions errors, such as a corruption check's clean summary. That whole outcome, in any case and
+  with any number of spaces, now has no error, as a success has; an outcome that only contains it,
+  such as `Transcode not required`, does not.
 
 ## 0.2.3
 

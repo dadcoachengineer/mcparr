@@ -1999,12 +1999,14 @@ async def test_a_job_sent_to_a_node_and_worker_names_neither_in_its_result() -> 
         ("Success notified", False),
         ("Transcode successful", False),
         # Tdarr's outcome when a flow decides a file needs no transcode (#150): that whole status
-        # only, in any case or spacing.
+        # only, in any case and with any number of spaces.
         ("Not required", False),
         ("not required", False),
         ("NOT  REQUIRED", False),
         (" Not required ", False),
         ("Not required yet", True),
+        ("Notrequired", True),
+        ("No required", True),
         ("Transcode not required", True),
         ("Required", True),
         ("Not", True),
@@ -2024,7 +2026,7 @@ async def test_a_job_that_succeeded_has_no_error(status: str | None, has_error: 
 
 def test_the_error_field_says_a_successful_job_has_none() -> None:
     description = td.JobReport.model_fields["error"].description or ""
-    assert "null for a job whose outcome says it succeeded or was not required" in description
+    assert "null for a job whose outcome says it succeeded or is Not required" in description
 
 
 def test_code_inside_a_line_is_never_taken_for_a_flows_source() -> None:
