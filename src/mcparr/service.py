@@ -82,6 +82,7 @@ def field_names(model: type[BaseModel]) -> frozenset[str]:
 
 @functools.cache
 def _serialization_schema(model: type[BaseModel]) -> dict[str, Any]:
+    """``model``'s schema as its results are dumped: cached and shared, so read, never changed."""
     return model.model_json_schema(by_alias=False, mode="serialization")
 
 
@@ -101,9 +102,7 @@ def _kept(node: object, definitions: dict[str, Any], original: object, cleaned: 
         return cleaned
     if isinstance(original, str) and original in _fixed_values(node, definitions):
         return original
-    branches = [
-        _resolved(branch, definitions) for branch in node.get("anyOf") or node.get("oneOf") or []
-    ]
+    branches = [_resolved(branch, definitions) for branch in node.get("anyOf") or []]
     if isinstance(original, dict) and isinstance(cleaned, dict):
         objects = [
             b for b in [node, *branches] if isinstance(b, dict) and b.get("type") == "object"
@@ -133,16 +132,30 @@ def _resolved(node: object, definitions: dict[str, Any]) -> object:
 
 
 def _fixed_values(node: dict[str, Any], definitions: dict[str, Any]) -> set[str]:
-    """The strings ``node`` allows as fixed values: its own, or one branch's of a union."""
+    """The strings ``node`` allows, when it allows only fixed values: its own ``enum`` or
+    ``const``, or, for a union, its branches' when every branch but ``null`` is fixed. A union
+    that also allows any string gives none, so a free-text value is never taken for a fixed one."""
+    found = _own_fixed(node)
+    if found or "anyOf" not in node:
+        return found
+    for branch in node["anyOf"]:
+        resolved = _resolved(branch, definitions)
+        if not isinstance(resolved, dict):
+            return set()
+        if resolved.get("type") == "null":
+            continue
+        values = _own_fixed(resolved)
+        if not values:
+            return set()
+        found |= values
+    return found
+
+
+def _own_fixed(node: dict[str, Any]) -> set[str]:
+    """``node``'s own ``enum`` and ``const`` strings."""
     found = {v for v in node.get("enum", []) if isinstance(v, str)}
     if isinstance(node.get("const"), str):
         found.add(node["const"])
-    for branch in node.get("anyOf") or node.get("oneOf") or []:
-        resolved = _resolved(branch, definitions)
-        if isinstance(resolved, dict) and "anyOf" not in resolved and "oneOf" not in resolved:
-            found |= {v for v in resolved.get("enum", []) if isinstance(v, str)}
-            if isinstance(resolved.get("const"), str):
-                found.add(resolved["const"])
     return found
 
 
