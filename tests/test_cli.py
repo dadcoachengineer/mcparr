@@ -243,7 +243,10 @@ async def test_the_prune_loop_takes_old_credential_values_off_the_disk(
     )
     monkeypatch.setattr(cli, "PRUNE_INTERVAL_SECONDS", 3600)
     runtime = SimpleNamespace(config=Config())
+    db = Database(tmp_path / "mcparr.db")
+    # What tools keep of an instance that is no longer configured goes too (#118).
+    db.memory_write("tdarr", "gone", {"k": "v"}, max_rows=10)
     with anyio.move_on_after(2):
-        db = Database(tmp_path / "mcparr.db")
         await cli._prune_forever(db, tmp_path, lambda: cast(Runtime, runtime))
     assert read_credential_file(tmp_path / CREDENTIAL_FILE).retired == {}
+    assert db.memory_read("tdarr", "gone", "") == {}

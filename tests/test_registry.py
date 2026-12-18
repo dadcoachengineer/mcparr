@@ -88,9 +88,9 @@ def test_malformed_names_are_refused(name: str) -> None:
         check_name(name)
 
 
-def test_the_tool_context_offers_only_instance_names_clients_files_and_options() -> None:
+def test_the_tool_context_offers_only_instance_names_clients_files_options_and_memory() -> None:
     public = {name for name in dir(_Context) if not name.startswith("_")}
-    assert public == {"instances", "client", "files", "options"}
+    assert public == {"instances", "client", "files", "options", "memory"}
 
 
 class WithUrl(ToolInput):

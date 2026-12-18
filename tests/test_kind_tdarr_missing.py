@@ -1,0 +1,515 @@
+"""tdarr_missing_video (#118): files that passed their health check but decoded too few frames.
+
+A fake Tdarr serves the healthy table (table5) newest first, a page at a time, each file's report
+names and each job's report, so a scan, its cursor, a later scan and the counts of files it could
+not judge are checked end to end through the real guarded client.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+import pytest
+from kind_harness import DictMemory, call
+
+from mcparr.kinds import tdarr as td
+from mcparr.kinds.tdarr import TDARR
+
+pytestmark = pytest.mark.anyio
+
+TABLES = "/api/v2/client/status-tables"
+REPORTS = "/api/v2/list-footprintId-reports"
+CRUD = "/api/v2/cruddb"
+LIBRARIES = [{"_id": "lib-video-01", "name": "Shows"}]
+LEAKY = "user@example.com 192.0.2.77"
+NTSC = "24000/1001"
+
+
+def progress(frames: int, seconds: float) -> str:
+    minutes, rest = divmod(seconds, 60)
+    hours, minutes = divmod(int(minutes), 60)
+    return (
+        f"frame= {frames} fps=593 q=-0.0 Lsize=N/A time={hours:02d}:{minutes:02d}:{rest:05.2f} "
+        "bitrate=N/A speed=94.3x"
+    )
+
+
+def video(
+    rate: str = NTSC, tags: dict[str, object] | None = None, **extra: object
+) -> dict[str, Any]:
+    return {
+        "codec_type": "video",
+        "codec_name": "hevc",
+        "avg_frame_rate": rate,
+        "r_frame_rate": rate,
+        "tags": tags or {},
+        **extra,
+    }
+
+
+def row(
+    footprint: str,
+    date: int,
+    *,
+    streams: list[dict[str, Any]] | None = None,
+    file: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "_id": f"/media/shows/Example Show/{footprint}.mkv",
+        "file": file if file is not None else f"/media/shows/Example Show/{footprint}.mkv",
+        "footprintId": footprint,
+        "DB": "lib-video-01",
+        "HealthCheck": "Success",
+        "lastHealthCheckDate": date,
+        "ffProbeData": {
+            "streams": streams if streams is not None else [video(), {"codec_type": "audio"}]
+        },
+        "mediaInfo": {"track": [{"@type": "General"}]},
+    }
+
+
+@dataclass
+class Job:
+    text: str
+    status: str = "Success"
+    kind: str = "healthcheck"
+    fail: int | None = None
+
+
+@dataclass
+class FakeTdarr:
+    """Tdarr's healthy table and job reports. ``rows`` are newest first, as the pinned sort asks."""
+
+    rows: list[dict[str, Any]] = field(default_factory=list)
+    jobs: dict[str, list[Job]] = field(default_factory=dict)
+    table_fails: int | None = None
+    pages: list[tuple[int, int]] = field(default_factory=list)
+    report_reads: list[str] = field(default_factory=list)
+
+    def file(self, footprint: str, date: int, *jobs: Job, **row_fields: Any) -> None:
+        self.rows.append(row(footprint, date, **row_fields))
+        self.jobs[footprint] = list(jobs)
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == CRUD:
+            return httpx.Response(200, json=LIBRARIES)
+        if path == TABLES:
+            if self.table_fails is not None:
+                return httpx.Response(self.table_fails)
+            data = json.loads(request.content)["data"]
+            start, size = data["start"], data["pageSize"]
+            self.pages.append((start, size))
+            return httpx.Response(
+                200, json={"array": self.rows[start : start + size], "totalCount": len(self.rows)}
+            )
+        if path == REPORTS:
+            footprint = json.loads(request.content)["data"]["footprintId"]
+            jobs = self.jobs.get(footprint, [])
+            # Oldest first, as a listing may come; the tool sorts them latest first.
+            return httpx.Response(
+                200,
+                json=[
+                    f"{footprint}()2(){job.kind}(){footprint}-{n}(){1765000000000 + n * 1000}.txt"
+                    for n, job in enumerate(jobs)
+                ],
+            )
+        job_id = path.rsplit("/", 1)[-1]
+        footprint, _, n = job_id.rpartition("-")
+        job = self.jobs[footprint][int(n)]
+        self.report_reads.append(job_id)
+        if job.fail is not None:
+            return httpx.Response(job.fail)
+        return httpx.Response(200, json={"text": job.text, "jobRecord": {"status": job.status}})
+
+
+async def scan(
+    tdarr: FakeTdarr, memory: DictMemory, **arguments: Any
+) -> tuple[td.MissingVideo, list[httpx.Request]]:
+    output, context = await call(
+        TDARR,
+        "tdarr_missing_video",
+        {CRUD: tdarr.handle, TABLES: tdarr.handle, REPORTS: tdarr.handle, **_reports(tdarr)},
+        arguments,
+        memory=memory,
+    )
+    assert isinstance(output, td.MissingVideo)
+    return output, context.sent
+
+
+def _reports(tdarr: FakeTdarr) -> dict[str, Any]:
+    return {
+        f"/api/v2/job-reports/{footprint}-{n}": tdarr.handle
+        for footprint, jobs in tdarr.jobs.items()
+        for n in range(len(jobs))
+    }
+
+
+def ok(frames: int, seconds: float) -> Job:
+    return Job(f"Health check start\n{progress(frames, seconds)}\nHealth check done")
+
+
+TAGGED = [video(tags={"NUMBER_OF_FRAMES": "31300"}), {"codec_type": "audio"}]
+
+
+def library() -> FakeTdarr:
+    tdarr = FakeTdarr()
+    base = 1766000000000
+    tdarr.file("fp-good", base, ok(31300, 1305.5), streams=TAGGED)
+    # Video that stops early: both ratios about 0.26.
+    tdarr.file("fp-short", base - 1, ok(8206, 1306.05), streams=TAGGED)
+    # A gap in the middle: frames short of the tag, rate above 90%.
+    tdarr.file("fp-gap", base - 2, ok(29000, 1306.0), streams=TAGGED)
+    # No tag: only the rate is compared.
+    tdarr.file("fp-notag", base - 3, ok(8206, 1306.05))
+    # A cover art stream first, and the tag only with a language suffix.
+    tdarr.file(
+        "fp-cover",
+        base - 4,
+        ok(20000, 1306.0),
+        streams=[
+            {"codec_type": "video", "codec_name": "mjpeg", "avg_frame_rate": "0/0"},
+            video(rate="0/0", r_frame_rate="24/1", tags={"NUMBER_OF_FRAMES-eng": "31300"}),
+        ],
+    )
+    tdarr.file("fp-noreport", base - 5, Job("transcoded", kind="transcode"))
+    tdarr.file("fp-failed", base - 6, Job(progress(100, 4.0), status="Error"))
+    tdarr.file("fp-noline", base - 7, Job("Health check passed, no progress line"))
+    tdarr.file(
+        "fp-nothing", base - 8, ok(31300, 1305.5), streams=[video(rate="0/0", r_frame_rate="0/0")]
+    )
+    tdarr.file("fp-gone", base - 9, Job("", fail=404))
+    return tdarr
+
+
+async def test_finds_both_patterns_and_counts_what_it_cannot_judge() -> None:
+    tdarr, memory = library(), DictMemory()
+    found, sent = await scan(tdarr, memory)
+    assert [s.footprint_id for s in found.suspects] == [
+        "fp-short",
+        "fp-notag",
+        "fp-cover",
+        "fp-gap",
+    ]
+    short = found.suspects[0]
+    assert short.frames == 8206
+    assert short.decoded_seconds == 1306.05
+    assert short.stream_fps == pytest.approx(23.976, abs=1e-3)
+    assert short.tagged_frames == 31300
+    assert short.frame_ratio == pytest.approx(8206 / 31300, abs=1e-4)
+    assert short.rate_ratio == pytest.approx(8206 / 1306.05 / (24000 / 1001), abs=1e-4)
+    assert short.library == "<<untrusted:tdarr.library.name>>Shows<</>>"
+    assert short.file == "<<untrusted:tdarr.file>>fp-short.mkv<</>>"
+    notag = found.suspects[1]
+    assert (notag.tagged_frames, notag.frame_ratio) == (None, None)
+    cover = found.suspects[2]
+    assert (cover.stream_fps, cover.tagged_frames) == (24.0, 31300)
+    assert found.judged == 5
+    assert found.judged_now == 10
+    assert found.not_judged == {
+        td.Unjudged.NO_REPORT: 1,
+        td.Unjudged.NO_SUCCESS: 1,
+        td.Unjudged.NO_PROGRESS: 1,
+        td.Unjudged.NO_EXPECTED: 1,
+        td.Unjudged.UNREADABLE: 1,
+    }
+    assert (found.healthy_files, found.scan_complete, found.cursor) == (10, True, None)
+    assert found.stopped_by is None
+    # The libraries, one page, a listing per file and a report per health check.
+    assert found.requests_sent == len(sent) == 1 + 1 + 10 + 9
+    assert json.loads(memory.kept["scan"]) == {"through": 1766000000000}
+
+
+async def test_the_healthy_table_is_read_newest_first_with_the_sort_pinned() -> None:
+    tdarr, memory = library(), DictMemory()
+    _, sent = await scan(tdarr, memory)
+    table = [json.loads(r.content) for r in sent if r.url.path == TABLES]
+    assert table == [
+        {
+            "data": {
+                "start": 0,
+                "pageSize": td.HEALTHY_PAGE,
+                "filters": [],
+                "sorts": [{"id": "lastHealthCheckDate", "desc": True}],
+                "opts": {"table": "table5"},
+            }
+        }
+    ]
+
+
+async def test_thresholds_apply_to_what_was_judged_without_reading_it_again() -> None:
+    tdarr, memory = library(), DictMemory()
+    await scan(tdarr, memory)
+    reads = len(tdarr.report_reads)
+    strict, _ = await scan(tdarr, memory, frame_percent_below=50, rate_percent_below=50)
+    assert [s.footprint_id for s in strict.suspects] == ["fp-short", "fp-notag"]
+    assert strict.judged_now == 0
+    assert len(tdarr.report_reads) == reads
+    few, _ = await scan(tdarr, memory, limit=1)
+    assert (few.returned, few.total_suspects, few.truncated) == (1, 4, True)
+
+
+def many(count: int, newest: int = 1766000000000) -> FakeTdarr:
+    tdarr = FakeTdarr()
+    for n in range(count):
+        tdarr.file(f"fp-{n:03d}", newest - n * 1000, ok(31300, 1305.5), streams=TAGGED)
+    return tdarr
+
+
+async def test_a_scan_goes_on_with_its_cursor_and_a_later_one_reads_only_newer_checks() -> None:
+    tdarr, memory = many(45), DictMemory()
+    first, _ = await scan(tdarr, memory, files=20)
+    assert (first.judged_now, first.scan_complete, first.cursor) == (20, False, "20:1766000000000")
+    assert "scan" not in memory.kept
+    second, _ = await scan(tdarr, memory, files=20, cursor=first.cursor)
+    assert (second.judged_now, second.scan_complete) == (20, False)
+    third, _ = await scan(tdarr, memory, files=20, cursor=second.cursor)
+    assert (third.judged_now, third.scan_complete, third.cursor) == (5, True, None)
+    assert third.judged == 45
+    assert len(tdarr.report_reads) == 45
+    # Two new checks, and one file checked again, come to the top.
+    tdarr.file("fp-new-1", 1767000000002, ok(8206, 1306.05), streams=TAGGED)
+    tdarr.file("fp-new-2", 1767000000001, ok(31300, 1305.5), streams=TAGGED)
+    again = tdarr.rows.pop(30)
+    again["lastHealthCheckDate"] = 1767000000000
+    tdarr.rows[:0] = [tdarr.rows.pop(), tdarr.rows.pop(), again]
+    tdarr.rows[:2] = reversed(tdarr.rows[:2])
+    tdarr.pages.clear()
+    later, _ = await scan(tdarr, memory)
+    assert later.judged_now == 3
+    assert (later.scan_complete, later.judged) == (True, 47)
+    assert [s.footprint_id for s in later.suspects] == ["fp-new-1"]
+    # It stopped at the first row the last full pass had seen: one page.
+    assert tdarr.pages == [(0, td.HEALTHY_PAGE)]
+    assert json.loads(memory.kept["scan"]) == {"through": 1767000000002}
+
+
+async def test_a_file_leaving_the_table_above_the_cursor_skips_no_row() -> None:
+    tdarr, memory = many(30), DictMemory()
+    first, _ = await scan(tdarr, memory, files=20)
+    assert first.cursor == "20:1766000000000"
+    # A judged file leaves the table: every later row moves up by one.
+    tdarr.rows.pop(5)
+    second, _ = await scan(tdarr, memory, files=20, cursor=first.cursor)
+    assert second.scan_complete
+    assert second.judged == 30
+    assert tdarr.pages[-1] == (20 - td.PAGE_OVERLAP, td.HEALTHY_PAGE)
+
+
+async def test_pages_overlap_within_a_call() -> None:
+    tdarr, memory = many(45), DictMemory()
+    found, _ = await scan(tdarr, memory, files=50)
+    assert found.judged_now == 45
+    assert found.scan_complete
+    assert tdarr.pages == [
+        (0, td.HEALTHY_PAGE),
+        (td.HEALTHY_PAGE - td.PAGE_OVERLAP, td.HEALTHY_PAGE),
+        (2 * (td.HEALTHY_PAGE - td.PAGE_OVERLAP), td.HEALTHY_PAGE),
+        # A short page: the end of the table.
+        (3 * (td.HEALTHY_PAGE - td.PAGE_OVERLAP), td.HEALTHY_PAGE),
+    ]
+
+
+async def test_a_call_reads_at_most_its_pages() -> None:
+    tdarr, memory = many(400), DictMemory()
+    for footprint in list(tdarr.jobs)[:300]:
+        entry_row = next(r for r in tdarr.rows if r["footprintId"] == footprint)
+        memory.kept[f"file:{footprint}"] = json.dumps(
+            {"date": entry_row["lastHealthCheckDate"], "frames": 1, "reason": None}
+        )
+    found, _ = await scan(tdarr, memory, files=5)
+    assert len(tdarr.pages) == td.MAX_HEALTHY_PAGES
+    assert (found.judged_now, found.scan_complete) == (0, False)
+    assert found.cursor is not None
+    assert found.cursor.startswith(
+        f"{td.MAX_HEALTHY_PAGES * (td.HEALTHY_PAGE - td.PAGE_OVERLAP) + td.PAGE_OVERLAP}:"
+    )
+
+
+async def test_a_failing_report_stops_the_call_where_it_is() -> None:
+    tdarr, memory = many(5), DictMemory()
+    tdarr.jobs["fp-002"][0].fail = 500
+    stopped, _ = await scan(tdarr, memory)
+    assert stopped.stopped_by is not None
+    assert "HTTP 500" in stopped.stopped_by
+    assert "192.0.2" not in stopped.stopped_by
+    assert (stopped.judged_now, stopped.scan_complete, stopped.cursor) == (
+        2,
+        False,
+        "2:1766000000000",
+    )
+    tdarr.jobs["fp-002"][0].fail = None
+    resumed, _ = await scan(tdarr, memory, cursor=stopped.cursor)
+    assert (resumed.judged_now, resumed.scan_complete, resumed.judged) == (3, True, 5)
+
+
+async def test_a_failing_table_stops_the_call_with_its_cursor() -> None:
+    tdarr, memory = many(5), DictMemory()
+    tdarr.table_fails = 503
+    stopped, _ = await scan(tdarr, memory, cursor="40:1766000000000")
+    assert stopped.stopped_by is not None
+    assert "HTTP 503" in stopped.stopped_by
+    assert (stopped.scan_complete, stopped.cursor) == (False, "40:1766000000000")
+
+
+async def test_only_the_latest_successful_health_check_counts() -> None:
+    tdarr, memory = FakeTdarr(), DictMemory()
+    # Listed oldest first: a good old check, then a failed and a short newer one.
+    tdarr.file(
+        "fp-a",
+        1766000000000,
+        ok(31300, 1305.5),
+        ok(8206, 1306.05),
+        Job(progress(10, 1.0), status="Error"),
+        streams=TAGGED,
+    )
+    found, _ = await scan(tdarr, memory)
+    assert [s.frames for s in found.suspects] == [8206]
+    assert found.suspects[0].job_id == "fp-a-1"
+    # Only two health-check reports are read for a file.
+    tdarr = FakeTdarr()
+    tdarr.file(
+        "fp-b",
+        1766000000000,
+        ok(31300, 1305.5),
+        Job(progress(10, 1.0), status="Error"),
+        Job(progress(10, 1.0), status="Cancelled"),
+        streams=TAGGED,
+    )
+    found, _ = await scan(tdarr, DictMemory())
+    assert found.not_judged[td.Unjudged.NO_SUCCESS] == 1
+    assert tdarr.report_reads == ["fp-b-2", "fp-b-1"]
+
+
+async def test_a_file_name_is_kept_and_shown_without_folders() -> None:
+    tdarr, memory = FakeTdarr(), DictMemory()
+    tdarr.file(
+        "fp-leak",
+        1766000000000,
+        ok(8206, 1306.05),
+        file=f"C:\\media\\Films\\{LEAKY} (2001).mkv",
+        streams=TAGGED,
+    )
+    found, _ = await scan(tdarr, memory)
+    stored = json.loads(memory.kept["file:fp-leak"])
+    assert stored["file"] == f"{LEAKY} (2001).mkv"
+    assert "media" not in json.dumps(stored)
+    shown = found.suspects[0].file
+    assert shown is not None
+    assert "user@example.com" not in shown
+    assert "192.0.2.77" not in shown
+    assert "Films" not in shown
+
+
+@pytest.mark.parametrize(
+    ("tags", "expected"),
+    [
+        ({"NUMBER_OF_FRAMES": "100", "NUMBER_OF_FRAMES-eng": "200"}, 100),
+        # The exact key first, also when a suffixed one sorts before it.
+        ({"NUMBER_OF_FRAMES-eng": "200", "number_of_frames": "100"}, 100),
+        ({"number_of_frames-eng": "200"}, 200),
+        ({"NUMBER_OF_FRAMES": "x", "NUMBER_OF_FRAMES-eng": "300"}, 300),
+        ({"NUMBER_OF_FRAMES": "0"}, None),
+        ({"NUMBER_OF_FRAMES": 100}, None),
+        ({"NUMBER_OF_FRAMES_X": "100"}, None),
+        ({"DURATION": "00:21:46"}, None),
+    ],
+)
+def test_the_frame_tag(tags: dict[str, object], expected: int | None) -> None:
+    assert td._tagged_frames(video(tags=tags)) == expected
+
+
+@pytest.mark.parametrize(
+    ("avg", "base", "expected"),
+    [
+        (NTSC, NTSC, 23.976),
+        ("0/0", "25/1", 25.0),
+        ("x", "30000/1001", 29.97),
+        ("0/0", "0/0", None),
+        ("5000/1", "0/0", None),
+        ("1/2", "0/0", None),
+    ],
+)
+def test_the_stream_rate(avg: str, base: str, expected: float | None) -> None:
+    found = td._stream_rate({"avg_frame_rate": avg, "r_frame_rate": base})
+    assert found == (pytest.approx(expected, abs=1e-3) if expected is not None else None)
+
+
+@pytest.mark.parametrize(
+    "streams",
+    [
+        [],
+        [{"codec_type": "audio"}],
+        [{"codec_type": "video", "codec_name": "png"}],
+        [video(disposition={"attached_pic": 1})],
+        ["not a stream"],
+    ],
+)
+def test_no_video_stream(streams: list[Any]) -> None:
+    assert td._video_stream({"ffProbeData": {"streams": streams}}) is None
+
+
+async def test_a_row_without_an_id_or_a_date_is_passed_over() -> None:
+    tdarr, memory = FakeTdarr(), DictMemory()
+    tdarr.file("fp-a", 1766000000000, ok(31300, 1305.5), streams=TAGGED)
+    tdarr.rows.append({**row("bad id!", 1765000000000)})
+    tdarr.rows.append({**row("fp-nodate", 1765000000000), "lastHealthCheckDate": "yesterday"})
+    tdarr.rows.append({**row("fp-bool", 1765000000000), "lastHealthCheckDate": True})
+    found, _ = await scan(tdarr, memory)
+    assert (found.judged_now, found.judged, found.scan_complete) == (1, 1, True)
+
+
+async def test_a_reason_from_a_later_version_still_counts_as_not_judged() -> None:
+    tdarr, memory = FakeTdarr(), DictMemory()
+    memory.kept["file:fp-x"] = json.dumps({"date": 1, "reason": "something_new"})
+    memory.kept["file:bad key!"] = json.dumps({"date": 1})
+    memory.kept["file:fp-y"] = json.dumps(["not", "an", "entry"])
+    found, _ = await scan(tdarr, memory)
+    assert found.not_judged[td.Unjudged.UNREADABLE] == 1
+    assert found.judged == 0
+
+
+def test_the_cursor_argument_is_bounded() -> None:
+    for bad in ["", "1", "a:1", "1:2:3", "12345678:1", "-1:1"]:
+        with pytest.raises(ValueError, match="cursor"):
+            td.MissingVideoInput.model_validate({"cursor": bad})
+    for bad_percent in [0, 101]:
+        with pytest.raises(ValueError, match="percent"):
+            td.MissingVideoInput.model_validate({"frame_percent_below": bad_percent})
+
+
+async def test_a_scan_with_nothing_new_reads_one_page() -> None:
+    tdarr, memory = many(45), DictMemory()
+    await scan(tdarr, memory, files=50)
+    tdarr.pages.clear()
+    again, sent = await scan(tdarr, memory)
+    # The newest row was checked exactly when the last pass ended: seen then.
+    assert tdarr.pages == [(0, td.HEALTHY_PAGE)]
+    assert (again.judged_now, again.scan_complete, again.requests_sent) == (0, True, 2)
+    assert len(sent) == 2
+
+
+async def test_each_threshold_applies_to_its_own_ratio_and_is_strict() -> None:
+    tdarr, memory = FakeTdarr(), DictMemory()
+    # Exactly half the tagged frames, at the stream's own rate.
+    tdarr.file("fp-half", 1766000000000, ok(15650, 15650 / (24000 / 1001)), streams=TAGGED)
+    # No tag: a rate exactly half the stream's.
+    tdarr.file("fp-slow", 1765000000000, ok(15650, 2 * 15650 / (24000 / 1001)))
+    at, _ = await scan(tdarr, memory, frame_percent_below=50, rate_percent_below=50)
+    assert at.suspects == []
+    assert at.judged == 2
+    above, _ = await scan(tdarr, memory, frame_percent_below=51, rate_percent_below=1)
+    assert [s.footprint_id for s in above.suspects] == ["fp-half"]
+    by_rate, _ = await scan(tdarr, memory, frame_percent_below=1, rate_percent_below=51)
+    assert [s.footprint_id for s in by_rate.suspects] == ["fp-slow"]
+
+
+async def test_a_check_dated_exactly_at_the_last_pass_was_seen_in_it() -> None:
+    tdarr, memory = many(3), DictMemory()
+    memory.kept["scan"] = json.dumps({"through": 1766000000000})
+    found, _ = await scan(tdarr, memory)
+    assert (found.judged_now, found.scan_complete) == (0, True)
+    assert tdarr.report_reads == []

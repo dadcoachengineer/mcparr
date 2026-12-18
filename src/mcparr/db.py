@@ -93,8 +93,19 @@ CREATE TABLE IF NOT EXISTS export_cursor (
     last_id INTEGER NOT NULL,
     PRIMARY KEY (destination, stream)
 );
+CREATE TABLE IF NOT EXISTS tool_memory (
+    kind TEXT NOT NULL,
+    instance TEXT NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    PRIMARY KEY (kind, instance, key)
+);
 """
 _LEVELS: Final = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+
+
+class _TooManyRows(Exception):
+    """Rolls a memory write back: it would keep more rows than allowed."""
 
 
 class DatabaseError(Exception):
@@ -505,6 +516,54 @@ class Database:
                     conn.execute(
                         "DELETE FROM export_cursor WHERE destination = ? AND stream = ?",
                         (destination, stream),
+                    )
+
+    # --- tool memory ----------------------------------------------------------------------------
+    # What a tool keeps of what it read, per instance, so a later call need not read it again
+    # (#118). The table was added without a new schema version: an older MCParr ignores it.
+
+    def memory_read(self, kind: str, instance: str, prefix: str) -> dict[str, str]:
+        """The values ``instance`` of ``kind`` keeps under keys starting with ``prefix``."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT key, value FROM tool_memory WHERE kind = ? AND instance = ?"
+                " AND substr(key, 1, ?) = ?",
+                (kind, instance, len(prefix), prefix),
+            ).fetchall()
+        return {str(key): str(value) for key, value in rows}
+
+    def memory_write(
+        self, kind: str, instance: str, items: Mapping[str, str], *, max_rows: int
+    ) -> bool:
+        """Keep ``items`` for ``instance`` of ``kind``, replacing a value under the same key, unless
+        it would then hold more than ``max_rows``: then nothing is written and False returned."""
+        try:
+            with self._connect() as conn:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO tool_memory (kind, instance, key, value)"
+                    " VALUES (?, ?, ?, ?)",
+                    [(kind, instance, key, value) for key, value in items.items()],
+                )
+                (count,) = conn.execute(
+                    "SELECT COUNT(*) FROM tool_memory WHERE kind = ? AND instance = ?",
+                    (kind, instance),
+                ).fetchone()
+                if int(count) > max_rows:
+                    raise _TooManyRows
+        except _TooManyRows:
+            return False
+        return True
+
+    def keep_memory(self, keep: set[tuple[str, str]]) -> None:
+        """Delete what every instance keeps but the (kind, instance) pairs in ``keep``: one that
+        was removed, or renamed, starts again."""
+        with self._connect() as conn:
+            rows = conn.execute("SELECT DISTINCT kind, instance FROM tool_memory").fetchall()
+            for kind, instance in rows:
+                if (kind, instance) not in keep:
+                    conn.execute(
+                        "DELETE FROM tool_memory WHERE kind = ? AND instance = ?",
+                        (kind, instance),
                     )
 
     # --- retention ------------------------------------------------------------------------------

@@ -129,6 +129,17 @@ REQUESTS: Final = RequestList(
             )
             for name, table in (("failed_transcodes", "table3"), ("failed_health_checks", "table6"))
         ),
+        # The healthy table (table5), newest health check first, a page at a time (#118).
+        RequestRule(
+            "healthy",
+            "POST",
+            "/api/v2/client/status-tables",
+            body=BodyKind.JSON,
+            fixed_body={"data.opts.table": "table5"},
+            free_body=frozenset({"data.start", "data.pageSize"}),
+            empty_arrays=frozenset({"data.filters"}),
+            fixed_arrays={"data.sorts": ({"id": "lastHealthCheckDate", "desc": True},)},
+        ),
         RequestRule(
             "reports",
             "POST",
@@ -1096,6 +1107,435 @@ async def jobs(context: ToolContext, arguments: JobInput) -> Jobs:
     )
 
 
+# --- files whose video is missing, library-wide (#118)
+
+# The healthy table is read newest first, a page at a time: a row is a whole file record (about 2
+# to 15 KB, mostly probe data), so pages are small and each call reads a bounded number of them.
+HEALTHY_PAGE: Final = 20
+# Each page is read from this many rows before where the last one stopped. A file that leaves the
+# table above that place (deleted, or failing a new check) moves every later row up by one, and
+# would otherwise be skipped; rows already judged cost nothing more than being read.
+PAGE_OVERLAP: Final = 10
+MAX_HEALTHY_PAGES: Final = 10
+MAX_NEW_FILES: Final = 50
+MAX_SUSPECTS: Final = 100
+# Of one file's health-check reports, latest first, at most this many are read to find the latest
+# successful one.
+MAX_CHECK_REPORTS: Final = 2
+MAX_STORED_NAME: Final = 255
+# Codecs of a still image (cover art), which is never the video track.
+_STILL_IMAGES: Final = frozenset({"png", "mjpeg", "jpeg", "jpg", "bmp", "gif", "webp", "tiff"})
+# mkvmerge's statistics tag, alone or with a language suffix (NUMBER_OF_FRAMES-eng).
+_FRAME_TAG: Final = re.compile(r"NUMBER_OF_FRAMES(?:-.{1,32})?", re.IGNORECASE)
+_DECIMAL: Final = re.compile(r"[0-9]{1,10}")
+_RATIONAL: Final = re.compile(r"([0-9]{1,9})/([0-9]{1,9})")
+_CURSOR: Final = r"^[0-9]{1,7}:[0-9]{1,16}$"
+_FILE_KEY: Final = "file:"
+_SCAN_KEY: Final = "scan"
+
+
+class Unjudged(StrEnum):
+    NO_REPORT = "no_health_check_report"
+    NO_SUCCESS = "no_successful_check"
+    NO_PROGRESS = "no_progress_line"
+    NO_EXPECTED = "nothing_to_compare"
+    UNREADABLE = "report_unreadable"
+
+
+_UNJUDGED: Final = frozenset(reason.value for reason in Unjudged)
+
+
+class MissingVideoInput(InstanceInput):
+    files: int = Field(
+        default=20,
+        ge=1,
+        le=MAX_NEW_FILES,
+        description="Most newly checked files to judge in this call, each costing two or three "
+        f"requests to Tdarr (1 to {MAX_NEW_FILES})",
+    )
+    cursor: str | None = Field(
+        default=None,
+        pattern=_CURSOR,
+        max_length=24,
+        description="The cursor a previous call returned, to go on with its scan",
+    )
+    frame_percent_below: int = Field(
+        default=98,
+        ge=1,
+        le=100,
+        description="A file is a suspect when its decoded frames are below this percentage of its "
+        "release's frame count (the NUMBER_OF_FRAMES tag): video missing anywhere in the file",
+    )
+    rate_percent_below: int = Field(
+        default=90,
+        ge=1,
+        le=100,
+        description="A file is a suspect when the frames per second decoded are below this "
+        "percentage of its video stream's frame rate: video that stops early",
+    )
+    limit: int = Field(
+        default=25,
+        ge=1,
+        le=MAX_SUSPECTS,
+        description=f"Most suspects to return (1 to {MAX_SUSPECTS})",
+    )
+
+
+class Suspect(ToolItem):
+    file: str | None = Field(description="The file's name, without folders")
+    library_id: str | None
+    library: str | None
+    footprint_id: str = Field(description="The file's footprint id, for tdarr_job")
+    checked_at: str | None = Field(description="When its health check last passed")
+    job_id: str | None = Field(description="The health check whose report gave the numbers")
+    frames: int = Field(description="Video frames that health check decoded")
+    decoded_seconds: float | None
+    stream_fps: float | None = Field(
+        description="The video stream's frame rate, from Tdarr's probe"
+    )
+    tagged_frames: int | None = Field(
+        description="The frame count the release's NUMBER_OF_FRAMES tag gives, from Tdarr's probe"
+    )
+    frame_ratio: float | None = Field(description="frames / tagged_frames")
+    rate_ratio: float | None = Field(description="(frames / decoded_seconds) / stream_fps")
+
+
+class MissingVideo(ToolOutput):
+    items_field = "suspects"
+
+    instance: str
+    suspects: list[Suspect] = Field(
+        description="Suspects among every file judged so far, lowest ratio first: a suspect, not "
+        "a verdict, since some video has a low or variable frame rate"
+    )
+    total_suspects: int
+    returned: int
+    truncated: bool
+    judged: int = Field(description="Files judged so far, on this call and earlier ones")
+    judged_now: int = Field(description="Files judged on this call")
+    requests_sent: int = Field(description="Requests this call sent to Tdarr, one at a time")
+    not_judged: dict[Unjudged, int] = Field(
+        description="Files that could not be judged, by reason: an empty suspect list with many "
+        "of these is not a clean library"
+    )
+    healthy_files: int | None = Field(description="Files in Tdarr's healthy table now")
+    scan_complete: bool = Field(
+        description="Whether every healthy file Tdarr lists has been seen; if not, call again "
+        "with the cursor"
+    )
+    cursor: str | None
+    stopped_by: str | None = Field(
+        description="Why this call stopped early: a request to Tdarr failed. Call again with the "
+        "cursor"
+    )
+
+    def text(self) -> str:
+        unjudged = sum(self.not_judged.values())
+        lines = [
+            f"{self.instance}: {self.total_suspects} suspects of {self.judged} files judged "
+            f"({self.judged_now} now), {unjudged} not judged, "
+            + ("scan complete" if self.scan_complete else f"scan goes on: cursor {self.cursor}")
+        ]
+        lines.extend(
+            f"{s.file or s.footprint_id}: {s.frames} frames"
+            + (f", {s.frame_ratio:.3f} of the tag" if s.frame_ratio is not None else "")
+            + (f", {s.rate_ratio:.3f} of the rate" if s.rate_ratio is not None else "")
+            for s in self.suspects
+        )
+        return "\n".join(lines)
+
+
+def _video_stream(row: dict[str, Any]) -> dict[str, Any] | None:
+    """The first video stream of Tdarr's stored probe that is not a still image (cover art)."""
+    streams = _obj(row.get("ffProbeData")).get("streams")
+    for stream in streams if isinstance(streams, list) else []:
+        if not isinstance(stream, dict) or stream.get("codec_type") != "video":
+            continue
+        codec = stream.get("codec_name")
+        if isinstance(codec, str) and codec.lower() in _STILL_IMAGES:
+            continue
+        if _obj(stream.get("disposition")).get("attached_pic") == 1:
+            continue
+        return stream
+    return None
+
+
+def _stream_rate(stream: dict[str, Any]) -> float | None:
+    """A stream's average frame rate (``24000/1001``), or its base rate; None if neither is one
+    from 1 to 1000."""
+    for key in ("avg_frame_rate", "r_frame_rate"):
+        found = _RATIONAL.fullmatch(str(stream.get(key) or ""))
+        if found is not None and int(found[2]) > 0:
+            rate = int(found[1]) / int(found[2])
+            if 1 <= rate <= 1000:
+                return round(rate, 4)
+    return None
+
+
+def _tagged_frames(stream: dict[str, Any]) -> int | None:
+    """The frame count of the stream's ``NUMBER_OF_FRAMES`` tag, the exact key before one with a
+    language suffix; None if there is none, as in a stored probe that dropped the tag."""
+    tags = _obj(stream.get("tags"))
+    keys = sorted(
+        (k for k in tags if isinstance(k, str) and _FRAME_TAG.fullmatch(k)),
+        key=lambda k: (len(k), k),
+    )
+    for key in keys:
+        value = tags[key]
+        if isinstance(value, str) and _DECIMAL.fullmatch(value) and int(value) > 0:
+            return int(value)
+    return None
+
+
+def _check_date(row: dict[str, Any]) -> int | None:
+    value = row.get("lastHealthCheckDate")
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 < value < 2**53:
+        return None
+    return value
+
+
+def _stored_name(value: object) -> str | None:
+    """A file's name to keep: its last part, held values removed, never a folder."""
+    if not isinstance(value, str):
+        return None
+    name = re.split(r"[/\\]", scrub_held(value))[-1][:MAX_STORED_NAME]
+    return name or None
+
+
+async def _judged(
+    client: ServiceClient, footprint: str, sent: list[int]
+) -> tuple[str | None, Decoded | None, Unjudged | None]:
+    """The job and decode totals of a file's latest successful health check, or why there are
+    none. A report Tdarr no longer has (404) or cannot be read is unreadable; any other failure is
+    raised, to stop the scan where it is."""
+    sent[0] += 1
+    names = await _report_names(client, footprint)
+    checks = [name for name in names if _check_of(name.kind) is Check.HEALTH_CHECK]
+    if not checks:
+        return None, None, Unjudged.NO_REPORT
+    for name in checks[:MAX_CHECK_REPORTS]:
+        sent[0] += 1
+        try:
+            report = await _report(client, name.job_id)
+        except ServiceError as error:
+            if error.status != 404:
+                raise
+            return name.job_id, None, Unjudged.UNREADABLE
+        except ToolError:
+            return name.job_id, None, Unjudged.UNREADABLE
+        outcome = word(_obj(report.get("jobRecord")).get("status"), max_length=60)
+        if outcome is None or not _succeeded(outcome):
+            continue
+        decoded = _decoded(await _report_lines(report))
+        if decoded is None:
+            return name.job_id, None, Unjudged.NO_PROGRESS
+        return name.job_id, decoded, None
+    return None, None, Unjudged.NO_SUCCESS
+
+
+def _entry(
+    row: dict[str, Any],
+    date: int,
+    job: str | None,
+    decoded: Decoded | None,
+    reason: Unjudged | None,
+) -> dict[str, object]:
+    stream = _video_stream(row)
+    rate = _stream_rate(stream) if stream is not None else None
+    tagged = _tagged_frames(stream) if stream is not None else None
+    if reason is None and rate is None and tagged is None:
+        reason = Unjudged.NO_EXPECTED
+    return {
+        "date": date,
+        "file": _stored_name(row.get("file")),
+        "library": _id(row.get("DB")),
+        "job": job,
+        "frames": decoded.frames if decoded is not None else None,
+        "seconds": decoded.seconds if decoded is not None else None,
+        "rate": rate,
+        "tagged": tagged,
+        "reason": reason.value if reason is not None else None,
+    }
+
+
+def _ratios(entry: Mapping[str, object]) -> tuple[float | None, float | None]:
+    frames, seconds = entry.get("frames"), entry.get("seconds")
+    rate, tagged = entry.get("rate"), entry.get("tagged")
+    if not isinstance(frames, int) or isinstance(frames, bool):
+        return None, None
+    by_tag = round(frames / tagged, 4) if isinstance(tagged, int) and tagged > 0 else None
+    by_rate = None
+    if (
+        isinstance(seconds, int | float)
+        and seconds > 0
+        and isinstance(rate, int | float)
+        and rate > 0
+    ):
+        by_rate = round(frames / seconds / rate, 4)
+    return by_tag, by_rate
+
+
+def _suspect(
+    footprint: str, entry: Mapping[str, object], names: Mapping[str, str | None]
+) -> Suspect:
+    by_tag, by_rate = _ratios(entry)
+    library = entry.get("library")
+    library_id = library if isinstance(library, str) else None
+    frames = entry.get("frames")
+    seconds, rate, tagged, job = (entry.get(k) for k in ("seconds", "rate", "tagged", "job"))
+    return Suspect(
+        file=text(KIND, "file", entry.get("file")),
+        library_id=library_id,
+        library=names.get(library_id) if library_id is not None else None,
+        footprint_id=footprint,
+        checked_at=_epoch(entry.get("date")),
+        job_id=_id(job),
+        frames=frames if isinstance(frames, int) else 0,
+        decoded_seconds=float(seconds) if isinstance(seconds, int | float) else None,
+        stream_fps=float(rate) if isinstance(rate, int | float) else None,
+        tagged_frames=tagged if isinstance(tagged, int) else None,
+        frame_ratio=by_tag,
+        rate_ratio=by_rate,
+    )
+
+
+@dataclass
+class _Scan:
+    """Where one call's pass through the healthy table is: the row offset to read next, the
+    newest check date the pass started from, and whether it is done."""
+
+    offset: int
+    newest: int | None
+    done: bool = False
+
+
+def _cursor_of(value: str | None) -> _Scan:
+    if value is None:
+        return _Scan(0, None)
+    offset, newest = value.split(":")
+    return _Scan(int(offset), int(newest) or None)
+
+
+async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> MissingVideo:
+    instance = choose_instance(context, KIND, arguments.instance)
+    memory = context.memory(instance)
+    kept = {
+        key.removeprefix(_FILE_KEY): value
+        for key, value in (await memory.read(_FILE_KEY)).items()
+        if isinstance(value, dict) and _ID.fullmatch(key.removeprefix(_FILE_KEY))
+    }
+    through = _obj((await memory.read(_SCAN_KEY)).get(_SCAN_KEY)).get("through")
+    through = through if isinstance(through, int) and not isinstance(through, bool) else None
+    scan = _cursor_of(arguments.cursor)
+    judged_now = 0
+    failure: str | None = None
+    sent = [1]
+    total: int | None = None
+    client = context.client(instance)
+    try:
+        names = {lib.library_id: lib.name for lib in await _libraries(client, None)}
+        for _ in range(MAX_HEALTHY_PAGES):
+            start = max(0, scan.offset - PAGE_OVERLAP)
+            sent[0] += 1
+            try:
+                answer = as_dict(
+                    await get_json(
+                        client,
+                        "healthy",
+                        body={"data.start": start, "data.pageSize": HEALTHY_PAGE},
+                    ),
+                    KIND,
+                    instance,
+                )
+            except ServiceError as error:
+                failure = str(error)
+                break
+            scan.offset = start
+            total = _count(answer.get("totalCount"))
+            rows = [r for r in as_list(answer.get("array"), KIND, instance) if isinstance(r, dict)]
+            stopped = False
+            for row in rows:
+                date = _check_date(row)
+                if scan.newest is None and date is not None:
+                    scan.newest = date
+                # Rows are newest first: one checked no later than the end of the last full pass
+                # was seen then, and so is every row after it.
+                if through is not None and date is not None and date <= through:
+                    scan.done = stopped = True
+                    break
+                footprint = _id(row.get("footprintId"))
+                if (
+                    footprint is None
+                    or date is None
+                    or _obj(kept.get(footprint)).get("date") == date
+                ):
+                    scan.offset += 1
+                    continue
+                if judged_now >= arguments.files:
+                    stopped = True
+                    break
+                try:
+                    job, decoded, reason = await _judged(client, footprint, sent)
+                except ServiceError as error:
+                    # Tdarr failing: stop here, so a call with the cursor judges this file again.
+                    failure = str(error)
+                    stopped = True
+                    break
+                entry = _entry(row, date, job, decoded, reason)
+                await memory.write({f"{_FILE_KEY}{footprint}": entry})
+                kept[footprint] = entry
+                judged_now += 1
+                scan.offset += 1
+            if stopped:
+                break
+            if len(rows) < HEALTHY_PAGE:
+                scan.done = True
+                break
+    finally:
+        await client.aclose()
+    if scan.done and scan.newest is not None:
+        await memory.write({_SCAN_KEY: {"through": max(scan.newest, through or 0)}})
+    not_judged = {reason: 0 for reason in Unjudged}
+    suspects: list[tuple[float, Suspect]] = []
+    judged = 0
+    for footprint, entry in kept.items():
+        why = entry.get("reason")
+        if why is not None:
+            # A reason this version does not know (a later one's) still counts as not judged.
+            known = why if isinstance(why, str) and why in _UNJUDGED else Unjudged.UNREADABLE
+            not_judged[Unjudged(known)] += 1
+            continue
+        judged += 1
+        by_tag, by_rate = _ratios(entry)
+        low = [
+            r / limit
+            for r, limit in (
+                (by_tag, arguments.frame_percent_below / 100),
+                (by_rate, arguments.rate_percent_below / 100),
+            )
+            if r is not None and r < limit
+        ]
+        if low:
+            suspects.append((min(low), _suspect(footprint, entry, names)))
+    suspects.sort(key=lambda found: found[0])
+    shown = [suspect for _, suspect in suspects[: arguments.limit]]
+    return MissingVideo(
+        instance=instance,
+        suspects=shown,
+        total_suspects=len(suspects),
+        returned=len(shown),
+        truncated=len(suspects) > len(shown),
+        judged=judged,
+        judged_now=judged_now,
+        requests_sent=sent[0],
+        not_judged=not_judged,
+        healthy_files=total,
+        scan_complete=scan.done,
+        stopped_by=failure,
+        cursor=None if scan.done else f"{scan.offset}:{scan.newest or 0}",
+    )
+
+
 TOOLS: Final = (
     ToolSpec(
         name="tdarr_nodes",
@@ -1156,6 +1596,21 @@ TOOLS: Final = (
         output_model=Jobs,
         run=jobs,
         requests=("reports", "report"),
+    ),
+    ToolSpec(
+        name="tdarr_missing_video",
+        title="Tdarr files missing video",
+        description="Files that passed Tdarr's health check but whose latest successful check "
+        "decoded too few video frames: fewer than the release's NUMBER_OF_FRAMES tag (video "
+        "missing anywhere), or far fewer per second than the stream's frame rate (video that "
+        "stops early). Judges the newest checks first, a few files per call, and remembers what it "
+        "judged, so a later call reads only newer checks; call again with the cursor until the "
+        "scan is complete. Says how many files it could not judge, and why.",
+        service=KIND,
+        input_model=MissingVideoInput,
+        output_model=MissingVideo,
+        run=missing_video,
+        requests=("libraries", "healthy", "reports", "report"),
     ),
 )
 

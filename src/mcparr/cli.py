@@ -222,6 +222,9 @@ async def _prune_forever(db: Database, data_dir: Path, runtime: Callable[[], Run
                 )
             )
             await anyio.to_thread.run_sync(auth.prune_sessions, db)
+            # What tools keep of an instance that was removed or renamed goes with it (#118).
+            kept = {(i.kind, i.name) for i in runtime().config.instances}
+            await anyio.to_thread.run_sync(db.keep_memory, kept)
         except (DatabaseError, sqlite3.Error):
             _log.exception("database not pruned")
         prune_old_credentials(data_dir, server.changed_credentials_held_days)

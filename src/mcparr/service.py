@@ -46,7 +46,15 @@ from mcparr.runtime import Runtime
 from mcparr.safety.fence import clean_text
 from mcparr.safety.redact import HeldSecrets, holding, redact
 from mcparr.tools.find import STACK_FIND
-from mcparr.tools.registry import Registry, ToolError, ToolOutput, ToolSpec, result_text
+from mcparr.tools.memory import DatabaseMemory
+from mcparr.tools.registry import (
+    Registry,
+    ToolError,
+    ToolMemory,
+    ToolOutput,
+    ToolSpec,
+    result_text,
+)
 from mcparr.tools.stack import StackSources, stack_health_tool
 
 CALL_DEADLINE_SECONDS: Final = 120.0
@@ -235,6 +243,15 @@ class _Context:
         kind = self._kinds[config.kind]
         options: BaseModel = kind.schema.options.model_validate(dict(config.options))
         return options
+
+    def memory(self, instance: str) -> ToolMemory:
+        config = next((i for i in self._runtime.config.instances if i.name == instance), None)
+        if config is None or not config.enabled:
+            raise ToolError(f"no enabled instance named {instance!r}")
+        self._used.add((config.kind, instance))
+        if config.kind not in self._allowed:
+            raise ToolError(f"this tool does not read {config.kind} instances")
+        return DatabaseMemory(self._db, config.kind, instance)
 
     def client(self, instance: str) -> ServiceClient:
         config = next((i for i in self._runtime.config.instances if i.name == instance), None)

@@ -137,3 +137,35 @@ def test_the_context_refuses_a_client_of_a_kind_the_tool_does_not_read(tmp_path:
         assert context.instances("fakearr") == ["main"]
         with pytest.raises(ToolError, match="does not read fakearr"):
             context.client("main")
+
+
+@pytest.mark.anyio
+async def test_the_context_gives_a_tool_the_memory_of_its_own_instance_only(
+    tmp_path: Path,
+) -> None:
+    setup = make_setup(tmp_path, {"instances": [ARR, {**ARR, "name": "off", "enabled": False}]})
+    context = _Context(
+        setup.service.runtime,
+        setup.db,
+        FAKE_SERVICE_KINDS,
+        None,
+        {"fakearr": frozenset({"status"})},
+        LoginLocks(),
+    )
+    memory = context.memory("main")
+    await memory.write({"file:a": {"frames": 1}})
+    assert await memory.read("file:") == {"file:a": {"frames": 1}}
+    assert setup.db.memory_read("fakearr", "main", "") == {"file:a": '{"frames":1}'}
+    for instance in ("off", "missing"):
+        with pytest.raises(ToolError, match="no enabled instance"):
+            context.memory(instance)
+    other = _Context(
+        setup.service.runtime,
+        setup.db,
+        FAKE_SERVICE_KINDS,
+        None,
+        {"seerr": frozenset({"requests"})},
+        LoginLocks(),
+    )
+    with pytest.raises(ToolError, match="does not read fakearr"):
+        other.memory("main")

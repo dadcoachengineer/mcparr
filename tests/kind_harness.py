@@ -26,6 +26,7 @@ from mcparr.tools.registry import (
     STRUCTURED_HEADING,
     ToolContext,
     ToolError,
+    ToolMemory,
     ToolOutput,
     ToolSpec,
     result_text,
@@ -47,6 +48,22 @@ type Answer = object | Callable[[httpx.Request], httpx.Response]
 type Other = tuple[ServiceKind, Mapping[str, Answer]]
 
 
+class DictMemory(ToolMemory):
+    """A tool memory in a dict, its values kept as JSON text, as the database keeps them."""
+
+    def __init__(self) -> None:
+        self.kept: dict[str, str] = {}
+        self.writes = 0
+
+    async def read(self, prefix: str) -> dict[str, object]:
+        return {k: json.loads(v) for k, v in self.kept.items() if k.startswith(prefix)}
+
+    async def write(self, items: Mapping[str, object]) -> None:
+        self.writes += 1
+        for key, value in items.items():
+            self.kept[key] = json.dumps(value, allow_nan=False)
+
+
 class FakeContext(ToolContext):
     def __init__(
         self,
@@ -58,8 +75,10 @@ class FakeContext(ToolContext):
         others: Mapping[str, Other] | None = None,
         options: Mapping[str, Any] | None = None,
         credentials: Mapping[str, str] | None = None,
+        memory: ToolMemory | None = None,
     ) -> None:
         self._kind = kind
+        self._memory = memory if memory is not None else DictMemory()
         self._credentials = dict(credentials) if credentials is not None else None
         self._options = dict(options or {})
         self._others = dict(others or {})
@@ -87,6 +106,11 @@ class FakeContext(ToolContext):
         if instance not in self._instances:
             raise ToolError(f"no enabled instance named {instance!r}")
         return self._kind.schema.options.model_validate(self._options)
+
+    def memory(self, instance: str) -> ToolMemory:
+        if instance not in self._instances:
+            raise ToolError(f"no enabled instance named {instance!r}")
+        return self._memory
 
     def client(self, instance: str) -> ServiceClient:
         if instance in self._others:
@@ -177,9 +201,12 @@ async def call(
     others: Mapping[str, Other] | None = None,
     options: Mapping[str, Any] | None = None,
     credentials: Mapping[str, str] | None = None,
+    memory: ToolMemory | None = None,
 ) -> tuple[ToolOutput, FakeContext]:
     spec = tool(kind, name)
-    context = FakeContext(kind, spec, answers, instances, files, others, options, credentials)
+    context = FakeContext(
+        kind, spec, answers, instances, files, others, options, credentials, memory
+    )
     # As the server does: arguments arrive as JSON and are validated as JSON.
     model: BaseModel = spec.input_model.model_validate_json(json.dumps(dict(arguments or {})))
     output = await spec.run(context, model)
