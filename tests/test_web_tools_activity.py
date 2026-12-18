@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 from typing import Any
 
@@ -13,8 +14,11 @@ from test_web_instances import PASSWORD, Site, arr, create
 from mcparr.config import CONFIG_FILE
 from mcparr.db import ActivityEntry, Database
 from mcparr.health import Health
+from mcparr.kinds import KINDS
+from mcparr.outbound.rules import BodyKind, RequestRule
 from mcparr.service import McpService
 from mcparr.web.instances import BACKUP_FILE
+from mcparr.web.tools import all_specs, requests_of, rule_view
 
 pytestmark = pytest.mark.anyio
 
@@ -59,8 +63,12 @@ async def test_every_tool_is_listed_with_the_requests_it_may_send(site: Site) ->
             "path": item.path,
             "fixed_query": dict(item.fixed_query),
             "free_query": sorted(item.free_query),
+            "auth_query": [],
+            "body": "none",
             "fixed_body": dict(item.fixed_body),
             "free_body": sorted(item.free_body),
+            "empty_arrays": [],
+            "fixed_arrays": {},
         }
     ]
     # stack_health sends each kind's status request only.
@@ -310,3 +318,33 @@ def test_the_activity_query_takes_only_known_filters(tmp_path: Path) -> None:
     db = Database(tmp_path / "mcparr.db")
     with pytest.raises(ValueError, match="no activity filter"):
         db.activity_page(filters={"client": "x"})
+
+
+def test_a_request_view_shows_every_part_of_the_rule() -> None:
+    # #23: the page cannot show less than MCParr enforces, so a rule field the view leaves out
+    # fails here, and the list's credential parameters are shown with each request.
+    rule = RequestRule(
+        name="table",
+        method="POST",
+        path="/api/v2/table",
+        body=BodyKind.JSON,
+        fixed_body={"data.mode": "getAll"},
+        free_body=frozenset({"data.start"}),
+        empty_arrays=frozenset({"data.filters"}),
+        fixed_arrays={"data.sorts": ({"id": "date", "desc": True},)},
+    )
+    view = rule_view("fakearr", rule, frozenset({"apikey"}))
+    shown = set(view) - {"kind", "auth_query"}
+    assert shown == {f.name for f in dataclasses.fields(RequestRule)}
+    assert view["auth_query"] == ["apikey"]
+    assert view["body"] == "json"
+    assert view["empty_arrays"] == ["data.filters"]
+    assert view["fixed_arrays"] == {"data.sorts": [{"id": "date", "desc": True}]}
+
+
+def test_tdarr_s_pinned_sort_and_empty_filters_are_on_its_page() -> None:
+    [spec] = [s for s in all_specs(KINDS) if s.name == "tdarr_missing_video"]
+    [table] = [r for r in requests_of(spec, KINDS) if r["empty_arrays"]]
+    assert table["body"] == "json"
+    assert table["fixed_arrays"] == {"data.sorts": [{"id": "lastHealthCheckDate", "desc": True}]}
+    assert "data.filters" in table["empty_arrays"]

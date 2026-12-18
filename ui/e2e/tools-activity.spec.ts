@@ -104,8 +104,26 @@ test("each tool's requests are listed as the R1 list holds them", async ({ page 
                 path: "/api/v3/queue",
                 fixed_query: { includeUnknown: "false" },
                 free_query: ["page"],
+                auth_query: [],
+                body: "none",
                 fixed_body: {},
                 free_body: [],
+                empty_arrays: [],
+                fixed_arrays: {},
+              },
+              {
+                kind: "fakearr",
+                name: "table",
+                method: "POST",
+                path: "/api/v2/table",
+                fixed_query: {},
+                free_query: [],
+                auth_query: ["apikey"],
+                body: "json",
+                fixed_body: { "data.mode": "getAll" },
+                free_body: ["data.start"],
+                empty_arrays: ["data.filters"],
+                fixed_arrays: { "data.sorts": [{ id: "date", desc: true }] },
               },
             ],
           },
@@ -115,10 +133,16 @@ test("each tool's requests are listed as the R1 list holds them", async ({ page 
   });
   await toolsPage(page);
   await expect(page.getByText("no enabled instance")).toBeVisible();
-  await page.getByRole("button", { name: "1 request" }).click();
+  await page.getByRole("button", { name: "2 requests" }).click();
   const row = page.locator("table.requests").getByRole("row", { name: /\/api\/v3\/queue/ });
   await expect(row).toContainText("GET");
   await expect(row).toContainText('includeUnknown="false", page=…');
+  // #23: the credential parameter, the body's kind and its pinned arrays are shown too.
+  const table = page.locator("table.requests").getByRole("row", { name: /\/api\/v2\/table/ });
+  await expect(table).toContainText("apikey=(credential)");
+  await expect(table).toContainText(
+    'JSON: data.mode="getAll", data.start=…, data.sorts=[{"id":"date","desc":true}], data.filters=[]',
+  );
   // The service table's column widths stay on its own columns, not the nested request table's.
   const method = page.locator("table.requests th").nth(1);
   expect((await method.boundingBox())?.width ?? 0).toBeLessThan(200);
