@@ -19,7 +19,7 @@ from pydantic import Field
 
 from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.rules import ArgValue, Scalar
-from mcparr.safety.fence import clean_text, fence
+from mcparr.safety.fence import fence, one_line
 from mcparr.safety.redact import redact
 from mcparr.tools.registry import ToolContext, ToolError, ToolInput, ToolOutput
 
@@ -163,7 +163,7 @@ def text(service: str, field: str, value: object, *, max_length: int = 300) -> s
         return None
     # Redacted as one line, as the fence shows it: a line break the fence turns into a space must
     # not hide a secret's shape or a held value from the redactor (#167).
-    return fence(service, field, redact(clean_text(value)), max_length=max_length)
+    return fence(service, field, redact(one_line(value)), max_length=max_length)
 
 
 def message(service: str, field: str, value: object) -> str | None:

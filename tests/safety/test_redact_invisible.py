@@ -7,7 +7,7 @@ import pytest
 
 from mcparr.kinds.common import text
 from mcparr.safety.fence import clean_text
-from mcparr.safety.redact import HeldSecrets, holding, redact
+from mcparr.safety.redact import HeldSecrets, holding, redact, scrub_held
 
 # One of each kind the fence removes: format (Cf), control (Cc), private use (Co), surrogate (Cs),
 # unassigned (Cn), and the blank and selector characters it removes by name.
@@ -75,7 +75,7 @@ def test_text_with_nothing_hidden_is_unchanged() -> None:
     assert redact("Séance 日本 🎬 plain words") == "Séance 日本 🎬 plain words"
 
 
-def test_a_held_value_holding_a_hidden_character_is_removed_before_it_is_stripped() -> None:
+def test_a_held_value_holding_a_hidden_character_is_removed() -> None:
     held = "pa\u200bss-Word9"
     with holding(HeldSecrets([held])):
         out = text("calibreweb", "message", f"login failed for {held} here")
@@ -104,8 +104,8 @@ def test_a_line_break_the_fence_makes_a_space_does_not_hide_a_secret(
     assert secret not in shown
 
 
-# redact() on its own, as MCParr's log, a tool's error and the interface call it: it must scrub
-# held values both before and after it removes hidden characters, not lean on text()'s own scrub.
+# redact() on its own, as MCParr's log, a tool's error and the interface call it: it must find
+# held values as written and with hidden characters taken out, not lean on text().
 @pytest.mark.parametrize("hidden", HIDDEN, ids=lambda c: f"U+{ord(c):04X}")
 def test_redact_removes_a_held_value_split_by_a_hidden_character(hidden: str) -> None:
     with holding(HeldSecrets(["s3cretValue99"])):
@@ -126,7 +126,7 @@ def test_redact_removes_a_held_value_holding_a_hidden_character(hidden: str) -> 
 
 
 def test_a_held_value_written_with_tabs_for_its_spaces_is_removed() -> None:
-    # Held values are matched as written: the fence would turn these tabs into the value's spaces.
+    # The fence turns these tabs into the value's spaces: the value is found in that line.
     with holding(HeldSecrets(["correct horse battery"])):
         out = text("calibreweb", "message", "login failed for correct\thorse\tbattery")
     assert out is not None
@@ -167,3 +167,49 @@ def test_a_held_value_holding_a_line_break_is_removed_from_the_line_the_fence_sh
         shown = text("calibreweb", "message", f"failed for {held} here")
     assert shown is not None
     assert "word-99xyz" not in shown
+
+
+# What was caught as written stays caught (round 4 of #169's review): a long value is matched
+# anywhere even when its cleaned form is short, and a hidden character that bounded a short value
+# as a word still does.
+@pytest.mark.parametrize(
+    ("held", "written", "hidden_part"),
+    [
+        ("ab\xadcd\xadefg", "loginXab\xadcd\xadefgY", "abcd"),
+        ("ab\x81cd\x82efg", "xxab\x81cd\x82efgyy", "abcd"),
+        ("abcdef", "x abcdef\u200bghi y", "abcdef"),
+    ],
+)
+def test_a_held_value_caught_as_written_is_still_caught(
+    held: str, written: str, hidden_part: str
+) -> None:
+    with holding(HeldSecrets([held])):
+        shown = text("calibreweb", "message", written)
+        logged = redact(written)
+    assert shown is not None
+    assert hidden_part not in shown
+    assert hidden_part not in logged
+
+
+def test_scrub_held_before_a_rewrite_finds_a_value_split_by_a_hidden_character() -> None:
+    # A kind that rewrites text (a path cut to its last part, a nick taken out) scrubs first:
+    # a hidden character must not split the value so the rewrite keeps a part of it.
+    with holding(HeldSecrets(["fakenick1", "fakenick1-Pw-77zz"])):
+        scrubbed = scrub_held("auth fakenick1\u200b-Pw-77zz rejected")
+    assert "Pw-77zz" not in scrubbed
+    assert "fakenick1" not in scrubbed
+
+
+def test_a_long_held_value_found_only_in_a_short_cleaned_form_is_matched_anywhere() -> None:
+    # Written with another hidden character, only its cleaned form (7 characters) is found: it
+    # is a long value, so it is matched glued to other letters too.
+    with holding(HeldSecrets(["ab\xadcd\xadefg"])):
+        logged = redact("loginXab​cdefgY")
+    assert "abcdefg" not in logged
+
+
+def test_a_held_value_with_a_hidden_character_and_a_line_break_is_found_in_a_log() -> None:
+    # MCParr's own log keeps line breaks: the value is found with only the hidden one taken out.
+    with holding(HeldSecrets(["fake​pw\nline-2-secret"])):
+        logged = redact("got fake‌pw\nline-2-secret back")
+    assert "line-2-secret" not in logged

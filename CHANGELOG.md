@@ -8,11 +8,12 @@ heading to the next, as the notes of that version's GitHub Release.
 - **A secret split by an invisible character is removed** (#167). The redactor ran before the fence
   removed zero-width, format and control characters, so a secret with such a character inside the
   word that gives it its shape (an announce URL's `announce`, a `passkey=` or `password=`) passed
-  it, and came out of the fence whole. The redactor now removes those characters first, as the
-  fence will, and then finds held values, each also in its cleaned form, so a held value that holds
-  or overlaps another leaves no part of it. A line break did the same where the
-  fence turns it into a space (`Bearer`, then a line break, then the token): text bound for a fence
-  is now redacted as that one line. MCParr's own log keeps a record's lines.
+  it, and came out of the fence whole. The redactor now removes those characters before it matches
+  a shape, and finds held values both as written and with those characters taken out, so neither
+  a held value with one inside it nor one that holds or overlaps another leaves a part behind,
+  also where a kind removes held values before it shortens a path. A line break did the same where
+  the fence turns it into a space (`Bearer`, then a line break, then the token): text bound for a
+  fence is now redacted as that one line. MCParr's own log keeps a record's lines.
 - **Renaming a qBittorrent instance no longer lets a rejected login be tried again** (#166). A
   rejected login was found by the instance's name and the credential, so after a rename MCParr sent
   one more login with a credential qBittorrent had already rejected (PRD R1). It is now found by the
