@@ -16,6 +16,10 @@ heading to the next, as the notes of that version's GitHub Release.
 - **An answer nested too deeply to parse is "not JSON", not an internal error** (#163). A
   service's answer, a qbit_manage log line or a request body nested past Python's recursion limit
   raised `RecursionError` where a parse error was handled.
+- **Saving the tool switches needs both `default` and `overrides`** (#23). A `PUT /api/v1/tools`
+  that left `default` out set it to enabled, and one that left `overrides` out dropped every
+  override, either of which could switch tools on. A request missing either is now refused and
+  nothing is written. The interface always sends both.
 - **Maintainerr: no error on a date near the year 9999, and a quality-profile change shows as at
   once** (#59). `maintainerr_pending` failed with an internal error when an item's `addDate` plus
   the window passed the end of the calendar; that item's `due` is now null. `maintainerr_collections`
