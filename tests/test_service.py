@@ -22,8 +22,8 @@ from mcparr.db import Database
 from mcparr.health import Health, Severity
 from mcparr.kinds.common import message
 from mcparr.runtime import Runtime, load_runtime
-from mcparr.safety.redact import REDACTED
-from mcparr.service import MAX_RESULT_BYTES, McpService
+from mcparr.safety.redact import REDACTED, HeldSecrets
+from mcparr.service import MAX_RESULT_BYTES, McpService, field_names
 from mcparr.tools.registry import (
     STRUCTURED_HEADING,
     ToolError,
@@ -31,6 +31,7 @@ from mcparr.tools.registry import (
     ToolItem,
     ToolOutput,
 )
+from mcparr.tools.stack import StackHealth
 
 pytestmark = pytest.mark.anyio
 
@@ -678,6 +679,46 @@ async def test_a_held_key_in_a_tool_error_is_not_returned(setup: Setup) -> None:
     assert result.is_error
     assert_no_key(result)
     assert REDACTED in result.content[0].text  # type: ignore[union-attr]
+
+
+class Versioned(ToolOutput):
+    instance: str
+    zeta_version: str
+    rows: list[dict[str, int]]
+
+    def text(self) -> str:
+        return self.zeta_version
+
+
+def hold(setup: Setup, *values: str) -> None:
+    """Make the service hold ``values`` as well, as a stored user name is held."""
+    held = [*setup.service.runtime.held_values(), *values]
+    setup.service._held_from = setup.service.runtime
+    setup.service._held_secrets = HeldSecrets(held)
+
+
+async def test_a_short_held_value_in_a_field_name_does_not_refuse_the_result(setup: Setup) -> None:
+    # A held user name that is a word of the result's own field name (#143): the field name is
+    # MCParr's text and stays; the value and an app's key that hold the word are still scrubbed.
+    async def versioned(context: Any, arguments: Any) -> Versioned:
+        return Versioned(instance="main", zeta_version="zeta 1.0", rows=[{"zeta_count": 2}])
+
+    swap(setup, "fakearr_status", run=versioned, output_model=Versioned)
+    hold(setup, "zeta")
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {"instance": "main"})
+    assert not result.is_error
+    assert result.structured_content == {
+        "instance": "main",
+        "zeta_version": f"{REDACTED} 1.0",
+        "rows": [{f"{REDACTED}_count": 2}],
+    }
+
+
+def test_field_names_reach_into_nested_models() -> None:
+    names = field_names(StackHealth)
+    assert {"mcparr_version", "instances", "state", "detail", "messages"} <= names
+    assert field_names(Versioned) == {"instance", "zeta_version", "rows"}
 
 
 class Pinned(ToolOutput):
