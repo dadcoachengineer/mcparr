@@ -99,15 +99,24 @@ class ListenError(Exception):
 def listen(bind: str, port: int) -> socket.socket:
     """A socket bound to the server's address and port, opened before uvicorn starts so a port in
     use is one line and exit code 2, not uvicorn's exit inside a task group (#12)."""
-    family = socket.AF_INET6 if ipaddress.ip_address(bind).version == 6 else socket.AF_INET
-    sock = socket.socket(family, socket.SOCK_STREAM)
+    ipv6 = ipaddress.ip_address(bind).version == 6
+    sock: socket.socket | None = None
     try:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock = socket.socket(socket.AF_INET6 if ipv6 else socket.AF_INET, socket.SOCK_STREAM)
+        # As asyncio set them when uvicorn bound the port itself: reuse only where it cannot take
+        # a port another process holds, and an IPv6 address (``::`` too) that is IPv6 only.
+        if os.name == "posix":
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if ipv6:
+            sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
         sock.bind((bind, port))
     except OSError as error:
-        sock.close()
+        if sock is not None:
+            sock.close()
         reason = error.strerror or type(error).__name__
-        raise ListenError(f"cannot listen on {bind} port {port}: {reason}") from None
+        # The address is the operator's own, but an IPv6 scope can hold any character.
+        shown = "".join(c if c.isprintable() else f"\\x{ord(c):02x}" for c in bind)
+        raise ListenError(f"cannot listen on {shown} port {port}: {reason}") from None
     return sock
 
 

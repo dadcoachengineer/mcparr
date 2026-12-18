@@ -21,6 +21,7 @@ from mcp.client.streamable_http import streamable_http_client
 
 from mcparr.applog import REFUSAL_LOG_SECONDS
 from mcparr.cli import (
+    ListenError,
     bind_described,
     listen,
     main,
@@ -433,6 +434,35 @@ def test_listen_opens_an_ipv6_socket_for_an_ipv6_address() -> None:
         pytest.skip("this machine has no IPv6 loopback")
     with listen("::1", 0) as sock:
         assert sock.family == socket.AF_INET6
+        # IPv6 only, as asyncio made it when uvicorn bound the port: an IPv4 client of ``::``
+        # would arrive as ::ffff:a.b.c.d and miss an IPv4 trusted proxy (#12).
+        assert sock.getsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY) == 1
+
+
+def test_a_quick_restart_can_reuse_the_port() -> None:
+    with listen("127.0.0.1", 0) as sock:
+        assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR) != 0
+
+
+def test_a_socket_that_cannot_be_made_is_a_listen_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    # An IPv6 bind on a host without IPv6: not "data directory ...: OSError" from main.
+    def refuse(*args: object) -> socket.socket:
+        raise OSError(97, "Address family not supported by protocol")
+
+    monkeypatch.setattr(socket, "socket", refuse)
+    with pytest.raises(ListenError, match="cannot listen on :: port 9797: Address family"):
+        listen("::", 9797)
+
+
+def test_the_listen_error_is_one_line_whatever_the_scope(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*args: object) -> socket.socket:
+        raise OSError(99, "Cannot assign requested address")
+
+    monkeypatch.setattr(socket, "socket", refuse)
+    with pytest.raises(ListenError) as raised:
+        listen("2001:db8::1%eth\n0", 9797)
+    assert "\n" not in str(raised.value)
+    assert "2001:db8::1%eth\\x0a0" in str(raised.value)
 
 
 @pytest.mark.parametrize(

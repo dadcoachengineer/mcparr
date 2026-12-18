@@ -43,7 +43,7 @@ heading to the next, as the notes of that version's GitHub Release.
   when the judged report holds the warning, and the text form says so beside the file. Such a
   file is still listed; a check judged before this version has it null until its next check.
 - **A port in use ends the start with one line, and the startup line names no address** (#12).
-  The server opens its port before anything else, so a port in use prints
+  The server opens its port before it logs or starts anything, so a port in use prints
   `mcparr: cannot listen on <address> port <port>: <reason>` and exits with code 2, in place of
   a long traceback. The log's startup line said `serving on [REDACTED-IP] port …`, since the log
   removes IP addresses; it now says in words which addresses it listens on and where that came
