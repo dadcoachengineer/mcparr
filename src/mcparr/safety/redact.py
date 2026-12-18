@@ -288,9 +288,11 @@ class HeldSecrets:
     def trim_start(self, text: str, *, least: int) -> str:
         """``text`` without a first part, ``least`` characters or longer, that is the end of a
         held value: what is left of a value when text was cut, out of sight, before it began."""
+        # Whole values first: a trim must never bite into one that the cut left whole.
+        text = self.scrub(text)
         # A cut inside a character of the value leaves its bytes as U+FFFD before the rest.
         rest = text.lstrip(_UNREADABLE)
-        if self._pattern is None or len(rest) < least:
+        if self._pattern is None or len(rest) < least or rest.startswith(REDACTED):
             return text
         head, size = rest[:least], 0
         for form in self._forms:
@@ -304,9 +306,11 @@ class HeldSecrets:
     def trim_end(self, text: str, *, least: int) -> str:
         """``text`` without a last part, ``least`` characters or longer, that is the start of a
         held value: what is left of a value when text was cut, out of sight, after it ended."""
+        # Whole values first: a trim must never bite into one that the cut left whole.
+        text = self.scrub(text)
         # A cut inside a character of the value leaves its bytes as U+FFFD after the start.
         rest = text.rstrip(_UNREADABLE)
-        if self._pattern is None or len(rest) < least:
+        if self._pattern is None or len(rest) < least or rest.endswith(REDACTED):
             return text
         tail, size = rest[-least:], 0
         for form in self._forms:

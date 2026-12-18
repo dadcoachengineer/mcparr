@@ -223,8 +223,9 @@ def test_a_trim_takes_the_longest_part_in_any_form_and_never_a_whole_value() -> 
     encoded = quote(AWKWARD, safe="")
     assert held.trim_start(encoded[3:] + " x", least=3) == f"{REDACTED} x"
     assert held.trim_end("x " + encoded[:-3], least=3) == f"x {REDACTED}"
-    assert held.trim_start(PLAIN + " x", least=3) == PLAIN + " x"  # whole: for scrub to remove
-    assert held.trim_end("x " + PLAIN, least=3) == "x " + PLAIN
+    # A whole value at the edge goes whole, never bitten into.
+    assert held.trim_start(PLAIN + " x", least=3) == f"{REDACTED} x"
+    assert held.trim_end("x " + PLAIN, least=3) == f"x {REDACTED}"
     assert HeldSecrets([]).trim_end("x " + PLAIN[:5], least=1) == "x " + PLAIN[:5]
 
 
@@ -257,3 +258,14 @@ def test_scrub_held_applies_only_while_holding() -> None:
     assert scrub_held(f"a {PLAIN} b") == f"a {PLAIN} b"
     with holding(HeldSecrets([PLAIN])):
         assert scrub_held(f"a {PLAIN} b") == f"a {REDACTED} b"
+
+
+def test_a_whole_value_at_an_edge_is_never_bitten_into_by_another() -> None:
+    # The cut fell at the end of a whole value, and another held form starts with its last
+    # character (here its own lower case): only the whole value goes, nothing of it stays.
+    value = "Zq7-fake-pass-0000Z"
+    held = HeldSecrets([value, "0fake0api0key0000000"])
+    assert held.trim_end(f"x {value}", least=1) == f"x {REDACTED}"
+    # A line that starts with a whole value, where another ends with its first 3 characters.
+    held = HeldSecrets(["fake-api-key-zz-0001", "user-xx-fak"])
+    assert held.trim_start("fake-api-key-zz-0001 end", least=3) == f"{REDACTED} end"

@@ -788,6 +788,9 @@ def test_partial_frames_are_joined_per_stream_in_the_place_of_their_first_part()
 def test_a_first_line_that_starts_with_a_values_end_loses_it(tty: bool) -> None:
     # The first message of an answer may be the rest of a line Docker split before it began.
     rest = STAMP_A + HELD_PASSWORD[5:].encode() + b" end\n"
+    assert logs_of(STAMP_A + HELD_PASSWORD[-3:].encode() + b" end\n", tty=True) == [
+        f"<<untrusted:docker.log.line>>{REDACTED} end<</>>"  # three characters are enough
+    ]
     again = STAMP_B + HELD_PASSWORD[5:].encode() + b" again\n"
     body = rest + again if tty else frame(1, rest) + frame(1, again)
     first, second = logs_of(body, tty=tty)
@@ -830,6 +833,15 @@ def test_a_health_output_docker_cut_in_a_value_loses_its_first_part(split: int) 
     run = ("0123456789abcdef" * 300)[: dk.MAX_HEALTH_OUTPUT_BYTES - split - 1]
     output = f"{run} {HELD_PASSWORD[:split]}..."
     assert check(output) == f"<<untrusted:docker.health.output>>{REDACTED} {REDACTED}...<</>>"
+
+
+def test_a_health_output_cut_at_the_end_of_a_whole_value_loses_all_of_it() -> None:
+    value = "Zq7-fake-pass-0000z"  # its last character starts its own upper-case form
+    run = ("0123456789abcdef" * 300)[: dk.MAX_HEALTH_OUTPUT_BYTES - len(value) - 1]
+    entry = {"End": "2026-12-16T10:00:00Z", "ExitCode": 1, "Output": f"{run} {value}..."}
+    with holding(HeldSecrets([value])):
+        _, _, [found] = dk._health({"Status": "unhealthy", "Log": [entry]})
+    assert found.output == f"<<untrusted:docker.health.output>>{REDACTED} {REDACTED}...<</>>"
 
 
 def test_a_health_output_docker_did_not_cut_is_left_whole() -> None:
