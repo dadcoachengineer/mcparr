@@ -711,12 +711,14 @@ async def test_a_row_it_cannot_read_is_counted_once_a_call() -> None:
     assert found.rows_unreadable == 1
 
 
-async def test_the_page_a_pass_stepped_back_from_is_taken_on_the_next_call() -> None:
+async def test_the_page_a_call_stepped_back_from_is_checked_again_on_the_next_call() -> None:
+    # More files may leave between calls: only the call that read every row above takes it as it
+    # is, so where a pass stepped back is never kept, nor read back if a store holds one.
     tdarr = many(60)
     memory = DictMemory()
-    # A pass that stepped back from row 30 when its call ended: the next call takes that page.
     memory.kept["progress"] = json.dumps(
         {"offset": 40, "newest": 1766000000000, "last": 1765999980000, "back": 30}
     )
     await scan(tdarr, memory, files=50)
-    assert tdarr.pages[:2] == [(30, td.HEALTHY_PAGE), (40, td.HEALTHY_PAGE)]
+    assert tdarr.pages[:2] == [(30, td.HEALTHY_PAGE), (10, td.HEALTHY_PAGE)]
+    assert "back" not in json.loads(memory.kept["progress"])

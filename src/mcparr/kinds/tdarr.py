@@ -1424,8 +1424,8 @@ def _suspect(
 class _Scan:
     """Where the pass through the healthy table is, kept in the tool's memory between calls and
     taken only from Tdarr's answers: the row offset to read next, the newest check date the pass
-    started from, the check date and footprint id of the last row it went past, and the page it
-    last stepped back from."""
+    started from, and the check date and footprint id of the last row it went past; and, for one
+    call only, the page it last stepped back from."""
 
     offset: int = 0
     newest: int | None = None
@@ -1435,12 +1435,7 @@ class _Scan:
     done: bool = False
 
     def kept(self) -> dict[str, int | str]:
-        found = {
-            "offset": self.offset,
-            "newest": self.newest,
-            "last": self.last,
-            "back": self.back,
-        }
+        found = {"offset": self.offset, "newest": self.newest, "last": self.last}
         kept: dict[str, int | str] = {k: v for k, v in found.items() if v is not None}
         if self.after is not None:
             kept["after"] = self.after
@@ -1450,8 +1445,9 @@ class _Scan:
         """Whether the page read from ``start`` begins after the last row this pass went by, so
         rows between may be unread: more files left the table above it than the overlap covers.
         The page is fine when it holds that row, or begins at a row checked later than it, or is
-        the page the pass last stepped back from: the pass has come back to it reading every row
-        above, so it goes on even past rows it cannot place (no id, or tied dates)."""
+        the page this call last stepped back from: the call has come back to it reading every row
+        above, so it goes on even past rows it cannot place (no id, or tied dates). That holds
+        for one call only: between calls more files can leave, so it is never kept."""
         if start == 0 or start == self.back or (self.last is None and self.after is None):
             return False
         if not rows:
@@ -1480,7 +1476,6 @@ def _pass_of(value: object) -> _Scan:
         _check_date({"lastHealthCheckDate": found.get("newest")}),
         _check_date({"lastHealthCheckDate": found.get("last")}),
         _id(found.get("after")),
-        _row_number(found.get("back")),
     )
 
 
@@ -1565,7 +1560,7 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
                     stopped = True
                     break
                 entry = _entry(row, date, job, decoded, reason)
-                ahead = _Scan(scan.offset + 1, scan.newest, date, footprint, scan.back)
+                ahead = _Scan(scan.offset + 1, scan.newest, date, footprint)
                 try:
                     await memory.write(
                         {f"{_FILE_KEY}{footprint}": entry, _PROGRESS_KEY: ahead.kept()}
