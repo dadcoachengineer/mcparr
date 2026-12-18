@@ -645,7 +645,8 @@ async def _save_general(request: Request, state: WebState) -> Response:
                 500, f"the change could not be written: {type(error).__name__}; see MCParr's log"
             ) from None
         written = dataclasses.replace(ws, raw=raw, config=config)
-        # A shorter time, or 0, takes the old credential values it ends off the disk now (#148).
+        # 0 takes every old credential value off the disk now (#148). A shorter time does not:
+        # each value's time was fixed when it was stored, and the hourly prune takes it off.
         try:
             prune_retired(
                 state.data_dir, now=time.time(), days=config.server.changed_credentials_held_days

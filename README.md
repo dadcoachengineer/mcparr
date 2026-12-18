@@ -154,14 +154,21 @@ The interface's Instances page edits `config.yaml` and the credential file for y
   still hold it, as a failed login written before the change. An old stored value is kept in the
   credential file until then, so it survives a restart, and the hourly prune then removes it from
   the file; an old value from an environment variable or a file is kept in memory only, so a restart
-  (an upgrade, say) ends its hold. Renaming an instance keeps its old values (a change to
-  `config.yaml` that removes one instance and adds another of the same app is taken for a rename, so
-  its old values held in memory move to the new one); deleting it on the Instances page drops them
-  at once (an instance removed by editing `config.yaml` keeps its stored ones until their time).
+  (an upgrade, say) ends its hold. Renaming an instance keeps its old values. A change to
+  `config.yaml` that removes instances and adds others is read as renames, so old values held in
+  memory move to the new name: a removed and an added instance of the same app at the same address
+  are paired when they are the only such pair, then, if exactly one removed and one added instance
+  are left and they are of the same app, those two. Deleting an instance on the Instances page drops
+  its old values at once (an instance removed by editing `config.yaml` keeps its stored ones until
+  their time).
   Setting 0 under Settings, General removes every old value from the credential file at once. At
   most 16 are kept per instance, and fewer if the credential file would otherwise grow past the 64
   KiB MCParr reads, those held shortest dropped first; a value too long for the file at all is
-  refused. Old values are never sent to an app.
+  refused. Old values are never sent to an app. Expired values leave the file when an instance or
+  the general settings are saved, and at the hourly prune of the server process; deleting an
+  instance or rotating the MCP token does not prune the others', and a deployment that only runs
+  `mcparr --stdio` has no hourly prune, so expired values stay in its file (no longer held after a
+  restart) until a save in the interface.
 - The form has two modes, switched by **Show advanced** on the Instances page and kept in the
   browser. **Basic**, the default, shows each credential as one labelled field (API key, or user
   name and password) whose value MCParr stores; an optional field left empty stays not set, or,

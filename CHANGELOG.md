@@ -15,6 +15,12 @@ heading to the next, as the notes of that version's GitHub Release.
   scan reads only newer checks. It says how many files it could not judge, and why, and how many
   requests each call sent. Request rules can now pin a JSON array to one exact value, compared with
   each value's type, and PRD R1 says so.
+- **Old credential values: follow-ups** (#157). A credential file nested too deeply to parse is
+  refused as invalid instead of stopping the server's hourly prune. Of old values held until the
+  same second, the one just replaced is now kept longest when the file must shrink. The Settings
+  hint says an old value can be dropped before its time (at most 16 an instance, and fewer if the
+  file would grow too large), and the README states how renames are recognised and when expired
+  values leave the file.
 - **A map keyed by fixed values keeps its keys** (#154). Where a tool's result has a map whose keys
   can only be a `Literal` or an enum's values, a key that is one of them is kept when a held value
   equals it, as fixed values already were (#145). Before, the key was cleaned, the result no

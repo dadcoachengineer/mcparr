@@ -104,7 +104,7 @@ def new_mcp_token(credentials: CredentialFile) -> tuple[str, CredentialFile]:
 def _parse(raw: bytes) -> CredentialFile:
     try:
         data = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise CredentialError("credential file is not valid JSON") from None
     version = data.get("version") if isinstance(data, dict) else None
     if not isinstance(data, dict) or type(version) is not int or version != _FORMAT_VERSION:
@@ -381,19 +381,20 @@ def without_retired(credentials: CredentialFile, name: str) -> CredentialFile:
 
 def _fitted(credentials: CredentialFile) -> tuple[CredentialFile, int]:
     """``credentials`` without the old values held shortest, as few as it takes for the file to
-    be no larger than the reader accepts, and how many were dropped (#148)."""
+    be no larger than the reader accepts, and how many were dropped (#148). Of values held
+    until the same time, an instance's later one goes first: its values are newest first."""
     order = sorted(
         (
-            (name, value, until)
+            (name, value, until, -place)
             for name, values in credentials.retired.items()
-            for value, until in values.items()
+            for place, (value, until) in enumerate(values.items())
         ),
-        key=lambda entry: entry[2],
+        key=lambda entry: (entry[2], entry[3]),
     )
     retired = {name: dict(values) for name, values in credentials.retired.items()}
     fitted, dropped = credentials, 0
     while len(_serialize(fitted)) > _MAX_FILE_BYTES and dropped < len(order):
-        name, value, _ = order[dropped]
+        name, value, _, _ = order[dropped]
         del retired[name][value]
         dropped += 1
         fitted = dataclasses.replace(credentials, retired=retired)
