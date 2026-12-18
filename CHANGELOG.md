@@ -12,6 +12,11 @@ heading to the next, as the notes of that version's GitHub Release.
 - **A withheld login says the credential was rejected, by this or another instance** (#173). Since
   0.2.5 a rejection is found by the credential alone, so an instance can be blocked by a rejection
   another instance recorded; the message no longer says its own login was rejected.
+- **MCParr's own log keeps its time, level and logger name** (#195). Since 0.2.5 held values are
+  removed from the log outside tool calls too, but from the whole formatted line, so a held value
+  that was also a word of a logger's name hid that name on every line. Only the message and the
+  exception and stack text are redacted now; a held value that is a word of a message is still
+  removed there.
 
 ## 0.2.5
 

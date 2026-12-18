@@ -10,6 +10,7 @@ import pytest
 from mcparr.applog import configure_logging
 from mcparr.db import Database
 from mcparr.health import Health, Severity
+from mcparr.safety import redact
 
 
 @pytest.fixture
@@ -125,3 +126,42 @@ def test_other_libraries_warnings_are_redacted_on_the_console(db: Database) -> N
 def test_a_stdio_process_cannot_log_to_stdout(db: Database) -> None:
     with pytest.raises(ValueError, match="standard output"):
         configure_logging(db, process="stdio-1", level="info", stdio=True, stream=sys.stdout)
+
+
+def test_a_held_value_hides_text_but_not_the_formats_own_fields(db: Database) -> None:
+    # #195: a held value that is also the logger's name is removed from the message and the
+    # exception text, and the line keeps its logger name, level and time.
+    stream = io.StringIO()
+    logger = configure_logging(db, process="server", level="info", stdio=False, stream=stream)
+    redact.hold_for_process(redact.HeldSecrets(["fixture-held-name"]))
+    child = logger.getChild("fixture-held-name")
+    try:
+        raise ValueError("refused for fixture-held-name")
+    except ValueError:
+        child.exception("connected as %s", "fixture-held-name", stack_info=True)
+    out = stream.getvalue()
+    first = out.splitlines()[0]
+    assert " ERROR mcparr.fixture-held-name: connected as [REDACTED]" in first
+    assert "refused for [REDACTED]" in out
+    assert out.count("fixture-held-name") == 1
+    [record] = db.logs_after()
+    assert record.logger == "mcparr.fixture-held-name"
+    assert record.message.startswith("connected as [REDACTED]")
+    assert "refused for [REDACTED]" in record.message
+
+
+def test_formatting_leaves_the_record_as_it_was(db: Database) -> None:
+    # Every handler formats the same record, so redacting for one must not change it for the next.
+    seen: list[tuple[object, object]] = []
+
+    class Spy(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            seen.append((record.msg, record.args))
+
+    logger = configure_logging(
+        db, process="server", level="info", stdio=False, stream=io.StringIO()
+    )
+    redact.hold_for_process(redact.HeldSecrets(["fixture-held-name"]))
+    logger.addHandler(Spy())
+    logger.info("as %s", "fixture-held-name")
+    assert seen == [("as %s", ("fixture-held-name",))]
