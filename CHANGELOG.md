@@ -16,6 +16,10 @@ heading to the next, as the notes of that version's GitHub Release.
 - **An answer nested too deeply to parse is "not JSON", not an internal error** (#163). A
   service's answer, a qbit_manage log line or a request body nested past Python's recursion limit
   raised `RecursionError` where a parse error was handled.
+- **Saving the tool switches needs both `default` and `overrides`** (#23). A `PUT /api/v1/tools`
+  that left `default` out set it to enabled, and one that left `overrides` out dropped every
+  override, either of which could switch tools on. A request missing either is now refused and
+  nothing is written. The interface always sends both.
 
 ## 0.2.4
 

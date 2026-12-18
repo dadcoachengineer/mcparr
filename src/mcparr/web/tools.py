@@ -80,16 +80,20 @@ def _setting(value: object, what: str) -> str:
 
 
 def plan_tools(ws: Workspace, data: object) -> Config:
-    """The config with ``data`` (``{"default": ..., "overrides": {tool: ...}}``) as its switches."""
-    if not isinstance(data, dict) or set(data) - {"default", "overrides"}:
-        raise InstanceError(400, "tools is an object with default and overrides")
-    overrides = data.get("overrides", {})
+    """The config with ``data`` (``{"default": ..., "overrides": {tool: ...}}``) as its switches.
+
+    Both fields are required: a missing one is refused, not filled in, since filling in ``enabled``
+    or no overrides would switch tools on that the administrator had off (R6, #23).
+    """
+    if not isinstance(data, dict) or set(data) != {"default", "overrides"}:
+        raise InstanceError(400, "tools is an object with default and overrides, both required")
+    overrides = data["overrides"]
     if not isinstance(overrides, dict):
         raise InstanceError(400, "overrides must be an object")
     if len(overrides) > MAX_OVERRIDES:
         raise InstanceError(400, f"at most {MAX_OVERRIDES} overrides")
     section = {
-        "default": _setting(data.get("default", ToolDefault.ENABLED.value), "default"),
+        "default": _setting(data["default"], "default"),
         "overrides": {str(k): _setting(v, f"overrides.{k}") for k, v in overrides.items()},
     }
     document = config_document(ws.config)
