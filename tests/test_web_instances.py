@@ -21,7 +21,7 @@ from fake_kinds import FAKE_SERVICE_KINDS
 from mcparr import files
 from mcparr.cli import tool_names
 from mcparr.config import CONFIG_FILE
-from mcparr.credentials import CREDENTIAL_FILE, open_credential_file
+from mcparr.credentials import CREDENTIAL_FILE, open_credential_file, save_credential_file
 from mcparr.db import Database
 from mcparr.health import Health
 from mcparr.http import HttpApp
@@ -29,7 +29,7 @@ from mcparr.kinds import KINDS
 from mcparr.runtime import Runtime, load_runtime
 from mcparr.service import McpService
 from mcparr.tools.stack import ProbeResult
-from mcparr.web import auth
+from mcparr.web import api, auth
 from mcparr.web import instances as inst
 from mcparr.web.api import (
     TEST_LIMIT_PER_CLIENT,
@@ -596,8 +596,53 @@ def test_the_written_document_round_trips(site: Site) -> None:
         b"  credential:\n    api_key: {file: /run/secrets/key, format: dotenv, key: KEY}\n"
     )
     config = inst.parse_bytes(raw, FAKE_SERVICE_KINDS, TOOLS)
-    written = inst.write_config(site.data_dir, config, raw)
+    written = inst.write_config(site.data_dir, config, inst.read_config_bytes(site.data_dir))
     assert inst.parse_bytes(written, FAKE_SERVICE_KINDS, TOOLS) == config
+
+
+def test_a_hand_edit_since_the_read_is_kept_and_the_write_refused(site: Site) -> None:
+    # #23: the file is compared with what the change was planned against just before it is
+    # replaced, so a hand edit in between is not overwritten, and no backup is written over.
+    path = site.data_dir / CONFIG_FILE
+    path.write_bytes(b"server:\n  port: 9797\n")
+    planned = inst.read_config_bytes(site.data_dir)
+    config = inst.parse_bytes(planned, FAKE_SERVICE_KINDS, TOOLS)
+    path.write_bytes(b"server:\n  port: 9798\n")
+    with pytest.raises(inst.InstanceError) as refused:
+        inst.write_config(site.data_dir, config, planned)
+    assert refused.value.status == 409
+    assert path.read_bytes() == b"server:\n  port: 9798\n"
+    assert not (site.data_dir / inst.BACKUP_FILE).exists()
+
+
+async def test_a_hand_edit_during_a_save_writes_nothing(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The edit lands after the save read config.yaml and before it writes: no credential file
+    # is written either, so no stored value is left without its config (#20, #23).
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        stored = site.stored()
+        rev = await revision(c)
+        edited = (site.data_dir / CONFIG_FILE).read_text() + "# a hand edit\n"
+        checked = inst.check_references
+
+        def edit_then_check(*args: Any) -> None:
+            (site.data_dir / CONFIG_FILE).write_text(edited)
+            checked(*args)
+
+        monkeypatch.setattr(inst, "check_references", edit_then_check)
+        response = await c.post(
+            "/api/v1/instances",
+            json={
+                "revision": rev,
+                "instance": arr("second", value="fake-second-0004"),
+                "password": PASSWORD,
+            },
+        )
+    assert response.status_code == 409
+    assert (site.data_dir / CONFIG_FILE).read_text() == edited
+    assert site.stored() == stored
 
 
 # --- the draft parser ---------------------------------------------------------------------------
@@ -1121,3 +1166,150 @@ async def test_a_rename_too_long_to_write_beside_the_old_name_is_refused(site: S
     assert refused.status_code == 422
     assert "too large" in refused.json()["error"]
     assert (site.data_dir / CREDENTIAL_FILE).read_bytes() == before
+
+
+def _fail(*args: Any, **kwargs: Any) -> bytes:
+    raise OSError(28, "No space left on device")
+
+
+async def test_a_failed_create_leaves_no_stored_value_behind(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #20: the credential file is written first; when config.yaml then cannot be, it is put
+    # back, so the new value is not kept with no instance.
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        before = (site.data_dir / CREDENTIAL_FILE).read_bytes()
+        monkeypatch.setattr(inst, "write_config", _fail)
+        failed = await create(c, arr("ghost", value="fake-ghost-0005"), password=PASSWORD)
+    assert failed.status_code == 500
+    assert (site.data_dir / CREDENTIAL_FILE).read_bytes() == before
+
+
+async def test_a_hand_edit_during_the_write_leaves_no_stored_value_behind(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The edit lands after the credential file is written and before config.yaml is replaced:
+    # write_config's own check refuses it, and the credential file is put back (#20, #23).
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        before = (site.data_dir / CREDENTIAL_FILE).read_bytes()
+        edited = (site.data_dir / CONFIG_FILE).read_text() + "# a hand edit\n"
+        saved = save_credential_file
+
+        def save_then_edit(*args: Any) -> None:
+            saved(*args)
+            (site.data_dir / CONFIG_FILE).write_text(edited)
+
+        monkeypatch.setattr(api, "save_credential_file", save_then_edit)
+        response = await create(c, arr("ghost", value="fake-ghost-0005"), password=PASSWORD)
+    assert response.status_code == 409
+    assert (site.data_dir / CONFIG_FILE).read_text() == edited
+    assert (site.data_dir / CREDENTIAL_FILE).read_bytes() == before
+
+
+async def test_a_replaced_value_is_held_whatever_step_fails(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # R4: the interim file holds the value it replaces, so when config.yaml cannot be written
+    # and the credential file cannot be put back either, the old value is still removed.
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        saved = save_credential_file
+        calls: list[int] = []
+
+        def first_only(*args: Any) -> None:
+            calls.append(1)
+            if len(calls) > 1:
+                raise OSError(28, "No space left on device")
+            saved(*args)
+
+        monkeypatch.setattr(api, "save_credential_file", first_only)
+        monkeypatch.setattr(inst, "write_config", _fail)
+        response = await c.put(
+            "/api/v1/instances/main",
+            json={
+                "revision": await revision(c),
+                "instance": arr(value="fake-new-key-0005"),
+                "password": PASSWORD,
+            },
+        )
+    assert response.status_code == 500
+    assert len(calls) == 2
+    assert site.stored()["main"] == {"api_key": "fake-new-key-0005"}
+    assert SECRET in site.runtime().held_values()
+
+
+async def test_an_instance_removed_by_hand_keeps_its_stored_value(site: Site) -> None:
+    # A save of another instance leaves it alone: restoring the entry brings the instance back.
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        await create(c, arr("other", value="fake-other-0006"), password=PASSWORD)
+        full = (site.data_dir / CONFIG_FILE).read_text()
+        config = site.config()
+        config["instances"] = [i for i in config["instances"] if i["name"] != "other"]
+        (site.data_dir / CONFIG_FILE).write_text(yaml.safe_dump(config))
+        saved = await c.put(
+            "/api/v1/instances/main",
+            json={"revision": await revision(c), "instance": arr(value=None)},
+        )
+    assert saved.status_code == 200
+    assert site.stored()["other"] == {"api_key": "fake-other-0006"}
+    (site.data_dir / CONFIG_FILE).write_text(full)
+    assert site.runtime().credentials_for("other", site.db) == {"api_key": "fake-other-0006"}
+
+
+async def test_a_save_that_stores_nothing_new_still_drops_expired_values(site: Site) -> None:
+    # #148: a save writes the credential file when only its old values change.
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        await c.put(
+            "/api/v1/instances/main",
+            json={
+                "revision": await revision(c),
+                "instance": arr(value="fake-new-key-0005"),
+                "password": PASSWORD,
+            },
+        )
+        path = site.data_dir / CREDENTIAL_FILE
+        data = json.loads(path.read_text())
+        data["retired"]["main"][0]["until"] = 1000
+        path.write_text(json.dumps(data))
+        saved = await c.put(
+            "/api/v1/instances/main",
+            json={"revision": await revision(c), "instance": arr(value=None, enabled=False)},
+        )
+    assert saved.status_code == 200
+    assert retired(site) == {}
+
+
+async def test_a_failure_after_the_config_is_written_keeps_both_values(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A rename with a new value whose last credential write fails: the config names the new
+    # instance, which resolves; the old value is still stored, so still removed from answers.
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        rev = await revision(c)
+        calls: list[int] = []
+
+        def first_only(*args: Any) -> None:
+            calls.append(1)
+            if len(calls) > 1:
+                raise OSError(28, "No space left on device")
+            save_credential_file(*args)
+
+        monkeypatch.setattr(api, "save_credential_file", first_only)
+        response = await c.put(
+            "/api/v1/instances/main",
+            json={
+                "revision": rev,
+                "instance": arr("renamed", value="fake-new-key-0005"),
+                "password": PASSWORD,
+            },
+        )
+    assert response.status_code == 500
+    assert [i["name"] for i in site.config()["instances"]] == ["renamed"]
+    runtime = site.runtime()
+    assert runtime.credentials_for("renamed", site.db) == {"api_key": "fake-new-key-0005"}
+    assert SECRET in runtime.held_values()
