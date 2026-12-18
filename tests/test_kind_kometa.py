@@ -673,8 +673,31 @@ async def test_a_summary_at_the_first_record_read_is_read(tmp_path: Path) -> Non
 async def test_too_many_stuck_reads_is_an_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # #186: with every place taken by reads waiting on their mounts, the tool fails at once.
+    # #186: with every read place taken, the tool fails at once.
     monkeypatch.setattr(files, "_reads", threading.BoundedSemaphore(1))
     files._reads.acquire()
+    with pytest.raises(ToolError, match="FileReadsStuckError"):
+        await last_run(folder(tmp_path, under_way()))
+
+
+class _Places:
+    """A stand-in for the read places that grants ``count`` reads and then refuses."""
+
+    def __init__(self, count: int) -> None:
+        self.count = count
+
+    def acquire(self, blocking: bool = True) -> bool:
+        self.count -= 1
+        return self.count >= 0
+
+    def release(self) -> None:
+        pass
+
+
+async def test_the_previous_log_is_read_through_the_capped_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #186: meta.log's tail and head are read, then meta-1.log is the third read.
+    monkeypatch.setattr(files, "_reads", _Places(2))
     with pytest.raises(ToolError, match="FileReadsStuckError"):
         await last_run(folder(tmp_path, under_way()))

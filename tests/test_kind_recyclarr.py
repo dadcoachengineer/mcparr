@@ -729,7 +729,7 @@ async def test_newest_is_by_the_time_in_the_name(tmp_path: Path) -> None:
 async def test_too_many_stuck_reads_is_an_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # #186: with every place taken by reads waiting on their mounts, the tool fails at once.
+    # #186: with every read place taken, the tool fails at once.
     monkeypatch.setattr(file_reads, "_reads", threading.BoundedSemaphore(1))
     file_reads._reads.acquire()
     with pytest.raises(ToolError, match="FileReadsStuckError"):

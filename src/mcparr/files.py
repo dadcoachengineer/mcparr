@@ -26,7 +26,7 @@ class FileTooLargeError(ValueError):
 
 
 class FileReadsStuckError(OSError):
-    """Too many earlier file reads are still waiting on their mounts to start another."""
+    """Too many file reads are under way (some may wait on a hung mount) to start another."""
 
 
 # File reads that may run at once, across the process, counting reads whose call has ended but
@@ -45,7 +45,7 @@ async def read_in_thread[*Args, Result](read: Callable[[*Args], Result], *args: 
     once with :class:`FileReadsStuckError` rather than start another thread.
     """
     if not _reads.acquire(blocking=False):
-        raise FileReadsStuckError("too many file reads are waiting on their mounts")
+        raise FileReadsStuckError("too many file reads are under way")
     # Whichever comes first takes it: the thread, which then frees the place when it ends, or a
     # cancel before the thread started, which frees it here.
     claim = threading.Lock()

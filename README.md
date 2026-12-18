@@ -339,10 +339,11 @@ returned is redacted and then fenced as untrusted (R4, R5).
 Kinds that read files from a mount (qbit_manage, Kometa, Recyclarr and Calibre-Web's ingest folder)
 read in a worker thread that a tool call leaves behind when it ends: at the call's deadline (120
 seconds), the call is reported as timed out even if a hung network mount still holds the read. At
-most 8 such reads run at once across MCParr, counting those left behind; past that, a file kind's
-tool fails at once with `FileReadsStuckError` until a stuck mount answers or fails, while every other
-tool, the interface and MCParr's own work go on. A read left behind ends only when the mount does:
-mounting NFS `soft`, with a `timeo` and `retrans` you can wait out, bounds it (#72, #186).
+most 8 such reads run at once across MCParr, counting those under way and those left behind; past
+that, a file kind's tool fails at once with `FileReadsStuckError` until one ends, while every other
+tool and MCParr's own work go on. The interface's Test still waits on the mount (#190). A read left
+behind ends only when the mount does, and MCParr waits for it when it exits: mounting NFS `soft`,
+with a `timeo` and `retrans` you can wait out, bounds both (#72, #186).
 
 ## Development
 

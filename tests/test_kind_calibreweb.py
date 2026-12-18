@@ -740,7 +740,7 @@ async def test_the_test_button_checks_the_ingest_folder_after_the_probe(tmp_path
 async def test_too_many_stuck_reads_is_an_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # #186: with every place taken by reads waiting on their mounts, the tool fails at once.
+    # #186: with every read place taken, the tool fails at once.
     monkeypatch.setattr(files, "_reads", threading.BoundedSemaphore(1))
     files._reads.acquire()
     with pytest.raises(ToolError, match="FileReadsStuckError"):
