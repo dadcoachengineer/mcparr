@@ -1429,8 +1429,8 @@ async def test_the_short_text_gives_each_ratio_it_has() -> None:
     *lines, hint = found.text().splitlines()[1:]
     assert len(lines) == 2
     assert hint == (
-        "Each is a health check that did not decode the whole file, not proof of damage: "
-        "play the file to confirm."
+        "Each is a health check that decoded too few frames, not proof of damage: play "
+        "the file to confirm."
     )
     both, rate_only = sorted(lines, key=lambda line: "of the tag" not in line)
     assert "of the tag" in both

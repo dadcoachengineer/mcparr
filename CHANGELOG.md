@@ -9,11 +9,12 @@ heading to the next, as the notes of that version's GitHub Release.
   (qbit_manage, Kometa, Recyclarr, and Calibre-Web's ingest folder after its probe) in a shared
   worker thread with no deadline. It now checks them as a tool reads them (#186), and reports an
   error if they do not answer within 15 seconds.
-- **`tdarr_missing_video` words a suspect as an incomplete health check** (#188). A suspect is a
-  file whose latest successful health check decoded too few frames; a check that stopped early looks
-  the same as missing video, and in one installation the suspects played back played in full. The
-  tool's title, its descriptions, its text and the README now say so, and suggest playing the file
-  to confirm. The tool's name and fields are unchanged.
+- **`tdarr_missing_video` words a suspect as a short health check, not damaged media** (#188). A
+  suspect is a file whose latest successful health check decoded too few frames: a check that
+  stopped early falls short of the frame tag as missing video does, and in one installation the
+  suspects that were played back played in full. The tool's title, its descriptions, its text and
+  the README now say so, and suggest playing the file to confirm. The tool's name and fields are
+  unchanged.
 
 ## 0.2.5
 
