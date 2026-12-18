@@ -45,7 +45,10 @@ class DatabaseMemory(ToolMemory):
     async def write(self, items: Mapping[str, object]) -> None:
         encoded: dict[str, str] = {}
         for key, value in items.items():
-            text = json.dumps(value, separators=(",", ":"), allow_nan=False)
+            try:
+                text = json.dumps(value, separators=(",", ":"), allow_nan=False)
+            except (TypeError, ValueError, RecursionError) as error:
+                raise ToolError("a value to keep is not JSON") from error
             if not 0 < len(key) <= MAX_MEMORY_KEY or len(text.encode()) > MAX_MEMORY_VALUE:
                 raise ToolError("a value to keep is too large")
             encoded[key] = text

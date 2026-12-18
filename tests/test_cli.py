@@ -16,7 +16,7 @@ from mcp import Client, StdioServerParameters
 
 from mcparr import cli
 from mcparr.cli import default_data_dir, main, prune_old_credentials
-from mcparr.config import Config
+from mcparr.config import Config, Instance
 from mcparr.credentials import (
     CREDENTIAL_FILE,
     CredentialFile,
@@ -242,11 +242,15 @@ async def test_the_prune_loop_takes_old_credential_values_off_the_disk(
         CredentialFile(credentials.install_secret, {}, None, {"main": {"fake-old-0008": 1}}),
     )
     monkeypatch.setattr(cli, "PRUNE_INTERVAL_SECONDS", 3600)
-    runtime = SimpleNamespace(config=Config())
+    runtime = SimpleNamespace(config=Config(instances=(Instance(kind="tdarr", name="main"),)))
     db = Database(tmp_path / "mcparr.db")
-    # What tools keep of an instance that is no longer configured goes too (#118).
-    db.memory_write("tdarr", "gone", {"k": "v"}, max_rows=10)
+    # What tools keep of an instance that is no longer configured goes too (#118), and only that:
+    # a configured instance keeps its own, and a name now of another kind does not.
+    for kind, name in [("tdarr", "main"), ("tdarr", "gone"), ("sonarr", "main")]:
+        db.memory_write(kind, name, {"k": "v"}, max_rows=10)
     with anyio.move_on_after(2):
         await cli._prune_forever(db, tmp_path, lambda: cast(Runtime, runtime))
     assert read_credential_file(tmp_path / CREDENTIAL_FILE).retired == {}
+    assert db.memory_read("tdarr", "main", "") == {"k": "v"}
     assert db.memory_read("tdarr", "gone", "") == {}
+    assert db.memory_read("sonarr", "main", "") == {}

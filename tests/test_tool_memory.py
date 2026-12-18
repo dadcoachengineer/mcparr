@@ -117,3 +117,15 @@ async def test_a_full_memory_and_a_failing_database_are_tool_errors(
         await memory.read("")
     with pytest.raises(ToolError, match="could not be written: database error"):
         await memory.write({"k": 1})
+
+
+def test_the_limits_are_those_the_readme_states() -> None:
+    assert (MAX_MEMORY_KEY, MAX_MEMORY_VALUE) == (128, 4096)
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), {1, 2}])
+async def test_a_value_that_is_not_json_is_a_tool_error(db: Database, value: object) -> None:
+    memory = DatabaseMemory(db, "tdarr", "a")
+    with pytest.raises(ToolError, match="not JSON"):
+        await memory.write({"k": value})
+    assert db.memory_read("tdarr", "a", "") == {}

@@ -595,14 +595,24 @@ async def test_a_file_whose_reports_cannot_be_listed_is_unreadable_and_the_scan_
     found, _ = await scan(tdarr, memory)
     assert (found.judged_now, found.scan_complete, found.stopped_by) == (4, True, None)
     assert found.not_judged[td.Unjudged.UNREADABLE] == 2
-    # A refusal that is about every file stops the scan.
-    for status in (401, 429, 500):
-        tdarr, memory = many(4), DictMemory()
+
+
+@pytest.mark.parametrize("status", [401, 403, 407, 429, 500, 503])
+@pytest.mark.parametrize("where", ["listing", "report"])
+async def test_a_refusal_about_every_file_stops_the_scan(status: int, where: str) -> None:
+    # The key, a proxy or the rate refusing, or Tdarr failing, is not about one file: the scan
+    # stops before it, so the next call judges that file again.
+    assert {401, 403, 407, 429} == td._STOPS
+    tdarr, memory = many(4), DictMemory()
+    if where == "listing":
         tdarr.bad_listing["fp-001"] = status
-        stopped, _ = await scan(tdarr, memory)
-        assert stopped.stopped_by is not None
-        assert f"HTTP {status}" in stopped.stopped_by
-        assert stopped.judged_now == 1
+    else:
+        tdarr.jobs["fp-001"] = [Job("", fail=status)]
+    stopped, _ = await scan(tdarr, memory)
+    assert stopped.stopped_by is not None
+    assert f"HTTP {status}" in stopped.stopped_by
+    assert stopped.judged_now == 1
+    assert "file:fp-001" not in memory.kept
 
 
 async def test_a_report_refused_for_the_file_is_unreadable() -> None:
@@ -1003,3 +1013,190 @@ async def test_a_kept_entry_whose_frames_are_not_a_count_is_never_a_suspect() ->
     memory.kept["file:fp-000"] = json.dumps({**entry, "frames": "8206"})
     found, _ = await scan(tdarr, memory, frame_percent_below=100, rate_percent_below=100)
     assert found.suspects == []
+
+
+class LastWriteFails(DictMemory):
+    """Takes every write but the one that ends a call (the one that keeps no file)."""
+
+    async def write(self, items: Mapping[str, object]) -> None:
+        self.full = not any(key.startswith("file:") for key in items)
+        await super().write(items)
+
+
+async def test_a_call_whose_last_write_fails_says_so() -> None:
+    tdarr, memory = many(3), LastWriteFails()
+    found, _ = await scan(tdarr, memory)
+    assert found.judged_now == 3
+    assert found.stopped_by is not None
+    assert "keeps no more" in found.stopped_by
+    assert "scan" not in memory.kept
+
+
+async def test_a_long_file_name_is_kept_cut() -> None:
+    tdarr, memory = FakeTdarr(), DictMemory()
+    name = "n" * 3000 + ".mkv"
+    tdarr.file("fp-long", 1766000000000, ok(8206, 1306.05), file=f"/media/{name}", streams=TAGGED)
+    found, _ = await scan(tdarr, memory)
+    assert found.stopped_by is None
+    assert json.loads(memory.kept["file:fp-long"])["file"] == name[: td.MAX_STORED_NAME]
+
+
+@pytest.mark.parametrize("date", [2**53, 0, -5, 1.5e12, True])
+async def test_a_check_date_out_of_range_is_no_date(date: object) -> None:
+    tdarr, memory = many(2), DictMemory()
+    tdarr.rows[1]["lastHealthCheckDate"] = date
+    found, _ = await scan(tdarr, memory)
+    assert (found.judged_now, found.rows_unreadable) == (1, 1)
+
+
+async def test_the_end_of_a_pass_never_moves_its_mark_back() -> None:
+    # Rows newer than any left: the pass ends at once, and the kept end of the last pass stays.
+    tdarr, memory = many(3), DictMemory()
+    memory.kept["scan"] = json.dumps({"through": 1766000005000})
+    found, _ = await scan(tdarr, memory)
+    assert found.scan_complete
+    assert json.loads(memory.kept["scan"]) == {"through": 1766000005000}
+
+
+def test_the_arguments_have_the_bounds_and_defaults_they_state() -> None:
+    found = td.MissingVideoInput.model_validate({})
+    assert (found.files, found.frame_percent_below, found.rate_percent_below, found.limit) == (
+        20,
+        98,
+        90,
+        25,
+    )
+    for name, low, high in [
+        ("files", 1, 50),
+        ("frame_percent_below", 1, 100),
+        ("rate_percent_below", 1, 100),
+        ("limit", 1, 100),
+    ]:
+        td.MissingVideoInput.model_validate({name: low})
+        td.MissingVideoInput.model_validate({name: high})
+        for bad in (low - 1, high + 1):
+            with pytest.raises(ValueError, match=name):
+                td.MissingVideoInput.model_validate({name: bad})
+    assert td.MAX_STORED_NAME == 255
+
+
+@pytest.mark.parametrize(
+    ("rate", "kept"),
+    [("1/1", 1.0), ("1000/1", 1000.0), ("24000/1001", 23.976), ("0/1", None), ("1001/1", None)],
+)
+async def test_a_stream_rate_is_kept_only_from_1_to_1000(rate: str, kept: float | None) -> None:
+    tdarr, memory = FakeTdarr(), DictMemory()
+    tdarr.file("fp-a", 1766000000000, ok(31300, 1305.5), streams=[video(rate)])
+    await scan(tdarr, memory)
+    assert json.loads(memory.kept["file:fp-a"])["rate"] == kept
+
+
+@pytest.mark.parametrize(("tag", "kept"), [("1", 1), ("0", None), ("-3", None), ("x", None)])
+async def test_a_frame_tag_is_kept_only_as_a_positive_count(tag: str, kept: int | None) -> None:
+    tdarr, memory = FakeTdarr(), DictMemory()
+    streams = [video(tags={"NUMBER_OF_FRAMES": tag})]
+    tdarr.file("fp-a", 1766000000000, ok(31300, 1305.5), streams=streams)
+    await scan(tdarr, memory)
+    assert json.loads(memory.kept["file:fp-a"])["tagged"] == kept
+
+
+async def test_the_earliest_possible_check_date_is_a_date() -> None:
+    tdarr, memory = many(1), DictMemory()
+    tdarr.rows[0]["lastHealthCheckDate"] = 1
+    found, _ = await scan(tdarr, memory)
+    assert (found.judged_now, found.rows_unreadable) == (1, 0)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"tagged": 0, "rate": 0, "seconds": 0},
+        {"tagged": 0, "rate": "fast", "seconds": 1305.5},
+        {"tagged": None, "rate": 23.976, "seconds": 0},
+        {"tagged": None, "rate": 0, "seconds": 1305.5},
+    ],
+)
+async def test_a_kept_entry_with_nothing_to_divide_by_is_never_a_suspect(
+    change: dict[str, object],
+) -> None:
+    tdarr, memory = many(1), DictMemory()
+    await scan(tdarr, memory)
+    entry = json.loads(memory.kept["file:fp-000"])
+    memory.kept["file:fp-000"] = json.dumps({**entry, "frames": 1, **change})
+    found, _ = await scan(tdarr, memory, frame_percent_below=100, rate_percent_below=100)
+    assert found.suspects == []
+
+
+async def test_a_threshold_is_a_percentage_of_a_hundred() -> None:
+    # 49.7% of the tag: a suspect below 50%, not below 49%.
+    tdarr, memory = FakeTdarr(), DictMemory()
+    tdarr.file("fp-a", 1766000000000, ok(15556, 1305.5), streams=TAGGED)
+    below, _ = await scan(tdarr, memory, frame_percent_below=50, rate_percent_below=1)
+    assert [s.footprint_id for s in below.suspects] == ["fp-a"]
+    above, _ = await scan(tdarr, memory, frame_percent_below=49, rate_percent_below=1)
+    assert above.suspects == []
+
+
+async def test_as_many_suspects_as_the_limit_is_not_truncated() -> None:
+    tdarr, memory = library(), DictMemory()
+    found, _ = await scan(tdarr, memory)
+    count = found.total_suspects
+    exact, _ = await scan(tdarr, memory, limit=count)
+    assert (exact.returned, exact.truncated) == (count, False)
+    fewer, _ = await scan(tdarr, memory, limit=count - 1)
+    assert (fewer.returned, fewer.truncated) == (count - 1, True)
+
+
+async def test_the_short_text_gives_each_ratio_it_has() -> None:
+    tdarr, memory = FakeTdarr(), DictMemory()
+    tdarr.file("fp-both", 1766000000000, ok(8206, 1306.05), streams=TAGGED)
+    tdarr.file("fp-rate", 1765000000000, ok(8206, 1306.05), streams=[video()])
+    found, _ = await scan(tdarr, memory)
+    lines = found.text().splitlines()[1:]
+    assert len(lines) == 2
+    both, rate_only = sorted(lines, key=lambda line: "of the tag" not in line)
+    assert "of the tag" in both
+    assert "of the rate" in both
+    assert "of the tag" not in rate_only
+    assert "of the rate" in rate_only
+
+
+@pytest.mark.parametrize(
+    ("rate", "frames", "seconds"),
+    [("1/1", 1, 4.0), ("24/1", 1, 0.5)],
+)
+async def test_a_rate_of_one_or_a_check_under_a_second_is_judged(
+    rate: str, frames: int, seconds: float
+) -> None:
+    tdarr, memory = FakeTdarr(), DictMemory()
+    tdarr.file("fp-a", 1766000000000, ok(frames, seconds), streams=[video(rate)])
+    found, _ = await scan(tdarr, memory, frame_percent_below=1, rate_percent_below=50)
+    assert [s.footprint_id for s in found.suspects] == ["fp-a"]
+    assert found.suspects[0].rate_ratio is not None
+
+
+async def test_the_rate_threshold_is_a_percentage_of_a_hundred() -> None:
+    # 49.7% of the stream's rate: a suspect below 50%, not below 49%.
+    tdarr, memory = FakeTdarr(), DictMemory()
+    tdarr.file("fp-a", 1766000000000, ok(15556, 1305.5), streams=[video()])
+    seconds = 15556 / (0.497 * 24000 / 1001)
+    tdarr.jobs["fp-a"] = [ok(15556, round(seconds, 2))]
+    below, _ = await scan(tdarr, memory, frame_percent_below=1, rate_percent_below=50)
+    assert [s.footprint_id for s in below.suspects] == ["fp-a"]
+    above, _ = await scan(tdarr, memory, frame_percent_below=1, rate_percent_below=49)
+    assert above.suspects == []
+
+
+async def test_a_row_without_a_key_is_found_again_when_its_fields_come_back_in_another_order() -> (
+    None
+):
+    tdarr, memory = many(40), DictMemory()
+    tied(tdarr, 5, 40)
+    for row_ in tdarr.rows:
+        del row_["_id"]
+    await scan(tdarr, memory, files=20)
+    tdarr.rows = [dict(reversed(list(r.items()))) for r in tdarr.rows]
+    tdarr.pages.clear()
+    await scan(tdarr, memory, files=50)
+    assert tdarr.pages[0] == (10, td.HEALTHY_PAGE)
+    assert (0, td.HEALTHY_PAGE) not in tdarr.pages

@@ -144,6 +144,7 @@ async def test_the_context_gives_a_tool_the_memory_of_its_own_instance_only(
     tmp_path: Path,
 ) -> None:
     setup = make_setup(tmp_path, {"instances": [ARR, {**ARR, "name": "off", "enabled": False}]})
+    used: set[tuple[str, str]] = set()
     context = _Context(
         setup.service.runtime,
         setup.db,
@@ -151,8 +152,11 @@ async def test_the_context_gives_a_tool_the_memory_of_its_own_instance_only(
         None,
         {"fakearr": frozenset({"status"})},
         LoginLocks(),
+        used,
     )
     memory = context.memory("main")
+    # The call is recorded against the instance whose memory it reached.
+    assert used == {("fakearr", "main")}
     await memory.write({"file:a": {"frames": 1}})
     assert await memory.read("file:") == {"file:a": {"frames": 1}}
     assert setup.db.memory_read("fakearr", "main", "") == {"file:a": '{"frames":1}'}

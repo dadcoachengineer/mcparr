@@ -33,8 +33,8 @@ MCParr keeps its state in one data directory: `--data-dir`, else `$MCPARR_DATA_D
 `~/.config/mcparr` (`/config` in the container). It holds `config.yaml`, the `0600` credential file
 `credentials.json` (created at the first start, holding the per-install secret), and the shared
 database `mcparr.db`, which also holds what a tool keeps of what it read (`tdarr_missing_video`'s
-judged files), dropped with its instance at the hourly prune. A credential file that goes missing after the first start stops startup, rather
-than being replaced.
+judged files), dropped with its instance at the hourly prune. A credential file that goes missing
+after the first start stops startup, rather than being replaced.
 
 | Command | What it does |
 |---|---|
