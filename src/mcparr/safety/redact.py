@@ -424,6 +424,26 @@ def holding(held: HeldSecrets) -> Iterator[None]:
         _HELD.reset(token)
 
 
+# The values the running configuration holds, for text this process writes outside a tool call:
+# its own log (#134). The service sets it at start and on every reload.
+_PROCESS_HELD: HeldSecrets | None = None
+
+
+def hold_for_process(held: HeldSecrets) -> None:
+    """Make ``held`` the values :func:`redact_for_log` removes outside a tool call."""
+    global _PROCESS_HELD
+    _PROCESS_HELD = held
+
+
+def redact_for_log(text: str) -> str:
+    """:func:`redact` for a line of MCParr's own log: held values are removed in or out of a tool
+    call, so one that reaches a log line through an error's text is not written down (#134)."""
+    if _HELD.get() is None and _PROCESS_HELD is not None:
+        with holding(_PROCESS_HELD):
+            return redact(text)
+    return redact(text)
+
+
 def held_margin() -> int:
     """During a tool call, the length of the longest form of a held value; otherwise 0. Text
     read this far past a cut holds any value the cut would split."""

@@ -508,3 +508,23 @@ async def test_a_rejection_under_another_name_and_address_blocks_the_credential(
     assert result.is_error
     assert "change the credential" in text(result)
     assert LOGIN not in stack.net.paths
+
+
+async def test_mcparrs_own_log_removes_held_values_outside_a_tool_call(tmp_path: Path) -> None:
+    # #134: a value an app writes back can reach MCParr's log through an error's text, outside
+    # any tool call; the log is shown in the interface and can be sent off the host.
+    import io
+
+    from mcparr.applog import configure_logging
+
+    stack = Stack(tmp_path, Net())
+    stream = io.StringIO()
+    logger = configure_logging(stack.db, process="server", level="info", stdio=False, stream=stream)
+    logger.getChild("test").warning("the app said: no user for %s", ENV["QBT_PASS"])
+    assert ENV["QBT_PASS"] not in stack.db.logs_after()[-1].message
+    assert ENV["QBT_PASS"] not in stream.getvalue()
+    # A reload holds the new values from then on.
+    stack.env = {**ENV, "QBT_PASS": "fake-password-0001"}
+    stack.service.use(stack.load())
+    logger.getChild("test").warning("the app said: no user for %s", "fake-password-0001")
+    assert "fake-password-0001" not in stack.db.logs_after()[-1].message

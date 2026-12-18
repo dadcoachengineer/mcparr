@@ -44,7 +44,7 @@ from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import Runtime
 from mcparr.safety.fence import clean_text
-from mcparr.safety.redact import HeldSecrets, holding, redact
+from mcparr.safety.redact import HeldSecrets, hold_for_process, holding, redact
 from mcparr.tools.find import STACK_FIND
 from mcparr.tools.memory import DatabaseMemory
 from mcparr.tools.registry import (
@@ -392,6 +392,7 @@ class McpService:
                 messages=health.messages,
             ),
         )
+        _ = self._held  # this process's log removes them from the start (#134)
         self.bus = InMemorySubscriptionBus()
         self._legacy_connections: weakref.WeakSet[Connection] = weakref.WeakSet()
         self.server: Server[Any] = _Server(
@@ -433,16 +434,19 @@ class McpService:
 
     @property
     def _held(self) -> HeldSecrets:
-        """The credential values the running configuration holds (GHSA-g586-q6f4-wwfc)."""
+        """The credential values the running configuration holds (GHSA-g586-q6f4-wwfc), also
+        removed from this process's own log (#134)."""
         if self._held_from is not self.runtime:
             self._held_secrets = HeldSecrets(self.runtime.held_values())
             self._held_from = self.runtime
+            hold_for_process(self._held_secrets)
         return self._held_secrets
 
     def use(self, runtime: Runtime) -> None:
         """Serve from a reloaded runtime. :meth:`notify_tools_changed` then tells the clients."""
         self.runtime = runtime
         self._update_health()
+        _ = self._held  # this process's log removes the reloaded values from now on (#134)
 
     async def notify_tools_changed(self) -> None:
         await self.bus.publish(ToolsListChanged())
