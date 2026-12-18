@@ -42,15 +42,62 @@ _INVISIBLE = frozenset(
 MARKUP_ESCAPES: Final = str.maketrans({"&": "&amp;", "<": "&lt;", ">": "&gt;"})
 
 
+def _removed(char: str) -> bool:
+    return char in _INVISIBLE or unicodedata.category(char) in _REMOVED_CATEGORIES
+
+
 def clean_text(value: str) -> str:
     """Remove control, format and unassigned characters; turn line breaks into spaces."""
+    if value.isprintable() and _INVISIBLE.isdisjoint(value):
+        return value  # the usual case, at C speed: no line break, and nothing here is removed
     out: list[str] = []
     for char in value:
         if char in _BREAKING_WHITESPACE:
             out.append(" ")
-        elif char not in _INVISIBLE and unicodedata.category(char) not in _REMOVED_CATEGORIES:
+        elif not _removed(char):
             out.append(char)
     return "".join(out)
+
+
+# Each line break as a space: text that reads as printable once its breaks are spaces, and holds
+# no named invisible character, has nothing to remove (checked at C speed).
+_BREAKS_AS_SPACES: Final = {ord(c): " " for c in _BREAKING_WHITESPACE}
+
+
+def _nothing_removed(value: str) -> bool:
+    return _INVISIBLE.isdisjoint(value) and (
+        value.isprintable() or value.translate(_BREAKS_AS_SPACES).isprintable()
+    )
+
+
+def strip_invisible(value: str) -> str:
+    """Remove what :func:`clean_text` removes, and keep line breaks, so a character the fence
+    drops cannot hide a secret from the redactor (#167). Text bound for a fence is redacted as
+    :func:`clean_text` gives it, one line, so a line break cannot either."""
+    if _nothing_removed(value):
+        return value  # the usual case, at C speed: nothing here is removed
+    return "".join(c for c in value if c in _BREAKING_WHITESPACE or not _removed(c))
+
+
+def one_line(value: str) -> str:
+    """``value`` with each line break a space, as :func:`clean_text` makes it, and nothing
+    removed: text bound for a fence is redacted in this form, so a line break the fence turns into
+    a space hides no secret, and a character the fence removes is still seen where it stands
+    (#167)."""
+    if value.isprintable():
+        return value
+    return "".join(" " if c in _BREAKING_WHITESPACE else c for c in value)
+
+
+def strip_invisible_map(value: str) -> tuple[str, list[int]] | None:
+    """:func:`strip_invisible` of ``value`` and, for each character kept, where it stands in
+    ``value``; None when nothing is removed. A held value is looked for in both (#167)."""
+    if _nothing_removed(value):
+        return None
+    kept = [i for i, c in enumerate(value) if c in _BREAKING_WHITESPACE or not _removed(c)]
+    if len(kept) == len(value):
+        return None
+    return "".join(value[i] for i in kept), kept
 
 
 def fence(service: str, field: str, value: str, *, max_length: int = DEFAULT_MAX_LENGTH) -> str:

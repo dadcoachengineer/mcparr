@@ -1636,6 +1636,37 @@ async def test_report_lines_lose_their_writer_folders_and_file_record(
     ]
 
 
+async def test_a_report_line_is_redacted_as_the_one_line_the_fence_shows() -> None:
+    # #167: a held value written with tabs for its spaces becomes whole once the fence turns the
+    # tabs into spaces, so the line is redacted in that form.
+    text = "login failed for correct\thorse\tbattery\nConversion failed!"
+    answers = failed_answers()
+    answers[report_path("job-new")] = report("job-new", text=text)
+    with holding(HeldSecrets(["correct horse battery"])):
+        output, _ = await call(
+            TDARR, "tdarr_job", answers, {"footprint_id": "fp-show-2", "jobs": 1}
+        )
+    assert isinstance(output, td.Jobs)
+    assert "horse" not in dumped(output)
+
+
+def test_a_held_value_split_by_a_hidden_character_is_not_kept_in_part_of_a_path() -> None:
+    # #167: the path is cut to its last part after held values are removed; a zero-width
+    # character inside the value must not let the cut keep the value's last part.
+    held, path = "Zq8fake/Key0000wxyz", "/media/Zq8fa\u200bke/Key0000wxyz"
+    with holding(HeldSecrets([held])):
+        shown = td._file_name(path)
+        stored = td._stored_name(path)
+        kept = td._stored_path(path)
+        line = redact(td._reduced(f'copy "{path}" done'))
+    assert shown is not None
+    assert "Key0000wxyz" not in shown
+    assert stored is not None
+    assert "Key0000wxyz" not in stored
+    assert kept is None
+    assert "Key0000wxyz" not in line
+
+
 async def test_an_error_line_is_reduced_as_report_lines_are() -> None:
     text = (
         "2025-12-06T05:46:40.000Z job-1:Node[example-node]:Worker[brave-fox]:"

@@ -79,6 +79,12 @@ def _serialization_schema(model: type[BaseModel]) -> dict[str, Any]:
     return model.model_json_schema(by_alias=False, mode="serialization")
 
 
+def may_hide(dumped: str) -> bool:
+    """Whether ``dumped``, a ``json.dumps`` text (ASCII escapes), may hold a character a fence
+    removes: ``json.dumps`` writes each as a ``\\u`` escape or ``\\b``, or leaves it raw (DEL)."""
+    return "\\u" in dumped or "\\b" in dumped or "\x7f" in dumped
+
+
 def clean_result(model: type[BaseModel], value: object, held: HeldSecrets) -> object:
     """``value``, a dumped result of ``model``, with ``held``'s values removed from every string,
     keys included, except MCParr's own text where ``model``'s schema puts it: a key the object at
@@ -573,7 +579,12 @@ class McpService:
             return _error_result(held.scrub(message or f"{spec.name}: failed")), "error", 0
         structured = output.model_dump(mode="json")
         dumped = json.dumps(structured)
-        if held and held.appears_in(dumped):
+        # Every string looked at as scrub sees it, hidden characters taken out too (#167), when the
+        # dump shows one: it escapes them, so a value they split would not be seen there.
+        if held and (
+            held.appears_in(dumped)
+            or (may_hide(dumped) and held.scrub_json(structured) != structured)
+        ):
             # A value that reached the result without passing the redactor: removed from the
             # whole result, which must still be a valid result of its tool, or none is returned.
             try:

@@ -156,17 +156,18 @@ Each must be proven by a test.
   an added instance are paired as the README's "Instances in the interface" says), and dropped at
   once when the instance is deleted in the interface), is removed as itself, whatever its shape: as
   is, JSON-escaped, percent-encoded and markup-escaped, from every result, error and Activity entry;
-  a form shorter than 8 characters only where it stands as a whole word, `_` and `-` counting as
-  boundaries, so a short user name that is also an ordinary word in the stack (an app's or a
-  container's name) masks that word wherever it stands alone. Where MCParr cuts service text before
+  a form shorter than 8 characters, of a value shorter than 8, only where it stands as a whole
+  word, `_` and `-` counting as boundaries, so a short user name that is also an ordinary word in
+  the stack (an app's or a container's name) masks that word wherever it stands alone. Where MCParr cuts service text before
   the redactor runs, a held value the cut would split is removed whole; where it rewrites service
   text first (a path shortened to its last part, invisible characters removed), held values are
   removed before it. Where a service cut it first (a log line Docker split into partial messages, a
   health check's output Docker kept 4096 bytes of), MCParr joins the parts again, or removes the
   part of a held value left at the cut: any length at a cut it knows of, 3 characters or more at the
   start of the first log line of each stream in an answer, which may or may not go on from a line
-  split before it. Values are found in the text as it came, and every value or part that overlaps
-  another, such as a user name inside a password, is hidden with it under one marker. Until the
+  split before it. Values are found in the text as it came and with the characters a fence removes
+  taken out (#167), and every value or part that overlaps another, such as a user name inside a
+  password, is hidden with it under one marker. Until the
   redactor's last pass a held value stands as a mark of letters, so the shape patterns (an email
   address, a host name, a token) read the text around it as they would the value, and mask that
   shape whole as before, unless the held value supplied something the shape depends on, such as an
@@ -179,8 +180,15 @@ Each must be proven by a test.
   values and the value is one of them. Every other key and every other value is cleaned, a free
   map key and a free-text value equal to a fixed one included. Where the model allows two kinds of
   object or two kinds of array at a place, or any value, what is there is cleaned whole, keys
-  included. A result that is no longer valid once cleaned is not returned. Errors carry the
-  service, instance and HTTP status, never the URL.
+  included. The redactor sees text as a fence will show it: text bound for a fence is redacted as
+  the one line the fence makes of it; held values are found both as written and with the
+  characters a fence removes taken out, each value also in the form such cleaning gives it, all at
+  once and overlapping ones together; and those characters are removed before any shape is
+  matched. So neither such a character nor a line break hides a secret's shape or a held value, or
+  a part of one (#167). At a cut, a held value is found as written only, so one with such a
+  character inside it can leave a part at the cut (tracked in #134). A result that is no longer
+  valid once cleaned is not returned.
+  Errors carry the service, instance and HTTP status, never the URL.
 - R5. **Untrusted text is data.** Every free-text value from a service (titles, release names, torrent
   names, announces, log lines) is fenced as `<<untrusted:SERVICE.FIELD>>…<</>>`, its own angle brackets
   escaped, control, zero-width and bidi characters stripped, and its length capped.
