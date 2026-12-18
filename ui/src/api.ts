@@ -304,8 +304,13 @@ export interface RequestView {
   path: string;
   fixed_query: Record<string, string>;
   free_query: string[];
+  // Query parameters that carry the credential, on any request of this service (#23).
+  auth_query: string[];
+  body: "none" | "json" | "form";
   fixed_body: Record<string, unknown>;
   free_body: string[];
+  empty_arrays: string[];
+  fixed_arrays: Record<string, Record<string, unknown>[]>;
 }
 
 export type Switch = "enabled" | "disabled";

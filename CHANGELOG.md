@@ -42,6 +42,11 @@ heading to the next, as the notes of that version's GitHub Release.
   packets until every stream is ready. A suspect, and `tdarr_file`, now carry `check_held_up`
   when the judged report holds the warning, and the text form says so beside the file. Such a
   file is still listed; a check judged before this version has it null until its next check.
+- **The Tools page shows every part of a request's rule** (#23). It left out the body's kind (JSON
+  or form), arrays a rule pins or requires empty (Tdarr's sort and filters for
+  `tdarr_missing_video`), and query parameters that carry a credential, although the README said
+  the page cannot show less than MCParr enforces. `/api/v1/tools` now gives `body`, `empty_arrays`,
+  `fixed_arrays` and `auth_query` for each request, and the page shows them.
 
 ## 0.2.5
 

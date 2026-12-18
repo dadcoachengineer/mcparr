@@ -198,7 +198,9 @@ The interface's Instances page edits `config.yaml` and the credential file for y
 ### Tools and Activity in the interface
 
 The Tools page lists every tool with the requests it may send: the same list its client holds, so
-the page cannot show more or less than MCParr enforces. Its switches are the `tools` section of
+the page cannot show more or less than MCParr enforces: each request's method, path, query
+(pinned values, free names, and any parameter that carries the credential) and body (its kind,
+pinned values, free names, and pinned or empty arrays) (#23). Its switches are the `tools` section of
 `config.yaml` (`default`, and `overrides` per tool), written the same way as the Instances page.
 A tool switched on is offered only while an enabled instance of its service exists. The Activity
 page lists every tool call, with its arguments redacted (as typed, with characters that do not print
