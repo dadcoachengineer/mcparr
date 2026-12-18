@@ -74,10 +74,13 @@ def _serialization_schema(model: type[BaseModel]) -> dict[str, Any]:
 def clean_result(model: type[BaseModel], value: object, held: HeldSecrets) -> object:
     """``value``, a dumped result of ``model``, with ``held``'s values removed from every string,
     keys included, except MCParr's own text where ``model``'s schema puts it: a key the object at
-    its place names as a property (#143, #149), and a value where that place allows only fixed
-    values (a ``Literal``, an enum, a ``const``) and the value is one of them (#145). Neither can
-    carry a credential: both are in every schema MCParr publishes. A map's keys, a free-text value
-    equal to a fixed one, and anything the schema does not place for certain are cleaned."""
+    its place names as a property (#143, #149), a map's key where its keys can only be fixed
+    values and the key is one of them (#154), and a value where that place allows only fixed
+    values (a ``Literal``, an enum, a ``const``) and the value is one of them (#145). None can
+    carry a credential: all are in every schema MCParr publishes. A map's free keys, a free-text
+    value equal to a fixed one, and anything the schema does not place for certain are cleaned:
+    an object or array where the schema allows two kinds of object or two kinds of array, or any
+    value, is cleaned whole, keys included."""
     schema = _serialization_schema(model)
     return _cleaned(schema, schema.get("$defs", {}), value, held)
 
@@ -95,8 +98,10 @@ def _cleaned(node: object, definitions: dict[str, Any], value: object, held: Hel
             return held.scrub_json(value)
         properties: dict[str, Any] = objects[0].get("properties") or {}
         values = objects[0].get("additionalProperties")
+        names = _resolved(objects[0].get("propertyNames"), definitions)
+        fixed_keys = _own_fixed(names) if isinstance(names, dict) else set()
         return {
-            (key if key in properties else held.scrub(key)): _cleaned(
+            (key if key in properties or key in fixed_keys else held.scrub(key)): _cleaned(
                 properties.get(key, values), definitions, item, held
             )
             for key, item in value.items()
