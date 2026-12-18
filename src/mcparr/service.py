@@ -66,62 +66,47 @@ INSTRUCTIONS: Final = (
 
 
 @functools.cache
-def field_names(model: type[BaseModel]) -> frozenset[str]:
-    """Every field name of ``model`` and of the models inside it, as a result is dumped: the keys
-    that are MCParr's own text in any result of that model."""
-    # The model's own properties, and those of each model inside it, which pydantic puts in
-    # $defs: never a "properties" found elsewhere, such as in a field's own schema.
-    schema = _serialization_schema(model)
-    definitions = schema.get("$defs", {})
-    names: set[str] = set()
-    for node in [schema, *definitions.values()]:
-        properties = node.get("properties", {}) if isinstance(node, dict) else {}
-        names.update(k for k in properties if isinstance(k, str))
-    return frozenset(names)
-
-
-@functools.cache
 def _serialization_schema(model: type[BaseModel]) -> dict[str, Any]:
     """``model``'s schema as its results are dumped: cached and shared, so read, never changed."""
     return model.model_json_schema(by_alias=False, mode="serialization")
 
 
-def keep_fixed_values(model: type[BaseModel], original: object, cleaned: object) -> object:
-    """``cleaned``, a result of ``model`` with held values removed, with each value put back where
-    ``model``'s schema allows only fixed values (a ``Literal``, an enum, a ``const``) and the
-    original is one of them: MCParr's own text, listed in every schema it publishes, so not a
-    credential there, and the result stays valid (#145). Any other value stays as cleaned, a
-    free-text value equal to a fixed one included."""
+def clean_result(model: type[BaseModel], value: object, held: HeldSecrets) -> object:
+    """``value``, a dumped result of ``model``, with ``held``'s values removed from every string,
+    keys included, except MCParr's own text where ``model``'s schema puts it: a key the object at
+    its place names as a property (#143, #149), and a value where that place allows only fixed
+    values (a ``Literal``, an enum, a ``const``) and the value is one of them (#145). Neither can
+    carry a credential: both are in every schema MCParr publishes. A map's keys, a free-text value
+    equal to a fixed one, and anything the schema does not place for certain are cleaned."""
     schema = _serialization_schema(model)
-    return _kept(schema, schema.get("$defs", {}), original, cleaned)
+    return _cleaned(schema, schema.get("$defs", {}), value, held)
 
 
-def _kept(node: object, definitions: dict[str, Any], original: object, cleaned: object) -> object:
+def _cleaned(node: object, definitions: dict[str, Any], value: object, held: HeldSecrets) -> object:
     node = _resolved(node, definitions)
     if not isinstance(node, dict):
-        return cleaned
-    if isinstance(original, str) and original in _fixed_values(node, definitions):
-        return original
-    branches = [_resolved(branch, definitions) for branch in node.get("anyOf") or []]
-    if isinstance(original, dict) and isinstance(cleaned, dict):
-        objects = [
-            b for b in [node, *branches] if isinstance(b, dict) and b.get("type") == "object"
-        ]
-        if len(objects) != 1 or len(original) != len(cleaned):
-            return cleaned
+        return held.scrub_json(value)
+    if isinstance(value, str):
+        return value if value in _fixed_values(node, definitions) else held.scrub(value)
+    branches = [node, *(_resolved(branch, definitions) for branch in node.get("anyOf") or [])]
+    if isinstance(value, dict):
+        objects = [b for b in branches if isinstance(b, dict) and b.get("type") == "object"]
+        if len(objects) != 1:
+            return held.scrub_json(value)
         properties: dict[str, Any] = objects[0].get("properties") or {}
         values = objects[0].get("additionalProperties")
         return {
-            key: _kept(properties.get(name, values), definitions, original[name], cleaned[key])
-            for name, key in zip(original, cleaned, strict=True)
+            (key if key in properties else held.scrub(key)): _cleaned(
+                properties.get(key, values), definitions, item, held
+            )
+            for key, item in value.items()
         }
-    if isinstance(original, list) and isinstance(cleaned, list):
-        arrays = [b for b in [node, *branches] if isinstance(b, dict) and b.get("type") == "array"]
-        if len(arrays) != 1 or len(original) != len(cleaned):
-            return cleaned
-        items = arrays[0].get("items")
-        return [_kept(items, definitions, o, c) for o, c in zip(original, cleaned, strict=True)]
-    return cleaned
+    if isinstance(value, list):
+        arrays = [b for b in branches if isinstance(b, dict) and b.get("type") == "array"]
+        if len(arrays) != 1:
+            return held.scrub_json(value)
+        return [_cleaned(arrays[0].get("items"), definitions, item, held) for item in value]
+    return value
 
 
 def _resolved(node: object, definitions: dict[str, Any]) -> object:
@@ -570,10 +555,8 @@ class McpService:
             # A value that reached the result without passing the redactor: removed from the
             # whole result, which must still be a valid result of its tool, or none is returned.
             try:
-                cleaned = held.scrub_json(structured, fixed=field_names(spec.output_model))
-                output = spec.output_model.model_validate_json(
-                    json.dumps(keep_fixed_values(spec.output_model, structured, cleaned))
-                )
+                cleaned = clean_result(spec.output_model, structured, held)
+                output = spec.output_model.model_validate_json(json.dumps(cleaned))
             except ValidationError:
                 _log.warning("%s: a result that held a credential could not be cleaned", spec.name)
                 return _error_result(f"{spec.name}: the result could not be returned"), "error", 0

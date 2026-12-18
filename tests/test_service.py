@@ -24,7 +24,7 @@ from mcparr.health import Health, Severity
 from mcparr.kinds.common import message
 from mcparr.runtime import Runtime, load_runtime
 from mcparr.safety.redact import REDACTED, HeldSecrets
-from mcparr.service import MAX_RESULT_BYTES, McpService, field_names, keep_fixed_values
+from mcparr.service import MAX_RESULT_BYTES, McpService, clean_result
 from mcparr.tools.registry import (
     STRUCTURED_HEADING,
     ToolError,
@@ -726,20 +726,56 @@ async def test_stack_health_returns_with_a_held_word_of_its_field_names(setup: S
     assert set(result.structured_content) == set(StackHealth.model_fields)
 
 
-class WithProperties(ToolOutput):
+class Inner(BaseModel):
+    zeta_version: str
+
+
+class Placed(ToolOutput):
     instance: str
+    zeta_version: str
+    inner: Inner
+    rows: list[Inner]
+    maybe: Inner | None
+    labels: dict[str, str]
     properties: dict[str, int]
 
     def text(self) -> str:
         return self.instance
 
 
-def test_field_names_reach_into_nested_models() -> None:
-    names = field_names(StackHealth)
-    assert {"mcparr_version", "instances", "state", "detail", "messages"} <= names
-    assert field_names(Versioned) == {"instance", "zeta_version", "rows"}
-    # A field named "properties" adds its name, never its own schema's keywords.
-    assert field_names(WithProperties) == {"instance", "properties"}
+def test_a_key_is_kept_only_where_its_model_puts_it() -> None:
+    # A field name is MCParr's text only at its own place: in its model, the models inside it,
+    # their lists and options (#143). A map's key equal to a field name came from an app and is
+    # cleaned (#149), and so is a key that only starts with, holds or differs in case from one.
+    held = HeldSecrets(["zeta"])
+    value = {
+        "instance": "main",
+        "zeta_version": "zeta 1",
+        "inner": {"zeta_version": "zeta"},
+        "rows": [{"zeta_version": "2"}],
+        "maybe": {"zeta_version": "3"},
+        "labels": {"zeta_version": "zeta", "instance": "x"},
+        "properties": {"zeta_version": 1},
+        "zeta_version_zeta": 4,
+        "ZETA_VERSION": 5,
+        "x zeta_version": 6,
+    }
+    assert clean_result(Placed, value, held) == {
+        "instance": "main",
+        "zeta_version": f"{REDACTED} 1",
+        "inner": {"zeta_version": REDACTED},
+        "rows": [{"zeta_version": "2"}],
+        "maybe": {"zeta_version": "3"},
+        "labels": {f"{REDACTED}_version": REDACTED, "instance": "x"},
+        "properties": {f"{REDACTED}_version": 1},
+        f"{REDACTED}_version_{REDACTED}": 4,
+        f"{REDACTED}_VERSION": 5,
+        f"x {REDACTED}_version": 6,
+    }
+    # A field named "properties" is a field like any other: its own map's keys are cleaned.
+    assert clean_result(Placed, {"properties": {"properties": 1}}, HeldSecrets(["properties"])) == {
+        "properties": {REDACTED: 1}
+    }
 
 
 class Shade(StrEnum):
@@ -868,11 +904,11 @@ async def test_a_held_key_in_the_clients_name_is_not_recorded(setup: Setup) -> N
 
 
 class Left(BaseModel):
-    side: Literal["zeta"]
+    zeta_side: Literal["zeta"]
 
 
 class Right(BaseModel):
-    side: str
+    zeta_side: str
 
 
 class Mixed(BaseModel):
@@ -884,22 +920,21 @@ class Mixed(BaseModel):
 
 
 def test_fixed_values_are_read_from_a_const_and_never_guessed() -> None:
-    # A one-value Literal is a "const" and is put back. Never guessed: a value with no schema of
-    # its own (any JSON), a list or an object whose schema allows two kinds (one fixed, one
-    # free), and a union that also allows any string are left as cleaned.
+    # A one-value Literal is a "const" and is kept. Never guessed: a value with no schema of its
+    # own (any JSON), a list or an object whose schema allows two kinds (one fixed, one free),
+    # keys included, and a union that also allows any string are cleaned.
     held = HeldSecrets(["zeta"])
     original = {
         "one": "zeta",
         "free": {"a": "zeta"},
         "tags": ["zeta"],
         "open": "zeta",
-        "pick": {"side": "zeta"},
+        "pick": {"zeta_side": "zeta"},
     }
-    cleaned = held.scrub_json(original, fixed=field_names(Mixed))
-    assert keep_fixed_values(Mixed, original, cleaned) == {
+    assert clean_result(Mixed, original, held) == {
         "one": "zeta",
         "free": {"a": REDACTED},
         "tags": [REDACTED],
         "open": REDACTED,
-        "pick": {"side": REDACTED},
+        "pick": {f"{REDACTED}_side": REDACTED},
     }
