@@ -298,7 +298,7 @@ is generated from it, so adding a service needs no interface code.
   MCP over stdio for a local client. The builder picks a default port that no Servarr app uses by default.
 - Distribution: a Python package runnable with `uvx mcparr`, and a container image that runs as a non-root
   user. The address the server listens on is `server.bind` (`127.0.0.1` by default), or `MCPARR_BIND`,
-  which wins, so the image can listen on every address before any `config.yaml` exists; Settings shows
+  which wins, so the image can listen on every IPv4 address (`0.0.0.0`) before any `config.yaml` exists; Settings shows
   it read-only when the environment sets it. File sources (OpenAudible, Kometa and qbit_manage logs, an
   ingest folder) are read-only mounts.
 

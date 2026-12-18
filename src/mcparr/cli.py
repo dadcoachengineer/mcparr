@@ -86,7 +86,8 @@ def unreachable_warning(runtime: Runtime) -> str | None:
     bind = ipaddress.ip_address(runtime.bind.value)
     if bind.is_unspecified and runtime.allowed_hosts.source == "default":
         return (
-            "bound to every address, but the Host allowlist holds only localhost: set "
+            f"bound to every IPv{bind.version} address, but the Host allowlist holds only "
+            "localhost: set "
             "server.allowed_hosts or MCPARR_ALLOWED_HOSTS to reach MCParr by another name"
         )
     return None
@@ -100,16 +101,21 @@ def listen(bind: str, port: int) -> socket.socket:
     """A socket bound to the server's address and port, opened before uvicorn starts so a port in
     use is one line and exit code 2, not uvicorn's exit inside a task group (#12)."""
     ipv6 = ipaddress.ip_address(bind).version == 6
+    family = socket.AF_INET6 if ipv6 else socket.AF_INET
     sock: socket.socket | None = None
     try:
-        sock = socket.socket(socket.AF_INET6 if ipv6 else socket.AF_INET, socket.SOCK_STREAM)
+        # Resolved as asyncio resolved it, so an IPv6 scope (fe80::1%eth0) keeps its interface:
+        # a plain (address, port) pair would bind scope 0.
+        flags = socket.AI_NUMERICHOST | socket.AI_PASSIVE
+        address = socket.getaddrinfo(bind, port, family, socket.SOCK_STREAM, 0, flags)[0][4]
+        sock = socket.socket(family, socket.SOCK_STREAM)
         # As asyncio set them when uvicorn bound the port itself: reuse only where it cannot take
         # a port another process holds, and an IPv6 address (``::`` too) that is IPv6 only.
         if os.name == "posix":
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         if ipv6:
             sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-        sock.bind((bind, port))
+        sock.bind(address)
     except (OSError, TypeError, ValueError) as error:
         # TypeError or ValueError: a scope the socket module refuses (a NUL in it, say).
         if sock is not None:

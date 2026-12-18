@@ -467,6 +467,27 @@ def test_the_listen_error_is_one_line_whatever_the_scope(monkeypatch: pytest.Mon
     assert "2001:db8::1%eth\\x0a0" in str(raised.value)
 
 
+def test_a_scoped_ipv6_bind_keeps_its_interface(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Resolved as asyncio did: a plain (address, port) pair would bind scope 0, and a scoped
+    # address that started when uvicorn opened the port would fail to start (#12).
+    index, name = socket.if_nameindex()[0]
+    bound: list[object] = []
+
+    class Recording:
+        def __init__(self, *args: object) -> None:
+            pass
+
+        def setsockopt(self, *args: object) -> None:
+            pass
+
+        def bind(self, address: object) -> None:
+            bound.append(address)
+
+    monkeypatch.setattr(socket, "socket", Recording)
+    listen(f"2001:db8::1%{name}", 9797)
+    assert bound == [("2001:db8::1", 9797, 0, index)]
+
+
 def test_a_scope_the_socket_module_refuses_is_a_listen_error() -> None:
     # A NUL in the scope passes ipaddress, but bind raises a TypeError, not an OSError.
     with pytest.raises(ListenError, match="cannot listen on 2001:db8::1%x\\\\x00 port 0"):
