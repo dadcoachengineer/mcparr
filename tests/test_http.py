@@ -114,6 +114,9 @@ def client(h: Harness, host: str = "localhost:9797") -> httpx.AsyncClient:
         ("localhost:65536", None),
         ("localhost:99999", None),
         ("[::1]:70000", None),
+        ("localhost:0", None),
+        ("localhost:00000", None),
+        ("localhost:1", "localhost"),
         (" localhost:9797\t", "localhost"),
         ("localhost\xa0", None),
         ("\xa0localhost:9797", None),
@@ -554,10 +557,11 @@ class _Streaming:
 
 
 async def _open_stream(
-    harness: Harness, change: Any, *, after: int = 3
+    harness: Harness, change: Any, *, after: int = 3, ends: bool = True
 ) -> list[MutableMapping[str, Any]]:
     """Run a stream on ``harness``'s app, call ``change`` once ``after`` chunks are out, and
-    return what reached the client by the time the app returns (or 2 s pass)."""
+    return what reached the client by the time the app returns (or 2 s pass). With ``ends``,
+    the app must return by itself, its handler stopped at the next chunk."""
     fake = _Streaming()
     harness.app.manager = fake  # type: ignore[assignment]
     sent: list[MutableMapping[str, Any]] = []
@@ -573,8 +577,11 @@ async def _open_stream(
 
     headers = [(b"host", b"localhost:9797"), (b"authorization", f"Bearer {harness.token}".encode())]
     scope = {"type": "http", "method": "GET", "path": "/mcp", "headers": headers}
-    with anyio.move_on_after(2):
+    with anyio.move_on_after(2) as timer:
         await harness.app(scope, receive, send)
+    if ends:
+        assert not timer.cancelled_caught, "the stream was not ended"
+        assert fake.chunks == after + 1, "the handler went on after the stream ended"
     return sent
 
 
@@ -604,7 +611,7 @@ async def test_an_open_stream_ends_when_the_transport_is_switched_off(
 
 
 async def test_an_open_stream_goes_on_while_its_token_stands(harness: Harness) -> None:
-    sent = await _open_stream(harness, lambda: None)
+    sent = await _open_stream(harness, lambda: None, ends=False)
     assert len([m for m in sent if m["type"] == "http.response.body"]) > 20
     assert all(m.get("more_body", True) for m in sent)
 
@@ -626,13 +633,54 @@ async def test_a_token_replaced_before_the_response_starts_gets_401(harness: Har
     scope = {"type": "http", "method": "GET", "path": "/mcp", "headers": headers}
     admitted = harness.runtime
     _rotate(harness)
-    with anyio.move_on_after(2):
+    with anyio.move_on_after(2) as timer:
         await harness.app._serve_mcp(scope, receive, send, admitted)
+    assert not timer.cancelled_caught
     assert sent[0]["status"] == 401
+    assert (b"www-authenticate", b'Bearer realm="mcparr"') in sent[0]["headers"]
     assert [m["type"] for m in sent] == ["http.response.start", "http.response.body"]
 
 
-@pytest.mark.parametrize("origin", ["http://localhost:9797\xa0", "\xa0http://localhost:9797"])
+async def test_a_transport_switched_off_before_the_response_starts_gets_404(
+    harness: Harness,
+) -> None:
+    harness.app.manager = _Streaming()  # type: ignore[assignment]
+    sent: list[MutableMapping[str, Any]] = []
+
+    async def receive() -> dict[str, Any]:
+        await anyio.sleep_forever()
+        raise AssertionError  # pragma: no cover
+
+    async def send(message: MutableMapping[str, Any]) -> None:
+        sent.append(message)
+
+    headers = [(b"host", b"localhost:9797"), (b"authorization", f"Bearer {harness.token}".encode())]
+    scope = {"type": "http", "method": "GET", "path": "/mcp", "headers": headers}
+    admitted = harness.runtime
+    write_config(harness.data_dir, {"http_transport": {"enabled": False}})
+    harness.runtime = load(harness.data_dir)
+    with anyio.move_on_after(2) as timer:
+        await harness.app._serve_mcp(scope, receive, send, admitted)
+    assert not timer.cancelled_caught
+    assert sent[0]["status"] == 404
+
+
+def test_the_sdks_event_streams_ping_every_15_seconds() -> None:
+    # The README and the CHANGELOG say a stream under a replaced token ends within 15 s.
+    from sse_starlette import EventSourceResponse
+
+    assert EventSourceResponse.DEFAULT_PING_INTERVAL == 15
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "http://localhost:9797\xa0",
+        "\xa0http://localhost:9797",
+        "http://\xa0localhost:9797",
+        "http://localhost\xa0:9797",
+    ],
+)
 def test_an_origin_padded_with_other_space_is_not_one(origin: str) -> None:
     # #12: only the spaces and tabs HTTP allows around a value are trimmed.
     assert normalized_origin(origin) is None

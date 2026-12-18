@@ -63,6 +63,8 @@ async def _respond(send: Send, status: int, text: str, headers: list[tuple[bytes
 
 type _Refusal = tuple[int, str, list[tuple[bytes, bytes]]]
 
+_CHALLENGE: Final = [(b"www-authenticate", b'Bearer realm="mcparr"')]
+
 # A refusal is logged at most once a minute for each reason: anyone who can reach the port can be
 # refused, and every log line is a row written to the shared database (#12).
 REFUSAL_LOG_SECONDS: Final = 60.0
@@ -154,20 +156,27 @@ class HttpApp:
                 if closed:
                     return
                 current = self._runtime()
-                if (
-                    current.config.server.http_transport.enabled
-                    and current.credentials.mcp_token_sha256 == admitted
-                ):
+                enabled = current.config.server.http_transport.enabled
+                if enabled and current.credentials.mcp_token_sha256 == admitted:
                     started = started or message["type"] == "http.response.start"
                     await send(message)
                     return
                 closed = True
-                request.cancel()
-                self._refused("bearer token replaced while a response was open")
-                if started:
-                    await send({"type": "http.response.body", "body": b"", "more_body": False})
-                else:
-                    await _respond(send, 401, "Bearer token required\n", [])
+                # The last message is sent before the request is cancelled, so the cancel cannot
+                # cut it off while the client is slow to read.
+                try:
+                    if not enabled:
+                        self._refused("MCP transport switched off while a response was open")
+                    else:
+                        self._refused("bearer token replaced while a response was open")
+                    if started:
+                        await send({"type": "http.response.body", "body": b"", "more_body": False})
+                    elif not enabled:
+                        await _respond(send, 404, "Not found\n", [])
+                    else:
+                        await _respond(send, 401, "Bearer token required\n", _CHALLENGE)
+                finally:
+                    request.cancel()
 
             await self.manager.handle_request(scope, receive, guarded)
 
@@ -197,7 +206,7 @@ class HttpApp:
     def _mcp_refusal(self, scope: Scope, runtime: Runtime) -> _Refusal | None:
         if not runtime.config.server.http_transport.enabled:
             return 404, "Not found\n", []
-        challenge = [(b"www-authenticate", b'Bearer realm="mcparr"')]
+        challenge = _CHALLENGE
         authorization = _header(scope, b"authorization")
         if len(authorization) != 1:
             return 401, "Bearer token required\n", challenge
