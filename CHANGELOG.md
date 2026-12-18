@@ -32,8 +32,8 @@ heading to the next, as the notes of that version's GitHub Release.
   name was `path`, `url`, `query` or the like was refused at startup, but `base_url` or `file_path`
   passed. Each word of the name (split at `_`, `-`, digits and case, a plural read as its
   singular) is now checked, and `tdarr_file`'s `file_path` is the one named exception, as PRD R3
-  allows.
-||||||| 8f37b35
+  allows. A run-together name such as `filepath` is still one word: each argument's type and
+  pattern, not its name, is what keeps a URL or path out.
 
 ## 0.2.5
 
