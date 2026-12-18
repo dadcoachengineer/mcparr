@@ -137,9 +137,23 @@ def _dump(config: Config) -> bytes:
     return (header + text).encode("utf-8")
 
 
+CHANGED_SINCE_LOADED: Final = "config.yaml changed since this page loaded; reload it"
+
+
+def ensure_unchanged(data_dir: Path, previous: bytes) -> None:
+    """Refuse a change planned against ``previous`` if ``config.yaml`` no longer holds it: a hand
+    edit since the page, or the change, read it would otherwise be lost (#23)."""
+    if read_config_bytes(data_dir) != previous:
+        raise InstanceError(409, CHANGED_SINCE_LOADED)
+
+
 def write_config(data_dir: Path, config: Config, previous: bytes) -> bytes:
-    """Write ``config`` atomically, keeping ``previous`` as the backup. Returns the new bytes."""
+    """Write ``config`` atomically, keeping ``previous`` as the backup. Returns the new bytes.
+
+    The file is read again just before it is replaced, and the write refused if it no longer
+    holds ``previous`` (#23), so the backup is the file as it was on disk."""
     raw = _dump(config)
+    ensure_unchanged(data_dir, previous)
     path = data_dir / CONFIG_FILE
     if path.is_symlink():
         # Write the file the link names, so the link (a mounted config, say) stays in place.
@@ -564,6 +578,7 @@ def plan_save(
         now=time.time() if now is None else now,
         days=config.server.changed_credentials_held_days,
     )
+    final, orphans = _orphans_retired(final, config, now=time.time() if now is None else now)
     interim = _merged(ws.credentials, instance.name, stored)
     if not (fits(interim) and fits(final)):
         raise InstanceError(422, "the credential file would be too large: store shorter values")
@@ -575,7 +590,7 @@ def plan_save(
         if isinstance(s, StoredCredential)
     }
     unbound = _unbound(ws, instance, before)
-    removed = (old_identities | new_identities) - kept
+    removed = (old_identities | new_identities | orphans) - kept
     return Change(config, interim, final, instance, unbound, tuple(sorted(removed)), stored)
 
 
@@ -585,15 +600,48 @@ def check_references(ws: Workspace, change: Change) -> None:
         _resolve(change.instance, change.stored, ws)
 
 
-def plan_delete(ws: Workspace, name: str) -> Change:
+def plan_delete(ws: Workspace, name: str, *, now: float | None = None) -> Change:
     index = _find(ws.config, name)
     old = ws.config.instances[index]
     entries = _documents(ws.config)
     del entries[index]
     config = _with_instances(ws, entries)
-    removed = tuple(sorted(_all_stored_identities(ws, old)))
     credentials = without_retired(with_stored(ws.credentials, name, {}), name)
+    credentials, orphans = _orphans_retired(
+        credentials, config, now=time.time() if now is None else now
+    )
+    removed = tuple(sorted(_all_stored_identities(ws, old) | orphans))
     return Change(config, ws.credentials, credentials, None, (), removed)
+
+
+def _orphans_retired(
+    credentials: CredentialFile, config: Config, *, now: float
+) -> tuple[CredentialFile, set[str]]:
+    """``credentials`` with every stored value no instance of ``config`` uses moved to the old
+    values held (#148), and those values' identities, whose bindings are removed with them.
+    Such a value is left by a write that failed part way (#20): the next save tidies it."""
+    used = {
+        (instance.name, part)
+        for instance in config.instances
+        for part, source in instance.credential.items()
+        if isinstance(source, StoredCredential)
+    }
+    identities: set[str] = set()
+    for name, parts in credentials.stored.items():
+        unused = [part for part in parts if (name, part) not in used]
+        if not unused:
+            continue
+        values = [parts[part] for part in unused]
+        kept = {part: value for part, value in parts.items() if part not in unused}
+        credentials = with_retired(
+            with_stored(credentials, name, kept),
+            name,
+            values,
+            now=now,
+            days=config.server.changed_credentials_held_days,
+        )
+        identities |= {_stored_identity(name, part) for part in unused}
+    return credentials, identities
 
 
 # --- Test -----------------------------------------------------------------------------------------

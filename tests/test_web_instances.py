@@ -588,8 +588,53 @@ def test_the_written_document_round_trips(site: Site) -> None:
         b"  credential:\n    api_key: {file: /run/secrets/key, format: dotenv, key: KEY}\n"
     )
     config = inst.parse_bytes(raw, FAKE_SERVICE_KINDS, TOOLS)
-    written = inst.write_config(site.data_dir, config, raw)
+    written = inst.write_config(site.data_dir, config, inst.read_config_bytes(site.data_dir))
     assert inst.parse_bytes(written, FAKE_SERVICE_KINDS, TOOLS) == config
+
+
+def test_a_hand_edit_since_the_read_is_kept_and_the_write_refused(site: Site) -> None:
+    # #23: the file is compared with what the change was planned against just before it is
+    # replaced, so a hand edit in between is not overwritten, and no backup is written over.
+    path = site.data_dir / CONFIG_FILE
+    path.write_bytes(b"server:\n  port: 9797\n")
+    planned = inst.read_config_bytes(site.data_dir)
+    config = inst.parse_bytes(planned, FAKE_SERVICE_KINDS, TOOLS)
+    path.write_bytes(b"server:\n  port: 9798\n")
+    with pytest.raises(inst.InstanceError) as refused:
+        inst.write_config(site.data_dir, config, planned)
+    assert refused.value.status == 409
+    assert path.read_bytes() == b"server:\n  port: 9798\n"
+    assert not (site.data_dir / inst.BACKUP_FILE).exists()
+
+
+async def test_a_hand_edit_during_a_save_writes_nothing(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The edit lands after the save read config.yaml and before it writes: no credential file
+    # is written either, so no stored value is left without its config (#20, #23).
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        stored = site.stored()
+        rev = await revision(c)
+        edited = (site.data_dir / CONFIG_FILE).read_text() + "# a hand edit\n"
+        checked = inst.check_references
+
+        def edit_then_check(*args: Any) -> None:
+            (site.data_dir / CONFIG_FILE).write_text(edited)
+            checked(*args)
+
+        monkeypatch.setattr(inst, "check_references", edit_then_check)
+        response = await c.post(
+            "/api/v1/instances",
+            json={
+                "revision": rev,
+                "instance": arr("second", value="fake-second-0004"),
+                "password": PASSWORD,
+            },
+        )
+    assert response.status_code == 409
+    assert (site.data_dir / CONFIG_FILE).read_text() == edited
+    assert site.stored() == stored
 
 
 # --- the draft parser ---------------------------------------------------------------------------
@@ -1113,3 +1158,64 @@ async def test_a_rename_too_long_to_write_beside_the_old_name_is_refused(site: S
     assert refused.status_code == 422
     assert "too large" in refused.json()["error"]
     assert (site.data_dir / CREDENTIAL_FILE).read_bytes() == before
+
+
+async def _a_failed_create_leaves_an_orphan(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A create whose config write fails leaves its stored value, with no config, and a binding
+    from an earlier write that failed part way stands for it too."""
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        written = inst.write_config
+
+        def fail(*args: Any, **kwargs: Any) -> bytes:
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(inst, "write_config", fail)
+        failed = await create(c, arr("ghost", value="fake-ghost-0005"), password=PASSWORD)
+        monkeypatch.setattr(inst, "write_config", written)
+    assert failed.status_code == 500
+    assert site.stored()["ghost"] == {"api_key": "fake-ghost-0005"}
+    site.db.confirm_binding(inst._stored_identity("ghost", "api_key"), URL)
+
+
+async def test_the_next_save_holds_a_value_a_failed_write_left(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #20: the orphan is moved to the old values held (#148), so it is still redacted for the
+    # configured days, but no longer stored as a live value; its binding goes with it.
+    await _a_failed_create_leaves_an_orphan(site, monkeypatch)
+    async with site.client() as c:
+        saved = await create(c, arr("other", value="fake-other-0006"), password=PASSWORD)
+    assert saved.status_code == 201
+    assert "ghost" not in site.stored()
+    assert [e["value"] for e in retired(site)["ghost"]] == ["fake-ghost-0005"]
+    assert "fake-ghost-0005" in site.runtime().held_values()
+    assert not site.db.is_bound(inst._stored_identity("ghost", "api_key"), URL)
+    assert site.stored()["main"] == {"api_key": SECRET}
+
+
+async def test_a_delete_also_tidies_a_value_a_failed_write_left(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _a_failed_create_leaves_an_orphan(site, monkeypatch)
+    async with site.client() as c:
+        deleted = await c.request(
+            "DELETE", "/api/v1/instances/main", json={"revision": await revision(c)}
+        )
+    assert deleted.status_code == 200
+    assert site.stored() == {}
+    assert [e["value"] for e in retired(site)["ghost"]] == ["fake-ghost-0005"]
+    assert not site.db.is_bound(inst._stored_identity("ghost", "api_key"), URL)
+
+
+async def test_with_holding_off_a_value_a_failed_write_left_is_dropped(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (site.data_dir / CONFIG_FILE).write_text(
+        yaml.safe_dump({"server": {"changed_credentials_held_days": 0}}), encoding="utf-8"
+    )
+    await _a_failed_create_leaves_an_orphan(site, monkeypatch)
+    async with site.client() as c:
+        await create(c, arr("other", value="fake-other-0006"), password=PASSWORD)
+    assert "ghost" not in site.stored()
+    assert "ghost" not in retired(site)

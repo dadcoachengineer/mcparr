@@ -139,11 +139,14 @@ trusted proxy. Without that setting the header is ignored, because any client ca
 The interface's Instances page edits `config.yaml` and the credential file for you:
 
 - A change is checked as a start would check it, then written so that a failure part-way leaves
-  files a reload accepts. The file before it is kept as `config.yaml.bak`. Saving rewrites
+  files a reload accepts. The file before it is kept as `config.yaml.bak`. A stored value that
+  such a failure leaves without its instance is held as an old value (below) by the next save or
+  delete, and its origin binding removed (#20). Saving rewrites
   `config.yaml`, so **comments in it are not kept**. A symbolic link at `config.yaml` is written
   through; mount the data directory rather than `config.yaml` alone.
 - If `config.yaml` changed since the page loaded (by hand, or from another tab), the change is
-  refused; reload the page. Only `config.yaml` is compared: two tabs that each replace only a stored
+  refused; reload the page. The file is compared again just before it is replaced, so an edit made
+  while a change is being checked is kept too (#23). Only `config.yaml` is compared: two tabs that each replace only a stored
   credential value both succeed, and the last one saved wins, when `config.yaml` is already as
   the interface writes it (a hand-written file is rewritten by the first save, and the second tab
   is then refused) (#20). If `config.yaml` has an error, the page shows it and saves nothing until

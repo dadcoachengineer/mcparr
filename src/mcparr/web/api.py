@@ -539,13 +539,16 @@ def _confirm_with_password(
 
 def _revision(body: Mapping[str, Any], ws: inst.Workspace) -> None:
     if body.get("revision") != ws.revision:
-        raise inst.InstanceError(409, "config.yaml changed since this page loaded; reload it")
+        raise inst.InstanceError(409, inst.CHANGED_SINCE_LOADED)
 
 
 def _apply(state: WebState, ws: inst.Workspace, change: inst.Change) -> str:
     """Write a validated change so that a failure at any step leaves files a reload accepts:
     first every stored value either config needs, then config.yaml, then the bindings, and last
     the stored values the new config no longer needs."""
+    # Checked before any file is written, so a hand edit since the read leaves nothing behind;
+    # write_config checks again just before it replaces the file (#23).
+    inst.ensure_unchanged(state.data_dir, ws.raw)
     try:
         if change.interim.stored != ws.credentials.stored:
             save_credential_file(state.data_dir, change.interim)
