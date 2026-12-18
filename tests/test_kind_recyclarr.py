@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,8 @@ from mcparr.config import Instance
 from mcparr.kinds import KINDS
 from mcparr.kinds import recyclarr as rc
 from mcparr.kinds.recyclarr import RECYCLARR, LastRun, Options, paths
+from mcparr.safety.redact import REDACTED, HeldSecrets
+from mcparr.service import field_names, keep_fixed_values
 from mcparr.tools.registry import ToolError
 from mcparr.web import instances as inst
 
@@ -217,6 +220,26 @@ async def test_the_last_job_of_a_server_log(tmp_path: Path) -> None:
     assert output.files_read == 1
     assert "last sync finished 2026-12-16T03:00:12 (status Partial)" in output.text()
     assert "did not complete" in output.text()
+
+
+async def test_a_held_word_that_is_a_fixed_value_keeps_the_result_valid(tmp_path: Path) -> None:
+    # Short held values equal to fixed values of the result (an app's kind, a source, a level):
+    # kept where the schema allows only those values, removed from free text (#145).
+    output = await last_run(logs(tmp_path, server={SERVER_FILE: job()}))
+    held = HeldSecrets(["sonarr", "server", "error"])
+    original = output.model_dump(mode="json")
+    cleaned = keep_fixed_values(
+        rc.LastRun, original, held.scrub_json(original, fixed=field_names(rc.LastRun))
+    )
+    sync = rc.LastRun.model_validate_json(json.dumps(cleaned)).last_sync
+    assert sync is not None
+    assert (sync.source, sync.instances[0].service) == ("server", "sonarr")
+    assert [p.level for p in sync.problems] == ["error", "warning"]
+    assert "HTTP error" not in sync.problems[0].message
+    assert f"HTTP {REDACTED}" in sync.problems[0].message
+    # Without putting the fixed values back, the cleaned result is not valid at all.
+    with pytest.raises(ValidationError):
+        rc.LastRun.model_validate_json(json.dumps(held.scrub_json(original)))
 
 
 async def test_only_the_last_jobs_records_are_counted(tmp_path: Path) -> None:

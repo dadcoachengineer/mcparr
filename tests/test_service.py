@@ -16,6 +16,7 @@ import pytest
 import yaml
 from fake_kinds import FAKE_SERVICE_KINDS, InstanceName, Status
 from mcp import Client
+from pydantic import BaseModel, Field
 
 from mcparr.cli import tool_names
 from mcparr.db import Database
@@ -23,7 +24,7 @@ from mcparr.health import Health, Severity
 from mcparr.kinds.common import message
 from mcparr.runtime import Runtime, load_runtime
 from mcparr.safety.redact import REDACTED, HeldSecrets
-from mcparr.service import MAX_RESULT_BYTES, McpService, field_names
+from mcparr.service import MAX_RESULT_BYTES, McpService, field_names, keep_fixed_values
 from mcparr.tools.registry import (
     STRUCTURED_HEADING,
     ToolError,
@@ -741,9 +742,65 @@ def test_field_names_reach_into_nested_models() -> None:
     assert field_names(WithProperties) == {"instance", "properties"}
 
 
+class Shade(StrEnum):
+    ZETA = "zeta"
+    BETA = "beta"
+
+
+class Labelled(ToolOutput):
+    instance: str
+    level: Literal["zeta", "beta"]
+    levels: list[Literal["zeta", "beta"]]
+    maybe: Literal["zeta"] | None
+    either: Literal["zeta", "beta"] | None
+    shade: Shade | None
+    by_name: dict[str, Literal["zeta", "beta"]]
+    note: str
+    counts: dict[str, int] = Field(default_factory=dict)
+
+    def text(self) -> str:
+        return self.note
+
+
+async def test_a_held_word_that_is_a_fixed_value_is_kept_only_there(setup: Setup) -> None:
+    # #145: a short held value equal to a fixed value of the result stays where the schema allows
+    # only fixed values, so the result is returned; free text that holds it is still cleaned.
+    async def labelled(context: Any, arguments: Any) -> Labelled:
+        return Labelled(
+            instance="main",
+            level="zeta",
+            levels=["beta", "zeta"],
+            maybe="zeta",
+            note="zeta",
+            either="zeta",
+            shade=Shade.ZETA,
+            by_name={"zeta": "zeta", "x": "beta"},
+            counts={"zeta": 1, "ZETA": 2, "other": 3},
+        )
+
+    swap(setup, "fakearr_status", run=labelled, output_model=Labelled)
+    hold(setup, "zeta")
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {"instance": "main"})
+    assert not result.is_error
+    assert result.structured_content == {
+        "instance": "main",
+        "level": "zeta",
+        "levels": ["beta", "zeta"],
+        "maybe": "zeta",
+        "either": "zeta",
+        "shade": "zeta",
+        # A dict's values are kept where fixed; its keys, an app's, are still cleaned.
+        "by_name": {REDACTED: "zeta", "x": "beta"},
+        "note": REDACTED,
+        # Two keys that clean to the same marker become one; nothing is put back into them.
+        "counts": {REDACTED: 2, "other": 3},
+    }
+
+
 class Pinned(ToolOutput):
     instance: str
-    name: Literal["fake-api-key-0000"]
+    name: str = Field(pattern=r"^fake-api-key-\d{4}$")
 
     def text(self) -> str:
         return self.name
@@ -808,3 +865,41 @@ async def test_a_held_key_in_the_clients_name_is_not_recorded(setup: Setup) -> N
     [entry] = setup.db.recent_activity()
     assert FAKE_KEY not in entry.client
     assert REDACTED in entry.client
+
+
+class Left(BaseModel):
+    side: Literal["zeta"]
+
+
+class Right(BaseModel):
+    side: str
+
+
+class Mixed(BaseModel):
+    one: Literal["zeta"]
+    free: dict[str, Any]
+    tags: list[Literal["zeta"]] | list[str]
+    open: Literal["zeta"] | str
+    pick: Left | Right
+
+
+def test_fixed_values_are_read_from_a_const_and_never_guessed() -> None:
+    # A one-value Literal is a "const" and is put back. Never guessed: a value with no schema of
+    # its own (any JSON), a list or an object whose schema allows two kinds (one fixed, one
+    # free), and a union that also allows any string are left as cleaned.
+    held = HeldSecrets(["zeta"])
+    original = {
+        "one": "zeta",
+        "free": {"a": "zeta"},
+        "tags": ["zeta"],
+        "open": "zeta",
+        "pick": {"side": "zeta"},
+    }
+    cleaned = held.scrub_json(original, fixed=field_names(Mixed))
+    assert keep_fixed_values(Mixed, original, cleaned) == {
+        "one": "zeta",
+        "free": {"a": REDACTED},
+        "tags": [REDACTED],
+        "open": REDACTED,
+        "pick": {"side": REDACTED},
+    }
