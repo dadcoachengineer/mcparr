@@ -683,3 +683,40 @@ async def test_rows_already_judged_move_the_scan_on_among_rows_checked_at_the_sa
         )
     found, _ = await scan(tdarr, memory, files=5)
     assert (found.judged_now, found.scan_complete) == (1, True)
+
+
+@pytest.mark.parametrize("missing", ["footprintId", "lastHealthCheckDate", "both"])
+@pytest.mark.parametrize("block", [9, 10, 15, 25, 45])
+async def test_a_run_of_rows_it_cannot_read_does_not_stop_the_scan(
+    missing: str, block: int
+) -> None:
+    tdarr = many(30 + block + 30)
+    for row_ in tdarr.rows[30 : 30 + block]:
+        for key in ("footprintId", "lastHealthCheckDate") if missing == "both" else (missing,):
+            row_[key] = None
+    memory = DictMemory()
+    for _ in range(10):
+        found, _ = await scan(tdarr, memory, files=50)
+        if found.scan_complete:
+            break
+    else:
+        pytest.fail("the scan did not complete")
+    assert found.judged == 60
+
+
+async def test_a_row_it_cannot_read_is_counted_once_a_call() -> None:
+    tdarr = many(60)
+    tdarr.rows[15]["footprintId"] = None
+    found, _ = await scan(tdarr, DictMemory(), files=50)
+    assert found.rows_unreadable == 1
+
+
+async def test_the_page_a_pass_stepped_back_from_is_taken_on_the_next_call() -> None:
+    tdarr = many(60)
+    memory = DictMemory()
+    # A pass that stepped back from row 30 when its call ended: the next call takes that page.
+    memory.kept["progress"] = json.dumps(
+        {"offset": 40, "newest": 1766000000000, "last": 1765999980000, "back": 30}
+    )
+    await scan(tdarr, memory, files=50)
+    assert tdarr.pages[:2] == [(30, td.HEALTHY_PAGE), (40, td.HEALTHY_PAGE)]
