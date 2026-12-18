@@ -1490,3 +1490,17 @@ async def test_a_gone_file_that_cannot_be_forgotten_says_so() -> None:
     assert [s.footprint_id for s in found.suspects] == ["fp-b"]
     assert found.stopped_by is not None
     assert "could not be written" in found.stopped_by
+
+
+@pytest.mark.parametrize(("extra", "shown"), [(0, True), (1, False)])
+async def test_a_status_or_codec_is_shown_only_up_to_its_length(extra: int, shown: bool) -> None:
+    tdarr, memory = FakeTdarr(), DictMemory()
+    codec = "h" * (40 + extra)
+    tdarr.file("fp-a", 1766000000000, ok(8206, 1306.05), streams=[video() | {"codec_name": codec}])
+    tdarr.rows[0] |= {
+        "HealthCheck": "S" * (60 + extra),
+        "TranscodeDecisionMaker": "N" * (60 + extra),
+    }
+    found, _ = await file_call(tdarr, memory, tdarr.rows[0]["_id"])
+    assert (found.health_check is not None, found.transcode is not None) == (shown, shown)
+    assert (found.video_codec is not None) is shown
