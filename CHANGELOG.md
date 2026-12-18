@@ -37,7 +37,7 @@ heading to the next, as the notes of that version's GitHub Release.
 - **`tdarr_missing_video` and `tdarr_file` say when a health check's output was held up**
   (#174). In one installation's field report, suspects showed `frame=1` over a file's whole
   running time after repeated `Too many packets buffered for output stream` warnings, and played
-  normally. In ffmpeg's source, `frame=` counts the first video stream's packets the muxer took and
+  normally. In FFmpeg's current source (the version Tdarr bundles was not checked), `frame=` counts the first video stream's packets the muxer took and
   `time=` the furthest any stream reached, and that warning comes from the queue that holds
   packets until every stream is ready. A suspect, and `tdarr_file`, now carry `check_held_up`
   when the judged report holds the warning, and the text form says so beside the file. Such a

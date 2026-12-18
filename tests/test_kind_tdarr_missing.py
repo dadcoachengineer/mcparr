@@ -1712,11 +1712,15 @@ async def test_a_kept_entry_from_before_the_flag_says_nothing_about_it() -> None
     [key] = [k for k in memory.kept if k.startswith("file:")]
     entry = json.loads(memory.kept[key])
     assert entry["held_up"] is False
-    del entry["held_up"]
-    memory.kept[key] = json.dumps(entry)
-    found, _ = await scan(tdarr, memory)
-    assert [s.check_held_up for s in found.suspects] == [None]
-    assert "check held up" not in found.text()
+    for stored in (None, 1, "true"):
+        if stored is None:
+            del entry["held_up"]
+        else:
+            entry["held_up"] = stored
+        memory.kept[key] = json.dumps(entry)
+        found, _ = await scan(tdarr, memory)
+        assert [s.check_held_up for s in found.suspects] == [None]
+        assert "check held up" not in found.text()
 
 
 async def test_tdarr_file_says_when_the_judged_check_was_held_up() -> None:

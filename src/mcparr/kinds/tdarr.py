@@ -841,6 +841,7 @@ def _decoded(lines: list[str]) -> Decoded | None:
         if found is not None:
             hours, minutes, rest = found.groups()
             seconds = round(int(hours) * 3600 + int(minutes) * 60 + float(rest), 2)
+        # Anywhere in the report: one that holds two ffmpeg runs is flagged if either was.
         held_up = any(_HELD_UP.search(earlier) for earlier in lines)
         return Decoded(int(record[1]), seconds, held_up)
     return None
@@ -1237,7 +1238,7 @@ class Suspect(ToolItem):
     check_held_up: bool | None = Field(
         description="Whether that health check's report says ffmpeg held its output up (too "
         "many packets buffered): its frames are counted as the muxer accepts them, so a low "
-        "count is then likely the check's, not the file's. Null for a file judged by an MCParr "
+        "count can then be the check's, not the file's. Null for a file judged by an MCParr "
         "before 0.2.6, until its next check"
     )
 
