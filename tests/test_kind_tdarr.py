@@ -1998,6 +1998,18 @@ async def test_a_job_sent_to_a_node_and_worker_names_neither_in_its_result() -> 
         ("Transcode success on the second node after a retry", False),
         ("Success notified", False),
         ("Transcode successful", False),
+        # Tdarr's outcome when a flow decides a file needs no transcode (#150): that whole status
+        # only, in any case and with any number of spaces.
+        ("Not required", False),
+        ("not required", False),
+        ("NOT  REQUIRED", False),
+        (" Not required ", False),
+        ("Not required yet", True),
+        ("Notrequired", True),
+        ("No required", True),
+        ("Transcode not required", True),
+        ("Required", True),
+        ("Not", True),
         (None, True),
     ],
 )
@@ -2014,7 +2026,7 @@ async def test_a_job_that_succeeded_has_no_error(status: str | None, has_error: 
 
 def test_the_error_field_says_a_successful_job_has_none() -> None:
     description = td.JobReport.model_fields["error"].description or ""
-    assert "null for a job whose outcome says it succeeded" in description
+    assert "null for a job whose outcome says it succeeded or is Not required" in description
 
 
 def test_code_inside_a_line_is_never_taken_for_a_flows_source() -> None:
@@ -2083,6 +2095,22 @@ async def test_a_failed_files_latest_report_of_its_check_that_succeeded_gives_no
         **{"job-tx": report("job-tx", text="-v error\nDone", status="Transcode success")},
     )
     assert show.error is None
+
+
+@pytest.mark.parametrize(("status", "has_error"), [("Not required", False), ("Not done", True)])
+async def test_a_failed_files_latest_report_that_was_not_required_gives_no_error(
+    status: str, has_error: bool
+) -> None:
+    # A corruption check's clean summary names errors in passing (#150).
+    show, _ = await _failed_show(
+        [name("fp-show-2", "job-tx", 1765000000000, kind="transcode")],
+        **{
+            "job-tx": report(
+                "job-tx", text="Corrupt check: CLEAN: 0 decode-error lines", status=status
+            )
+        },
+    )
+    assert (show.error is not None) is has_error
 
 
 async def test_a_failed_file_with_reports_only_of_another_check_has_no_error() -> None:

@@ -3,6 +3,15 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **A Tdarr job that was not required has no error** (#150). A job whose outcome is `Not required`,
+  Tdarr's outcome when a flow decides a file needs no transcode, never said it succeeded, so
+  `tdarr_job` (and the report `tdarr_failed` reads) took its error from a report line that only
+  mentions errors, such as a corruption check's clean summary. That whole outcome, in any case and
+  with any number of spaces, now has no error, as a success has; an outcome that only contains it,
+  such as `Transcode not required`, does not.
+
 ## 0.2.3
 
 Fixes for removing held credential values, and for Tdarr outcomes.

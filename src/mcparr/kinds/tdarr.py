@@ -38,8 +38,9 @@ can call every endpoint, so only the request list keeps MCParr to reads (R1, R2)
 Tdarr stores no error message for a failed file: the error is in its job report. So a failure's
 error is the last line that names an error or a failure in its latest report of the check that
 failed (or its latest report, when no report's name gives a check), and none when that job succeeded
-or the file has no report of that check. Flow names are not read: they are in ``FlowsJSONDB``,
-beside each flow plugin's inputs, which can hold another app's API key.
+or its outcome is ``Not required``, or the file has no report of that check. Flow names are not
+read: they are in ``FlowsJSONDB``, beside each flow plugin's inputs, which can hold another app's
+API key.
 
 A file being transcoded or health-checked keeps its ``Queued`` status, and no answer says which
 library a worker's file is in, so the queue reports processing per instance, from the workers.
@@ -197,6 +198,9 @@ _SUCCEEDED: Final = re.compile(r"\bsuccess(?:ful(?:ly)?)?\b", re.IGNORECASE)
 _NOT_SUCCEEDED: Final = re.compile(
     r"\b(?:not?|never|fail(?:s|ed|ures?)?|errors?|cancell?ed)\b", re.IGNORECASE
 )
+# A job record's status that says the job had nothing to do: "Not required", Tdarr's outcome when
+# a flow decides a file needs no transcode (#150). Its error is none too; only that whole status.
+_NOT_REQUIRED: Final = re.compile(r"\s*not\s+required\s*", re.IGNORECASE)
 # A path in double quotes may hold an apostrophe or an escaped character; in single quotes, not.
 # An escaped quote never opens one, so no two attempts scan the same text: each stops at the next
 # quote that is not escaped, which either closes it or opens the next.
@@ -715,6 +719,13 @@ def _succeeded(outcome: str) -> bool:
     return _SUCCEEDED.search(outcome) is not None and _NOT_SUCCEEDED.search(outcome) is None
 
 
+def _no_error(outcome: str | None) -> bool:
+    """Whether a job's status says it succeeded or is ``Not required``: such a job has no error."""
+    return outcome is not None and (
+        _succeeded(outcome) or _NOT_REQUIRED.fullmatch(outcome) is not None
+    )
+
+
 def _reduced(line: str) -> str:
     """``line`` without what the README says is never returned: Tdarr's file-record JSON, a node's
     configuration, a flow function's code that reads as source, the job, node and worker that wrote
@@ -836,8 +847,8 @@ class FailedFile(ToolItem):
     error: str | None = Field(
         description="The last line that names an error or a failure in the file's latest job "
         "report of the check that failed, or in its latest report when no report's name gives a "
-        "check: Tdarr stores no error message. Null when that job's outcome says it succeeded, "
-        "or when the file has no report of that check"
+        "check: Tdarr stores no error message. Null when that job's outcome says it succeeded "
+        "or is Not required, or when the file has no report of that check"
     )
 
 
@@ -892,7 +903,7 @@ def _check_of(kind: str) -> Check | None:
 async def _error_of(client: ServiceClient, footprint: str, check: Check) -> str | None:
     """The error line of a file's latest job report of the check that failed (#137), or of its
     latest report when no report's kind can be read; None when there is no such report, or when
-    that job's outcome says it succeeded."""
+    that job's outcome says it succeeded or is ``Not required``."""
     names = await _report_names(client, footprint)
     if any(_check_of(name.kind) is not None for name in names):
         names = [name for name in names if _check_of(name.kind) is check]
@@ -900,7 +911,7 @@ async def _error_of(client: ServiceClient, footprint: str, check: Check) -> str 
         return None
     report = await _report(client, names[0].job_id)
     outcome = word(_obj(report.get("jobRecord")).get("status"), max_length=60)
-    if outcome is not None and _succeeded(outcome):
+    if _no_error(outcome):
         return None
     return _error(await _report_lines(report))
 
@@ -980,7 +991,7 @@ class JobReport(ToolItem):
     error: str | None = Field(
         description=(
             "The last line of the report that names an error or a failure; null for a job whose "
-            "outcome says it succeeded"
+            "outcome says it succeeded or is Not required"
         )
     )
     frames: int | None = Field(
@@ -1052,8 +1063,9 @@ def _job_report(
         running=flag(report.get("isJobRunning")),
         started=_epoch(record.get("start")) or _iso(name.started),
         ended=_epoch(record.get("end")),
-        # A job that succeeded has no error, though its report may name one in passing (#131).
-        error=None if outcome is not None and _succeeded(outcome) else _error(lines),
+        # A job that succeeded, or was not required, has no error, though its report may name
+        # one in passing (#131, #150).
+        error=None if _no_error(outcome) else _error(lines),
         frames=decoded.frames if decoded is not None else None,
         decoded_seconds=decoded.seconds if decoded is not None else None,
         implied_fps=decoded.rate if decoded is not None else None,
