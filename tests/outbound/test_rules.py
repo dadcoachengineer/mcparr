@@ -888,3 +888,13 @@ def test_a_word_cannot_take_a_whole_number_placeholder(segment: str) -> None:
 def test_a_whole_number_placeholder_is_built_only_from_an_integer(value: object) -> None:
     with pytest.raises(TypeError):
         build_request(SERIES, "series", BASE, path={"id": value})  # type: ignore[dict-item]
+
+
+def test_a_json_body_nested_past_the_recursion_limit_is_refused() -> None:
+    # Refused as any other body that does not match, not raised as RecursionError (#163).
+    deep = b'{"data": ' + b"[" * 100_000 + b"]" * 100_000 + b"}"
+    request = httpx.Request(
+        "POST", f"{BASE}/api/v2/cruddb", content=deep, headers={"content-type": "application/json"}
+    )
+    with pytest.raises(RequestNotAllowed):
+        TDARR.match(request)

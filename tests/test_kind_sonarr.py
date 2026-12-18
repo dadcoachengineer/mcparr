@@ -293,6 +293,9 @@ async def test_an_instance_is_named_when_there_are_several() -> None:
 async def test_an_answer_that_is_not_json_or_not_the_shape_is_a_tool_error() -> None:
     with pytest.raises(ToolError, match="not JSON"):
         await call(SONARR, "sonarr_queue", {"/api/v3/queue": b"<html>login</html>"})
+    # Nested past the parser's recursion limit: still "not JSON", not an internal error (#163).
+    with pytest.raises(ToolError, match="not JSON"):
+        await call(SONARR, "sonarr_queue", {"/api/v3/queue": b"[" * 100_000})
     with pytest.raises(ToolError, match="expected shape"):
         await call(SONARR, "sonarr_queue", {"/api/v3/queue": [1, 2]})
     with pytest.raises(ToolError, match="expected shape"):

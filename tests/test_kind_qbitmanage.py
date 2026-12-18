@@ -402,3 +402,11 @@ def test_the_documented_limits() -> None:
     """The README says 2 MiB; the PR body says at most 30 counts."""
     assert qbm.TAIL_BYTES == 2 * 1024 * 1024
     assert qbm.MAX_COUNTS == 30
+
+
+async def test_a_line_nested_past_the_recursion_limit_is_skipped(tmp_path: Path) -> None:
+    # A brace-led line too deep for the parser is not a record, not an internal error (#163).
+    deep = '{"message": ' + "[" * 100_000
+    lines = [json_line("2026-12-16 10:00:00", "Starting Run"), deep]
+    output = await last_run(write(tmp_path, "\n".join(lines) + "\n"))
+    assert output.started == "2026-12-16T10:00:00"
