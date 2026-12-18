@@ -52,6 +52,7 @@ library a worker's file is in, so the queue reports processing per instance, fro
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -1424,14 +1425,13 @@ def _suspect(
 class _Scan:
     """Where the pass through the healthy table is, kept in the tool's memory between calls and
     taken only from Tdarr's answers: the row offset to read next, the newest check date the pass
-    started from, and the check date and footprint id of the last row it went past; and, for one
-    call only, the page it last stepped back from."""
+    started from, the check date of the last dated row it went past, and a mark of the last row it
+    went past (:func:`_mark`)."""
 
     offset: int = 0
     newest: int | None = None
     last: int | None = None
     after: str | None = None
-    back: int | None = None
     done: bool = False
 
     def kept(self) -> dict[str, int | str]:
@@ -1442,28 +1442,38 @@ class _Scan:
         return kept
 
     def went_past(self, rows: list[dict[str, Any]], start: int) -> bool:
-        """Whether the page read from ``start`` begins after the last row this pass went by, so
-        rows between may be unread: more files left the table above it than the overlap covers.
-        The page is fine when it holds that row, or begins at a row checked later than it, or is
-        the page this call last stepped back from: the call has come back to it reading every row
-        above, so it goes on even past rows it cannot place (no id, or tied dates). That holds
-        for one call only: between calls more files can leave, so it is never kept."""
-        if start == 0 or start == self.back or (self.last is None and self.after is None):
+        """Whether the page read from ``start`` may begin below rows this pass has not read: more
+        files left the table above it than the overlap covers. Rows are newest first, so the page
+        is safe to read on from when it holds the last row the pass went past (every row not yet
+        read is after that row), or a row checked later than the last date the pass went past
+        (every row not yet read is checked no later, so after it). In a table that does not
+        change, the last row passed is always in the overlap; any other page steps back, which
+        costs only reading again."""
+        if start == 0:
             return False
-        if not rows:
-            return True
-        if self.after is not None and any(_id(r.get("footprintId")) == self.after for r in rows):
+        if self.after is not None and any(_mark(r) == self.after for r in rows):
             return False
-        first = next((d for d in map(_check_date, rows) if d is not None), None)
-        return first is not None and self.last is not None and first <= self.last
+        last = self.last
+        return last is None or not any((d := _check_date(r)) is not None and d > last for r in rows)
 
-    def passed(self, footprint: str | None, date: int | None) -> None:
-        """Note that the pass went by a row: its date and id, as far as it has them."""
+    def passed(self, row: dict[str, Any], date: int | None) -> None:
+        """Note that the pass went past ``row``, checked at ``date`` if it has one."""
         self.offset += 1
+        self.after = _mark(row)
         if date is not None:
             self.last = date
-        if footprint is not None:
-            self.after = footprint
+
+
+def _mark(row: dict[str, Any]) -> str:
+    """A fixed-length mark for a row of the healthy table: a hash of its key, the file's path
+    (Tdarr keys every file record by it), or of the whole row if it has none. Only the mark is
+    kept, never the path."""
+    key = row.get("_id")
+    source = key if isinstance(key, str) else json.dumps(row, sort_keys=True, default=str)
+    return hashlib.sha256(source.encode("utf-8", "surrogatepass")).hexdigest()[:32]
+
+
+_MARK: Final = re.compile(r"[0-9a-f]{32}")
 
 
 def _pass_of(value: object) -> _Scan:
@@ -1475,7 +1485,7 @@ def _pass_of(value: object) -> _Scan:
         offset,
         _check_date({"lastHealthCheckDate": found.get("newest")}),
         _check_date({"lastHealthCheckDate": found.get("last")}),
-        _id(found.get("after")),
+        after if isinstance(after := found.get("after"), str) and _MARK.fullmatch(after) else None,
     )
 
 
@@ -1524,7 +1534,6 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
             rows = [r for r in listed if isinstance(r, dict)]
             if scan.went_past(rows, start):
                 # Step back a page; rows already judged cost nothing.
-                scan.back = start
                 scan.offset = max(0, start - HEALTHY_PAGE + PAGE_OVERLAP)
                 continue
             scan.offset = start
@@ -1544,10 +1553,10 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
                     if scan.offset >= counted:
                         unreadable += 1
                         counted = scan.offset + 1
-                    scan.passed(footprint, date)
+                    scan.passed(row, date)
                     continue
                 if _obj(kept.get(footprint)).get("date") == date:
-                    scan.passed(footprint, date)
+                    scan.passed(row, date)
                     continue
                 if judged_now >= arguments.files:
                     stopped = True
@@ -1560,7 +1569,8 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
                     stopped = True
                     break
                 entry = _entry(row, date, job, decoded, reason)
-                ahead = _Scan(scan.offset + 1, scan.newest, date, footprint)
+                ahead = _Scan(scan.offset, scan.newest, scan.last, scan.after)
+                ahead.passed(row, date)
                 try:
                     await memory.write(
                         {f"{_FILE_KEY}{footprint}": entry, _PROGRESS_KEY: ahead.kept()}
@@ -1572,7 +1582,7 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
                     break
                 kept[footprint] = entry
                 judged_now += 1
-                scan.passed(footprint, date)
+                scan.passed(row, date)
             if stopped:
                 break
             if len(listed) < HEALTHY_PAGE:

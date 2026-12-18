@@ -8,6 +8,8 @@ it could not judge are checked end to end through the real guarded client.
 from __future__ import annotations
 
 import json
+import random
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -89,6 +91,8 @@ class FakeTdarr:
     bad_listing: dict[str, object] = field(default_factory=dict)
     pages: list[tuple[int, int]] = field(default_factory=list)
     report_reads: list[str] = field(default_factory=list)
+    # Before the table request of this number (from 0, counted in ``pages``), these rows leave.
+    leaving: dict[int, set[str]] = field(default_factory=dict)
 
     def file(self, footprint: str, date: int, *jobs: Job, **row_fields: Any) -> None:
         self.rows.append(row(footprint, date, **row_fields))
@@ -103,6 +107,10 @@ class FakeTdarr:
                 return httpx.Response(self.table_fails)
             data = json.loads(request.content)["data"]
             start, size = data["start"], data["pageSize"]
+            gone = self.leaving.pop(len(self.pages), set())
+            self.rows = [
+                r for r in self.rows if not isinstance(r, dict) or r["footprintId"] not in gone
+            ]
             self.pages.append((start, size))
             return httpx.Response(
                 200, json={"array": self.rows[start : start + size], "totalCount": len(self.rows)}
@@ -279,8 +287,9 @@ async def test_a_scan_goes_on_where_it_stopped_and_a_later_one_reads_only_newer_
         "offset": 20,
         "newest": 1766000000000,
         "last": 1765999981000,
-        "after": "fp-019",
+        "after": td._mark(tdarr.rows[19]),
     }
+    assert "Example Show" not in memory.kept["progress"]
     assert "scan" not in memory.kept
     second, _ = await scan(tdarr, memory, files=20)
     assert (second.judged_now, second.scan_complete) == (20, False)
@@ -711,14 +720,124 @@ async def test_a_row_it_cannot_read_is_counted_once_a_call() -> None:
     assert found.rows_unreadable == 1
 
 
-async def test_the_page_a_call_stepped_back_from_is_checked_again_on_the_next_call() -> None:
-    # More files may leave between calls: only the call that read every row above takes it as it
-    # is, so where a pass stepped back is never kept, nor read back if a store holds one.
+async def test_a_page_with_neither_the_last_row_nor_a_later_check_steps_back() -> None:
     tdarr = many(60)
     memory = DictMemory()
     memory.kept["progress"] = json.dumps(
-        {"offset": 40, "newest": 1766000000000, "last": 1765999980000, "back": 30}
+        {"offset": 40, "newest": 1766000000000, "last": 1765999980000, "after": "0" * 32}
     )
     await scan(tdarr, memory, files=50)
     assert tdarr.pages[:2] == [(30, td.HEALTHY_PAGE), (10, td.HEALTHY_PAGE)]
-    assert "back" not in json.loads(memory.kept["progress"])
+
+
+@pytest.mark.parametrize(
+    "progress",
+    [
+        {"offset": 40, "newest": 1766000000000, "after": "0" * 32},
+        {"offset": 40, "newest": 1766000000000},
+    ],
+)
+async def test_a_pass_with_no_date_or_no_row_to_go_by_steps_back(progress: dict[str, Any]) -> None:
+    # With no date passed, no row of the page can be placed after the pass's rows but the last.
+    tdarr, memory = many(60), DictMemory()
+    memory.kept["progress"] = json.dumps(progress)
+    await scan(tdarr, memory, files=50)
+    assert tdarr.pages[:3] == [(30, td.HEALTHY_PAGE), (10, td.HEALTHY_PAGE), (0, td.HEALTHY_PAGE)]
+
+
+class FillingMemory(DictMemory):
+    def __init__(self, room: int) -> None:
+        super().__init__()
+        self.room = room
+
+    async def write(self, items: Mapping[str, object]) -> None:
+        self.full = self.writes >= self.room
+        await super().write(items)
+
+
+async def test_each_file_judged_is_kept_with_the_progress_past_it() -> None:
+    # If no later write gets through, the progress kept with the last file judged goes on after it.
+    tdarr, memory = many(10), FillingMemory(3)
+    found, _ = await scan(tdarr, memory, files=10)
+    assert found.judged_now == 3
+    assert kept_progress(memory) == {
+        "offset": 3,
+        "newest": 1766000000000,
+        "last": 1765999998000,
+        "after": td._mark(tdarr.rows[2]),
+    }
+
+
+@pytest.mark.parametrize("block", [20, 25, 45])
+async def test_rows_with_no_id_on_tied_dates_do_not_stop_the_scan(block: int) -> None:
+    tdarr = many(30 + block + 30)
+    for row_ in tdarr.rows[30 : 30 + block]:
+        row_["footprintId"], row_["lastHealthCheckDate"] = None, 1765999000000
+    memory = DictMemory()
+    for _ in range(4):
+        found, _ = await scan(tdarr, memory, files=50)
+        if found.scan_complete:
+            break
+    else:
+        pytest.fail("the scan did not complete")
+    assert found.judged == 60
+
+
+async def test_rows_leaving_during_a_call_after_it_stepped_back_are_not_skipped() -> None:
+    tdarr, memory = many(100), DictMemory()
+    await scan(tdarr, memory, files=50)
+    del tdarr.rows[:30]
+    tdarr.pages.clear()
+    # The call steps back, then, before it reads again the page it stepped back from, 15 more
+    # files it has judged leave above it.
+    tdarr.leaving = {4: {f"fp-{n:03d}" for n in range(30, 45)}}
+    for _ in range(4):
+        found, _ = await scan(tdarr, memory, files=50)
+        if found.scan_complete:
+            break
+    assert found.scan_complete
+    assert all(f"file:{r['footprintId']}" in memory.kept for r in tdarr.rows)
+
+
+@pytest.mark.parametrize("seed", range(40))
+async def test_a_changing_table_is_still_read_whole(seed: int) -> None:
+    # Files leave or are checked again before calls and between the pages of one, on tables
+    # full of tied dates and rows with no id: once the table stops changing, the scan ends with
+    # every file it can read judged at its current check.
+    rng = random.Random(seed)  # noqa: S311 - a repeatable test table, not a secret
+    tdarr = FakeTdarr()
+    dates = sorted({1766000000000 - rng.randrange(40) * 1000 for _ in range(30)}, reverse=True)
+    for n in range(rng.randrange(40, 160)):
+        tdarr.file(f"fp-{n:03d}", 0, ok(31300, 1305.5), streams=TAGGED)
+    weights = sorted((rng.choice(dates) for _ in tdarr.rows), reverse=True)
+    for row_, date in zip(tdarr.rows, weights, strict=True):
+        row_["lastHealthCheckDate"] = date
+        if rng.random() < 0.15:
+            row_["footprintId"] = None
+    memory, newest = DictMemory(), dates[0]
+    changing, complete = 12, 0
+    for call_number in range(200):
+        if call_number < changing:
+            ids = [r["footprintId"] for r in tdarr.rows if r["footprintId"]]
+            for _ in range(rng.randrange(4)):
+                if ids:
+                    tdarr.leaving[rng.randrange(1, 8)] = set(rng.sample(ids, rng.randrange(1, 12)))
+            for _ in range(rng.randrange(3)):
+                if tdarr.rows:
+                    moved = tdarr.rows.pop(rng.randrange(len(tdarr.rows)))
+                    newest += 1000
+                    moved["lastHealthCheckDate"] = newest
+                    tdarr.rows.insert(0, moved)
+        else:
+            tdarr.leaving = {}
+        tdarr.pages.clear()
+        found, _ = await scan(tdarr, memory, files=rng.randrange(5, 51))
+        complete = complete + 1 if found.scan_complete and call_number >= changing else 0
+        if complete == 2:
+            break
+    else:
+        pytest.fail("the scan did not settle")
+    for row_ in tdarr.rows:
+        if row_["footprintId"] and row_["lastHealthCheckDate"]:
+            kept = json.loads(memory.kept[f"file:{row_['footprintId']}"])
+            assert kept["date"] == row_["lastHealthCheckDate"]
