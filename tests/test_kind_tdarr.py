@@ -1909,6 +1909,14 @@ def test_a_node_name_at_its_length_limit_holding_a_held_value_is_still_left_out(
             '  "code": "// my own check\\nconst limit = 2;\\nreturn x;",',
             f'"code": {td.FLOW_CODE_LEFT_OUT}',
         ),
+        (
+            '  "code": "const limit = 2;\\nreturn limit;"',
+            f'"code": {td.FLOW_CODE_LEFT_OUT}',
+        ),
+        ('  "code": "/* check */ return 1;",', f'"code": {td.FLOW_CODE_LEFT_OUT}'),
+        ('  "code": "// a one-line function",', f'"code": {td.FLOW_CODE_LEFT_OUT}'),
+        # A pretty-printed error object's code on its own line reads as no source: it is kept.
+        ('  "code": "ECONNREFUSED",', '"code": "ECONNREFUSED",'),
         # A "code" that is not a string is kept, and so is a line that only mentions a node.
         ('{"code": 0, "message": "done"}', '{"code": 0, "message": "done"}'),
         # So is an error object's code inside a line: a failed job's error is often one.
@@ -1955,6 +1963,7 @@ async def test_a_job_sent_to_a_node_and_worker_names_neither_in_its_result() -> 
         ("Health check success", False),
         ("Transcode error", True),
         ("Unsuccessful", True),
+        ("Not successful", True),
         (None, True),
     ],
 )
@@ -1967,3 +1976,8 @@ async def test_a_job_that_succeeded_has_no_error(status: str | None, has_error: 
     assert isinstance(output, td.Jobs)
     [job] = output.jobs
     assert (job.error is not None) is has_error
+
+
+def test_the_error_field_says_a_successful_job_has_none() -> None:
+    description = td.JobReport.model_fields["error"].description or ""
+    assert "null for a job whose outcome says it succeeded" in description
