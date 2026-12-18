@@ -3,7 +3,11 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## Unreleased
+## 0.2.4
+
+Two new Tdarr tools (`tdarr_missing_video` finds files whose video is missing, and `tdarr_file`
+reads one file), old credential values kept hidden for a while after a change, and fixes for
+removing held values and for Tdarr outcomes.
 
 - **`tdarr_file`, and suspects whose file is gone drop out** (#118). `tdarr_file` reads one file
   Tdarr knows by its full path through one new pinned request (`cruddb`, collection `FileJSONDB`,
