@@ -50,6 +50,11 @@ CREATE TABLE IF NOT EXISTS activity (
     result_bytes INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS activity_time ON activity (time);
+-- The Activity page's filter lists (#23): each list reads its index, not the table.
+-- Made at every open, so a database from an earlier release gains them with no new version.
+CREATE INDEX IF NOT EXISTS activity_tool ON activity (tool);
+CREATE INDEX IF NOT EXISTS activity_instance ON activity (instance);
+CREATE INDEX IF NOT EXISTS activity_outcome ON activity (outcome);
 CREATE TABLE IF NOT EXISTS app_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     time REAL NOT NULL,

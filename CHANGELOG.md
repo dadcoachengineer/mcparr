@@ -47,6 +47,11 @@ heading to the next, as the notes of that version's GitHub Release.
   `tdarr_missing_video`), and query parameters that carry a credential, although the README said
   the page cannot show less than MCParr enforces. `/api/v1/tools` now gives `body`, `empty_arrays`,
   `fixed_arrays` and `auth_query` for each request, and the page shows them.
+- **The Activity page's filter lists read an index** (#23). Each Activity request ran three
+  `SELECT DISTINCT` queries over the whole activity table. The table now has an index on `tool`,
+  `instance` and `outcome`, made when the database is opened, so a database from an earlier
+  release gains them at the next start; its schema version is unchanged, and an earlier release
+  still opens it.
 - **A port in use ends the start with one line, and the startup line names no address** (#12).
   The server opens its port before it opens its log or starts serving, so a port in use prints
   `mcparr: cannot listen on <address> port <port>: <reason>` and exits with code 2, in place of
