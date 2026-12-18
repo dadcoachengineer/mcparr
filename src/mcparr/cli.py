@@ -55,6 +55,7 @@ from mcparr.kinds import KINDS, ServiceKind
 from mcparr.logexport.exporter import Exporter
 from mcparr.reload import Reloader
 from mcparr.runtime import Runtime, is_new_data_dir, load_runtime, watch_candidates
+from mcparr.safety.redact import HeldSecrets, hold_for_process
 from mcparr.service import McpService, build_registry
 from mcparr.tools.stack import StackSources
 from mcparr.web import auth
@@ -178,6 +179,8 @@ async def serve_stdio(
     env: Mapping[str, str],
 ) -> None:
     runtime = _load(data_dir, kinds, env, first_start=True)
+    # Its log removes held values from its first line (#134); the service keeps them current.
+    hold_for_process(HeldSecrets(runtime.held_values()))
     db = Database(data_dir / DATABASE_FILE)
     log = configure_logging(
         db, process=f"stdio-{os.getpid()}", level=runtime.config.server.log_level, stdio=True
@@ -307,6 +310,8 @@ async def serve_http(
 ) -> None:
     """Run the server process until it is stopped by a signal or, in tests, by ``stop``."""
     runtime = _load(data_dir, kinds, env, first_start=True)
+    # Its log removes held values from its first line (#134); the service keeps them current.
+    hold_for_process(HeldSecrets(runtime.held_values()))
     db = Database(data_dir / DATABASE_FILE)
     log = configure_logging(
         db, process="server", level=runtime.config.server.log_level, stdio=False
