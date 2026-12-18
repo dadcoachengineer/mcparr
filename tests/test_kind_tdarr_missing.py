@@ -519,6 +519,7 @@ async def test_a_scan_with_nothing_new_reads_one_page() -> None:
     # The newest row was checked exactly when the last pass ended: seen then.
     assert tdarr.pages == [(0, td.HEALTHY_PAGE)]
     assert (again.judged_now, again.scan_complete, again.requests_sent) == (0, True, 2)
+    assert again.stopped_by is None
     assert len(sent) == 2
 
 
@@ -541,8 +542,14 @@ async def test_a_check_dated_exactly_at_the_last_pass_was_seen_in_it() -> None:
     tdarr, memory = many(3), DictMemory()
     memory.kept["scan"] = json.dumps({"through": 1766000000000})
     found, _ = await scan(tdarr, memory)
-    assert (found.judged_now, found.scan_complete) == (0, True)
+    assert (found.judged_now, found.scan_complete, found.stopped_by) == (0, True, None)
     assert tdarr.report_reads == []
+
+
+async def test_an_empty_table_is_a_whole_scan_with_nothing_to_say() -> None:
+    tdarr, memory = FakeTdarr(), DictMemory()
+    found, _ = await scan(tdarr, memory)
+    assert (found.judged_now, found.scan_complete, found.stopped_by) == (0, True, None)
 
 
 async def test_a_full_memory_stops_the_call_and_still_lists_what_it_holds() -> None:
