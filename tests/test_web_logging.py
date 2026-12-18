@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging as std_logging
 import socket
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ import yaml
 from syslog_collector import tcp_collector, until
 from test_web_instances import PASSWORD, Site
 
+from mcparr.applog import DatabaseLogHandler
 from mcparr.config import CONFIG_FILE
 from mcparr.health import Severity
 
@@ -157,6 +159,25 @@ async def test_the_page_shows_each_destination_s_export_health(site: Site) -> No
 async def test_test_sends_one_record_and_needs_the_password_for_a_new_destination(
     site: Site,
 ) -> None:
+    # MCParr's own log is kept in the database as the server keeps it, to show the test record
+    # never goes there.
+    handler = DatabaseLogHandler(site.db, "server")
+    root = std_logging.getLogger()
+    root.addHandler(handler)
+    previous = root.level
+    root.setLevel(std_logging.INFO)
+    try:
+        await _test_sends_one_record(site)
+    finally:
+        root.removeHandler(handler)
+        root.setLevel(previous)
+    kept = [r.message for r in site.db.logs_after(0)]
+    assert any("logging" in message for message in kept)
+    # Sent directly, never kept in MCParr's own log, so no later export sends it again.
+    assert not any("test message" in message for message in kept)
+
+
+async def _test_sends_one_record(site: Site) -> None:
     async with tcp_collector() as collected, site.client() as c:
         destination = {"name": "collector", "host": "127.0.0.1", "port": collected.port}
         destination["transport"] = "tcp"
