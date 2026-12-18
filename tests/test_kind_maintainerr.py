@@ -403,6 +403,30 @@ async def test_the_window_bounds(days: int, due: str) -> None:
     assert [i.due for i in output.items] == [due]
 
 
+async def test_a_due_time_past_the_year_9999_is_none_not_an_error() -> None:
+    # #59: the window added to a date near the end of the calendar overflowed.
+    found = collection(
+        deleteAfterDays=30,
+        media=[item(tmdbId=1, addDate="9999-12-31T00:00:00.000Z"), item(tmdbId=2)],
+    )
+    output, _ = await call(MAINTAINERR, "maintainerr_pending", answers([found]))
+    assert isinstance(output, mt.Pending)
+    assert [(i.tmdb_id, i.due) for i in output.items] == [
+        (2, "2026-12-01T05:00:00Z"),
+        (1, None),
+    ]
+    assert output.items[1].added is not None
+
+
+async def test_a_quality_profile_change_is_shown_as_at_once() -> None:
+    # #59: the worker changes the profile without waiting for deleteAfterDays.
+    found = collection(arrAction=7, deleteAfterDays=90, media=[item()])
+    output, _ = await call(MAINTAINERR, "maintainerr_collections", answers([found]))
+    assert isinstance(output, mt.Collections)
+    assert "change_quality_profile at once" in output.text()
+    assert "after 90 days" not in output.text()
+
+
 async def test_an_item_without_a_readable_date_is_last_with_no_due_time() -> None:
     found = collection(
         media=[item(tmdbId=1, addDate="someday"), item(tmdbId=2), item(tmdbId=3, addDate=None)]

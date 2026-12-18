@@ -149,9 +149,12 @@ class Collections(ToolOutput):
     def text(self) -> str:
         lines = [f"{KIND} {self.instance}: {len(self.collections)} collections"]
         for c in self.collections:
-            state = (
-                f"{c.action} after {c.delete_after_days} days" if c.scheduled else "not scheduled"
-            )
+            if not c.scheduled:
+                state = "not scheduled"
+            elif c.action == "change_quality_profile":
+                state = f"{c.action} at once"  # the worker does not wait for the window (#59)
+            else:
+                state = f"{c.action} after {c.delete_after_days} days"
             lines.append(f"{c.title} ({c.type}): {c.items} items, {state}")
         return "\n".join(lines)
 
@@ -270,7 +273,12 @@ def _pending(
     collection: dict[str, Any], item: dict[str, Any], window: int
 ) -> tuple[datetime | None, PendingItem]:
     added = when(item.get("addDate"))
-    due = datetime.fromisoformat(added) + timedelta(days=window) if added is not None else None
+    due: datetime | None = None
+    if added is not None:
+        try:
+            due = datetime.fromisoformat(added) + timedelta(days=window)
+        except OverflowError:  # past the year 9999: Maintainerr cannot write such a date (#59)
+            due = None
     kind = collection.get("type")
     return due, PendingItem(
         collection_id=_id(collection.get("id")),
