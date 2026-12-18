@@ -52,6 +52,8 @@ heading to the next, as the notes of that version's GitHub Release.
   log is shown in the interface and can be sent off the host. Each process now holds the running
   configuration's values for its log from its first line and after every reload, and the
   interface's Test also holds the values it sends, saved or not.
+- **Recyclarr: no error on a log named for 9999-12-31** (#179). A run whose clock passed midnight on
+  the last day a date can hold raised an internal error; its lines are now read up to midnight.
 
 ## 0.2.4
 
