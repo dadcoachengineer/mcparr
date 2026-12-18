@@ -20,7 +20,7 @@ from pydantic import Field
 from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.rules import ArgValue, Scalar
 from mcparr.safety.fence import clean_text, fence
-from mcparr.safety.redact import redact, scrub_held
+from mcparr.safety.redact import redact
 from mcparr.tools.registry import ToolContext, ToolError, ToolInput, ToolOutput
 
 DEFAULT_LIMIT: Final = 50
@@ -162,8 +162,8 @@ def text(service: str, field: str, value: object, *, max_length: int = 300) -> s
     if not isinstance(value, str) or value == "":
         return None
     # Redacted as one line, as the fence shows it: a line break the fence turns into a space must
-    # not hide a secret's shape from the redactor (#167). Held values go first, as written.
-    return fence(service, field, redact(clean_text(scrub_held(value))), max_length=max_length)
+    # not hide a secret's shape or a held value from the redactor (#167).
+    return fence(service, field, redact(clean_text(value)), max_length=max_length)
 
 
 def message(service: str, field: str, value: object) -> str | None:

@@ -55,7 +55,7 @@ from contextvars import ContextVar
 from typing import Final
 from urllib.parse import quote, quote_plus
 
-from mcparr.safety.fence import MARKUP_ESCAPES, strip_invisible
+from mcparr.safety.fence import MARKUP_ESCAPES, clean_text, strip_invisible
 
 REDACTED: Final = "[REDACTED]"
 REDACTED_URL: Final = "[REDACTED-URL]"
@@ -246,14 +246,21 @@ _WHOLE_WORD_BELOW: Final = 8
 
 def _forms(value: str) -> set[str]:
     """``value`` as an app or MCParr may write it: as is, JSON-escaped, percent-encoded, each with
-    the fence's markup escapes, and each in upper and lower case (a hex key shown in capitals)."""
+    the fence's markup escapes, and each in upper and lower case (a hex key shown in capitals).
+    Each also as it reads once the redactor or a fence has cleaned it, so a value holding a
+    character either removes, or a line break, is still found in text cleaned the same way
+    (#167)."""
     written = {
-        value,
-        json.dumps(value)[1:-1],
-        json.dumps(value, ensure_ascii=False)[1:-1],
-        quote(value, safe=""),
-        quote(value),
-        quote_plus(value, safe=""),
+        form
+        for base in {value, strip_invisible(value), clean_text(value)}
+        for form in (
+            base,
+            json.dumps(base)[1:-1],
+            json.dumps(base, ensure_ascii=False)[1:-1],
+            quote(base, safe=""),
+            quote(base),
+            quote_plus(base, safe=""),
+        )
     }
     escaped = written | {form.translate(MARKUP_ESCAPES) for form in written}
     return {f for form in escaped for f in (form, form.upper(), form.lower()) if f}
@@ -469,12 +476,13 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     With ``keep_marks``, a held value keeps its mark (see HELD_MARK), for a kind's own pattern to
     read after this; the text must then pass :func:`redact` again, which turns it into the
     marker."""
-    held = _HELD.get()
-    if held is not None:
-        text = held.scrub(text, HELD_MARK)
-    # Then as a fence would show it: a secret split by a character the fence drops must not pass
-    # (#167), nor a held value, removed again. Line breaks stay, so a log record keeps its lines.
+    # First as a fence would show it: a character the fence drops must hide neither a secret's
+    # shape nor a held value (#167). Held values are found in that form, every value at once,
+    # longest first and overlapping ones together, so one cannot hide part of another. Line
+    # breaks stay, so a log record keeps its lines; text bound for a fence comes here as the one
+    # line the fence makes of it (kinds.common.text).
     text = strip_invisible(text)
+    held = _HELD.get()
     if held is not None:
         text = held.scrub(text, HELD_MARK)
     if len(text) > max_length:

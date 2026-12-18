@@ -131,3 +131,39 @@ def test_a_held_value_written_with_tabs_for_its_spaces_is_removed() -> None:
         out = text("calibreweb", "message", "login failed for correct\thorse\tbattery")
     assert out is not None
     assert "horse" not in out
+
+
+# Held values that hold or overlap one another: a shorter one found first must not leave a part
+# of a longer one once a hidden character or a line break is gone (round 3 of #169's review).
+@pytest.mark.parametrize(
+    ("held", "written", "hidden_part"),
+    [
+        (["fakeuser", "fakeuser-Pw-77"], "auth fakeuser​-Pw-77 rejected", "Pw-77"),
+        (["correct", "correct horse battery"], "failed for correct\thorse\tbattery", "horse"),
+        (["abcdefgh12", "gh12XYZ-secret9"], "x abcdefgh12XY​Z-secret9 y", "secret9"),
+        # A value holding a hidden character, written with another one (or none).
+        (["pa​ss-Word9"], "failed for pa‌ss-Word9 here", "ss-Word9"),
+        (["pa​ss-Word9"], "failed for pass-Word9 here", "ss-Word9"),
+    ],
+)
+def test_held_values_are_found_whole_in_the_text_as_the_fence_shows_it(
+    held: list[str], written: str, hidden_part: str
+) -> None:
+    with holding(HeldSecrets(held)):
+        shown = text("calibreweb", "message", written)
+        logged = redact(written.replace("\t", " "))
+    assert shown is not None
+    assert hidden_part not in shown
+    assert hidden_part not in logged
+
+
+@pytest.mark.parametrize("brk", BREAKS, ids=lambda c: f"U+{ord(c):04X}")
+def test_a_held_value_holding_a_line_break_is_removed_from_the_line_the_fence_shows(
+    brk: str,
+) -> None:
+    # The fence turns the value's own line break into a space: it is found in that form too.
+    held = f"pass{brk}word-99xyz"
+    with holding(HeldSecrets([held])):
+        shown = text("calibreweb", "message", f"failed for {held} here")
+    assert shown is not None
+    assert "word-99xyz" not in shown

@@ -1082,7 +1082,7 @@ def _job_report(
     shown: list[str] = []
     for raw in reversed(lines[-wanted:]):
         # A report line is never blank (see _lines), so it is always fenced text.
-        line = fence(KIND, "report.line", redact(clean_text(scrub_held(raw))))
+        line = fence(KIND, "report.line", redact(clean_text(raw)))
         cost = len(json.dumps(line)) + 2
         if cost > budget[0]:
             break

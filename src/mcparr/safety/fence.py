@@ -48,6 +48,8 @@ def _removed(char: str) -> bool:
 
 def clean_text(value: str) -> str:
     """Remove control, format and unassigned characters; turn line breaks into spaces."""
+    if value.isprintable() and _INVISIBLE.isdisjoint(value):
+        return value  # the usual case, at C speed: no line break, and nothing here is removed
     out: list[str] = []
     for char in value:
         if char in _BREAKING_WHITESPACE:
