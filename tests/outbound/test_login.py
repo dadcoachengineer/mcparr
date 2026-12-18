@@ -15,7 +15,7 @@ import pytest
 from mcparr.credentials import open_credential_file
 from mcparr.db import Database
 from mcparr.kinds.base import Probe, ServiceKind
-from mcparr.logins import LoginLocks, credential_hmac, login_gate, target_hmac
+from mcparr.logins import LoginLocks, credential_hmac, login_gate
 from mcparr.outbound.client import Response, ServiceClient, ServiceError
 from mcparr.outbound.login import LoginForm, LoginGate, LoginRejected
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
@@ -98,8 +98,8 @@ def gate(store: Store, lock: anyio.Lock | None = None) -> LoginGate:
     )
 
 
-def client(net: Net, login: LoginGate | None) -> ServiceClient:
-    return ServiceClient("main", BASE, REQUESTS, transport=httpx.MockTransport(net), login=login)
+def client(net: Net, login: LoginGate | None, base: str = BASE) -> ServiceClient:
+    return ServiceClient("main", base, REQUESTS, transport=httpx.MockTransport(net), login=login)
 
 
 async def test_the_login_is_sent_once_before_the_first_read_and_its_cookie_after() -> None:
@@ -297,16 +297,18 @@ def kind(**changes: object) -> ServiceKind:
     return ServiceKind(**fields)  # type: ignore[arg-type]
 
 
-async def test_a_rejection_is_stored_per_instance_and_credential(tmp_path: Path) -> None:
+async def test_a_rejection_is_stored_per_credential_whatever_the_name_or_address(
+    tmp_path: Path,
+) -> None:
     db = Database(tmp_path / "mcparr.db")
     credential_file = open_credential_file(tmp_path, create=True)
     net = Net(lambda _: httpx.Response(401))
     k = kind()
-    c = client(net, login_gate(k, "main", BASE, CREDENTIALS, db, credential_file, LoginLocks()))
+    c = client(net, login_gate(k, "main", CREDENTIALS, db, credential_file, LoginLocks()))
     with pytest.raises(ServiceError):
         await c.send("status")
     await c.aclose()
-    digest = target_hmac(credential_file, "fakelogin", BASE, CREDENTIALS)
+    digest = credential_hmac(credential_file, CREDENTIALS)
     assert db.is_login_rejected(digest)
     # The stored key is an HMAC: neither part of the credential is in it.
     assert CREDENTIALS["password"] not in digest
@@ -317,7 +319,6 @@ async def test_a_rejection_is_stored_per_instance_and_credential(tmp_path: Path)
         login_gate(
             k,
             "main",
-            BASE,
             CREDENTIALS,
             Database(tmp_path / "mcparr.db"),
             credential_file,
@@ -330,33 +331,36 @@ async def test_a_rejection_is_stored_per_instance_and_credential(tmp_path: Path)
     assert net.paths == ["/login"]
     # Nor does the same instance under another name (#166): a rejection follows the app, the
     # address and the credential, not the name.
-    renamed = client(
-        net, login_gate(k, "renamed", BASE, CREDENTIALS, db, credential_file, LoginLocks())
-    )
+    renamed = client(net, login_gate(k, "renamed", CREDENTIALS, db, credential_file, LoginLocks()))
     with pytest.raises(ServiceError):
         await renamed.send("status")
     await renamed.aclose()
     assert net.paths == ["/login"]
-    # A changed password, a changed user name, or another address, logs in again.
+    # Nor does another address for it (a host name for an address, another case, a port).
+    moved = client(
+        net,
+        login_gate(k, "main", CREDENTIALS, db, credential_file, LoginLocks()),
+        base="HTTP://192.0.2.10:8080/",
+    )
+    with pytest.raises(ServiceError):
+        await moved.send("status")
+    await moved.aclose()
+    assert net.paths == ["/login"]
+    # A changed password or a changed user name logs in again.
     new_password = {**CREDENTIALS, "password": "fake-password-0001"}
     new_username = {**CREDENTIALS, "username": "fake-user-2"}
-    for url, credentials in (
-        (BASE, new_password),
-        (BASE, new_username),
-        ("http://192.0.2.99:8080", CREDENTIALS),
-    ):
-        gate = login_gate(k, "main", url, credentials, db, credential_file, LoginLocks())
+    for credentials in (new_password, new_username):
+        gate = login_gate(k, "main", credentials, db, credential_file, LoginLocks())
         fresh = client(net, gate)
         with pytest.raises(ServiceError):
             await fresh.send("status")
         await fresh.aclose()
-    assert net.paths == ["/login"] * 4
+    assert net.paths == ["/login"] * 3
     sent = [httpx.QueryParams(r.content.decode()) for r in net.requests]
     assert [(p["username"], p["password"]) for p in sent] == [
         ("fake-user", "fake-password-0000"),
         ("fake-user", "fake-password-0001"),
         ("fake-user-2", "fake-password-0000"),
-        ("fake-user", "fake-password-0000"),
     ]
 
 
@@ -373,8 +377,7 @@ def test_a_kind_without_a_login_has_no_gate(tmp_path: Path) -> None:
     db = Database(tmp_path / "mcparr.db")
     credential_file = open_credential_file(tmp_path, create=True)
     assert (
-        login_gate(kind(login=None), "main", BASE, CREDENTIALS, db, credential_file, LoginLocks())
-        is None
+        login_gate(kind(login=None), "main", CREDENTIALS, db, credential_file, LoginLocks()) is None
     )
 
 
@@ -401,31 +404,17 @@ def test_a_file_kind_has_no_list_to_narrow() -> None:
         ).narrowed(())
 
 
-def test_logins_to_one_target_share_a_lock_whatever_the_instance_is_called(
+def test_logins_with_one_credential_share_a_lock_whatever_the_instance_is_called(
     tmp_path: Path,
 ) -> None:
     db = Database(tmp_path / "mcparr.db")
     credential_file = open_credential_file(tmp_path, create=True)
     locks = LoginLocks()
 
-    def lock(name: str, url: str) -> object:
-        gate = login_gate(kind(), name, url, CREDENTIALS, db, credential_file, locks)
+    def lock(name: str, credentials: dict[str, str]) -> object:
+        gate = login_gate(kind(), name, credentials, db, credential_file, locks)
         assert gate is not None
         return gate.lock
 
-    assert lock("main", BASE) is lock("renamed", BASE + "/")
-    assert lock("main", BASE) is not lock("main", "http://192.0.2.99:8080")
-
-
-def test_the_target_hmac_tells_the_app_the_address_and_the_credential_apart(
-    tmp_path: Path,
-) -> None:
-    credential_file = open_credential_file(tmp_path, create=True)
-    one = target_hmac(credential_file, "qbittorrent", BASE, CREDENTIALS)
-    assert one == target_hmac(credential_file, "qbittorrent", BASE + "/", CREDENTIALS)
-    assert one != target_hmac(credential_file, "other", BASE, CREDENTIALS)
-    assert one != target_hmac(credential_file, "qbittorrent", "http://192.0.2.99:8080", CREDENTIALS)
-    assert one != target_hmac(
-        credential_file, "qbittorrent", BASE, {**CREDENTIALS, "password": "x"}
-    )
-    assert CREDENTIALS["password"] not in one
+    assert lock("main", CREDENTIALS) is lock("renamed", dict(CREDENTIALS))
+    assert lock("main", CREDENTIALS) is not lock("main", {**CREDENTIALS, "password": "x"})

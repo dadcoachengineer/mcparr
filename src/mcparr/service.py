@@ -284,7 +284,6 @@ class _Context:
             login=login_gate(
                 kind,
                 instance,
-                config.url,
                 credentials,
                 self._db,
                 self._runtime.credentials,

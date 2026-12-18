@@ -21,7 +21,7 @@ from mcparr.db import Database
 from mcparr.health import Health
 from mcparr.http import HttpApp
 from mcparr.kinds.qbittorrent import QBITTORRENT
-from mcparr.logins import credential_hmac, target_hmac
+from mcparr.logins import credential_hmac
 from mcparr.runtime import Runtime, load_runtime
 from mcparr.service import McpService
 from mcparr.web import auth
@@ -131,8 +131,7 @@ class Stack:
 
     def digest(self, credentials: dict[str, str] | None = None) -> str:
         values = credentials or {"username": ENV["QBT_USER"], "password": ENV["QBT_PASS"]}
-        credential_file = open_credential_file(self.data_dir, create=False)
-        return target_hmac(credential_file, "qbittorrent", URL, values)
+        return credential_hmac(open_credential_file(self.data_dir, create=False), values)
 
 
 def text(result: types.CallToolResult) -> str:
@@ -496,12 +495,15 @@ async def test_a_renamed_instance_does_not_try_a_rejected_login_again(tmp_path: 
     assert stack.net.paths == [LOGIN]
 
 
-async def test_a_rejection_stored_before_166_is_still_honoured(tmp_path: Path) -> None:
-    # MCParr 0.2.4 keyed a rejection by the instance's name and the credential's HMAC alone.
+async def test_a_rejection_under_another_name_and_address_blocks_the_credential(
+    tmp_path: Path,
+) -> None:
+    # A rejection is found by the credential alone: one recorded by another instance, at another
+    # address (or by MCParr 0.2.4 under a name since changed), blocks this login too.
     stack = Stack(tmp_path, Net())
     values = {"username": ENV["QBT_USER"], "password": ENV["QBT_PASS"]}
-    before = credential_hmac(open_credential_file(tmp_path, create=False), values)
-    stack.db.record_login_rejection("a-name-since-changed", before)
+    digest = credential_hmac(open_credential_file(tmp_path, create=False), values)
+    stack.db.record_login_rejection("a-name-since-changed", digest)
     result = await stack.call("qbittorrent_transfer")
     assert result.is_error
     assert "change the credential" in text(result)

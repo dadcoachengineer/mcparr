@@ -70,8 +70,7 @@ def test_login_rejection_is_keyed_by_its_hmac_whatever_the_instance_is_called(
     db.record_login_rejection("qbt", "hmac-a")
     assert db.is_login_rejected("hmac-a")
     assert not db.is_login_rejected("hmac-b")
-    # Any of several keys (today's and the one before #166), recorded under any name.
-    assert db.is_login_rejected("hmac-b", "hmac-a")
+    # Recorded under any name.
     db.record_login_rejection("renamed", "hmac-c")
     assert db.is_login_rejected("hmac-c")
     # A second rejected credential (one tried with Test) does not free the first (R1).
