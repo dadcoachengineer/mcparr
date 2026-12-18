@@ -5,6 +5,14 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A hand edit to `config.yaml` during a save is kept** (#23). The interface checked the file's
+  revision when a change began, then wrote it after checking the change; an edit in between was
+  overwritten, and the backup was the file as first read. The file is now compared again just
+  before it is replaced, the change refused if it differs, and the backup is the file on disk.
+- **A failed save puts the credential file back** (#20). A save whose `config.yaml` write failed
+  after the credential file was written left the new stored value with no instance, kept on disk.
+  The credential file is now put back as it was. A value the save replaces is held as an old value
+  from its first write, so it is still removed from answers if a later step fails too.
 - **`maintainerr_pending` names two more things its answer cannot show** (#59). Its description
   says the worker also defers an item in Plex's trash, and that on a Radarr collection
   `unmonitor_delete_existing` deletes the movie. The README adds both, that a negative window is
