@@ -22,8 +22,9 @@ _FORMAT: Final = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 class RedactingFormatter(logging.Formatter):
     """Formats a record with its message and its exception and stack text redacted, held values
     included whether or not a tool call is running (#134). The format's own fields (the time, the
-    level and the logger's name) are MCParr's, never outside text, so they are left as they are:
-    a held value that is also a word of them does not hide them (#195)."""
+    level and the logger's name) are fixed by the code that logs, never text from a service, so
+    they are left as they are: a held value or a credential word in them does not hide them, nor
+    the start of the message after them (#195)."""
 
     def format(self, record: logging.LogRecord) -> str:
         # The record is shared by every handler, so what is changed here is put back.

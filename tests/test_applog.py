@@ -133,7 +133,7 @@ def test_a_held_value_hides_text_but_not_the_formats_own_fields(db: Database) ->
     # exception text, and the line keeps its logger name, level and time.
     stream = io.StringIO()
     logger = configure_logging(db, process="server", level="info", stdio=False, stream=stream)
-    redact.hold_for_process(redact.HeldSecrets(["fixture-held-name"]))
+    redact.hold_for_process(redact.HeldSecrets(["fixture-held-name", "ERROR"]))
     child = logger.getChild("fixture-held-name")
     try:
         raise ValueError("refused for fixture-held-name")
@@ -152,16 +152,32 @@ def test_a_held_value_hides_text_but_not_the_formats_own_fields(db: Database) ->
 
 def test_formatting_leaves_the_record_as_it_was(db: Database) -> None:
     # Every handler formats the same record, so redacting for one must not change it for the next.
-    seen: list[tuple[object, object]] = []
+    seen: list[tuple[object, ...]] = []
 
     class Spy(logging.Handler):
         def emit(self, record: logging.LogRecord) -> None:
-            seen.append((record.msg, record.args))
+            seen.append((record.msg, record.args, record.exc_text, record.stack_info))
 
     logger = configure_logging(
         db, process="server", level="info", stdio=False, stream=io.StringIO()
     )
-    redact.hold_for_process(redact.HeldSecrets(["fixture-held-name"]))
+    # This test's own name is in the stack, so redacting the stack changes it.
+    here = "test_formatting_leaves_the_record_as_it_was"
+    redact.hold_for_process(redact.HeldSecrets(["fixture-held-name", here]))
     logger.addHandler(Spy())
-    logger.info("as %s", "fixture-held-name")
-    assert seen == [("as %s", ("fixture-held-name",))]
+    try:
+        raise ValueError("fixture-held-name")
+    except ValueError:
+        logger.error("as %s", "fixture-held-name", exc_info=True, stack_info=True)
+    [(msg, args, exc_text, stack)] = seen
+    assert (msg, args, exc_text) == ("as %s", ("fixture-held-name",), None)
+    assert isinstance(stack, str)
+    assert here in stack
+
+
+def test_a_logger_named_for_a_credential_keeps_its_first_word(db: Database) -> None:
+    # #195: the shape pass no longer reads the logger's name and the message as one text.
+    stream = io.StringIO()
+    logger = configure_logging(db, process="server", level="info", stdio=False, stream=stream)
+    logger.getChild("web.auth").warning("the setup token file is gone")
+    assert "mcparr.web.auth: the setup token file is gone" in stream.getvalue()

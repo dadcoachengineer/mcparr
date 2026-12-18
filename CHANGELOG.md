@@ -26,7 +26,8 @@ heading to the next, as the notes of that version's GitHub Release.
   removed from the log outside tool calls too, but from the whole formatted line, so a held value
   that was also a word of a logger's name hid that name on every line. Only the message and the
   exception and stack text are redacted now; a held value that is a word of a message is still
-  removed there.
+  removed there. A logger whose name ends in a credential word (such as `mcparr.web.auth`) no
+  longer has the first word of each message masked.
 
 ## 0.2.5
 

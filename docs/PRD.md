@@ -156,7 +156,9 @@ Each must be proven by a test.
   an added instance are paired as the README's "Instances in the interface" says), and dropped at
   once when the instance is deleted in the interface), is removed as itself, whatever its shape: as
   is, JSON-escaped, percent-encoded and markup-escaped, from every result, error and Activity entry
-  and from every line of MCParr's own log, written in a tool call or not (#134);
+  and from each record of MCParr's own log, written in a tool call or not (#134): its message and
+  its exception and stack text, while the time, level and logger name, set by the code that logs
+  and never text from a service, are written as they are (#195);
   a form shorter than 8 characters, of a value shorter than 8, only where it stands as a whole
   word, `_` and `-` counting as boundaries, so a short user name that is also an ordinary word in
   the stack (an app's or a container's name) masks that word wherever it stands alone. Where MCParr cuts service text before
