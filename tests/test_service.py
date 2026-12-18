@@ -25,7 +25,7 @@ from mcparr.kinds.common import message
 from mcparr.runtime import Runtime, load_runtime
 from mcparr.safety.fence import strip_invisible
 from mcparr.safety.redact import REDACTED, HeldSecrets
-from mcparr.service import MAX_RESULT_BYTES, McpService, clean_result
+from mcparr.service import MAX_RESULT_BYTES, McpService, clean_result, may_hide
 from mcparr.tools.registry import (
     STRUCTURED_HEADING,
     ToolError,
@@ -995,3 +995,10 @@ def test_fixed_values_are_read_from_a_const_and_never_guessed() -> None:
         "open": REDACTED,
         "pick": {f"{REDACTED}_side": REDACTED},
     }
+
+
+def test_every_character_a_fence_removes_shows_in_a_dump() -> None:
+    # The whole-result pass looks past hidden characters only when the dump shows one (#167).
+    removed = (chr(c) for c in range(0x110000) if strip_invisible(chr(c)) == "")
+    assert all(may_hide(json.dumps(f"a{c}b")) for c in removed)
+    assert not may_hide(json.dumps({"name": "Sonarr", "path": "/tv/Show (2020)/S01E01.mkv"}))

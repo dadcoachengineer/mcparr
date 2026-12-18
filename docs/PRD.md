@@ -157,8 +157,8 @@ Each must be proven by a test.
   once when the instance is deleted in the interface), is removed as itself, whatever its shape: as
   is, JSON-escaped, percent-encoded and markup-escaped, from every result, error and Activity entry;
   a form shorter than 8 characters, of a value shorter than 8, only where it stands as a whole
-  word, `_` and `-` counting as boundaries, so a short user name that is also an ordinary word in the stack (an app's or a
-  container's name) masks that word wherever it stands alone. Where MCParr cuts service text before
+  word, `_` and `-` counting as boundaries, so a short user name that is also an ordinary word in
+  the stack (an app's or a container's name) masks that word wherever it stands alone. Where MCParr cuts service text before
   the redactor runs, a held value the cut would split is removed whole; where it rewrites service
   text first (a path shortened to its last part, invisible characters removed), held values are
   removed before it. Where a service cut it first (a log line Docker split into partial messages, a
