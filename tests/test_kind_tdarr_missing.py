@@ -24,7 +24,7 @@ from mcparr.kinds import tdarr as td
 from mcparr.kinds.tdarr import TDARR
 from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.tools.memory import DatabaseMemory
-from mcparr.tools.registry import ToolError, ToolMemory
+from mcparr.tools.registry import MAX_MEMORY_VALUE, ToolError, ToolMemory
 
 pytestmark = pytest.mark.anyio
 
@@ -758,6 +758,7 @@ async def test_a_suspect_tdarr_no_longer_has_is_dropped_with_what_was_kept_of_it
     ("answer", "listed"),
     [
         (httpx.Response(200), False),
+        (httpx.Response(200, content=b" \n"), False),
         (httpx.Response(200, json=None), False),
         (httpx.Response(200, json={}), False),
         # Another file's record is a wrong answer, not a missing file: the suspect stays.
@@ -878,6 +879,7 @@ async def test_one_file_by_its_path() -> None:
         httpx.Response(200),
         httpx.Response(200, json=None),
         httpx.Response(200, json={}),
+        httpx.Response(200, content=b" \n"),
     ],
 )
 async def test_a_path_tdarr_has_no_record_for(answer: httpx.Response) -> None:
@@ -1574,3 +1576,61 @@ async def test_no_lookup_is_sent_once_tdarr_failed_during_the_scan() -> None:
     assert tdarr.lookups == []
     assert [s.footprint_id for s in found.suspects] == ["fp-a"]
     assert found.stopped_by is not None
+
+
+async def test_a_check_it_could_not_judge_gives_no_frames() -> None:
+    # Nothing to compare (no frame tag, no rate): its frames were read but the check not judged.
+    tdarr, memory = FakeTdarr(), DictMemory()
+    tdarr.file("fp-a", 1766000000000, ok(8206, 1306.05), streams=[video(rate="0/0")])
+    await scan(tdarr, memory)
+    entry = json.loads(memory.kept["file:fp-a"])
+    assert (entry["reason"], entry["frames"]) == ("nothing_to_compare", 8206)
+    found, _ = await file_call(tdarr, memory, tdarr.rows[0]["_id"])
+    assert (found.frames, found.frame_ratio, found.rate_ratio) == (None, None, None)
+
+
+@pytest.mark.parametrize(("extra", "kept"), [(0, True), (1, False)])
+async def test_a_path_is_kept_while_its_entry_fits(tmp_path: Path, extra: int, kept: bool) -> None:
+    def judged(path: str) -> FakeTdarr:
+        tdarr = FakeTdarr()
+        tdarr.file("fp-a", 1766000000000, ok(8206, 1306.05), streams=TAGGED)
+        tdarr.rows[0]["_id"] = path
+        return tdarr
+
+    first = DatabaseMemory(Database(tmp_path / "first.db"), "tdarr", "main")
+    await scan(judged("/a.mkv"), first)
+    entry = (await first.read("file:fp-a"))["file:fp-a"]
+    assert isinstance(entry, dict)
+
+    def size(path: str) -> int:
+        return len(json.dumps({**entry, "path": path}, separators=(",", ":")).encode())
+
+    # A path whose entry is exactly as large as MCParr keeps, then one byte larger.
+    folder = "/media/" + "\u00e9" * 600 + "/"
+    pad = MAX_MEMORY_VALUE - size(folder + ".mkv")
+    path = folder + "a" * (pad + extra) + ".mkv"
+    assert pad >= 0
+    assert len(path) <= td.MAX_PATH
+    assert size(path) == MAX_MEMORY_VALUE + extra
+    memory = DatabaseMemory(Database(tmp_path / f"{extra}.db"), "tdarr", "main")
+    found, _ = await scan(judged(path), memory)
+    assert found.stopped_by is None
+    stored = (await memory.read("file:fp-a"))["file:fp-a"]
+    assert isinstance(stored, dict)
+    assert stored["path"] == (path if kept else None)
+
+
+async def test_an_earlier_failure_is_the_one_reported_over_a_lookups() -> None:
+    tdarr, memory = FakeTdarr(), LastWriteFails()
+    tdarr.file("fp-a", 1766000000000, ok(8206, 1306.05), streams=TAGGED)
+    handle = tdarr.handle
+
+    def lookup(request: httpx.Request) -> httpx.Response:
+        if request.url.path == CRUD and b"getById" in request.content:
+            return httpx.Response(503)
+        return handle(request)
+
+    tdarr.handle = lookup  # type: ignore[method-assign]
+    found, _ = await scan(tdarr, memory)
+    assert found.stopped_by is not None
+    assert "keeps no more" in found.stopped_by
