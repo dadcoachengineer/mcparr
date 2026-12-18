@@ -85,7 +85,7 @@ async def get_json(
     response: Response = await client.send(rule, path=path, query=query, body=body)
     try:
         return json.loads(response.content)
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):  # too deep to parse is not JSON (#163)
         raise ToolError(
             f"{client.kind} instance {client.instance!r}: the answer is not JSON"
         ) from None

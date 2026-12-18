@@ -299,7 +299,7 @@ def _body_fields(
             parsed = json.loads(
                 content, object_pairs_hook=_unique_keys, parse_constant=_no_constant
             )
-        except ValueError:
+        except (ValueError, RecursionError):
             return None
         flat: dict[str, Scalar] = {}
         arrays: set[str] = set()
