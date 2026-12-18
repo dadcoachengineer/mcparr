@@ -9,9 +9,6 @@ heading to the next, as the notes of that version's GitHub Release.
   (qbit_manage, Kometa, Recyclarr, and Calibre-Web's ingest folder after its probe) in a shared
   worker thread with no deadline. It now checks them as a tool reads them (#186), and reports an
   error if they do not answer within 15 seconds.
-
-## Unreleased
-
 - **A withheld login says the credential was rejected, by this or another instance** (#173). Since
   0.2.5 a rejection is found by the credential alone, so an instance can be blocked by a rejection
   another instance recorded; the message no longer says its own login was rejected.
