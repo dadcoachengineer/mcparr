@@ -17,7 +17,8 @@ heading to the next, as the notes of that version's GitHub Release.
 - **A successful Tdarr job has no error** (#131). `tdarr_job` set `error` on a job that succeeded,
   to a report line that only mentioned an error, such as a flow function's code or the ffmpeg
   command a health check ran. A job whose outcome says it succeeded now has none, and a flow
-  function's code is left out of the report lines.
+  function's code is left out of the report lines when it reads as source (it starts with a comment
+  or spans lines).
 
 ## 0.2.1
 

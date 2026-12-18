@@ -1915,6 +1915,15 @@ def test_a_node_name_at_its_length_limit_holding_a_held_value_is_still_left_out(
         ),
         ('  "code": "/* check */ return 1;",', f'"code": {td.FLOW_CODE_LEFT_OUT}'),
         ('  "code": "// a one-line function",', f'"code": {td.FLOW_CODE_LEFT_OUT}'),
+        # An escaped quote before the first line break is still inside the string.
+        (
+            '  "code": "const fs = require(\\"fs\\");\\nreturn 1;",',
+            f'"code": {td.FLOW_CODE_LEFT_OUT}',
+        ),
+        # A line break in a later string is not in this one, and an escaped backslash before an
+        # "n" is no line break.
+        ('  "code": "ERR_X", "message": "a\\nb"', '"code": "ERR_X", "message": "a\\nb"'),
+        ('  "code": "x\\\\ny",', '"code": "x\\\\ny",'),
         # A pretty-printed error object's code on its own line reads as no source: it is kept.
         ('  "code": "ECONNREFUSED",', '"code": "ECONNREFUSED",'),
         # A "code" that is not a string is kept, and so is a line that only mentions a node.
@@ -1964,6 +1973,7 @@ async def test_a_job_sent_to_a_node_and_worker_names_neither_in_its_result() -> 
         ("Transcode error", True),
         ("Unsuccessful", True),
         ("Not successful", True),
+        ("Not-successful", True),
         (None, True),
     ],
 )

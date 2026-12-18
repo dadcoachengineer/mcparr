@@ -180,14 +180,15 @@ _NODE_CONFIG: Final = '"nodeName"'
 NODE_CONFIG_LEFT_OUT: Final = "[Tdarr's node configuration left out]"
 # A flow function's source, which a flow's report writes as a JSON string under a "code" key that
 # starts its line (#131): one that reads as source, starting with a comment or holding an escaped
-# line break. A "code" inside a line, as in an error object's {"code":"ECONNREFUSED"}, one that is
-# a short word on its own line, and one that is not a string, such as an exit code, are kept.
+# line break, is left out with the rest of its line. A "code" inside a line, as in an error
+# object's {"code":"ECONNREFUSED"}, one that holds no escaped line break and starts with no
+# comment, and one that is not a string, such as an exit code, are kept.
 _FLOW_CODE: Final = re.compile(
     r'^(\s{0,64}"code"\s{0,8}:\s{0,8})"(?=//|/\*|(?:[^"\\\n]|\\[^n]){0,4096}\\n).*'
 )
 FLOW_CODE_LEFT_OUT: Final = "[a flow function's code left out]"
 # A job record's status that says it succeeded ("Transcode success", "Success"): its error is none.
-_SUCCEEDED: Final = re.compile(r"(?<!not )\bsuccess(?:ful)?\b", re.IGNORECASE)
+_SUCCEEDED: Final = re.compile(r"(?<!not[\s_-])\bsuccess(?:ful)?\b", re.IGNORECASE)
 # A path in double quotes may hold an apostrophe or an escaped character; in single quotes, not.
 # An escaped quote never opens one, so no two attempts scan the same text: each stops at the next
 # quote that is not escaped, which either closes it or opens the next.
