@@ -104,7 +104,7 @@ def listen(bind: str, port: int) -> socket.socket:
     family = socket.AF_INET6 if ipv6 else socket.AF_INET
     sock: socket.socket | None = None
     try:
-        # Resolved as asyncio resolved it, so an IPv6 scope (fe80::1%eth0) keeps its interface:
+        # Resolved as asyncio resolved it, so an IPv6 scope (2001:db8::1%eth0) keeps its interface:
         # a plain (address, port) pair would bind scope 0.
         flags = socket.AI_NUMERICHOST | socket.AI_PASSIVE
         address = socket.getaddrinfo(bind, port, family, socket.SOCK_STREAM, 0, flags)[0][4]
