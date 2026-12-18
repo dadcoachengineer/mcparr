@@ -66,6 +66,13 @@ Two new Tdarr tools (`tdarr_missing_video` finds files whose video is missing, a
 reads one file), old credential values kept hidden for a while after a change, and fixes for
 removing held values and for Tdarr outcomes.
 
+**Rolling back to 0.2.3** (note added 2026-12-18). 0.2.3 refuses to start with a setting or a tool
+it does not know, so first remove from `config.yaml` `server.changed_credentials_held_days`
+(written only while it is set to something other than its default, 30) and any `tools.overrides`
+entry for `tdarr_file` or `tdarr_missing_video`. 0.2.3 also ignores the old credential values 0.2.4
+keeps hidden (`retired` in `credentials.json`) and drops them at its next save, so after a rollback
+an old value is no longer removed from what tools return.
+
 - **`tdarr_file`, and suspects whose file is gone drop out** (#118). `tdarr_file` reads one file
   Tdarr knows by its full path through one new pinned request (`cruddb`, collection `FileJSONDB`,
   mode `getById`, the path its only free value): its name, library, health-check and transcode
