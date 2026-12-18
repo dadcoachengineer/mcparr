@@ -5,7 +5,8 @@ lines, error bodies). It replaces, in this order:
 
 0. during a tool call, the values of the credentials MCParr holds (:class:`HeldSecrets`): a
    credential that an app writes back, such as a password in its log of a failed login, has no
-   shape to match. They are removed before anything else, and before the text is cut;
+   shape to match. They are removed before anything else, and before the text is cut, each found
+   as written and with the characters a fence removes taken out (#167);
 
 1. credential-bearing headers (``Authorization``, ``Cookie``, ``X-Api-Key``, ``X-Plex-Token`` and
    similar), in ``Name: value`` form and in double- or single-quoted key forms;
@@ -55,7 +56,12 @@ from contextvars import ContextVar
 from typing import Final
 from urllib.parse import quote, quote_plus
 
-from mcparr.safety.fence import MARKUP_ESCAPES
+from mcparr.safety.fence import (
+    MARKUP_ESCAPES,
+    clean_text,
+    strip_invisible,
+    strip_invisible_map,
+)
 
 REDACTED: Final = "[REDACTED]"
 REDACTED_URL: Final = "[REDACTED-URL]"
@@ -246,14 +252,21 @@ _WHOLE_WORD_BELOW: Final = 8
 
 def _forms(value: str) -> set[str]:
     """``value`` as an app or MCParr may write it: as is, JSON-escaped, percent-encoded, each with
-    the fence's markup escapes, and each in upper and lower case (a hex key shown in capitals)."""
+    the fence's markup escapes, and each in upper and lower case (a hex key shown in capitals).
+    Each also as it reads once the redactor or a fence has cleaned it, so a value holding a
+    character either removes, or a line break, is still found in text cleaned the same way
+    (#167)."""
     written = {
-        value,
-        json.dumps(value)[1:-1],
-        json.dumps(value, ensure_ascii=False)[1:-1],
-        quote(value, safe=""),
-        quote(value),
-        quote_plus(value, safe=""),
+        form
+        for base in {value, strip_invisible(value), clean_text(value)}
+        for form in (
+            base,
+            json.dumps(base)[1:-1],
+            json.dumps(base, ensure_ascii=False)[1:-1],
+            quote(base, safe=""),
+            quote(base),
+            quote_plus(base, safe=""),
+        )
     }
     escaped = written | {form.translate(MARKUP_ESCAPES) for form in written}
     return {f for form in escaped for f in (form, form.upper(), form.lower()) if f}
@@ -283,8 +296,14 @@ class HeldSecrets:
     (GHSA-g586-q6f4-wwfc). Not their shape: the values themselves, whatever they look like."""
 
     def __init__(self, values: Iterable[str]) -> None:
-        # Longest first, so a value that holds another is replaced whole.
-        forms = sorted({f for v in values if v for f in _forms(v)}, key=lambda f: (-len(f), f))
+        # Longest first, so a value that holds another is replaced whole. A form is matched only
+        # as a whole word when it and the value it comes from are both short: a long value
+        # cleaned down to a short form is still matched anywhere.
+        anywhere: dict[str, bool] = {}
+        for v in values:
+            for f in _forms(v) if v else ():
+                anywhere[f] = anywhere.get(f, False) or len(v) >= _WHOLE_WORD_BELOW
+        forms = sorted(anywhere, key=lambda f: (-len(f), f))
         self._forms = tuple(forms)
         self.longest = len(forms[0]) if forms else 0
         # The same forms as they read inside JSON text, for a quick look at a whole answer.
@@ -296,7 +315,9 @@ class HeldSecrets:
             )
         )
         alternatives = [
-            re.escape(f) if len(f) >= _WHOLE_WORD_BELOW else rf"(?<![^\W_]){re.escape(f)}(?![^\W_])"
+            re.escape(f)
+            if anywhere[f] or len(f) >= _WHOLE_WORD_BELOW
+            else rf"(?<![^\W_]){re.escape(f)}(?![^\W_])"
             for f in forms
         ]
         self._pattern = re.compile("|".join(alternatives)) if alternatives else None
@@ -305,10 +326,21 @@ class HeldSecrets:
         return self._pattern is not None
 
     def scrub(self, text: str, marker: str = REDACTED) -> str:
-        """``text`` with every held value replaced by ``marker``."""
-        if self._pattern is None or not any(form in text for form in self._forms):
+        """``text`` with every held value replaced by ``marker``: found in ``text`` as it is, and
+        in ``text`` with the characters a fence removes taken out, so such a character inside a
+        value, or between two values that overlap, hides no part of either (#167). Every value
+        found either way is hidden, with any that overlap it, under one marker."""
+        if self._pattern is None:
             return text
-        return _masked(text, self._matches(self._pattern, text), marker)
+        stripped = strip_invisible_map(text)
+        spans = self._matches(self._pattern, text) if self._seen_in(text) else []
+        if stripped is not None and self._seen_in(stripped[0]):
+            plain, at = stripped
+            spans += [(at[s], at[e - 1] + 1) for s, e in self._matches(self._pattern, plain)]
+        return _masked(text, spans, marker) if spans else text
+
+    def _seen_in(self, text: str) -> bool:
+        return any(form in text for form in self._forms)
 
     @staticmethod
     def _matches(pattern: re.Pattern[str], text: str) -> list[tuple[int, int]]:
@@ -469,9 +501,14 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     With ``keep_marks``, a held value keeps its mark (see HELD_MARK), for a kind's own pattern to
     read after this; the text must then pass :func:`redact` again, which turns it into the
     marker."""
+    # Held values first, found as written and as a fence would show them (see HeldSecrets.scrub),
+    # then the text as a fence would show it, so a character the fence drops hides no secret's
+    # shape either (#167). Line breaks stay, so a log record keeps its lines; text bound for a
+    # fence comes here as the one line the fence makes of it (kinds.common.text).
     held = _HELD.get()
     if held is not None:
         text = held.scrub(text, HELD_MARK)
+    text = strip_invisible(text)
     if len(text) > max_length:
         text = _clear_of_marks(text, max_length) + TRUNCATED
     text = _HEADER_KEYED.sub(rf"\1{REDACTED}", text)

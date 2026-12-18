@@ -84,7 +84,7 @@ from mcparr.kinds.common import (
 from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ResponseTooLarge, ServiceClient, ServiceError
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
-from mcparr.safety.fence import fence
+from mcparr.safety.fence import fence, one_line
 from mcparr.safety.redact import cut_held, mark_room, redact, scrub_held
 from mcparr.tools.registry import (
     FREE_TEXT,
@@ -1082,7 +1082,7 @@ def _job_report(
     shown: list[str] = []
     for raw in reversed(lines[-wanted:]):
         # A report line is never blank (see _lines), so it is always fenced text.
-        line = fence(KIND, "report.line", redact(raw))
+        line = fence(KIND, "report.line", redact(one_line(raw)))
         cost = len(json.dumps(line)) + 2
         if cost > budget[0]:
             break
