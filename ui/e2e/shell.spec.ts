@@ -93,3 +93,33 @@ test("the page names MCParr's own icon, and the server sends it as SVG", async (
   expect(response.headers()["content-type"]).toContain("image/svg+xml");
   expect(await response.text()).toContain("<title>MCParr</title>");
 });
+
+test("blocked storage leaves the interface working, without keeping a choice", async ({
+  page,
+}) => {
+  // A browser that blocks site storage throws on any use of localStorage, even a read (#17, #31).
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new DOMException("storage is blocked", "SecurityError");
+      },
+    });
+  });
+  await page.goto("./");
+  await page.getByLabel("Username").fill("admin");
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByRole("button", { name: "Log in" }).click();
+  await expect(page.getByRole("heading", { name: "Status" })).toBeVisible();
+  const html = page.locator("html");
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("button", { name: /Change theme/ }).click();
+  await expect(html).toHaveAttribute("data-theme", "light");
+  await page.getByRole("link", { name: "Instances" }).click();
+  await page.getByRole("button", { name: "Show advanced" }).click();
+  await expect(page.getByRole("button", { name: "Show advanced" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.reload();
+  await expect(html).toHaveAttribute("data-theme", "dark");
+});
