@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import socket
 import time
 from collections.abc import AsyncIterator, MutableMapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import anyio
 import anyio.lowlevel
@@ -19,8 +20,17 @@ import yaml
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
-from mcparr.cli import main, serve_http, transport_health, unreachable_warning
-from mcparr.config import ConfigError, host_without_port, normalized_origin
+from mcparr.applog import REFUSAL_LOG_SECONDS
+from mcparr.cli import (
+    ListenError,
+    bind_described,
+    listen,
+    main,
+    serve_http,
+    transport_health,
+    unreachable_warning,
+)
+from mcparr.config import Bind, ConfigError, host_without_port, normalized_origin
 from mcparr.credentials import (
     CREDENTIAL_FILE,
     CredentialError,
@@ -378,27 +388,190 @@ async def test_the_environment_bind_is_where_the_server_listens(tmp_path: Path) 
                     await anyio.sleep(0.05)
         stop.set()
     assert answer.status_code < 500
+    # The startup line says which addresses in words: the log would blank the address (#12).
+    lines = [r.message for r in Database(tmp_path / "mcparr.db").logs_after(0)]
+    assert f"serving on port {port} (IPv4 loopback only, from MCPARR_BIND)" in "\n".join(lines)
+    assert not any("REDACTED" in line for line in lines if "serving on" in line)
+
+
+def test_a_port_in_use_ends_the_start_with_one_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # #12: not an ExceptionGroup traceback from inside uvicorn's task group.
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = taken.getsockname()[1]
+        write_config(tmp_path, {"port": port})
+        assert main(["--data-dir", str(tmp_path)], env={}) == 2
+    err = capsys.readouterr().err
+    # Before the log is opened: no database, so no log row, is left behind.
+    assert not (tmp_path / "mcparr.db").exists()
+    assert err.startswith(f"mcparr: cannot listen on 127.0.0.1 port {port}: ")
+    assert err.count("\n") == 1
+    assert "Traceback" not in err
+
+
+@pytest.mark.parametrize(
+    ("value", "source", "expected"),
+    [
+        ("0.0.0.0", "environment", "every IPv4 address, from MCPARR_BIND"),  # noqa: S104 - a value
+        ("::", "config", "every IPv6 address, from server.bind"),
+        ("127.0.0.1", "default", "IPv4 loopback only, from the default"),
+        ("::1", "config", "IPv6 loopback only, from server.bind"),
+        ("192.0.2.10", "config", "one IPv4 address, from server.bind"),
+        ("2001:db8::10", "environment", "one IPv6 address, from MCPARR_BIND"),
+    ],
+)
+def test_the_bind_in_words(
+    value: str, source: Literal["default", "config", "environment"], expected: str
+) -> None:
+    assert bind_described(Bind(value, source)) == expected
+
+
+def test_listen_opens_an_ipv6_socket_for_an_ipv6_address() -> None:
+    try:
+        with socket.socket(socket.AF_INET6) as probe:
+            probe.bind(("::1", 0))
+    except OSError:
+        pytest.skip("this machine has no IPv6 loopback")
+    with listen("::1", 0) as sock:
+        assert sock.family == socket.AF_INET6
+        # IPv6 only, as asyncio made it when uvicorn bound the port: an IPv4 client of ``::``
+        # would arrive as ::ffff:a.b.c.d and miss an IPv4 trusted proxy (#12).
+        assert sock.getsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY) == 1
+
+
+def test_a_quick_restart_can_reuse_the_port() -> None:
+    with listen("127.0.0.1", 0) as sock:
+        assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR) != 0
+
+
+def test_a_socket_that_cannot_be_made_is_a_listen_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    # An IPv6 bind on a host without IPv6: not "data directory ...: OSError" from main.
+    def refuse(*args: object) -> socket.socket:
+        raise OSError(97, "Address family not supported by protocol")
+
+    monkeypatch.setattr(socket, "socket", refuse)
+    with pytest.raises(ListenError, match="cannot listen on :: port 9797: Address family"):
+        listen("::", 9797)
+
+
+def test_the_listen_error_is_one_line_whatever_the_scope(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*args: object) -> socket.socket:
+        raise OSError(99, "Cannot assign requested address")
+
+    monkeypatch.setattr(socket, "socket", refuse)
+    with pytest.raises(ListenError) as raised:
+        listen("2001:db8::1%eth\n0", 9797)
+    assert "\n" not in str(raised.value)
+    assert "2001:db8::1%eth\\x0a0" in str(raised.value)
+
+
+def test_a_scoped_ipv6_bind_keeps_its_interface(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Resolved as asyncio did: a plain (address, port) pair would bind scope 0, and a scoped
+    # address that started when uvicorn opened the port would fail to start (#12).
+    index = socket.if_nameindex()[0][0]
+    bound: list[object] = []
+
+    class Recording:
+        def __init__(self, *args: object) -> None:
+            pass
+
+        def setsockopt(self, *args: object) -> None:
+            pass
+
+        def bind(self, address: object) -> None:
+            bound.append(address)
+
+        def listen(self) -> None:
+            pass
+
+    monkeypatch.setattr(socket, "socket", Recording)
+    # A numeric scope: glibc turns a scope name into an index only on a link-local address.
+    listen(f"2001:db8::1%{index}", 9797)
+    assert bound == [("2001:db8::1", 9797, 0, index)]
+
+
+def test_a_scope_the_socket_module_refuses_is_a_listen_error() -> None:
+    # A NUL in the scope passes ipaddress; the address then fails to resolve or to bind.
+    with pytest.raises(ListenError, match="cannot listen on 2001:db8::1%x\\\\x00 port 0"):
+        listen("2001:db8::1%x\0", 0)
+
+
+def test_a_second_start_cannot_take_a_port_the_first_has_bound() -> None:
+    # The first socket listens at once: with address reuse, two sockets that only bind can share
+    # a port on Linux, and the second start would fail later, inside uvicorn.
+    with listen("127.0.0.1", 0) as first:
+        port = first.getsockname()[1]
+        # Listening already: a socket that is only bound refuses a connection.
+        socket.create_connection(("127.0.0.1", port), timeout=5).close()
+        with pytest.raises(ListenError, match=re.escape(f"on 127.0.0.1 port {port}: ")):
+            listen("127.0.0.1", port).close()
+
+
+def test_an_os_error_with_no_reason_is_named_by_its_class(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(*args: object) -> socket.socket:
+        raise PermissionError
+
+    monkeypatch.setattr(socket, "socket", refuse)
+    with pytest.raises(ListenError, match=r"port 9797: PermissionError$"):
+        listen("127.0.0.1", 9797)
+
+
+def test_a_wide_character_in_the_scope_is_escaped_unambiguously(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(*args: object) -> socket.socket:
+        raise OSError(99, "Cannot assign requested address")
+
+    monkeypatch.setattr(socket, "socket", refuse)
+    with pytest.raises(ListenError) as raised:
+        listen("2001:db8::1%a\u202eb", 9797)
+    assert "2001:db8::1%a\\u202eb port" in str(raised.value)
+
+
+def test_a_scope_the_idna_codec_refuses_is_a_listen_error() -> None:
+    # A scope label longer than IDNA allows raises a UnicodeError, a ValueError, not an OSError.
+    with pytest.raises(ListenError, match=r"port 0: the scope is not a usable interface name$"):
+        listen("2001:db8::1%" + "x" * 300, 0)
+
+
+def test_an_address_that_does_not_resolve_is_a_listen_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unresolved(*args: object) -> object:
+        raise socket.gaierror(8, "nodename nor servname provided, or not known")
+
+    monkeypatch.setattr(socket, "getaddrinfo", unresolved)
+    with pytest.raises(ListenError, match="port 9797: nodename nor servname"):
+        listen("2001:db8::1", 9797)
 
 
 @pytest.mark.parametrize(
     ("server", "env", "warned"),
     [
-        ({}, {"MCPARR_BIND": "0.0.0.0"}, True),  # noqa: S104 - a value
-        ({}, {"MCPARR_BIND": "::"}, True),
-        ({"bind": "0.0.0.0"}, {}, True),  # noqa: S104 - a value
-        ({"bind": "0.0.0.0"}, {"MCPARR_BIND": "127.0.0.1"}, False),  # noqa: S104 - a value
-        ({}, {"MCPARR_BIND": "0.0.0.0", "MCPARR_ALLOWED_HOSTS": "mcparr.example.com"}, False),  # noqa: S104
-        ({"bind": "::", "allowed_hosts": ["mcparr.example.com"]}, {}, False),
-        ({}, {}, False),
+        ({}, {"MCPARR_BIND": "0.0.0.0"}, "IPv4"),  # noqa: S104 - a value
+        ({}, {"MCPARR_BIND": "::"}, "IPv6"),
+        ({"bind": "0.0.0.0"}, {}, "IPv4"),  # noqa: S104 - a value
+        ({"bind": "0.0.0.0"}, {"MCPARR_BIND": "127.0.0.1"}, None),  # noqa: S104 - a value
+        ({}, {"MCPARR_BIND": "0.0.0.0", "MCPARR_ALLOWED_HOSTS": "mcparr.example.com"}, None),  # noqa: S104
+        ({"bind": "::", "allowed_hosts": ["mcparr.example.com"]}, {}, None),
+        ({}, {}, None),
     ],
 )
 def test_a_server_on_every_address_that_answers_only_localhost_says_so(
-    tmp_path: Path, server: dict[str, Any], env: dict[str, str], warned: bool
+    tmp_path: Path, server: dict[str, Any], env: dict[str, str], warned: str | None
 ) -> None:
     write_config(tmp_path, server)
     warning = unreachable_warning(load(tmp_path, env=env, create=True))
-    assert (warning is not None) == warned
-    if warning is not None:
+    if warned is None:
+        assert warning is None
+    else:
+        assert warning is not None
+        assert warning.startswith(f"bound to every {warned} address, ")
         assert "MCPARR_ALLOWED_HOSTS" in warning
 
 
@@ -511,7 +684,7 @@ async def test_refusals_are_logged_once_a_minute_with_a_count_of_the_rest(
     async with client(harness, "evil.example") as c:
         for _ in range(50):
             assert (await c.get("/")).status_code == 403
-        now[0] += http.REFUSAL_LOG_SECONDS - 1
+        now[0] += REFUSAL_LOG_SECONDS - 1
         assert (await c.get("/")).status_code == 403
         async with client(harness) as ok:
             for _ in range(3):
