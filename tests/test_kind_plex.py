@@ -718,6 +718,24 @@ async def test_a_library_lists_its_collections_with_counts() -> None:
         assert leak not in out
 
 
+@pytest.mark.parametrize(("sent", "expected"), [({}, False), ({"smart": "x"}, None)])
+async def test_a_collection_with_no_smart_flag_is_regular(
+    sent: dict[str, object], expected: bool | None
+) -> None:
+    # Plex leaves the flag out of a regular collection (#132); a flag it cannot read stays unknown.
+    regular = {"ratingKey": "9003", "subtype": "show", "title": "Regular", "childCount": 4, **sent}
+    answer = container(size=1, totalSize=1, Metadata=[regular])
+    output, _ = await call(
+        PLEX,
+        "plex_collections",
+        answers(**{"/library/sections/1/collections": answer}),
+        {"section_id": 1},
+    )
+    assert isinstance(output, px.Collections)
+    [collection] = output.collections
+    assert collection.smart is expected
+
+
 async def test_a_long_list_of_collections_is_cut_and_says_so() -> None:
     output, _ = await call(PLEX, "plex_collections", answers(), {"section_id": 1, "limit": 1})
     assert isinstance(output, px.Collections)

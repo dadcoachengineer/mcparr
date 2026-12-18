@@ -429,13 +429,16 @@ class MediaVersion(ToolItem):
     size_bytes: int | None = Field(description="The size of its files together")
     container: str | None
     bitrate: int | None = Field(
-        description="Its overall bitrate, as Plex reports it: Plex does not document the unit"
+        description=(
+            "Its overall bitrate, in kbit/s: Plex does not document the unit, which is measured "
+            "(size in bits over running time in milliseconds)"
+        )
     )
     video_codec: str | None
     video_resolution: str | None = Field(description="Plex's label: sd, 480, 720, 1080, 4k...")
     width: int | None
     height: int | None
-    video_bitrate: int | None = Field(description="The video stream's bitrate, in Plex's unit")
+    video_bitrate: int | None = Field(description="The video stream's bitrate, in kbit/s")
     video_frame_rate: float | None = Field(description="The video stream's frames per second")
 
 
@@ -582,7 +585,9 @@ def _collection(meta: Mapping[str, Any]) -> Collection:
         title=text(KIND, "collection.title", meta.get("title")),
         subtype=word(meta.get("subtype"), max_length=20),
         items=_id(meta.get("childCount")),
-        smart=_bit(meta.get("smart")),
+        # Plex leaves ``smart`` out of a regular collection (#132); python-plexapi reads its
+        # absence as "0" too (plexapi/collection.py).
+        smart=_bit(meta.get("smart", "0")),
         updated=_epoch(meta.get("updatedAt")),
     )
 

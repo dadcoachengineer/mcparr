@@ -3,6 +3,14 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **A regular Plex collection reads as not smart** (#132). Plex leaves the `smart` flag out of a
+  regular collection, so `plex_collections` gave `smart: null` for every regular one; a missing
+  flag now reads as `false`, as python-plexapi reads it. The bitrate fields of Plex media now say
+  their unit, kbit/s: Plex does not document it, but on one server size over running time equalled
+  the overall bitrate exactly for 18 of 31 movies and came close for most of the rest (#118).
+
 ## 0.2.1
 
 A security fix for 0.1.0 and 0.2.0
