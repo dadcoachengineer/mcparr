@@ -37,9 +37,9 @@ can call every endpoint, so only the request list keeps MCParr to reads (R1, R2)
 
 Tdarr stores no error message for a failed file: the error is in its job report. So a failure's
 error is the last line that names an error or a failure in its latest report of the check that
-failed (or its latest report, when no report's name gives a check), and none when that job
-succeeded. Flow names are not read: they are in ``FlowsJSONDB``, beside each flow plugin's inputs,
-which can hold another app's API key.
+failed (or its latest report, when no report's name gives a check), and none when that job succeeded
+or the file has no report of that check. Flow names are not read: they are in ``FlowsJSONDB``,
+beside each flow plugin's inputs, which can hold another app's API key.
 
 A file being transcoded or health-checked keeps its ``Queued`` status, and no answer says which
 library a worker's file is in, so the queue reports processing per instance, from the workers.
@@ -189,10 +189,14 @@ _FLOW_CODE: Final = re.compile(
     r'^(\s{0,64}"code"\s{0,8}:\s{0,8})"(?=//|/\*|(?:[^"\\\n]|\\[^n]){0,4096}\\n).*'
 )
 FLOW_CODE_LEFT_OUT: Final = "[a flow function's code left out]"
-# A job record's status that says it succeeded ("Transcode success", "Success"): its error is none.
-_SUCCEEDED: Final = re.compile(r"\bsuccess(?:ful)?\b", re.IGNORECASE)
-# ... unless the status says it did not ("Not successful", "No success").
-_NOT_SUCCEEDED: Final = re.compile(r"\bnot?[\s-]{1,8}success", re.IGNORECASE)
+# A job record's status that says it succeeded ("Transcode success", "Success", "Successfully
+# transcoded"): its error is none. Other words that start with "success" ("Successes") are not.
+_SUCCEEDED: Final = re.compile(r"\bsuccess(?:ful(?:ly)?)?\b", re.IGNORECASE)
+# ... unless the status anywhere negates it or names a failure ("Not successful", "No success",
+# "Did not complete successfully", "Failed to transcode successfully").
+_NOT_SUCCEEDED: Final = re.compile(
+    r"\b(?:not?|never|fail(?:s|ed|ures?)?|errors?|cancell?ed)\b", re.IGNORECASE
+)
 # A path in double quotes may hold an apostrophe or an escaped character; in single quotes, not.
 # An escaped quote never opens one, so no two attempts scan the same text: each stops at the next
 # quote that is not escaped, which either closes it or opens the next.
@@ -714,9 +718,8 @@ def _succeeded(outcome: str) -> bool:
 def _reduced(line: str) -> str:
     """``line`` without what the README says is never returned: Tdarr's file-record JSON, a node's
     configuration, a flow function's code that reads as source, the job, node and worker that wrote
-    it or that it was
-    sent to, and the folders of any path (only its last part is kept). A path with spaces is found
-    only in quotes; unquoted, its folders up to a space may remain."""
+    it, or that its job was sent to, and the folders of any path (only its last part is kept). A
+    path with spaces is found only in quotes; unquoted, its folders up to a space may remain."""
     # A held credential the cut would split goes whole, and every held one goes before a path is
     # shortened, which could break one up (GHSA-g586-q6f4-wwfc).
     line = scrub_held(cut_held(line, MAX_LINE_CHARS))
@@ -878,10 +881,11 @@ def _failed_file(
 
 
 def _check_of(kind: str) -> Check | None:
-    """Which check a report name's kind is, ``transcode`` or ``healthcheck`` with case, spaces,
-    ``-`` and ``_`` ignored, or None if it is neither. Tdarr does not document the spelling; one
-    installation's report names all used these two, in lower case (#137)."""
-    letters = re.sub(r"[\s_-]", "", kind.lower())
+    """Which check a report name's kind is, ``transcode`` or ``healthcheck`` with case, ``-``
+    and ``_`` ignored (a report name's kind holds no spaces), or None if it is neither. Tdarr
+    does not document the spelling; one installation's report names all used these two, in
+    lower case (#137)."""
+    letters = re.sub(r"[_-]", "", kind.lower())
     return {"transcode": Check.TRANSCODE, "healthcheck": Check.HEALTH_CHECK}.get(letters)
 
 
