@@ -11,10 +11,10 @@ heading to the next, as the notes of that version's GitHub Release.
   error if they do not answer within 15 seconds.
 - **`tdarr_missing_video` words a suspect as a short health check, not damaged media** (#188). A
   suspect is a file whose latest successful health check decoded too few frames: a check that
-  stopped early falls short of the frame tag as missing video does, and in one installation the
-  suspects that were played back played in full. The tool's title, its descriptions, its text and
-  the README now say so, and suggest playing the file to confirm. The tool's name and fields are
-  unchanged.
+  stopped early falls short of the frame tag as missing video does, and in one installation each
+  suspect played back, one of each kind, played in full. The tool's title, its descriptions, its
+  text and the README now say so, and suggest playing the file to confirm. The tool's name and
+  fields are unchanged.
 
 ## 0.2.5
 
