@@ -20,7 +20,9 @@ multiplexed in frames of an 8-byte header (stream type, three zero bytes, a big-
 its payload. MCParr tells them apart by the inspection's ``Config.Tty``, not by the answer's
 ``Content-Type``. A log is split into lines at ``\n`` only, and only the last lines asked for are
 built, each cut to ``MAX_LINE_BYTES`` before it is read, so a body of other separators (a progress
-bar's ``\r``) or one huge line costs no more than its size. The parsing runs in a worker thread.
+bar's ``\r``) or one huge line costs no more than its size. Docker splits a line longer than 16 KiB
+into partial messages, each written on its own, with a time and no ``\n``: in frames, one is joined
+to the next frame of its stream again. The parsing runs in a worker thread.
 The specification says logs work with the ``json-file`` and ``journald`` logging drivers.
 Every log line is redacted and fenced.
 """
@@ -32,6 +34,7 @@ import re
 import struct
 from collections import deque
 from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Annotated, Any, Final, Literal
@@ -58,6 +61,7 @@ from mcparr.kinds.common import (
 )
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
+from mcparr.safety.redact import cut_held, held_margin, trim_held
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "docker"
@@ -70,6 +74,12 @@ LOG_BUDGET: Final = 192 * 1024
 # What of one log line is read; a line is shown to 500 characters.
 MAX_LINE_BYTES: Final = 8 * 1024
 MAX_HEALTH_LOG: Final = 3
+# Docker keeps this much of a health check's output, then adds "..." (moby daemon/health.go,
+# maxOutputLen).
+MAX_HEALTH_OUTPUT_BYTES: Final = 4096
+# The first line of each stream may go on from a line Docker split before the answer began: a part
+# of a held value this long or longer at its start is removed. Shorter would mask ordinary words.
+UNSURE_EDGE: Final = 3
 COMPOSE_PROJECT: Final = "com.docker.compose.project"
 COMPOSE_SERVICE: Final = "com.docker.compose.service"
 
@@ -347,6 +357,15 @@ def _when(value: object) -> str | None:
     return None if found is None or found.startswith("0001-") else found
 
 
+def _health_output(value: object) -> object:
+    """A check's output; if Docker cut it, without a held value's first part at the cut."""
+    if not isinstance(value, str) or not value.endswith("..."):
+        return value
+    if len(value.encode("utf-8", "replace")) - 3 < MAX_HEALTH_OUTPUT_BYTES:
+        return value
+    return trim_held(value[:-3], end=True) + "..."
+
+
 def _health(value: object) -> tuple[str | None, int | None, list[HealthCheck]]:
     if not isinstance(value, dict):
         return None, None, []
@@ -354,7 +373,7 @@ def _health(value: object) -> tuple[str | None, int | None, list[HealthCheck]]:
         HealthCheck(
             end=_when(entry.get("End")),
             exit_code=whole(entry.get("ExitCode")),
-            output=message(KIND, "health.output", entry.get("Output")),
+            output=message(KIND, "health.output", _health_output(entry.get("Output"))),
         )
         for entry in _items(value.get("Log"))[-MAX_HEALTH_LOG:]
         if isinstance(entry, dict)
@@ -490,26 +509,91 @@ def last_lines(payload: bytes, count: int) -> list[bytes]:
     return pieces[-count:] if pieces else []
 
 
-def _line(stream: Stream | None, raw: bytes) -> LogLine:
-    """A line of ``<RFC 3339 time> <text>``, as Docker writes it with timestamps."""
-    decoded = raw[:MAX_LINE_BYTES].removesuffix(b"\r").decode("utf-8", "replace")
+def _decoded(raw: bytes) -> str:
+    """``raw`` cut to ``MAX_LINE_BYTES`` and decoded; a held credential the cut would split is
+    removed whole, so no first part of it is left (GHSA-g586-q6f4-wwfc)."""
+    head = raw[:MAX_LINE_BYTES].removesuffix(b"\r").decode("utf-8", "replace")
+    margin = held_margin()
+    if len(raw) <= MAX_LINE_BYTES or not margin:
+        return head
+    # A character of a held value is at most 4 bytes of UTF-8.
+    return cut_held(raw[: MAX_LINE_BYTES + 4 * margin].decode("utf-8", "replace"), len(head))
+
+
+def _line(stream: Stream | None, raw: bytes, *, first: bool = False) -> LogLine:
+    """A line of ``<RFC 3339 time> <text>``, as Docker writes it with timestamps. The first line
+    of each stream may go on from a line split before it: a held value's end is removed from it."""
+    decoded = _decoded(raw)
     stamp, _, rest = decoded.partition(" ")
     moment = when(stamp)
-    return LogLine(
-        time=moment,
-        stream=stream,
-        text=message(KIND, "log.line", rest if moment is not None else decoded),
-    )
+    shown = rest if moment is not None else decoded
+    if first:
+        shown = trim_held(shown, start=True, least=UNSURE_EDGE)
+    return LogLine(time=moment, stream=stream, text=message(KIND, "log.line", shown))
+
+
+def _pieces(payload: bytes, count: int) -> tuple[list[bytes], list[bool]]:
+    """:func:`last_lines`, and for each whether it is the payload's first line."""
+    pieces = last_lines(payload, count)
+    whole = len(pieces) == payload.count(b"\n") + (not payload.endswith(b"\n"))
+    return pieces, [whole and i == 0 for i in range(len(pieces))]
+
+
+def _unstamped(payload: bytes) -> bytes:
+    """A frame's payload without the time Docker writes before each message."""
+    stamp, space, _ = payload[:64].partition(b" ")
+    if space and when(stamp.decode("utf-8", "replace")) is not None:
+        return payload[len(stamp) + 1 :]
+    return payload
+
+
+@dataclass
+class _Partial:
+    """A line Docker split into partial messages, as far as its frames have come."""
+
+    parts: list[bytes]
+    size: int
 
 
 def parse_logs(content: bytes, tty: bool, count: int) -> list[LogLine]:
-    """The last ``count`` lines of a log answer, oldest first."""
+    """The last ``count`` lines of a log answer, oldest first.
+
+    Docker splits a line longer than its 16 KiB buffer (moby daemon/logger/copier.go) into partial
+    messages, and writes each on its own, with the line's time and no ``\n``
+    (api/server/httputils/write_log_stream.go). In frames, such a frame is joined to the next of
+    its stream, less its time, so a value is never cut by Docker where MCParr shows it; the line
+    keeps the place of its first part. With a TTY, the rest follows on the same line, past what is
+    read of it."""
     if tty:
-        return [_line(None, raw) for raw in last_lines(content, count)]
-    kept: deque[tuple[Stream, bytes]] = deque(maxlen=count)
+        raws, firsts = _pieces(content, count)
+        return [_line(None, raw, first=f) for raw, f in zip(raws, firsts, strict=True)]
+    keep = MAX_LINE_BYTES + 4 * held_margin()
+    kept: deque[tuple[Stream, bytes | _Partial, bool]] = deque(maxlen=count)
+    split: dict[Stream, _Partial] = {}
+    seen: set[Stream] = set()
     for stream, payload in frames(content):
-        kept.extend((stream, raw) for raw in last_lines(payload, count))
-    return [_line(stream, raw) for stream, raw in kept]
+        first = stream not in seen
+        seen.add(stream)
+        partial = split.pop(stream, None)
+        if partial is not None:
+            head, newline, payload = _unstamped(payload).partition(b"\n")
+            if partial.size < keep:
+                partial.parts.append(head)
+                partial.size += len(head)
+            if not newline:
+                split[stream] = partial
+                continue
+        raws, firsts = _pieces(payload, count)
+        flags = [first and f for f in firsts]
+        lines: list[bytes | _Partial] = list(raws)
+        if raws and not payload.endswith(b"\n"):
+            split[stream] = _Partial([raws[-1]], len(raws[-1]))
+            lines[-1] = split[stream]
+        kept.extend((stream, line, f) for line, f in zip(lines, flags, strict=True))
+    return [
+        _line(stream, b"".join(line.parts) if isinstance(line, _Partial) else line, first=f)
+        for stream, line, f in kept
+    ]
 
 
 def _fit(lines: list[LogLine]) -> tuple[list[LogLine], bool]:

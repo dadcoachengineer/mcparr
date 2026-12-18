@@ -138,6 +138,25 @@ Each must be proven by a test.
   runs, email addresses, and IPv4 and IPv6 addresses. The IPv4 pattern matches four parts, each a whole number from 0 to 255,
   with no further `.digit` part on either side, so a version such as Sonarr's `4.0.20.3014` is left intact;
   structured version fields are projected by allowlist and never pass the redactor.
+  Before that redactor, and again over each whole result, the value of every credential part MCParr
+  holds (stored, read from a file or from the environment, for every instance, enabled or not, the
+  user name included) is removed as itself, whatever its shape: as is, JSON-escaped, percent-encoded
+  and markup-escaped, from every result, error and Activity entry; a form shorter than 8 characters
+  only where it stands as a whole word. Where MCParr cuts service text before the redactor runs, a
+  held value the cut would split is removed whole; where it rewrites service text first (a path
+  shortened to its last part, invisible characters removed), held values are removed before it.
+  Where a service cut it first (a log line Docker split into partial messages, a health check's
+  output Docker kept 4096 bytes of), MCParr joins the parts again, or removes the part of a held
+  value left at the cut: any length at a cut it knows of, 3 characters or more at the start of the
+  first log line of each stream in an answer, which may or may not go on from a line split before
+  it. Values are found in the text as it came, and every value or part that overlaps another, such
+  as a user name inside a password, is hidden with it under one marker. Until the redactor's last
+  pass a held value stands as a mark of letters, so the shape patterns (an email address, a host
+  name, a token) read the text around it as they would the value, and mask that shape whole as
+  before, unless the held value supplied something the shape depends on, such as an `@`, digits,
+  mixed case, hex, the start of a JWT, a boundary, or its length. Then the rest of that shape may
+  show, never the held value. A held value used as a key before an `=` also masks the value after
+  it, as the marker always has. A result that is no longer valid once cleaned is not returned.
   Errors carry the service, instance and HTTP status, never the URL.
 - R5. **Untrusted text is data.** Every free-text value from a service (titles, release names, torrent
   names, announces, log lines) is fenced as `<<untrusted:SERVICE.FIELD>>…<</>>`, its own angle brackets

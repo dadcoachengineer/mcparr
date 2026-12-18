@@ -7,7 +7,7 @@ import json
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import anyio
 import httpx
@@ -20,9 +20,17 @@ from mcp import Client
 from mcparr.cli import tool_names
 from mcparr.db import Database
 from mcparr.health import Health, Severity
+from mcparr.kinds.common import message
 from mcparr.runtime import Runtime, load_runtime
+from mcparr.safety.redact import REDACTED
 from mcparr.service import MAX_RESULT_BYTES, McpService
-from mcparr.tools.registry import STRUCTURED_HEADING, ToolInput, ToolItem, ToolOutput
+from mcparr.tools.registry import (
+    STRUCTURED_HEADING,
+    ToolError,
+    ToolInput,
+    ToolItem,
+    ToolOutput,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -622,3 +630,120 @@ async def test_one_odd_probe_does_not_hide_the_others(tmp_path: Path) -> None:
     assert result.structured_content is not None
     states = sorted(i["state"] for i in result.structured_content["instances"])
     assert states == ["error", "ok"]
+
+
+# --- GHSA-g586-q6f4-wwfc: credential values MCParr holds never go back to a client ----------------
+
+
+def assert_no_key(result: types.CallToolResult, key: str = FAKE_KEY) -> None:
+    assert key not in json.dumps(result.structured_content or {}, ensure_ascii=False)
+    for block in result.content:
+        assert key not in block.text  # type: ignore[union-attr]
+
+
+async def test_a_held_key_that_an_app_writes_back_is_not_returned(setup: Setup) -> None:
+    # The fake status tool fences the app's name without the redactor: only the final pass
+    # over the whole answer stands between the key and the client.
+    setup.net.body = {"version": "4.0.20.3014", "appName": f'Login failed for user "{FAKE_KEY}"'}
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {"instance": "main"})
+    assert not result.is_error
+    assert_no_key(result)
+    assert result.structured_content is not None
+    name = result.structured_content["name"]
+    assert name == f'<<untrusted:fakearr.app_name>>Login failed for user "{REDACTED}"<</>>'
+    assert name in result.content[0].text  # type: ignore[union-attr]
+
+
+async def test_a_held_key_across_the_cut_of_a_long_line_leaves_nothing(setup: Setup) -> None:
+    async def long_line(context: Any, arguments: Any) -> Status:
+        line = message("fakearr", "log.line", "z" * 495 + FAKE_KEY)
+        return Status(instance="main", version=None, name=line or "")
+
+    swap(setup, "fakearr_status", run=long_line)
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {"instance": "main"})
+    assert not result.is_error
+    assert FAKE_KEY[:5] not in json.dumps(result.structured_content)
+    assert FAKE_KEY[:5] not in result.content[0].text  # type: ignore[union-attr]
+
+
+async def test_a_held_key_in_a_tool_error_is_not_returned(setup: Setup) -> None:
+    async def fails(context: Any, arguments: Any) -> Status:
+        raise ToolError(f"the app answered: wrong key {FAKE_KEY}")
+
+    swap(setup, "fakearr_status", run=fails)
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {"instance": "main"})
+    assert result.is_error
+    assert_no_key(result)
+    assert REDACTED in result.content[0].text  # type: ignore[union-attr]
+
+
+class Pinned(ToolOutput):
+    instance: str
+    name: Literal["fake-api-key-0000"]
+
+    def text(self) -> str:
+        return self.name
+
+
+async def test_a_result_that_is_invalid_once_cleaned_is_refused(setup: Setup) -> None:
+    async def pinned(context: Any, arguments: Any) -> Pinned:
+        return Pinned(instance="main", name="fake-api-key-0000")
+
+    swap(setup, "fakearr_status", run=pinned, output_model=Pinned)
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {"instance": "main"})
+    assert result.is_error
+    assert_no_key(result)
+    assert "could not be returned" in result.content[0].text  # type: ignore[union-attr]
+    [entry] = setup.db.recent_activity()
+    assert entry.outcome == "error"
+
+
+async def test_a_held_key_sent_by_a_client_is_not_recorded_or_echoed(setup: Setup) -> None:
+    async with client(setup) as c:
+        unknown = await c.call_tool(f"tool-{FAKE_KEY}", {"instance": FAKE_KEY})
+        invalid = await c.call_tool("fakearr_status", {"instance": "main", FAKE_KEY: FAKE_KEY})
+    for result in (unknown, invalid):
+        assert result.is_error
+        assert_no_key(result)
+    entries = setup.db.recent_activity()
+    assert len(entries) == 2
+    for entry in entries:
+        assert FAKE_KEY not in f"{entry.tool} {entry.instance} {entry.arguments}"
+
+
+async def test_a_reload_holds_the_new_values(setup: Setup) -> None:
+    other = "fake-other-key-1111"
+    runtime = load_runtime(
+        setup.data_dir,
+        kinds={k: v.schema for k, v in FAKE_SERVICE_KINDS.items()},
+        tools=tool_names(FAKE_SERVICE_KINDS),
+        env={"ARR_KEY": other},
+    )
+    setup.net.body = {"version": "4.0.20.3014", "appName": f"{other} {FAKE_KEY}"}
+    async with client(setup) as c:
+        before = await c.call_tool("fakearr_status", {"instance": "main"})
+    assert before.structured_content is not None
+    assert before.structured_content["name"].endswith(f">>{other} {REDACTED}<</>>")
+    setup.service.use(runtime)
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {"instance": "main"})
+    assert result.structured_content is not None
+    # The new key is held; the old one is no longer MCParr's to hide.
+    assert result.structured_content["name"].endswith(f">>{REDACTED} {FAKE_KEY}<</>>")
+
+
+async def test_a_held_key_in_the_clients_name_is_not_recorded(setup: Setup) -> None:
+    named = Client(
+        setup.service.server,
+        mode="legacy",
+        client_info=types.Implementation(name=f"client {FAKE_KEY}", version="1"),
+    )
+    async with named as c:
+        await c.call_tool("fakearr_status", {"instance": "main"})
+    [entry] = setup.db.recent_activity()
+    assert FAKE_KEY not in entry.client
+    assert REDACTED in entry.client

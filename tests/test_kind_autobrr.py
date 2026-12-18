@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 import httpx
@@ -11,9 +12,11 @@ from kind_harness import FAKE_KEY, call, dumped, tool
 from pydantic import ValidationError
 
 from mcparr.kinds import KINDS
+from mcparr.kinds import autobrr as ab
 from mcparr.kinds.autobrr import AUTOBRR, REQUESTS
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.safety.redact import REDACTED, HeldSecrets, holding
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -573,3 +576,69 @@ async def test_the_probe_reads_the_version_from_config_only() -> None:
     await client.aclose()
     assert probe.version == "v1.93.0"
     assert [r.url.path for r in sent] == ["/api/config"]
+
+
+@pytest.mark.parametrize(
+    ("written", "network"),
+    [
+        # A network's own secret inside a held value: masking it first would break the value up.
+        ("fake-irc-pass-0000-extra", ["irc-pass-0000"]),
+        # An invisible character inside a held value, as the app wrote it.
+        ("fake-zero\u200bwidth-pass", []),
+    ],
+)
+def test_a_held_value_goes_before_the_error_text_is_changed(
+    written: str, network: list[str]
+) -> None:
+    # GHSA-g586-q6f4-wwfc
+    with holding(HeldSecrets([written])):
+        [error] = ab._errors("network.error", [f"auth failed: {written} rejected"], network)
+    assert error == f"<<untrusted:autobrr.network.error>>auth failed: {REDACTED} rejected<</>>"
+
+
+def test_a_host_and_a_network_secret_holding_a_held_value_are_masked_whole() -> None:
+    errors = [
+        "dial tcp: lookup jdoe.ddns.example: no such host",
+        "NickServ rejected fakeuser01-Irc-Pw-777",
+    ]
+    with holding(HeldSecrets(["jdoe", "fakeuser01"])):
+        # The account's own name is a network secret too, and held.
+        found = ab._errors("network.error", errors, ["fakeuser01-Irc-Pw-777", "fakeuser01"])
+    assert found == [
+        "<<untrusted:autobrr.network.error>>dial tcp: lookup [REDACTED-HOST]: no such host<</>>",
+        f"<<untrusted:autobrr.network.error>>NickServ rejected {REDACTED}<</>>",
+    ]
+
+
+def test_a_host_label_at_its_length_limit_holding_a_held_value_is_masked_whole() -> None:
+    error = "dial tcp: lookup jdoe-" + "h" * 58 + ".ddns.example: no such host"
+    expected = [
+        "<<untrusted:autobrr.network.error>>dial tcp: lookup [REDACTED-HOST]: no such host<</>>"
+    ]
+    assert ab._errors("network.error", [error], []) == expected
+    with holding(HeldSecrets(["jdoe"])):
+        assert ab._errors("network.error", [error], []) == expected
+
+
+def test_many_host_labels_with_held_values_cost_time_linear_in_their_number() -> None:
+    # Were a label with a mark able to match two ways, a failed match would retry 2**n of them:
+    # about 8 s for these 24 labels, against well under a millisecond.
+    error = "dial tcp: lookup " + "x1fakeuser01." * 24 + "9: no such host"
+    with holding(HeldSecrets(["fakeuser01"])):
+        started = time.perf_counter()
+        ab._errors("network.error", [error], [])
+        assert time.perf_counter() - started < 1.0
+
+
+@pytest.mark.parametrize(
+    ("name", "masked"),
+    [
+        ("a-b.example.net", True),
+        ("a.example.net", True),
+        ("-ab.example.net", False),
+        ("ab-.example.net", False),
+    ],
+)
+def test_a_host_label_neither_starts_nor_ends_with_a_dash(name: str, masked: bool) -> None:
+    [found] = ab._errors("network.error", [f"dial tcp: lookup {name}: no such host"], [])
+    assert (ab.REDACTED_HOST in found) is masked

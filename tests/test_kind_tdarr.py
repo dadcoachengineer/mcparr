@@ -17,6 +17,7 @@ from mcparr.kinds import tdarr as td
 from mcparr.kinds.tdarr import REQUESTS, TDARR
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed, build_request
+from mcparr.safety.redact import REDACTED, HeldSecrets, holding, redact
 from mcparr.service import MAX_RESULT_BYTES, allowed_for
 from mcparr.tools.registry import ToolError
 
@@ -1814,3 +1815,58 @@ async def test_two_progress_records_on_one_line_give_the_later() -> None:
         health_report("frame=  100 fps=0 time=00:00:04.17 frame= 8206 fps=593 time=00:21:46.05")
     )
     assert (job.frames, job.decoded_seconds) == (8206, 1306.05)
+
+
+@pytest.mark.parametrize("split", [3, 8])
+def test_a_held_value_across_the_line_cut_leaves_no_part_of_it(split: int) -> None:
+    # GHSA-g586-q6f4-wwfc: a long path before the value shrinks to its last part once reduced,
+    # which brings the cut, 2,048 characters in, inside what is shown.
+    said = " x-api-key "
+    path = "/media/" + "d/" * td.MAX_LINE_CHARS + "Ep.mkv"
+    head = path[: td.MAX_LINE_CHARS - len(said) - split] + said
+    assert FAKE_KEY[:split] in td._reduced(head + FAKE_KEY)
+    with holding(HeldSecrets([FAKE_KEY])):
+        reduced = redact(td._reduced(head + FAKE_KEY))
+    assert reduced.endswith(f"x-api-key {REDACTED}")
+    assert FAKE_KEY[:3] not in reduced
+
+
+@pytest.mark.parametrize(
+    ("value", "line"),
+    [
+        ("P@ss!/word/2024x", "login with P@ss!/word/2024x failed"),
+        ("P@ss!/word/2024x", 'login with "P@ss!/word/2024x" failed'),
+        ("fake+/Tok/en00==", "token fake+/Tok/en00== refused"),
+        ("/fake/secret/pw1", "password /fake/secret/pw1 refused"),
+    ],
+)
+def test_a_held_value_goes_before_a_path_in_it_is_shortened(value: str, line: str) -> None:
+    # GHSA-g586-q6f4-wwfc: shortening a path first would leave a part of the value.
+    with holding(HeldSecrets([value])):
+        [reduced] = [redact(found) for found in td._lines({"text": line})]
+    assert REDACTED in reduced
+    for part in {value[:3], value[-3:], *[p for p in value.split("/") if len(p) >= 3]}:
+        assert part not in reduced
+
+
+def test_a_held_value_goes_before_a_worker_files_folders_are() -> None:
+    with holding(HeldSecrets(["/fake/secret/pw1"])):
+        assert (
+            td._file_name("/fake/secret/pw1") == f"<<untrusted:tdarr.worker.file>>{REDACTED}<</>>"
+        )
+
+
+def test_a_node_name_holding_a_held_value_is_still_left_out() -> None:
+    # The held value's mark is read as part of the node's name, so the writer goes whole.
+    line = "job-1:Node[jdoe-nas]:Worker[tame-tiger]:Health check started"
+    with holding(HeldSecrets(["jdoe"])):
+        [reduced] = [redact(found) for found in td._lines({"text": line})]
+    assert reduced == "Health check started"
+
+
+def test_a_node_name_at_its_length_limit_holding_a_held_value_is_still_left_out() -> None:
+    line = "job-1:Node[jdoe-" + "n" * 123 + "]:Worker[tame-tiger]:Health check started"
+    [plain] = td._lines({"text": line})
+    with holding(HeldSecrets(["jdoe"])):
+        [reduced] = [redact(found) for found in td._lines({"text": line})]
+    assert plain == reduced == "Health check started"

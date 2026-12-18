@@ -76,7 +76,7 @@ from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety.fence import fence
-from mcparr.safety.redact import redact
+from mcparr.safety.redact import cut_held, mark_room, redact, scrub_held
 from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_STRING_LENGTH,
@@ -164,12 +164,14 @@ _ETA: Final = re.compile(r"[0-9]{1,4}(?::[0-9]{2}){1,2}")
 # What a report line can carry that the README rules out, and is reduced before it is returned:
 # Tdarr's own file record, the job, node and worker that wrote the line, and folder paths.
 _FILE_RECORD: Final = re.compile(r"fileVfileVersionLogJSONString:.*", re.DOTALL)
-# Every repeat is bounded, so a hostile line costs time linear in its length.
+# Every repeat is bounded, so a hostile line costs time linear in its length. A name has room for
+# a held value's mark in place of the value (see mark_room).
+_NAME: Final = mark_room(r"^\[\]\n", 0, 128)
 _WRITER: Final = re.compile(
     r"(?:(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{1,64}:)?"
-    r"Node\[[^\[\]\n]{0,128}\]:Worker\[[^\[\]\n]{0,128}\]:\s*"
+    rf"Node\[{_NAME}\]:Worker\[{_NAME}\]:\s*"
 )
-_NAMED: Final = re.compile(r"\b(Node|Worker)\[[^\[\]\n]{0,128}\]")
+_NAMED: Final = re.compile(rf"\b(Node|Worker)\[{_NAME}\]")
 # A path in double quotes may hold an apostrophe or an escaped character; in single quotes, not.
 # An escaped quote never opens one, so no two attempts scan the same text: each stops at the next
 # quote that is not escaped, which either closes it or opens the next.
@@ -248,7 +250,7 @@ def _file_name(value: object) -> str | None:
     """The last part of a worker's file path: its folders are never reported."""
     if not isinstance(value, str):
         return None
-    return text(KIND, "worker.file", re.split(r"[/\\]", value)[-1])
+    return text(KIND, "worker.file", re.split(r"[/\\]", scrub_held(value))[-1])
 
 
 # --- nodes
@@ -687,7 +689,10 @@ def _reduced(line: str) -> str:
     """``line`` without what the README says is never returned: Tdarr's file-record JSON, the
     job, node and worker that wrote it, and the folders of any path (only its last part is kept).
     A path with spaces is found only in quotes; unquoted, its folders up to a space may remain."""
-    line = _FILE_RECORD.sub("[Tdarr's file record left out]", line[:MAX_LINE_CHARS])
+    # A held credential the cut would split goes whole, and every held one goes before a path is
+    # shortened, which could break one up (GHSA-g586-q6f4-wwfc).
+    line = scrub_held(cut_held(line, MAX_LINE_CHARS))
+    line = _FILE_RECORD.sub("[Tdarr's file record left out]", line)
     line = _WRITER.sub("", line)
     line = _NAMED.sub(r"\1[]", line)
     line = _DOUBLE_QUOTED_PATH.sub(lambda m: f'"{_last_part(m[1])}"', line)

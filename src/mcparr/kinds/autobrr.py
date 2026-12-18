@@ -53,7 +53,7 @@ from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.fence import clean_text
-from mcparr.safety.redact import REDACTED, redact
+from mcparr.safety.redact import HELD_MARK, REDACTED, mark_room, redact, scrub_held
 from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "autobrr"
@@ -61,7 +61,9 @@ MAX_ERRORS: Final = 5
 REDACTED_HOST: Final = "[REDACTED-HOST]"
 # A DNS name: two or more labels, the last one letters (a TLS error can name a certificate's host).
 _HOST: Final = re.compile(
-    r"(?<![A-Za-z0-9.-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}"
+    # A label of 1 to 63 characters that neither starts nor ends with "-".
+    rf"(?<![A-Za-z0-9.-])(?:(?!-){mark_room('A-Za-z0-9-', 1, 63)}(?<!-)\.)+"
+    r"[A-Za-z]{2,63}"
     r"(?![A-Za-z0-9-])"
 )
 # The fields of an IRC network (``domain.IrcNetworkWithHealth``) that identify it or its account.
@@ -142,13 +144,26 @@ def _scrub(value: str, secrets: Iterable[str]) -> str:
 
 
 def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]:
-    secrets = list(secrets)
+    # Each secret also as it reads once a held value in it is marked, so it is still found whole;
+    # not one that is only marks, which the held values already cover and a host name may hold.
+    marked = (scrub_held(s) for s in secrets)
+    found_as = {*secrets, *(m for m in marked if m.replace(HELD_MARK, "").strip())}
+    secrets = sorted(found_as, key=len, reverse=True)
     texts = (v for v in (value if isinstance(value, list) else []) if isinstance(v, str))
-    # In this order: invisible characters out, so none can split a secret; each secret out of the
-    # raw text, whole, whatever its shape (a proxy URL); then the redactor, so an address or a URL
-    # is masked whole before a host name in it is; then what still looks like a host name.
+    # In this order: the credentials MCParr holds, before anything changes the text; invisible
+    # characters out, so none can split a secret; each secret out of the raw text, whole,
+    # whatever its shape (a proxy URL); then the redactor (held values again, as cleaned), so an
+    # address or a URL is masked whole before a host name in it is; then what still looks like a
+    # host name.
     found = (
-        message(KIND, field, _HOST.sub(REDACTED_HOST, redact(_scrub(clean_text(v), secrets))))
+        message(
+            KIND,
+            field,
+            # message() redacts again, which turns the held values' marks into the marker.
+            _HOST.sub(
+                REDACTED_HOST, redact(_scrub(clean_text(scrub_held(v)), secrets), keep_marks=True)
+            ),
+        )
         for v in texts
     )
     return [error for error in found if error is not None][:MAX_ERRORS]
