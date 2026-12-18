@@ -57,6 +57,8 @@ heading to the next, as the notes of that version's GitHub Release.
   notifications. It now ends at its next message (a ping comes every 15 seconds). The `Host` header's
   port must be from 1 to 65535, and only the spaces and tabs HTTP allows are trimmed from `Host`,
   `Origin` and the token: a no-break space around one is refused.
+- **Recyclarr: no error on a log named for 9999-12-31** (#179). A run whose clock passed midnight on
+  the last day a date can hold raised an internal error; its lines are now read up to midnight.
 
 ## 0.2.4
 
