@@ -15,6 +15,11 @@ heading to the next, as the notes of that version's GitHub Release.
   scan reads only newer checks. It says how many files it could not judge, and why, and how many
   requests each call sent. Request rules can now pin a JSON array to one exact value, compared with
   each value's type, and PRD R1 says so.
+- **A map keyed by fixed values keeps its keys** (#154). Where a tool's result has a map whose keys
+  can only be a `Literal` or an enum's values, a key that is one of them is kept when a held value
+  equals it, as fixed values already were (#145). Before, the key was cleaned, the result no
+  longer validated, and the call was refused. PRD R4 now also states that a place allowing two
+  kinds of object or array is cleaned whole.
 - **A changed credential's old value is still removed for a while** (#148). After a credential
   changed, MCParr no longer held its old value, so an app's log line written before the change, such
   as a failed login, came back with it in clear. The old value is now removed from every answer for
