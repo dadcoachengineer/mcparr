@@ -21,7 +21,7 @@ from mcparr.db import Database
 from mcparr.health import Health
 from mcparr.http import HttpApp
 from mcparr.kinds.qbittorrent import QBITTORRENT
-from mcparr.logins import credential_hmac
+from mcparr.logins import credential_hmac, target_hmac
 from mcparr.runtime import Runtime, load_runtime
 from mcparr.service import McpService
 from mcparr.web import auth
@@ -131,7 +131,8 @@ class Stack:
 
     def digest(self, credentials: dict[str, str] | None = None) -> str:
         values = credentials or {"username": ENV["QBT_USER"], "password": ENV["QBT_PASS"]}
-        return credential_hmac(open_credential_file(self.data_dir, create=False), values)
+        credential_file = open_credential_file(self.data_dir, create=False)
+        return target_hmac(credential_file, "qbittorrent", URL, values)
 
 
 def text(result: types.CallToolResult) -> str:
@@ -168,7 +169,7 @@ async def test_a_rejected_login_is_stored_and_not_sent_again_by_any_caller(tmp_p
     first = await stack.call("qbittorrent_transfer")
     assert first.is_error
     assert "login rejected" in text(first)
-    assert stack.db.is_login_rejected("qbt", stack.digest())
+    assert stack.db.is_login_rejected(stack.digest())
     # Later tool calls, stack_health and another process's service send nothing.
     again = await stack.call("qbittorrent_torrents")
     assert again.is_error
@@ -225,7 +226,7 @@ async def test_a_banned_address_is_not_stored(tmp_path: Path) -> None:
     result = await stack.call("qbittorrent_transfer")
     assert result.is_error
     assert "banned" in text(result)
-    assert not stack.db.is_login_rejected("qbt", stack.digest())
+    assert not stack.db.is_login_rejected(stack.digest())
 
 
 async def test_stack_health_logs_in_and_reads_the_version(tmp_path: Path) -> None:
@@ -248,7 +249,7 @@ async def test_the_test_button_uses_and_fills_the_same_store(tmp_path: Path) -> 
     )
     assert first.state == "error"
     assert "login rejected" in (first.detail or "")
-    assert stack.db.is_login_rejected("qbt", stack.digest())
+    assert stack.db.is_login_rejected(stack.digest())
     second = await inst.run_test(
         plan, values, transport, stack.db, credential_file, stack.service.login_locks
     )
@@ -471,3 +472,37 @@ async def test_the_test_endpoint_and_a_tool_call_at_once_log_in_once(tmp_path: P
                 tg.start_soon(test_button)
                 tg.start_soon(tool_call)
     assert stack.net.paths == [LOGIN]
+
+
+async def test_a_renamed_instance_does_not_try_a_rejected_login_again(tmp_path: Path) -> None:
+    # R1 across a rename (#166): the same app, address and credential under a new name.
+    stack = Stack(tmp_path, Net(lambda _: httpx.Response(401)))
+    assert (await stack.call("qbittorrent_transfer")).is_error
+    renamed = {**INSTANCE, "name": "qbt-renamed"}
+    (tmp_path / "config.yaml").write_text(
+        yaml.safe_dump(json.loads(json.dumps({"instances": [renamed]}))), encoding="utf-8"
+    )
+    service = McpService(
+        runtime=stack.load(),
+        kinds=KINDS,
+        db=Database(tmp_path / "mcparr.db"),
+        health=Health(),
+        transport=httpx.MockTransport(stack.net),
+    )
+    async with Client(service.server, mode="legacy") as c:
+        result = await c.call_tool("qbittorrent_transfer", {"instance": "qbt-renamed"})
+    assert result.is_error
+    assert "change the credential" in text(result)
+    assert stack.net.paths == [LOGIN]
+
+
+async def test_a_rejection_stored_before_166_is_still_honoured(tmp_path: Path) -> None:
+    # MCParr 0.2.4 keyed a rejection by the instance's name and the credential's HMAC alone.
+    stack = Stack(tmp_path, Net())
+    values = {"username": ENV["QBT_USER"], "password": ENV["QBT_PASS"]}
+    before = credential_hmac(open_credential_file(tmp_path, create=False), values)
+    stack.db.record_login_rejection("a-name-since-changed", before)
+    result = await stack.call("qbittorrent_transfer")
+    assert result.is_error
+    assert "change the credential" in text(result)
+    assert LOGIN not in stack.net.paths

@@ -3,6 +3,15 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **Renaming a qBittorrent instance no longer lets a rejected login be tried again** (#166). A
+  rejected login was stored under the instance's name, so after a rename MCParr sent one more login
+  with a credential qBittorrent had already rejected (PRD R1). It is now keyed by an HMAC of the
+  app, its address and the credential, and logins to the same target share one lock whatever the
+  instance is called. A rejection stored by 0.2.4 or earlier is still honoured; a changed address,
+  like a changed credential, is tried again.
+
 ## 0.2.4
 
 Two new Tdarr tools (`tdarr_missing_video` finds files whose video is missing, and `tdarr_file`

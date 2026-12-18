@@ -284,10 +284,11 @@ class _Context:
             login=login_gate(
                 kind,
                 instance,
+                config.url,
                 credentials,
                 self._db,
                 self._runtime.credentials,
-                self._login_locks(instance),
+                self._login_locks,
             ),
         )
 

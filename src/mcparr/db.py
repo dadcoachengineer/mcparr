@@ -5,8 +5,10 @@ processes can write to it at once. It holds:
 
 - ``activity``: one row per tool call (never its result);
 - ``app_log``: application-log records, already passed through the R4 redactor;
-- ``login_rejections``: rejected logins, keyed by instance and an HMAC of the credential, so no
-  process retries a login the service already rejected until the credential changes (R1);
+- ``login_rejections``: rejected logins, each recorded under the instance that saw it and looked up
+  by an HMAC of the app, its address and the credential, so no process retries a login the
+  service already rejected until the credential or the address changes, whatever the instance is
+  called (R1, #166);
 - ``bindings``: the origins the administrator has confirmed for each credential source (section 7);
 - ``admin``: the one administrator of the web interface, with an Argon2id password hash;
 - ``sessions``: web interface sessions, keyed by a SHA-256 hash of the session cookie, never the
@@ -349,16 +351,18 @@ class Database:
 
     # --- login rejections (R1) ------------------------------------------------------------------
 
-    def is_login_rejected(self, instance: str, credential_hmac: str) -> bool:
-        """True if this instance's login with this credential was ever rejected.
+    def is_login_rejected(self, *credential_hmacs: str) -> bool:
+        """True if a login under any of these keys was ever rejected, whatever the instance that
+        recorded it is called now (#166).
 
-        Every rejected credential of an instance is kept, not only the latest: a credential tried
-        with Test and rejected must not free the saved one rejected before it.
+        Every rejected key is kept, not only the latest: a credential tried with Test and rejected
+        must not free the saved one rejected before it.
         """
+        marks = ", ".join("?" * len(credential_hmacs))
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT 1 FROM login_rejections WHERE instance = ? AND credential_hmac = ?",
-                (instance, credential_hmac),
+                f"SELECT 1 FROM login_rejections WHERE credential_hmac IN ({marks}) LIMIT 1",  # noqa: S608 - only placeholders
+                credential_hmacs,
             ).fetchone()
         return row is not None
 
@@ -369,10 +373,6 @@ class Database:
                 " ON CONFLICT (instance, credential_hmac) DO UPDATE SET time = excluded.time",
                 (instance, credential_hmac, time.time()),
             )
-
-    def clear_login_rejection(self, instance: str) -> None:
-        with self._connect() as conn:
-            conn.execute("DELETE FROM login_rejections WHERE instance = ?", (instance,))
 
     # --- origin bindings (section 7) ------------------------------------------------------------
 
