@@ -124,6 +124,7 @@ def test_a_fixed_key_is_kept_and_everything_else_scrubbed() -> None:
         f"rows{PLAIN}": 2,
         f"x {SHORT}_version": 3,
         "v": f"{SHORT}_version",
+        f"{SHORT.upper()}_VERSION": 4,
     }
     both = HeldSecrets([SHORT, PLAIN])
     assert both.scrub_json(near, fixed=frozenset({f"{SHORT}_version", "rows"})) == {
@@ -131,6 +132,7 @@ def test_a_fixed_key_is_kept_and_everything_else_scrubbed() -> None:
         f"rows{REDACTED}": 2,
         f"x {REDACTED}_version": 3,
         "v": f"{REDACTED}_version",
+        f"{REDACTED}_VERSION": 4,
     }
     # Without the field names, every key is scrubbed, as before.
     assert held.scrub_json(value) == {

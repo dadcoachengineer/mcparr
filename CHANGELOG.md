@@ -5,13 +5,15 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
-- **A short held user name no longer makes a tool refuse its result** (#143). Since 0.2.1, a held
-  value under 8 characters that is a word of one of a result's own field names was scrubbed from
-  that key too, so the result no longer validated and the tool refused every call. A key that is
-  exactly one of the tool's output field names is MCParr's own text and is now kept wherever it
-  appears; every value, and every other key, is still cleaned. Such a user name still masks the same
-  word where it stands alone in a service's data, such as a container or image name in
-  `docker_containers`; a user name that is not an ordinary word in the stack avoids that.
+- **A short held user name that is a word of a result's field names no longer makes the tool refuse
+  it** (#143). Since 0.2.1, a held value under 8 characters that is a word of one of a result's own
+  field names was scrubbed from that key too, so the result no longer validated and the tool refused
+  every call. A key that is exactly one of the tool's output field names is MCParr's own text and is
+  now kept wherever it appears; every value, and every other key, is still cleaned. Such a user name
+  still masks the same word where it stands alone in a service's data, such as a container or image
+  name in `docker_containers`; a user name that is not an ordinary word in the stack avoids that.
+  One equal to one of a result's fixed values (an app's kind, a state) still makes that result
+  refused (#145).
 
 ## 0.2.2
 

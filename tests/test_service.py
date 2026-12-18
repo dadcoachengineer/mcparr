@@ -725,10 +725,20 @@ async def test_stack_health_returns_with_a_held_word_of_its_field_names(setup: S
     assert set(result.structured_content) == set(StackHealth.model_fields)
 
 
+class WithProperties(ToolOutput):
+    instance: str
+    properties: dict[str, int]
+
+    def text(self) -> str:
+        return self.instance
+
+
 def test_field_names_reach_into_nested_models() -> None:
     names = field_names(StackHealth)
     assert {"mcparr_version", "instances", "state", "detail", "messages"} <= names
     assert field_names(Versioned) == {"instance", "zeta_version", "rows"}
+    # A field named "properties" adds its name, never its own schema's keywords.
+    assert field_names(WithProperties) == {"instance", "properties"}
 
 
 class Pinned(ToolOutput):

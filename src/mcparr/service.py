@@ -69,20 +69,14 @@ INSTRUCTIONS: Final = (
 def field_names(model: type[BaseModel]) -> frozenset[str]:
     """Every field name of ``model`` and of the models inside it, as a result is dumped: the keys
     that are MCParr's own text in any result of that model."""
+    # The model's own properties, and those of each model inside it, which pydantic puts in
+    # $defs: never a "properties" found elsewhere, such as in a field's own schema.
+    schema = model.model_json_schema(by_alias=False, mode="serialization")
+    definitions = schema.get("$defs", {})
     names: set[str] = set()
-
-    def walk(node: object) -> None:
-        if isinstance(node, dict):
-            properties = node.get("properties")
-            if isinstance(properties, dict):
-                names.update(k for k in properties if isinstance(k, str))
-            for child in node.values():
-                walk(child)
-        elif isinstance(node, list):
-            for child in node:
-                walk(child)
-
-    walk(model.model_json_schema(by_alias=False, mode="serialization"))
+    for node in [schema, *definitions.values()]:
+        properties = node.get("properties", {}) if isinstance(node, dict) else {}
+        names.update(k for k in properties if isinstance(k, str))
     return frozenset(names)
 
 
