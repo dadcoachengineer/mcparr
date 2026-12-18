@@ -2004,3 +2004,109 @@ def test_code_inside_a_line_is_never_taken_for_a_flows_source() -> None:
     [line] = td._lines({"text": 'Flow failed {"code":"// x\\ny"}'})
     assert td.FLOW_CODE_LEFT_OUT not in line
     assert line.startswith('Flow failed {"code":')
+
+
+@pytest.mark.parametrize(
+    ("kind", "check"),
+    [
+        ("transcode", td.Check.TRANSCODE),
+        ("TRANSCODE", td.Check.TRANSCODE),
+        ("healthcheck", td.Check.HEALTH_CHECK),
+        ("health-check", td.Check.HEALTH_CHECK),
+        ("Health_Check", td.Check.HEALTH_CHECK),
+        ("custom", None),
+        ("health", None),
+        ("transcodes", None),
+        ("Transcode ", td.Check.TRANSCODE),
+        ("transcode2", None),
+        ("transcodecpu", None),
+    ],
+)
+def test_a_report_names_kind_is_read_as_its_check(kind: str, check: td.Check | None) -> None:
+    assert td._check_of(kind) is check
+
+
+async def _failed_show(names: list[object], **reports: dict[str, Any]) -> tuple[Any, list[str]]:
+    """fp-show-2, a failed transcode, with these report names and reports."""
+    answers = failed_answers(
+        **{REPORTS: names_answer({**REPORT_NAMES, "fp-show-2": names})},
+        **{report_path(job): answer for job, answer in reports.items()},
+    )
+    output, context = await call(TDARR, "tdarr_failed", answers)
+    assert isinstance(output, td.Failed)
+    [show] = [f for f in output.files if f.footprint_id == "fp-show-2"]
+    read = [r.url.path for r in context.sent if r.method == "GET"]
+    return show, read
+
+
+async def test_a_failed_transcode_takes_its_error_from_its_latest_transcode_report() -> None:
+    # A health check that ran after the failed transcode, and succeeded, is not its error (#137).
+    show, read = await _failed_show(
+        [
+            name("fp-show-2", "job-tx", 1765000000000, kind="transcode"),
+            name("fp-show-2", "job-hc2", 1766000000000, kind="healthcheck"),
+        ],
+        **{
+            "job-tx": report("job-tx", text="Transcode\nConversion failed!"),
+            "job-hc2": report(
+                "job-hc2", text='[2/3] tdarr-ffmpeg -stats -v error -i "x.mkv"', status="Success"
+            ),
+        },
+    )
+    assert show.error == fenced("report.error", "Conversion failed!")
+    assert report_path("job-tx") in read
+    assert report_path("job-hc2") not in read
+
+
+async def test_a_failed_files_latest_report_of_its_check_that_succeeded_gives_no_error() -> None:
+    show, _ = await _failed_show(
+        [name("fp-show-2", "job-tx", 1765000000000, kind="transcode")],
+        **{"job-tx": report("job-tx", text="-v error\nDone", status="Transcode success")},
+    )
+    assert show.error is None
+
+
+async def test_a_failed_file_with_reports_only_of_another_check_has_no_error() -> None:
+    show, read = await _failed_show(
+        [name("fp-show-2", "job-hc2", 1766000000000, kind="healthcheck")],
+        **{"job-hc2": report("job-hc2", text="ffprobe: error reading header")},
+    )
+    assert show.error is None
+    assert report_path("job-hc2") not in read
+
+
+async def test_a_failed_file_whose_report_kinds_cannot_be_read_uses_its_latest_report() -> None:
+    show, read = await _failed_show(
+        [
+            name("fp-show-2", "job-a", 1765000000000, kind="custom"),
+            name("fp-show-2", "job-b", 1766000000000, kind="other"),
+        ],
+        **{
+            "job-a": report("job-a", text="first: failed"),
+            "job-b": report("job-b", text="second: failed"),
+        },
+    )
+    assert show.error == fenced("report.error", "second: failed")
+    assert read.count(report_path("job-b")) == 1
+
+
+def test_a_failed_files_error_field_says_which_report_it_comes_from() -> None:
+    description = td.FailedFile.model_fields["error"].description or ""
+    assert "report of the check that failed" in description
+    assert "Null when that job's outcome says it succeeded" in description
+
+
+async def test_a_mix_of_readable_and_unreadable_kinds_reads_only_the_failed_checks_reports() -> (
+    None
+):
+    names: list[object] = [
+        name("fp-show-2", "job-tx", 1765000000000, kind="transcode"),
+        name("fp-show-2", "job-c", 1766000000000, kind="custom"),
+    ]
+    reports = {
+        "job-tx": report("job-tx", text="Conversion failed!"),
+        "job-c": report("job-c", text="custom: failed"),
+    }
+    show, read = await _failed_show(names, **reports)
+    assert show.error == fenced("report.error", "Conversion failed!")
+    assert report_path("job-c") not in read

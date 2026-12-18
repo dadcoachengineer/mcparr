@@ -36,9 +36,10 @@ can call every endpoint, so only the request list keeps MCParr to reads (R1, R2)
   document): one report's text, and its job record (outcome, start and end).
 
 Tdarr stores no error message for a failed file: the error is in its job report. So a failure's
-error is the last line of its latest report that names an error or a failure. Flow names are not
-read: they are in ``FlowsJSONDB``, beside each flow plugin's inputs, which can hold another app's
-API key.
+error is the last line that names an error or a failure in its latest report of the check that
+failed (or its latest report, when no report's name gives a check), and none when that job
+succeeded. Flow names are not read: they are in ``FlowsJSONDB``, beside each flow plugin's inputs,
+which can hold another app's API key.
 
 A file being transcoded or health-checked keeps its ``Queued`` status, and no answer says which
 library a worker's file is in, so the queue reports processing per instance, from the workers.
@@ -830,8 +831,10 @@ class FailedFile(ToolItem):
     failed_at: str | None = Field(description="When the transcode or health check last ran")
     footprint_id: str | None = Field(description="The file's footprint id, for tdarr_job")
     error: str | None = Field(
-        description="The last line of the file's latest job report that names an error or a "
-        "failure: Tdarr stores no error message"
+        description="The last line that names an error or a failure in the file's latest job "
+        "report of the check that failed, or in its latest report when no report's name gives a "
+        "check: Tdarr stores no error message. Null when that job's outcome says it succeeded, "
+        "or when the file has no report of that check"
     )
 
 
@@ -874,12 +877,27 @@ def _failed_file(
     )
 
 
-async def _error_of(client: ServiceClient, footprint: str) -> str | None:
-    """The error line of a file's latest job report, or None if it has no report."""
+def _check_of(kind: str) -> Check | None:
+    """Which check a report name's kind is, ``transcode`` or ``healthcheck`` with case, spaces,
+    ``-`` and ``_`` ignored (Tdarr's spelling is not documented), or None if it is neither."""
+    letters = re.sub(r"[\s_-]", "", kind.lower())
+    return {"transcode": Check.TRANSCODE, "healthcheck": Check.HEALTH_CHECK}.get(letters)
+
+
+async def _error_of(client: ServiceClient, footprint: str, check: Check) -> str | None:
+    """The error line of a file's latest job report of the check that failed (#137), or of its
+    latest report when no report's kind can be read; None when there is no such report, or when
+    that job's outcome says it succeeded."""
     names = await _report_names(client, footprint)
+    if any(_check_of(name.kind) is not None for name in names):
+        names = [name for name in names if _check_of(name.kind) is check]
     if not names:
         return None
-    return _error(await _report_lines(await _report(client, names[0].job_id)))
+    report = await _report(client, names[0].job_id)
+    outcome = word(_obj(report.get("jobRecord")).get("status"), max_length=60)
+    if outcome is not None and _succeeded(outcome):
+        return None
+    return _error(await _report_lines(report))
 
 
 async def failed(context: ToolContext, arguments: FailedInput) -> Failed:
@@ -907,7 +925,7 @@ async def failed(context: ToolContext, arguments: FailedInput) -> Failed:
             if found.footprint_id is not None:
                 try:
                     found = found.model_copy(
-                        update={"error": await _error_of(client, found.footprint_id)}
+                        update={"error": await _error_of(client, found.footprint_id, found.check)}
                     )
                 except (ToolError, ServiceError):
                     unavailable += 1
@@ -1102,7 +1120,8 @@ TOOLS: Final = (
         title="Tdarr failed files",
         description="Files whose last Tdarr transcode or health check failed or was cancelled: "
         "the first ones Tdarr lists of each, newest first. Each file's name, library, status, "
-        "time, footprint id, and the last line of its latest job report that names an error "
+        "time, footprint id, and the last line that names an error in its latest job report of "
+        "the check that failed, or in its latest report when no report's name gives a check "
         "(Tdarr stores no error message).",
         service=KIND,
         input_model=FailedInput,
