@@ -2,18 +2,25 @@
 
 import contextlib
 import os
-from collections.abc import Iterator
+import threading
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
+import anyio
+import anyio.to_thread
 import pytest
 
+from mcparr import files
 from mcparr.files import (
+    FILE_READS_AT_ONCE,
+    FileReadsStuckError,
     FileTooLargeError,
     FoundFile,
     NotRegularFileError,
     TooManyEntriesError,
     file_names,
     read_head,
+    read_in_thread,
     read_regular,
     read_tail,
     walk_files,
@@ -233,3 +240,113 @@ def test_a_file_removed_during_a_walk_is_left_out(
     found, complete = walk_files(tmp_path, 8, 100)
     assert complete
     assert [f.parts for f in found] == [("kept.epub",)]
+
+
+# --- reads in a worker thread (#186) -------------------------------------------------------------
+
+
+@contextlib.contextmanager
+def hung_reads(count: int) -> Iterator[list[threading.Event]]:
+    """``count`` events, each a mount that answers once it is set; all are set on the way out."""
+    events = [threading.Event() for _ in range(count)]
+    try:
+        yield events
+    finally:
+        for event in events:
+            event.set()
+
+
+def _wait(event: threading.Event) -> str:
+    event.wait(10)
+    return "read"
+
+
+def _free_places() -> int:
+    """How many reads could start now; the places taken to count them are given back."""
+    taken = 0
+    while files._reads.acquire(blocking=False):
+        taken += 1
+    for _ in range(taken):
+        files._reads.release()
+    return taken
+
+
+async def _until_free(count: int) -> None:
+    with anyio.fail_after(5):
+        while _free_places() != count:
+            await anyio.sleep(0.01)
+
+
+@pytest.mark.anyio
+async def test_a_read_on_a_hung_mount_is_abandoned_at_its_deadline() -> None:
+    with hung_reads(1) as [mount]:
+        with anyio.move_on_after(0.2) as deadline:
+            await read_in_thread(_wait, mount)
+        assert deadline.cancelled_caught  # the call returned, the read still waiting
+        assert _free_places() == FILE_READS_AT_ONCE - 1
+    await _until_free(FILE_READS_AT_ONCE)  # the read freed its place once the mount answered
+
+
+@pytest.mark.anyio
+async def test_past_the_cap_a_read_fails_at_once() -> None:
+    with hung_reads(FILE_READS_AT_ONCE) as mounts:
+        for mount in mounts:
+            with anyio.move_on_after(0.05):
+                await read_in_thread(_wait, mount)
+        with pytest.raises(FileReadsStuckError):
+            await read_in_thread(_wait, threading.Event())
+    await _until_free(FILE_READS_AT_ONCE)
+    assert await read_in_thread(lambda: "read") == "read"
+
+
+@pytest.mark.anyio
+async def test_a_read_cancelled_before_its_thread_starts_frees_its_place() -> None:
+    limiter = anyio.to_thread.current_default_thread_limiter()
+    tokens = limiter.total_tokens
+    limiter.total_tokens = 1
+    try:
+        with hung_reads(1) as [busy]:
+            # The only worker thread is busy, so this read waits for it and is cancelled first.
+            async with anyio.create_task_group() as group:
+                group.start_soon(anyio.to_thread.run_sync, _wait, busy)
+                await anyio.sleep(0.05)
+                with anyio.move_on_after(0.1):
+                    await read_in_thread(lambda: "never")
+                assert _free_places() == FILE_READS_AT_ONCE
+                busy.set()
+    finally:
+        limiter.total_tokens = tokens
+
+
+@pytest.mark.anyio
+async def test_a_read_that_fails_frees_its_place() -> None:
+    def fails() -> None:
+        raise PermissionError("denied")
+
+    with pytest.raises(PermissionError):
+        await read_in_thread(fails)
+    assert _free_places() == FILE_READS_AT_ONCE
+
+
+@pytest.mark.anyio
+async def test_a_read_whose_thread_starts_after_its_cancel_does_not_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The cancel freed the read's place first; a thread that starts late must not read, nor
+    # free the place a second time.
+    queued: list[Callable[[], object]] = []
+
+    async def cancelled_after_queueing(func: Callable[[], object], **_: object) -> object:
+        queued.append(func)
+        raise anyio.get_cancelled_exc_class()()
+
+    monkeypatch.setattr(anyio.to_thread, "run_sync", cancelled_after_queueing)
+    ran: list[str] = []
+    with pytest.raises(anyio.get_cancelled_exc_class()):
+        await read_in_thread(ran.append, "read")
+    assert _free_places() == FILE_READS_AT_ONCE
+    [late] = queued
+    with pytest.raises(FileReadsStuckError):
+        late()  # the thread, starting now
+    assert ran == []
+    assert _free_places() == FILE_READS_AT_ONCE

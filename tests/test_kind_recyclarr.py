@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ import pytest
 from kind_harness import call, dumped
 from pydantic import ValidationError
 
+from mcparr import files as file_reads
 from mcparr.config import Instance
 from mcparr.kinds import KINDS
 from mcparr.kinds import recyclarr as rc
@@ -722,3 +724,13 @@ async def test_newest_is_by_the_time_in_the_name(tmp_path: Path) -> None:
     sync = (await last_run(logs(tmp_path, cli_=files))).last_sync
     assert sync is not None
     assert sync.instances[0].custom_formats_created == 3
+
+
+async def test_too_many_stuck_reads_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #186: with every read place taken, the tool fails at once.
+    monkeypatch.setattr(file_reads, "_reads", threading.BoundedSemaphore(1))
+    file_reads._reads.acquire()
+    with pytest.raises(ToolError, match="FileReadsStuckError"):
+        await last_run(logs(tmp_path))

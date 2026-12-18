@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import threading
 import time
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -15,6 +16,7 @@ import pytest
 from kind_harness import FAKE_KEY, FAKE_PASSWORD, FAKE_USER, call, dumped
 from pydantic import ValidationError
 
+from mcparr import files
 from mcparr.config import Instance
 from mcparr.credentials import open_credential_file
 from mcparr.db import Database
@@ -733,3 +735,13 @@ async def test_the_test_button_checks_the_ingest_folder_after_the_probe(tmp_path
     state, detail = await run_test(tmp_path, plan_for(folder), 401)
     assert state == "error"
     assert "is not there" not in (detail or "")
+
+
+async def test_too_many_stuck_reads_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #186: with every read place taken, the tool fails at once.
+    monkeypatch.setattr(files, "_reads", threading.BoundedSemaphore(1))
+    files._reads.acquire()
+    with pytest.raises(ToolError, match="FileReadsStuckError"):
+        await call(CALIBREWEB, "calibreweb_ingest", {}, files=[tmp_path])

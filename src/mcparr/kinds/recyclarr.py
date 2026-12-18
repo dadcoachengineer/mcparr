@@ -60,11 +60,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Final, Literal
 
-import anyio.to_thread
 from pydantic import BaseModel, ConfigDict, Field
 
 from mcparr.config import KindSchema
-from mcparr.files import file_names, read_tail
+from mcparr.files import FileReadsStuckError, file_names, read_in_thread, read_tail
 from mcparr.kinds.base import ServiceKind
 from mcparr.kinds.common import InstanceInput, choose_instance, text, word
 from mcparr.kinds.logtext import lines
@@ -506,7 +505,10 @@ def find(instance: str, logs: Path) -> tuple[Sync | None, int]:
 async def last_run(context: ToolContext, arguments: InstanceInput) -> LastRun:
     instance = choose_instance(context, KIND, arguments.instance)
     [logs] = context.files(instance)
-    sync, read = await anyio.to_thread.run_sync(find, instance, logs)
+    try:
+        sync, read = await read_in_thread(find, instance, logs)
+    except FileReadsStuckError as error:
+        raise _unreadable(instance, error) from None
     return LastRun(instance=instance, last_sync=sync, files_read=read)
 
 

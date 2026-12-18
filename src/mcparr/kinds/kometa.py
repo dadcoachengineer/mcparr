@@ -40,11 +40,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Final, Literal
 
-import anyio.to_thread
 from pydantic import BaseModel, ConfigDict, Field
 
 from mcparr.config import KindSchema
-from mcparr.files import read_head, read_tail
+from mcparr.files import read_head, read_in_thread, read_tail
 from mcparr.kinds.base import ServiceKind, clean_version
 from mcparr.kinds.common import InstanceInput, choose_instance, text
 from mcparr.kinds.logtext import RUN_TIME, Record, iso, lines, text_record
@@ -288,7 +287,7 @@ async def _read(
     instance: str, read: Callable[[Path, int], tuple[bytes, bool]], path: Path, size: int
 ) -> tuple[bytes, bool]:
     try:
-        return await anyio.to_thread.run_sync(read, path, size)
+        return await read_in_thread(read, path, size)
     except OSError as error:
         raise _unreadable(instance, error) from None
 
@@ -303,7 +302,7 @@ async def last_run(context: ToolContext, arguments: InstanceInput) -> LastRun:
         return LastRun(instance=instance, last_run=run, running=False, running_since=None)
     since = started(*await _read(instance, read_head, current, HEAD_BYTES))
     try:
-        content, cut = await anyio.to_thread.run_sync(read_tail, previous, TAIL_BYTES)
+        content, cut = await read_in_thread(read_tail, previous, TAIL_BYTES)
     except FileNotFoundError:
         earlier = None  # no meta-1.log yet: this is Kometa's first run
     except OSError as error:

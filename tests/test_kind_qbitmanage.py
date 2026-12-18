@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ import pytest
 from kind_harness import call, dumped
 from pydantic import ValidationError
 
+from mcparr import files
 from mcparr.kinds import KINDS
 from mcparr.kinds import qbitmanage as qbm
 from mcparr.kinds.qbitmanage import QBITMANAGE, LastRun, Options, paths
@@ -410,3 +412,13 @@ async def test_a_line_nested_past_the_recursion_limit_is_skipped(tmp_path: Path)
     lines = [json_line("2026-12-16 10:00:00", "Starting Run"), deep]
     output = await last_run(write(tmp_path, "\n".join(lines) + "\n"))
     assert output.started == "2026-12-16T10:00:00"
+
+
+async def test_too_many_stuck_reads_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #186: with every read place taken, the tool fails at once.
+    monkeypatch.setattr(files, "_reads", threading.BoundedSemaphore(1))
+    files._reads.acquire()
+    with pytest.raises(ToolError, match="FileReadsStuckError"):
+        await last_run(write(tmp_path, ""))

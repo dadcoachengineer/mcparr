@@ -59,6 +59,10 @@ heading to the next, as the notes of that version's GitHub Release.
   `Origin` and the token: a no-break space around one is refused.
 - **Recyclarr: no error on a log named for 9999-12-31** (#179). A run whose clock passed midnight on
   the last day a date can hold raised an internal error; its lines are now read up to midnight.
+- **A file read on a hung mount no longer holds its tool call or MCParr's worker threads** (#186).
+  qbit_manage, Kometa, Recyclarr and Calibre-Web's ingest folder read in a thread their call leaves
+  behind at its deadline; at most 8 such reads run at once, and past that those tools fail at once
+  with `FileReadsStuckError` instead of starting another.
 
 ## 0.2.4
 
