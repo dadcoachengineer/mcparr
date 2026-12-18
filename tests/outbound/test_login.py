@@ -329,8 +329,8 @@ async def test_a_rejection_is_stored_per_credential_whatever_the_name_or_address
         await again.send("status")
     await again.aclose()
     assert net.paths == ["/login"]
-    # Nor does the same instance under another name (#166): a rejection follows the app, the
-    # address and the credential, not the name.
+    # Nor does the same instance under another name (#166): a rejection follows the credential
+    # alone, not the name or the address.
     renamed = client(net, login_gate(k, "renamed", CREDENTIALS, db, credential_file, LoginLocks()))
     with pytest.raises(ServiceError):
         await renamed.send("status")

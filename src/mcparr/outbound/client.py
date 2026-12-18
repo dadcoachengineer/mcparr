@@ -144,7 +144,10 @@ class LoginWithheld(ServiceError):
 
     def __init__(self, kind: str, instance: str) -> None:
         super().__init__(
-            kind, instance, "its login was rejected; change the credential to try again"
+            kind,
+            instance,
+            "a login with this credential was rejected, by this or another instance; change "
+            "the credential to try again",
         )
 
 
