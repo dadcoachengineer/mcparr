@@ -545,14 +545,24 @@ def _revision(body: Mapping[str, Any], ws: inst.Workspace) -> None:
 def _apply(state: WebState, ws: inst.Workspace, change: inst.Change) -> str:
     """Write a validated change so that a failure at any step leaves files a reload accepts:
     first every stored value either config needs, then config.yaml, then the bindings, and last
-    the stored values the new config no longer needs."""
-    # Checked before any file is written, so a hand edit since the read leaves nothing behind;
-    # write_config checks again just before it replaces the file (#23).
-    inst.ensure_unchanged(state.data_dir, ws.raw)
+    the stored values the new config no longer needs. If config.yaml is not replaced, the
+    credential file is put back as it was, so no stored value is left without its instance (#20)."""
+    # write_config refuses to replace a config.yaml edited since ws read it (#23).
+    interim = change.interim.stored != ws.credentials.stored
     try:
-        if change.interim.stored != ws.credentials.stored:
+        if interim:
             save_credential_file(state.data_dir, change.interim)
         raw = inst.write_config(state.data_dir, change.config, ws.raw)
+    except (OSError, CredentialError, inst.InstanceError) as error:
+        if interim:
+            _restore_credentials(state, ws)
+        if isinstance(error, inst.InstanceError):
+            raise
+        _log.error("the change could not be written: %s", type(error).__name__)
+        raise inst.InstanceError(
+            500, f"the change could not be written: {type(error).__name__}; see MCParr's log"
+        ) from None
+    try:
         for identity in change.removed_identities:
             state.db.remove_bindings(identity)
         for identity, origin in change.unbound:
@@ -569,6 +579,16 @@ def _apply(state: WebState, ws: inst.Workspace, change: inst.Change) -> str:
             500, f"the change could not be written: {type(error).__name__}; see MCParr's log"
         ) from None
     return inst.revision_of(raw)
+
+
+def _restore_credentials(state: WebState, ws: inst.Workspace) -> None:
+    """Put the credential file back as ``ws`` read it, after a change whose config was not
+    written. If that fails too, the interim file stays: a reload accepts it, and it holds each
+    value the change replaced (R4)."""
+    try:
+        save_credential_file(state.data_dir, ws.credentials)
+    except (OSError, CredentialError) as error:
+        _log.error("the credential file could not be put back: %s", type(error).__name__)
 
 
 async def _tools(request: Request, state: WebState) -> Response:

@@ -565,6 +565,8 @@ def plan_save(
     config = _with_instances(ws, entries)
     instance = next(i for i in config.instances if i.name == draft.entry["name"])
     stored = _stored_values(instance, draft, previous, ws)
+    moment = time.time() if now is None else now
+    days = config.server.changed_credentials_held_days
     final = ws.credentials
     if previous is not None and previous != instance.name:
         final = with_stored(final, previous, {})
@@ -575,11 +577,19 @@ def plan_save(
         instance.name,
         [value for value in had.values() if value not in stored.values()],
         previous=previous,
-        now=time.time() if now is None else now,
-        days=config.server.changed_credentials_held_days,
+        now=moment,
+        days=days,
     )
-    final, orphans = _orphans_retired(final, config, now=time.time() if now is None else now)
-    interim = _merged(ws.credentials, instance.name, stored)
+    # The interim file already holds each value it replaces, so the old value is still removed
+    # from answers whatever step fails after it is written (R4).
+    current = ws.credentials.stored.get(instance.name, {})
+    interim = with_retired(
+        _merged(ws.credentials, instance.name, stored),
+        instance.name,
+        [value for part, value in current.items() if stored.get(part, value) != value],
+        now=moment,
+        days=days,
+    )
     if not (fits(interim) and fits(final)):
         raise InstanceError(422, "the credential file would be too large: store shorter values")
     old_identities = _all_stored_identities(ws, before) if before is not None else set()
@@ -590,7 +600,7 @@ def plan_save(
         if isinstance(s, StoredCredential)
     }
     unbound = _unbound(ws, instance, before)
-    removed = (old_identities | new_identities | orphans) - kept
+    removed = (old_identities | new_identities) - kept
     return Change(config, interim, final, instance, unbound, tuple(sorted(removed)), stored)
 
 
@@ -600,48 +610,15 @@ def check_references(ws: Workspace, change: Change) -> None:
         _resolve(change.instance, change.stored, ws)
 
 
-def plan_delete(ws: Workspace, name: str, *, now: float | None = None) -> Change:
+def plan_delete(ws: Workspace, name: str) -> Change:
     index = _find(ws.config, name)
     old = ws.config.instances[index]
     entries = _documents(ws.config)
     del entries[index]
     config = _with_instances(ws, entries)
     credentials = without_retired(with_stored(ws.credentials, name, {}), name)
-    credentials, orphans = _orphans_retired(
-        credentials, config, now=time.time() if now is None else now
-    )
-    removed = tuple(sorted(_all_stored_identities(ws, old) | orphans))
+    removed = tuple(sorted(_all_stored_identities(ws, old)))
     return Change(config, ws.credentials, credentials, None, (), removed)
-
-
-def _orphans_retired(
-    credentials: CredentialFile, config: Config, *, now: float
-) -> tuple[CredentialFile, set[str]]:
-    """``credentials`` with every stored value no instance of ``config`` uses moved to the old
-    values held (#148), and those values' identities, whose bindings are removed with them.
-    Such a value is left by a write that failed part way (#20): the next save tidies it."""
-    used = {
-        (instance.name, part)
-        for instance in config.instances
-        for part, source in instance.credential.items()
-        if isinstance(source, StoredCredential)
-    }
-    identities: set[str] = set()
-    for name, parts in credentials.stored.items():
-        unused = [part for part in parts if (name, part) not in used]
-        if not unused:
-            continue
-        values = [parts[part] for part in unused]
-        kept = {part: value for part, value in parts.items() if part not in unused}
-        credentials = with_retired(
-            with_stored(credentials, name, kept),
-            name,
-            values,
-            now=now,
-            days=config.server.changed_credentials_held_days,
-        )
-        identities |= {_stored_identity(name, part) for part in unused}
-    return credentials, identities
 
 
 # --- Test -----------------------------------------------------------------------------------------

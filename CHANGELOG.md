@@ -7,14 +7,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 - **A hand edit to `config.yaml` during a save is kept** (#23). The interface checked the file's
   revision when a change began, then wrote it after checking the change; an edit in between was
-  overwritten, and the backup was the file as first read. The file is now compared again before any
-  file is written and just before it is replaced, the change refused if it differs, and the backup
-  is the file on disk.
-- **A stored value a failed save left behind is tidied** (#20). A save whose `config.yaml` write
-  failed after the credential file was written left the new instance's stored value with no
-  instance, kept as a live value. The next save or delete now holds such a value as an old value
-  for `server.changed_credentials_held_days`, so it is still removed from answers, and removes its
-  origin binding.
+  overwritten, and the backup was the file as first read. The file is now compared again just
+  before it is replaced, the change refused if it differs, and the backup is the file on disk.
+- **A failed save puts the credential file back** (#20). A save whose `config.yaml` write failed
+  after the credential file was written left the new stored value with no instance, kept on disk.
+  The credential file is now put back as it was. A value the save replaces is held as an old value
+  from its first write, so it is still removed from answers if a later step fails too.
 - **The interface's Test no longer hangs on a hung mount** (#190). Test checked a file kind's paths
   (qbit_manage, Kometa, Recyclarr, and Calibre-Web's ingest folder after its probe) in a shared
   worker thread with no deadline. It now checks them as a tool reads them (#186), and reports an
