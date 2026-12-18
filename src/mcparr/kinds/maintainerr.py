@@ -19,8 +19,8 @@ and that has a window is handled; a quality-profile change is always due at once
 once its ``addDate`` plus the window, in fixed days, has passed; an item whose rule evaluation
 failed is skipped unless it was added by hand. What the database cannot say is not guessed: the
 worker also skips an excluded item, and defers one that is playing, and, on a media server that
-has a trash (Plex), one only its rule keeps that is in the trash or whose trash state cannot be
-read (``readTrashState``). A negative window, which Maintainerr's own validation refuses
+has a trash (Plex), one only its rule keeps that is in the trash or whose trash state the media
+server leaves unconfirmed (``readTrashState``). A negative window, which Maintainerr's own validation refuses
 (``rules.service.ts``, ``validateDeletionWindow``), is reported as unscheduled. The action is the
 one stored: Radarr's handler runs "unmonitor and delete existing" on a movie as a delete
 (``radarr-action-handler.ts``; ``effectiveArrAction`` in ``packages/contracts``).
