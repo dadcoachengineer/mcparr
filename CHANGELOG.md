@@ -12,6 +12,10 @@ heading to the next, as the notes of that version's GitHub Release.
 - **A withheld login says the credential was rejected, by this or another instance** (#173). Since
   0.2.5 a rejection is found by the credential alone, so an instance can be blocked by a rejection
   another instance recorded; the message no longer says its own login was rejected.
+- **The interface offers a reload after an upgrade** (#184). A page left open across an upgrade
+  kept running the old interface, so new controls were missing. When the status it polls every 30
+  seconds reports another server version than the one the page first saw, a banner says MCParr was
+  updated and offers to reload.
 
 ## 0.2.5
 

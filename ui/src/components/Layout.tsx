@@ -57,6 +57,8 @@ interface LayoutProps {
   route: Route;
   username: string;
   healthCount: number;
+  // The server's version when it differs from the one this page loaded with, else null.
+  updatedTo: string | null;
   theme: Theme;
   onTheme: (theme: Theme) => void;
   onLogout: () => void;
@@ -64,7 +66,7 @@ interface LayoutProps {
 }
 
 export function Layout(props: LayoutProps): ReactNode {
-  const { route, username, healthCount, theme, onTheme, onLogout, children } = props;
+  const { route, username, healthCount, updatedTo, theme, onTheme, onLogout, children } = props;
   return (
     <div className="app">
       <header className="header">
@@ -147,7 +149,17 @@ export function Layout(props: LayoutProps): ReactNode {
           ))}
         </div>
       </nav>
-      <main className="content">{children}</main>
+      <main className="content">
+        {updatedTo !== null && (
+          <div className="update-banner" role="status">
+            <span>MCParr was updated to {updatedTo}. Reload to use the new version.</span>
+            <button type="button" className="primary" onClick={() => window.location.reload()}>
+              Reload
+            </button>
+          </div>
+        )}
+        {children}
+      </main>
     </div>
   );
 }
