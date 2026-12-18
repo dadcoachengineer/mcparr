@@ -3,7 +3,12 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## Unreleased
+## 0.2.5
+
+Fixes from a backlog review: held values found past invisible characters and line breaks, and
+removed from MCParr's own log; a rejected login found by its credential; MCP streams ended when
+their token changes; file reads on a hung mount left behind at the call deadline; and fixes for
+dates past 9999, deeply nested JSON, tool-switch saves, blocked site storage and long IRC lists.
 
 - **A secret split by an invisible character is removed** (#167). The redactor ran before the fence
   removed zero-width, format and control characters, so a secret with such a character inside the
