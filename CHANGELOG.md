@@ -22,11 +22,18 @@ heading to the next, as the notes of that version's GitHub Release.
   kept running the old interface, so new controls were missing. When the status it polls every 30
   seconds reports another server version than the one the page first saw, a banner says MCParr was
   updated and offers to reload.
+- **MCParr's own log keeps its time, level and logger name** (#195). Since 0.2.5 held values are
+  removed from the log outside tool calls too, but from the whole formatted line, so a held value
+  that was also a word of a logger's name hid that name on every line. Only the message and the
+  exception and stack text are redacted now; a held value that is a word of a message is still
+  removed there. A logger whose name ends in a credential word (such as `mcparr.web.auth`) no
+  longer has the first word of each message masked.
 - **The R3 name guard checks each word of an argument's name** (#164). A tool argument whose whole
   name was `path`, `url`, `query` or the like was refused at startup, but `base_url` or `file_path`
   passed. Each word of the name (split at `_`, `-`, digits and case, a plural read as its
   singular) is now checked, and `tdarr_file`'s `file_path` is the one named exception, as PRD R3
   allows.
+||||||| 8f37b35
 
 ## 0.2.5
 
