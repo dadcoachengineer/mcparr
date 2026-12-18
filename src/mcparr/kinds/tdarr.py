@@ -76,7 +76,7 @@ from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety.fence import fence
-from mcparr.safety.redact import cut_held, redact, scrub_held
+from mcparr.safety.redact import HELD_MARK, cut_held, redact, scrub_held
 from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_STRING_LENGTH,
@@ -164,12 +164,14 @@ _ETA: Final = re.compile(r"[0-9]{1,4}(?::[0-9]{2}){1,2}")
 # What a report line can carry that the README rules out, and is reduced before it is returned:
 # Tdarr's own file record, the job, node and worker that wrote the line, and folder paths.
 _FILE_RECORD: Final = re.compile(r"fileVfileVersionLogJSONString:.*", re.DOTALL)
-# Every repeat is bounded, so a hostile line costs time linear in its length.
+# Every repeat is bounded, so a hostile line costs time linear in its length. A name has room for
+# a held value's mark (see HELD_MARK) in place of the value.
+_NAME_ROOM: Final = 128 + len(HELD_MARK)
 _WRITER: Final = re.compile(
     r"(?:(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{1,64}:)?"
-    r"Node\[[^\[\]\n]{0,128}\]:Worker\[[^\[\]\n]{0,128}\]:\s*"
+    rf"Node\[[^\[\]\n]{{0,{_NAME_ROOM}}}\]:Worker\[[^\[\]\n]{{0,{_NAME_ROOM}}}\]:\s*"
 )
-_NAMED: Final = re.compile(r"\b(Node|Worker)\[[^\[\]\n]{0,128}\]")
+_NAMED: Final = re.compile(rf"\b(Node|Worker)\[[^\[\]\n]{{0,{_NAME_ROOM}}}\]")
 # A path in double quotes may hold an apostrophe or an escaped character; in single quotes, not.
 # An escaped quote never opens one, so no two attempts scan the same text: each stops at the next
 # quote that is not escaped, which either closes it or opens the next.

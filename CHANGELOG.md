@@ -21,12 +21,13 @@ upgrade.
   start of each stream's first log line returned), the part of a held value left at the cut is
   removed, with any held value that overlaps it (a user name inside a password): at the start of a
   first log line, a part of 3 characters or more. Values written inside or over one another are
-  hidden together, and an email address, URL user information, host name, bearer or keyed token, or
-  Tdarr node name a held value is part of is still masked whole (the rest of an IP address, hex run
-  or other email address around a held value may show; never the held value). Values are removed
-  again from each whole result; a result that is no longer valid once cleaned is refused rather than
-  returned. A form of a value shorter than 8 characters, such as a user name like `admin`, is
-  matched only as a whole word, and so is masked where it stands alone in an answer.
+  hidden together, and an email address, URL user information, host name, bearer or keyed token,
+  random-looking token or Tdarr node name a held value is part of is still masked whole (the rest of
+  an IP address, hex run or other email address around a held value may show; never the held value).
+  Values are removed again from each whole result; a result that is no longer valid once cleaned is
+  refused rather than returned. A form of a value shorter than 8 characters, such as a user name
+  like `admin`, is matched only as a whole word, and so is masked where it stands alone in an
+  answer.
 
 ## 0.2.0
 

@@ -607,3 +607,13 @@ def test_a_host_and_a_network_secret_holding_a_held_value_are_masked_whole() -> 
         "<<untrusted:autobrr.network.error>>dial tcp: lookup [REDACTED-HOST]: no such host<</>>",
         f"<<untrusted:autobrr.network.error>>NickServ rejected {REDACTED}<</>>",
     ]
+
+
+def test_a_host_label_at_its_length_limit_holding_a_held_value_is_masked_whole() -> None:
+    error = "dial tcp: lookup jdoe-" + "h" * 58 + ".ddns.example: no such host"
+    expected = [
+        "<<untrusted:autobrr.network.error>>dial tcp: lookup [REDACTED-HOST]: no such host<</>>"
+    ]
+    assert ab._errors("network.error", [error], []) == expected
+    with holding(HeldSecrets(["jdoe"])):
+        assert ab._errors("network.error", [error], []) == expected

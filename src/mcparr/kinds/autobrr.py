@@ -61,7 +61,8 @@ MAX_ERRORS: Final = 5
 REDACTED_HOST: Final = "[REDACTED-HOST]"
 # A DNS name: two or more labels, the last one letters (a TLS error can name a certificate's host).
 _HOST: Final = re.compile(
-    r"(?<![A-Za-z0-9.-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}"
+    rf"(?<![A-Za-z0-9.-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{{0,{61 + len(HELD_MARK)}}}[A-Za-z0-9])?\.)+"
+    r"[A-Za-z]{2,63}"
     r"(?![A-Za-z0-9-])"
 )
 # The fields of an IRC network (``domain.IrcNetworkWithHealth``) that identify it or its account.

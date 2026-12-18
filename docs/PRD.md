@@ -153,10 +153,11 @@ Each must be proven by a test.
   such as a user name inside a password, is hidden with it under one marker. Until the redactor's
   last pass a held value stands as a mark of letters, which the shape patterns read as part of an
   email address's local part or domain label, URL user information, a host name, a bearer or keyed
-  token, or a Tdarr node name around it, so that is masked whole as before. The mark is not digits
-  or hex, nor an `@`: of an IP address, a hex run, or an email address a held email address ends,
-  the rest around a held value may show, never the held value. A result that is no longer valid
-  once cleaned is not returned.
+  token, a random-looking token, or a Tdarr node name around it, so that is masked whole as before,
+  with room in each pattern's length limit for one mark. The mark is not digits or hex, nor an `@`:
+  of an IP address, a hex run, or an email address a held email address ends, the rest around a held
+  value may show, never the held value. A result that is no longer valid once cleaned is not
+  returned.
   Errors carry the service, instance and HTTP status, never the URL.
 - R5. **Untrusted text is data.** Every free-text value from a service (titles, release names, torrent
   names, announces, log lines) is fenced as `<<untrusted:SERVICE.FIELD>>…<</>>`, its own angle brackets

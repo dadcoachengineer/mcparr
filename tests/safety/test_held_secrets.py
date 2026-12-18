@@ -360,6 +360,9 @@ def test_the_start_of_a_value_with_another_in_it_is_trimmed_whole(
         # A held value as a key still masks what follows it, as the marker always did.
         ("jdoe = sekrit-value", f"{REDACTED} = {REDACTED}"),
         ("just jdoe here", f"just {REDACTED} here"),
+        # URL user information, with the held value as the user name or the password.
+        ("get https://jdoe:pw@203.0.113.5/x", "get https://[REDACTED]@[REDACTED-IP]/x"),
+        ("get https://bob:jdoe@host.example/x", "get https://[REDACTED]@host.example/x"),
     ],
 )
 def test_a_held_value_is_masked_with_the_shape_it_stands_in(text: str, expected: str) -> None:
@@ -383,3 +386,77 @@ def test_a_mark_is_never_left_in_redacted_text() -> None:
 def test_trim_start_takes_the_longest_end_of_any_value() -> None:
     held = HeldSecrets(["QQQQQQQQQQQQQQQQQQQQ-abc", "pp-abc-zz-fake-secret"])
     assert held.trim_start("-abc-zz-fake-secret more", least=3) == f"{REDACTED} more"
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "rB5v1dMIZgCtqpRZFAUq",
+        # Random only without the joint, which adds length and no change of class.
+        "QFrGix53CVBGKRKBZBqsI",
+        "DDurvUYbwuyJMITTMLHY9YFahOX4YA26zpqt",
+    ],
+)
+@pytest.mark.parametrize("joint", ["", "-", "_"])
+def test_a_random_token_beside_a_held_value_is_still_masked(token: str, joint: str) -> None:
+    # The mark's letters would make the run look less random than what it stands in for.
+    assert redact(f"id {token} x") == f"id {REDACTED} x"
+    with holding(HeldSecrets(["fakeuser01"])):
+        assert redact(f"id fakeuser01{joint}{token} x") == f"id {REDACTED} x"
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        "fakeuser01-aB3dE5gH7j",  # the random part alone is shorter than a token
+        "fakeuser01____rB5v1dMIZgCtqpRZFAU",
+        "aB3dE5gH7jfakeuser01kL9mN1pQ3r",
+    ],
+)
+def test_a_run_main_takes_for_a_token_is_masked_whole_with_a_held_value_in_it(run: str) -> None:
+    assert redact(f"id {run} x") == f"id {REDACTED} x"
+    with holding(HeldSecrets(["fakeuser01"])):
+        assert redact(f"id {run} x") == f"id {REDACTED} x"
+
+
+def test_a_random_part_beside_a_held_value_is_judged_on_its_own() -> None:
+    # Main reads the words after it as part of one run, too plain to mask; split off by the held
+    # value, the random part is masked, with the rest of the run.
+    with holding(HeldSecrets(["fakeuser01"])):
+        shown = redact("id rB5v1dMIZgCtqpRZFAUqfakeuser01_backup_folder_name_here x")
+    assert shown == f"id {REDACTED} x"
+
+
+def test_url_user_information_at_its_length_limit_is_masked_whole() -> None:
+    text = "get https://jdoe-" + "x" * 248 + ":pw@host.example/x"  # 256 characters
+    expected = "get https://[REDACTED]@host.example/x"
+    assert redact(text) == expected
+    with holding(HeldSecrets(["jdoe"])):
+        assert redact(text) == expected
+
+
+def test_words_beside_a_held_value_are_not_taken_for_a_token() -> None:
+    with holding(HeldSecrets(["fakeuser01"])):
+        assert redact("user fakeuser01_backup_folder_name x") == (
+            f"user {REDACTED}_backup_folder_name x"
+        )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "mail jdoe." + "x" * 59 + "@example.org now",  # a local part of 64
+        "mail bob@jdoe-" + "x" * 58 + ".example now",  # a domain label of 63
+    ],
+)
+def test_an_email_at_its_length_limit_is_masked_whole_with_a_held_value_in_it(text: str) -> None:
+    assert redact(text) == "mail [REDACTED-EMAIL] now"
+    with holding(HeldSecrets(["jdoe"])):
+        assert redact(text) == "mail [REDACTED-EMAIL] now"
+
+
+@pytest.mark.parametrize("token", ["xyzabcs3cr3tfake", "s3cr3tfakeqwertyu"])
+def test_a_bearer_token_whose_digits_are_all_in_a_held_value_is_masked_whole(token: str) -> None:
+    assert redact(f"sent Bearer {token} now") == f"sent Bearer {REDACTED} now"
+    with holding(HeldSecrets(["s3cr3tfake"])):
+        assert redact(f"sent Bearer {token} now") == f"sent Bearer {REDACTED} now"

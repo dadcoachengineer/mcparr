@@ -1862,3 +1862,11 @@ def test_a_node_name_holding_a_held_value_is_still_left_out() -> None:
     with holding(HeldSecrets(["jdoe"])):
         [reduced] = [redact(found) for found in td._lines({"text": line})]
     assert reduced == "Health check started"
+
+
+def test_a_node_name_at_its_length_limit_holding_a_held_value_is_still_left_out() -> None:
+    line = "job-1:Node[jdoe-" + "n" * 123 + "]:Worker[tame-tiger]:Health check started"
+    [plain] = td._lines({"text": line})
+    with holding(HeldSecrets(["jdoe"])):
+        [reduced] = [redact(found) for found in td._lines({"text": line})]
+    assert plain == reduced == "Health check started"
