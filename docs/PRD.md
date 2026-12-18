@@ -81,7 +81,7 @@ the server's size limit is cut from the end to fit, and marked truncated, rather
 | Tautulli | `tautulli_activity`, `tautulli_history`, `tautulli_libraries` (no addresses, emails or tokens) |
 | Kometa | `kometa_last_run` (from its log: time, errors, summary) |
 | Recyclarr | `recyclarr_last_run` (from its log: time, errors, what it synced) |
-| Tdarr | `tdarr_nodes` (each node: online, workers by type, current jobs), `tdarr_queue` (per library: files queued and in error, for transcode and health check; files processing, per instance, since Tdarr does not say which library a worker's file is in), `tdarr_stats` (per library: counts by codec, container and decision), `tdarr_failed` (files whose last transcode or health check failed or was cancelled: library, time, and the error line of the latest job report, since Tdarr stores no error message; flow names are not read, since Tdarr keeps them beside flow plugins' inputs, which can hold another app's API key), `tdarr_job` (one file's jobs, by its footprint id: outcome, timings, frames decoded and the running time reached, from the report's last ffmpeg progress line, the end of each job's report, capped) |
+| Tdarr | `tdarr_nodes` (each node: online, workers by type, current jobs), `tdarr_queue` (per library: files queued and in error, for transcode and health check; files processing, per instance, since Tdarr does not say which library a worker's file is in), `tdarr_stats` (per library: counts by codec, container and decision), `tdarr_failed` (files whose last transcode or health check failed or was cancelled: library, time, and the error line of the latest job report, since Tdarr stores no error message; flow names are not read, since Tdarr keeps them beside flow plugins' inputs, which can hold another app's API key), `tdarr_job` (one file's jobs, by its footprint id: outcome, timings, frames decoded and the running time reached, from the report's last ffmpeg progress line, the end of each job's report, capped), `tdarr_missing_video` (files that passed their health check but whose latest successful check decoded too few video frames: fewer than the release's `NUMBER_OF_FRAMES` tag, or far fewer per second than the stream's frame rate; newest checks first, a capped number of files per call, keeping in MCParr's database what it judged and where the scan is, both taken from Tdarr's answers and never from an argument, so the next call goes on and a later scan reads only newer checks, and counting the files it could not judge, by reason) |
 | ReadMeABook | `readmeabook_requests` (type, status, progress, title, author, times; counts by status group; requesters not named) |
 | Shelfmark | `shelfmark_stats` (its counters, with its read-only API key: books downloaded in the last 7 and 30 days by format, the queue, requests by outcome, recent failures; no titles: by choice, MCParr holds only the read-only key, which Shelfmark lets reach `/api/stats` alone; with authentication on its only other credentials are a user's sign-in and the admin key, which Shelfmark calls root-equivalent; and Shelfmark's download lists, `/api/activity/snapshot` and `/api/status`, also write to its database as they answer and can reopen a failed request) |
 | Calibre-Web | `calibreweb_find` (a match in its own catalogue; named as `stack_find` is, since a tool name cannot be the verb "search"), `calibreweb_recent`, `calibreweb_stats` (through OPDS); `calibreweb_ingest` (the files in Calibre-Web Automated's ingest folder, from a read-only mount named in the Calibre-Web instance's options) |
@@ -103,8 +103,11 @@ Each must be proven by a test.
   for an API that carries the operation in a parameter or the body, by that value too: Tautulli's `cmd`
   (every call is `GET /api/v2?cmd=<name>`, reads and deletes alike), and Tdarr's `data.collection` and
   `data.mode` in `POST /api/v2/cruddb` (only read modes; its modes include insert, update and removeOne).
-  A JSON body holds only scalars, and the empty arrays its rule pins (Tdarr's status tables take
-  `filters: []` and `sorts: []`); an array with an item is refused.
+  A JSON body holds only scalars and the arrays its rule pins: empty ones (Tdarr's status tables
+  take `filters: []` and `sorts: []`), or one pinned to one exact value, compared with each value's
+  JSON type and never an argument (Tdarr's healthy table, `table5`, is read with `sorts` pinned to
+  `[{"id": "lastHealthCheckDate", "desc": true}]`, newest check first, #118). Any other array, and
+  a pinned one with any other item, is refused (`tests/outbound/test_rules.py`).
   One exception is accepted, because `tautulli_activity` (section 5) has no other source: Tautulli's
   `get_activity` asks Plex for its sessions as it answers, and when a session's user is not yet in
   Tautulli's database, Tautulli first refreshes its own user list from plex.tv. That changes no media,
@@ -180,7 +183,10 @@ Each must be proven by a test.
 - R7. **The assistant cannot reconfigure MCParr.** No MCP tool reads or changes the configuration, a
   credential, the tool allowlist, the log level or a log export destination. Only the web interface,
   behind its own login, and the config file on disk change them; a test proves no tool reaches the
-  interface's routes.
+  interface's routes. A tool may keep what it read from an instance in MCParr's database, so a later
+  call need not read it again (`tdarr_missing_video`, #118): bounded, never configuration, never
+  taken from an argument, and dropped once its instance is removed or renamed: at the server's
+  hourly prune, or when a process that only serves stdio starts.
 
 ## 7. Web interface
 

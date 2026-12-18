@@ -40,7 +40,7 @@ from mcp.server.stdio import stdio_server
 
 from mcparr import __version__
 from mcparr.applog import configure_logging, set_level
-from mcparr.config import ConfigError
+from mcparr.config import Config, ConfigError
 from mcparr.credentials import (
     CredentialError,
     new_mcp_token,
@@ -165,6 +165,12 @@ def process_reloader(
     )
 
 
+def drop_unconfigured_memory(db: Database, config: Config) -> None:
+    """Drop what tools keep of an instance that was removed or renamed (#118): only the memory of
+    a configured kind and name is kept."""
+    db.keep_memory({(i.kind, i.name) for i in config.instances})
+
+
 async def serve_stdio(
     data_dir: Path,
     *,
@@ -177,6 +183,12 @@ async def serve_stdio(
         db, process=f"stdio-{os.getpid()}", level=runtime.config.server.log_level, stdio=True
     )
     health = Health()
+    # A process that only serves stdio has no hourly prune: it drops at its start what tools kept
+    # of instances that are no longer configured.
+    try:
+        drop_unconfigured_memory(db, runtime.config)
+    except (DatabaseError, sqlite3.Error):
+        log.exception("tool memory not pruned")
     service = McpService(runtime=runtime, kinds=kinds, db=db, health=health)
     reloader = process_reloader(service, data_dir, kinds, env, health)
     log.info("mcparr %s serving MCP over stdio", __version__)
@@ -222,6 +234,7 @@ async def _prune_forever(db: Database, data_dir: Path, runtime: Callable[[], Run
                 )
             )
             await anyio.to_thread.run_sync(auth.prune_sessions, db)
+            await anyio.to_thread.run_sync(drop_unconfigured_memory, db, runtime().config)
         except (DatabaseError, sqlite3.Error):
             _log.exception("database not pruned")
         prune_old_credentials(data_dir, server.changed_credentials_held_days)

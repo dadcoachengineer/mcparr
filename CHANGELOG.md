@@ -5,6 +5,16 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **`tdarr_missing_video`: files whose video is missing, library-wide** (#118). Lists files that
+  passed Tdarr's health check but whose latest successful check decoded too few video frames: fewer
+  than the release's `NUMBER_OF_FRAMES` tag (video missing anywhere, as gaps in the middle) or far
+  fewer per second than the stream's frame rate (video that stops early), with both thresholds as
+  arguments. It reads Tdarr's healthy table newest first through one new pinned request (`table5`,
+  its sort pinned to the health check's date), judges a capped number of files per call, and keeps
+  what it judged and where the scan is in MCParr's database, so the next call goes on and a later
+  scan reads only newer checks. It says how many files it could not judge, and why, and how many
+  requests each call sent. Request rules can now pin a JSON array to one exact value, compared with
+  each value's type, and PRD R1 says so.
 - **Old credential values: follow-ups** (#157). A credential file nested too deeply to parse is
   refused as invalid instead of stopping the server's hourly prune. Of old values held until the
   same second, the one just replaced is now kept longest when the file must shrink. The Settings

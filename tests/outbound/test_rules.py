@@ -548,6 +548,94 @@ def test_a_rule_without_empty_arrays_refuses_one() -> None:
         TDARR.match(request)
 
 
+SORTED = RequestList(
+    kind="tdarr",
+    rules=(
+        RequestRule(
+            "healthy",
+            "POST",
+            "/api/v2/client/status-tables",
+            body=BodyKind.JSON,
+            fixed_body={"data.opts.table": "table5"},
+            free_body=frozenset({"data.start", "data.pageSize"}),
+            empty_arrays=frozenset({"data.filters"}),
+            fixed_arrays={"data.sorts": ({"id": "lastHealthCheckDate", "desc": True},)},
+        ),
+    ),
+)
+
+
+def _sorted(sorts: object) -> httpx.Request:
+    body = {
+        "data": {
+            "start": 40,
+            "pageSize": 20,
+            "filters": [],
+            "sorts": sorts,
+            "opts": {"table": "table5"},
+        }
+    }
+    return _req(
+        "POST",
+        f"{BASE}/api/v2/client/status-tables",
+        content=json.dumps(body),
+        headers={"content-type": "application/json"},
+    )
+
+
+def test_a_pinned_array_is_sent_and_matched() -> None:
+    request = build_request(SORTED, "healthy", BASE, body={"data.start": 40, "data.pageSize": 20})
+    assert json.loads(request.content)["data"]["sorts"] == [
+        {"id": "lastHealthCheckDate", "desc": True}
+    ]
+    assert SORTED.match(request).name == "healthy"
+    assert SORTED.match(_sorted([{"desc": True, "id": "lastHealthCheckDate"}])).name == "healthy"
+
+
+@pytest.mark.parametrize(
+    "sorts",
+    [
+        [],
+        [{"id": "lastHealthCheckDate", "desc": False}],
+        [{"id": "lastHealthCheckDate", "desc": 1}],
+        [{"id": "lastHealthCheckDate", "desc": "true"}],
+        [{"id": "lastTranscodeDate", "desc": True}],
+        [{"id": "lastHealthCheckDate"}],
+        [{"id": "lastHealthCheckDate", "desc": True, "extra": 1}],
+        [{"id": "lastHealthCheckDate", "desc": True}, {"id": "file", "desc": True}],
+        [[{"id": "lastHealthCheckDate", "desc": True}]],
+        {"id": "lastHealthCheckDate", "desc": True},
+        "lastHealthCheckDate",
+        None,
+    ],
+)
+def test_an_array_other_than_the_pinned_one_is_refused(sorts: object) -> None:
+    with pytest.raises(RequestNotAllowed):
+        SORTED.match(_sorted(sorts))
+
+
+def test_a_pinned_array_must_be_sent() -> None:
+    body = {"data": {"start": 0, "pageSize": 1, "filters": [], "opts": {"table": "table5"}}}
+    request = _req(
+        "POST",
+        f"{BASE}/api/v2/client/status-tables",
+        content=json.dumps(body),
+        headers={"content-type": "application/json"},
+    )
+    with pytest.raises(RequestNotAllowed):
+        SORTED.match(request)
+
+
+def test_a_pinned_array_cannot_be_an_argument_and_is_read_only() -> None:
+    with pytest.raises(ValueError, match="does not take"):
+        build_request(SORTED, "healthy", BASE, body={"data.sorts": "x"})
+    rule = SORTED.rule("healthy")
+    with pytest.raises(TypeError):
+        rule.fixed_arrays["data.sorts"] = ()  # type: ignore[index]
+    with pytest.raises(TypeError):
+        rule.fixed_arrays["data.sorts"][0]["desc"] = False  # type: ignore[index]
+
+
 # --- Rule and list validation -------------------------------------------------------------------
 
 
@@ -644,6 +732,71 @@ def test_a_rule_without_empty_arrays_refuses_one() -> None:
                 "body": BodyKind.JSON,
                 "fixed_body": {"data": 1},
                 "free_body": frozenset({"data.x"}),
+            },
+            "holds another",
+        ),
+        (
+            {
+                "method": "POST",
+                "path": "/a",
+                "body": BodyKind.FORM,
+                "fixed_arrays": {"a": ({"id": "x"},)},
+            },
+            "pinned array needs a JSON body",
+        ),
+        (
+            {
+                "method": "POST",
+                "path": "/a",
+                "body": BodyKind.JSON,
+                "empty_arrays": frozenset({"a"}),
+                "fixed_arrays": {"a": ({"id": "x"},)},
+            },
+            "also another key",
+        ),
+        (
+            {
+                "method": "POST",
+                "path": "/a",
+                "body": BodyKind.JSON,
+                "free_body": frozenset({"a"}),
+                "fixed_arrays": {"a": ({"id": "x"},)},
+            },
+            "also another key",
+        ),
+        (
+            {"method": "POST", "path": "/a", "body": BodyKind.JSON, "fixed_arrays": {"a": ()}},
+            "list of objects",
+        ),
+        (
+            {"method": "POST", "path": "/a", "body": BodyKind.JSON, "fixed_arrays": {"a": ({},)}},
+            "list of objects",
+        ),
+        (
+            {
+                "method": "POST",
+                "path": "/a",
+                "body": BodyKind.JSON,
+                "fixed_arrays": {"a": ({"x.y": 1},)},
+            },
+            "list of objects",
+        ),
+        (
+            {
+                "method": "POST",
+                "path": "/a",
+                "body": BodyKind.JSON,
+                "fixed_arrays": {"a.": ({"x": 1},)},
+            },
+            "bad body key",
+        ),
+        (
+            {
+                "method": "POST",
+                "path": "/a",
+                "body": BodyKind.JSON,
+                "fixed_body": {"data.a.b": 1},
+                "fixed_arrays": {"data.a": ({"x": 1},)},
             },
             "holds another",
         ),

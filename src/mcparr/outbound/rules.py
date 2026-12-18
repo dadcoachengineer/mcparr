@@ -4,7 +4,7 @@ Each service kind has a :class:`RequestList`: the only requests MCParr may send 
 :class:`RequestRule` pins a request by its HTTP method and an exact path template, and, for an API
 that carries the operation in a parameter or the body, by that value too (Tautulli's ``cmd``,
 Tdarr's ``data.collection`` and ``data.mode``). There is no prefix matching. A JSON body holds only
-scalars, and the empty arrays its rule names.
+scalars, the empty arrays its rule names, and the arrays its rule pins to an exact value.
 
 :meth:`RequestList.match` checks a request as finally sent: its method, its raw path split into
 segments, its query string and its body. :func:`build_request` encodes every argument as a single
@@ -27,13 +27,16 @@ import httpx
 
 type Scalar = str | int | float | bool | None
 type ArgValue = str | int
+type PinnedArray = tuple[Mapping[str, Scalar], ...]
 
 _PLACEHOLDER: Final = re.compile(r"\{([a-z][a-z0-9_]*)(:int)?\}")
 _ID: Final = re.compile(r"[1-9][0-9]{0,9}")
 _LITERAL_SEGMENT: Final = re.compile(r"[A-Za-z0-9._~-]+")
 _DOTTED: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 _NAME: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
+_NAME_IN_ITEM: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _EMPTY: Mapping[str, Scalar] = MappingProxyType({})
+_NO_ARRAYS: Mapping[str, PinnedArray] = MappingProxyType({})
 
 
 class RequestNotAllowed(Exception):
@@ -57,7 +60,9 @@ class RequestRule:
     pin parameters to exact values; ``free_query`` and ``free_body`` name the parameters MCParr may
     set to any single scalar. A body key is a dotted path into a JSON object (``data.mode``) or a
     form field name. ``empty_arrays`` names JSON keys that must hold an empty array (Tdarr's
-    status tables take ``filters: []``); no other array, and no array with an item, is allowed.
+    status tables take ``filters: []``). ``fixed_arrays`` pins a JSON key to one exact array of
+    flat objects (Tdarr's ``sorts: [{"id": "lastHealthCheckDate", "desc": true}]``), compared with
+    each value's JSON type, so ``1`` is not ``true``. No other array is allowed.
     """
 
     name: str
@@ -69,6 +74,7 @@ class RequestRule:
     fixed_body: Mapping[str, Scalar] = field(default_factory=dict)
     free_body: frozenset[str] = frozenset()
     empty_arrays: frozenset[str] = frozenset()
+    fixed_arrays: Mapping[str, PinnedArray] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.method not in {"GET", "POST"}:
@@ -93,8 +99,17 @@ class RequestRule:
             raise ValueError(f"{self.name}: an empty array needs a JSON body")
         if self.empty_arrays & (set(self.fixed_body) | self.free_body):
             raise ValueError(f"{self.name}: a body key is both an empty array and a value")
+        if self.fixed_arrays and self.body is not BodyKind.JSON:
+            raise ValueError(f"{self.name}: a pinned array needs a JSON body")
+        if set(self.fixed_arrays) & (set(self.fixed_body) | self.free_body | self.empty_arrays):
+            raise ValueError(f"{self.name}: a pinned array's key is also another key")
+        for key, items in self.fixed_arrays.items():
+            if not items or any(
+                not item or any(not _NAME_IN_ITEM.fullmatch(k) for k in item) for item in items
+            ):
+                raise ValueError(f"{self.name}: {key} must pin a list of objects with plain keys")
         key_pattern = _DOTTED if self.body is BodyKind.JSON else _NAME
-        keys = [*self.fixed_body, *self.free_body, *self.empty_arrays]
+        keys = [*self.fixed_body, *self.free_body, *self.empty_arrays, *self.fixed_arrays]
         for key in keys:
             if not key_pattern.fullmatch(key):
                 raise ValueError(f"{self.name}: bad body key {key!r}")
@@ -104,6 +119,16 @@ class RequestRule:
             raise ValueError(f"{self.name}: a body key holds another")
         object.__setattr__(self, "fixed_query", MappingProxyType(dict(self.fixed_query)))
         object.__setattr__(self, "fixed_body", MappingProxyType(dict(self.fixed_body)))
+        object.__setattr__(
+            self,
+            "fixed_arrays",
+            MappingProxyType(
+                {
+                    key: tuple(MappingProxyType(dict(item)) for item in items)
+                    for key, items in self.fixed_arrays.items()
+                }
+            ),
+        )
 
     @property
     def segments(self) -> tuple[str, ...]:
@@ -191,18 +216,51 @@ def _query_matches(rule: RequestRule, raw_query: str, auth_query: frozenset[str]
     return set(params) <= allowed
 
 
-def _flatten(value: object, prefix: str, out: dict[str, Scalar], arrays: set[str]) -> bool:
+def _same(value: object, expected: object) -> bool:
+    """Whether ``value`` is ``expected``, each part of the same JSON type (``1`` is not ``true``
+    nor ``1.0``)."""
+    if isinstance(expected, Mapping):
+        return (
+            isinstance(value, dict)
+            and set(value) == set(expected)
+            and all(_same(value[k], expected[k]) for k in expected)
+        )
+    if isinstance(expected, tuple | list):
+        return (
+            isinstance(value, list)
+            and len(value) == len(expected)
+            and all(_same(v, e) for v, e in zip(value, expected, strict=True))
+        )
+    return type(value) is type(expected) and value == expected
+
+
+def _flatten(
+    value: object,
+    prefix: str,
+    out: dict[str, Scalar],
+    arrays: set[str],
+    pinned: Mapping[str, PinnedArray] = _NO_ARRAYS,
+    matched: set[str] | None = None,
+) -> bool:
     if isinstance(value, dict):
         if not value and prefix:
             return False
         for key, item in value.items():
             if not isinstance(key, str) or "." in key:
                 return False
-            if not _flatten(item, f"{prefix}.{key}" if prefix else key, out, arrays):
+            name = f"{prefix}.{key}" if prefix else key
+            if not _flatten(item, name, out, arrays, pinned, matched):
                 return False
         return True
     if isinstance(value, list):
-        if value or not prefix:
+        if not prefix:
+            return False
+        if prefix in pinned:
+            if matched is None or not _same(value, pinned[prefix]):
+                return False
+            matched.add(prefix)
+            return True
+        if value:
             return False
         arrays.add(prefix)
         return True
@@ -227,12 +285,13 @@ def _no_constant(name: str) -> object:
 
 def _body_fields(
     rule: RequestRule, request: httpx.Request
-) -> tuple[dict[str, Scalar], frozenset[str]] | None:
-    """The body's scalars by dotted key, and the keys of its empty arrays; None if it is neither."""
+) -> tuple[dict[str, Scalar], frozenset[str], frozenset[str]] | None:
+    """The body's scalars by dotted key, the keys of its empty arrays, and the keys of the arrays
+    equal to the ones its rule pins; None if it is none of these."""
     content = request.content
     content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
     if rule.body is BodyKind.NONE:
-        return ({}, frozenset()) if not content else None
+        return ({}, frozenset(), frozenset()) if not content else None
     if rule.body is BodyKind.JSON:
         if content_type != "application/json":
             return None
@@ -244,9 +303,12 @@ def _body_fields(
             return None
         flat: dict[str, Scalar] = {}
         arrays: set[str] = set()
-        if not isinstance(parsed, dict) or not _flatten(parsed, "", flat, arrays):
+        matched: set[str] = set()
+        if not isinstance(parsed, dict) or not _flatten(
+            parsed, "", flat, arrays, rule.fixed_arrays, matched
+        ):
             return None
-        return flat, frozenset(arrays)
+        return flat, frozenset(arrays), frozenset(matched)
     if content_type != "application/x-www-form-urlencoded":
         return None
     try:
@@ -256,15 +318,15 @@ def _body_fields(
     names = [name for name, _ in pairs]
     if len(names) != len(set(names)):
         return None
-    return dict(pairs), frozenset()
+    return dict(pairs), frozenset(), frozenset()
 
 
 def _body_matches(rule: RequestRule, request: httpx.Request) -> bool:
     found = _body_fields(rule, request)
     if found is None:
         return False
-    fields, arrays = found
-    if arrays != rule.empty_arrays:
+    fields, arrays, matched = found
+    if arrays != rule.empty_arrays or matched != set(rule.fixed_arrays):
         return False
     for key, value in rule.fixed_body.items():
         if key not in fields:
@@ -387,7 +449,13 @@ def build_request(
     content: bytes | None = None
     headers: dict[str, str] = {}
     if rule.body is BodyKind.JSON:
-        nested = _nest({**fields, **{key: [] for key in sorted(rule.empty_arrays)}})
+        nested = _nest(
+            {
+                **fields,
+                **{key: [] for key in sorted(rule.empty_arrays)},
+                **{key: [dict(i) for i in items] for key, items in rule.fixed_arrays.items()},
+            }
+        )
         content = json.dumps(nested, separators=(",", ":"), allow_nan=False).encode()
         headers["content-type"] = "application/json"
     elif rule.body is BodyKind.FORM:

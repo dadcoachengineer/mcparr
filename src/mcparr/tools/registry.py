@@ -12,8 +12,8 @@ so a tool that breaks a rule stops startup (R6) instead of reaching a client:
   (a title to find in stored data) must be marked as such.
 - R7: no tool is named for the configuration, a credential, the allowlist or the log settings, and a
   tool's function receives only a :class:`ToolContext`, which offers instance names, guarded
-  service clients and the paths of a file-read instance (set by its administrator), and nothing
-  that changes MCParr.
+  service clients, the paths of a file-read instance (set by its administrator), and a memory of
+  what the tool read from an instance (#118), and nothing that changes MCParr's configuration.
 """
 
 from __future__ import annotations
@@ -120,8 +120,30 @@ class ToolError(Exception):
     """A failure the client sees. Its message never holds a URL, a credential or argument values."""
 
 
+class ToolMemory(Protocol):
+    """What a tool keeps of what it read from one instance, so a later call need not read it
+    again: JSON values under short keys, in MCParr's own database, never in its configuration.
+    A key is at most :data:`MAX_MEMORY_KEY` characters and a value at most
+    :data:`MAX_MEMORY_VALUE` bytes of JSON; an instance keeps at most :data:`MAX_MEMORY_ROWS`.
+    A failure, or a write past those, raises :class:`ToolError`."""
+
+    async def read(self, prefix: str) -> dict[str, object]:
+        """Every value kept under a key that starts with ``prefix``."""
+        ...
+
+    async def write(self, items: Mapping[str, object]) -> None:
+        """Keep ``items``, each replacing any value under its key."""
+        ...
+
+
+MAX_MEMORY_KEY: Final = 128
+MAX_MEMORY_VALUE: Final = 4096
+MAX_MEMORY_ROWS: Final = 100_000
+
+
 class ToolContext(Protocol):
-    """What a tool's function can reach: instance names and guarded clients, nothing else (R7)."""
+    """What a tool's function can reach: instance names, guarded clients, an instance's files and
+    options, and its memory (see :class:`ToolMemory`); nothing else (R7)."""
 
     def instances(self, kind: str) -> list[str]:
         """Names of the enabled instances of ``kind``, in config order."""
@@ -139,6 +161,11 @@ class ToolContext(Protocol):
     def options(self, instance: str) -> BaseModel:
         """The options its administrator set for ``instance``, validated: a copy to read, never
         from a tool's arguments (R3) and never written back (R7)."""
+        ...
+
+    def memory(self, instance: str) -> ToolMemory:
+        """What tools keep of what they read from ``instance``; raises :class:`ToolError` if it
+        cannot be used. It is dropped when the instance is removed or renamed."""
         ...
 
 

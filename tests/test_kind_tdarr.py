@@ -238,6 +238,21 @@ def test_the_request_list_is_exactly_these_reads() -> None:
             (),
         ),
         ("GET", "/api/v2/job-reports/{job_id}", "none", (), (), (), (), ()),
+        # The healthy table, newest health check first (#118): start and page size free, the
+        # sort pinned (below).
+        (
+            "POST",
+            "/api/v2/client/status-tables",
+            "json",
+            (("data.opts.table", "table5"),),
+            ("data.pageSize", "data.start"),
+            (),
+            (),
+            ("data.filters",),
+        ),
+    }
+    assert {r.name: dict(r.fixed_arrays) for r in REQUESTS.rules if r.fixed_arrays} == {
+        "healthy": {"data.sorts": ({"id": "lastHealthCheckDate", "desc": True},)}
     }
 
 
@@ -390,6 +405,7 @@ def test_the_kind_is_registered_with_an_optional_key() -> None:
         "tdarr_stats",
         "tdarr_failed",
         "tdarr_job",
+        "tdarr_missing_video",
     ]
 
 
@@ -408,6 +424,9 @@ def test_each_tool_holds_only_its_own_requests() -> None:
     }
     assert allowed_for(tool(TDARR, "tdarr_job"), KINDS) == {
         "tdarr": frozenset({"reports", "report"})
+    }
+    assert allowed_for(tool(TDARR, "tdarr_missing_video"), KINDS) == {
+        "tdarr": frozenset({"libraries", "healthy", "reports", "report"})
     }
 
 
