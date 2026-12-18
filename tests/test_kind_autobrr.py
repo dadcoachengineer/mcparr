@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from mcparr.kinds import KINDS
 from mcparr.kinds import autobrr as ab
-from mcparr.kinds.autobrr import AUTOBRR, REQUESTS
+from mcparr.kinds.autobrr import AUTOBRR, MAX_NESTED, REQUESTS
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.safety.redact import REDACTED, HeldSecrets, holding
@@ -500,7 +500,35 @@ async def test_a_match_list_is_cut_at_fifty() -> None:
 
 async def test_a_disabled_network_is_not_counted_unhealthy() -> None:
     output, _ = await call(AUTOBRR, "autobrr_irc", {"/api/irc": NETWORKS})
-    assert output.text().splitlines()[0] == "autobrr main: 2 IRC networks, 0 unhealthy"
+    assert (
+        output.text().splitlines()[0] == "autobrr main: 2 of 2 IRC networks, 0 of these unhealthy"
+    )
+
+
+async def test_irc_is_paged_and_a_networks_channels_are_capped() -> None:
+    # #43: networks come back a page at a time, and a network's channels are capped.
+    channels = [{"name": f"#c{i}", "enabled": True} for i in range(MAX_NESTED + 1)]
+    networks = [{"id": i, "name": f"N{i}", "channels": channels} for i in range(3)]
+    output, _ = await call(AUTOBRR, "autobrr_irc", {"/api/irc": networks}, {"limit": 2})
+    result = output.model_dump()
+    assert (result["total"], result["returned"], result["truncated"]) == (3, 2, True)
+    assert [n["id"] for n in result["networks"]] == [0, 1]
+    first = result["networks"][0]
+    assert len(first["channels"]) == MAX_NESTED
+    assert (first["channels_total"], first["channels_truncated"]) == (MAX_NESTED + 1, True)
+    assert f"({MAX_NESTED} of {MAX_NESTED + 1} channels)" in output.text()
+    whole, _ = await call(AUTOBRR, "autobrr_irc", {"/api/irc": networks[:1]})
+    assert whole.model_dump()["truncated"] is False
+
+
+async def test_a_filters_indexers_are_capped() -> None:
+    indexers = [{"name": f"idx{i}"} for i in range(MAX_NESTED + 1)]
+    output, _ = await call(
+        AUTOBRR, "autobrr_filters", {"/api/filters": [{"id": 1, "name": "f", "indexers": indexers}]}
+    )
+    [result] = output.model_dump()["items"]
+    assert len(result["indexers"]) == MAX_NESTED
+    assert (result["indexers_total"], result["indexers_truncated"]) == (MAX_NESTED + 1, True)
 
 
 async def test_blank_and_non_text_fields_are_not_secrets() -> None:
