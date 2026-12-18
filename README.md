@@ -51,8 +51,12 @@ Origin allowlists apply to the whole port. By default they admit only `localhost
 `server.allowed_hosts` and `server.allowed_origins`, or `MCPARR_ALLOWED_HOSTS` and
 `MCPARR_ALLOWED_ORIGINS` (comma-separated, and they win), to reach MCParr by another name.
 The server listens on `server.bind`, `127.0.0.1` by default; `MCPARR_BIND` (an IP address, such as
-`0.0.0.0`) wins over it, so a container can listen on every address before any `config.yaml`
-exists. An `MCPARR_BIND` that is not an IP address stops startup.
+`0.0.0.0`) wins over it, so a container can listen on every IPv4 address before any `config.yaml`
+exists. An `MCPARR_BIND` that is not an IP address stops startup, and a port already in use ends
+it with one line and exit code 2. The log's startup line says in words which addresses the server
+listens on (such as every IPv4 address, IPv6 loopback only, or one IPv4 address) and where that
+came from, since the log removes IP addresses (#12). An IPv6 address, `::` included, listens for
+IPv6 only; `0.0.0.0` listens on every IPv4 address.
 
 Each tool answers with structured content, as its output schema describes, and one text block: a
 short text form (a count line and one line per item), then the line `The structured result, as JSON:`
@@ -86,7 +90,7 @@ docker build -t mcparr .
 ```
 
 The image runs `mcparr` as user `10001`, not root, on the official `python:3.13-slim` base. It keeps
-its data directory in the volume `/config`, sets `MCPARR_BIND=0.0.0.0` so it listens on every address
+its data directory in the volume `/config`, sets `MCPARR_BIND=0.0.0.0` so it listens on every IPv4 address
 of the container, and exposes port 9797. A host directory mounted at `/config` must be writable by
 user `10001`, or the container started with `--user` set to the directory's owner. The Host allowlist
 still admits only `localhost` until you set it, so give the name you will use:
@@ -128,6 +132,8 @@ without use, or a week after login. After five failed logins (or wrong setup tok
 address within 15 minutes, that address waits. After 30 from all addresses together, every
 address that has failed waits too; an address with no failures still gets its attempt, so
 failures from elsewhere cannot lock the administrator out. An IPv6 client counts by its /64.
+A refused login, setup token or password confirmation is written to MCParr's log at most once a
+minute for each of the three, and the next such line counts the ones in between (#12).
 
 Behind a reverse proxy MCParr sees only the proxy's address, so every client would share one
 limit. List the proxy in `server.trusted_proxies` (addresses or networks, such as

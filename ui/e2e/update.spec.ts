@@ -7,7 +7,9 @@ import { logIn } from "./fake-api";
 test("a changed server version offers a reload", async ({ page }) => {
   await page.clock.install();
   await logIn(page);
-  await expect(page.getByRole("heading", { name: "Status" })).toBeVisible();
+  // The About section shows once the first status is read, and so the version this page loaded
+  // with: a routed answer before then would become that version.
+  await expect(page.getByRole("heading", { name: "About" })).toBeVisible();
   const banner = page.getByRole("status").filter({ hasText: "MCParr was updated" });
   await expect(banner).toHaveCount(0);
 
