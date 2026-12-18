@@ -800,6 +800,10 @@ class Shade(StrEnum):
     BETA = "beta"
 
 
+class Tone(StrEnum):
+    ZETA_TONE = "zeta-tone"
+
+
 class Labelled(ToolOutput):
     instance: str
     level: Literal["zeta", "beta"]
@@ -810,6 +814,9 @@ class Labelled(ToolOutput):
     by_name: dict[str, Literal["zeta", "beta"]]
     note: str
     counts: dict[str, int] = Field(default_factory=dict)
+    by_level: dict[Literal["zeta", "beta"], int] = Field(default_factory=dict)
+    by_shade: dict[Shade, int] = Field(default_factory=dict)
+    maybe_shades: dict[Shade, int] | None = None
 
     def text(self) -> str:
         return self.note
@@ -829,6 +836,9 @@ async def test_a_held_word_that_is_a_fixed_value_is_kept_only_there(setup: Setup
             shade=Shade.ZETA,
             by_name={"zeta": "zeta", "x": "beta"},
             counts={"zeta": 1, "ZETA": 2, "other": 3},
+            by_level={"zeta": 1, "beta": 2},
+            by_shade={Shade.ZETA: 3},
+            maybe_shades={Shade.ZETA: 4, Shade.BETA: 5},
         )
 
     swap(setup, "fakearr_status", run=labelled, output_model=Labelled)
@@ -848,6 +858,10 @@ async def test_a_held_word_that_is_a_fixed_value_is_kept_only_there(setup: Setup
         "note": REDACTED,
         # Two keys that clean to the same marker become one; nothing is put back into them.
         "counts": {REDACTED: 2, "other": 3},
+        # #154: a map whose keys can only be fixed values keeps them.
+        "by_level": {"zeta": 1, "beta": 2},
+        "by_shade": {"zeta": 3},
+        "maybe_shades": {"zeta": 4, "beta": 5},
     }
 
 
@@ -930,6 +944,9 @@ class Right(BaseModel):
 
 class Mixed(BaseModel):
     one: Literal["zeta"]
+    keyed: dict[Literal["zeta"], int] | dict[str, int]
+    loose: dict[Literal["zeta"] | str, int]
+    either_key: dict[Shade | Tone, int]
     free: dict[str, Any]
     tags: list[Literal["zeta"]] | list[str]
     open: Literal["zeta"] | str
@@ -947,8 +964,16 @@ def test_fixed_values_are_read_from_a_const_and_never_guessed() -> None:
         "tags": ["zeta"],
         "open": "zeta",
         "pick": {"zeta_side": "zeta"},
+        "keyed": {"zeta": 1},
+        "loose": {"zeta": 2},
+        "either_key": {"zeta": 3},
     }
     assert clean_result(Mixed, original, held) == {
+        # Two kinds of map, or keys that may be any string: the keys are cleaned.
+        "keyed": {REDACTED: 1},
+        "loose": {REDACTED: 2},
+        # Keys of two enums: the schema names none of them, so they are cleaned too.
+        "either_key": {REDACTED: 3},
         "one": "zeta",
         "free": {"a": REDACTED},
         "tags": [REDACTED],

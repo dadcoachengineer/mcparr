@@ -391,8 +391,8 @@ class HeldSecrets:
         return _masked(text, spans, marker)
 
     def appears_in(self, dumped: str) -> bool:
-        """Whether a held value may appear in ``dumped``, a JSON text: a quick check before
-        :meth:`scrub_json` walks it."""
+        """Whether a held value may appear in ``dumped``, a JSON text: a quick check before a
+        result is cleaned (``service.clean_result``)."""
         return any(form in dumped for form in self._in_json)
 
     def scrub_json(self, value: object) -> object:
