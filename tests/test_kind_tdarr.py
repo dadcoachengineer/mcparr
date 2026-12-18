@@ -1870,3 +1870,78 @@ def test_a_node_name_at_its_length_limit_holding_a_held_value_is_still_left_out(
     with holding(HeldSecrets(["jdoe"])):
         [reduced] = [redact(found) for found in td._lines({"text": line})]
     assert plain == reduced == "Health check started"
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        # The node and the worker a job is sent to (#130).
+        (
+            "job-1:Server relay sending job to Node relay: example-nas 01",
+            "job-1:Server relay sending job to Node relay:",
+        ),
+        (
+            "job-1:Node[example-nas]:Node relay sending job to worker:tame-tiger",
+            "job-1:Node[]:Node relay sending job to worker:",
+        ),
+        # A node's configuration, left out from the "{" that opens it (#130).
+        (
+            'job-1:Node[example-nas]:{"nodeName":"example-nas","serverURL":"http://192.0.2.4:8266",'
+            '"apiKey":"fake-api-key-0000","pathTranslators":[]}',
+            f"job-1:Node[]:{td.NODE_CONFIG_LEFT_OUT}",
+        ),
+        ('"nodeName":"example-nas" cut short', td.NODE_CONFIG_LEFT_OUT),
+        # A flow function's source, which is the owner's code, not the job's progress (#131).
+        (
+            '  "code": "// my own check\\nconst limit = 2;\\nreturn x;",',
+            f'"code": {td.FLOW_CODE_LEFT_OUT}',
+        ),
+        # A "code" that is not a string is kept, and so is a line that only mentions a node.
+        ('{"code": 0, "message": "done"}', '{"code": 0, "message": "done"}'),
+        ("waiting for a node to send the job to", "waiting for a node to send the job to"),
+    ],
+)
+def test_report_lines_lose_where_a_job_was_sent_a_node_config_and_flow_code(
+    line: str, expected: str
+) -> None:
+    assert td._lines({"text": line}) == [expected]
+
+
+async def test_a_job_sent_to_a_node_and_worker_names_neither_in_its_result() -> None:
+    text = "\n".join(
+        [
+            "job-new:Server relay sending job to Node relay: example-nas",
+            'job-new:Node[example-nas]:{"nodeName":"example-nas","nodeID":"n-1"}',
+            "job-new:Node[example-nas]:Node relay sending job to worker:tame-tiger",
+            "Conversion failed!",
+        ]
+    )
+    answers = failed_answers()
+    answers[report_path("job-new")] = report("job-new", text=text)
+    output, _ = await call(TDARR, "tdarr_job", answers, {"footprint_id": "fp-show-2", "jobs": 1})
+    assert isinstance(output, td.Jobs)
+    out = dumped(output)
+    for leak in ("example-nas", "tame-tiger", "nodeID"):
+        assert leak not in out
+
+
+@pytest.mark.parametrize(
+    ("status", "has_error"),
+    [
+        ("Transcode success", False),
+        ("Success", False),
+        ("Health check success", False),
+        ("Transcode error", True),
+        ("Unsuccessful", True),
+        (None, True),
+    ],
+)
+async def test_a_job_that_succeeded_has_no_error(status: str | None, has_error: bool) -> None:
+    # The report names an error in passing, as a flow's code or an ffmpeg command can (#131).
+    text = '[2/3] tdarr-ffmpeg -stats -v error -i "x.mkv"\nDone'
+    answers = failed_answers()
+    answers[report_path("job-new")] = report("job-new", text=text, status=status)
+    output, _ = await call(TDARR, "tdarr_job", answers, {"footprint_id": "fp-show-2", "jobs": 1})
+    assert isinstance(output, td.Jobs)
+    [job] = output.jobs
+    assert (job.error is not None) is has_error

@@ -172,6 +172,18 @@ _WRITER: Final = re.compile(
     rf"Node\[{_NAME}\]:Worker\[{_NAME}\]:\s*"
 )
 _NAMED: Final = re.compile(rf"\b(Node|Worker)\[{_NAME}\]")
+# The node or worker a job is sent to, which Tdarr names after the colon, to the line's end (#130).
+_SENT_TO: Final = re.compile(r"(sending job to (?:Node relay|worker):).*")
+# A node's configuration, which Tdarr writes as JSON at the start of a job: left out from the "{"
+# that opens it (#130).
+_NODE_CONFIG: Final = '"nodeName"'
+NODE_CONFIG_LEFT_OUT: Final = "[Tdarr's node configuration left out]"
+# A flow function's source, which a flow's report writes as a JSON string under "code" (#131). A
+# "code" that is not a string, such as an exit code, is kept.
+_FLOW_CODE: Final = re.compile(r'("code"\s{0,8}:\s{0,8})".*')
+FLOW_CODE_LEFT_OUT: Final = "[a flow function's code left out]"
+# A job record's status that says it succeeded ("Transcode success", "Success"): its error is none.
+_SUCCEEDED: Final = re.compile(r"\bsuccess(?:ful)?\b", re.IGNORECASE)
 # A path in double quotes may hold an apostrophe or an escaped character; in single quotes, not.
 # An escaped quote never opens one, so no two attempts scan the same text: each stops at the next
 # quote that is not escaped, which either closes it or opens the next.
@@ -686,15 +698,22 @@ def _last_part(path: str) -> str:
 
 
 def _reduced(line: str) -> str:
-    """``line`` without what the README says is never returned: Tdarr's file-record JSON, the
-    job, node and worker that wrote it, and the folders of any path (only its last part is kept).
-    A path with spaces is found only in quotes; unquoted, its folders up to a space may remain."""
+    """``line`` without what the README says is never returned: Tdarr's file-record JSON, a node's
+    configuration, a flow function's code, the job, node and worker that wrote it or that it was
+    sent to, and the folders of any path (only its last part is kept). A path with spaces is found
+    only in quotes; unquoted, its folders up to a space may remain."""
     # A held credential the cut would split goes whole, and every held one goes before a path is
     # shortened, which could break one up (GHSA-g586-q6f4-wwfc).
     line = scrub_held(cut_held(line, MAX_LINE_CHARS))
     line = _FILE_RECORD.sub("[Tdarr's file record left out]", line)
+    named = line.find(_NODE_CONFIG)
+    if named != -1:
+        opened = line.rfind("{", 0, named)
+        line = line[: opened if opened != -1 else named] + NODE_CONFIG_LEFT_OUT
+    line = _FLOW_CODE.sub(rf"\1{FLOW_CODE_LEFT_OUT}", line)
     line = _WRITER.sub("", line)
     line = _NAMED.sub(r"\1[]", line)
+    line = _SENT_TO.sub(r"\1", line)
     line = _DOUBLE_QUOTED_PATH.sub(lambda m: f'"{_last_part(m[1])}"', line)
     line = _SINGLE_QUOTED_PATH.sub(lambda m: f"'{_last_part(m[1])}'", line)
     return _FOLDERS.sub("", line)
@@ -974,6 +993,7 @@ def _job_report(
     """One job, with at most ``wanted`` of its report's ``lines`` from the end, while
     ``budget[0]`` (bytes of JSON left for lines in this result) lasts."""
     record = _obj(report.get("jobRecord"))
+    outcome = word(record.get("status"), max_length=60)
     decoded = _decoded(lines)
     shown: list[str] = []
     for raw in reversed(lines[-wanted:]):
@@ -988,11 +1008,12 @@ def _job_report(
     return JobReport(
         job_id=name.job_id,
         kind=word(name.kind),
-        outcome=word(record.get("status"), max_length=60),
+        outcome=outcome,
         running=flag(report.get("isJobRunning")),
         started=_epoch(record.get("start")) or _iso(name.started),
         ended=_epoch(record.get("end")),
-        error=_error(lines),
+        # A job that succeeded has no error, though its report may name one in passing (#131).
+        error=None if outcome is not None and _SUCCEEDED.search(outcome) else _error(lines),
         frames=decoded.frames if decoded is not None else None,
         decoded_seconds=decoded.seconds if decoded is not None else None,
         implied_fps=decoded.rate if decoded is not None else None,
