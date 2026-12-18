@@ -150,8 +150,10 @@ Each must be proven by a test.
   value left at the cut: any length at a cut it knows of, 3 characters or more at the start of the
   first log line of each stream in an answer, which may or may not go on from a line split before
   it. Values are found in the text as it came, and every value or part that overlaps another,
-  such as a user name inside a password, is hidden with it under one marker. A result that is no
-  longer valid once cleaned is not returned.
+  such as a user name inside a password, is hidden with it under one marker. Until the redactor's
+  last pass a held value stands as a mark the shape patterns read as part of the address, token or
+  name around it, so that is masked whole as before. A result that is no longer valid once cleaned
+  is not returned.
   Errors carry the service, instance and HTTP status, never the URL.
 - R5. **Untrusted text is data.** Every free-text value from a service (titles, release names, torrent
   names, announces, log lines) is fenced as `<<untrusted:SERVICE.FIELD>>…<</>>`, its own angle brackets

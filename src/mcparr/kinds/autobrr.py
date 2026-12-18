@@ -53,7 +53,7 @@ from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.fence import clean_text
-from mcparr.safety.redact import REDACTED, redact, scrub_held
+from mcparr.safety.redact import HELD_MARK, REDACTED, redact, scrub_held
 from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "autobrr"
@@ -142,7 +142,11 @@ def _scrub(value: str, secrets: Iterable[str]) -> str:
 
 
 def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]:
-    secrets = list(secrets)
+    # Each secret also as it reads once a held value in it is marked, so it is still found whole;
+    # not one that is only marks, which the held values already cover and a host name may hold.
+    marked = (scrub_held(s) for s in secrets)
+    found_as = {*secrets, *(m for m in marked if m.replace(HELD_MARK, "").strip())}
+    secrets = sorted(found_as, key=len, reverse=True)
     texts = (v for v in (value if isinstance(value, list) else []) if isinstance(v, str))
     # In this order: the credentials MCParr holds, before anything changes the text; invisible
     # characters out, so none can split a secret; each secret out of the raw text, whole,
@@ -153,7 +157,10 @@ def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]
         message(
             KIND,
             field,
-            _HOST.sub(REDACTED_HOST, redact(_scrub(clean_text(scrub_held(v)), secrets))),
+            # message() redacts again, which turns the held values' marks into the marker.
+            _HOST.sub(
+                REDACTED_HOST, redact(_scrub(clean_text(scrub_held(v)), secrets), keep_marks=True)
+            ),
         )
         for v in texts
     )

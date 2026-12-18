@@ -593,3 +593,17 @@ def test_a_held_value_goes_before_the_error_text_is_changed(
     with holding(HeldSecrets([written])):
         [error] = ab._errors("network.error", [f"auth failed: {written} rejected"], network)
     assert error == f"<<untrusted:autobrr.network.error>>auth failed: {REDACTED} rejected<</>>"
+
+
+def test_a_host_and_a_network_secret_holding_a_held_value_are_masked_whole() -> None:
+    errors = [
+        "dial tcp: lookup jdoe.example-ddns.net: no such host",
+        "NickServ rejected fakeuser01-Irc-Pw-777",
+    ]
+    with holding(HeldSecrets(["jdoe", "fakeuser01"])):
+        # The account's own name is a network secret too, and held.
+        found = ab._errors("network.error", errors, ["fakeuser01-Irc-Pw-777", "fakeuser01"])
+    assert found == [
+        "<<untrusted:autobrr.network.error>>dial tcp: lookup [REDACTED-HOST]: no such host<</>>",
+        f"<<untrusted:autobrr.network.error>>NickServ rejected {REDACTED}<</>>",
+    ]

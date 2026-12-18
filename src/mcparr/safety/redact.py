@@ -228,7 +228,13 @@ def _forms(value: str) -> set[str]:
 _UNREADABLE: Final = "\ufffd"
 
 
-def _masked(text: str, spans: Iterable[tuple[int, int]]) -> str:
+# What a held value is replaced by while service text is still being redacted: letters only, so
+# the shape patterns read it as part of the address, token or name it stands in (an email's local
+# part, a host's first label) and mask that whole. :func:`redact` turns it into the marker last.
+HELD_MARK: Final = "zqmcparrheldzq"
+
+
+def _masked(text: str, spans: Iterable[tuple[int, int]], marker: str = REDACTED) -> str:
     """``text`` with each run of overlapping or touching ``spans`` replaced by one marker."""
     shown: list[str] = []
     done = 0
@@ -237,7 +243,7 @@ def _masked(text: str, spans: Iterable[tuple[int, int]]) -> str:
             continue
         if start > done or not shown:
             shown.append(text[done:start])
-            shown.append(REDACTED)
+            shown.append(marker)
         done = end
     shown.append(text[done:])
     return "".join(shown)
@@ -269,11 +275,11 @@ class HeldSecrets:
     def __bool__(self) -> bool:
         return self._pattern is not None
 
-    def scrub(self, text: str) -> str:
-        """``text`` with every held value replaced by the marker."""
+    def scrub(self, text: str, marker: str = REDACTED) -> str:
+        """``text`` with every held value replaced by ``marker``."""
         if self._pattern is None or not any(form in text for form in self._forms):
             return text
-        return _masked(text, self._matches(self._pattern, text))
+        return _masked(text, self._matches(self._pattern, text), marker)
 
     @staticmethod
     def _matches(pattern: re.Pattern[str], text: str) -> list[tuple[int, int]]:
@@ -287,7 +293,7 @@ class HeldSecrets:
             at = match.start() + 1
         return found
 
-    def cut(self, text: str, limit: int) -> str:
+    def cut(self, text: str, limit: int, marker: str = REDACTED) -> str:
         """``text`` cut to ``limit`` characters, except that a held value the cut would split is
         replaced whole by the marker: no first part of it is left at the cut."""
         if len(text) <= limit or self._pattern is None:
@@ -298,7 +304,7 @@ class HeldSecrets:
         cut = limit
         while (crossing := self._crossing(self._pattern, text, cut)) is not None:
             cut = crossing  # and again, for a value that overlaps the one that crossed
-        return text[:cut] + REDACTED if cut < limit else text[:limit]
+        return text[:cut] + marker if cut < limit else text[:limit]
 
     def _crossing(self, pattern: re.Pattern[str], text: str, cut: int) -> int | None:
         """Where the first held value that crosses ``cut`` starts, if one does. Only a value that
@@ -312,7 +318,7 @@ class HeldSecrets:
             at = match.start() + 1
         return None
 
-    def trim_start(self, text: str, *, least: int) -> str:
+    def trim_start(self, text: str, *, least: int, marker: str = REDACTED) -> str:
         """``text`` with every held value removed, and a first part, ``least`` characters or
         longer, that is the end of a held value: what is left of a value when text was cut, out
         of sight, before it began. Both are found in ``text`` as it is, and hidden together, so
@@ -332,9 +338,9 @@ class HeldSecrets:
                     at = form.find(head, at + 1)
             if size:
                 spans.append((0, len(text) - len(rest) + size))
-        return _masked(text, spans)
+        return _masked(text, spans, marker)
 
-    def trim_end(self, text: str, *, least: int) -> str:
+    def trim_end(self, text: str, *, least: int, marker: str = REDACTED) -> str:
         """``text`` with every held value removed, and a last part, ``least`` characters or
         longer, that is the start of a held value: what is left of a value when text was cut,
         out of sight, after it ended. Found and hidden as :meth:`trim_start` does."""
@@ -353,7 +359,7 @@ class HeldSecrets:
                     at = form.find(tail, at + 1)
             if size:
                 spans.append((len(rest) - size, len(text)))
-        return _masked(text, spans)
+        return _masked(text, spans, marker)
 
     def appears_in(self, dumped: str) -> bool:
         """Whether a held value may appear in ``dumped``, a JSON text: a quick check before
@@ -399,7 +405,7 @@ def cut_held(text: str, limit: int) -> str:
     """``text[:limit]``, for service text cut before it is redacted: during a tool call, a held
     value the cut would split is replaced whole (see :meth:`HeldSecrets.cut`)."""
     held = _HELD.get()
-    return held.cut(text, limit) if held is not None else text[:limit]
+    return held.cut(text, limit, HELD_MARK) if held is not None else text[:limit]
 
 
 def scrub_held(text: str) -> str:
@@ -407,7 +413,7 @@ def scrub_held(text: str) -> str:
     text that is rewritten (paths shortened, characters removed) before :func:`redact` sees it,
     so no rewrite can break up a value first."""
     held = _HELD.get()
-    return held.scrub(text) if held is not None else text
+    return held.scrub(text, HELD_MARK) if held is not None else text
 
 
 def trim_held(text: str, *, start: bool = False, end: bool = False, least: int = 1) -> str:
@@ -416,17 +422,28 @@ def trim_held(text: str, *, start: bool = False, end: bool = False, least: int =
     held = _HELD.get()
     if held is None:
         return text
-    text = held.trim_start(text, least=least) if start else text
-    return held.trim_end(text, least=least) if end else text
+    text = held.trim_start(text, least=least, marker=HELD_MARK) if start else text
+    return held.trim_end(text, least=least, marker=HELD_MARK) if end else text
 
 
-def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH) -> str:
-    """Return ``text`` with every secret-shaped value, and every held one, replaced by a marker."""
+def _clear_of_marks(text: str, limit: int) -> str:
+    """``text[:limit]``, but a held value's mark the cut would split is kept whole."""
+    start = text.find(HELD_MARK, max(0, limit - len(HELD_MARK) + 1), limit + len(HELD_MARK))
+    if start == -1 or start >= limit:
+        return text[:limit]
+    return text[: start + len(HELD_MARK)]
+
+
+def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool = False) -> str:
+    """Return ``text`` with every secret-shaped value, and every held one, replaced by a marker.
+    With ``keep_marks``, a held value keeps its mark (see HELD_MARK), for a kind's own pattern to
+    read after this; the text must then pass :func:`redact` again, which turns it into the
+    marker."""
     held = _HELD.get()
     if held is not None:
-        text = held.scrub(text)
+        text = held.scrub(text, HELD_MARK)
     if len(text) > max_length:
-        text = text[:max_length] + TRUNCATED
+        text = _clear_of_marks(text, max_length) + TRUNCATED
     text = _HEADER_KEYED.sub(rf"\1{REDACTED}", text)
     text = _HEADER_PLAIN.sub(rf"\1 {REDACTED}", text)
     text = _URL_USERINFO.sub(rf"\1{REDACTED}@", text)
@@ -441,4 +458,8 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH) -> str:
     text = _IPV4.sub(_ipv4, text)
     text = _LONG_HEX.sub(REDACTED, text)
     text = _TOKEN_LIKE.sub(_token_like, text)
+    if keep_marks:
+        return text
+    # Every held value's mark, here or from a kind's own step before (see HELD_MARK), and only now.
+    text = text.replace(HELD_MARK, REDACTED)
     return _AFTER_MARKER.sub(rf"\1{REDACTED}", text)

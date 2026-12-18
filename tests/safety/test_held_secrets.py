@@ -10,7 +10,9 @@ import pytest
 
 from mcparr.kinds.common import message
 from mcparr.safety.redact import (
+    HELD_MARK,
     REDACTED,
+    TRUNCATED,
     HeldSecrets,
     _masked,
     cut_held,
@@ -194,7 +196,7 @@ def test_cut_held_and_the_margin_apply_only_while_holding() -> None:
     text = "x" * 10 + PLAIN
     assert (cut_held(text, 12), held_margin()) == (text[:12], 0)
     with holding(HeldSecrets([PLAIN, SHORT])):
-        assert cut_held(text, 12) == "x" * 10 + REDACTED
+        assert cut_held(text, 12) == "x" * 10 + HELD_MARK
         assert held_margin() == len(quote(PLAIN, safe=""))
 
 
@@ -234,9 +236,9 @@ def test_trim_held_applies_only_while_holding() -> None:
     text = PLAIN[-6:] + " mid " + PLAIN[:6]
     assert trim_held(text, start=True, end=True) == text
     with holding(HeldSecrets([PLAIN])):
-        assert trim_held(text, start=True) == f"{REDACTED} mid {PLAIN[:6]}"
-        assert trim_held(text, end=True, least=6) == f"{PLAIN[-6:]} mid {REDACTED}"
-        assert trim_held(text, start=True, end=True) == f"{REDACTED} mid {REDACTED}"
+        assert trim_held(text, start=True) == f"{HELD_MARK} mid {PLAIN[:6]}"
+        assert trim_held(text, end=True, least=6) == f"{PLAIN[-6:]} mid {HELD_MARK}"
+        assert trim_held(text, start=True, end=True) == f"{HELD_MARK} mid {HELD_MARK}"
 
 
 def test_a_value_that_does_not_cross_the_cut_hides_none_that_does() -> None:
@@ -258,7 +260,7 @@ def test_a_trim_reaches_past_the_unreadable_bytes_of_a_cut_character() -> None:
 def test_scrub_held_applies_only_while_holding() -> None:
     assert scrub_held(f"a {PLAIN} b") == f"a {PLAIN} b"
     with holding(HeldSecrets([PLAIN])):
-        assert scrub_held(f"a {PLAIN} b") == f"a {REDACTED} b"
+        assert scrub_held(f"a {PLAIN} b") == f"a {HELD_MARK} b"
 
 
 def test_a_whole_value_at_an_edge_is_never_bitten_into_by_another() -> None:
@@ -342,3 +344,42 @@ def test_the_start_of_a_value_with_another_in_it_is_trimmed_whole(
     held: list[str], text: str, expected: str
 ) -> None:
     assert HeldSecrets(held).trim_end(text, least=1) == expected
+
+
+# --- The mark a held value has until redaction ends ---------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # The shapes around a held value are still seen, and masked whole.
+        ("mail jdoe@smith-family.example now", "mail [REDACTED-EMAIL] now"),
+        ("mail alice@jdoe.example now", "mail [REDACTED-EMAIL] now"),
+        ("Authorization: Bearer jdoe.Xk9fakeTok3n-0000", "Authorization: [REDACTED]"),
+        ("x Bearer jdoe.Xk9fakeTok3n-0000", f"x Bearer {REDACTED}"),
+        # A held value as a key still masks what follows it, as the marker always did.
+        ("jdoe = sekrit-value", f"{REDACTED} = {REDACTED}"),
+        ("just jdoe here", f"just {REDACTED} here"),
+    ],
+)
+def test_a_held_value_is_masked_with_the_shape_it_stands_in(text: str, expected: str) -> None:
+    with holding(HeldSecrets(["jdoe"])):
+        assert redact(text) == expected
+
+
+def test_a_cut_through_a_held_values_mark_keeps_it_whole() -> None:
+    text = "x " * 48 + PLAIN + " tail"
+    for limit in range(97, 96 + len(HELD_MARK)):  # each cut inside the mark
+        with holding(HeldSecrets([PLAIN])):
+            shown = redact(text, max_length=limit)
+        assert shown == "x " * 48 + f"{REDACTED}{TRUNCATED}"
+
+
+def test_a_mark_is_never_left_in_redacted_text() -> None:
+    # From a kind's own step, or written by a service: it is never returned as it is.
+    assert redact(f"x {HELD_MARK} y {HELD_MARK}") == f"x {REDACTED} y {REDACTED}"
+
+
+def test_trim_start_takes_the_longest_end_of_any_value() -> None:
+    held = HeldSecrets(["QQQQQQQQQQQQQQQQQQQQ-abc", "pp-abc-zz-fake-secret"])
+    assert held.trim_start("-abc-zz-fake-secret more", least=3) == f"{REDACTED} more"
