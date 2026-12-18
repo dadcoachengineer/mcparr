@@ -143,7 +143,8 @@ Each must be proven by a test.
   user name included), and for `server.changed_credentials_held_days` (default 30; 0 turns it off)
   after a part's value changes, its old value too (an app's log can still hold it: kept in the
   credential file for a stored part and removed from it when its time ends, in memory until the next
-  restart for one from a file or the environment, kept when its instance is renamed, and dropped at
+  restart for one from a file or the environment, kept when its instance is renamed (a removed and
+  an added instance are paired as the README's "Instances in the interface" says), and dropped at
   once when the instance is deleted in the interface), is removed as itself, whatever its shape: as
   is, JSON-escaped, percent-encoded and markup-escaped, from every result, error and Activity entry;
   a form shorter than 8 characters only where it stands as a whole word, `_` and `-` counting as
@@ -169,8 +170,8 @@ Each must be proven by a test.
   values and the value is one of them. Every other key and every other value is cleaned, a free
   map key and a free-text value equal to a fixed one included. Where the model allows two kinds of
   object or two kinds of array at a place, or any value, what is there is cleaned whole, keys
-  included. A result that is no longer valid once cleaned is not returned. Errors carry the service, instance and HTTP status,
-  never the URL.
+  included. A result that is no longer valid once cleaned is not returned. Errors carry the
+  service, instance and HTTP status, never the URL.
 - R5. **Untrusted text is data.** Every free-text value from a service (titles, release names, torrent
   names, announces, log lines) is fenced as `<<untrusted:SERVICE.FIELD>>…<</>>`, its own angle brackets
   escaped, control, zero-width and bidi characters stripped, and its length capped.
