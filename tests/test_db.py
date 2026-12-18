@@ -63,21 +63,22 @@ def test_logs_after_reads_in_order(db: Database) -> None:
     assert [r.message for r in db.logs_after(first[-1].id)] == ["m2", "m3", "m4"]
 
 
-def test_login_rejection_is_keyed_by_credential(db: Database) -> None:
-    assert not db.is_login_rejected("qbt", "hmac-a")
+def test_login_rejection_is_keyed_by_its_hmac_whatever_the_instance_is_called(
+    db: Database,
+) -> None:
+    assert not db.is_login_rejected("hmac-a")
     db.record_login_rejection("qbt", "hmac-a")
-    assert db.is_login_rejected("qbt", "hmac-a")
-    assert not db.is_login_rejected("qbt", "hmac-b")
-    assert not db.is_login_rejected("other", "hmac-a")
+    assert db.is_login_rejected("hmac-a")
+    assert not db.is_login_rejected("hmac-b")
+    # Recorded under any name.
+    db.record_login_rejection("renamed", "hmac-c")
+    assert db.is_login_rejected("hmac-c")
     # A second rejected credential (one tried with Test) does not free the first (R1).
     db.record_login_rejection("qbt", "hmac-b")
-    assert db.is_login_rejected("qbt", "hmac-a")
-    assert db.is_login_rejected("qbt", "hmac-b")
+    assert db.is_login_rejected("hmac-a")
+    assert db.is_login_rejected("hmac-b")
     db.record_login_rejection("qbt", "hmac-a")
-    assert db.is_login_rejected("qbt", "hmac-a")
-    db.clear_login_rejection("qbt")
-    assert not db.is_login_rejected("qbt", "hmac-a")
-    assert not db.is_login_rejected("qbt", "hmac-b")
+    assert db.is_login_rejected("hmac-a")
 
 
 def test_a_schema_1_database_keeps_its_rejections(tmp_path: Path) -> None:
@@ -94,13 +95,13 @@ def test_a_schema_1_database_keeps_its_rejections(tmp_path: Path) -> None:
     conn.commit()
     conn.close()
     db = Database(path)
-    assert db.is_login_rejected("qbt", "hmac-a")
+    assert db.is_login_rejected("hmac-a")
     db.record_login_rejection("qbt", "hmac-b")
-    assert db.is_login_rejected("qbt", "hmac-a")
-    assert db.is_login_rejected("qbt", "hmac-b")
+    assert db.is_login_rejected("hmac-a")
+    assert db.is_login_rejected("hmac-b")
     # Opened again, it is schema 2 and is not migrated twice.
     again = Database(path)
-    assert again.is_login_rejected("qbt", "hmac-a")
+    assert again.is_login_rejected("hmac-a")
     conn = sqlite3.connect(path)
     version = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -115,7 +116,7 @@ def test_a_rejection_recorded_by_one_process_is_seen_by_another(db: Database) ->
         "Database(Path(sys.argv[1])).record_login_rejection('qbt', 'hmac-a')"
     )
     subprocess.run([sys.executable, "-c", code, str(db.path)], check=True, timeout=60)
-    assert db.is_login_rejected("qbt", "hmac-a")
+    assert db.is_login_rejected("hmac-a")
 
 
 def test_several_processes_write_at_once(db: Database) -> None:

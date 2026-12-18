@@ -5,6 +5,14 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Renaming a qBittorrent instance no longer lets a rejected login be tried again** (#166). A
+  rejected login was found by the instance's name and the credential, so after a rename MCParr sent
+  one more login with a credential qBittorrent had already rejected (PRD R1). It is now found by the
+  credential alone, under any name and however the address is written, and logins with one
+  credential share one lock. So another instance given a credential that was rejected is not logged
+  in with it either: change the credential to try again. Stored rejections keep their form: one
+  stored by 0.2.4 still counts, and a 0.2.4 process sharing the data directory still finds one
+  stored here under the instance that recorded it.
 - **An answer nested too deeply to parse is "not JSON", not an internal error** (#163). A
   service's answer, a qbit_manage log line or a request body nested past Python's recursion limit
   raised `RecursionError` where a parse error was handled.
