@@ -177,8 +177,10 @@ Each must be proven by a test.
   values and the value is one of them. Every other key and every other value is cleaned, a free
   map key and a free-text value equal to a fixed one included. Where the model allows two kinds of
   object or two kinds of array at a place, or any value, what is there is cleaned whole, keys
-  included. A result that is no longer valid once cleaned is not returned. Errors carry the
-  service, instance and HTTP status, never the URL.
+  included. The redactor sees text as a fence will show it: it removes the characters a fence
+  removes before any pattern runs, and held values both before and after, so such a character
+  hides neither a secret's shape nor a held value (#167). A result that is no longer valid once
+  cleaned is not returned. Errors carry the service, instance and HTTP status, never the URL.
 - R5. **Untrusted text is data.** Every free-text value from a service (titles, release names, torrent
   names, announces, log lines) is fenced as `<<untrusted:SERVICE.FIELD>>…<</>>`, its own angle brackets
   escaped, control, zero-width and bidi characters stripped, and its length capped.

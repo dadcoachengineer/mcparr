@@ -42,15 +42,25 @@ _INVISIBLE = frozenset(
 MARKUP_ESCAPES: Final = str.maketrans({"&": "&amp;", "<": "&lt;", ">": "&gt;"})
 
 
+def _removed(char: str) -> bool:
+    return char in _INVISIBLE or unicodedata.category(char) in _REMOVED_CATEGORIES
+
+
 def clean_text(value: str) -> str:
     """Remove control, format and unassigned characters; turn line breaks into spaces."""
     out: list[str] = []
     for char in value:
         if char in _BREAKING_WHITESPACE:
             out.append(" ")
-        elif char not in _INVISIBLE and unicodedata.category(char) not in _REMOVED_CATEGORIES:
+        elif not _removed(char):
             out.append(char)
     return "".join(out)
+
+
+def strip_invisible(value: str) -> str:
+    """Remove what :func:`clean_text` removes, and keep line breaks: the redactor sees a value as
+    a fence will show it, so a character the fence drops cannot hide a secret from it (#167)."""
+    return "".join(c for c in value if c in _BREAKING_WHITESPACE or not _removed(c))
 
 
 def fence(service: str, field: str, value: str, *, max_length: int = DEFAULT_MAX_LENGTH) -> str:

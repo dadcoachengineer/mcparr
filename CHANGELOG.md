@@ -3,6 +3,15 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **A secret split by an invisible character is removed** (#167). The redactor ran before the fence
+  removed zero-width, format and control characters, so a secret with such a character inside the
+  word that gives it its shape (an announce URL's `announce`, a `passkey=` or `password=`) passed
+  it, and came out of the fence whole. The redactor now removes those characters first, as the
+  fence will, and removes held values both before and after. Line breaks stay, so MCParr's own log
+  keeps a record's lines.
+
 ## 0.2.4
 
 Two new Tdarr tools (`tdarr_missing_video` finds files whose video is missing, and `tdarr_file`

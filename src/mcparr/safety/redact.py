@@ -55,7 +55,7 @@ from contextvars import ContextVar
 from typing import Final
 from urllib.parse import quote, quote_plus
 
-from mcparr.safety.fence import MARKUP_ESCAPES
+from mcparr.safety.fence import MARKUP_ESCAPES, strip_invisible
 
 REDACTED: Final = "[REDACTED]"
 REDACTED_URL: Final = "[REDACTED-URL]"
@@ -470,6 +470,11 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     read after this; the text must then pass :func:`redact` again, which turns it into the
     marker."""
     held = _HELD.get()
+    if held is not None:
+        text = held.scrub(text, HELD_MARK)
+    # Then as a fence would show it: a secret split by a character the fence drops must not pass
+    # (#167), nor a held value, removed again. Line breaks stay, so a log record keeps its lines.
+    text = strip_invisible(text)
     if held is not None:
         text = held.scrub(text, HELD_MARK)
     if len(text) > max_length:
