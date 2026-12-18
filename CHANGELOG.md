@@ -13,7 +13,8 @@ heading to the next, as the notes of that version's GitHub Release.
   a held value with one inside it nor one that holds or overlaps another leaves a part behind,
   also where a kind removes held values before it shortens a path (but not yet at a cut: #134).
   A line break did the same where the fence turns it into a space (`Bearer`, then a line break,
-  then the token): text bound for a fence is now redacted as that one line. MCParr's own log keeps a record's lines.
+  then the token): text bound for a fence is now redacted as that one line. MCParr's own log
+  keeps a record's lines.
 - **Renaming a qBittorrent instance no longer lets a rejected login be tried again** (#166). A
   rejected login was found by the instance's name and the credential, so after a rename MCParr sent
   one more login with a credential qBittorrent had already rejected (PRD R1). It is now found by the
@@ -45,6 +46,12 @@ heading to the next, as the notes of that version's GitHub Release.
 - **`autobrr_irc` is paged** (#43). It takes `limit` and returns `total`, `returned` and
   `truncated`, as every other list does. A network's channels and a filter's indexers are capped at
   100, with `channels_total`/`channels_truncated` and `indexers_total`/`indexers_truncated`.
+- **MCParr's own log removes held values outside a tool call too** (#134). A credential value an
+  app wrote back could reach a log line through an error's text written outside a tool call (a
+  reload, the interface's Test, a background task), where only the shape-based redactor ran; the
+  log is shown in the interface and can be sent off the host. Each process now holds the running
+  configuration's values for its log from its first line and after every reload, and the
+  interface's Test also holds the values it sends, saved or not.
 - **An open MCP stream ends when its token is replaced** (#12). A client's event stream opened before
   the bearer token was regenerated, or before the HTTP transport was switched off, kept receiving
   notifications. It now ends at its next message (a ping comes every 15 seconds). The `Host` header's

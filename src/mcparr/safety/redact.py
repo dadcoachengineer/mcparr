@@ -296,12 +296,13 @@ class HeldSecrets:
     (GHSA-g586-q6f4-wwfc). Not their shape: the values themselves, whatever they look like."""
 
     def __init__(self, values: Iterable[str]) -> None:
+        self.values = tuple(v for v in values if v)
         # Longest first, so a value that holds another is replaced whole. A form is matched only
         # as a whole word when it and the value it comes from are both short: a long value
         # cleaned down to a short form is still matched anywhere.
         anywhere: dict[str, bool] = {}
-        for v in values:
-            for f in _forms(v) if v else ():
+        for v in self.values:
+            for f in _forms(v):
                 anywhere[f] = anywhere.get(f, False) or len(v) >= _WHOLE_WORD_BELOW
         forms = sorted(anywhere, key=lambda f: (-len(f), f))
         self._forms = tuple(forms)
@@ -454,6 +455,35 @@ def holding(held: HeldSecrets) -> Iterator[None]:
         yield
     finally:
         _HELD.reset(token)
+
+
+# The values the running configuration holds, for text this process writes outside a tool call:
+# its own log (#134). The service sets it at start and on every reload.
+_PROCESS_HELD: HeldSecrets | None = None
+
+
+def hold_for_process(held: HeldSecrets) -> None:
+    """Make ``held`` the values :func:`redact_for_log` removes outside a tool call."""
+    global _PROCESS_HELD
+    _PROCESS_HELD = held
+
+
+@contextmanager
+def holding_also(values: Iterable[str]) -> Iterator[None]:
+    """Within this block, ``values`` are held as well as the process's own (#134): credentials
+    typed into the interface's Test, sent before they are saved and so before they are held."""
+    base = _PROCESS_HELD.values if _PROCESS_HELD is not None else ()
+    with holding(HeldSecrets([*base, *values])):
+        yield
+
+
+def redact_for_log(text: str) -> str:
+    """:func:`redact` for a line of MCParr's own log: held values are removed in or out of a tool
+    call, so one that reaches a log line through an error's text is not written down (#134)."""
+    if _HELD.get() is None and _PROCESS_HELD is not None:
+        with holding(_PROCESS_HELD):
+            return redact(text)
+    return redact(text)
 
 
 def held_margin() -> int:

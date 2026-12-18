@@ -13,17 +13,18 @@ import sys
 from typing import Final, TextIO
 
 from mcparr.db import Database
-from mcparr.safety.redact import redact
+from mcparr.safety.redact import redact_for_log
 
 LOGGER_NAME: Final = "mcparr"
 _FORMAT: Final = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 
 
 class RedactingFormatter(logging.Formatter):
-    """Formats a record, its exception text included, then redacts the whole line."""
+    """Formats a record, its exception text included, then redacts the whole line, held values
+    included whether or not a tool call is running (#134)."""
 
     def format(self, record: logging.LogRecord) -> str:
-        return redact(super().format(record))
+        return redact_for_log(super().format(record))
 
 
 def _report_failure() -> None:

@@ -54,7 +54,7 @@ from mcparr.kinds.base import ServiceKind
 from mcparr.logexport.exporter import default_hostname, send_probe
 from mcparr.logexport.transport import EXPORT_ERRORS
 from mcparr.logins import LoginLocks
-from mcparr.safety.redact import redact
+from mcparr.safety.redact import holding_also, redact
 from mcparr.web import auth
 from mcparr.web import instances as inst
 from mcparr.web import logging_settings as logging_page
@@ -867,14 +867,17 @@ async def _test_instance(request: Request, state: WebState) -> Response:
     if not state.test_slots.take():
         raise _Refused(429, "other tests are running; try again shortly", {"Retry-After": "5"})
     try:
-        result = await inst.run_test(
-            plan, values, state.transport, ws.db, ws.credentials, state.login_locks
-        )
+        # The values sent are held for the Test's own log lines, saved or not (#134).
+        with holding_also(values.values()):
+            result = await inst.run_test(
+                plan, values, state.transport, ws.db, ws.credentials, state.login_locks
+            )
+            # The same short reason the interface shows (a status or a cause), never a URL or
+            # credential.
+            reason = f" ({redact(result.detail)})" if result.detail else ""
+            _log.info("instance %s tested: %s%s", plan.instance.name, result.state, reason)
     finally:
         state.test_slots.release()
-    # The same short reason the interface shows (a status or a cause), never a URL or credential.
-    reason = f" ({redact(result.detail)})" if result.detail else ""
-    _log.info("instance %s tested: %s%s", plan.instance.name, result.state, reason)
     return JSONResponse({"state": result.state, "version": result.version, "detail": result.detail})
 
 
