@@ -275,7 +275,12 @@ async def test_a_scan_goes_on_where_it_stopped_and_a_later_one_reads_only_newer_
     tdarr, memory = many(45), DictMemory()
     first, _ = await scan(tdarr, memory, files=20)
     assert (first.judged_now, first.scan_complete) == (20, False)
-    assert kept_progress(memory) == {"offset": 20, "newest": 1766000000000, "last": 1765999981000}
+    assert kept_progress(memory) == {
+        "offset": 20,
+        "newest": 1766000000000,
+        "last": 1765999981000,
+        "after": "fp-019",
+    }
     assert "scan" not in memory.kept
     second, _ = await scan(tdarr, memory, files=20)
     assert (second.judged_now, second.scan_complete) == (20, False)
@@ -619,3 +624,62 @@ async def test_a_row_out_of_shape_does_not_end_the_table() -> None:
     tdarr.rows[5] = "not a row"
     found, _ = await scan(tdarr, memory, files=50)
     assert (found.judged_now, found.scan_complete) == (24, True)
+
+
+async def test_an_overrun_past_the_end_of_the_table_steps_back() -> None:
+    tdarr, memory = many(100), DictMemory()
+    await scan(tdarr, memory, files=50)
+    # Sixty judged files leave: where the scan stopped is now past the end of the table.
+    del tdarr.rows[:60]
+    found, _ = await scan(tdarr, memory, files=50)
+    assert found.scan_complete
+    present = {r["footprintId"] for r in tdarr.rows}
+    assert present <= {k.removeprefix("file:") for k in memory.kept if k.startswith("file:")}
+
+
+async def test_an_overrun_among_rows_checked_at_the_same_time_steps_back() -> None:
+    tdarr = FakeTdarr()
+    for n in range(60):
+        tdarr.file(f"fp-{n:03d}", 1766000000000, ok(31300, 1305.5), streams=TAGGED)
+    memory = DictMemory()
+    await scan(tdarr, memory, files=20)
+    del tdarr.rows[:15]
+    for _ in range(5):
+        if (await scan(tdarr, memory, files=50))[0].scan_complete:
+            break
+    else:
+        pytest.fail("the scan did not complete")
+    present = {r["footprintId"] for r in tdarr.rows}
+    assert present <= {k.removeprefix("file:") for k in memory.kept if k.startswith("file:")}
+
+
+async def test_a_table_out_of_order_still_moves_on() -> None:
+    # The last row passed is found in each overlap, so the scan does not step back for good.
+    tdarr, memory = many(200), DictMemory()
+    tdarr.rows = tdarr.rows[1::2] + tdarr.rows[::2][::-1]
+    calls = 0
+    while not (found := (await scan(tdarr, memory, files=50))[0]).scan_complete:
+        calls += 1
+        assert calls < 10
+    assert found.judged == 200
+
+
+async def test_a_report_too_large_to_read_is_unreadable() -> None:
+    tdarr, memory = many(2), DictMemory()
+    tdarr.jobs["fp-000"][0].text = "x" * (17 * 1024 * 1024)
+    found, _ = await scan(tdarr, memory)
+    assert (found.judged_now, found.not_judged[td.Unjudged.UNREADABLE]) == (2, 1)
+    assert found.stopped_by is None
+
+
+async def test_rows_already_judged_move_the_scan_on_among_rows_checked_at_the_same_time() -> None:
+    tdarr = FakeTdarr()
+    for n in range(60):
+        tdarr.file(f"fp-{n:03d}", 1766000000000, ok(31300, 1305.5), streams=TAGGED)
+    memory = DictMemory()
+    for row_ in tdarr.rows[1:]:
+        memory.kept[f"file:{row_['footprintId']}"] = json.dumps(
+            {"date": row_["lastHealthCheckDate"], "frames": 1, "reason": None}
+        )
+    found, _ = await scan(tdarr, memory, files=5)
+    assert (found.judged_now, found.scan_complete) == (1, True)

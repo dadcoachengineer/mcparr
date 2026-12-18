@@ -79,7 +79,7 @@ from mcparr.kinds.common import (
     word,
 )
 from mcparr.kinds.servarr import NoOptions
-from mcparr.outbound.client import ServiceClient, ServiceError
+from mcparr.outbound.client import ResponseTooLarge, ServiceClient, ServiceError
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety.fence import fence
 from mcparr.safety.redact import cut_held, mark_room, redact, scrub_held
@@ -1307,8 +1307,11 @@ def _stored_name(value: object) -> str | None:
 
 
 def _about_the_file(error: ServiceError) -> bool:
-    """Whether Tdarr refused a request about one file (a 4xx other than for the key or the
-    rate), so the scan can count the file as unreadable and go on; any other failure stops it."""
+    """Whether a request about one file failed for that file alone (a 4xx other than for the
+    key or the rate, or an answer too large to read), so the scan can count the file as unreadable
+    and go on; any other failure stops it."""
+    if isinstance(error, ResponseTooLarge):
+        return True
     return error.status is not None and 400 <= error.status < 500 and error.status not in _STOPS
 
 
@@ -1420,16 +1423,33 @@ def _suspect(
 class _Scan:
     """Where the pass through the healthy table is, kept in the tool's memory between calls and
     taken only from Tdarr's answers: the row offset to read next, the newest check date the pass
-    started from, and the check date of the last row it went past."""
+    started from, and the check date and footprint id of the last row it went past."""
 
     offset: int = 0
     newest: int | None = None
     last: int | None = None
+    after: str | None = None
     done: bool = False
 
-    def kept(self) -> dict[str, int]:
+    def kept(self) -> dict[str, int | str]:
         found = {"offset": self.offset, "newest": self.newest, "last": self.last}
-        return {key: value for key, value in found.items() if value is not None}
+        kept: dict[str, int | str] = {k: v for k, v in found.items() if v is not None}
+        if self.after is not None:
+            kept["after"] = self.after
+        return kept
+
+    def went_past(self, rows: list[dict[str, Any]], start: int) -> bool:
+        """Whether the page read from ``start`` begins after the last row this pass went by, so
+        rows between may be unread: more files left the table above it than the overlap covers.
+        The page is fine when it holds that row, or begins at a row checked later than it."""
+        if start == 0 or self.last is None:
+            return False
+        if not rows:
+            return True
+        if self.after is not None and any(_id(r.get("footprintId")) == self.after for r in rows):
+            return False
+        first = next((d for d in map(_check_date, rows) if d is not None), None)
+        return first is not None and first <= self.last
 
 
 def _pass_of(value: object) -> _Scan:
@@ -1441,6 +1461,7 @@ def _pass_of(value: object) -> _Scan:
         offset,
         _check_date({"lastHealthCheckDate": newest}),
         _check_date({"lastHealthCheckDate": last}),
+        _id(found.get("after")),
     )
 
 
@@ -1481,10 +1502,8 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
             total = _count(answer.get("totalCount"))
             listed = as_list(answer.get("array"), KIND, instance)
             rows = [r for r in listed if isinstance(r, dict)]
-            first = next((d for d in map(_check_date, rows) if d is not None), None)
-            if start > 0 and scan.last is not None and first is not None and first < scan.last:
-                # The page starts past the last row this pass went by: more files left the table
-                # above it than the overlap covers. Step back a page; rows seen cost nothing.
+            if scan.went_past(rows, start):
+                # Step back a page; rows already judged cost nothing.
                 scan.offset = max(0, start - HEALTHY_PAGE + PAGE_OVERLAP)
                 continue
             scan.offset = start
@@ -1505,7 +1524,7 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
                     continue
                 if _obj(kept.get(footprint)).get("date") == date:
                     scan.offset += 1
-                    scan.last = date
+                    scan.last, scan.after = date, footprint
                     continue
                 if judged_now >= arguments.files:
                     stopped = True
@@ -1518,7 +1537,7 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
                     stopped = True
                     break
                 entry = _entry(row, date, job, decoded, reason)
-                ahead = _Scan(scan.offset + 1, scan.newest, date)
+                ahead = _Scan(scan.offset + 1, scan.newest, date, footprint)
                 try:
                     await memory.write(
                         {f"{_FILE_KEY}{footprint}": entry, _PROGRESS_KEY: ahead.kept()}
@@ -1530,7 +1549,7 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
                     break
                 kept[footprint] = entry
                 judged_now += 1
-                scan.offset, scan.last = ahead.offset, date
+                scan.offset, scan.last, scan.after = ahead.offset, date, footprint
             if stopped:
                 break
             if len(listed) < HEALTHY_PAGE:

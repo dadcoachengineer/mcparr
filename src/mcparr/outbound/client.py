@@ -135,6 +135,10 @@ class ServiceError(Exception):
         super().__init__(f"{kind} instance {instance!r}: {reason}{status_text}")
 
 
+class ResponseTooLarge(ServiceError):
+    """The answer was larger than MCParr reads."""
+
+
 class LoginWithheld(ServiceError):
     """No login was sent: this credential's login was rejected before (R1)."""
 
@@ -356,7 +360,7 @@ class ServiceClient:
             if interrupted:
                 raise ServiceError(self.kind, self.instance, "response interrupted")
             if size > limit:
-                raise ServiceError(self.kind, self.instance, "response too large")
+                raise ResponseTooLarge(self.kind, self.instance, "response too large")
             return Response(response.status_code, bytes(content), response.headers)
         finally:
             await response.aclose()
