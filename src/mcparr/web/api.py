@@ -570,8 +570,9 @@ def _apply(state: WebState, ws: inst.Workspace, change: inst.Change) -> str:
                 # A stored value is bound to one origin only, so no older binding can return.
                 state.db.remove_bindings(identity)
             state.db.confirm_binding(identity, origin)
-        # The final file differs in its stored values, or only in the old values it holds (#148).
-        if change.credentials != change.interim:
+        # Written if it differs from the file on disk, in its stored values or only in the old
+        # values it holds (#148): an expired value leaves the file at any save.
+        if change.credentials != (change.interim if interim else ws.credentials):
             save_credential_file(state.data_dir, change.credentials)
     except (OSError, CredentialError) as error:
         _log.error("the change could not be written: %s", type(error).__name__)

@@ -1249,3 +1249,59 @@ async def test_an_instance_removed_by_hand_keeps_its_stored_value(site: Site) ->
     assert site.stored()["other"] == {"api_key": "fake-other-0006"}
     (site.data_dir / CONFIG_FILE).write_text(full)
     assert site.runtime().credentials_for("other", site.db) == {"api_key": "fake-other-0006"}
+
+
+async def test_a_save_that_stores_nothing_new_still_drops_expired_values(site: Site) -> None:
+    # #148: a save writes the credential file when only its old values change.
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        await c.put(
+            "/api/v1/instances/main",
+            json={
+                "revision": await revision(c),
+                "instance": arr(value="fake-new-key-0005"),
+                "password": PASSWORD,
+            },
+        )
+        path = site.data_dir / CREDENTIAL_FILE
+        data = json.loads(path.read_text())
+        data["retired"]["main"][0]["until"] = 1000
+        path.write_text(json.dumps(data))
+        saved = await c.put(
+            "/api/v1/instances/main",
+            json={"revision": await revision(c), "instance": arr(value=None, enabled=False)},
+        )
+    assert saved.status_code == 200
+    assert retired(site) == {}
+
+
+async def test_a_failure_after_the_config_is_written_keeps_both_values(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A rename with a new value whose last credential write fails: the config names the new
+    # instance, which resolves; the old value is still stored, so still removed from answers.
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        rev = await revision(c)
+        calls: list[int] = []
+
+        def first_only(*args: Any) -> None:
+            calls.append(1)
+            if len(calls) > 1:
+                raise OSError(28, "No space left on device")
+            save_credential_file(*args)
+
+        monkeypatch.setattr(api, "save_credential_file", first_only)
+        response = await c.put(
+            "/api/v1/instances/main",
+            json={
+                "revision": rev,
+                "instance": arr("renamed", value="fake-new-key-0005"),
+                "password": PASSWORD,
+            },
+        )
+    assert response.status_code == 500
+    assert [i["name"] for i in site.config()["instances"]] == ["renamed"]
+    runtime = site.runtime()
+    assert runtime.credentials_for("renamed", site.db) == {"api_key": "fake-new-key-0005"}
+    assert SECRET in runtime.held_values()
