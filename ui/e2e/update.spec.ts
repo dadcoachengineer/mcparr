@@ -24,3 +24,19 @@ test("a changed server version offers a reload", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Status" })).toBeVisible();
   await expect(banner).toHaveCount(0);
 });
+
+test("an unchanged version or a failed poll offers no reload", async ({ page }) => {
+  await page.clock.install();
+  await logIn(page);
+  const banner = page.getByRole("status").filter({ hasText: "MCParr was updated" });
+
+  // A poll that fails, as during a restart, then one with the same version as before.
+  await page.route("**/api/v1/system/status", (route) => route.abort());
+  await page.clock.runFor(31_000);
+  await page.unroute("**/api/v1/system/status");
+  const polled = page.waitForResponse("**/api/v1/system/status");
+  await page.clock.runFor(31_000);
+  await polled;
+  await expect(page.getByRole("heading", { name: "Status" })).toBeVisible();
+  await expect(banner).toHaveCount(0);
+});

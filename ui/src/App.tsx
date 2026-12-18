@@ -32,7 +32,8 @@ export function App(): ReactNode {
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   // The server's version when this page first read it: a later status with another version means
-  // MCParr was upgraded while the page stayed open, still running the old interface (#184).
+  // MCParr was upgraded while the page stayed open, still running the old interface (#184). The
+  // first read comes after login, so an upgrade while the page waits at the login is not noticed.
   const [loadedVersion, setLoadedVersion] = useState<string | null>(null);
   const [theme, setTheme] = useTheme();
   const route = useRoute();
