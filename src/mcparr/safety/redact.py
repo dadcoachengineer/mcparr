@@ -64,11 +64,10 @@ REDACTED_IP: Final = "[REDACTED-IP]"
 TRUNCATED: Final = "…[truncated before redaction]"
 DEFAULT_MAX_LENGTH: Final = 65536
 # What a held value is replaced by while service text is still being redacted: letters only, so the
-# shape patterns read it as part of an email's local part or domain label, URL user information, a
-# host name, a bearer, keyed or random-looking token, or a Tdarr node name, and mask that whole,
-# with room in each one's length limit for one mark (_MARK_ROOM). It is not digits, hex or "@": the
-# rest of an IP address, hex run or email address around it may be left. :func:`redact` turns it
-# into the marker last.
+# shape patterns read the text around it as they would the value, and mask that shape whole, unless
+# the value supplied something the shape depends on (such as an "@", digits, mixed case, hex, the
+# start of a JWT, a boundary, or length; some limits have room for one mark, see _MARK_ROOM). Then
+# the rest of the shape may be left, never the value. :func:`redact` turns it into the marker last.
 HELD_MARK: Final = "zqmcparrheldzq"
 # A pattern's length limit for a part a held value can be in is widened by this much, so a part
 # within its limit as written is within it with the mark in place of one held value.

@@ -149,15 +149,14 @@ Each must be proven by a test.
   output Docker kept 4096 bytes of), MCParr joins the parts again, or removes the part of a held
   value left at the cut: any length at a cut it knows of, 3 characters or more at the start of the
   first log line of each stream in an answer, which may or may not go on from a line split before
-  it. Values are found in the text as it came, and every value or part that overlaps another,
-  such as a user name inside a password, is hidden with it under one marker. Until the redactor's
-  last pass a held value stands as a mark of letters, which the shape patterns read as part of an
-  email address's local part or domain label, URL user information, a host name, a bearer or keyed
-  token, a random-looking token, or a Tdarr node name around it, so that is masked whole as before,
-  with room in each pattern's length limit for one mark. The mark is not digits or hex, nor an `@`:
-  of an IP address, a hex run, or an email address a held email address ends, the rest around a held
-  value may show, never the held value. A result that is no longer valid once cleaned is not
-  returned.
+  it. Values are found in the text as it came, and every value or part that overlaps another, such
+  as a user name inside a password, is hidden with it under one marker. Until the redactor's last
+  pass a held value stands as a mark of letters, so the shape patterns (an email address, a host
+  name, a token) read the text around it as they would the value, and mask that shape whole as
+  before, unless the held value supplied something the shape depends on, such as an `@`, digits,
+  mixed case, hex, the start of a JWT, a boundary, or the length that kept it within the pattern's
+  limit. Then the rest of that shape may show, never the held value. A held value used as a key also
+  masks the value after it. A result that is no longer valid once cleaned is not returned.
   Errors carry the service, instance and HTTP status, never the URL.
 - R5. **Untrusted text is data.** Every free-text value from a service (titles, release names, torrent
   names, announces, log lines) is fenced as `<<untrusted:SERVICE.FIELD>>…<</>>`, its own angle brackets
