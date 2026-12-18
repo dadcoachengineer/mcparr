@@ -88,7 +88,7 @@ def _record(line: str) -> Record | None:
     if line.startswith("{"):
         try:
             data = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             return None
         # A line that opens with a brace and parses is a JSON object.
         time, message = data.get("timestamp"), data.get("message")

@@ -3,6 +3,12 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **An answer nested too deeply to parse is "not JSON", not an internal error** (#163). A
+  service's answer, a qbit_manage log line or a request body nested past Python's recursion limit
+  raised `RecursionError` where a parse error was handled.
+
 ## 0.2.4
 
 Two new Tdarr tools (`tdarr_missing_video` finds files whose video is missing, and `tdarr_file`
