@@ -37,6 +37,25 @@ export function useRoute(): Route {
   return useSyncExternalStore(subscribeHash, readRoute);
 }
 
+// --- this browser's storage: blocked (a privacy setting) or full storage throws, even on read.
+// A choice still applies to this page; it is only not kept (#17, #31).
+
+function readStored(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Not kept: the choice applies to this page only.
+  }
+}
+
 // --- themes: dark by default, light, or the system's choice; kept in this browser.
 
 export type Theme = "dark" | "light" | "system";
@@ -44,7 +63,7 @@ const THEME_KEY = "mcparr.theme";
 const darkQuery = (): MediaQueryList => window.matchMedia("(prefers-color-scheme: dark)");
 
 function storedTheme(): Theme {
-  const value = window.localStorage.getItem(THEME_KEY);
+  const value = readStored(THEME_KEY);
   return value === "light" || value === "system" ? value : "dark";
 }
 
@@ -66,7 +85,7 @@ export function useTheme(): [Theme, (theme: Theme) => void] {
     return () => query.removeEventListener("change", follow);
   }, [theme]);
   const choose = useCallback((next: Theme) => {
-    window.localStorage.setItem(THEME_KEY, next);
+    writeStored(THEME_KEY, next);
     setTheme(next);
   }, []);
   return [theme, choose];
@@ -86,7 +105,7 @@ const DEFAULT_FORMATS: Formats = { date: "locale", time: "locale" };
 
 function storedFormats(): Formats {
   try {
-    const value: unknown = JSON.parse(window.localStorage.getItem(FORMATS_KEY) ?? "null");
+    const value: unknown = JSON.parse(readStored(FORMATS_KEY) ?? "null");
     if (value !== null && typeof value === "object") {
       const { date, time } = value as Record<string, unknown>;
       return {
@@ -126,7 +145,7 @@ export function formatTime(epochSeconds: number, chosen: Formats = formats): str
 export function useFormats(): [Formats, (next: Formats) => void] {
   const [current, setCurrent] = useState<Formats>(formats);
   const choose = useCallback((next: Formats) => {
-    window.localStorage.setItem(FORMATS_KEY, JSON.stringify(next));
+    writeStored(FORMATS_KEY, JSON.stringify(next));
     formats = next;
     setCurrent(next);
   }, []);
@@ -141,10 +160,10 @@ export const ADVANCED_KEY = "mcparr.instances.advanced";
 
 export function useAdvanced(): [boolean, (next: boolean) => void] {
   const [advanced, setAdvanced] = useState(
-    () => window.localStorage.getItem(ADVANCED_KEY) === "true",
+    () => readStored(ADVANCED_KEY) === "true",
   );
   const choose = useCallback((next: boolean) => {
-    window.localStorage.setItem(ADVANCED_KEY, String(next));
+    writeStored(ADVANCED_KEY, String(next));
     setAdvanced(next);
   }, []);
   return [advanced, choose];
