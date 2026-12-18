@@ -9,8 +9,9 @@ heading to the next, as the notes of that version's GitHub Release.
   removed zero-width, format and control characters, so a secret with such a character inside the
   word that gives it its shape (an announce URL's `announce`, a `passkey=` or `password=`) passed
   it, and came out of the fence whole. The redactor now removes those characters first, as the
-  fence will, and removes held values both before and after. Line breaks stay, so MCParr's own log
-  keeps a record's lines.
+  fence will, and removes held values both before and after. A line break did the same where the
+  fence turns it into a space (`Bearer`, then a line break, then the token): text bound for a fence
+  is now redacted as that one line. MCParr's own log keeps a record's lines.
 
 ## 0.2.4
 

@@ -12,21 +12,21 @@ from mcparr.safety.redact import HeldSecrets, holding, redact
 # One of each kind the fence removes: format (Cf), control (Cc), private use (Co), surrogate (Cs),
 # unassigned (Cn), and the blank and selector characters it removes by name.
 HIDDEN = [
-    "​",
-    "­",
-    "﻿",
-    "⁠",
-    "‮",
+    "\u200b",
+    "\xad",
+    "\ufeff",
+    "\u2060",
+    "\u202e",
     "\x01",
     "\x7f",
     "\x9f",
-    "",
+    "\ue000",
     "\ud800",
-    "͸",
-    "︀",
+    "\u0378",
+    "\ufe00",
     "\U000e0100",
-    "ㅤ",
-    "ᅟ",
+    "\u3164",
+    "\u115f",
 ]
 
 # A secret in each shape the redactor knows; "|" is where a hidden character goes, inside the word
@@ -76,8 +76,29 @@ def test_text_with_nothing_hidden_is_unchanged() -> None:
 
 
 def test_a_held_value_holding_a_hidden_character_is_removed_before_it_is_stripped() -> None:
-    held = "pa​ss-Word9"
+    held = "pa\u200bss-Word9"
     with holding(HeldSecrets([held])):
         out = text("calibreweb", "message", f"login failed for {held} here")
     assert out is not None
     assert "pass-Word9" not in out
+
+
+# Every character the fence turns into a space, where a space goes in a shape the redactor knows.
+BREAKS = ["\n", "\r", "\t", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]
+BROKEN = [
+    ("Bearer|abcdefgh1234", "abcdefgh1234"),
+    ("Authorization: Bearer|abcdefgh1234", "abcdefgh1234"),
+    ("token=Bearer|abcdefghXYZ", "abcdefghXYZ"),
+    ("auth=Basic|dXNlcjpwYXNzd29yZA", "dXNlcjpwYXNzd29yZA"),
+    ('"password": "abc|defsecret"', "defsecret"),
+]
+
+
+@pytest.mark.parametrize("brk", BREAKS, ids=lambda c: f"U+{ord(c):04X}")
+@pytest.mark.parametrize(("shaped", "secret"), BROKEN)
+def test_a_line_break_the_fence_makes_a_space_does_not_hide_a_secret(
+    shaped: str, secret: str, brk: str
+) -> None:
+    shown = text("qbittorrent", "message", shaped.replace("|", brk))
+    assert shown is not None
+    assert secret not in shown
