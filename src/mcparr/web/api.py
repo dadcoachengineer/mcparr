@@ -571,7 +571,7 @@ def _apply(state: WebState, ws: inst.Workspace, change: inst.Change) -> str:
                 state.db.remove_bindings(identity)
             state.db.confirm_binding(identity, origin)
         # Written if it differs from the file on disk, in its stored values or only in the old
-        # values it holds (#148): an expired value leaves the file at any save.
+        # values it holds (#148): an expired value leaves the file at any save of an instance (a delete drops only its own).
         if change.credentials != (change.interim if interim else ws.credentials):
             save_credential_file(state.data_dir, change.credentials)
     except (OSError, CredentialError) as error:

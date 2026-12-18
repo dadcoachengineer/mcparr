@@ -141,10 +141,10 @@ The interface's Instances page edits `config.yaml` and the credential file for y
 - A change is checked as a start would check it, then written so that a failure part-way leaves
   files a reload accepts. The file before it is kept as `config.yaml.bak`. If `config.yaml` cannot
   be replaced, the credential file is put back as it was, when that can be written, so a new stored
-  value is not left without its instance; a stored value the change replaces is held as an old
-  value (below) from the first write, whatever step fails (#20). Saving rewrites `config.yaml`, so **comments in it are not
-  kept**. A symbolic link at `config.yaml` is written through; mount the data directory rather than
-  `config.yaml` alone.
+  value is not left without its instance; a stored value the change replaces is held as an old value
+  (below) from the first write, whatever step fails (#20). Saving rewrites `config.yaml`, so
+  **comments in it are not kept**. A symbolic link at `config.yaml` is written through; mount the
+  data directory rather than `config.yaml` alone.
 - If `config.yaml` changed since the page loaded (by hand, or from another tab), the change is
   refused; reload the page. The file is compared again just before it is replaced, so an edit made
   while a change is being checked is kept too (#23). Only `config.yaml` is compared: two tabs that
