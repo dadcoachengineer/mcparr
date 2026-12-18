@@ -16,6 +16,7 @@ import pytest
 import yaml
 from fake_kinds import FAKE_SERVICE_KINDS, InstanceName, Status
 from mcp import Client
+from pydantic import Field
 
 from mcparr.cli import tool_names
 from mcparr.db import Database
@@ -741,9 +742,50 @@ def test_field_names_reach_into_nested_models() -> None:
     assert field_names(WithProperties) == {"instance", "properties"}
 
 
+class Labelled(ToolOutput):
+    instance: str
+    level: Literal["zeta", "beta"]
+    levels: list[Literal["zeta", "beta"]]
+    maybe: Literal["zeta"] | None
+    note: str
+    counts: dict[str, int] = Field(default_factory=dict)
+
+    def text(self) -> str:
+        return self.note
+
+
+async def test_a_held_word_that_is_a_fixed_value_is_kept_only_there(setup: Setup) -> None:
+    # #145: a short held value equal to a fixed value of the result stays where the schema allows
+    # only fixed values, so the result is returned; free text that holds it is still cleaned.
+    async def labelled(context: Any, arguments: Any) -> Labelled:
+        return Labelled(
+            instance="main",
+            level="zeta",
+            levels=["beta", "zeta"],
+            maybe="zeta",
+            note="zeta",
+            counts={"zeta": 1, "ZETA": 2, "other": 3},
+        )
+
+    swap(setup, "fakearr_status", run=labelled, output_model=Labelled)
+    hold(setup, "zeta")
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {"instance": "main"})
+    assert not result.is_error
+    assert result.structured_content == {
+        "instance": "main",
+        "level": "zeta",
+        "levels": ["beta", "zeta"],
+        "maybe": "zeta",
+        "note": REDACTED,
+        # Two keys that clean to the same marker become one; nothing is put back into them.
+        "counts": {REDACTED: 2, "other": 3},
+    }
+
+
 class Pinned(ToolOutput):
     instance: str
-    name: Literal["fake-api-key-0000"]
+    name: str = Field(pattern=r"^fake-api-key-\d{4}$")
 
     def text(self) -> str:
         return self.name

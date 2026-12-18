@@ -9,11 +9,15 @@ heading to the next, as the notes of that version's GitHub Release.
   it** (#143). Since 0.2.1, a held value under 8 characters that is a word of one of a result's own
   field names was scrubbed from that key too, so the result no longer validated and the tool refused
   every call. A key that is exactly one of the tool's output field names is MCParr's own text and is
-  now kept wherever it appears; every value, and every other key, is still cleaned. Such a user name
-  still masks the same word where it stands alone in a service's data, such as a container or image
-  name in `docker_containers`; a user name that is not an ordinary word in the stack avoids that.
-  One equal to one of a result's fixed values (an app's kind, a state) still makes that result
-  refused (#145).
+  now kept wherever it appears; every other key, and every value but the fixed ones in the next
+  entry, is still cleaned. Such a user name still masks the same word where it stands alone in a
+  service's data, such as a container or image name in `docker_containers`; a user name that is not
+  an ordinary word in the stack avoids that.
+- **Nor one equal to a result's fixed value** (#145). A held value under 8 characters that equals
+  one of a result's fixed values (an app's kind such as `sonarr`, a source, a level, a state) was
+  scrubbed from that value, so the result no longer validated and was refused: Recyclarr's last run
+  whenever it reports that app, for one. Where a tool's output allows only fixed values and the
+  value is one of them, it is now kept; the same word in free text is still cleaned.
 - **More Tdarr outcomes read as succeeded or not** (#139). A Tdarr job whose status says
   `Successfully …` now counts as succeeded and has no `error`, in `tdarr_job` and in the report
   `tdarr_failed` reads. A status that names success but also says no, not, never, fail, failed,

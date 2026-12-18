@@ -71,13 +71,79 @@ def field_names(model: type[BaseModel]) -> frozenset[str]:
     that are MCParr's own text in any result of that model."""
     # The model's own properties, and those of each model inside it, which pydantic puts in
     # $defs: never a "properties" found elsewhere, such as in a field's own schema.
-    schema = model.model_json_schema(by_alias=False, mode="serialization")
+    schema = _serialization_schema(model)
     definitions = schema.get("$defs", {})
     names: set[str] = set()
     for node in [schema, *definitions.values()]:
         properties = node.get("properties", {}) if isinstance(node, dict) else {}
         names.update(k for k in properties if isinstance(k, str))
     return frozenset(names)
+
+
+@functools.cache
+def _serialization_schema(model: type[BaseModel]) -> dict[str, Any]:
+    return model.model_json_schema(by_alias=False, mode="serialization")
+
+
+def keep_fixed_values(model: type[BaseModel], original: object, cleaned: object) -> object:
+    """``cleaned``, a result of ``model`` with held values removed, with each value put back where
+    ``model``'s schema allows only fixed values (a ``Literal``, an enum, a ``const``) and the
+    original is one of them: MCParr's own text, listed in every schema it publishes, so not a
+    credential there, and the result stays valid (#145). Any other value stays as cleaned, a
+    free-text value equal to a fixed one included."""
+    schema = _serialization_schema(model)
+    return _kept(schema, schema.get("$defs", {}), original, cleaned)
+
+
+def _kept(node: object, definitions: dict[str, Any], original: object, cleaned: object) -> object:
+    node = _resolved(node, definitions)
+    if not isinstance(node, dict):
+        return cleaned
+    if isinstance(original, str) and original in _fixed_values(node, definitions):
+        return original
+    branches = [
+        _resolved(branch, definitions) for branch in node.get("anyOf") or node.get("oneOf") or []
+    ]
+    if isinstance(original, dict) and isinstance(cleaned, dict):
+        objects = [
+            b for b in [node, *branches] if isinstance(b, dict) and b.get("type") == "object"
+        ]
+        if len(objects) != 1 or len(original) != len(cleaned):
+            return cleaned
+        properties: dict[str, Any] = objects[0].get("properties") or {}
+        values = objects[0].get("additionalProperties")
+        return {
+            key: _kept(properties.get(name, values), definitions, original[name], cleaned[key])
+            for name, key in zip(original, cleaned, strict=True)
+        }
+    if isinstance(original, list) and isinstance(cleaned, list):
+        arrays = [b for b in [node, *branches] if isinstance(b, dict) and b.get("type") == "array"]
+        if len(arrays) != 1 or len(original) != len(cleaned):
+            return cleaned
+        items = arrays[0].get("items")
+        return [_kept(items, definitions, o, c) for o, c in zip(original, cleaned, strict=True)]
+    return cleaned
+
+
+def _resolved(node: object, definitions: dict[str, Any]) -> object:
+    """``node``, or the definition its ``$ref`` names."""
+    if isinstance(node, dict) and isinstance(ref := node.get("$ref"), str):
+        return definitions.get(ref.rsplit("/", 1)[-1])
+    return node
+
+
+def _fixed_values(node: dict[str, Any], definitions: dict[str, Any]) -> set[str]:
+    """The strings ``node`` allows as fixed values: its own, or one branch's of a union."""
+    found = {v for v in node.get("enum", []) if isinstance(v, str)}
+    if isinstance(node.get("const"), str):
+        found.add(node["const"])
+    for branch in node.get("anyOf") or node.get("oneOf") or []:
+        resolved = _resolved(branch, definitions)
+        if isinstance(resolved, dict) and "anyOf" not in resolved and "oneOf" not in resolved:
+            found |= {v for v in resolved.get("enum", []) if isinstance(v, str)}
+            if isinstance(resolved.get("const"), str):
+                found.add(resolved["const"])
+    return found
 
 
 class _Server(Server[Any]):
@@ -491,8 +557,9 @@ class McpService:
             # A value that reached the result without passing the redactor: removed from the
             # whole result, which must still be a valid result of its tool, or none is returned.
             try:
+                cleaned = held.scrub_json(structured, fixed=field_names(spec.output_model))
                 output = spec.output_model.model_validate_json(
-                    json.dumps(held.scrub_json(structured, fixed=field_names(spec.output_model)))
+                    json.dumps(keep_fixed_values(spec.output_model, structured, cleaned))
                 )
             except ValidationError:
                 _log.warning("%s: a result that held a credential could not be cleaned", spec.name)
