@@ -13,7 +13,8 @@ heading to the next, as the notes of that version's GitHub Release.
   a held value with one inside it nor one that holds or overlaps another leaves a part behind,
   also where a kind removes held values before it shortens a path (but not yet at a cut: #134).
   A line break did the same where the fence turns it into a space (`Bearer`, then a line break,
-  then the token): text bound for a fence is now redacted as that one line. MCParr's own log keeps a record's lines.
+  then the token): text bound for a fence is now redacted as that one line. MCParr's own log
+  keeps a record's lines.
 - **Renaming a qBittorrent instance no longer lets a rejected login be tried again** (#166). A
   rejected login was found by the instance's name and the credential, so after a rename MCParr sent
   one more login with a credential qBittorrent had already rejected (PRD R1). It is now found by the
