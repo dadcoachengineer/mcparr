@@ -18,6 +18,10 @@ heading to the next, as the notes of that version's GitHub Release.
   suspect played back, one of each kind, played in full. The tool's title, its descriptions, its
   text and the README now say so, and suggest playing the file to confirm. The tool's name and
   fields are unchanged.
+- **The interface offers a reload after an upgrade** (#184). A page left open across an upgrade
+  kept running the old interface, so new controls were missing. When the status it polls every 30
+  seconds reports another server version than the one the page first saw, a banner says MCParr was
+  updated and offers to reload.
 
 ## 0.2.5
 
