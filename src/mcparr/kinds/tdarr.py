@@ -174,8 +174,9 @@ _WRITER: Final = re.compile(
 _NAMED: Final = re.compile(rf"\b(Node|Worker)\[{_NAME}\]")
 # The node or worker a job is sent to, which Tdarr names after the colon, to the line's end (#130).
 _SENT_TO: Final = re.compile(r"(sending job to (?:Node relay|worker):).*", re.IGNORECASE)
-# A node's configuration, which Tdarr writes as JSON near the start of a job: left out from the
-# line's first "{" before it, once node names are blanked, so none of theirs is taken (#130).
+# A node's configuration, which Tdarr writes as JSON near the start of a job: left out to the line's
+# end, from the line's first "{" before it (or from "nodeName" when none comes before), once node
+# names are blanked, so none of theirs is taken (#130).
 _NODE_CONFIG: Final = '"nodeName"'
 NODE_CONFIG_LEFT_OUT: Final = "[Tdarr's node configuration left out]"
 # A flow function's source, which a flow's report writes as a JSON string under a "code" key that
@@ -188,7 +189,9 @@ _FLOW_CODE: Final = re.compile(
 )
 FLOW_CODE_LEFT_OUT: Final = "[a flow function's code left out]"
 # A job record's status that says it succeeded ("Transcode success", "Success"): its error is none.
-_SUCCEEDED: Final = re.compile(r"(?<!not[\s_-])\bsuccess(?:ful)?\b", re.IGNORECASE)
+_SUCCEEDED: Final = re.compile(r"\bsuccess(?:ful)?\b", re.IGNORECASE)
+# ... unless the status says it did not ("Not successful", "No success").
+_NOT_SUCCEEDED: Final = re.compile(r"\bnot?[\s-]{1,8}success", re.IGNORECASE)
 # A path in double quotes may hold an apostrophe or an escaped character; in single quotes, not.
 # An escaped quote never opens one, so no two attempts scan the same text: each stops at the next
 # quote that is not escaped, which either closes it or opens the next.
@@ -702,9 +705,15 @@ def _last_part(path: str) -> str:
     return parts[-1] if parts else ""
 
 
+def _succeeded(outcome: str) -> bool:
+    """Whether a job's status says it succeeded."""
+    return _SUCCEEDED.search(outcome) is not None and _NOT_SUCCEEDED.search(outcome) is None
+
+
 def _reduced(line: str) -> str:
     """``line`` without what the README says is never returned: Tdarr's file-record JSON, a node's
-    configuration, a flow function's code, the job, node and worker that wrote it or that it was
+    configuration, a flow function's code that reads as source, the job, node and worker that wrote
+    it or that it was
     sent to, and the folders of any path (only its last part is kept). A path with spaces is found
     only in quotes; unquoted, its folders up to a space may remain."""
     # A held credential the cut would split goes whole, and every held one goes before a path is
@@ -1021,7 +1030,7 @@ def _job_report(
         started=_epoch(record.get("start")) or _iso(name.started),
         ended=_epoch(record.get("end")),
         # A job that succeeded has no error, though its report may name one in passing (#131).
-        error=None if outcome is not None and _SUCCEEDED.search(outcome) else _error(lines),
+        error=None if outcome is not None and _succeeded(outcome) else _error(lines),
         frames=decoded.frames if decoded is not None else None,
         decoded_seconds=decoded.seconds if decoded is not None else None,
         implied_fps=decoded.rate if decoded is not None else None,

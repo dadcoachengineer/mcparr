@@ -1892,6 +1892,8 @@ def test_a_node_name_at_its_length_limit_holding_a_held_value_is_still_left_out(
         ),
         ('"nodeName":"example-nas" cut short', td.NODE_CONFIG_LEFT_OUT),
         ('x "nodeName":"example-nas"', f"x {td.NODE_CONFIG_LEFT_OUT}"),
+        # A "{" after the key is never where the cut starts.
+        ('"nodeName":"example-nas","pathTranslators":[{"server":"/a"}]', td.NODE_CONFIG_LEFT_OUT),
         # From the line's first "{", though an object inside it comes before "nodeName".
         (
             'job-1:Node[example-nas]:{"serverURL":"http://tdarr.example:8266","pathTranslators":'
@@ -1974,6 +1976,9 @@ async def test_a_job_sent_to_a_node_and_worker_names_neither_in_its_result() -> 
         ("Unsuccessful", True),
         ("Not successful", True),
         ("Not-successful", True),
+        ("Not  successful", True),
+        ("No success", True),
+        ("Transcode successful", False),
         (None, True),
     ],
 )
@@ -1991,3 +1996,11 @@ async def test_a_job_that_succeeded_has_no_error(status: str | None, has_error: 
 def test_the_error_field_says_a_successful_job_has_none() -> None:
     description = td.JobReport.model_fields["error"].description or ""
     assert "null for a job whose outcome says it succeeded" in description
+
+
+def test_code_inside_a_line_is_never_taken_for_a_flows_source() -> None:
+    # Only a "code" key that starts its line is a flow's source; this one, which reads as source,
+    # is inside an error object and is kept (its quoted text is shortened as a path would be).
+    [line] = td._lines({"text": 'Flow failed {"code":"// x\\ny"}'})
+    assert td.FLOW_CODE_LEFT_OUT not in line
+    assert line.startswith('Flow failed {"code":')
