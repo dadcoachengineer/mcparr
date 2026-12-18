@@ -158,11 +158,12 @@ Each must be proven by a test.
   supplied something the shape depends on, such as an `@`, digits, mixed case, hex, the start of a
   JWT, a boundary, or its length. Then the rest of that shape may show, never the held value. A held
   value used as a key before an `=` also masks the value after it, as the marker always has. A key
-  of a result that is a field name of the tool's own output model is MCParr's text, not a service's,
-  and is left as it is, and so is a value where that model allows only fixed values (a `Literal` or
-  an enum) and the value is one of them; every other key and every other value is cleaned, a
-  free-text value equal to a fixed one included. A result that is no longer valid once cleaned is
-  not returned. Errors carry the service, instance and HTTP status, never the URL.
+  of a result that the tool's output model names as a field at that place (in the model itself or a
+  model inside it, never as a key of a map) is MCParr's text, not a service's, and is left as it is,
+  and so is a value where that model allows only fixed values (a `Literal` or an enum) and the value
+  is one of them; every other key and every other value is cleaned, a free-text value equal to a
+  fixed one included. A result that is no longer valid once cleaned is not returned. Errors carry
+  the service, instance and HTTP status, never the URL.
 - R5. **Untrusted text is data.** Every free-text value from a service (titles, release names, torrent
   names, announces, log lines) is fenced as `<<untrusted:SERVICE.FIELD>>…<</>>`, its own angle brackets
   escaped, control, zero-width and bidi characters stripped, and its length capped.

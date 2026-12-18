@@ -16,7 +16,7 @@ from mcparr.kinds import KINDS
 from mcparr.kinds import recyclarr as rc
 from mcparr.kinds.recyclarr import RECYCLARR, LastRun, Options, paths
 from mcparr.safety.redact import REDACTED, HeldSecrets
-from mcparr.service import field_names, keep_fixed_values
+from mcparr.service import clean_result
 from mcparr.tools.registry import ToolError
 from mcparr.web import instances as inst
 
@@ -228,9 +228,7 @@ async def test_a_held_word_that_is_a_fixed_value_keeps_the_result_valid(tmp_path
     output = await last_run(logs(tmp_path, server={SERVER_FILE: job()}))
     held = HeldSecrets(["sonarr", "server", "error"])
     original = output.model_dump(mode="json")
-    cleaned = keep_fixed_values(
-        rc.LastRun, original, held.scrub_json(original, fixed=field_names(rc.LastRun))
-    )
+    cleaned = clean_result(rc.LastRun, original, held)
     sync = rc.LastRun.model_validate_json(json.dumps(cleaned)).last_sync
     assert sync is not None
     assert (sync.source, sync.instances[0].service) == ("server", "sonarr")

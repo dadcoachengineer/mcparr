@@ -395,19 +395,16 @@ class HeldSecrets:
         :meth:`scrub_json` walks it."""
         return any(form in dumped for form in self._in_json)
 
-    def scrub_json(self, value: object, *, fixed: frozenset[str] = frozenset()) -> object:
-        """``value``, a JSON value, with every string scrubbed, keys included, except a key that is
-        one of ``fixed``: a field name of the result's own model, which is MCParr's text, not an
-        app's, so a short held value that is a word of it is not a credential there (#143)."""
+    def scrub_json(self, value: object) -> object:
+        """``value``, a JSON value, with every string scrubbed, keys included. A tool's result is
+        cleaned by its schema instead (``service.clean_result``), which keeps MCParr's own text."""
         if isinstance(value, str):
             return self.scrub(value)
         if isinstance(value, list):
-            return [self.scrub_json(v, fixed=fixed) for v in value]
+            return [self.scrub_json(v) for v in value]
         if isinstance(value, dict):
             return {
-                (k if k in fixed else self.scrub(k)) if isinstance(k, str) else k: self.scrub_json(
-                    v, fixed=fixed
-                )
+                self.scrub(k) if isinstance(k, str) else k: self.scrub_json(v)
                 for k, v in value.items()
             }
         return value

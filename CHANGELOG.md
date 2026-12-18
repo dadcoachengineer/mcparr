@@ -5,6 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A field name is kept only where its model puts it** (#149). Since 0.2.3, a key of a result that
+  equals any of the output model's field names was kept wherever it appeared, so a map's key
+  supplied by an app, equal to a field name, was not cleaned of a held value. No tool returns such a
+  map yet. A key is now kept only where the model names it as a field, and a map's keys are always
+  cleaned. Field names and fixed values are now kept in one pass over the result guided by its
+  schema, in place of cleaning everything and putting the fixed values back.
 - **A Tdarr job that was not required has no error** (#150). A job whose outcome is `Not required`,
   Tdarr's outcome when a flow decides a file needs no transcode, never said it succeeded, so
   `tdarr_job` (and the report `tdarr_failed` reads) took its error from a report line that only
