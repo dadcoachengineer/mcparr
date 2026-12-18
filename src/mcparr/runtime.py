@@ -10,6 +10,8 @@ credential is handed out only if every part's source is bound to that instance's
 
 from __future__ import annotations
 
+import dataclasses
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -62,8 +64,13 @@ class Runtime:
     allowed_origins: Allowlist
     bind: Bind
     watched: tuple[Path, ...]
-    # Values held but not handed out: those of disabled instances, and any stored value.
+    # Values held but not handed out: those of disabled instances, any stored value, and old
+    # stored values the credential file still holds (#148).
     also_held: tuple[str, ...] = field(default=(), repr=False)
+    # Every value each instance has now, whatever its source: what a reload compares (#148).
+    held_by_instance: Mapping[str, frozenset[str]] = field(default_factory=dict, repr=False)
+    # Old values that changed while MCParr ran, by instance, held until a time (#148).
+    changed: Mapping[str, Mapping[str, float]] = field(default_factory=dict, repr=False)
 
     def credentials_for(self, instance: str, db: Database) -> dict[str, str] | None:
         """The instance's credential parts if every one is bound to its origin; otherwise None.
@@ -88,7 +95,8 @@ class Runtime:
         it removes from what it sends back. A user name is held too: a password typed in its
         place would otherwise be written back in full by an app that logs a failed login."""
         resolved = (part.value for parts in self.resolved.values() for part in parts.values())
-        return list(dict.fromkeys([*resolved, *self.also_held]))
+        changed = (value for values in self.changed.values() for value in values)
+        return list(dict.fromkeys([*resolved, *self.also_held, *changed]))
 
     def unbound_instances(self, db: Database) -> list[str]:
         """Names of enabled instances whose credential is not yet bound to their origin."""
@@ -137,6 +145,29 @@ def watch_candidates(data_dir: Path) -> tuple[Path, ...]:
     return tuple(dict.fromkeys(paths))
 
 
+def carry_changed(old: Runtime, new: Runtime, *, now: float | None = None) -> Runtime:
+    """``new``, a reload of ``old``, also holding every value an instance had in ``old`` and no
+    longer has, for the configured days from ``now``, with the old values ``old`` still held (#148).
+    Nothing is carried for an instance ``new`` no longer has, or when the days are 0. These are
+    kept in memory only, so a restart drops them: an old stored value is also kept in the
+    credential file, where it already was."""
+    moment = time.time() if now is None else now
+    days = new.config.server.changed_credentials_held_days
+    changed: dict[str, dict[str, float]] = {}
+    if days > 0:
+        until = moment + days * 86_400
+        for instance in new.config.instances:
+            name = instance.name
+            current = new.held_by_instance.get(name, frozenset())
+            entries = {v: u for v, u in old.changed.get(name, {}).items() if u > moment}
+            for value in old.held_by_instance.get(name, frozenset()) - current:
+                entries[value] = until
+            entries = {v: u for v, u in entries.items() if v not in current}
+            if entries:
+                changed[name] = entries
+    return dataclasses.replace(new, changed=changed)
+
+
 def origin_string(url: str) -> str:
     scheme, host, port = origin_of(httpx.URL(url))
     shown = f"[{host}]" if ":" in host else host
@@ -164,6 +195,11 @@ def load_runtime(
     also_held: list[str] = [
         value for parts in credentials.stored.values() for value in parts.values()
     ]
+    if config.server.changed_credentials_held_days > 0:
+        also_held.extend(credentials.retired_until(time.time()))
+    by_instance: dict[str, set[str]] = {
+        name: set(parts.values()) for name, parts in credentials.stored.items()
+    }
     watched: list[Path] = [data_dir / CONFIG_FILE, data_dir / CREDENTIAL_FILE]
     for instance in config.instances:
         parts: dict[str, ResolvedCredential] = {}
@@ -171,13 +207,14 @@ def load_runtime(
             if isinstance(source, FileReference):
                 watched.append(source.file)
             if not instance.enabled:
-                also_held.extend(
-                    _resolve_if_possible(source, instance.name, part, credentials, env)
-                )
+                values = _resolve_if_possible(source, instance.name, part, credentials, env)
+                also_held.extend(values)
+                by_instance.setdefault(instance.name, set()).update(values)
                 continue
             value = resolve_reference(
                 source, instance=instance.name, part=part, credentials=credentials, env=env
             )
+            by_instance.setdefault(instance.name, set()).add(value)
             identity = source_identity(source, instance=instance.name, part=part)
             parts[part] = ResolvedCredential(identity, value)
         if parts:
@@ -191,6 +228,7 @@ def load_runtime(
         bind=bind,
         watched=tuple(dict.fromkeys(watched)),
         also_held=tuple(also_held),
+        held_by_instance={name: frozenset(values) for name, values in by_instance.items()},
     )
 
 

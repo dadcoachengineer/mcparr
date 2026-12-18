@@ -55,6 +55,9 @@ _TEMP_PREFIX: Final = ".credentials."
 _TEMP_NAME: Final = re.compile(r"\.credentials\.[a-z0-9_]{8}")
 DATA_MARKER: Final = "mcparr.db"
 _SHA256_HEX: Final = re.compile(r"[0-9a-f]{64}")
+# The most old values kept for one instance (#148): the ones held longest are dropped first.
+MAX_RETIRED_PER_INSTANCE: Final = 16
+_DAY_SECONDS: Final = 86_400
 
 
 class CredentialError(Exception):
@@ -68,6 +71,13 @@ class CredentialFile:
     install_secret: bytes
     stored: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     mcp_token_sha256: str | None = field(default=None, repr=False)
+    # Old values of stored parts, still held (never handed out) until a time, in seconds since
+    # the epoch, by instance (#148).
+    retired: Mapping[str, Mapping[str, int]] = field(default_factory=dict, repr=False)
+
+    def retired_until(self, now: float) -> list[str]:
+        """Every old stored value still held at ``now``."""
+        return [v for values in self.retired.values() for v, until in values.items() if until > now]
 
     def fingerprint(self, value: str) -> str:
         """An HMAC-SHA256 of a credential value under the install secret, as hex."""
@@ -115,7 +125,31 @@ def _parse(raw: bytes) -> CredentialFile:
         isinstance(token_hash, str) and _SHA256_HEX.fullmatch(token_hash)
     ):
         raise CredentialError("credential file has an invalid MCP token hash")
-    return CredentialFile(secret, {name: dict(parts) for name, parts in stored.items()}, token_hash)
+    return CredentialFile(
+        secret,
+        {name: dict(parts) for name, parts in stored.items()},
+        token_hash,
+        _parse_retired(data.get("retired", {})),
+    )
+
+
+def _parse_retired(data: object) -> dict[str, dict[str, int]]:
+    """The ``retired`` section: by instance, a list of ``{"value": ..., "until": ...}``."""
+    retired: dict[str, dict[str, int]] = {}
+    if not isinstance(data, dict):
+        raise CredentialError("credential file has invalid old credentials")
+    for instance, entries in data.items():
+        if not isinstance(instance, str) or not isinstance(entries, list):
+            raise CredentialError("credential file has invalid old credentials")
+        values: dict[str, int] = {}
+        for entry in entries:
+            value = entry.get("value") if isinstance(entry, dict) else None
+            until = entry.get("until") if isinstance(entry, dict) else None
+            if not isinstance(value, str) or not value or type(until) is not int:
+                raise CredentialError("credential file has invalid old credentials")
+            values[value] = max(until, values.get(value, until))
+        retired[instance] = values
+    return retired
 
 
 def _serialize(credentials: CredentialFile) -> bytes:
@@ -126,6 +160,13 @@ def _serialize(credentials: CredentialFile) -> bytes:
     }
     if credentials.mcp_token_sha256 is not None:
         data["mcp_token_sha256"] = credentials.mcp_token_sha256
+    retired = {
+        name: [{"value": v, "until": u} for v, u in sorted(values.items(), key=lambda e: e[1])]
+        for name, values in credentials.retired.items()
+        if values
+    }
+    if retired:
+        data["retired"] = retired
     return json.dumps(
         data,
         indent=2,
@@ -266,6 +307,45 @@ def _create_exclusive(path: Path, content: bytes) -> CredentialFile:
         ) from None
     _sync_directory(path.parent)
     return read_credential_file(path)
+
+
+def with_retired(
+    credentials: CredentialFile,
+    name: str,
+    values: list[str],
+    *,
+    previous: str | None = None,
+    now: float,
+    days: int,
+) -> CredentialFile:
+    """``credentials`` with ``values``, stored values the instance ``name`` no longer has, held
+    for ``days`` from ``now`` under ``name``, with what it held as ``previous`` before a rename.
+    Expired values are dropped, and every old value of the instance when ``days`` is 0; at most
+    :data:`MAX_RETIRED_PER_INSTANCE` are kept, those held longest. A value it has again (in
+    ``credentials.stored``) is not held as old."""
+    merged = {k: dict(v) for k, v in credentials.retired.items()}
+    entries = merged.pop(name, {})
+    if previous is not None and previous != name:
+        entries = {**merged.pop(previous, {}), **entries}
+    if days > 0:
+        until = int(now) + days * _DAY_SECONDS
+        for value in values:
+            entries[value] = max(until, entries.get(value, until))
+    current = set(credentials.stored.get(name, {}).values())
+    kept = sorted(
+        ((v, u) for v, u in entries.items() if u > now and v not in current and days > 0),
+        key=lambda entry: entry[1],
+        reverse=True,
+    )[:MAX_RETIRED_PER_INSTANCE]
+    if kept:
+        merged[name] = dict(kept)
+    return dataclasses.replace(credentials, retired=merged)
+
+
+def without_retired(credentials: CredentialFile, name: str) -> CredentialFile:
+    """``credentials`` without any old value of the instance ``name``, which is removed."""
+    merged = {k: dict(v) for k, v in credentials.retired.items() if k != name}
+    return dataclasses.replace(credentials, retired=merged)
 
 
 def save_credential_file(data_dir: Path, credentials: CredentialFile) -> None:

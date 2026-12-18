@@ -103,6 +103,30 @@ def test_a_referenced_file_change_triggers_a_reload(harness: Harness, tmp_path: 
     assert harness.applied[-1].resolved["a"]["api_key"].value == "fake-two"
 
 
+def test_a_changed_credential_is_still_held_after_a_reload(
+    harness: Harness, tmp_path: Path
+) -> None:
+    # #148: an app's log can still hold the old value after it changes.
+    key_file = tmp_path / "key"
+    key_file.write_text("fake-one", encoding="utf-8")
+    instance = {
+        "kind": "fakearr",
+        "name": "a",
+        "url": "http://192.0.2.10",
+        "credential": {"api_key": {"file": str(key_file)}},
+    }
+    harness.write({"instances": [instance]})
+    assert harness.reloader.check() is True
+    key_file.write_text("fake-two", encoding="utf-8")
+    assert harness.reloader.check() is True
+    assert harness.applied[-1].resolved["a"]["api_key"].value == "fake-two"
+    assert sorted(harness.applied[-1].held_values()) == ["fake-one", "fake-two"]
+    # A reload that changes nothing else still keeps it.
+    harness.write({"server": {"log_level": "debug"}, "instances": [instance]})
+    assert harness.reloader.check() is True
+    assert sorted(harness.applied[-1].held_values()) == ["fake-one", "fake-two"]
+
+
 def test_a_credential_that_stops_resolving_keeps_the_running_config(harness: Harness) -> None:
     harness.write(
         {

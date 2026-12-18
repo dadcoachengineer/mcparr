@@ -1,6 +1,7 @@
 """Loading the runtime (R6) and the origin binding rule (section 7)."""
 
 import os
+import time
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from mcparr.credentials import (
 from mcparr.db import Database
 from mcparr.runtime import (
     Runtime,
+    carry_changed,
     is_new_data_dir,
     load_runtime,
     origin_string,
@@ -334,3 +336,113 @@ def test_a_disabled_reference_that_does_not_resolve_is_skipped_and_stray_values_
     runtime = load(tmp_path, kinds, tools, {})
     assert runtime.resolved == {}
     assert runtime.held_values() == ["fake-stray-key-0000", "fake-user"]
+
+
+def test_an_old_stored_value_is_held_until_its_time(
+    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    # #148: the credential file's old values, still in time, are held but never handed out.
+    credentials = open_credential_file(tmp_path, create=True)
+    now = int(time.time())
+    save_credential_file(
+        tmp_path,
+        CredentialFile(
+            credentials.install_secret,
+            {},
+            None,
+            {"a": {"fake-old-0001": now + 3600, "fake-expired-0002": now - 1}},
+        ),
+    )
+    write_config(tmp_path, [arr("a", "http://192.0.2.10:8989", {"env": "A_KEY"})])
+    runtime = load(tmp_path, kinds, tools, {"A_KEY": FAKE})
+    assert sorted(runtime.held_values()) == [FAKE, "fake-old-0001"]
+    assert runtime.resolved["a"]["api_key"].value == FAKE
+    # 0 days stops holding the old values kept so far.
+    (tmp_path / "config.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "server": {"changed_credentials_held_days": 0},
+                "instances": [arr("a", "http://192.0.2.10:8989", {"env": "A_KEY"})],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert load(tmp_path, kinds, tools, {"A_KEY": FAKE}).held_values() == [FAKE]
+
+
+def test_each_instance_s_values_are_known_whatever_their_source(
+    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    credentials = open_credential_file(tmp_path, create=True)
+    save_credential_file(
+        tmp_path, CredentialFile(credentials.install_secret, {"gone": {"api_key": "fake-stray"}})
+    )
+    write_config(
+        tmp_path,
+        [
+            arr("a", "http://192.0.2.10:8989", {"env": "A_KEY"}),
+            arr("off", "http://192.0.2.12:7878", {"env": "OFF_KEY"}, enabled=False),
+        ],
+    )
+    runtime = load(tmp_path, kinds, tools, {"A_KEY": FAKE, "OFF_KEY": "fake-off"})
+    assert runtime.held_by_instance == {
+        "a": frozenset({FAKE}),
+        "off": frozenset({"fake-off"}),
+        "gone": frozenset({"fake-stray"}),
+    }
+
+
+def test_a_reload_carries_what_changed_and_drops_it_in_time(
+    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    write_config(
+        tmp_path,
+        [
+            arr("a", "http://192.0.2.10:8989", {"env": "A_KEY"}),
+            arr("b", "http://192.0.2.11:8989", {"env": "B_KEY"}),
+        ],
+    )
+    first = load(tmp_path, kinds, tools, {"A_KEY": "fake-a1", "B_KEY": "fake-b1"})
+    second = carry_changed(
+        first, load(tmp_path, kinds, tools, {"A_KEY": "fake-a2", "B_KEY": "fake-b1"}), now=0.0
+    )
+    assert second.changed == {"a": {"fake-a1": 30 * 86_400}}
+    assert sorted(second.held_values()) == ["fake-a1", "fake-a2", "fake-b1"]
+    assert second.resolved["a"]["api_key"].value == "fake-a2"
+    # A further change keeps the first old value, with its own time.
+    third = carry_changed(
+        second, load(tmp_path, kinds, tools, {"A_KEY": "fake-a3", "B_KEY": "fake-b1"}), now=10.0
+    )
+    assert third.changed == {"a": {"fake-a1": 30 * 86_400, "fake-a2": 10.0 + 30 * 86_400}}
+    # Past its time an old value is dropped; a value the instance has again is not held as old.
+    back = carry_changed(
+        third,
+        load(tmp_path, kinds, tools, {"A_KEY": "fake-a2", "B_KEY": "fake-b1"}),
+        now=30 * 86_400,
+    )
+    assert back.changed == {"a": {"fake-a3": 30 * 86_400 + 30 * 86_400}}
+
+
+def test_a_reload_drops_old_values_of_a_removed_instance_and_with_zero_days(
+    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    write_config(tmp_path, [arr("a", "http://192.0.2.10:8989", {"env": "A_KEY"})])
+    first = load(tmp_path, kinds, tools, {"A_KEY": "fake-a1"})
+    changed = carry_changed(first, load(tmp_path, kinds, tools, {"A_KEY": "fake-a2"}), now=0.0)
+    assert changed.changed == {"a": {"fake-a1": 30 * 86_400}}
+    write_config(tmp_path, [])
+    removed = carry_changed(changed, load(tmp_path, kinds, tools, {}), now=1.0)
+    assert removed.changed == {}
+    assert removed.held_values() == []
+    (tmp_path / "config.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "server": {"changed_credentials_held_days": 0},
+                "instances": [arr("a", "http://192.0.2.10:8989", {"env": "A_KEY"})],
+            }
+        ),
+        encoding="utf-8",
+    )
+    off = carry_changed(changed, load(tmp_path, kinds, tools, {"A_KEY": "fake-a3"}), now=1.0)
+    assert off.changed == {}
+    assert off.held_values() == ["fake-a3"]

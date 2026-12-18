@@ -670,6 +670,23 @@ async def test_a_held_key_across_the_cut_of_a_long_line_leaves_nothing(setup: Se
     assert FAKE_KEY[:5] not in result.content[0].text  # type: ignore[union-attr]
 
 
+async def test_a_changed_credential_s_old_value_is_not_returned(setup: Setup) -> None:
+    # #148: after a credential changes, an app's log can still hold the old value.
+    old = "fake-old-key-0009"
+
+    async def leaky(context: Any, arguments: Any) -> Status:
+        return Status(instance="main", version=None, name=f"login failed with {old}")
+
+    swap(setup, "fakearr_status", run=leaky)
+    runtime = setup.service.runtime
+    setup.service.use(dataclasses.replace(runtime, changed={"main": {old: 4e9}}))
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {"instance": "main"})
+    assert not result.is_error
+    assert old not in json.dumps(result.structured_content)
+    assert old not in result.content[0].text  # type: ignore[union-attr]
+
+
 async def test_a_held_key_in_a_tool_error_is_not_returned(setup: Setup) -> None:
     async def fails(context: Any, arguments: Any) -> Status:
         raise ToolError(f"the app answered: wrong key {FAKE_KEY}")
