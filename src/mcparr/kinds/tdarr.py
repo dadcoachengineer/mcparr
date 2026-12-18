@@ -1122,6 +1122,11 @@ HEALTHY_PAGE: Final = 20
 # would otherwise be skipped; rows already judged cost nothing more than being read.
 PAGE_OVERLAP: Final = 10
 MAX_HEALTHY_PAGES: Final = 10
+NO_HEADWAY: Final = (
+    "the scan made no headway in Tdarr's healthy table: files left it faster than the scan "
+    "could step back over them, or Tdarr returns files checked at the same moment in a "
+    "different order on each read. Call again; if this keeps happening, it is the order"
+)
 MAX_NEW_FILES: Final = 50
 MAX_SUSPECTS: Final = 100
 # Of one file's health-check reports, latest first, at most this many are read to find the latest
@@ -1231,8 +1236,9 @@ class MissingVideo(ToolOutput):
         "read by the next one"
     )
     stopped_by: str | None = Field(
-        description="Why this call stopped early: a request to Tdarr failed, or MCParr could not "
-        "keep what it judged. A later call goes on from that file"
+        description="Why this call stopped early: a request to Tdarr failed, MCParr could not "
+        "keep what it judged, or the scan made no headway in Tdarr's table. A later call goes on "
+        "from where this one stopped"
     )
 
     def text(self) -> str:
@@ -1441,7 +1447,7 @@ class _Scan:
             kept["after"] = self.after
         return kept
 
-    def went_past(self, rows: list[dict[str, Any]], start: int) -> bool:
+    def went_past(self, rows: list[object], start: int) -> bool:
         """Whether the page read from ``start`` may begin below rows this pass has not read: more
         files left the table above it than the overlap covers. Rows are newest first, so the page
         is safe to read on from when it holds the last row the pass went past (every row not yet
@@ -1454,9 +1460,11 @@ class _Scan:
         if self.after is not None and any(_mark(r) == self.after for r in rows):
             return False
         last = self.last
-        return last is None or not any((d := _check_date(r)) is not None and d > last for r in rows)
+        return last is None or not any(
+            isinstance(r, dict) and (d := _check_date(r)) is not None and d > last for r in rows
+        )
 
-    def passed(self, row: dict[str, Any], date: int | None) -> None:
+    def passed(self, row: object, date: int | None) -> None:
         """Note that the pass went past ``row``, checked at ``date`` if it has one."""
         self.offset += 1
         self.after = _mark(row)
@@ -1464,11 +1472,11 @@ class _Scan:
             self.last = date
 
 
-def _mark(row: dict[str, Any]) -> str:
+def _mark(row: object) -> str:
     """A fixed-length mark for a row of the healthy table: a hash of its key, the file's path
-    (Tdarr keys every file record by it), or of the whole row if it has none. Only the mark is
-    kept, never the path."""
-    key = row.get("_id")
+    (Tdarr keys every file record by it), or of the whole row if it has none or is not an object.
+    Only the mark is kept, never the path."""
+    key = row.get("_id") if isinstance(row, dict) else None
     source = key if isinstance(key, str) else json.dumps(row, sort_keys=True, default=str)
     return hashlib.sha256(source.encode("utf-8", "surrogatepass")).hexdigest()[:32]
 
@@ -1506,6 +1514,7 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
     state = await memory.read(_SCAN_KEY)
     through = _check_date({"lastHealthCheckDate": _obj(state.get(_SCAN_KEY)).get("through")})
     scan = _pass_of((await memory.read(_PROGRESS_KEY)).get(_PROGRESS_KEY))
+    began = scan.offset
     judged_now = unreadable = counted = 0
     failure: str | None = None
     sent = [1]
@@ -1531,14 +1540,20 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
                 break
             total = _count(answer.get("totalCount"))
             listed = as_list(answer.get("array"), KIND, instance)
-            rows = [r for r in listed if isinstance(r, dict)]
-            if scan.went_past(rows, start):
+            if scan.went_past(listed, start):
                 # Step back a page; rows already judged cost nothing.
                 scan.offset = max(0, start - HEALTHY_PAGE + PAGE_OVERLAP)
                 continue
             scan.offset = start
             stopped = False
-            for row in rows:
+            for row in listed:
+                if not isinstance(row, dict):
+                    # Not a file record: passed and counted, as a row with no id or date is.
+                    if scan.offset >= counted:
+                        unreadable += 1
+                        counted = scan.offset + 1
+                    scan.passed(row, None)
+                    continue
                 date = _check_date(row)
                 if scan.newest is None and date is not None:
                     scan.newest = date
@@ -1590,6 +1605,8 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
                 break
     finally:
         await client.aclose()
+    if failure is None and not scan.done and judged_now == 0 and scan.offset <= began:
+        failure = NO_HEADWAY
     try:
         if scan.done:
             done: dict[str, object] = {_PROGRESS_KEY: {}}

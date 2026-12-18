@@ -841,3 +841,98 @@ async def test_a_changing_table_is_still_read_whole(seed: int) -> None:
         if row_["footprintId"] and row_["lastHealthCheckDate"]:
             kept = json.loads(memory.kept[f"file:{row_['footprintId']}"])
             assert kept["date"] == row_["lastHealthCheckDate"]
+
+
+@pytest.mark.parametrize("block", [10, 25])
+async def test_a_run_of_items_that_are_not_rows_does_not_stop_the_scan(block: int) -> None:
+    tdarr = many(80)
+    tdarr.rows[30:30] = [None] * block
+    memory = DictMemory()
+    first, _ = await scan(tdarr, memory, files=50)
+    assert first.rows_unreadable == block
+    for _ in range(4):
+        found, _ = await scan(tdarr, memory, files=50)
+        if found.scan_complete:
+            break
+    else:
+        pytest.fail("the scan did not complete")
+    assert found.judged == 80
+
+
+async def test_a_page_with_a_later_check_is_read_on_from_when_the_last_row_left() -> None:
+    tdarr, memory = many(40), DictMemory()
+    await scan(tdarr, memory, files=20)
+    del tdarr.rows[19]
+    tdarr.pages.clear()
+    found, _ = await scan(tdarr, memory, files=50)
+    assert tdarr.pages[0] == (10, td.HEALTHY_PAGE)
+    assert (0, td.HEALTHY_PAGE) not in tdarr.pages
+    # The file that left is still counted until a suspect check finds it gone.
+    assert (found.scan_complete, found.judged_now, found.stopped_by) == (True, 20, None)
+
+
+def tied(tdarr: FakeTdarr, first: int, end: int) -> None:
+    for row_ in tdarr.rows[first:end]:
+        row_["lastHealthCheckDate"] = 1765999000000
+
+
+async def test_the_last_row_is_found_by_its_key_when_its_other_fields_change() -> None:
+    tdarr, memory = many(40), DictMemory()
+    tied(tdarr, 5, 30)
+    await scan(tdarr, memory, files=20)
+    tdarr.rows[19]["file"] = "/media/shows/Example Show/renamed.mkv"
+    tdarr.pages.clear()
+    await scan(tdarr, memory, files=50)
+    assert tdarr.pages[0] == (10, td.HEALTHY_PAGE)
+    assert (0, td.HEALTHY_PAGE) not in tdarr.pages
+
+
+async def test_rows_without_a_key_are_told_apart() -> None:
+    tdarr, memory = many(40), DictMemory()
+    tied(tdarr, 5, 40)
+    for row_ in tdarr.rows:
+        del row_["_id"]
+    assert len({td._mark(r) for r in tdarr.rows}) == 40
+    await scan(tdarr, memory, files=20)
+    # The last row passed leaves: no other row without a key stands in for it.
+    del tdarr.rows[19]
+    tdarr.pages.clear()
+    await scan(tdarr, memory, files=50)
+    assert tdarr.pages[:2] == [(10, td.HEALTHY_PAGE), (0, td.HEALTHY_PAGE)]
+
+
+async def test_a_call_that_makes_no_headway_says_so() -> None:
+    # Tdarr returning files checked at the same moment in a new order on each read: the scan
+    # never takes a page it cannot place, and says why it did not get on.
+    tdarr = many(200)
+    tied(tdarr, 0, 200)
+    order = random.Random(7)  # noqa: S311 - a repeatable test order, not a secret
+    handle = tdarr.handle
+
+    def shuffled(request: httpx.Request) -> httpx.Response:
+        if request.url.path == TABLES:
+            order.shuffle(tdarr.rows)
+        return handle(request)
+
+    tdarr.handle = shuffled  # type: ignore[method-assign]
+    memory = DictMemory()
+    for _ in range(20):
+        found, _ = await scan(tdarr, memory, files=50)
+        assert found.scan_complete is False
+        if found.judged_now == 0:
+            break
+        assert found.stopped_by is None
+    else:
+        pytest.fail("the scan kept judging")
+    assert found.stopped_by == td.NO_HEADWAY
+
+
+async def test_a_call_that_moves_on_over_files_already_judged_has_nothing_to_say() -> None:
+    tdarr, memory = many(300), DictMemory()
+    for row_ in tdarr.rows:
+        memory.kept[f"file:{row_['footprintId']}"] = json.dumps(
+            {"date": row_["lastHealthCheckDate"], "frames": 1, "reason": None}
+        )
+    found, _ = await scan(tdarr, memory, files=50)
+    assert (found.judged_now, found.scan_complete, found.stopped_by) == (0, False, None)
+    assert kept_progress(memory)["offset"] > 0
