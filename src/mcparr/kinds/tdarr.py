@@ -1257,7 +1257,8 @@ class MissingVideo(ToolOutput):
     stopped_by: str | None = Field(
         description="Why this call stopped early: a request to Tdarr failed, MCParr could not "
         "keep what it judged, or the scan made no headway in Tdarr's table. A later call goes on "
-        "from where this one stopped"
+        "from where this one stopped. Also set, with the scan complete, when checking a suspect "
+        "failed (the rest are listed unchecked) or a gone suspect could not be forgotten"
     )
 
     def text(self) -> str:

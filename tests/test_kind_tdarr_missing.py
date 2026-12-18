@@ -929,6 +929,9 @@ def answering(answer: httpx.Response) -> FakeTdarr:
         "/media/./a.mkv",
         "C:a.mkv",
         "/a\nb",
+        "C:\\Media\\..\\a.mkv",
+        "\\\\nas\\share\\..\\a.mkv",
+        "C:\\Media\\.\\a.mkv",
         "/a\x7fb",
         "/a\x85b",
         "/a\x9fb",
@@ -1634,3 +1637,30 @@ async def test_an_earlier_failure_is_the_one_reported_over_a_lookups() -> None:
     found, _ = await scan(tdarr, memory)
     assert found.stopped_by is not None
     assert "keeps no more" in found.stopped_by
+
+
+@pytest.mark.parametrize("failing", ["listing", "report"])
+async def test_no_lookup_is_sent_once_judging_a_file_failed(failing: str) -> None:
+    tdarr, memory = FakeTdarr(), DictMemory()
+    tdarr.file("fp-a", 1766000000000, ok(8206, 1306.05), streams=TAGGED)
+    await scan(tdarr, memory)
+    tdarr.lookups.clear()
+    tdarr.rows.insert(0, row("fp-new", 1767000000000, streams=TAGGED))
+    if failing == "listing":
+        tdarr.bad_listing["fp-new"] = 503
+        tdarr.jobs["fp-new"] = []
+    else:
+        tdarr.jobs["fp-new"] = [Job(ok(8206, 1306.05).text, fail=503)]
+    found, _ = await scan(tdarr, memory)
+    assert tdarr.lookups == []
+    assert [s.footprint_id for s in found.suspects] == ["fp-a"]
+    assert found.stopped_by is not None
+
+
+@pytest.mark.parametrize("bad", ["\\\\nas\\share\\..\\a.mkv", "C:\\Media\\.\\a.mkv"])
+async def test_a_backslash_path_with_a_dot_part_is_not_kept(bad: str) -> None:
+    tdarr, memory = FakeTdarr(), DictMemory()
+    tdarr.file("fp-a", 1766000000000, ok(8206, 1306.05), streams=TAGGED)
+    tdarr.rows[0]["_id"] = bad
+    await scan(tdarr, memory)
+    assert json.loads(memory.kept["file:fp-a"])["path"] is None
