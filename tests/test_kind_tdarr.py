@@ -1982,7 +1982,7 @@ async def test_a_job_sent_to_a_node_and_worker_names_neither_in_its_result() -> 
         ("Notsuccessful", True),
         ("Successfully transcoded", False),
         ("Successes", True),
-        ("Piano success", False),
+        ("Casino success", False),
         ("Transcode successful", False),
         (None, True),
     ],
