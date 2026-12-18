@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import anyio
+import anyio.lowlevel
 import httpx
 import httpx2
 import pytest
@@ -557,11 +558,12 @@ class _Streaming:
 
 
 async def _open_stream(
-    harness: Harness, change: Any, *, after: int = 3, ends: bool = True
+    harness: Harness, change: Any, *, after: int = 3, ends: bool = True, slow: bool = False
 ) -> list[MutableMapping[str, Any]]:
     """Run a stream on ``harness``'s app, call ``change`` once ``after`` chunks are out, and
     return what reached the client by the time the app returns (or 2 s pass). With ``ends``,
-    the app must return by itself, its handler stopped at the next chunk."""
+    the app must return by itself, its handler stopped at the next chunk. With ``slow``, the
+    client's send yields first, as a send waiting on a slow reader does."""
     fake = _Streaming()
     harness.app.manager = fake  # type: ignore[assignment]
     sent: list[MutableMapping[str, Any]] = []
@@ -571,6 +573,8 @@ async def _open_stream(
         raise AssertionError  # pragma: no cover
 
     async def send(message: MutableMapping[str, Any]) -> None:
+        if slow:
+            await anyio.lowlevel.checkpoint()
         sent.append(message)
         if fake.chunks == after:
             change()
@@ -591,23 +595,28 @@ def _rotate(harness: Harness) -> None:
     harness.runtime = load(harness.data_dir)
 
 
-async def test_an_open_stream_ends_when_its_token_is_replaced(harness: Harness) -> None:
-    # #12: a stream opened before a rotation does not go on serving the old token.
-    sent = await _open_stream(harness, lambda: _rotate(harness))
+@pytest.mark.parametrize("slow", [False, True])
+async def test_an_open_stream_ends_when_its_token_is_replaced(harness: Harness, slow: bool) -> None:
+    # #12: a stream opened before a rotation does not go on serving the old token. Its last
+    # message reaches the client even when the send yields (it is sent before the cancel).
+    sent = await _open_stream(harness, lambda: _rotate(harness), slow=slow)
     bodies = [m for m in sent if m["type"] == "http.response.body"]
     assert [m["body"] for m in bodies] == [b"event\n"] * 3 + [b""]
     assert bodies[-1]["more_body"] is False
 
 
 async def test_an_open_stream_ends_when_the_transport_is_switched_off(
-    harness: Harness, tmp_path: Path
+    harness: Harness, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     def switch_off() -> None:
         write_config(tmp_path, {"http_transport": {"enabled": False}})
         harness.runtime = load(tmp_path)
 
+    caplog.set_level(logging.WARNING, logger="mcparr.http")
     sent = await _open_stream(harness, switch_off)
     assert sent[-1] == {"type": "http.response.body", "body": b"", "more_body": False}
+    lines = [r.getMessage() for r in caplog.records if r.name == "mcparr.http"]
+    assert lines == ["request refused: MCP transport switched off while a response was open"]
 
 
 async def test_an_open_stream_goes_on_while_its_token_stands(harness: Harness) -> None:

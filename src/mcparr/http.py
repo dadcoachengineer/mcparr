@@ -13,8 +13,8 @@ Every request passes, in this order:
 
 Paths outside the URL base are not found. The allowlists and the token are read from the running
 configuration on every request, so a reload applies at once. An MCP response still open (a client's
-event stream) ends at the next message it would carry once the token it was let in with is
-replaced or the transport is switched off (#12).
+event stream) ends at the next message it would carry if by then the token it was let in with
+has been replaced or the transport is switched off (#12).
 """
 
 from __future__ import annotations
@@ -143,8 +143,9 @@ class HttpApp:
     async def _serve_mcp(
         self, scope: Scope, receive: Receive, send: Send, runtime: Runtime
     ) -> None:
-        """The MCP request, ended at its next message once the token it was let in with is no
-        longer the token (or the transport is switched off): a stream opened before a rotation
+        """The MCP request, ended at its next message if by then the token it was let in with is no
+        longer the token (or the transport is off; one switched off and on again between two
+        messages is not noticed): a stream opened before a rotation
         does not go on serving the old token (#12). The MCP SDK's event streams carry a ping every
         15 seconds (sse-starlette's default), so even a quiet one ends within that."""
         admitted = runtime.credentials.mcp_token_sha256
