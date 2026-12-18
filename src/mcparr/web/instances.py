@@ -137,9 +137,23 @@ def _dump(config: Config) -> bytes:
     return (header + text).encode("utf-8")
 
 
+CHANGED_SINCE_LOADED: Final = "config.yaml changed since this page loaded; reload it"
+
+
+def ensure_unchanged(data_dir: Path, previous: bytes) -> None:
+    """Refuse a change planned against ``previous`` if ``config.yaml`` no longer holds it: a hand
+    edit since the page, or the change, read it would otherwise be lost (#23)."""
+    if read_config_bytes(data_dir) != previous:
+        raise InstanceError(409, CHANGED_SINCE_LOADED)
+
+
 def write_config(data_dir: Path, config: Config, previous: bytes) -> bytes:
-    """Write ``config`` atomically, keeping ``previous`` as the backup. Returns the new bytes."""
+    """Write ``config`` atomically, keeping ``previous`` as the backup. Returns the new bytes.
+
+    The file is read again just before it is replaced, and the write refused if it no longer
+    holds ``previous`` (#23), so the backup is the file as it was on disk."""
     raw = _dump(config)
+    ensure_unchanged(data_dir, previous)
     path = data_dir / CONFIG_FILE
     if path.is_symlink():
         # Write the file the link names, so the link (a mounted config, say) stays in place.
@@ -551,6 +565,8 @@ def plan_save(
     config = _with_instances(ws, entries)
     instance = next(i for i in config.instances if i.name == draft.entry["name"])
     stored = _stored_values(instance, draft, previous, ws)
+    moment = time.time() if now is None else now
+    days = config.server.changed_credentials_held_days
     final = ws.credentials
     if previous is not None and previous != instance.name:
         final = with_stored(final, previous, {})
@@ -561,10 +577,19 @@ def plan_save(
         instance.name,
         [value for value in had.values() if value not in stored.values()],
         previous=previous,
-        now=time.time() if now is None else now,
-        days=config.server.changed_credentials_held_days,
+        now=moment,
+        days=days,
     )
-    interim = _merged(ws.credentials, instance.name, stored)
+    # The interim file already holds each value it replaces, so the old value is still removed
+    # from answers whatever step fails after it is written (R4).
+    current = ws.credentials.stored.get(instance.name, {})
+    interim = with_retired(
+        _merged(ws.credentials, instance.name, stored),
+        instance.name,
+        [value for part, value in current.items() if stored.get(part, value) != value],
+        now=moment,
+        days=days,
+    )
     if not (fits(interim) and fits(final)):
         raise InstanceError(422, "the credential file would be too large: store shorter values")
     old_identities = _all_stored_identities(ws, before) if before is not None else set()
@@ -591,8 +616,8 @@ def plan_delete(ws: Workspace, name: str) -> Change:
     entries = _documents(ws.config)
     del entries[index]
     config = _with_instances(ws, entries)
-    removed = tuple(sorted(_all_stored_identities(ws, old)))
     credentials = without_retired(with_stored(ws.credentials, name, {}), name)
+    removed = tuple(sorted(_all_stored_identities(ws, old)))
     return Change(config, ws.credentials, credentials, None, (), removed)
 
 
