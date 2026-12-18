@@ -767,7 +767,7 @@ def test_a_value_docker_split_into_two_partial_messages_leaves_no_part() -> None
         assert part not in text
 
 
-def test_partial_frames_are_joined_per_stream_without_the_later_times() -> None:
+def test_partial_frames_are_joined_per_stream_in_the_place_of_their_first_part() -> None:
     content = (
         frame(1, STAMP_A + b"hello ")
         + frame(2, STAMP_A + b"an error\n")
@@ -777,8 +777,8 @@ def test_partial_frames_are_joined_per_stream_without_the_later_times() -> None:
     )
     lines = dk.parse_logs(content, False, 100)
     assert [(ln.stream, ln.time, ln.text) for ln in lines] == [
-        ("stderr", "2026-12-16T10:00:00Z", "<<untrusted:docker.log.line>>an error<</>>"),
         ("stdout", "2026-12-16T10:00:00Z", "<<untrusted:docker.log.line>>hello world<</>>"),
+        ("stderr", "2026-12-16T10:00:00Z", "<<untrusted:docker.log.line>>an error<</>>"),
         ("stdout", "2026-12-16T10:00:00Z", "<<untrusted:docker.log.line>>next<</>>"),
         ("stderr", "2026-12-16T10:00:00Z", "<<untrusted:docker.log.line>>cut off<</>>"),
     ]
@@ -835,3 +835,28 @@ def test_a_health_output_docker_cut_in_a_value_loses_its_first_part(split: int) 
 def test_a_health_output_docker_did_not_cut_is_left_whole() -> None:
     output = f"login failed for {HELD_PASSWORD[:5]}..."
     assert check(output) == f"<<untrusted:docker.health.output>>{output}<</>>"
+
+
+# A value with 2-byte characters: a byte cut can fall inside one, leaving U+FFFD at the cut.
+NON_ASCII_PASSWORD = "fakeSecrÿtPässwörd0"
+
+
+def test_a_health_output_docker_cut_inside_a_character_loses_the_values_start() -> None:
+    value = NON_ASCII_PASSWORD.encode()
+    split = value.index("ÿ".encode()) + 1  # inside ÿ
+    run = ("0123456789abcdef" * 300)[: dk.MAX_HEALTH_OUTPUT_BYTES - split - 1]
+    output = f"{run} {value[:split].decode('utf-8', 'replace')}..."
+    entry = {"End": "2026-12-16T10:00:00Z", "ExitCode": 1, "Output": output}
+    with holding(HeldSecrets([NON_ASCII_PASSWORD])):
+        _, _, [found] = dk._health({"Status": "unhealthy", "Log": [entry]})
+    assert found.output == f"<<untrusted:docker.health.output>>{REDACTED} {REDACTED}...<</>>"
+
+
+@pytest.mark.parametrize("tty", [False, True])
+def test_a_first_line_cut_inside_a_character_loses_the_values_end(tty: bool) -> None:
+    value = NON_ASCII_PASSWORD.encode()
+    rest = STAMP_A + value[value.index("ÿ".encode()) + 1 :] + b" end\n"
+    body = rest if tty else frame(1, rest)
+    with holding(HeldSecrets([NON_ASCII_PASSWORD])):
+        [line] = dk.parse_logs(body, tty, 10)
+    assert line.text == f"<<untrusted:docker.log.line>>{REDACTED} end<</>>"

@@ -1829,3 +1829,28 @@ def test_a_held_value_across_the_line_cut_leaves_no_part_of_it(split: int) -> No
         reduced = td._reduced(head + FAKE_KEY)
     assert reduced.endswith(f"x-api-key {REDACTED}")
     assert FAKE_KEY[:3] not in reduced
+
+
+@pytest.mark.parametrize(
+    ("value", "line"),
+    [
+        ("P@ss!/word/2024x", "login with P@ss!/word/2024x failed"),
+        ("P@ss!/word/2024x", 'login with "P@ss!/word/2024x" failed'),
+        ("fake+/Tok/en00==", "token fake+/Tok/en00== refused"),
+        ("/fake/secret/pw1", "password /fake/secret/pw1 refused"),
+    ],
+)
+def test_a_held_value_goes_before_a_path_in_it_is_shortened(value: str, line: str) -> None:
+    # GHSA-g586-q6f4-wwfc: shortening a path first would leave a part of the value.
+    with holding(HeldSecrets([value])):
+        [reduced] = td._lines({"text": line})
+    assert REDACTED in reduced
+    for part in {value[:3], value[-3:], *[p for p in value.split("/") if len(p) >= 3]}:
+        assert part not in reduced
+
+
+def test_a_held_value_goes_before_a_worker_files_folders_are() -> None:
+    with holding(HeldSecrets(["/fake/secret/pw1"])):
+        assert (
+            td._file_name("/fake/secret/pw1") == f"<<untrusted:tdarr.worker.file>>{REDACTED}<</>>"
+        )

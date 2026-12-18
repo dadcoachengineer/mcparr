@@ -21,8 +21,8 @@ its payload. MCParr tells them apart by the inspection's ``Config.Tty``, not by 
 ``Content-Type``. A log is split into lines at ``\n`` only, and only the last lines asked for are
 built, each cut to ``MAX_LINE_BYTES`` before it is read, so a body of other separators (a progress
 bar's ``\r``) or one huge line costs no more than its size. Docker splits a line longer than 16 KiB
-into partial messages, each with its own time: in frames, one is joined to the next frame of its
-stream again. The parsing runs in a worker thread.
+into partial messages, each written on its own, with a time and no ``\n``: in frames, one is joined
+to the next frame of its stream again. The parsing runs in a worker thread.
 The specification says logs work with the ``json-file`` and ``journald`` logging drivers.
 Every log line is redacted and fenced.
 """
@@ -553,22 +553,22 @@ class _Partial:
 
     parts: list[bytes]
     size: int
-    first: bool
 
 
 def parse_logs(content: bytes, tty: bool, count: int) -> list[LogLine]:
     """The last ``count`` lines of a log answer, oldest first.
 
     Docker splits a line longer than its 16 KiB buffer (moby daemon/logger/copier.go) into partial
-    messages, and writes each on its own with its time and no ``\n``
+    messages, and writes each on its own, with the line's time and no ``\n``
     (api/server/httputils/write_log_stream.go). In frames, such a frame is joined to the next of
-    its stream, less its time, so a value is never cut by Docker where MCParr shows it. With a TTY,
-    the rest follows on the same line, past what is read of it."""
+    its stream, less its time, so a value is never cut by Docker where MCParr shows it; the line
+    keeps the place of its first part. With a TTY, the rest follows on the same line, past what is
+    read of it."""
     if tty:
         raws, firsts = _pieces(content, count)
         return [_line(None, raw, first=f) for raw, f in zip(raws, firsts, strict=True)]
     keep = MAX_LINE_BYTES + 4 * held_margin()
-    kept: deque[tuple[Stream, bytes, bool]] = deque(maxlen=count)
+    kept: deque[tuple[Stream, bytes | _Partial, bool]] = deque(maxlen=count)
     split: dict[Stream, _Partial] = {}
     seen: set[Stream] = set()
     for stream, payload in frames(content):
@@ -583,16 +583,17 @@ def parse_logs(content: bytes, tty: bool, count: int) -> list[LogLine]:
             if not newline:
                 split[stream] = partial
                 continue
-            kept.append((stream, b"".join(partial.parts), partial.first))
         raws, firsts = _pieces(payload, count)
         flags = [first and f for f in firsts]
+        lines: list[bytes | _Partial] = list(raws)
         if raws and not payload.endswith(b"\n"):
-            split[stream] = _Partial([raws[-1]], len(raws[-1]), flags[-1])
-            raws, flags = raws[:-1], flags[:-1]
-        kept.extend((stream, raw, f) for raw, f in zip(raws, flags, strict=True))
-    for stream, partial in split.items():
-        kept.append((stream, b"".join(partial.parts), partial.first))
-    return [_line(stream, raw, first=f) for stream, raw, f in kept]
+            split[stream] = _Partial([raws[-1]], len(raws[-1]))
+            lines[-1] = split[stream]
+        kept.extend((stream, line, f) for line, f in zip(lines, flags, strict=True))
+    return [
+        _line(stream, b"".join(line.parts) if isinstance(line, _Partial) else line, first=f)
+        for stream, line, f in kept
+    ]
 
 
 def _fit(lines: list[LogLine]) -> tuple[list[LogLine], bool]:

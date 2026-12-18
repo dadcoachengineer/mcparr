@@ -53,7 +53,7 @@ from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.fence import clean_text
-from mcparr.safety.redact import REDACTED, redact
+from mcparr.safety.redact import REDACTED, redact, scrub_held
 from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "autobrr"
@@ -144,11 +144,17 @@ def _scrub(value: str, secrets: Iterable[str]) -> str:
 def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]:
     secrets = list(secrets)
     texts = (v for v in (value if isinstance(value, list) else []) if isinstance(v, str))
-    # In this order: invisible characters out, so none can split a secret; each secret out of the
-    # raw text, whole, whatever its shape (a proxy URL); then the redactor, so an address or a URL
-    # is masked whole before a host name in it is; then what still looks like a host name.
+    # In this order: the credentials MCParr holds, before anything changes the text; invisible
+    # characters out, so none can split a secret; each secret out of the raw text, whole,
+    # whatever its shape (a proxy URL); then the redactor (held values again, as cleaned), so an
+    # address or a URL is masked whole before a host name in it is; then what still looks like a
+    # host name.
     found = (
-        message(KIND, field, _HOST.sub(REDACTED_HOST, redact(_scrub(clean_text(v), secrets))))
+        message(
+            KIND,
+            field,
+            _HOST.sub(REDACTED_HOST, redact(_scrub(clean_text(scrub_held(v)), secrets))),
+        )
         for v in texts
     )
     return [error for error in found if error is not None][:MAX_ERRORS]

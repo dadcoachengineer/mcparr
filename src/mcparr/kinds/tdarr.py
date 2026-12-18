@@ -76,7 +76,7 @@ from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety.fence import fence
-from mcparr.safety.redact import cut_held, redact
+from mcparr.safety.redact import cut_held, redact, scrub_held
 from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_STRING_LENGTH,
@@ -248,7 +248,7 @@ def _file_name(value: object) -> str | None:
     """The last part of a worker's file path: its folders are never reported."""
     if not isinstance(value, str):
         return None
-    return text(KIND, "worker.file", re.split(r"[/\\]", value)[-1])
+    return text(KIND, "worker.file", re.split(r"[/\\]", scrub_held(value))[-1])
 
 
 # --- nodes
@@ -687,8 +687,10 @@ def _reduced(line: str) -> str:
     """``line`` without what the README says is never returned: Tdarr's file-record JSON, the
     job, node and worker that wrote it, and the folders of any path (only its last part is kept).
     A path with spaces is found only in quotes; unquoted, its folders up to a space may remain."""
-    # A held credential the cut would split goes whole (GHSA-g586-q6f4-wwfc).
-    line = _FILE_RECORD.sub("[Tdarr's file record left out]", cut_held(line, MAX_LINE_CHARS))
+    # A held credential the cut would split goes whole, and every held one goes before a path is
+    # shortened, which could break one up (GHSA-g586-q6f4-wwfc).
+    line = scrub_held(cut_held(line, MAX_LINE_CHARS))
+    line = _FILE_RECORD.sub("[Tdarr's file record left out]", line)
     line = _WRITER.sub("", line)
     line = _NAMED.sub(r"\1[]", line)
     line = _DOUBLE_QUOTED_PATH.sub(lambda m: f'"{_last_part(m[1])}"', line)

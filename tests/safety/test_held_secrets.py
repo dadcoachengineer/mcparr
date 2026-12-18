@@ -16,6 +16,7 @@ from mcparr.safety.redact import (
     held_margin,
     holding,
     redact,
+    scrub_held,
     trim_held,
 )
 
@@ -241,3 +242,18 @@ def test_a_value_that_does_not_cross_the_cut_hides_none_that_does() -> None:
     alpha, bravo = "fake-alpha-key1", "key1-bravo-fake-value-22"
     text = "pre fake-alpha-key1-bravo-fake-value-22 end"
     assert HeldSecrets([alpha, bravo]).cut(text, text.index("bravo") + 6) == f"pre {REDACTED}"
+
+
+def test_a_trim_reaches_past_the_unreadable_bytes_of_a_cut_character() -> None:
+    held = HeldSecrets(["fakeSecrÿtPässwörd0"])
+    assert held.trim_end("x fakeSecr\ufffd", least=1) == f"x {REDACTED}"
+    assert held.trim_start("\ufffd\ufffdtPässwörd0 x", least=3) == f"{REDACTED} x"
+    # Unreadable bytes with no part of a value beside them stay as they are.
+    assert held.trim_end("x abc\ufffd", least=1) == "x abc\ufffd"
+    assert held.trim_start("\ufffdzzz x", least=3) == "\ufffdzzz x"
+
+
+def test_scrub_held_applies_only_while_holding() -> None:
+    assert scrub_held(f"a {PLAIN} b") == f"a {PLAIN} b"
+    with holding(HeldSecrets([PLAIN])):
+        assert scrub_held(f"a {PLAIN} b") == f"a {REDACTED} b"

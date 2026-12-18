@@ -224,6 +224,10 @@ def _forms(value: str) -> set[str]:
     return {f for form in escaped for f in (form, form.upper(), form.lower()) if f}
 
 
+# What a decoder writes for bytes it cannot read, as a cut inside a character leaves them.
+_UNREADABLE: Final = "\ufffd"
+
+
 class HeldSecrets:
     """The values of the credentials MCParr holds, removed from everything it sends back
     (GHSA-g586-q6f4-wwfc). Not their shape: the values themselves, whatever they look like."""
@@ -284,30 +288,34 @@ class HeldSecrets:
     def trim_start(self, text: str, *, least: int) -> str:
         """``text`` without a first part, ``least`` characters or longer, that is the end of a
         held value: what is left of a value when text was cut, out of sight, before it began."""
-        if self._pattern is None or len(text) < least:
+        # A cut inside a character of the value leaves its bytes as U+FFFD before the rest.
+        rest = text.lstrip(_UNREADABLE)
+        if self._pattern is None or len(rest) < least:
             return text
-        head, size = text[:least], 0
+        head, size = rest[:least], 0
         for form in self._forms:
             at = form.find(head, 1)
             while at != -1:
-                if len(form) - at > size and text.startswith(form[at:]):
+                if len(form) - at > size and rest.startswith(form[at:]):
                     size = len(form) - at
                 at = form.find(head, at + 1)
-        return REDACTED + text[size:] if size else text
+        return REDACTED + rest[size:] if size else text
 
     def trim_end(self, text: str, *, least: int) -> str:
         """``text`` without a last part, ``least`` characters or longer, that is the start of a
         held value: what is left of a value when text was cut, out of sight, after it ended."""
-        if self._pattern is None or len(text) < least:
+        # A cut inside a character of the value leaves its bytes as U+FFFD after the start.
+        rest = text.rstrip(_UNREADABLE)
+        if self._pattern is None or len(rest) < least:
             return text
-        tail, size = text[-least:], 0
+        tail, size = rest[-least:], 0
         for form in self._forms:
             at = form.find(tail)
             while at != -1:
-                if size < at + least < len(form) and text.endswith(form[: at + least]):
+                if size < at + least < len(form) and rest.endswith(form[: at + least]):
                     size = at + least
                 at = form.find(tail, at + 1)
-        return text[:-size] + REDACTED if size else text
+        return rest[:-size] + REDACTED if size else text
 
     def appears_in(self, dumped: str) -> bool:
         """Whether a held value may appear in ``dumped``, a JSON text: a quick check before
@@ -354,6 +362,14 @@ def cut_held(text: str, limit: int) -> str:
     value the cut would split is replaced whole (see :meth:`HeldSecrets.cut`)."""
     held = _HELD.get()
     return held.cut(text, limit) if held is not None else text[:limit]
+
+
+def scrub_held(text: str) -> str:
+    """During a tool call, ``text`` with every held value replaced by the marker: for service
+    text that is rewritten (paths shortened, characters removed) before :func:`redact` sees it,
+    so no rewrite can break up a value first."""
+    held = _HELD.get()
+    return held.scrub(text) if held is not None else text
 
 
 def trim_held(text: str, *, start: bool = False, end: bool = False, least: int = 1) -> str:

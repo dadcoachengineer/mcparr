@@ -11,9 +11,11 @@ from kind_harness import FAKE_KEY, call, dumped, tool
 from pydantic import ValidationError
 
 from mcparr.kinds import KINDS
+from mcparr.kinds import autobrr as ab
 from mcparr.kinds.autobrr import AUTOBRR, REQUESTS
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.safety.redact import REDACTED, HeldSecrets, holding
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -573,3 +575,21 @@ async def test_the_probe_reads_the_version_from_config_only() -> None:
     await client.aclose()
     assert probe.version == "v1.93.0"
     assert [r.url.path for r in sent] == ["/api/config"]
+
+
+@pytest.mark.parametrize(
+    ("written", "network"),
+    [
+        # A network's own secret inside a held value: masking it first would break the value up.
+        ("fake-irc-pass-0000-extra", ["irc-pass-0000"]),
+        # An invisible character inside a held value, as the app wrote it.
+        ("fake-zero\u200bwidth-pass", []),
+    ],
+)
+def test_a_held_value_goes_before_the_error_text_is_changed(
+    written: str, network: list[str]
+) -> None:
+    # GHSA-g586-q6f4-wwfc
+    with holding(HeldSecrets([written])):
+        [error] = ab._errors("network.error", [f"auth failed: {written} rejected"], network)
+    assert error == f"<<untrusted:autobrr.network.error>>auth failed: {REDACTED} rejected<</>>"
