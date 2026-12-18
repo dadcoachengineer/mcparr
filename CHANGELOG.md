@@ -12,7 +12,9 @@ heading to the next, as the notes of that version's GitHub Release.
   An old stored value is kept in the credential file, where it already was, so it survives a
   restart, and is removed from it when its time ends, or at once when the period is set to 0 under
   Settings; one from an environment variable or a file is kept in memory only, so a restart ends its
-  hold. Removing an instance drops its old values at once, and old values are never sent to an app.
+  hold. A rename keeps them and deleting the instance drops them at once. At most 16 are kept per
+  instance, fewer if the credential file would grow past what MCParr reads, and old values are never
+  sent to an app.
 - **A field name is kept only where its model puts it** (#149). Since 0.2.3, a key of a result that
   equals any of the output model's field names was kept wherever it appeared, so a map's key
   supplied by an app, equal to a field name, was not cleaned of a held value. No tool returns such a

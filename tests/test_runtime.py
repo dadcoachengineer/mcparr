@@ -1,5 +1,6 @@
 """Loading the runtime (R6) and the origin binding rule (section 7)."""
 
+import dataclasses
 import os
 import time
 from collections.abc import Mapping
@@ -8,8 +9,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from mcparr.config import ConfigError, KindSchema
+from mcparr.config import Config, ConfigError, KindSchema
 from mcparr.credentials import (
+    MAX_RETIRED_PER_INSTANCE,
     CredentialError,
     CredentialFile,
     open_credential_file,
@@ -22,6 +24,7 @@ from mcparr.runtime import (
     is_new_data_dir,
     load_runtime,
     origin_string,
+    renamed,
     watch_candidates,
 )
 
@@ -446,3 +449,112 @@ def test_a_reload_drops_old_values_of_a_removed_instance_and_with_zero_days(
     off = carry_changed(changed, load(tmp_path, kinds, tools, {"A_KEY": "fake-a3"}), now=1.0)
     assert off.changed == {}
     assert off.held_values() == ["fake-a3"]
+
+
+def config_of(*instances: tuple[str, str, str]) -> Config:
+    return Config.model_validate(
+        {"instances": [{"kind": k, "name": n, "url": u} for n, k, u in instances]}
+    )
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "pairs"),
+    [
+        # Same app and address: a rename.
+        (
+            [("a", "fakearr", "http://192.0.2.10:8989")],
+            [("b", "fakearr", "http://192.0.2.10:8989")],
+            {"b": "a"},
+        ),
+        # One of each left, same app, new address: a rename too.
+        (
+            [("a", "fakearr", "http://192.0.2.10:8989")],
+            [("b", "fakearr", "http://192.0.2.11:8989")],
+            {"b": "a"},
+        ),
+        # Another app: not a rename.
+        (
+            [("a", "fakearr", "http://192.0.2.10:8989")],
+            [("b", "other", "http://192.0.2.10:8989")],
+            {},
+        ),
+        # Two gone, two added, no address shared: no way to tell.
+        (
+            [
+                ("a", "fakearr", "http://192.0.2.10:8989"),
+                ("c", "fakearr", "http://192.0.2.12:8989"),
+            ],
+            [
+                ("b", "fakearr", "http://192.0.2.11:8989"),
+                ("d", "fakearr", "http://192.0.2.13:8989"),
+            ],
+            {},
+        ),
+        # Two added at the gone one's address: no way to tell.
+        (
+            [("a", "fakearr", "http://192.0.2.10:8989")],
+            [
+                ("b", "fakearr", "http://192.0.2.10:8989"),
+                ("d", "fakearr", "http://192.0.2.10:8989"),
+            ],
+            {},
+        ),
+        # Paired by address first, then the last one of each by app.
+        (
+            [
+                ("a", "fakearr", "http://192.0.2.10:8989"),
+                ("c", "fakearr", "http://192.0.2.12:8989"),
+            ],
+            [
+                ("b", "fakearr", "http://192.0.2.10:8989"),
+                ("d", "fakearr", "http://192.0.2.13:8989"),
+            ],
+            {"b": "a", "d": "c"},
+        ),
+        # Nothing gone: nothing renamed.
+        (
+            [("a", "fakearr", "http://192.0.2.10:8989")],
+            [
+                ("a", "fakearr", "http://192.0.2.10:8989"),
+                ("b", "fakearr", "http://192.0.2.10:8989"),
+            ],
+            {},
+        ),
+    ],
+)
+def test_renamed_pairs_an_instance_gone_with_one_added(
+    before: list[tuple[str, str, str]], after: list[tuple[str, str, str]], pairs: dict[str, str]
+) -> None:
+    assert renamed(config_of(*before), config_of(*after)) == pairs
+
+
+def test_a_rename_keeps_the_old_values_held_in_memory(
+    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    write_config(tmp_path, [arr("a", "http://192.0.2.10:8989", {"env": "A_KEY"})])
+    first = load(tmp_path, kinds, tools, {"A_KEY": "fake-a1"})
+    changed = carry_changed(first, load(tmp_path, kinds, tools, {"A_KEY": "fake-a2"}), now=0.0)
+    write_config(tmp_path, [arr("b", "http://192.0.2.10:8989", {"env": "A_KEY"})])
+    moved = carry_changed(changed, load(tmp_path, kinds, tools, {"A_KEY": "fake-a2"}), now=1.0)
+    assert moved.changed == {"b": {"fake-a1": 30 * 86_400}}
+    # Renamed and pointed at another value in the same save: the value it had is held too.
+    write_config(tmp_path, [arr("c", "http://192.0.2.11:8989", {"env": "C_KEY"})])
+    again = carry_changed(moved, load(tmp_path, kinds, tools, {"C_KEY": "fake-c1"}), now=2.0)
+    assert again.changed == {"c": {"fake-a1": 30 * 86_400, "fake-a2": 2.0 + 30 * 86_400}}
+    assert sorted(again.held_values()) == ["fake-a1", "fake-a2", "fake-c1"]
+
+
+def test_memory_keeps_at_most_the_latest_old_values_per_instance(
+    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    write_config(tmp_path, [arr("a", "http://192.0.2.10:8989", {"env": "A_KEY"})])
+    first = load(tmp_path, kinds, tools, {"A_KEY": "fake-a1"})
+    many = dataclasses.replace(
+        first, changed={"a": {f"fake-old-{i:02d}": 100.0 + i for i in range(20)}}
+    )
+    after = carry_changed(many, load(tmp_path, kinds, tools, {"A_KEY": "fake-a2"}), now=0.0)
+    kept = after.changed["a"]
+    assert len(kept) == MAX_RETIRED_PER_INSTANCE
+    assert kept["fake-a1"] == 30 * 86_400
+    assert "fake-old-19" in kept
+    assert "fake-old-04" not in kept

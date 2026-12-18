@@ -54,6 +54,7 @@ from mcparr.config import (
 from mcparr.credentials import (
     CredentialError,
     CredentialFile,
+    fits,
     resolve_reference,
     source_identity,
     with_retired,
@@ -563,6 +564,8 @@ def plan_save(
         days=config.server.changed_credentials_held_days,
     )
     interim = _merged(ws.credentials, instance.name, stored)
+    if not (fits(interim) and fits(final)):
+        raise InstanceError(422, "the credential file would be too large: store shorter values")
     old_identities = _all_stored_identities(ws, before) if before is not None else set()
     new_identities = _all_stored_identities(ws, instance)
     kept = {

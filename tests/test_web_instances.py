@@ -975,3 +975,74 @@ async def test_a_test_of_a_confirmed_address_records_nothing(site: Site) -> None
         )
     assert moved.status_code == 403
     assert moved.json()["password_required"] is True
+
+
+async def test_long_values_changed_again_keep_the_credential_file_readable(site: Site) -> None:
+    values = [f"fake{i:02d}" + "é" * 4090 for i in range(3)]
+    async with site.client() as c:
+        await create(c, arr(value=values[0]), password=PASSWORD)
+        for value in values[1:]:
+            saved = await c.put(
+                "/api/v1/instances/main",
+                json={
+                    "revision": await revision(c),
+                    "instance": arr(value=value),
+                    "password": PASSWORD,
+                },
+            )
+            assert saved.status_code == 200
+        listed = await c.get("/api/v1/instances")
+    assert listed.status_code == 200
+    assert "error" not in listed.json() or not listed.json()["error"]
+    assert (site.data_dir / CREDENTIAL_FILE).stat().st_size <= 64 * 1024
+    assert site.runtime().resolved["main"]["api_key"].value == values[-1]
+
+
+async def test_a_value_too_long_for_the_credential_file_is_refused(site: Site) -> None:
+    async with site.client() as c:
+        for name in ("one", "two"):
+            await create(c, arr(name, value="é" * 4096), password=PASSWORD)
+        before = (site.data_dir / CREDENTIAL_FILE).read_bytes()
+        refused = await c.post(
+            "/api/v1/instances",
+            json={
+                "revision": await revision(c),
+                "instance": arr("three", value="é" * 4096),
+                "password": PASSWORD,
+            },
+        )
+    assert refused.status_code == 422
+    assert "too large" in refused.json()["error"]
+    assert (site.data_dir / CREDENTIAL_FILE).read_bytes() == before
+
+
+async def test_a_save_that_changes_nothing_leaves_the_credential_file(site: Site) -> None:
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        path = site.data_dir / CREDENTIAL_FILE
+        before = path.stat().st_mtime_ns
+        saved = await c.put(
+            "/api/v1/instances/main",
+            json={"revision": await revision(c), "instance": arr(value=None)},
+        )
+    assert saved.status_code == 200
+    assert path.stat().st_mtime_ns == before
+
+
+async def test_a_rename_too_long_to_write_beside_the_old_name_is_refused(site: Site) -> None:
+    # A rename writes the new name's values beside the old name's before config.yaml changes.
+    async with site.client() as c:
+        await create(c, arr("one", value="é" * 4096), password=PASSWORD)
+        await create(c, arr(value="è" * 4096), password=PASSWORD)
+        before = (site.data_dir / CREDENTIAL_FILE).read_bytes()
+        refused = await c.put(
+            "/api/v1/instances/main",
+            json={
+                "revision": await revision(c),
+                "instance": arr("renamed", value="ê" * 4096),
+                "password": PASSWORD,
+            },
+        )
+    assert refused.status_code == 422
+    assert "too large" in refused.json()["error"]
+    assert (site.data_dir / CREDENTIAL_FILE).read_bytes() == before

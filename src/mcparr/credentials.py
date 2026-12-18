@@ -22,6 +22,7 @@ import dataclasses
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -44,6 +45,8 @@ from mcparr.config import (
     StoredCredential,
 )
 from mcparr.files import FileTooLargeError, read_regular
+
+_log = logging.getLogger(__name__)
 
 CREDENTIAL_FILE: Final = "credentials.json"
 _SECRET_BYTES: Final = 32
@@ -320,23 +323,28 @@ def with_retired(
 ) -> CredentialFile:
     """``credentials`` with ``values``, stored values the instance ``name`` no longer has, held
     for ``days`` from ``now`` under ``name``, with what it held as ``previous`` before a rename.
-    Expired values are dropped, and every old value of the instance when ``days`` is 0; at most
-    :data:`MAX_RETIRED_PER_INSTANCE` are kept, those held longest. A value it has again (in
-    ``credentials.stored``) is not held as old."""
-    merged = {k: dict(v) for k, v in credentials.retired.items()}
+    Expired values of every instance are dropped, and every old value when ``days`` is 0; at most
+    :data:`MAX_RETIRED_PER_INSTANCE` are kept per instance, ``values`` first, then those held
+    longest. A value it has again (in ``credentials.stored``) is not held as old."""
+    pruned = without_expired(credentials, now=now, days=days)
+    merged = {k: dict(v) for k, v in pruned.retired.items()}
     entries = merged.pop(name, {})
     if previous is not None and previous != name:
-        entries = {**merged.pop(previous, {}), **entries}
+        for value, until in merged.pop(previous, {}).items():
+            entries[value] = max(until, entries.get(value, until))
+    current = set(credentials.stored.get(name, {}).values())
+    added: dict[str, int] = {}
     if days > 0:
         until = int(now) + days * _DAY_SECONDS
         for value in values:
-            entries[value] = max(until, entries.get(value, until))
-    current = set(credentials.stored.get(name, {}).values())
-    kept = sorted(
-        ((v, u) for v, u in entries.items() if u > now and v not in current and days > 0),
+            if value not in current:
+                added[value] = max(until, entries.pop(value, until))
+    rest = sorted(
+        ((v, u) for v, u in entries.items() if v not in current),
         key=lambda entry: entry[1],
         reverse=True,
-    )[:MAX_RETIRED_PER_INSTANCE]
+    )
+    kept = [*added.items(), *rest][:MAX_RETIRED_PER_INSTANCE]
     if kept:
         merged[name] = dict(kept)
     return dataclasses.replace(credentials, retired=merged)
@@ -371,10 +379,45 @@ def without_retired(credentials: CredentialFile, name: str) -> CredentialFile:
     return dataclasses.replace(credentials, retired=merged)
 
 
+def _fitted(credentials: CredentialFile) -> tuple[CredentialFile, int]:
+    """``credentials`` without the old values held shortest, as few as it takes for the file to
+    be no larger than the reader accepts, and how many were dropped (#148)."""
+    order = sorted(
+        (
+            (name, value, until)
+            for name, values in credentials.retired.items()
+            for value, until in values.items()
+        ),
+        key=lambda entry: entry[2],
+    )
+    retired = {name: dict(values) for name, values in credentials.retired.items()}
+    fitted, dropped = credentials, 0
+    while len(_serialize(fitted)) > _MAX_FILE_BYTES and dropped < len(order):
+        name, value, _ = order[dropped]
+        del retired[name][value]
+        dropped += 1
+        fitted = dataclasses.replace(credentials, retired=retired)
+    return fitted, dropped
+
+
+def fits(credentials: CredentialFile) -> bool:
+    """Whether :func:`save_credential_file` can write ``credentials``, old values dropped as
+    it would drop them."""
+    return len(_serialize(_fitted(credentials)[0])) <= _MAX_FILE_BYTES
+
+
 def save_credential_file(data_dir: Path, credentials: CredentialFile) -> None:
-    """Replace the credential file atomically, keeping mode ``0600``."""
+    """Replace the credential file atomically, keeping mode ``0600``. Old values are dropped,
+    those held shortest first, if the file would otherwise be too large to read back; a file
+    still too large without them is refused, and the one on disk is kept."""
     path = data_dir / CREDENTIAL_FILE
-    temp = _write_private_temp(data_dir, _serialize(credentials))
+    credentials, dropped = _fitted(credentials)
+    if dropped:
+        _log.warning("%d old credential values dropped to keep the credential file small", dropped)
+    content = _serialize(credentials)
+    if len(content) > _MAX_FILE_BYTES:
+        raise CredentialError("the credential file would be too large: store shorter values")
+    temp = _write_private_temp(data_dir, content)
     try:
         os.replace(temp, path)
     except OSError as error:

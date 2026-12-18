@@ -36,6 +36,7 @@ from mcparr.config import (
 from mcparr.credentials import (
     CREDENTIAL_FILE,
     DATA_MARKER,
+    MAX_RETIRED_PER_INSTANCE,
     CredentialError,
     CredentialFile,
     open_credential_file,
@@ -145,26 +146,53 @@ def watch_candidates(data_dir: Path) -> tuple[Path, ...]:
     return tuple(dict.fromkeys(paths))
 
 
+def renamed(old: Config, new: Config) -> dict[str, str]:
+    """The instances of ``new`` taken for a rename of one of ``old``, new name to old: an instance
+    gone and one added in the same reload, paired by app and address when only one pair has
+    them, then, if one of each is left, by app alone (an interface save changes one instance)."""
+    gone = [i for i in old.instances if i.name not in {n.name for n in new.instances}]
+    added = [i for i in new.instances if i.name not in {o.name for o in old.instances}]
+    pairs: dict[str, str] = {}
+    for instance in list(added):
+        key = (instance.kind, instance.url)
+        matches = [g for g in gone if (g.kind, g.url) == key]
+        if len(matches) == 1 and sum((a.kind, a.url) == key for a in added) == 1:
+            pairs[instance.name] = matches[0].name
+            gone.remove(matches[0])
+            added.remove(instance)
+    if len(gone) == 1 and len(added) == 1 and gone[0].kind == added[0].kind:
+        pairs[added[0].name] = gone[0].name
+    return pairs
+
+
 def carry_changed(old: Runtime, new: Runtime, *, now: float | None = None) -> Runtime:
     """``new``, a reload of ``old``, also holding every value an instance had in ``old`` and no
     longer has, for the configured days from ``now``, with the old values ``old`` still held (#148).
-    Nothing is carried for an instance ``new`` no longer has, or when the days are 0. These are
-    kept in memory only, so a restart drops them: an old stored value is also kept in the
-    credential file, where it already was."""
+    A renamed instance (see :func:`renamed`) keeps what it held under its old name. Nothing is
+    carried for an instance ``new`` no longer has, or when the days are 0, and at most
+    :data:`MAX_RETIRED_PER_INSTANCE` per instance, those held longest. These are kept in memory
+    only, so a restart drops them: an old stored value is also kept in the credential file, where
+    it already was."""
     moment = time.time() if now is None else now
     days = new.config.server.changed_credentials_held_days
     changed: dict[str, dict[str, float]] = {}
     if days > 0:
         until = moment + days * 86_400
+        was = renamed(old.config, new.config)
         for instance in new.config.instances:
             name = instance.name
+            before = was.get(name, name)
             current = new.held_by_instance.get(name, frozenset())
-            entries = {v: u for v, u in old.changed.get(name, {}).items() if u > moment}
-            for value in old.held_by_instance.get(name, frozenset()) - current:
+            entries = {v: u for v, u in old.changed.get(before, {}).items() if u > moment}
+            for value in old.held_by_instance.get(before, frozenset()) - current:
                 entries[value] = until
-            entries = {v: u for v, u in entries.items() if v not in current}
-            if entries:
-                changed[name] = entries
+            kept = sorted(
+                ((v, u) for v, u in entries.items() if v not in current),
+                key=lambda entry: entry[1],
+                reverse=True,
+            )[:MAX_RETIRED_PER_INSTANCE]
+            if kept:
+                changed[name] = dict(kept)
     return dataclasses.replace(new, changed=changed)
 
 

@@ -153,9 +153,14 @@ The interface's Instances page edits `config.yaml` and the credential file for y
   still hold it, as a failed login written before the change. An old stored value is kept in the
   credential file until then, so it survives a restart, and the hourly prune then removes it from
   the file; an old value from an environment variable or a file is kept in memory only, so a restart
-  (an upgrade, say) ends its hold. Removing an instance drops its old values at once, and setting 0
-  under Settings, General removes every old value from the credential file at once. Old values are
-  never sent to an app.
+  (an upgrade, say) ends its hold. Renaming an instance keeps its old values (a change to
+  `config.yaml` that removes one instance and adds another of the same app is taken for a rename, so
+  its old values held in memory move to the new one); deleting it on the Instances page drops them
+  at once (an instance removed by editing `config.yaml` keeps its stored ones until their time).
+  Setting 0 under Settings, General removes every old value from the credential file at once. At
+  most 16 are kept per instance, and fewer if the credential file would otherwise grow past the 64
+  KiB MCParr reads, those held shortest dropped first; a value too long for the file at all is
+  refused. Old values are never sent to an app.
 - The form has two modes, switched by **Show advanced** on the Instances page and kept in the
   browser. **Basic**, the default, shows each credential as one labelled field (API key, or user
   name and password) whose value MCParr stores; an optional field left empty stays not set, or,
