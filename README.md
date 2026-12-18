@@ -215,7 +215,9 @@ hiding changed credentials applies to values that change after it, and 0 also st
 values kept so far). A change that
 would refuse the page you are using (its host or origin left off the allowlists) is refused.
 MCParr cannot check a new bind address or URL base the same way: after the restart, the page is
-at the new address and path. A new bearer token is shown once and only its hash is kept.
+at the new address and path. A new bearer token is shown once and only its hash is kept. A client's
+stream opened under the old token ends at its next message, a ping at most 15 seconds after the
+change is loaded.
 Changing the login ends every other session; the one that made the change is given a new session id
 and CSRF token and stays signed in. A list set by `MCPARR_ALLOWED_HOSTS` or
 `MCPARR_ALLOWED_ORIGINS`, and a bind address set by `MCPARR_BIND`, is shown read-only, since the

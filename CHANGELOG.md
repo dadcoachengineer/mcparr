@@ -33,6 +33,11 @@ heading to the next, as the notes of that version's GitHub Release.
   reach the port can be refused (a Host or Origin off the allowlist, a wrong bearer token), and each
   log line is a row in the shared database, so a client could fill the application log. The next
   line says how many refusals of that kind it stands for.
+- **An open MCP stream ends when its token is replaced** (#12). A client's event stream opened before
+  the bearer token was regenerated, or before the HTTP transport was switched off, kept receiving
+  notifications. It now ends at its next message (a ping comes every 15 seconds). The `Host` header's
+  port must be at most 65535, and only the spaces and tabs HTTP allows are trimmed from `Host`,
+  `Origin` and the token: a no-break space around one is refused.
 
 ## 0.2.4
 

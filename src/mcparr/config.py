@@ -104,14 +104,18 @@ def _normalize_origin(value: str) -> str:
     return f"{scheme}://{shown_host}:{port}"
 
 
-_HOST_HEADER: Final = re.compile(r"(\[[0-9A-Fa-f:.]{2,45}\]|[^:\[\]]{1,253})(?::\d{1,5})?")
+_HOST_HEADER: Final = re.compile(r"(\[[0-9A-Fa-f:.]{2,45}\]|[^:\[\]]{1,253})(?::(\d{1,5}))?")
+_MAX_PORT: Final = 65535
 
 
 def host_without_port(value: str) -> str | None:
-    """The host part of a ``Host`` header, normalized; None if it is not a host."""
-    match = _HOST_HEADER.fullmatch(value.strip())
-    if match is None:
+    """The host part of a ``Host`` header, normalized; None if it is not a host (or its port is
+    not one, above 65535). Only the spaces and tabs HTTP allows around a value are removed (#12)."""
+    match = _HOST_HEADER.fullmatch(value.strip(" \t"))
+    if match is None or (match.group(2) is not None and int(match.group(2)) > _MAX_PORT):
         return None
+    if match.group(1) != match.group(1).strip():
+        return None  # other space around the host (a no-break space), which a config value may have
     try:
         return normalize_hosts([match.group(1)])[0]
     except ValueError:
@@ -119,6 +123,11 @@ def host_without_port(value: str) -> str | None:
 
 
 def normalized_origin(value: str) -> str | None:
+    """An ``Origin`` header, normalized; None if it is not one. Only the spaces and tabs HTTP
+    allows around a value are removed (#12)."""
+    value = value.strip(" \t")
+    if value != value.strip():
+        return None
     try:
         return normalize_origins([value])[0]
     except ValueError:

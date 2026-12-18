@@ -12,17 +12,20 @@ Every request passes, in this order:
    has its own login; the bearer token opens nothing there (R7).
 
 Paths outside the URL base are not found. The allowlists and the token are read from the running
-configuration on every request, so a reload applies at once.
+configuration on every request, so a reload applies at once. An MCP response still open (a client's
+event stream) ends at the next message it would carry once the token it was let in with is
+replaced or the transport is switched off (#12).
 """
 
 from __future__ import annotations
 
 import logging
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, MutableMapping
 from contextlib import asynccontextmanager
 from typing import Any, Final
 
+import anyio
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -125,7 +128,7 @@ class HttpApp:
             if path == f"{url_base}{MCP_PATH}":
                 refusal = self._mcp_refusal(scope, runtime)
                 if refusal is None:
-                    await self.manager.handle_request(scope, receive, send)
+                    await self._serve_mcp(scope, receive, send, runtime)
                     return
             elif self._web is not None and (path == url_base or path.startswith(f"{url_base}/")):
                 await self._web({**scope, "root_path": url_base}, receive, send)
@@ -134,6 +137,39 @@ class HttpApp:
                 refusal = 404, "Not found\n", []
         status, text, headers = refusal
         await _respond(send, status, text, headers)
+
+    async def _serve_mcp(
+        self, scope: Scope, receive: Receive, send: Send, runtime: Runtime
+    ) -> None:
+        """The MCP request, ended at its next message once the token it was let in with is no
+        longer the token (or the transport is switched off): a stream opened before a rotation
+        does not go on serving the old token (#12). The MCP SDK's event streams carry a ping every
+        15 seconds (sse-starlette's default), so even a quiet one ends within that."""
+        admitted = runtime.credentials.mcp_token_sha256
+        started = closed = False
+        with anyio.CancelScope() as request:
+
+            async def guarded(message: MutableMapping[str, Any]) -> None:
+                nonlocal started, closed
+                if closed:
+                    return
+                current = self._runtime()
+                if (
+                    current.config.server.http_transport.enabled
+                    and current.credentials.mcp_token_sha256 == admitted
+                ):
+                    started = started or message["type"] == "http.response.start"
+                    await send(message)
+                    return
+                closed = True
+                request.cancel()
+                self._refused("bearer token replaced while a response was open")
+                if started:
+                    await send({"type": "http.response.body", "body": b"", "more_body": False})
+                else:
+                    await _respond(send, 401, "Bearer token required\n", [])
+
+            await self.manager.handle_request(scope, receive, guarded)
 
     async def _lifespan(self, receive: Receive, send: Send) -> None:
         await receive()
@@ -166,7 +202,11 @@ class HttpApp:
         if len(authorization) != 1:
             return 401, "Bearer token required\n", challenge
         scheme, _, token = authorization[0].partition(" ")
-        if scheme.lower() != "bearer" or not runtime.credentials.mcp_token_matches(token.strip()):
+        # Only the spaces and tabs HTTP allows around a value: a token is never padded with other
+        # characters (a no-break space) and still accepted (#12).
+        if scheme.lower() != "bearer" or not runtime.credentials.mcp_token_matches(
+            token.strip(" \t")
+        ):
             self._refused("bearer token missing or wrong")
             return 401, "Bearer token required\n", challenge
         return None
