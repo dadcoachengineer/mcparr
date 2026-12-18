@@ -28,11 +28,10 @@ import re
 from pathlib import Path
 from typing import Annotated, Final
 
-import anyio.to_thread
 from pydantic import BaseModel, ConfigDict, Field
 
 from mcparr.config import KindSchema
-from mcparr.files import read_tail
+from mcparr.files import read_in_thread, read_tail
 from mcparr.kinds.base import ServiceKind
 from mcparr.kinds.common import InstanceInput, choose_instance, text
 from mcparr.kinds.logtext import RUN_TIME, TIME, Record, iso, lines, text_record
@@ -164,7 +163,7 @@ async def last_run(context: ToolContext, arguments: InstanceInput) -> LastRun:
     instance = choose_instance(context, KIND, arguments.instance)
     [path] = context.files(instance)
     try:
-        content, cut = await anyio.to_thread.run_sync(read_tail, path, TAIL_BYTES)
+        content, cut = await read_in_thread(read_tail, path, TAIL_BYTES)
     except OSError as error:
         name = type(error).__name__
         raise ToolError(f"{KIND} instance {instance!r}: its log cannot be read ({name})") from None

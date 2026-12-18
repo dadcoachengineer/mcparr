@@ -49,13 +49,12 @@ from pathlib import Path
 from typing import Annotated, Final, Literal
 from xml.etree.ElementTree import Element, ParseError
 
-import anyio.to_thread
 from defusedxml import DefusedXmlException
 from defusedxml.ElementTree import fromstring
 from pydantic import BaseModel, ConfigDict, Field
 
 from mcparr.config import KindSchema
-from mcparr.files import FoundFile, walk_files
+from mcparr.files import FoundFile, read_in_thread, walk_files
 from mcparr.kinds.base import Probe, ServiceKind
 from mcparr.kinds.common import (
     InstanceInput,
@@ -397,9 +396,7 @@ async def ingest(context: ToolContext, arguments: PagedInput) -> Ingest:
         raise ToolError(f"{KIND} instance {instance!r} has no ingest folder set")
     [folder] = folders
     try:
-        found, complete = await anyio.to_thread.run_sync(
-            walk_files, folder, INGEST_DEPTH, INGEST_ENTRIES
-        )
+        found, complete = await read_in_thread(walk_files, folder, INGEST_DEPTH, INGEST_ENTRIES)
     except OSError as error:
         name = type(error).__name__
         raise ToolError(

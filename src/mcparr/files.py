@@ -8,8 +8,13 @@ from __future__ import annotations
 
 import os
 import stat
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
+
+import anyio.to_thread
 
 
 class NotRegularFileError(OSError):
@@ -18,6 +23,47 @@ class NotRegularFileError(OSError):
 
 class FileTooLargeError(ValueError):
     """The file is larger than the cap."""
+
+
+class FileReadsStuckError(OSError):
+    """Too many earlier file reads are still waiting on their mounts to start another."""
+
+
+# File reads that may run at once, across the process, counting reads whose call has ended but
+# whose thread still waits on a hung mount (#186).
+FILE_READS_AT_ONCE: Final = 8
+_reads = threading.BoundedSemaphore(FILE_READS_AT_ONCE)
+
+
+async def read_in_thread[*Args, Result](read: Callable[[*Args], Result], *args: *Args) -> Result:
+    """``read(*args)`` in a worker thread, for a tool reading a mounted file or folder (#186).
+
+    The read is abandoned when its call is cancelled (the call deadline), so a hung network mount
+    holds neither the call nor the worker threads the rest of MCParr uses: an abandoned read goes
+    on in the background and frees its place when the mount answers or fails. At most
+    ``FILE_READS_AT_ONCE`` reads run at once, abandoned ones included; past that a read fails at
+    once with :class:`FileReadsStuckError` rather than start another thread.
+    """
+    if not _reads.acquire(blocking=False):
+        raise FileReadsStuckError("too many file reads are waiting on their mounts")
+    # Whichever comes first takes it: the thread, which then frees the place when it ends, or a
+    # cancel before the thread started, which frees it here.
+    claim = threading.Lock()
+
+    def run() -> Result:
+        if not claim.acquire(blocking=False):  # cancelled before it started: its place is free
+            raise FileReadsStuckError("the read was cancelled before it started")
+        try:
+            return read(*args)
+        finally:
+            _reads.release()
+
+    try:
+        return await anyio.to_thread.run_sync(run, abandon_on_cancel=True)
+    except BaseException:
+        if claim.acquire(blocking=False):
+            _reads.release()
+        raise
 
 
 def read_regular(path: Path, max_bytes: int) -> bytes:
