@@ -25,6 +25,10 @@ heading to the next, as the notes of that version's GitHub Release.
   the window passed the end of the calendar; that item's `due` is now null. `maintainerr_collections`
   showed "change_quality_profile after N days", but the worker changes the profile at once, as the
   pending list already computed.
+- **A refused request is logged at most once a minute for each reason** (#12). Anyone who can
+  reach the port can be refused (a Host or Origin off the allowlist, a wrong bearer token), and each
+  log line is a row in the shared database, so a client could fill the application log. The next
+  line says how many refusals of that kind it stands for.
 
 ## 0.2.4
 
