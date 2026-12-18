@@ -14,13 +14,13 @@ authentication: no request carries a credential, and none can be checked.
   that change the media server's collections.
 
 An item's due time is computed the way Maintainerr's collection worker computes it
-(``collection-worker.service.ts``): only an active collection whose action is not "do nothing"
-and that has a window is handled; a quality-profile change is always due at once; an item is due
-once its ``addDate`` plus the window, in fixed days, has passed; an item whose rule evaluation
-failed is skipped unless it was added by hand. What the database cannot say is not guessed: the
-worker also skips an excluded item, and defers one that is playing, and, on a media server that
-has a trash (Plex), one only its rule keeps that is in the trash or whose trash state the media
-server leaves unconfirmed (``readTrashState``). A negative window, which Maintainerr's own validation refuses
+(``collection-worker.service.ts``): only an active collection whose action is not "do nothing" and
+that has a window is handled; a quality-profile change is always due at once; an item is due once
+its ``addDate`` plus the window, in fixed days, has passed; an item whose rule evaluation failed is
+skipped unless it was added by hand. What the database cannot say is not guessed: the worker also
+skips an excluded item, and defers one that is playing, and, on a media server that has a trash
+(Plex), one only its rule keeps that is in the trash or whose trash state the media server leaves
+unconfirmed (``readTrashState``). A negative window, which Maintainerr's own validation refuses
 (``rules.service.ts``, ``validateDeletionWindow``), is reported as unscheduled. The action is the
 one stored: Radarr's handler runs "unmonitor and delete existing" on a movie as a delete
 (``radarr-action-handler.ts``; ``effectiveArrAction`` in ``packages/contracts``).
