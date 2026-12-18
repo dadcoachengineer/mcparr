@@ -1917,6 +1917,7 @@ def test_a_node_name_at_its_length_limit_holding_a_held_value_is_still_left_out(
         ),
         ('  "code": "/* check */ return 1;",', f'"code": {td.FLOW_CODE_LEFT_OUT}'),
         ('  "code": "// a one-line function",', f'"code": {td.FLOW_CODE_LEFT_OUT}'),
+        ('  "code" : "// x",', f'"code" : {td.FLOW_CODE_LEFT_OUT}'),
         # An escaped quote before the first line break is still inside the string.
         (
             '  "code": "const fs = require(\\"fs\\");\\nreturn 1;",',
@@ -1978,6 +1979,10 @@ async def test_a_job_sent_to_a_node_and_worker_names_neither_in_its_result() -> 
         ("Not-successful", True),
         ("Not  successful", True),
         ("No success", True),
+        ("Notsuccessful", True),
+        ("Successfully transcoded", False),
+        ("Successes", True),
+        ("Piano success", False),
         ("Transcode successful", False),
         (None, True),
     ],
@@ -2017,7 +2022,7 @@ def test_code_inside_a_line_is_never_taken_for_a_flows_source() -> None:
         ("custom", None),
         ("health", None),
         ("transcodes", None),
-        ("Transcode ", td.Check.TRANSCODE),
+        ("Transcode ", None),
         ("transcode2", None),
         ("transcodecpu", None),
     ],
