@@ -16,7 +16,7 @@ import pytest
 import yaml
 from fake_kinds import FAKE_SERVICE_KINDS, InstanceName, Status
 from mcp import Client
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from mcparr.cli import tool_names
 from mcparr.db import Database
@@ -24,7 +24,7 @@ from mcparr.health import Health, Severity
 from mcparr.kinds.common import message
 from mcparr.runtime import Runtime, load_runtime
 from mcparr.safety.redact import REDACTED, HeldSecrets
-from mcparr.service import MAX_RESULT_BYTES, McpService, field_names
+from mcparr.service import MAX_RESULT_BYTES, McpService, field_names, keep_fixed_values
 from mcparr.tools.registry import (
     STRUCTURED_HEADING,
     ToolError,
@@ -850,3 +850,22 @@ async def test_a_held_key_in_the_clients_name_is_not_recorded(setup: Setup) -> N
     [entry] = setup.db.recent_activity()
     assert FAKE_KEY not in entry.client
     assert REDACTED in entry.client
+
+
+class Mixed(BaseModel):
+    one: Literal["zeta"]
+    free: dict[str, Any]
+    tags: list[str] | list[int]
+
+
+def test_fixed_values_are_read_from_a_const_and_never_guessed() -> None:
+    # A one-value Literal is a "const"; a value with no schema of its own (any JSON) and a list
+    # whose schema allows two kinds of array are left as cleaned, never put back.
+    held = HeldSecrets(["zeta"])
+    original = {"one": "zeta", "free": {"a": "zeta"}, "tags": ["zeta"]}
+    cleaned = held.scrub_json(original, fixed=field_names(Mixed))
+    assert keep_fixed_values(Mixed, original, cleaned) == {
+        "one": "zeta",
+        "free": {"a": REDACTED},
+        "tags": [REDACTED],
+    }
