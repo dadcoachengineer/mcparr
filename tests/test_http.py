@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import socket
 import time
 from collections.abc import AsyncIterator, MutableMapping
@@ -483,3 +484,33 @@ async def test_the_server_process_exports_its_logs(tmp_path: Path) -> None:
             await until(lambda: b"exported" in collected.data, 30)
             stop.set()
     assert b" mcparr stdio-9 app - " in collected.data
+
+
+async def test_refusals_are_logged_once_a_minute_with_a_count_of_the_rest(
+    harness: Harness, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #12: anyone who can reach the port can be refused, and each log line is a database row.
+    from mcparr import http
+
+    now = [1000.0]
+    wrong = {"authorization": "Bearer fake-wrong-0000"}
+    monkeypatch.setattr(harness.app, "_refused", http._RefusalLog(lambda: now[0]))
+    caplog.set_level(logging.WARNING, logger="mcparr.http")
+    async with client(harness, "evil.example") as c:
+        for _ in range(50):
+            assert (await c.get("/")).status_code == 403
+        now[0] += http.REFUSAL_LOG_SECONDS - 1
+        assert (await c.get("/")).status_code == 403
+        async with client(harness) as ok:
+            for _ in range(3):
+                assert (
+                    await ok.post("/mcp", json=INITIALIZE, headers={**MCP_HEADERS, **wrong})
+                ).status_code == 401
+        now[0] += 1
+        assert (await c.get("/")).status_code == 403
+    lines = [r.getMessage() for r in caplog.records if r.name == "mcparr.http"]
+    assert lines == [
+        "request refused: Host not on the allowlist",
+        "request refused: bearer token missing or wrong",
+        "request refused: Host not on the allowlist (and 50 more since the last such line)",
+    ]

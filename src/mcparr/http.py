@@ -18,6 +18,7 @@ configuration on every request, so a reload applies at once.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any, Final
@@ -59,6 +60,32 @@ async def _respond(send: Send, status: int, text: str, headers: list[tuple[bytes
 
 type _Refusal = tuple[int, str, list[tuple[bytes, bytes]]]
 
+# A refusal is logged at most once a minute for each reason: anyone who can reach the port can be
+# refused, and every log line is a row written to the shared database (#12).
+REFUSAL_LOG_SECONDS: Final = 60.0
+
+
+class _RefusalLog:
+    """Logs ``request refused: <reason>`` at most once per :data:`REFUSAL_LOG_SECONDS` for each
+    reason. The refusals in between are counted, and the next line says how many there were."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._last: dict[str, tuple[float, int]] = {}
+
+    def __call__(self, reason: str) -> None:
+        now = self._clock()
+        logged = self._last.get(reason)
+        if logged is not None and now - logged[0] < REFUSAL_LOG_SECONDS:
+            self._last[reason] = (logged[0], logged[1] + 1)
+            return
+        more = logged[1] if logged is not None else 0
+        if more:
+            _log.warning("request refused: %s (and %d more since the last such line)", reason, more)
+        else:
+            _log.warning("request refused: %s", reason)
+        self._last[reason] = (now, 0)
+
 
 class HttpApp:
     """The ASGI application served on MCParr's port."""
@@ -68,6 +95,7 @@ class HttpApp:
     ) -> None:
         self._runtime = runtime
         self._web = web
+        self._refused = _RefusalLog()
         # Like the bind address and port, the URL base is read once, at start (PRD section 7): a
         # reload that moved it would cut off the page that saved it, and every MCP client.
         self.url_base = runtime().config.server.url_base
@@ -120,13 +148,13 @@ class HttpApp:
         hosts = _header(scope, b"host")
         host = host_without_port(hosts[0]) if len(hosts) == 1 else None
         if host is None or host not in runtime.allowed_hosts.values:
-            _log.warning("request refused: Host not on the allowlist")
+            self._refused("Host not on the allowlist")
             return 403, "Host not allowed\n", []
         origins = _header(scope, b"origin")
         if origins:
             origin = normalized_origin(origins[0]) if len(origins) == 1 else None
             if origin is None or origin not in runtime.allowed_origins.values:
-                _log.warning("request refused: Origin not on the allowlist")
+                self._refused("Origin not on the allowlist")
                 return 403, "Origin not allowed\n", []
         return None
 
@@ -139,6 +167,6 @@ class HttpApp:
             return 401, "Bearer token required\n", challenge
         scheme, _, token = authorization[0].partition(" ")
         if scheme.lower() != "bearer" or not runtime.credentials.mcp_token_matches(token.strip()):
-            _log.warning("request refused: bearer token missing or wrong")
+            self._refused("bearer token missing or wrong")
             return 401, "Bearer token required\n", challenge
         return None
