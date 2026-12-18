@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
+import sqlite3
 import stat
 import sys
+from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 
 import anyio
 import pytest
@@ -175,7 +178,6 @@ async def test_a_stdio_process_applies_a_reload(
 ) -> None:
     import contextlib
     import logging
-    from collections.abc import AsyncIterator
     from typing import Any
 
     import yaml
@@ -198,6 +200,10 @@ async def test_a_stdio_process_applies_a_reload(
 
     monkeypatch.setattr(cli, "stdio_server", fake_stdio)
     write("info")
+    # A stdio process has no hourly prune: it drops at its start the memory of an instance that
+    # is no longer configured (#118).
+    open_credential_file(tmp_path, create=True)
+    Database(tmp_path / "mcparr.db").memory_write("tdarr", "gone", {"k": "v"}, max_rows=10)
     logger = logging.getLogger(LOGGER_NAME)
     previous = logger.level
     try:
@@ -207,6 +213,7 @@ async def test_a_stdio_process_applies_a_reload(
                 while not inputs:
                     await anyio.sleep(0.05)
                 assert logger.level == logging.INFO
+                assert Database(tmp_path / "mcparr.db").memory_read("tdarr", "gone", "") == {}
                 write("debug")
                 while logger.level != logging.DEBUG:
                     await anyio.sleep(0.05)
@@ -254,3 +261,27 @@ async def test_the_prune_loop_takes_old_credential_values_off_the_disk(
     assert db.memory_read("tdarr", "main", "") == {"k": "v"}
     assert db.memory_read("tdarr", "gone", "") == {}
     assert db.memory_read("sonarr", "main", "") == {}
+
+
+@pytest.mark.anyio
+async def test_a_stdio_start_goes_on_when_its_memory_cannot_be_pruned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(db: Database, config: object) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    @contextlib.asynccontextmanager
+    async def closed_stdio() -> AsyncIterator[tuple[Any, Any]]:
+        send_in, read = anyio.create_memory_object_stream[Any](0)
+        write_out, receive_out = anyio.create_memory_object_stream[Any](10)
+        async with read, write_out, receive_out:
+            await send_in.aclose()
+            yield read, write_out
+
+    monkeypatch.setattr(cli, "drop_unconfigured_memory", broken)
+    monkeypatch.setattr(cli, "stdio_server", closed_stdio)
+    with anyio.fail_after(30):
+        await cli.serve_stdio(tmp_path, kinds=FAKE_SERVICE_KINDS, env={})
+    logged = [r.message for r in Database(tmp_path / "mcparr.db").logs_after(0)]
+    assert any("tool memory not pruned" in message for message in logged)
+    assert any("serving MCP over stdio" in message for message in logged)

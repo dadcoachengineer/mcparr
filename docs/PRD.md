@@ -185,8 +185,8 @@ Each must be proven by a test.
   behind its own login, and the config file on disk change them; a test proves no tool reaches the
   interface's routes. A tool may keep what it read from an instance in MCParr's database, so a later
   call need not read it again (`tdarr_missing_video`, #118): bounded, never configuration, never
-  taken from an argument, and dropped at the hourly prune after its instance is removed or
-  renamed.
+  taken from an argument, and dropped once its instance is removed or renamed: at the server's
+  hourly prune, or when a process that only serves stdio starts.
 
 ## 7. Web interface
 

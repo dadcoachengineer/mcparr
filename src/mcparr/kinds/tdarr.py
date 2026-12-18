@@ -1229,7 +1229,7 @@ class MissingVideo(ToolOutput):
     healthy_files: int | None = Field(description="Files in Tdarr's healthy table now")
     rows_unreadable: int = Field(
         description="Rows of the healthy table this call passed over: no footprint id or no "
-        "check date in Tdarr's form"
+        "check date in Tdarr's form, or not a file record at all"
     )
     scan_complete: bool = Field(
         description="Whether this pass reached the end of Tdarr's healthy table; if not, call "

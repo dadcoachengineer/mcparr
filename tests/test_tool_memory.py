@@ -11,7 +11,7 @@ import pytest
 from mcparr.db import Database, DatabaseError
 from mcparr.tools import memory as memory_module
 from mcparr.tools.memory import DatabaseMemory
-from mcparr.tools.registry import MAX_MEMORY_KEY, MAX_MEMORY_VALUE, ToolError
+from mcparr.tools.registry import MAX_MEMORY_KEY, MAX_MEMORY_ROWS, MAX_MEMORY_VALUE, ToolError
 
 pytestmark = pytest.mark.anyio
 
@@ -119,8 +119,9 @@ async def test_a_full_memory_and_a_failing_database_are_tool_errors(
         await memory.write({"k": 1})
 
 
-def test_the_limits_are_those_the_readme_states() -> None:
-    assert (MAX_MEMORY_KEY, MAX_MEMORY_VALUE) == (128, 4096)
+def test_the_limits_are_those_the_docs_and_reviews_rely_on() -> None:
+    # 100,000 rows an instance is in the README; the key and value sizes bound each row.
+    assert (MAX_MEMORY_KEY, MAX_MEMORY_VALUE, MAX_MEMORY_ROWS) == (128, 4096, 100_000)
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), {1, 2}])
