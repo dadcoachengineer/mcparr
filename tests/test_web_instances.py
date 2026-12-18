@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 import logging
+import threading
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -16,6 +18,7 @@ import pytest
 import yaml
 from fake_kinds import FAKE_SERVICE_KINDS
 
+from mcparr import files
 from mcparr.cli import tool_names
 from mcparr.config import CONFIG_FILE
 from mcparr.credentials import CREDENTIAL_FILE, open_credential_file
@@ -25,6 +28,7 @@ from mcparr.http import HttpApp
 from mcparr.kinds import KINDS
 from mcparr.runtime import Runtime, load_runtime
 from mcparr.service import McpService
+from mcparr.tools.stack import ProbeResult
 from mcparr.web import auth
 from mcparr.web import instances as inst
 from mcparr.web.api import (
@@ -430,6 +434,69 @@ async def test_test_of_a_file_kind_checks_its_paths(site: Site, tmp_path: Path) 
     assert gone.json()["state"] == "error"
     assert "is not there" in gone.json()["detail"]
     assert site.net.requests == []
+
+
+async def test_test_of_a_hung_mount_ends_at_its_deadline(
+    site: Site, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #190: the path check is left behind, as a tool's read is, and Test answers.
+    mount = threading.Event()
+
+    def hung(kind: object, instance: object) -> ProbeResult:
+        mount.wait(10)
+        return ProbeResult("ok")
+
+    monkeypatch.setattr(inst, "check_paths", hung)
+    monkeypatch.setattr(inst, "PATH_CHECK_SECONDS", 0.2)
+    entry = {"kind": "fakefile", "name": "files", "options": {"folder": str(tmp_path)}}
+    try:
+        with anyio.fail_after(5):
+            async with site.client() as c:
+                response = await c.post("/api/v1/instances/test", json={"instance": entry})
+    finally:
+        mount.set()
+    assert response.status_code == 200
+    assert response.json()["state"] == "error"
+    assert response.json()["detail"] == "the paths did not answer within 0.2 seconds"
+
+
+async def test_test_of_a_kind_read_both_ways_ends_its_path_check_in_time(
+    site: Site, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Calibre-Web's ingest folder: the probe answers, then its paths are checked with a deadline.
+    mount = threading.Event()
+
+    def hung(kind: object, instance: object) -> ProbeResult:
+        mount.wait(10)
+        return ProbeResult("ok")
+
+    both = dataclasses.replace(FAKE_SERVICE_KINDS["fakearr"], paths=lambda _: [tmp_path])
+    site.state.kinds = {**FAKE_SERVICE_KINDS, "fakearr": both}
+    monkeypatch.setattr(inst, "check_paths", hung)
+    monkeypatch.setattr(inst, "PATH_CHECK_SECONDS", 0.2)
+    try:
+        with anyio.fail_after(5):
+            async with site.client() as c:
+                result = await c.post(
+                    "/api/v1/instances/test", json={"instance": arr(), "password": PASSWORD}
+                )
+    finally:
+        mount.set()
+    assert [(r.method, r.url.path) for r in site.net.requests] == [("GET", "/api/v3/system/status")]
+    assert result.json()["state"] == "error"
+    assert result.json()["detail"] == "the paths did not answer within 0.2 seconds"
+
+
+async def test_test_of_a_file_kind_with_every_read_place_taken(
+    site: Site, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(files, "_reads", threading.BoundedSemaphore(1))
+    files._reads.acquire()
+    entry = {"kind": "fakefile", "name": "files", "options": {"folder": str(tmp_path)}}
+    async with site.client() as c:
+        response = await c.post("/api/v1/instances/test", json={"instance": entry})
+    assert response.json()["state"] == "error"
+    assert response.json()["detail"] == "too many file reads are under way; try again later"
 
 
 async def test_tests_are_limited_per_client_even_with_no_credential(

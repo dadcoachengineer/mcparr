@@ -3,6 +3,13 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **The interface's Test no longer hangs on a hung mount** (#190). Test checked a file kind's paths
+  (qbit_manage, Kometa, Recyclarr, and Calibre-Web's ingest folder after its probe) in a shared
+  worker thread with no deadline. It now checks them as a tool reads them (#186), and reports an
+  error if they do not answer within 15 seconds.
+
 ## 0.2.5
 
 Fixes from a backlog review: held values found past invisible characters and line breaks, and
