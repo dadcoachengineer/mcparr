@@ -187,9 +187,14 @@ The interface's Instances page edits `config.yaml` and the credential file for y
   counts for a Save, from the same browser session within five minutes, of exactly the credentials
   and addresses that Test was to send, so that Save does not ask again. (A credential named by an
   environment variable or a file is matched by its name, not its value.) A stored credential is
-  confirmed for one address at a time. Wrong passwords count as failed logins.
+  confirmed for one address at a time. A credential named by an environment variable or a file
+  keeps every address confirmed for it, even after no instance uses it, since instances can share
+  the name: an instance that uses that name moves to any of those addresses without the password
+  (#20). Wrong passwords count as failed logins.
 - Test sends the kind's status request only, never the app's own connection test. For a kind read
-  from files, it checks that the files it needs are there and readable.
+  from files, it checks that the files it needs are there and readable, so its answer tells the
+  signed-in administrator whether a path exists where MCParr runs, and whether MCParr can
+  read it (#20).
 - Test is limited, since it sends a request to the address the form names even for a kind with no
   credential: 60 Tests per client address in ten minutes, and 4 at a time. Once 120 have been sent
   in ten minutes, only a client address that has not tested yet gets one. Past a limit, Test
