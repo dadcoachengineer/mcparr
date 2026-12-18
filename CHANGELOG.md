@@ -3,6 +3,14 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **More Tdarr outcomes read as succeeded or not** (#139). A Tdarr job whose status says
+  `Successfully …` now counts as succeeded and has no `error`, in `tdarr_job` and in the report
+  `tdarr_failed` reads. A status that names success but also says no, not, never, failed, error or
+  cancelled anywhere, as `Did not complete successfully` does, does not count; before, only a `no`
+  or `not` right before `success` was caught.
+
 ## 0.2.2
 
 Fixes for Plex and Tdarr.

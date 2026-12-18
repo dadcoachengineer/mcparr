@@ -190,10 +190,13 @@ _FLOW_CODE: Final = re.compile(
 )
 FLOW_CODE_LEFT_OUT: Final = "[a flow function's code left out]"
 # A job record's status that says it succeeded ("Transcode success", "Success", "Successfully
-# transcoded"): its error is none. "Successes" and words that only start with "success" are not.
+# transcoded"): its error is none. Other words that start with "success" ("Successes") are not.
 _SUCCEEDED: Final = re.compile(r"\bsuccess(?:ful(?:ly)?)?\b", re.IGNORECASE)
-# ... unless the status says it did not ("Not successful", "No success").
-_NOT_SUCCEEDED: Final = re.compile(r"\bnot?[\s-]{1,8}success", re.IGNORECASE)
+# ... unless the status anywhere negates it or names a failure ("Not successful", "No success",
+# "Did not complete successfully", "Failed to transcode successfully").
+_NOT_SUCCEEDED: Final = re.compile(
+    r"\b(?:not?|never|fail(?:s|ed|ures?)?|errors?|cancell?ed)\b", re.IGNORECASE
+)
 # A path in double quotes may hold an apostrophe or an escaped character; in single quotes, not.
 # An escaped quote never opens one, so no two attempts scan the same text: each stops at the next
 # quote that is not escaped, which either closes it or opens the next.
