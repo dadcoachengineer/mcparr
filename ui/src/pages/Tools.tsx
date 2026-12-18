@@ -239,6 +239,29 @@ function params(fixed: Record<string, unknown>, free: string[]): string {
   return parts.length === 0 ? "" : parts.join(", ");
 }
 
+function query(request: RequestView): string {
+  const parts = [
+    params(request.fixed_query, request.free_query),
+    ...request.auth_query.map((key) => `${key}=(credential)`),
+  ].filter((part) => part !== "");
+  return parts.join(", ");
+}
+
+const BODY_KINDS: Record<RequestView["body"], string> = { none: "", json: "JSON", form: "form" };
+
+function body(request: RequestView): string {
+  if (request.body === "none") {
+    return "";
+  }
+  const parts = [
+    params(request.fixed_body, request.free_body),
+    ...Object.entries(request.fixed_arrays).map(([key, value]) => `${key}=${JSON.stringify(value)}`),
+    ...request.empty_arrays.map((key) => `${key}=[]`),
+  ].filter((part) => part !== "");
+  const kind = BODY_KINDS[request.body];
+  return parts.length === 0 ? kind : `${kind}: ${parts.join(", ")}`;
+}
+
 function RequestList({ requests }: { requests: RequestView[] }): ReactNode {
   if (requests.length === 0) {
     return <p className="hint">This tool sends no request.</p>;
@@ -265,10 +288,10 @@ function RequestList({ requests }: { requests: RequestView[] }): ReactNode {
               <code>{request.path}</code>
             </td>
             <td>
-              <code>{params(request.fixed_query, request.free_query)}</code>
+              <code>{query(request)}</code>
             </td>
             <td>
-              <code>{params(request.fixed_body, request.free_body)}</code>
+              <code>{body(request)}</code>
             </td>
           </tr>
         ))}

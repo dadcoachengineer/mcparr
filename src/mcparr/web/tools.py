@@ -28,7 +28,9 @@ def all_specs(kinds: Mapping[str, ServiceKind]) -> list[ToolSpec]:
     return sorted(build_registry(kinds, sources).tools.values(), key=lambda s: s.name)
 
 
-def rule_view(kind: str, rule: RequestRule) -> dict[str, Any]:
+def rule_view(kind: str, rule: RequestRule, auth_query: frozenset[str]) -> dict[str, Any]:
+    """Every part of a rule the client checks, and the credential parameters its list lets any
+    request carry (#23): the page shows no less than MCParr allows."""
     return {
         "kind": kind,
         "name": rule.name,
@@ -36,8 +38,14 @@ def rule_view(kind: str, rule: RequestRule) -> dict[str, Any]:
         "path": rule.path,
         "fixed_query": dict(rule.fixed_query),
         "free_query": sorted(rule.free_query),
+        "auth_query": sorted(auth_query),
+        "body": rule.body.value,
         "fixed_body": dict(rule.fixed_body),
         "free_body": sorted(rule.free_body),
+        "empty_arrays": sorted(rule.empty_arrays),
+        "fixed_arrays": {
+            key: [dict(item) for item in items] for key, items in rule.fixed_arrays.items()
+        },
     }
 
 
@@ -49,8 +57,9 @@ def requests_of(spec: ToolSpec, kinds: Mapping[str, ServiceKind]) -> list[dict[s
         kind = kinds[name]
         if kind.request_list is None:
             continue
+        auth = kind.request_list.auth_query
         views.extend(
-            rule_view(name, rule) for rule in kind.request_list.rules if rule.name in rules
+            rule_view(name, rule, auth) for rule in kind.request_list.rules if rule.name in rules
         )
     return views
 
