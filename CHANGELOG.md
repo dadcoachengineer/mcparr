@@ -14,6 +14,11 @@ heading to the next, as the notes of that version's GitHub Release.
   name in `docker_containers`; a user name that is not an ordinary word in the stack avoids that.
   One equal to one of a result's fixed values (an app's kind, a state) still makes that result
   refused (#145).
+- **More Tdarr outcomes read as succeeded or not** (#139). A Tdarr job whose status says
+  `Successfully …` now counts as succeeded and has no `error`, in `tdarr_job` and in the report
+  `tdarr_failed` reads. A status that names success but also says no, not, never, fail, failed,
+  failure, error, cancelled or canceled anywhere, as `Did not complete successfully` does, does not
+  count; before, only a `no` or `not` right before `success` was caught.
 
 ## 0.2.2
 
