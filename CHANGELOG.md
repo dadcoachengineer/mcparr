@@ -3,7 +3,9 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## Unreleased
+## 0.2.2
+
+Fixes for Plex and Tdarr.
 
 - **A regular Plex collection reads as not smart** (#132). Plex leaves the `smart` flag out of a
   regular collection, so `plex_collections` gave `smart: null` for every regular one; a missing
