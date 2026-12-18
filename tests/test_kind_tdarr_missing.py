@@ -1426,8 +1426,12 @@ async def test_the_short_text_gives_each_ratio_it_has() -> None:
     tdarr.file("fp-both", 1766000000000, ok(8206, 1306.05), streams=TAGGED)
     tdarr.file("fp-rate", 1765000000000, ok(8206, 1306.05), streams=[video()])
     found, _ = await scan(tdarr, memory)
-    lines = found.text().splitlines()[1:]
+    *lines, hint = found.text().splitlines()[1:]
     assert len(lines) == 2
+    assert hint == (
+        "Each is a health check that decoded too few frames, not proof of damage: play "
+        "the file to confirm."
+    )
     both, rate_only = sorted(lines, key=lambda line: "of the tag" not in line)
     assert "of the tag" in both
     assert "of the rate" in both
@@ -1664,3 +1668,12 @@ async def test_a_backslash_path_with_a_dot_part_is_not_kept(bad: str) -> None:
     tdarr.rows[0]["_id"] = bad
     await scan(tdarr, memory)
     assert json.loads(memory.kept["file:fp-a"])["path"] is None
+
+
+async def test_the_short_text_has_no_playback_hint_without_suspects() -> None:
+    # #188: the hint says what a suspect means, so it comes only with suspects.
+    tdarr, memory = FakeTdarr(), DictMemory()
+    tdarr.file("fp-fine", 1766000000000, ok(31330, 1306.05), streams=TAGGED)
+    found, _ = await scan(tdarr, memory)
+    assert found.total_suspects == 0
+    assert "play the file" not in found.text()
