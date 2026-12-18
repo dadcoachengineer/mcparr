@@ -16,6 +16,7 @@ from mcparr.safety.redact import (
     held_margin,
     holding,
     redact,
+    trim_held,
 )
 
 # Passwords with no secret shape: the shape-based redactor leaves every one of them.
@@ -193,3 +194,50 @@ def test_cut_held_and_the_margin_apply_only_while_holding() -> None:
     with holding(HeldSecrets([PLAIN, SHORT])):
         assert cut_held(text, 12) == "x" * 10 + REDACTED
         assert held_margin() == len(quote(PLAIN, safe=""))
+
+
+def test_a_cut_through_two_overlapping_values_leaves_neither() -> None:
+    alpha, bravo = "alpha-fake-key", "key-bravo-fake-9"
+    text = "pre alpha-fake-key-bravo-fake-9 end"
+    limit = text.index("bravo") + 2
+    assert HeldSecrets([alpha, bravo]).cut(text, limit) == f"pre {REDACTED}"
+
+
+@pytest.mark.parametrize(("least", "trimmed"), [(1, True), (6, True), (7, False)])
+def test_the_end_of_a_value_is_trimmed_from_the_start(least: int, trimmed: bool) -> None:
+    text = PLAIN[-6:] + " and on"
+    expected = f"{REDACTED} and on" if trimmed else text
+    assert HeldSecrets([PLAIN]).trim_start(text, least=least) == expected
+
+
+@pytest.mark.parametrize(("least", "trimmed"), [(1, True), (4, True), (5, False)])
+def test_the_start_of_a_value_is_trimmed_from_the_end(least: int, trimmed: bool) -> None:
+    text = "and then " + HEX[:4]
+    expected = f"and then {REDACTED}" if trimmed else text
+    assert HeldSecrets([HEX]).trim_end(text, least=least) == expected
+
+
+def test_a_trim_takes_the_longest_part_in_any_form_and_never_a_whole_value() -> None:
+    held = HeldSecrets([AWKWARD, PLAIN])
+    encoded = quote(AWKWARD, safe="")
+    assert held.trim_start(encoded[3:] + " x", least=3) == f"{REDACTED} x"
+    assert held.trim_end("x " + encoded[:-3], least=3) == f"x {REDACTED}"
+    assert held.trim_start(PLAIN + " x", least=3) == PLAIN + " x"  # whole: for scrub to remove
+    assert held.trim_end("x " + PLAIN, least=3) == "x " + PLAIN
+    assert HeldSecrets([]).trim_end("x " + PLAIN[:5], least=1) == "x " + PLAIN[:5]
+
+
+def test_trim_held_applies_only_while_holding() -> None:
+    text = PLAIN[-6:] + " mid " + PLAIN[:6]
+    assert trim_held(text, start=True, end=True) == text
+    with holding(HeldSecrets([PLAIN])):
+        assert trim_held(text, start=True) == f"{REDACTED} mid {PLAIN[:6]}"
+        assert trim_held(text, end=True, least=6) == f"{PLAIN[-6:]} mid {REDACTED}"
+        assert trim_held(text, start=True, end=True) == f"{REDACTED} mid {REDACTED}"
+
+
+def test_a_value_that_does_not_cross_the_cut_hides_none_that_does() -> None:
+    # The first value found ends before the cut; one that starts inside it crosses the cut.
+    alpha, bravo = "fake-alpha-key1", "key1-bravo-fake-value-22"
+    text = "pre fake-alpha-key1-bravo-fake-value-22 end"
+    assert HeldSecrets([alpha, bravo]).cut(text, text.index("bravo") + 6) == f"pre {REDACTED}"

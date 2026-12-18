@@ -561,9 +561,9 @@ def counting(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     built = [0]
     real = dk._line
 
-    def line(stream: Any, raw: bytes) -> dk.LogLine:
+    def line(stream: Any, raw: bytes, *, first: bool = False) -> dk.LogLine:
         built[0] += 1
-        return real(stream, raw)
+        return real(stream, raw, first=first)
 
     monkeypatch.setattr(dk, "_line", line)
     return built
@@ -577,6 +577,8 @@ def counting(monkeypatch: pytest.MonkeyPatch) -> list[int]:
         (False, frame(1, b"x\r" * 1_000_000 + b"\n2026-12-16T10:00:00Z last\n")),
         (False, frame(1, b"\n" * 1_000_000) + frame(2, b"2026-12-16T10:00:00Z last\n")),
         (False, frame(1, b"a\n") * 200_000 + frame(1, b"2026-12-16T10:00:00Z last\n")),
+        # A line Docker split into many partial frames: joined, and kept only as far as it is read.
+        (False, frame(1, b"x") * 200_000 + frame(1, b"\n2026-12-16T10:00:00Z last\n")),
     ],
 )
 async def test_a_flood_of_lines_builds_only_those_asked_for(
@@ -742,3 +744,94 @@ def test_holding_cuts_a_line_without_a_held_value_where_it_always_did(tail: byte
     with holding(HeldSecrets([HELD_PASSWORD])):
         assert dk._decoded(raw) in (unheld, unheld.removesuffix("�") + "é")
     assert len(unheld) == dk.MAX_LINE_BYTES - (tail == b"\r")
+
+
+# --- GHSA-g586-q6f4-wwfc: text Docker cut before MCParr reads it ---------------------------------
+
+STAMP_A, STAMP_B = b"2026-12-16T10:00:00.000000000Z ", b"2026-12-16T10:00:00.000000001Z "
+
+
+def logs_of(content: bytes, *, tty: bool = False, count: int = 100) -> list[str]:
+    with holding(HeldSecrets([HELD_PASSWORD])):
+        return [str(line.text) for line in dk.parse_logs(content, tty, count)]
+
+
+def test_a_value_docker_split_into_two_partial_messages_leaves_no_part() -> None:
+    # Docker writes a line longer than 16 KiB as partial messages, each a frame with its own time.
+    said = b"login failed for user "
+    line = said + b"x" * (16 * 1024 - len(said) - 6) + HELD_PASSWORD.encode() + b" end\n"
+    content = frame(1, STAMP_A + line[: 16 * 1024]) + frame(1, STAMP_B + line[16 * 1024 :])
+    [text] = logs_of(content)
+    assert text.startswith("<<untrusted:docker.log.line>>login failed for user xxx")
+    for part in (HELD_PASSWORD[:3], HELD_PASSWORD[6:], "end"):
+        assert part not in text
+
+
+def test_partial_frames_are_joined_per_stream_without_the_later_times() -> None:
+    content = (
+        frame(1, STAMP_A + b"hello ")
+        + frame(2, STAMP_A + b"an error\n")
+        + frame(1, STAMP_B + b"wor")
+        + frame(1, STAMP_B + b"ld\n" + STAMP_B + b"next\n")
+        + frame(2, STAMP_B + b"cut off")
+    )
+    lines = dk.parse_logs(content, False, 100)
+    assert [(ln.stream, ln.time, ln.text) for ln in lines] == [
+        ("stderr", "2026-12-16T10:00:00Z", "<<untrusted:docker.log.line>>an error<</>>"),
+        ("stdout", "2026-12-16T10:00:00Z", "<<untrusted:docker.log.line>>hello world<</>>"),
+        ("stdout", "2026-12-16T10:00:00Z", "<<untrusted:docker.log.line>>next<</>>"),
+        ("stderr", "2026-12-16T10:00:00Z", "<<untrusted:docker.log.line>>cut off<</>>"),
+    ]
+
+
+@pytest.mark.parametrize("tty", [False, True])
+def test_a_first_line_that_starts_with_a_values_end_loses_it(tty: bool) -> None:
+    # The first message of an answer may be the rest of a line Docker split before it began.
+    rest = STAMP_A + HELD_PASSWORD[5:].encode() + b" end\n"
+    again = STAMP_B + HELD_PASSWORD[5:].encode() + b" again\n"
+    body = rest + again if tty else frame(1, rest) + frame(1, again)
+    first, second = logs_of(body, tty=tty)
+    assert first == f"<<untrusted:docker.log.line>>{REDACTED} end<</>>"
+    # A line after a newline is no continuation: it is shown as written.
+    assert second == f"<<untrusted:docker.log.line>>{HELD_PASSWORD[5:]} again<</>>"
+
+
+@pytest.mark.parametrize(
+    ("body", "tty", "count"),
+    [
+        (STAMP_A + HELD_PASSWORD[-2:].encode() + b" end\n", True, 5),  # under three characters
+        (STAMP_A + b"x " + HELD_PASSWORD[5:].encode() + b"\n", True, 5),  # not at the start
+        # The first line kept is not the first of the answer: a newline was before it.
+        (STAMP_A + b"older\n" + STAMP_B + HELD_PASSWORD[5:].encode() + b"\n", True, 1),
+        (frame(1, b"older\n" + STAMP_A + HELD_PASSWORD[5:].encode() + b"\n"), False, 5),
+        (frame(1, b"older\n" + STAMP_A + HELD_PASSWORD[5:].encode() + b"\n"), False, 1),
+        (
+            frame(1, STAMP_A + b"hi ") + frame(1, STAMP_B + b"x\n" + HELD_PASSWORD[5:].encode()),
+            False,
+            5,
+        ),
+    ],
+)
+def test_only_the_very_start_of_an_answer_is_trimmed(body: bytes, tty: bool, count: int) -> None:
+    assert REDACTED not in "".join(logs_of(body, tty=tty, count=count))
+
+
+def check(output: str) -> str | None:
+    entry = {"End": "2026-12-16T10:00:00Z", "ExitCode": 1, "Output": output}
+    with holding(HeldSecrets([HELD_PASSWORD])):
+        _, _, [found] = dk._health({"Status": "unhealthy", "Log": [entry]})
+    return found.output
+
+
+@pytest.mark.parametrize("split", [1, 5, len(HELD_PASSWORD) - 1])
+def test_a_health_output_docker_cut_in_a_value_loses_its_first_part(split: int) -> None:
+    # Docker keeps 4096 bytes of a check's output and adds "...". A hex run before the value
+    # shrinks once redacted, which brings the cut into view.
+    run = ("0123456789abcdef" * 300)[: dk.MAX_HEALTH_OUTPUT_BYTES - split - 1]
+    output = f"{run} {HELD_PASSWORD[:split]}..."
+    assert check(output) == f"<<untrusted:docker.health.output>>{REDACTED} {REDACTED}...<</>>"
+
+
+def test_a_health_output_docker_did_not_cut_is_left_whole() -> None:
+    output = f"login failed for {HELD_PASSWORD[:5]}..."
+    assert check(output) == f"<<untrusted:docker.health.output>>{output}<</>>"

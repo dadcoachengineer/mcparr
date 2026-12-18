@@ -734,3 +734,16 @@ async def test_a_reload_holds_the_new_values(setup: Setup) -> None:
     assert result.structured_content is not None
     # The new key is held; the old one is no longer MCParr's to hide.
     assert result.structured_content["name"].endswith(f">>{REDACTED} {FAKE_KEY}<</>>")
+
+
+async def test_a_held_key_in_the_clients_name_is_not_recorded(setup: Setup) -> None:
+    named = Client(
+        setup.service.server,
+        mode="legacy",
+        client_info=types.Implementation(name=f"client {FAKE_KEY}", version="1"),
+    )
+    async with named as c:
+        await c.call_tool("fakearr_status", {"instance": "main"})
+    [entry] = setup.db.recent_activity()
+    assert FAKE_KEY not in entry.client
+    assert REDACTED in entry.client

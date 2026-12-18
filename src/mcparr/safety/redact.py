@@ -259,15 +259,55 @@ class HeldSecrets:
     def cut(self, text: str, limit: int) -> str:
         """``text`` cut to ``limit`` characters, except that a held value the cut would split is
         replaced whole by the marker: no first part of it is left at the cut."""
-        if len(text) <= limit:
+        if len(text) <= limit or self._pattern is None:
+            return text[:limit]
+        window = text[max(0, limit - self.longest + 1) : limit + self.longest]
+        if not any(form in window for form in self._forms):
+            return text[:limit]
+        cut = limit
+        while (crossing := self._crossing(self._pattern, text, cut)) is not None:
+            cut = crossing  # and again, for a value that overlaps the one that crossed
+        return text[:cut] + REDACTED if cut < limit else text[:limit]
+
+    def _crossing(self, pattern: re.Pattern[str], text: str, cut: int) -> int | None:
+        """Where the first held value that crosses ``cut`` starts, if one does. Only a value that
+        starts less than its length before the cut can cross it. The search goes on one character
+        at a time, not match after match, so two values written overlapping are each seen; a
+        lookbehind still sees the text before ``at``."""
+        at, end = max(0, cut - self.longest + 1), cut + self.longest
+        while (match := pattern.search(text, at, end)) is not None and match.start() < cut:
+            if match.end() > cut:
+                return match.start()
+            at = match.start() + 1
+        return None
+
+    def trim_start(self, text: str, *, least: int) -> str:
+        """``text`` without a first part, ``least`` characters or longer, that is the end of a
+        held value: what is left of a value when text was cut, out of sight, before it began."""
+        if self._pattern is None or len(text) < least:
             return text
-        if self._pattern is not None:
-            for match in self._pattern.finditer(text, 0, limit + self.longest):
-                if match.start() >= limit:
-                    break
-                if match.end() > limit:
-                    return text[: match.start()] + REDACTED
-        return text[:limit]
+        head, size = text[:least], 0
+        for form in self._forms:
+            at = form.find(head, 1)
+            while at != -1:
+                if len(form) - at > size and text.startswith(form[at:]):
+                    size = len(form) - at
+                at = form.find(head, at + 1)
+        return REDACTED + text[size:] if size else text
+
+    def trim_end(self, text: str, *, least: int) -> str:
+        """``text`` without a last part, ``least`` characters or longer, that is the start of a
+        held value: what is left of a value when text was cut, out of sight, after it ended."""
+        if self._pattern is None or len(text) < least:
+            return text
+        tail, size = text[-least:], 0
+        for form in self._forms:
+            at = form.find(tail)
+            while at != -1:
+                if size < at + least < len(form) and text.endswith(form[: at + least]):
+                    size = at + least
+                at = form.find(tail, at + 1)
+        return text[:-size] + REDACTED if size else text
 
     def appears_in(self, dumped: str) -> bool:
         """Whether a held value may appear in ``dumped``, a JSON text: a quick check before
@@ -314,6 +354,16 @@ def cut_held(text: str, limit: int) -> str:
     value the cut would split is replaced whole (see :meth:`HeldSecrets.cut`)."""
     held = _HELD.get()
     return held.cut(text, limit) if held is not None else text[:limit]
+
+
+def trim_held(text: str, *, start: bool = False, end: bool = False, least: int = 1) -> str:
+    """During a tool call, ``text`` without a part of a held value, ``least`` characters or
+    longer, at an edge where someone else cut it (see :meth:`HeldSecrets.trim_start`)."""
+    held = _HELD.get()
+    if held is None:
+        return text
+    text = held.trim_start(text, least=least) if start else text
+    return held.trim_end(text, least=least) if end else text
 
 
 def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH) -> str:

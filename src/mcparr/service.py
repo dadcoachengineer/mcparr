@@ -196,9 +196,9 @@ def _label(value: object) -> str:
     return redact(clean_text(text[: MAX_LABEL_LENGTH * 4]))[:MAX_LABEL_LENGTH].strip()
 
 
-def _client_name(ctx: ServerRequestContext[Any]) -> str:
+def _client_name(ctx: ServerRequestContext[Any], held: HeldSecrets) -> str:
     params = ctx.session.client_params
-    return _label(params.client_info.name if params is not None else "") or "unknown"
+    return _label(held.scrub(params.client_info.name if params is not None else "")) or "unknown"
 
 
 def _arguments_text(arguments: Mapping[str, Any]) -> str:
@@ -410,7 +410,7 @@ class McpService:
                 instance = own.pop() if len(own) == 1 else None
             entry = ActivityEntry(
                 time=time.time(),
-                client=_client_name(ctx),
+                client=_client_name(ctx, self._held),
                 tool=tool,
                 instance=(
                     _label(self._held.scrub(instance)) or None
