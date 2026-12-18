@@ -23,12 +23,11 @@ upgrade.
   first log line, a part of 3 characters or more. Values written inside or over one another are
   hidden together, and a shape a held value is part of (an email address, a host name, a token) is
   still masked whole, unless the held value supplied something the shape depends on (such as an `@`,
-  digits, mixed case, hex, the start of a JWT, a boundary, or the length that kept it within the
-  pattern's limit), when the rest of it may show, never the held value. A held value used as a key
-  also masks the value after it. Values are removed again from each whole result; a result that is
-  no longer valid once cleaned is refused rather than returned. A form of a value shorter than 8
-  characters, such as a user name like `admin`, is matched only as a whole word, and so is masked
-  where it stands alone in an answer.
+  digits, mixed case, hex, the start of a JWT, a boundary, or its length), when the rest of it may
+  show, never the held value. A held value used as a key also masks the value after it. Values are
+  removed again from each whole result; a result that is no longer valid once cleaned is refused
+  rather than returned. A form of a value shorter than 8 characters, such as a user name like
+  `admin`, is matched only as a whole word, and so is masked where it stands alone in an answer.
 
 ## 0.2.0
 

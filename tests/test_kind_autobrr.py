@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 import httpx
@@ -617,3 +618,27 @@ def test_a_host_label_at_its_length_limit_holding_a_held_value_is_masked_whole()
     assert ab._errors("network.error", [error], []) == expected
     with holding(HeldSecrets(["jdoe"])):
         assert ab._errors("network.error", [error], []) == expected
+
+
+def test_many_host_labels_with_held_values_cost_time_linear_in_their_number() -> None:
+    # Were a label with a mark able to match two ways, a failed match would retry 2**n of them:
+    # about 8 s for these 24 labels, against well under a millisecond.
+    error = "dial tcp: lookup " + "x1fakeuser01." * 24 + "9: no such host"
+    with holding(HeldSecrets(["fakeuser01"])):
+        started = time.perf_counter()
+        ab._errors("network.error", [error], [])
+        assert time.perf_counter() - started < 1.0
+
+
+@pytest.mark.parametrize(
+    ("name", "masked"),
+    [
+        ("a-b.example.net", True),
+        ("a.example.net", True),
+        ("-ab.example.net", False),
+        ("ab-.example.net", False),
+    ],
+)
+def test_a_host_label_neither_starts_nor_ends_with_a_dash(name: str, masked: bool) -> None:
+    [found] = ab._errors("network.error", [f"dial tcp: lookup {name}: no such host"], [])
+    assert (ab.REDACTED_HOST in found) is masked

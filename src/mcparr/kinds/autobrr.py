@@ -53,7 +53,7 @@ from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.fence import clean_text
-from mcparr.safety.redact import HELD_MARK, REDACTED, redact, scrub_held
+from mcparr.safety.redact import HELD_MARK, REDACTED, mark_room, redact, scrub_held
 from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "autobrr"
@@ -61,7 +61,8 @@ MAX_ERRORS: Final = 5
 REDACTED_HOST: Final = "[REDACTED-HOST]"
 # A DNS name: two or more labels, the last one letters (a TLS error can name a certificate's host).
 _HOST: Final = re.compile(
-    rf"(?<![A-Za-z0-9.-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{{0,{61 + len(HELD_MARK)}}}[A-Za-z0-9])?\.)+"
+    # A label of 1 to 63 characters that neither starts nor ends with "-".
+    rf"(?<![A-Za-z0-9.-])(?:(?!-){mark_room('A-Za-z0-9-', 1, 63)}(?<!-)\.)+"
     r"[A-Za-z]{2,63}"
     r"(?![A-Za-z0-9-])"
 )

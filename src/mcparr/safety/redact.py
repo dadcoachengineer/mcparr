@@ -66,12 +66,23 @@ DEFAULT_MAX_LENGTH: Final = 65536
 # What a held value is replaced by while service text is still being redacted: letters only, so the
 # shape patterns read the text around it as they would the value, and mask that shape whole, unless
 # the value supplied something the shape depends on (such as an "@", digits, mixed case, hex, the
-# start of a JWT, a boundary, or length; some limits have room for one mark, see _MARK_ROOM). Then
+# start of a JWT, a boundary, or length; some limits have room for one mark, see mark_room). Then
 # the rest of the shape may be left, never the value. :func:`redact` turns it into the marker last.
 HELD_MARK: Final = "zqmcparrheldzq"
-# A pattern's length limit for a part a held value can be in is widened by this much, so a part
-# within its limit as written is within it with the mark in place of one held value.
-_MARK_ROOM: Final = len(HELD_MARK)
+
+
+def mark_room(chars: str, least: int, most: int) -> str:
+    """A regex repeat of ``[chars]``, ``least`` to ``most`` long, with room for one held value's
+    mark: a part that holds a mark may be as much longer as the mark is, so a part within its
+    limit as written is within it with the mark in place of a held value. A part with no mark
+    keeps its limit. ``chars`` is a character class's body, and must take in the mark's letters.
+    The two cases exclude each other, so a repeated part has one way to match, not two."""
+    mark_ahead = rf"[{chars}]{{0,{most}}}{HELD_MARK}"
+    return (
+        rf"(?:(?={mark_ahead})[{chars}]{{{least},{most + len(HELD_MARK)}}}"
+        rf"|(?!{mark_ahead})[{chars}]{{{least},{most}}})"
+    )
+
 
 _HEADER_NAMES: Final = (
     r"authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-plex-token|x-auth-token|"
@@ -106,7 +117,7 @@ _HEADER_PLAIN: Final = re.compile(
     rf"(?i)(?<![{_NAME_CHARS}])((?:{_HEADER_NAMES})\s{{0,8}}:)[^\r\n]{{1,8192}}"
 )
 _URL_USERINFO: Final = re.compile(
-    rf"(?i)(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{{0,31}}://)[^/\s@]{{1,{256 + _MARK_ROOM}}}@"
+    rf"(?i)(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{{0,31}}://){mark_room(r'^/\s@', 1, 256)}@"
 )
 # A tracker URL's span ends before the next URL's scheme, so in a joined list (``,``, ``;``, ``|``,
 # a magnet's ``&tr=``) each URL is matched on its own and none is swallowed by the one before.
@@ -146,8 +157,9 @@ _BEARER: Final = re.compile(
     r"|[A-Za-z0-9]{1,4096}[._~+/]{1,64}[A-Za-z0-9]"
     r"|[A-Za-z0-9+/]{7,4096}={1,3}(?![A-Za-z0-9_~+/=-])"
     r"|[A-Za-z]{24}"
-    # A held value's mark: the value it stands in for was taken as a credential already.
-    rf"|[A-Za-z0-9._~+/=-]{{0,4096}}{HELD_MARK})"
+    # A held value's mark: the value it stands in for was taken as a credential already; not in
+    # a value that runs into an "@", an email address the email pattern masks whole.
+    rf"|(?![A-Za-z0-9._~+/=-]{{0,4096}}+@)[A-Za-z0-9._~+/=-]{{0,4096}}{HELD_MARK})"
     r"[A-Za-z0-9._~+/=-]{8,4096}"
 )
 # Run last, on text every other pass has redacted: a value after a marker and an "=" is redacted
@@ -158,8 +170,8 @@ _AFTER_MARKER: Final = re.compile(
     rf"({re.escape(REDACTED)}[ \t]{{0,8}}=[ \t]{{0,8}})(?:{_QUOTED_VALUE}|{_PLAIN_VALUE})"
 )
 _EMAIL: Final = re.compile(
-    rf"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{{1,{64 + _MARK_ROOM}}}@"
-    rf"[A-Za-z0-9-]{{1,{63 + _MARK_ROOM}}}(?:\.[A-Za-z0-9-]{{1,{63 + _MARK_ROOM}}}){{1,8}}"
+    rf"(?<![A-Za-z0-9._%+-]){mark_room('A-Za-z0-9._%+-', 1, 64)}@"
+    rf"{mark_room('A-Za-z0-9-', 1, 63)}(?:\.{mark_room('A-Za-z0-9-', 1, 63)}){{1,8}}"
 )
 _IPV6: Final = re.compile(
     r"(?<![0-9A-Za-z:.])("
@@ -218,10 +230,11 @@ def _looks_random(run: str) -> bool:
 
 def _token_like(match: re.Match[str]) -> str:
     # A held value's mark is letters, which would make a run look less random than the text it
-    # stands in for: each part of the run beside a mark is judged on its own, without the "-" or
-    # "_" that joined it to the value.
-    parts = match.group(0).split(HELD_MARK)
-    return REDACTED if any(_looks_random(part.strip("_-")) for part in parts) else match.group(0)
+    # stands in for: the run is judged without the marks, and each part beside a mark on its own,
+    # without the "-" or "_" that joined it to the value.
+    run = match.group(0)
+    parts = [run.replace(HELD_MARK, ""), *run.split(HELD_MARK)]
+    return REDACTED if any(_looks_random(part.strip("_-")) for part in parts) else run
 
 
 # A held value shorter than this is matched only as a whole word, so a short password does not

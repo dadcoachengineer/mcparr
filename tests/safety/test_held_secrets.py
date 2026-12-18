@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from urllib.parse import quote, quote_plus
 
 import anyio
@@ -18,6 +19,7 @@ from mcparr.safety.redact import (
     cut_held,
     held_margin,
     holding,
+    mark_room,
     redact,
     scrub_held,
     trim_held,
@@ -388,6 +390,7 @@ def test_trim_start_takes_the_longest_end_of_any_value() -> None:
     assert held.trim_start("-abc-zz-fake-secret more", least=3) == f"{REDACTED} more"
 
 
+# The random-looking strings below are generated test shapes, not credentials.
 @pytest.mark.parametrize(
     "token",
     [
@@ -411,6 +414,9 @@ def test_a_random_token_beside_a_held_value_is_still_masked(token: str, joint: s
         "fakeuser01-aB3dE5gH7j",  # the random part alone is shorter than a token
         "fakeuser01____rB5v1dMIZgCtqpRZFAU",
         "aB3dE5gH7jfakeuser01kL9mN1pQ3r",
+        # Random only as a whole: letters on one side of the value, digits on the other.
+        "QxZrTbWkMnPvLsYt_fakeuser01_1734393600",
+        "XyZwVuTsRqPoNmLk-fakeuser01-1234567890",
     ],
 )
 def test_a_run_main_takes_for_a_token_is_masked_whole_with_a_held_value_in_it(run: str) -> None:
@@ -460,3 +466,32 @@ def test_a_bearer_token_whose_digits_are_all_in_a_held_value_is_masked_whole(tok
     assert redact(f"sent Bearer {token} now") == f"sent Bearer {REDACTED} now"
     with holding(HeldSecrets(["s3cr3tfake"])):
         assert redact(f"sent Bearer {token} now") == f"sent Bearer {REDACTED} now"
+
+
+def test_a_bearer_email_whose_local_part_is_held_is_masked_as_an_email() -> None:
+    text = "rejected Bearer jdoe@smith-family.example for /api"
+    expected = "rejected Bearer [REDACTED-EMAIL] for /api"
+    assert redact(text) == expected
+    with holding(HeldSecrets(["jdoe"])):
+        assert redact(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("part", "fits"),
+    [
+        ("abc", True),
+        ("abcd", False),  # a part with no mark keeps its limit
+        (f"ab{HELD_MARK}c", True),  # one with a mark has room for it
+        (f"ab{HELD_MARK}cd", False),
+    ],
+)
+def test_mark_room_widens_a_limit_only_for_a_part_with_a_mark(part: str, fits: bool) -> None:
+    assert (re.fullmatch(mark_room("a-z", 1, 3), part) is not None) is fits
+
+
+def test_a_long_label_with_no_held_value_in_it_is_cut_where_main_cuts_it() -> None:
+    # A label past 63 characters ends the address there, held value elsewhere in the line or not.
+    text = "mail a@" + "x" * 70 + ".example jdoe now"
+    with holding(HeldSecrets(["jdoe"])):
+        held = redact(text)
+    assert held == redact(text).replace(" jdoe ", f" {REDACTED} ")
