@@ -19,6 +19,11 @@ heading to the next, as the notes of that version's GitHub Release.
   command a health check ran. A job whose outcome says it succeeded now has none, and a flow
   function's code is left out of the report lines when it reads as source (it starts with a comment
   or spans lines).
+- **A failed Tdarr file's error comes from the check that failed** (#137). `tdarr_failed` took a
+  file's error from its latest job report of any kind, so a health check that ran after a failed
+  transcode, and succeeded, could give the transcode its error. The error now comes from the latest
+  report of the check that failed, and is null when that job's outcome says it succeeded or there is
+  no report of that check.
 
 ## 0.2.1
 
