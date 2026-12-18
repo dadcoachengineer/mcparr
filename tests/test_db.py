@@ -285,3 +285,30 @@ def test_sessions_are_kept_and_pruned(tmp_path: Path) -> None:
 def test_unknown_log_level_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="unknown log level"):
         Database(tmp_path / "mcparr.db").recent_logs(min_level="LOUD")
+
+
+def test_each_activity_filter_list_reads_an_index(db: Database) -> None:
+    # #23: the Activity page's three filter lists are read on every GET; with an index each reads
+    # the index, not the whole table, whose size grows with activity_retention_days.
+    from mcparr.db import _DISTINCT_ACTIVITY
+
+    with sqlite3.connect(db.path) as conn:
+        for column, query in _DISTINCT_ACTIVITY.items():
+            plan = " ".join(row[3] for row in conn.execute(f"EXPLAIN QUERY PLAN {query}", (10,)))
+            assert f"activity_{column}" in plan, (column, plan)
+
+
+def test_a_database_from_an_earlier_release_gains_the_indexes(tmp_path: Path) -> None:
+    Database(tmp_path / "mcparr.db")
+    with sqlite3.connect(tmp_path / "mcparr.db") as conn:
+        for column in ("tool", "instance", "outcome"):
+            conn.execute(f"DROP INDEX activity_{column}")
+    Database(tmp_path / "mcparr.db")
+    with sqlite3.connect(tmp_path / "mcparr.db") as conn:
+        names = {
+            row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")
+        }
+        version = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+    assert {"activity_tool", "activity_instance", "activity_outcome"} <= names
+    # No new schema version: a release before this one still opens the database.
+    assert version == ("2",)
