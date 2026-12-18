@@ -81,7 +81,7 @@ def _serialization_schema(model: type[BaseModel]) -> dict[str, Any]:
 
 def may_hide(dumped: str) -> bool:
     """Whether ``dumped``, a ``json.dumps`` text (ASCII escapes), may hold a character a fence
-    removes: ``json.dumps`` writes each one as a ``\\u`` escape or ``\\b``, or leaves it raw (DEL)."""
+    removes: ``json.dumps`` writes each as a ``\\u`` escape or ``\\b``, or leaves it raw (DEL)."""
     return "\\u" in dumped or "\\b" in dumped or "\x7f" in dumped
 
 
