@@ -394,3 +394,57 @@ def test_first_keeps_the_first_items_and_marks_the_result_truncated() -> None:
     assert full.returned == 3
     with pytest.raises(TypeError):
         Status(instance="main", version=None, name="x").first(1)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "base_url",
+        "file_path",
+        "filePath",
+        "searchQuery",
+        "run-command",
+        "PATH",
+        "url",
+        "URLPath",
+        "HTTPUrl",
+        "SQLQuery",
+        "fileURL",
+        "path2",
+        "search_query1",
+        "paths",
+        "queries",
+        "baseURLs",
+        "extra_headers",
+    ],
+)
+def test_an_argument_with_a_passthrough_word_in_its_name_is_refused(name: str) -> None:
+    # #164: each word of the name is checked, not only the whole name.
+    schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {name: {"type": "string", "maxLength": 10, "pattern": "^[a-z]+$"}},
+    }
+    with pytest.raises(RegistryError, match="cannot carry a URL, path, query or command"):
+        check_input_schema("x_y", schema)
+
+
+@pytest.mark.parametrize("name", ["pathway", "urlish", "hosted", "methodical"])
+def test_a_name_that_only_contains_a_passthrough_word_is_accepted(name: str) -> None:
+    schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {name: {"type": "string", "maxLength": 10, "pattern": "^[a-z]+$"}},
+    }
+    check_input_schema("x_y", schema)
+
+
+def test_only_the_named_exception_may_use_a_passthrough_word() -> None:
+    schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {"file_path": {"type": "string", "maxLength": 10, "pattern": "^[a-z]+$"}},
+    }
+    check_input_schema("tdarr_file", schema)
+    with pytest.raises(RegistryError, match="cannot carry"):
+        check_input_schema("tdarr_job", schema)
