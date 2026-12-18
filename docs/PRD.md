@@ -143,7 +143,8 @@ Each must be proven by a test.
   user name included) is removed as itself, whatever its shape: as is, JSON-escaped, percent-encoded
   and markup-escaped, from every result, error and Activity entry; a form shorter than 8 characters
   only where it stands as a whole word. Where MCParr cuts service text before the redactor runs, a
-  held value the cut would split is removed whole. Where a service cut it first (a log line Docker
+  held value the cut would split is removed whole; where it rewrites service text first (a path
+  shortened to its last part, invisible characters removed), held values are removed before it. Where a service cut it first (a log line Docker
   split into partial messages, a health check's output Docker kept 4096 bytes of), MCParr joins
   the parts again, or removes the part of a held value left at the cut: any length at a cut it
   knows of, 3 characters or more at the start of an answer's first log line, which may or may not
