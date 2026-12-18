@@ -31,6 +31,10 @@ export function App(): ReactNode {
   const [gate, setGate] = useState<Gate>({ kind: "loading" });
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
+  // The server's version when this page first read it: a later status with another version means
+  // MCParr was upgraded while the page stayed open, still running the old interface (#184). The
+  // first read comes after login, so an upgrade while the page waits at the login is not noticed.
+  const [loadedVersion, setLoadedVersion] = useState<string | null>(null);
   const [theme, setTheme] = useTheme();
   const route = useRoute();
 
@@ -49,7 +53,9 @@ export function App(): ReactNode {
 
   const refreshStatus = useCallback(async (): Promise<void> => {
     try {
-      setStatus(await systemStatus());
+      const next = await systemStatus();
+      setStatus(next);
+      setLoadedVersion((loaded) => loaded ?? next.version);
       setStatusError(null);
     } catch {
       setStatusError("the status could not be loaded");
@@ -97,6 +103,11 @@ export function App(): ReactNode {
           route={route}
           username={gate.session.username}
           healthCount={status?.health.length ?? 0}
+          updatedTo={
+            status !== null && loadedVersion !== null && status.version !== loadedVersion
+              ? status.version
+              : null
+          }
           theme={theme}
           onTheme={setTheme}
           onLogout={() => {
