@@ -1129,7 +1129,7 @@ async def jobs(context: ToolContext, arguments: JobInput) -> Jobs:
     )
 
 
-# --- files whose video is missing, library-wide (#118)
+# --- health checks that decoded too few frames, library-wide (#118, #188)
 
 # The healthy table is read newest first, a page at a time: a row is a whole file record (about 2
 # to 15 KB, mostly probe data), so pages are small and each call reads a bounded number of them.
