@@ -5,6 +5,15 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A secret split by an invisible character is removed** (#167). The redactor ran before the fence
+  removed zero-width, format and control characters, so a secret with such a character inside the
+  word that gives it its shape (an announce URL's `announce`, a `passkey=` or `password=`) passed
+  it, and came out of the fence whole. The redactor now removes those characters before it matches
+  a shape, and finds held values both as written and with those characters taken out, so neither
+  a held value with one inside it nor one that holds or overlaps another leaves a part behind,
+  also where a kind removes held values before it shortens a path (but not yet at a cut: #134).
+  A line break did the same where the fence turns it into a space (`Bearer`, then a line break,
+  then the token): text bound for a fence is now redacted as that one line. MCParr's own log keeps a record's lines.
 - **Renaming a qBittorrent instance no longer lets a rejected login be tried again** (#166). A
   rejected login was found by the instance's name and the credential, so after a rename MCParr sent
   one more login with a credential qBittorrent had already rejected (PRD R1). It is now found by the
@@ -29,6 +38,10 @@ heading to the next, as the notes of that version's GitHub Release.
   `localStorage` threw, so the page stayed blank; saving the theme, the date and time formats or the
   Basic/Advanced choice threw too, and the choice was not applied. Each choice now applies to the
   page and is only not kept.
+- **A refused request is logged at most once a minute for each reason** (#12). Anyone who can
+  reach the port can be refused (a Host or Origin off the allowlist, a wrong bearer token), and each
+  log line is a row in the shared database, so a client could fill the application log. The next
+  line says how many refusals of that kind it stands for.
 - **MCParr's own log removes held values outside a tool call too** (#134). A credential value an
   app wrote back could reach a log line through an error's text written outside a tool call (a
   reload, the interface's Test, a background task), where only the shape-based redactor ran; the

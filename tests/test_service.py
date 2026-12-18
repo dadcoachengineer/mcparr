@@ -23,8 +23,9 @@ from mcparr.db import Database
 from mcparr.health import Health, Severity
 from mcparr.kinds.common import message
 from mcparr.runtime import Runtime, load_runtime
+from mcparr.safety.fence import strip_invisible
 from mcparr.safety.redact import REDACTED, HeldSecrets
-from mcparr.service import MAX_RESULT_BYTES, McpService, clean_result
+from mcparr.service import MAX_RESULT_BYTES, McpService, clean_result, may_hide
 from mcparr.tools.registry import (
     STRUCTURED_HEADING,
     ToolError,
@@ -657,6 +658,20 @@ async def test_a_held_key_that_an_app_writes_back_is_not_returned(setup: Setup) 
     assert name in result.content[0].text  # type: ignore[union-attr]
 
 
+async def test_a_held_key_split_by_a_hidden_character_in_a_raw_field_is_not_returned(
+    setup: Setup,
+) -> None:
+    # #167: the fake tool returns the version as the app sent it, past the redactor; a zero-width
+    # character inside the key hid it from the check before the final pass.
+    split = f"{FAKE_KEY[:6]}\u200b{FAKE_KEY[6:]}"
+    setup.net.body = {"version": split, "appName": "Fakearr"}
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {"instance": "main"})
+    dumped = json.dumps(result.structured_content or {}, ensure_ascii=False)
+    assert FAKE_KEY not in strip_invisible(dumped)
+    assert FAKE_KEY[6:] not in dumped
+
+
 async def test_a_held_key_across_the_cut_of_a_long_line_leaves_nothing(setup: Setup) -> None:
     async def long_line(context: Any, arguments: Any) -> Status:
         line = message("fakearr", "log.line", "z" * 495 + FAKE_KEY)
@@ -980,3 +995,10 @@ def test_fixed_values_are_read_from_a_const_and_never_guessed() -> None:
         "open": REDACTED,
         "pick": {f"{REDACTED}_side": REDACTED},
     }
+
+
+def test_every_character_a_fence_removes_shows_in_a_dump() -> None:
+    # The whole-result pass looks past hidden characters only when the dump shows one (#167).
+    removed = (chr(c) for c in range(0x110000) if strip_invisible(chr(c)) == "")
+    assert all(may_hide(json.dumps(f"a{c}b")) for c in removed)
+    assert not may_hide(json.dumps({"name": "Sonarr", "path": "/tv/Show (2020)/S01E01.mkv"}))
