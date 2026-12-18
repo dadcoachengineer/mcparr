@@ -1870,3 +1870,137 @@ def test_a_node_name_at_its_length_limit_holding_a_held_value_is_still_left_out(
     with holding(HeldSecrets(["jdoe"])):
         [reduced] = [redact(found) for found in td._lines({"text": line})]
     assert plain == reduced == "Health check started"
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        # The node and the worker a job is sent to (#130).
+        (
+            "job-1:Server relay sending job to Node relay: example-nas 01",
+            "job-1:Server relay sending job to Node relay:",
+        ),
+        (
+            "job-1:Node[example-nas]:Node relay sending job to worker:tame-tiger",
+            "job-1:Node[]:Node relay sending job to worker:",
+        ),
+        # A node's configuration, left out from the "{" that opens it (#130).
+        (
+            'job-1:Node[example-nas]:{"nodeName":"example-nas","serverURL":"http://192.0.2.4:8266",'
+            '"apiKey":"fake-api-key-0000","pathTranslators":[]}',
+            f"job-1:Node[]:{td.NODE_CONFIG_LEFT_OUT}",
+        ),
+        ('"nodeName":"example-nas" cut short', td.NODE_CONFIG_LEFT_OUT),
+        ('x "nodeName":"example-nas"', f"x {td.NODE_CONFIG_LEFT_OUT}"),
+        # A "{" after the key is never where the cut starts.
+        ('"nodeName":"example-nas","pathTranslators":[{"server":"/a"}]', td.NODE_CONFIG_LEFT_OUT),
+        # From the line's first "{", though an object inside it comes before "nodeName".
+        (
+            'job-1:Node[example-nas]:{"serverURL":"http://tdarr.example:8266","pathTranslators":'
+            '[{"server":"/a","node":"/b"}],"nodeName":"example-nas"}',
+            f"job-1:Node[]:{td.NODE_CONFIG_LEFT_OUT}",
+        ),
+        # A "{" in a node's name is blanked with it, so is never where the cut starts.
+        ('job-1:Node[a{b]:"nodeName" x', f"job-1:Node[]:{td.NODE_CONFIG_LEFT_OUT}"),
+        (
+            "job-1:Server relay sending job to node relay: example-nas",
+            "job-1:Server relay sending job to node relay:",
+        ),
+        # A flow function's source, which is the owner's code, not the job's progress (#131).
+        (
+            '  "code": "// my own check\\nconst limit = 2;\\nreturn x;",',
+            f'"code": {td.FLOW_CODE_LEFT_OUT}',
+        ),
+        (
+            '  "code": "const limit = 2;\\nreturn limit;"',
+            f'"code": {td.FLOW_CODE_LEFT_OUT}',
+        ),
+        ('  "code": "/* check */ return 1;",', f'"code": {td.FLOW_CODE_LEFT_OUT}'),
+        ('  "code": "// a one-line function",', f'"code": {td.FLOW_CODE_LEFT_OUT}'),
+        # An escaped quote before the first line break is still inside the string.
+        (
+            '  "code": "const fs = require(\\"fs\\");\\nreturn 1;",',
+            f'"code": {td.FLOW_CODE_LEFT_OUT}',
+        ),
+        # A line break in a later string is not in this one, and an escaped backslash before an
+        # "n" is no line break.
+        ('  "code": "ERR_X", "message": "a\\nb"', '"code": "ERR_X", "message": "a\\nb"'),
+        ('  "code": "x\\\\ny",', '"code": "x\\\\ny",'),
+        # A pretty-printed error object's code on its own line reads as no source: it is kept.
+        ('  "code": "ECONNREFUSED",', '"code": "ECONNREFUSED",'),
+        # A "code" that is not a string is kept, and so is a line that only mentions a node.
+        ('{"code": 0, "message": "done"}', '{"code": 0, "message": "done"}'),
+        # So is an error object's code inside a line: a failed job's error is often one.
+        (
+            'Error: {"errno":-111,"code":"ECONNREFUSED","syscall":"connect","port":8989}',
+            'Error: {"errno":-111,"code":"ECONNREFUSED","syscall":"connect","port":8989}',
+        ),
+        (
+            'Flow failed {"code":"ERR_BAD_REQUEST","message":"status code 401"}',
+            'Flow failed {"code":"ERR_BAD_REQUEST","message":"status code 401"}',
+        ),
+        ("waiting for a node to send the job to", "waiting for a node to send the job to"),
+    ],
+)
+def test_report_lines_lose_where_a_job_was_sent_a_node_config_and_flow_code(
+    line: str, expected: str
+) -> None:
+    assert td._lines({"text": line}) == [expected]
+
+
+async def test_a_job_sent_to_a_node_and_worker_names_neither_in_its_result() -> None:
+    text = "\n".join(
+        [
+            "job-new:Server relay sending job to Node relay: example-nas",
+            'job-new:Node[example-nas]:{"nodeName":"example-nas","nodeID":"n-1"}',
+            "job-new:Node[example-nas]:Node relay sending job to worker:tame-tiger",
+            "Conversion failed!",
+        ]
+    )
+    answers = failed_answers()
+    answers[report_path("job-new")] = report("job-new", text=text)
+    output, _ = await call(TDARR, "tdarr_job", answers, {"footprint_id": "fp-show-2", "jobs": 1})
+    assert isinstance(output, td.Jobs)
+    out = dumped(output)
+    for leak in ("example-nas", "tame-tiger", "nodeID"):
+        assert leak not in out
+
+
+@pytest.mark.parametrize(
+    ("status", "has_error"),
+    [
+        ("Transcode success", False),
+        ("Success", False),
+        ("Health check success", False),
+        ("Transcode error", True),
+        ("Unsuccessful", True),
+        ("Not successful", True),
+        ("Not-successful", True),
+        ("Not  successful", True),
+        ("No success", True),
+        ("Transcode successful", False),
+        (None, True),
+    ],
+)
+async def test_a_job_that_succeeded_has_no_error(status: str | None, has_error: bool) -> None:
+    # The report names an error in passing, as a flow's code or an ffmpeg command can (#131).
+    text = '[2/3] tdarr-ffmpeg -stats -v error -i "x.mkv"\nDone'
+    answers = failed_answers()
+    answers[report_path("job-new")] = report("job-new", text=text, status=status)
+    output, _ = await call(TDARR, "tdarr_job", answers, {"footprint_id": "fp-show-2", "jobs": 1})
+    assert isinstance(output, td.Jobs)
+    [job] = output.jobs
+    assert (job.error is not None) is has_error
+
+
+def test_the_error_field_says_a_successful_job_has_none() -> None:
+    description = td.JobReport.model_fields["error"].description or ""
+    assert "null for a job whose outcome says it succeeded" in description
+
+
+def test_code_inside_a_line_is_never_taken_for_a_flows_source() -> None:
+    # Only a "code" key that starts its line is a flow's source; this one, which reads as source,
+    # is inside an error object and is kept (its quoted text is shortened as a path would be).
+    [line] = td._lines({"text": 'Flow failed {"code":"// x\\ny"}'})
+    assert td.FLOW_CODE_LEFT_OUT not in line
+    assert line.startswith('Flow failed {"code":')

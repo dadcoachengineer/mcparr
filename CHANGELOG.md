@@ -10,6 +10,15 @@ heading to the next, as the notes of that version's GitHub Release.
   flag now reads as `false`, as python-plexapi reads it. The bitrate fields of Plex media now say
   their unit, kbit/s: Plex does not document it, but on one server size over running time equalled
   the overall bitrate exactly for 18 of 31 movies and came close for most of the rest (#118).
+- **Tdarr report lines lose the node and worker a job was sent to** (#130). Tdarr writes the node
+  and worker it sends a job to, and the node's whole configuration as JSON, near the start of a job,
+  and `tdarr_job`'s report lines kept those names. They are now removed, and the configuration is
+  left out.
+- **A successful Tdarr job has no error** (#131). `tdarr_job` set `error` on a job that succeeded,
+  to a report line that only mentioned an error, such as a flow function's code or the ffmpeg
+  command a health check ran. A job whose outcome says it succeeded now has none, and a flow
+  function's code is left out of the report lines when it reads as source (it starts with a comment
+  or spans lines).
 
 ## 0.2.1
 
