@@ -228,6 +228,21 @@ def _forms(value: str) -> set[str]:
 _UNREADABLE: Final = "\ufffd"
 
 
+def _masked(text: str, spans: Iterable[tuple[int, int]]) -> str:
+    """``text`` with each run of overlapping or touching ``spans`` replaced by one marker."""
+    shown: list[str] = []
+    done = 0
+    for start, end in sorted(spans):
+        if end <= done:
+            continue
+        if start > done or not shown:
+            shown.append(text[done:start])
+            shown.append(REDACTED)
+        done = end
+    shown.append(text[done:])
+    return "".join(shown)
+
+
 class HeldSecrets:
     """The values of the credentials MCParr holds, removed from everything it sends back
     (GHSA-g586-q6f4-wwfc). Not their shape: the values themselves, whatever they look like."""
@@ -258,7 +273,19 @@ class HeldSecrets:
         """``text`` with every held value replaced by the marker."""
         if self._pattern is None or not any(form in text for form in self._forms):
             return text
-        return self._pattern.sub(REDACTED, text)
+        return _masked(text, self._matches(self._pattern, text))
+
+    @staticmethod
+    def _matches(pattern: re.Pattern[str], text: str) -> list[tuple[int, int]]:
+        """Where each held value in ``text`` is, overlapping ones included: the search goes on
+        one character at a time, not match after match, so a value written over the end of
+        another is found too, and :func:`_masked` hides them together."""
+        found: list[tuple[int, int]] = []
+        at = 0
+        while (match := pattern.search(text, at)) is not None:
+            found.append(match.span())
+            at = match.start() + 1
+        return found
 
     def cut(self, text: str, limit: int) -> str:
         """``text`` cut to ``limit`` characters, except that a held value the cut would split is
@@ -286,40 +313,47 @@ class HeldSecrets:
         return None
 
     def trim_start(self, text: str, *, least: int) -> str:
-        """``text`` without a first part, ``least`` characters or longer, that is the end of a
-        held value: what is left of a value when text was cut, out of sight, before it began."""
-        # Whole values first: a trim must never bite into one that the cut left whole.
-        text = self.scrub(text)
+        """``text`` with every held value removed, and a first part, ``least`` characters or
+        longer, that is the end of a held value: what is left of a value when text was cut, out
+        of sight, before it began. Both are found in ``text`` as it is, and hidden together, so
+        a value inside another (a user name in a password) hides no part of the outer one."""
+        if self._pattern is None:
+            return text
+        spans = self._matches(self._pattern, text)
         # A cut inside a character of the value leaves its bytes as U+FFFD before the rest.
         rest = text.lstrip(_UNREADABLE)
-        if self._pattern is None or len(rest) < least or rest.startswith(REDACTED):
-            return text
-        head, size = rest[:least], 0
-        for form in self._forms:
-            at = form.find(head, 1)
-            while at != -1:
-                if len(form) - at > size and rest.startswith(form[at:]):
-                    size = len(form) - at
-                at = form.find(head, at + 1)
-        return REDACTED + rest[size:] if size else text
+        if len(rest) >= least:
+            head, size = rest[:least], 0
+            for form in self._forms:
+                at = form.find(head, 1)
+                while at != -1:
+                    if len(form) - at > size and rest.startswith(form[at:]):
+                        size = len(form) - at
+                    at = form.find(head, at + 1)
+            if size:
+                spans.append((0, len(text) - len(rest) + size))
+        return _masked(text, spans)
 
     def trim_end(self, text: str, *, least: int) -> str:
-        """``text`` without a last part, ``least`` characters or longer, that is the start of a
-        held value: what is left of a value when text was cut, out of sight, after it ended."""
-        # Whole values first: a trim must never bite into one that the cut left whole.
-        text = self.scrub(text)
+        """``text`` with every held value removed, and a last part, ``least`` characters or
+        longer, that is the start of a held value: what is left of a value when text was cut,
+        out of sight, after it ended. Found and hidden as :meth:`trim_start` does."""
+        if self._pattern is None:
+            return text
+        spans = self._matches(self._pattern, text)
         # A cut inside a character of the value leaves its bytes as U+FFFD after the start.
         rest = text.rstrip(_UNREADABLE)
-        if self._pattern is None or len(rest) < least or rest.endswith(REDACTED):
-            return text
-        tail, size = rest[-least:], 0
-        for form in self._forms:
-            at = form.find(tail)
-            while at != -1:
-                if size < at + least < len(form) and rest.endswith(form[: at + least]):
-                    size = at + least
-                at = form.find(tail, at + 1)
-        return rest[:-size] + REDACTED if size else text
+        if len(rest) >= least:
+            tail, size = rest[-least:], 0
+            for form in self._forms:
+                at = form.find(tail)
+                while at != -1:
+                    if size < at + least < len(form) and rest.endswith(form[: at + least]):
+                        size = at + least
+                    at = form.find(tail, at + 1)
+            if size:
+                spans.append((len(rest) - size, len(text)))
+        return _masked(text, spans)
 
     def appears_in(self, dumped: str) -> bool:
         """Whether a held value may appear in ``dumped``, a JSON text: a quick check before

@@ -872,3 +872,20 @@ def test_a_first_line_cut_inside_a_character_loses_the_values_end(tty: bool) -> 
     with holding(HeldSecrets([NON_ASCII_PASSWORD])):
         [line] = dk.parse_logs(body, tty, 10)
     assert line.text == f"<<untrusted:docker.log.line>>{REDACTED} end<</>>"
+
+
+def test_a_first_line_split_inside_a_password_holding_the_user_name_loses_all_of_it() -> None:
+    user, password = "fakeuser", "Qx9-fakeuser-Winter2025-fake"
+    body = frame(1, STAMP_A + password[2:].encode() + b" more text\n")
+    with holding(HeldSecrets([user, password])):
+        [line] = dk.parse_logs(body, False, 10)
+    assert line.text == f"<<untrusted:docker.log.line>>{REDACTED} more text<</>>"
+
+
+def test_a_health_output_cut_inside_a_password_holding_the_user_name_loses_all_of_it() -> None:
+    user, password = "admin", "admin.Tr0ub4dor-fake"
+    run = ("0123456789abcdef" * 300)[: dk.MAX_HEALTH_OUTPUT_BYTES - 13]
+    entry = {"End": "2026-12-16T10:00:00Z", "ExitCode": 1, "Output": f"{run} {password[:12]}..."}
+    with holding(HeldSecrets([user, password])):
+        _, _, [found] = dk._health({"Status": "unhealthy", "Log": [entry]})
+    assert found.output == f"<<untrusted:docker.health.output>>{REDACTED} {REDACTED}...<</>>"

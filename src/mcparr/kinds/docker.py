@@ -77,8 +77,8 @@ MAX_HEALTH_LOG: Final = 3
 # Docker keeps this much of a health check's output, then adds "..." (moby daemon/health.go,
 # maxOutputLen).
 MAX_HEALTH_OUTPUT_BYTES: Final = 4096
-# A first line may go on from a line Docker split before the answer began: a part of a held value
-# this long or longer at its start is removed. Shorter would mask ordinary words.
+# The first line of each stream may go on from a line Docker split before the answer began: a part
+# of a held value this long or longer at its start is removed. Shorter would mask ordinary words.
 UNSURE_EDGE: Final = 3
 COMPOSE_PROJECT: Final = "com.docker.compose.project"
 COMPOSE_SERVICE: Final = "com.docker.compose.service"
@@ -522,7 +522,7 @@ def _decoded(raw: bytes) -> str:
 
 def _line(stream: Stream | None, raw: bytes, *, first: bool = False) -> LogLine:
     """A line of ``<RFC 3339 time> <text>``, as Docker writes it with timestamps. The first line
-    of an answer may go on from a line split before it: a held value's end is removed from it."""
+    of each stream may go on from a line split before it: a held value's end is removed from it."""
     decoded = _decoded(raw)
     stamp, _, rest = decoded.partition(" ")
     moment = when(stamp)

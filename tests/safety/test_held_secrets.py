@@ -12,6 +12,7 @@ from mcparr.kinds.common import message
 from mcparr.safety.redact import (
     REDACTED,
     HeldSecrets,
+    _masked,
     cut_held,
     held_margin,
     holding,
@@ -269,3 +270,75 @@ def test_a_whole_value_at_an_edge_is_never_bitten_into_by_another() -> None:
     # A line that starts with a whole value, where another ends with its first 3 characters.
     held = HeldSecrets(["fake-api-key-zz-0001", "user-xx-fak"])
     assert held.trim_start("fake-api-key-zz-0001 end", least=3) == f"{REDACTED} end"
+
+
+# --- Values inside or over one another (a user name in a password) -------------------------------
+
+USER, PASSWORD = "fakeuser", "Qx9-fakeuser-Winter2025-fake"
+
+
+@pytest.mark.parametrize(
+    ("spans", "expected"),
+    [
+        ([], "abcdefghij"),
+        ([(2, 4)], f"ab{REDACTED}efghij"),
+        ([(2, 4), (6, 8)], f"ab{REDACTED}ef{REDACTED}ij"),
+        ([(6, 8), (2, 4), (3, 7)], f"ab{REDACTED}ij"),  # overlapping, in any order
+        ([(0, 2), (2, 5)], f"{REDACTED}fghij"),  # touching: one marker
+        ([(0, 10), (3, 4)], REDACTED),
+    ],
+)
+def test_overlapping_or_touching_spans_are_hidden_by_one_marker(
+    spans: list[tuple[int, int]], expected: str
+) -> None:
+    assert _masked("abcdefghij", spans) == expected
+
+
+def test_a_value_written_over_the_end_of_another_is_hidden_whole() -> None:
+    held = HeldSecrets(["zzzz-fake-user-abcd", "abcd-fake-key-0000-tail"])
+    assert held.scrub("x zzzz-fake-user-abcd-fake-key-0000-tail y") == f"x {REDACTED} y"
+
+
+def test_a_value_inside_another_is_hidden_with_it() -> None:
+    assert HeldSecrets([USER, PASSWORD]).scrub(f"a {PASSWORD} b {USER} c") == (
+        f"a {REDACTED} b {REDACTED} c"
+    )
+
+
+@pytest.mark.parametrize(
+    ("held", "text", "expected"),
+    [
+        ([USER, PASSWORD], "9-fakeuser-Winter2025-fake more", f"{REDACTED} more"),
+        (["admin", "admin.Tr0ub4dor-fake"], "in.Tr0ub4dor-fake x", f"{REDACTED} x"),
+        (["FakeUser01", "fakeuser01!Fake-Pass-0000"], "01!Fake-Pass-0000 x", f"{REDACTED} x"),
+        (
+            ["zzzz-fake-user-abcd", "abcd-fake-key-0000-tail"],
+            "user-abcd-fake-key-0000-tail y",
+            f"{REDACTED} y",
+        ),
+    ],
+)
+def test_the_end_of_a_value_with_another_in_it_is_trimmed_whole(
+    held: list[str], text: str, expected: str
+) -> None:
+    assert HeldSecrets(held).trim_start(text, least=3) == expected
+
+
+@pytest.mark.parametrize(
+    ("held", "text", "expected"),
+    [
+        ([USER, PASSWORD], "x Qx9-fakeuser-Win", f"x {REDACTED}"),
+        (["fakeuser", "fakeuser-Summer2024-fake!"], "x fakeuser-Summer", f"x {REDACTED}"),
+        (["admin", "admin.Tr0ub4dor-fake"], "x admin.Tr0ub4", f"x {REDACTED}"),
+        (["FakeUser01", "fakeuser01!Fake-Pass-0000"], "x fakeuser01!Fake-Pa", f"x {REDACTED}"),
+        (
+            ["abcd-fake-key-0000-tail", "zzzz-fake-user-abcd"],
+            "log: zzzz-fake-user-abcd-fake-ke",
+            f"log: {REDACTED}",
+        ),
+    ],
+)
+def test_the_start_of_a_value_with_another_in_it_is_trimmed_whole(
+    held: list[str], text: str, expected: str
+) -> None:
+    assert HeldSecrets(held).trim_end(text, least=1) == expected

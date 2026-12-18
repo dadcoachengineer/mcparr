@@ -18,11 +18,13 @@ upgrade.
   removed before free text is cut to length, and a Docker or Tdarr log line cut before it is
   redacted loses a value the cut would split whole. A log line Docker split into partial messages
   (over 16 KiB) is joined again, and where Docker cut text first (a health check's output, or the
-  start of the first log line returned), the part of a held value left at the cut is removed: at
-  the start of the first log line, a part of 3 characters or more. Values are removed again from
-  each whole result; a result that is no longer valid once cleaned is refused rather than
-  returned. A value shorter than 8 characters, such as a user name like `admin`, is matched only
-  as a whole word, and so is masked where it stands alone in an answer.
+  start of each stream's first log line returned), the part of a held value left at the cut is
+  removed, with any held value that overlaps it (a user name inside a password): at the start of
+  a first log line, a part of 3 characters or more. Values written inside or over one another are
+  hidden together. Values are removed again from each whole result; a result that is no longer
+  valid once cleaned is refused rather than returned. A form of a value shorter than 8 characters,
+  such as a user name like `admin`, is matched only as a whole word, and so is masked where it
+  stands alone in an answer.
 
 ## 0.2.0
 

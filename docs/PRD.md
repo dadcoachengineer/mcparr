@@ -146,10 +146,12 @@ Each must be proven by a test.
   held value the cut would split is removed whole; where it rewrites service text first (a path
   shortened to its last part, invisible characters removed), held values are removed before it.
   Where a service cut it first (a log line Docker split into partial messages, a health check's
-  output Docker kept 4096 bytes of), MCParr joins the parts again, or removes whole values and then
-  the part of a held value left at the cut: any length at a cut it knows of, 3 characters or more
-  at the start of an answer's first log line, which may or may not go on from a line split before
-  it. A result that is no longer valid once cleaned is not returned.
+  output Docker kept 4096 bytes of), MCParr joins the parts again, or removes the part of a held
+  value left at the cut: any length at a cut it knows of, 3 characters or more at the start of the
+  first log line of each stream in an answer, which may or may not go on from a line split before
+  it. Values are found in the text as it came, and every value or part that overlaps another,
+  such as a user name inside a password, is hidden with it under one marker. A result that is no
+  longer valid once cleaned is not returned.
   Errors carry the service, instance and HTTP status, never the URL.
 - R5. **Untrusted text is data.** Every free-text value from a service (titles, release names, torrent
   names, announces, log lines) is fenced as `<<untrusted:SERVICE.FIELD>>…<</>>`, its own angle brackets
