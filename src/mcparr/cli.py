@@ -82,7 +82,8 @@ def default_data_dir(env: Mapping[str, str]) -> Path:
 
 
 def unreachable_warning(runtime: Runtime) -> str | None:
-    """The warning for a server bound to every address that still answers only ``localhost``."""
+    """The warning for a server bound to every IPv4 or every IPv6 address that still answers only
+    ``localhost``."""
     bind = ipaddress.ip_address(runtime.bind.value)
     if bind.is_unspecified and runtime.allowed_hosts.source == "default":
         return (
@@ -109,15 +110,16 @@ def listen(bind: str, port: int) -> socket.socket:
         flags = socket.AI_NUMERICHOST | socket.AI_PASSIVE
         address = socket.getaddrinfo(bind, port, family, socket.SOCK_STREAM, 0, flags)[0][4]
         sock = socket.socket(family, socket.SOCK_STREAM)
-        # As asyncio set them when uvicorn bound the port itself: reuse only where it cannot take
-        # a port another process holds, and an IPv6 address (``::`` too) that is IPv6 only.
+        # As asyncio set them when uvicorn bound the port itself: address reuse on POSIX, so a
+        # quick restart can take the port back, and an IPv6 address (``::`` too) IPv6 only.
         if os.name == "posix":
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         if ipv6:
             sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
         sock.bind(address)
     except (OSError, TypeError, ValueError) as error:
-        # TypeError or ValueError: a scope the socket module refuses (a NUL in it, say).
+        # A gaierror is an OSError; a ValueError (UnicodeError) is a scope the IDNA codec refuses,
+        # too long or a lone surrogate.
         if sock is not None:
             sock.close()
         reason = (error.strerror if isinstance(error, OSError) else None) or type(error).__name__

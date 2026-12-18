@@ -470,7 +470,7 @@ def test_the_listen_error_is_one_line_whatever_the_scope(monkeypatch: pytest.Mon
 def test_a_scoped_ipv6_bind_keeps_its_interface(monkeypatch: pytest.MonkeyPatch) -> None:
     # Resolved as asyncio did: a plain (address, port) pair would bind scope 0, and a scoped
     # address that started when uvicorn opened the port would fail to start (#12).
-    index, name = socket.if_nameindex()[0]
+    index = socket.if_nameindex()[0][0]
     bound: list[object] = []
 
     class Recording:
@@ -484,14 +484,32 @@ def test_a_scoped_ipv6_bind_keeps_its_interface(monkeypatch: pytest.MonkeyPatch)
             bound.append(address)
 
     monkeypatch.setattr(socket, "socket", Recording)
-    listen(f"2001:db8::1%{name}", 9797)
+    # A numeric scope: glibc turns a scope name into an index only on a link-local address.
+    listen(f"2001:db8::1%{index}", 9797)
     assert bound == [("2001:db8::1", 9797, 0, index)]
 
 
 def test_a_scope_the_socket_module_refuses_is_a_listen_error() -> None:
-    # A NUL in the scope passes ipaddress, but bind raises a TypeError, not an OSError.
+    # A NUL in the scope passes ipaddress; the address then fails to resolve or to bind.
     with pytest.raises(ListenError, match="cannot listen on 2001:db8::1%x\\\\x00 port 0"):
         listen("2001:db8::1%x\0", 0)
+
+
+def test_a_scope_the_idna_codec_refuses_is_a_listen_error() -> None:
+    # A scope label longer than IDNA allows raises a UnicodeError, a ValueError, not an OSError.
+    with pytest.raises(ListenError, match="UnicodeError"):
+        listen("2001:db8::1%" + "x" * 300, 0)
+
+
+def test_an_address_that_does_not_resolve_is_a_listen_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unresolved(*args: object) -> object:
+        raise socket.gaierror(8, "nodename nor servname provided, or not known")
+
+    monkeypatch.setattr(socket, "getaddrinfo", unresolved)
+    with pytest.raises(ListenError, match="port 9797: nodename nor servname"):
+        listen("2001:db8::1", 9797)
 
 
 @pytest.mark.parametrize(
