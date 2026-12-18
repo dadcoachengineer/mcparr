@@ -155,8 +155,8 @@ Each must be proven by a test.
   name, a token) read the text around it as they would the value, and mask that shape whole as
   before, unless the held value supplied something the shape depends on, such as an `@`, digits,
   mixed case, hex, the start of a JWT, a boundary, or its length. Then the rest of that shape may
-  show, never the held value. A held value used as a key also masks the value after it. A result
-  that is no longer valid once cleaned is not returned.
+  show, never the held value. A held value used as a key before an `=` also masks the value after
+  it, as the marker always has. A result that is no longer valid once cleaned is not returned.
   Errors carry the service, instance and HTTP status, never the URL.
 - R5. **Untrusted text is data.** Every free-text value from a service (titles, release names, torrent
   names, announces, log lines) is fenced as `<<untrusted:SERVICE.FIELD>>…<</>>`, its own angle brackets

@@ -233,6 +233,8 @@ def _token_like(match: re.Match[str]) -> str:
     # stands in for: the run is judged without the marks, and each part beside a mark on its own,
     # without the "-" or "_" that joined it to the value.
     run = match.group(0)
+    if HELD_MARK not in run:
+        return REDACTED if _looks_random(run) else run
     parts = [run.replace(HELD_MARK, ""), *run.split(HELD_MARK)]
     return REDACTED if any(_looks_random(part.strip("_-")) for part in parts) else run
 

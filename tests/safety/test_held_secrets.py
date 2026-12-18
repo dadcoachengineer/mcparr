@@ -495,3 +495,10 @@ def test_a_long_label_with_no_held_value_in_it_is_cut_where_main_cuts_it() -> No
     with holding(HeldSecrets(["jdoe"])):
         held = redact(text)
     assert held == redact(text).replace(" jdoe ", f" {REDACTED} ")
+
+
+def test_a_run_with_no_held_value_in_it_is_judged_as_it_stands() -> None:
+    # Its "-" and "_" count, as they always have: only a part beside a mark is judged without them.
+    run = "_" * 35 + "Ab1_"
+    with holding(HeldSecrets(["fakeuser01"])):
+        assert redact(f"x {run} y") == f"x {run} y"
