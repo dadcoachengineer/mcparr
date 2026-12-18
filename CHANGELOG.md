@@ -5,6 +5,11 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **`maintainerr_pending` names two more things its answer cannot show** (#59). Its description
+  says the worker also defers an item in Plex's trash, and that on a Radarr collection
+  `unmonitor_delete_existing` deletes the movie. The README adds both, that a negative window is
+  reported as unscheduled, and that the tools fail on an answer past the 16 MiB response limit.
+  Each is grounded in Maintainerr 3.34.0's source.
 - **The interface's Test no longer hangs on a hung mount** (#190). Test checked a file kind's paths
   (qbit_manage, Kometa, Recyclarr, and Calibre-Web's ingest folder after its probe) in a shared
   worker thread with no deadline. It now checks them as a tool reads them (#186), and reports an
