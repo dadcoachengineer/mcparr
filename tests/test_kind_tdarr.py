@@ -1891,6 +1891,19 @@ def test_a_node_name_at_its_length_limit_holding_a_held_value_is_still_left_out(
             f"job-1:Node[]:{td.NODE_CONFIG_LEFT_OUT}",
         ),
         ('"nodeName":"example-nas" cut short', td.NODE_CONFIG_LEFT_OUT),
+        ('x "nodeName":"example-nas"', f"x {td.NODE_CONFIG_LEFT_OUT}"),
+        # From the line's first "{", though an object inside it comes before "nodeName".
+        (
+            'job-1:Node[example-nas]:{"serverURL":"http://tdarr.example:8266","pathTranslators":'
+            '[{"server":"/a","node":"/b"}],"nodeName":"example-nas"}',
+            f"job-1:Node[]:{td.NODE_CONFIG_LEFT_OUT}",
+        ),
+        # A "{" in a node's name is blanked with it, so is never where the cut starts.
+        ('job-1:Node[a{b]:"nodeName" x', f"job-1:Node[]:{td.NODE_CONFIG_LEFT_OUT}"),
+        (
+            "job-1:Server relay sending job to node relay: example-nas",
+            "job-1:Server relay sending job to node relay:",
+        ),
         # A flow function's source, which is the owner's code, not the job's progress (#131).
         (
             '  "code": "// my own check\\nconst limit = 2;\\nreturn x;",',
@@ -1898,6 +1911,15 @@ def test_a_node_name_at_its_length_limit_holding_a_held_value_is_still_left_out(
         ),
         # A "code" that is not a string is kept, and so is a line that only mentions a node.
         ('{"code": 0, "message": "done"}', '{"code": 0, "message": "done"}'),
+        # So is an error object's code inside a line: a failed job's error is often one.
+        (
+            'Error: {"errno":-111,"code":"ECONNREFUSED","syscall":"connect","port":8989}',
+            'Error: {"errno":-111,"code":"ECONNREFUSED","syscall":"connect","port":8989}',
+        ),
+        (
+            'Flow failed {"code":"ERR_BAD_REQUEST","message":"status code 401"}',
+            'Flow failed {"code":"ERR_BAD_REQUEST","message":"status code 401"}',
+        ),
         ("waiting for a node to send the job to", "waiting for a node to send the job to"),
     ],
 )

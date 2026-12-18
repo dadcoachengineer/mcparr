@@ -173,14 +173,15 @@ _WRITER: Final = re.compile(
 )
 _NAMED: Final = re.compile(rf"\b(Node|Worker)\[{_NAME}\]")
 # The node or worker a job is sent to, which Tdarr names after the colon, to the line's end (#130).
-_SENT_TO: Final = re.compile(r"(sending job to (?:Node relay|worker):).*")
-# A node's configuration, which Tdarr writes as JSON at the start of a job: left out from the "{"
-# that opens it (#130).
+_SENT_TO: Final = re.compile(r"(sending job to (?:Node relay|worker):).*", re.IGNORECASE)
+# A node's configuration, which Tdarr writes as JSON near the start of a job: left out from the
+# line's first "{" before it, once node names are blanked, so none of theirs is taken (#130).
 _NODE_CONFIG: Final = '"nodeName"'
 NODE_CONFIG_LEFT_OUT: Final = "[Tdarr's node configuration left out]"
-# A flow function's source, which a flow's report writes as a JSON string under "code" (#131). A
-# "code" that is not a string, such as an exit code, is kept.
-_FLOW_CODE: Final = re.compile(r'("code"\s{0,8}:\s{0,8})".*')
+# A flow function's source, which a flow's report writes as a JSON string under a "code" key that
+# starts its line (#131). A "code" inside a line, as in an error object's {"code":"ECONNREFUSED"},
+# and one that is not a string, such as an exit code, are kept.
+_FLOW_CODE: Final = re.compile(r'^(\s{0,64}"code"\s{0,8}:\s{0,8})".*')
 FLOW_CODE_LEFT_OUT: Final = "[a flow function's code left out]"
 # A job record's status that says it succeeded ("Transcode success", "Success"): its error is none.
 _SUCCEEDED: Final = re.compile(r"\bsuccess(?:ful)?\b", re.IGNORECASE)
@@ -706,13 +707,13 @@ def _reduced(line: str) -> str:
     # shortened, which could break one up (GHSA-g586-q6f4-wwfc).
     line = scrub_held(cut_held(line, MAX_LINE_CHARS))
     line = _FILE_RECORD.sub("[Tdarr's file record left out]", line)
-    named = line.find(_NODE_CONFIG)
-    if named != -1:
-        opened = line.rfind("{", 0, named)
-        line = line[: opened if opened != -1 else named] + NODE_CONFIG_LEFT_OUT
-    line = _FLOW_CODE.sub(rf"\1{FLOW_CODE_LEFT_OUT}", line)
     line = _WRITER.sub("", line)
     line = _NAMED.sub(r"\1[]", line)
+    named = line.find(_NODE_CONFIG)
+    if named != -1:
+        opened = line.find("{", 0, named)
+        line = line[: opened if opened != -1 else named] + NODE_CONFIG_LEFT_OUT
+    line = _FLOW_CODE.sub(rf"\1{FLOW_CODE_LEFT_OUT}", line)
     line = _SENT_TO.sub(r"\1", line)
     line = _DOUBLE_QUOTED_PATH.sub(lambda m: f'"{_last_part(m[1])}"', line)
     line = _SINGLE_QUOTED_PATH.sub(lambda m: f"'{_last_part(m[1])}'", line)
