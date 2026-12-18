@@ -2017,6 +2017,9 @@ def test_code_inside_a_line_is_never_taken_for_a_flows_source() -> None:
         ("custom", None),
         ("health", None),
         ("transcodes", None),
+        ("Transcode ", td.Check.TRANSCODE),
+        ("transcode2", None),
+        ("transcodecpu", None),
     ],
 )
 def test_a_report_names_kind_is_read_as_its_check(kind: str, check: td.Check | None) -> None:
@@ -2091,3 +2094,19 @@ def test_a_failed_files_error_field_says_which_report_it_comes_from() -> None:
     description = td.FailedFile.model_fields["error"].description or ""
     assert "report of the check that failed" in description
     assert "Null when that job's outcome says it succeeded" in description
+
+
+async def test_a_mix_of_readable_and_unreadable_kinds_reads_only_the_failed_checks_reports() -> (
+    None
+):
+    names: list[object] = [
+        name("fp-show-2", "job-tx", 1765000000000, kind="transcode"),
+        name("fp-show-2", "job-c", 1766000000000, kind="custom"),
+    ]
+    reports = {
+        "job-tx": report("job-tx", text="Conversion failed!"),
+        "job-c": report("job-c", text="custom: failed"),
+    }
+    show, read = await _failed_show(names, **reports)
+    assert show.error == fenced("report.error", "Conversion failed!")
+    assert report_path("job-c") not in read

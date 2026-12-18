@@ -37,9 +37,9 @@ can call every endpoint, so only the request list keeps MCParr to reads (R1, R2)
 
 Tdarr stores no error message for a failed file: the error is in its job report. So a failure's
 error is the last line that names an error or a failure in its latest report of the check that
-failed, and none when that job succeeded. Flow names are not
-read: they are in ``FlowsJSONDB``, beside each flow plugin's inputs, which can hold another app's
-API key.
+failed (or its latest report, when no report's name gives a check), and none when that job
+succeeded. Flow names are not read: they are in ``FlowsJSONDB``, beside each flow plugin's inputs,
+which can hold another app's API key.
 
 A file being transcoded or health-checked keeps its ``Queued`` status, and no answer says which
 library a worker's file is in, so the queue reports processing per instance, from the workers.
@@ -832,8 +832,9 @@ class FailedFile(ToolItem):
     footprint_id: str | None = Field(description="The file's footprint id, for tdarr_job")
     error: str | None = Field(
         description="The last line that names an error or a failure in the file's latest job "
-        "report of the check that failed: Tdarr stores no error message. Null when that job's "
-        "outcome says it succeeded, or when the file has no report of that check"
+        "report of the check that failed, or in its latest report when no report's name gives a "
+        "check: Tdarr stores no error message. Null when that job's outcome says it succeeded, "
+        "or when the file has no report of that check"
     )
 
 
@@ -877,9 +878,9 @@ def _failed_file(
 
 
 def _check_of(kind: str) -> Check | None:
-    """Which check a report name's kind is, ``transcode`` or ``healthcheck`` with case and
-    punctuation ignored (Tdarr's spelling is not documented), or None if it is neither."""
-    letters = re.sub(r"[^a-z]", "", kind.lower())
+    """Which check a report name's kind is, ``transcode`` or ``healthcheck`` with case, spaces,
+    ``-`` and ``_`` ignored (Tdarr's spelling is not documented), or None if it is neither."""
+    letters = re.sub(r"[\s_-]", "", kind.lower())
     return {"transcode": Check.TRANSCODE, "healthcheck": Check.HEALTH_CHECK}.get(letters)
 
 
@@ -1120,7 +1121,8 @@ TOOLS: Final = (
         description="Files whose last Tdarr transcode or health check failed or was cancelled: "
         "the first ones Tdarr lists of each, newest first. Each file's name, library, status, "
         "time, footprint id, and the last line that names an error in its latest job report of "
-        "the check that failed (Tdarr stores no error message).",
+        "the check that failed, or in its latest report when no report's name gives a check "
+        "(Tdarr stores no error message).",
         service=KIND,
         input_model=FailedInput,
         output_model=Failed,
