@@ -1035,9 +1035,9 @@ class JobReport(ToolItem):
         description="The running time that line says was reached (its time=)"
     )
     implied_fps: float | None = Field(
-        description="frames / decoded_seconds. Far below the file's frame rate suggests video "
-        "is missing; a suspect, not a verdict, since an interrupted job stops early and some "
-        "video has a low or variable rate"
+        description="frames / decoded_seconds. Far below the file's frame rate means the running "
+        "time went on without the frames: missing or sparse video, or a progress record that "
+        "undercounts; some video also has a low or variable rate"
     )
     lines: list[str] = Field(
         description="The end of the job's report, redacted; fewer than asked for when the "
@@ -1129,7 +1129,7 @@ async def jobs(context: ToolContext, arguments: JobInput) -> Jobs:
     )
 
 
-# --- files whose video is missing, library-wide (#118)
+# --- health checks that decoded too few frames, library-wide (#118, #188)
 
 # The healthy table is read newest first, a page at a time: a row is a whole file record (about 2
 # to 15 KB, mostly probe data), so pages are small and each call reads a bounded number of them.
@@ -1188,15 +1188,17 @@ class MissingVideoInput(InstanceInput):
         default=98,
         ge=1,
         le=100,
-        description="A file is a suspect when its decoded frames are below this percentage of its "
-        "release's frame count (the NUMBER_OF_FRAMES tag): video missing anywhere in the file",
+        description="A file is a suspect when its decoded frames are below this percentage of "
+        "its release's frame count (the NUMBER_OF_FRAMES tag): video missing anywhere in the "
+        "file, or a health check that stopped early",
     )
     rate_percent_below: int = Field(
         default=90,
         ge=1,
         le=100,
-        description="A file is a suspect when the frames per second decoded are below this "
-        "percentage of its video stream's frame rate: video that stops early",
+        description="A file is a suspect when the frames decoded per second of running time are "
+        "below this percentage of its video stream's frame rate: the clock ran on without the "
+        "frames",
     )
     limit: int = Field(
         default=25,
@@ -1231,8 +1233,10 @@ class MissingVideo(ToolOutput):
 
     instance: str
     suspects: list[Suspect] = Field(
-        description="Suspects among every file judged so far, lowest ratio first: a suspect, not "
-        "a verdict, since some video has a low or variable frame rate"
+        description="Suspects among every file judged so far, lowest ratio first: files whose "
+        "latest successful health check decoded too few frames. A suspect, not a verdict: a "
+        "check that stopped early, a progress record that undercounts, or video with a low or "
+        "variable frame rate can look the same as missing video; play the file to confirm"
     )
     total_suspects: int
     returned: int
@@ -1274,6 +1278,11 @@ class MissingVideo(ToolOutput):
             + (f", {s.rate_ratio:.3f} of the rate" if s.rate_ratio is not None else "")
             for s in self.suspects
         )
+        if self.suspects:
+            lines.append(
+                "Each is a health check that decoded too few frames, not proof of damage: play "
+                "the file to confirm."
+            )
         return "\n".join(lines)
 
 
@@ -1950,13 +1959,17 @@ TOOLS: Final = (
     ),
     ToolSpec(
         name="tdarr_missing_video",
-        title="Tdarr files missing video",
+        title="Tdarr health checks that decoded too few frames",
         description="Files that passed Tdarr's health check but whose latest successful check "
         "decoded too few video frames: fewer than the release's NUMBER_OF_FRAMES tag (video "
-        "missing anywhere), or far fewer per second than the stream's frame rate (video that "
-        "stops early). Judges the newest checks first, a few files per call, and remembers what it "
-        "judged, so a later call reads only newer checks; call again until the scan is "
-        "complete. Says how many files it could not judge, and why.",
+        "missing anywhere, or a check that stopped early), or far fewer per second of running "
+        "time than the stream's frame rate (the clock ran on without the frames: missing or "
+        "sparse video, a progress record that undercounts, or a low or variable rate). A "
+        "suspect is about the check's numbers, not proof the file is damaged: play the file to "
+        "confirm. Judges the newest checks first, a "
+        "few files per call, and remembers what it judged, so a later call reads only newer "
+        "checks; call again until the scan is complete. Says how many files it could not judge, "
+        "and why.",
         service=KIND,
         input_model=MissingVideoInput,
         output_model=MissingVideo,

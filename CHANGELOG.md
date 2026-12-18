@@ -12,6 +12,12 @@ heading to the next, as the notes of that version's GitHub Release.
 - **A withheld login says the credential was rejected, by this or another instance** (#173). Since
   0.2.5 a rejection is found by the credential alone, so an instance can be blocked by a rejection
   another instance recorded; the message no longer says its own login was rejected.
+- **`tdarr_missing_video` words a suspect as a short health check, not damaged media** (#188). A
+  suspect is a file whose latest successful health check decoded too few frames: a check that
+  stopped early falls short of the frame tag as missing video does, and in one installation each
+  suspect played back, one of each kind, played in full. The tool's title, its descriptions, its
+  text and the README now say so, and suggest playing the file to confirm. The tool's name and
+  fields are unchanged.
 
 ## 0.2.5
 
