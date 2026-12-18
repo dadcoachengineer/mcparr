@@ -258,6 +258,10 @@ log_export:
     # extra CA certificate (PEM) for a collector with a private CA.
 ```
 
+- The record's HOSTNAME is the destination's `hostname`, or else the host name MCParr's process
+  sees. In a container that is the container's own host name, by default its short id, which
+  changes each time the container is replaced; set `hostname` (or the container's host name) to keep
+  one name across replacements.
 - The formats follow [RFC 5424](https://www.rfc-editor.org/rfc/rfc5424) (app name `mcparr`, the
   process as PROCID, the stream, `app` or `activity`, as MSGID, no structured data) and
   [RFC 3164](https://www.rfc-editor.org/rfc/rfc3164) (its timestamp is UTC). TCP framing follows
