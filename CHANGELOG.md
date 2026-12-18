@@ -34,6 +34,14 @@ heading to the next, as the notes of that version's GitHub Release.
   singular) is now checked, and `tdarr_file`'s `file_path` is the one named exception, as PRD R3
   allows. A run-together name such as `filepath` is still one word: each argument's type and
   pattern, not its name, is what keeps a URL or path out.
+- **`tdarr_missing_video` and `tdarr_file` say when a health check's output was held up**
+  (#174). In one installation's field report, suspects showed `frame=1` over a file's whole
+  running time after repeated `Too many packets buffered for output stream` warnings, and played
+  normally. In FFmpeg's current source (the version Tdarr bundles was not checked), `frame=` counts the first video stream's packets the muxer took and
+  `time=` the furthest any stream reached, and that warning comes from the queue that holds
+  packets until every stream is ready. A suspect, and `tdarr_file`, now carry `check_held_up`
+  when the judged report holds the warning, and the text form says so beside the file. Such a
+  file is still listed; a check judged before this version has it null until its next check.
 - **A port in use ends the start with one line, and the startup line names no address** (#12).
   The server opens its port before anything else, so a port in use prints
   `mcparr: cannot listen on <address> port <port>: <reason>` and exits with code 2, in place of
