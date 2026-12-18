@@ -3,7 +3,9 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## Unreleased
+## 0.2.3
+
+Fixes for removing held credential values, and for Tdarr outcomes.
 
 - **A short held user name that is a word of a result's field names no longer makes the tool refuse
   it** (#143). Since 0.2.1, a held value under 8 characters that is a word of one of a result's own
@@ -11,8 +13,7 @@ heading to the next, as the notes of that version's GitHub Release.
   every call. A key that is exactly one of the tool's output field names is MCParr's own text and is
   now kept wherever it appears; every other key, and every value but the fixed ones in the next
   entry, is still cleaned. Such a user name still masks the same word where it stands alone in a
-  service's data, such as a container or image name in `docker_containers`; a user name that is not
-  an ordinary word in the stack avoids that.
+  service's data, such as a name; a user name that is not an ordinary word in the stack avoids that.
 - **Nor one that is a result's fixed value** (#145). A held value that is, or as a whole word is
   part of, one of a result's fixed values (an app's kind such as `sonarr`, a source, a level, a
   state) was scrubbed from that value too, so the result no longer validated and was refused:
