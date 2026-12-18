@@ -106,6 +106,41 @@ def test_a_json_value_is_scrubbed_through_and_through_keys_included() -> None:
     }
 
 
+def test_a_fixed_key_is_kept_and_everything_else_scrubbed() -> None:
+    # A short held value that is a word of one of the result model's field names (#143).
+    held = HeldSecrets([SHORT])
+    value = {
+        f"{SHORT}_version": f"v {SHORT}",
+        "rows": [{f"{SHORT}_version": SHORT, f"{SHORT}_from_an_app": 1}],
+    }
+    assert held.scrub_json(value, fixed=frozenset({f"{SHORT}_version", "rows"})) == {
+        f"{SHORT}_version": f"v {REDACTED}",
+        "rows": [{f"{SHORT}_version": REDACTED, f"{REDACTED}_from_an_app": 1}],
+    }
+    # Only a key that is exactly a field name is kept: one that starts with or holds one is
+    # scrubbed, and so is a value that equals one.
+    near = {
+        f"{SHORT}_version_{SHORT}": 1,
+        f"rows{PLAIN}": 2,
+        f"x {SHORT}_version": 3,
+        "v": f"{SHORT}_version",
+        f"{SHORT.upper()}_VERSION": 4,
+    }
+    both = HeldSecrets([SHORT, PLAIN])
+    assert both.scrub_json(near, fixed=frozenset({f"{SHORT}_version", "rows"})) == {
+        f"{REDACTED}_version_{REDACTED}": 1,
+        f"rows{REDACTED}": 2,
+        f"x {REDACTED}_version": 3,
+        "v": f"{REDACTED}_version",
+        f"{REDACTED}_VERSION": 4,
+    }
+    # Without the field names, every key is scrubbed, as before.
+    assert held.scrub_json(value) == {
+        f"{REDACTED}_version": f"v {REDACTED}",
+        "rows": [{f"{REDACTED}_version": REDACTED, f"{REDACTED}_from_an_app": 1}],
+    }
+
+
 @pytest.mark.parametrize(
     "written",
     [
