@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import random
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -21,6 +21,7 @@ from kind_harness import DictMemory, call
 from mcparr.kinds import tdarr as td
 from mcparr.kinds.tdarr import TDARR
 from mcparr.safety.redact import HeldSecrets, holding
+from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
 
@@ -846,6 +847,7 @@ async def test_one_file_by_its_path() -> None:
     assert (before.video_codec, before.tagged_frames) == ("hevc", 31300)
     assert before.stream_fps == pytest.approx(23.976, abs=1e-3)
     assert before.frames is None
+    assert "frames decoded" not in before.text()
     # Exactly the pinned body, the path as its only free value.
     lookup = [json.loads(r.content) for r in sent if b"getById" in r.content]
     assert lookup == [{"data": {"collection": "FileJSONDB", "mode": "getById", "docID": path}}]
@@ -853,6 +855,7 @@ async def test_one_file_by_its_path() -> None:
     await scan(tdarr, memory)
     after, _ = await file_call(tdarr, memory, path)
     assert after.frames == 8206
+    assert "8206 frames decoded" in after.text()
     assert after.frame_ratio == pytest.approx(8206 / 31300, abs=1e-4)
     assert after.rate_ratio is not None
     # A newer check than the one judged: its numbers are not this check's.
@@ -872,6 +875,8 @@ async def test_one_file_by_its_path() -> None:
         httpx.Response(200, json={}),
         httpx.Response(200, json={"_id": "/media/other.mkv", "file": "other.mkv"}),
         httpx.Response(200, json=[{"_id": "/media/a.mkv"}]),
+        httpx.Response(200, text="not json"),
+        httpx.Response(200, text="{"),
     ],
 )
 async def test_a_path_tdarr_has_no_record_for(answer: httpx.Response) -> None:
@@ -908,7 +913,7 @@ def test_the_path_is_a_plain_full_path(bad: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "good", ["/media/a b/c.mkv", "C:\\Media\\a.mkv", "D:/m/a.mkv", "\\\\nas\\share\\a.mkv"]
+    "good", ["/media/a b/c.mkv", "C:\\Media\\a.mkv", "D:/m/a.mkv", "\\\\nas\\share\\a.mkv", "/"]
 )
 def test_rooted_paths_of_each_form_are_taken(good: str) -> None:
     assert td.FileInput.model_validate({"file_path": good}).file_path == good
@@ -1429,3 +1434,59 @@ async def test_a_row_without_a_key_is_found_again_when_its_fields_come_back_in_a
     await scan(tdarr, memory, files=50)
     assert tdarr.pages[0] == (10, td.HEALTHY_PAGE)
     assert (0, td.HEALTHY_PAGE) not in tdarr.pages
+
+
+async def test_kept_frames_that_are_not_a_count_are_not_shown() -> None:
+    tdarr, memory = FakeTdarr(), DictMemory()
+    tdarr.file("fp-a", 1766000000000, ok(8206, 1306.05), streams=TAGGED)
+    await scan(tdarr, memory)
+    entry = json.loads(memory.kept["file:fp-a"])
+    memory.kept["file:fp-a"] = json.dumps({**entry, "frames": True})
+    found, _ = await file_call(tdarr, memory, tdarr.rows[0]["_id"])
+    assert found.frames is None
+
+
+@pytest.mark.parametrize(("length", "kept"), [(td.MAX_PATH, True), (td.MAX_PATH + 1, False)])
+async def test_a_path_is_kept_only_up_to_its_limit(length: int, kept: bool) -> None:
+    assert td.MAX_PATH == 1024
+    tdarr, memory = FakeTdarr(), DictMemory()
+    tdarr.file("fp-a", 1766000000000, ok(8206, 1306.05), streams=TAGGED)
+    path = "/media/" + "p" * (length - len("/media/.mkv")) + ".mkv"
+    tdarr.rows[0]["_id"] = path
+    await scan(tdarr, memory)
+    assert (json.loads(memory.kept["file:fp-a"])["path"] == path) is kept
+
+
+async def test_lookups_that_find_a_file_gone_stop_at_their_cap() -> None:
+    # Each suspect listed costs a lookup; those that find the file gone are capped, so a library
+    # that lost most of its files lists the rest unchecked rather than asking about every one.
+    tdarr, memory = FakeTdarr(), DictMemory()
+    count = td.MAX_SUSPECTS + 2
+    for n in range(count):
+        tdarr.file(f"fp-{n:03d}", 1766000000000 - n * 1000, ok(8206, 1306.05), streams=TAGGED)
+    for _ in range(4):
+        found, _ = await scan(tdarr, memory, files=50)
+    assert found.judged == count
+    tdarr.rows.clear()
+    tdarr.lookups.clear()
+    found, _ = await scan(tdarr, memory, limit=1)
+    assert len(tdarr.lookups) == td.MAX_SUSPECTS
+    assert found.returned == 1
+    assert found.total_suspects == count - td.MAX_SUSPECTS
+
+
+class ForgetFails(DictMemory):
+    async def forget(self, keys: Collection[str]) -> None:
+        raise ToolError("MCParr's database could not be written: OperationalError")
+
+
+async def test_a_gone_file_that_cannot_be_forgotten_says_so() -> None:
+    tdarr, memory = FakeTdarr(), ForgetFails()
+    tdarr.file("fp-a", 1766000000001, ok(8206, 1306.05), streams=TAGGED)
+    tdarr.file("fp-b", 1766000000000, ok(8206, 1306.05), streams=TAGGED)
+    await scan(tdarr, memory)
+    del tdarr.rows[0]
+    found, _ = await scan(tdarr, memory)
+    assert [s.footprint_id for s in found.suspects] == ["fp-b"]
+    assert found.stopped_by is not None
+    assert "could not be written" in found.stopped_by
