@@ -1636,6 +1636,20 @@ async def test_report_lines_lose_their_writer_folders_and_file_record(
     ]
 
 
+async def test_a_report_line_is_redacted_as_the_one_line_the_fence_shows() -> None:
+    # #167: a held value written with tabs for its spaces becomes whole once the fence turns the
+    # tabs into spaces, so the line is redacted in that form.
+    text = "login failed for correct\thorse\tbattery\nConversion failed!"
+    answers = failed_answers()
+    answers[report_path("job-new")] = report("job-new", text=text)
+    with holding(HeldSecrets(["correct horse battery"])):
+        output, _ = await call(
+            TDARR, "tdarr_job", answers, {"footprint_id": "fp-show-2", "jobs": 1}
+        )
+    assert isinstance(output, td.Jobs)
+    assert "horse" not in dumped(output)
+
+
 async def test_an_error_line_is_reduced_as_report_lines_are() -> None:
     text = (
         "2025-12-06T05:46:40.000Z job-1:Node[example-node]:Worker[brave-fox]:"

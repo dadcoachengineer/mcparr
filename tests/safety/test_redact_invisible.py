@@ -102,3 +102,32 @@ def test_a_line_break_the_fence_makes_a_space_does_not_hide_a_secret(
     shown = text("qbittorrent", "message", shaped.replace("|", brk))
     assert shown is not None
     assert secret not in shown
+
+
+# redact() on its own, as MCParr's log, a tool's error and the interface call it: it must scrub
+# held values both before and after it removes hidden characters, not lean on text()'s own scrub.
+@pytest.mark.parametrize("hidden", HIDDEN, ids=lambda c: f"U+{ord(c):04X}")
+def test_redact_removes_a_held_value_split_by_a_hidden_character(hidden: str) -> None:
+    with holding(HeldSecrets(["s3cretValue99"])):
+        out = redact(f"login failed for s3cret{hidden}Value99 here")
+    assert "s3cretValue99" not in out
+    assert "Value99" not in out
+
+
+# A credential is read as UTF-8, so a held value never holds a lone surrogate.
+@pytest.mark.parametrize(
+    "hidden", [c for c in HIDDEN if c != "\ud800"], ids=lambda c: f"U+{ord(c):04X}"
+)
+def test_redact_removes_a_held_value_holding_a_hidden_character(hidden: str) -> None:
+    held = f"pa{hidden}ss-Word9"
+    with holding(HeldSecrets([held])):
+        out = redact(f"login failed for {held} here")
+    assert "ss-Word9" not in out
+
+
+def test_a_held_value_written_with_tabs_for_its_spaces_is_removed() -> None:
+    # Held values are matched as written: the fence would turn these tabs into the value's spaces.
+    with holding(HeldSecrets(["correct horse battery"])):
+        out = text("calibreweb", "message", "login failed for correct\thorse\tbattery")
+    assert out is not None
+    assert "horse" not in out

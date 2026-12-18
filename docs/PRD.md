@@ -182,7 +182,8 @@ Each must be proven by a test.
   fence is redacted as the one line the fence makes of it, so neither such a character nor a line
   break hides a secret's shape or a held value (#167). At a cut, a held value is found as written,
   so one with such a character inside it can leave a part at the cut (tracked in #134). A result
-  that is no longer valid once cleaned is not returned. Errors carry the service, instance and HTTP status, never the URL.
+  that is no longer valid once cleaned is not returned.
+  Errors carry the service, instance and HTTP status, never the URL.
 - R5. **Untrusted text is data.** Every free-text value from a service (titles, release names, torrent
   names, announces, log lines) is fenced as `<<untrusted:SERVICE.FIELD>>…<</>>`, its own angle brackets
   escaped, control, zero-width and bidi characters stripped, and its length capped.

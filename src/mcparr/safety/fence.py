@@ -38,8 +38,6 @@ _INVISIBLE = frozenset(
     | {chr(c) for c in range(0xFE00, 0xFE0E)}
     | {chr(c) for c in range(0xE0100, 0xE01F0)}
 )
-# The invisible characters removed by name, not by category, which str.isprintable() can let pass.
-_NAMED_INVISIBLE: Final = re.compile("[" + "".join(re.escape(c) for c in sorted(_INVISIBLE)) + "]")
 # The markup a fence escapes; the redactor also removes a held credential in this form.
 MARKUP_ESCAPES: Final = str.maketrans({"&": "&amp;", "<": "&lt;", ">": "&gt;"})
 
@@ -63,7 +61,7 @@ def strip_invisible(value: str) -> str:
     """Remove what :func:`clean_text` removes, and keep line breaks, so a character the fence
     drops cannot hide a secret from the redactor (#167). Text bound for a fence is redacted as
     :func:`clean_text` gives it, one line, so a line break cannot either."""
-    if value.isprintable() and _NAMED_INVISIBLE.search(value) is None:
+    if value.isprintable() and _INVISIBLE.isdisjoint(value):
         return value  # the usual case, at C speed: nothing here is removed
     return "".join(c for c in value if c in _BREAKING_WHITESPACE or not _removed(c))
 
