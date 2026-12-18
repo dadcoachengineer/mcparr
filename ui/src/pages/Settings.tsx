@@ -412,7 +412,9 @@ function ServerForm({
           />
           <span className="hint">
             After a credential changes, its old value is still removed from answers for this
-            many days, since apps&apos; logs may hold it. 0 turns this off.
+            many days, since apps&apos; logs may hold it. An old value from an environment
+            variable or a file is held only until MCParr restarts. 0 turns this off and removes
+            the old values kept so far.
           </span>
         </label>
       </fieldset>

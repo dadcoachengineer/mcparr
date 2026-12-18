@@ -45,6 +45,7 @@ from mcparr.credentials import (
     CredentialError,
     new_mcp_token,
     open_credential_file,
+    prune_retired,
     save_credential_file,
 )
 from mcparr.db import ACTIVITY_FILTERS, Database, DatabaseError
@@ -644,6 +645,13 @@ async def _save_general(request: Request, state: WebState) -> Response:
                 500, f"the change could not be written: {type(error).__name__}; see MCParr's log"
             ) from None
         written = dataclasses.replace(ws, raw=raw, config=config)
+        # A shorter time, or 0, takes the old credential values it ends off the disk now (#148).
+        try:
+            prune_retired(
+                state.data_dir, now=time.time(), days=config.server.changed_credentials_held_days
+            )
+        except CredentialError as error:
+            _log.error("old credential values could not be pruned: %s", type(error).__name__)
     except inst.InstanceError as error:
         return _instance_error(error)
     admin = state.db.admin()

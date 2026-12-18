@@ -29,6 +29,7 @@ import logging
 import os
 import sqlite3
 import sys
+import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Final
@@ -44,6 +45,7 @@ from mcparr.credentials import (
     CredentialError,
     new_mcp_token,
     open_credential_file,
+    prune_retired,
     save_credential_file,
 )
 from mcparr.db import Database, DatabaseError
@@ -199,7 +201,16 @@ def transport_health(runtime: Runtime, health: Health) -> None:
         health.clear(HTTP_HEALTH_KEY)
 
 
-async def _prune_forever(db: Database, runtime: Callable[[], Runtime]) -> None:
+def prune_old_credentials(data_dir: Path, days: int) -> None:
+    """Drop old credential values past their time from the credential file (#148). It runs on the
+    event loop, as the interface's writes to that file do, so neither loses the other's."""
+    try:
+        prune_retired(data_dir, now=time.time(), days=days)
+    except CredentialError:
+        _log.exception("old credential values not pruned")
+
+
+async def _prune_forever(db: Database, data_dir: Path, runtime: Callable[[], Runtime]) -> None:
     while True:
         server = runtime().config.server
         try:
@@ -213,6 +224,7 @@ async def _prune_forever(db: Database, runtime: Callable[[], Runtime]) -> None:
             await anyio.to_thread.run_sync(auth.prune_sessions, db)
         except (DatabaseError, sqlite3.Error):
             _log.exception("database not pruned")
+        prune_old_credentials(data_dir, server.changed_credentials_held_days)
         await anyio.sleep(PRUNE_INTERVAL_SECONDS)
 
 
@@ -321,7 +333,7 @@ async def serve_http(
     log.info("mcparr %s serving on %s port %d", __version__, bind, settings.port)
     async with anyio.create_task_group() as group:
         group.start_soon(reloader.run)
-        group.start_soon(_prune_forever, db, lambda: service.runtime)
+        group.start_soon(_prune_forever, db, data_dir, lambda: service.runtime)
         group.start_soon(Exporter(db, lambda: service.runtime.config.log_export, health).run)
         if not has_admin:
             group.start_soon(_wait_for_admin, db, data_dir, health)

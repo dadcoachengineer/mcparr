@@ -151,9 +151,11 @@ The interface's Instances page edits `config.yaml` and the credential file for y
 - When a credential changes, its old value is still removed from every answer for
   `server.changed_credentials_held_days` (30 by default; 0 turns this off), since an app's log can
   still hold it, as a failed login written before the change. An old stored value is kept in the
-  credential file until then, so it survives a restart; an old value from an environment variable
-  or a file is kept in memory only, until MCParr restarts. Removing an instance drops its old
-  values at once. Old values are never sent to an app.
+  credential file until then, so it survives a restart, and the hourly prune then removes it from
+  the file; an old value from an environment variable or a file is kept in memory only, so a restart
+  (an upgrade, say) ends its hold. Removing an instance drops its old values at once, and setting 0
+  under Settings, General removes every old value from the credential file at once. Old values are
+  never sent to an app.
 - The form has two modes, switched by **Show advanced** on the Instances page and kept in the
   browser. **Basic**, the default, shows each credential as one labelled field (API key, or user
   name and password) whose value MCParr stores; an optional field left empty stays not set, or,

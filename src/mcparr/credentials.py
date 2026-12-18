@@ -342,6 +342,29 @@ def with_retired(
     return dataclasses.replace(credentials, retired=merged)
 
 
+def without_expired(credentials: CredentialFile, *, now: float, days: int) -> CredentialFile:
+    """``credentials`` without the old values past their time, or without any when ``days`` is
+    0, which turns holding them off."""
+    kept = {
+        name: {v: u for v, u in values.items() if u > now}
+        for name, values in credentials.retired.items()
+        if days > 0
+    }
+    return dataclasses.replace(credentials, retired={k: v for k, v in kept.items() if v})
+
+
+def prune_retired(data_dir: Path, *, now: float, days: int) -> bool:
+    """Rewrite the credential file without the old values :func:`without_expired` drops, so a
+    value is not kept on disk past its time (#148). Returns True if the file was rewritten.
+    Call it where the interface writes the file, never from another thread, or a write is lost."""
+    credentials = read_credential_file(data_dir / CREDENTIAL_FILE)
+    pruned = without_expired(credentials, now=now, days=days)
+    if pruned.retired == credentials.retired:
+        return False
+    save_credential_file(data_dir, pruned)
+    return True
+
+
 def without_retired(credentials: CredentialFile, name: str) -> CredentialFile:
     """``credentials`` without any old value of the instance ``name``, which is removed."""
     merged = {k: dict(v) for k, v in credentials.retired.items() if k != name}

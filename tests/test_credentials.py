@@ -16,11 +16,13 @@ from mcparr.credentials import (
     CredentialError,
     CredentialFile,
     open_credential_file,
+    prune_retired,
     read_credential_file,
     resolve_reference,
     save_credential_file,
     source_identity,
     with_retired,
+    without_expired,
     without_retired,
 )
 
@@ -551,3 +553,28 @@ def test_with_retired_keeps_at_most_the_latest_per_instance() -> None:
 def test_without_retired_drops_one_instance() -> None:
     base = CredentialFile(b"s" * 32, {}, None, {"a": {"x": 1}, "b": {"y": 2}})
     assert without_retired(base, "a").retired == {"b": {"y": 2}}
+
+
+def test_expired_old_values_are_taken_off_the_disk(tmp_path: Path) -> None:
+    # #148: an old value is not kept in the file past its time, nor at all with 0 days.
+    credentials = open_credential_file(tmp_path, create=True)
+    retired = {"a": {"fake-live": int(NOW) + DAY, "fake-dead": int(NOW) - 1}, "b": {"x": 1}}
+    save_credential_file(
+        tmp_path, CredentialFile(credentials.install_secret, {"a": {"k": "v"}}, None, retired)
+    )
+    assert (
+        without_expired(read_credential_file(tmp_path / CREDENTIAL_FILE), now=NOW, days=0).retired
+        == {}
+    )
+    assert prune_retired(tmp_path, now=NOW, days=30) is True
+    reread = read_credential_file(tmp_path / CREDENTIAL_FILE)
+    assert reread.retired == {"a": {"fake-live": int(NOW) + DAY}}
+    assert reread.stored == {"a": {"k": "v"}}
+    assert "fake-dead" not in (tmp_path / CREDENTIAL_FILE).read_text()
+    # Nothing to drop: the file is not written again.
+    before = (tmp_path / CREDENTIAL_FILE).stat().st_mtime_ns
+    assert prune_retired(tmp_path, now=NOW, days=30) is False
+    assert (tmp_path / CREDENTIAL_FILE).stat().st_mtime_ns == before
+    assert prune_retired(tmp_path, now=NOW, days=0) is True
+    assert read_credential_file(tmp_path / CREDENTIAL_FILE).retired == {}
+    assert "fake-live" not in (tmp_path / CREDENTIAL_FILE).read_text()
