@@ -319,6 +319,21 @@ async def test_a_v7_run(tmp_path: Path) -> None:
     assert sync.errors == 2
 
 
+async def test_a_run_past_the_last_day_a_date_holds_stops_there(tmp_path: Path) -> None:
+    # #179: a log named for 9999-12-31 whose clock goes past midnight is read up to midnight.
+    content = [
+        cli("23:59:58", "INF", "sonarr_main: Processing Sonarr server sonarr_main"),
+        cli("23:59:59", "INF", "sonarr_main: Updated 3 Existing Custom Formats"),
+        cli("00:00:01", "INF", "sonarr_main: Completed at 01/01/10000 00:00:01"),
+    ]
+    name = "recyclarr_9999-12-31_23-59-57.debug.log"
+    sync = (await last_run(logs(tmp_path, cli_={name: content}))).last_sync
+    assert sync is not None
+    assert (sync.started, sync.finished) == ("9999-12-31T23:59:57", "9999-12-31T23:59:59")
+    [only] = sync.instances
+    assert (only.custom_formats_updated, only.completed) == (3, False)
+
+
 async def test_a_v8_run_is_scoped(tmp_path: Path) -> None:
     content = [
         cli("11:07:51", "INF", "sonarr_main: Processing Sonarr server sonarr_main"),

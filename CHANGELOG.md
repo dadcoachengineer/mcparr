@@ -57,6 +57,8 @@ heading to the next, as the notes of that version's GitHub Release.
   notifications. It now ends at its next message (a ping comes every 15 seconds). The `Host` header's
   port must be from 1 to 65535, and only the spaces and tabs HTTP allows are trimmed from `Host`,
   `Origin` and the token: a no-break space around one is refused.
+- **Recyclarr: no error on a log named for 9999-12-31** (#179). A run whose clock passed midnight on
+  the last day a date can hold raised an internal error; its lines are now read up to midnight.
 - **A file read on a hung mount no longer holds its tool call or MCParr's worker threads** (#186).
   qbit_manage, Kometa, Recyclarr and Calibre-Web's ingest folder read in a thread their call leaves
   behind at its deadline; at most 8 such reads run at once, and past that those tools fail at once
@@ -67,6 +69,13 @@ heading to the next, as the notes of that version's GitHub Release.
 Two new Tdarr tools (`tdarr_missing_video` finds files whose video is missing, and `tdarr_file`
 reads one file), old credential values kept hidden for a while after a change, and fixes for
 removing held values and for Tdarr outcomes.
+
+**Rolling back to 0.2.3** (note added 2026-12-18). 0.2.3 refuses to start with a setting or a tool
+it does not know, so first remove from `config.yaml` `server.changed_credentials_held_days`
+(written only while it is set to something other than its default, 30) and any `tools.overrides`
+entry for `tdarr_file` or `tdarr_missing_video`. 0.2.3 also ignores the old credential values 0.2.4
+keeps hidden (`retired` in `credentials.json`) and drops them at its next save, so after a rollback
+an old value is no longer removed from what tools return.
 
 - **`tdarr_file`, and suspects whose file is gone drop out** (#118). `tdarr_file` reads one file
   Tdarr knows by its full path through one new pinned request (`cruddb`, collection `FileJSONDB`,

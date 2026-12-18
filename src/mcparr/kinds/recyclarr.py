@@ -184,7 +184,8 @@ def _server_lines(content: bytes, cut: bool) -> list[_Line]:
 
 
 def _cli_lines(content: bytes, cut: bool, began: dt.datetime) -> list[_Line]:
-    """Records with no date get the file's: a time earlier than the last one is the next day."""
+    """Records with no date get the file's: a time earlier than the last one is the next day. A
+    record past the last day a date can hold (a log named for 9999-12-31) ends the reading."""
     out = []
     day, last = began.date(), began.time()
     for line in lines(content, cut):
@@ -192,7 +193,10 @@ def _cli_lines(content: bytes, cut: bool, began: dt.datetime) -> list[_Line]:
             continue
         clock = dt.time.fromisoformat(m.group(1))
         if clock < last:
-            day += dt.timedelta(days=1)
+            try:
+                day += dt.timedelta(days=1)
+            except OverflowError:
+                break
         last = clock
         out.append(_Line(f"{day.isoformat()}T{m.group(1)}", m.group(2), m.group(3)))
     return out
