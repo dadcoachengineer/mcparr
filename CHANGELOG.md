@@ -20,6 +20,10 @@ heading to the next, as the notes of that version's GitHub Release.
   that left `default` out set it to enabled, and one that left `overrides` out dropped every
   override, either of which could switch tools on. A request missing either is now refused and
   nothing is written. The interface always sends both.
+- **The interface works when the browser blocks site storage** (#17, #31). Reading the theme from
+  `localStorage` threw, so the page stayed blank; saving the theme, the date and time formats or the
+  Basic/Advanced choice threw too, and the choice was not applied. Each choice now applies to the
+  page and is only not kept.
 
 ## 0.2.4
 
