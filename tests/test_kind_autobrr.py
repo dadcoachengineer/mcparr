@@ -597,7 +597,7 @@ def test_a_held_value_goes_before_the_error_text_is_changed(
 
 def test_a_host_and_a_network_secret_holding_a_held_value_are_masked_whole() -> None:
     errors = [
-        "dial tcp: lookup jdoe.example-ddns.net: no such host",
+        "dial tcp: lookup jdoe.ddns.example: no such host",
         "NickServ rejected fakeuser01-Irc-Pw-777",
     ]
     with holding(HeldSecrets(["jdoe", "fakeuser01"])):

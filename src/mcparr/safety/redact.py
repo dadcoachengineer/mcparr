@@ -229,8 +229,10 @@ _UNREADABLE: Final = "\ufffd"
 
 
 # What a held value is replaced by while service text is still being redacted: letters only, so
-# the shape patterns read it as part of the address, token or name it stands in (an email's local
-# part, a host's first label) and mask that whole. :func:`redact` turns it into the marker last.
+# the shape patterns read it as part of an email's local part or domain label, URL user
+# information, a host name, a bearer or keyed token, or a Tdarr node name, and mask that whole. It
+# is not digits, hex or "@": the rest of an IP address, hex run or email address around it may be
+# left. :func:`redact` turns it into the marker last.
 HELD_MARK: Final = "zqmcparrheldzq"
 
 
