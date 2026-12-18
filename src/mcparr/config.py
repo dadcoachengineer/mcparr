@@ -8,7 +8,8 @@ module.
 ``MCPARR_ALLOWED_HOSTS`` and ``MCPARR_ALLOWED_ORIGINS`` (comma-separated) win over the file, so a
 locked-out interface can be fixed without it; :func:`effective_allowlists` says where each list's
 value comes from. ``MCPARR_BIND`` wins over ``server.bind``, so a container image can listen on
-every address before any ``config.yaml`` exists; :func:`effective_bind` says where it comes from.
+every IPv4 address before any ``config.yaml`` exists; :func:`effective_bind` says where it comes
+from.
 """
 
 from __future__ import annotations

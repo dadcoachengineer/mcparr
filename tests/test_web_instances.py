@@ -197,13 +197,19 @@ async def test_the_instance_routes_need_a_session(site: Site) -> None:
 # --- saving -------------------------------------------------------------------------------------
 
 
-async def test_a_new_instance_needs_the_password_to_bind_its_credential(site: Site) -> None:
+async def test_a_new_instance_needs_the_password_to_bind_its_credential(
+    site: Site, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING, logger="mcparr.web")
     async with site.client() as c:
         refused = await create(c, arr())
         assert refused.status_code == 403
         assert refused.json()["password_required"] is True
         wrong = await create(c, arr(), password="not-the-password")
         assert wrong.status_code == 403
+        # #12: a refused confirmation is logged through the once-a-minute log.
+        again = await create(c, arr(), password="not-the-password")
+        assert again.status_code == 403
         assert not (site.data_dir / CONFIG_FILE).exists()
         saved = await create(c, arr(), password=PASSWORD)
         assert saved.status_code == 201
@@ -213,6 +219,8 @@ async def test_a_new_instance_needs_the_password_to_bind_its_credential(site: Si
     assert listed["instances"][0]["credential"] == {"api_key": {"source": "stored", "set": True}}
     assert listed["instances"][0]["confirmed"] is True
     assert site.config()["instances"][0]["credential"] == {"api_key": {"stored": True}}
+    refusals = [r.getMessage() for r in caplog.records if "confirmation refused" in r.getMessage()]
+    assert refusals == ["password confirmation refused"]
     assert SECRET not in (site.data_dir / CONFIG_FILE).read_text()
     assert site.stored() == {"main": {"api_key": SECRET}}
     runtime = site.runtime()

@@ -10,6 +10,8 @@ from __future__ import annotations
 import contextlib
 import logging
 import sys
+import time
+from collections.abc import Callable
 from typing import Final, TextIO
 
 from mcparr.db import Database
@@ -117,3 +119,38 @@ def configure_logging(
     other.setLevel(logging.WARNING)
     root.addHandler(other)
     return logger
+
+
+# A refusal is logged at most once a minute for each reason: anyone who can reach the port can be
+# refused, and every log line is a row written to the shared database (#12).
+REFUSAL_LOG_SECONDS: Final = 60.0
+
+
+class CoalescedLog:
+    """Writes a warning at most once per ``seconds`` for each message: a line that anyone who can
+    reach the port can cause would otherwise be one database row per request (#12). The lines in
+    between are counted, and the next one says how many there were."""
+
+    def __init__(
+        self,
+        logger: logging.Logger,
+        seconds: float,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._logger = logger
+        self._seconds = seconds
+        self._clock = clock
+        self._last: dict[str, tuple[float, int]] = {}
+
+    def __call__(self, message: str) -> None:
+        now = self._clock()
+        logged = self._last.get(message)
+        if logged is not None and now - logged[0] < self._seconds:
+            self._last[message] = (logged[0], logged[1] + 1)
+            return
+        more = logged[1] if logged is not None else 0
+        if more:
+            self._logger.warning("%s (and %d more since the last such line)", message, more)
+        else:
+            self._logger.warning("%s", message)
+        self._last[message] = (now, 0)
