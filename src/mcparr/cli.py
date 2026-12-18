@@ -117,12 +117,18 @@ def listen(bind: str, port: int) -> socket.socket:
         if ipv6:
             sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
         sock.bind(address)
-    except (OSError, TypeError, ValueError) as error:
-        # A gaierror is an OSError; a ValueError (UnicodeError) is a scope the IDNA codec refuses,
-        # too long or a lone surrogate.
+        # Listening at once, so a second start cannot bind the same port too (address reuse lets
+        # it until one listens) and fail later inside uvicorn; uvicorn listens again, harmlessly.
+        sock.listen()
+    except (OSError, ValueError) as error:
+        # A gaierror is an OSError; a ValueError (a UnicodeError, whose class differs between
+        # Python versions) is a scope the IDNA codec refuses, too long or a lone surrogate.
         if sock is not None:
             sock.close()
-        reason = (error.strerror if isinstance(error, OSError) else None) or type(error).__name__
+        if isinstance(error, OSError):
+            reason = error.strerror or type(error).__name__
+        else:
+            reason = "the scope is not a usable interface name"
         # The address is the operator's own, but an IPv6 scope can hold any character.
         shown = "".join(c if c.isprintable() else f"\\x{ord(c):02x}" for c in bind)
         raise ListenError(f"cannot listen on {shown} port {port}: {reason}") from None

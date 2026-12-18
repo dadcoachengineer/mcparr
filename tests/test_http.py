@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import socket
 import time
 from collections.abc import AsyncIterator, MutableMapping
@@ -483,6 +484,9 @@ def test_a_scoped_ipv6_bind_keeps_its_interface(monkeypatch: pytest.MonkeyPatch)
         def bind(self, address: object) -> None:
             bound.append(address)
 
+        def listen(self) -> None:
+            pass
+
     monkeypatch.setattr(socket, "socket", Recording)
     # A numeric scope: glibc turns a scope name into an index only on a link-local address.
     listen(f"2001:db8::1%{index}", 9797)
@@ -495,9 +499,20 @@ def test_a_scope_the_socket_module_refuses_is_a_listen_error() -> None:
         listen("2001:db8::1%x\0", 0)
 
 
+def test_a_second_start_cannot_take_a_port_the_first_has_bound() -> None:
+    # The first socket listens at once: with address reuse, two sockets that only bind can share
+    # a port on Linux, and the second start would fail later, inside uvicorn.
+    with listen("127.0.0.1", 0) as first:
+        port = first.getsockname()[1]
+        # Listening already: a socket that is only bound refuses a connection.
+        socket.create_connection(("127.0.0.1", port), timeout=5).close()
+        with pytest.raises(ListenError, match=re.escape(f"on 127.0.0.1 port {port}: ")):
+            listen("127.0.0.1", port).close()
+
+
 def test_a_scope_the_idna_codec_refuses_is_a_listen_error() -> None:
     # A scope label longer than IDNA allows raises a UnicodeError, a ValueError, not an OSError.
-    with pytest.raises(ListenError, match="UnicodeError"):
+    with pytest.raises(ListenError, match=r"port 0: the scope is not a usable interface name$"):
         listen("2001:db8::1%" + "x" * 300, 0)
 
 
