@@ -162,7 +162,6 @@ _TRACKER_URL_ENCODED: Final = re.compile(
 # strip_invisible removes first.
 _OPEN: Final = "\ue000"
 _REDACTED_URL_OPEN: Final = REDACTED_URL[:-1] + _OPEN
-_NESTED_SCHEME: Final = re.compile(rf"(?i){_SCHEME}(?:://|%3A%2F%2F)")
 _NESTED_PART: Final = (
     rf"(?:{_SCHEME}://{_URL_CHAR}*+|{_SCHEME}%3A%2F%2F{_URL_CHAR_ENCODED}*+"
     rf"|{re.escape(REDACTED_URL[:-1])}[\]{_OPEN}])"
@@ -174,10 +173,10 @@ _NESTED: Final = re.compile(
 
 
 def _tracker_url(match: re.Match[str]) -> str:
-    """A tracker URL's marker: open when the URL ends at a parameter's ``=`` before a nested URL."""
+    """A tracker URL's marker: open when the URL ends at a parameter's ``=``, where a nested URL
+    may follow; :func:`_close_nested` closes it whether one does or not."""
     url = match.group(0)
-    nested = url.endswith("=") or url[-3:].upper() == "%3D"
-    if nested and _NESTED_SCHEME.match(match.string, match.end()):
+    if url.endswith("=") or url[-3:].upper() == "%3D":
         return _REDACTED_URL_OPEN
     return REDACTED_URL
 

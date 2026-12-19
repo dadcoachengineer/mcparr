@@ -312,6 +312,23 @@ def test_the_open_marker_never_shows(text: str, keep_marks: bool) -> None:
 
 
 @pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A nested tracker URL's own marker joins its parent's, raw or encoded, at any depth.
+        ("http://t.example/announce?n=http://b.example/announce?m=http://c.example/K", ""),
+        ("http://t.example/announce?n=http%3A%2F%2Fb.example%2Fannounce%3Fm%3Dhttp%3A%2F%2Fc", ""),
+        ("http%3A%2F%2Ft.example%2Fannounce%3Fn%3Dhttp://b.example/scrape?m=http://c.example", ""),
+        # What follows an "=" that is not a URL is read as before.
+        ("http://t.example/announce?n=", ""),
+        ("http://t.example/announce?n= docs", " docs"),
+        ("http://t.example/announce?n=,http://docs.example/p", "http://docs.example/p"),
+    ],
+)
+def test_nested_tracker_urls_leave_one_marker(text: str, expected: str) -> None:
+    assert redact(f"x {text} end") == f"x {REDACTED_URL}{expected} end"
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "http%3A%2F%2Ft.example%2Fannounce%3Fn%3Dhttp%3A%2F%2Fb.example%2F%3Fm%3D"
