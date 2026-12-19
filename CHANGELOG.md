@@ -3,7 +3,14 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## Unreleased
+## 0.2.7
+
+The interface polish release: edit dialogs that keep focus and ask before Escape discards a
+change, and numbers read only as exact decimal text; a Logging Test that sends once, asks for the
+password once and names failures broadly; a page that survives a failed poll and returns to the
+login when the session lapses; Tools and General pages that offer only real changes, and a Tools
+page that can remove switches for tools MCParr no longer has. Also: a URL nested in a tracker URL
+is redacted with it, and a plain-text log export record is quoted pairs only (its format changed).
 
 - **The Tools page can remove switches for tools MCParr does not have** (#23). Such a switch, left
   by an upgrade that renamed or removed a tool, makes `config.yaml` unusable, and the page could
