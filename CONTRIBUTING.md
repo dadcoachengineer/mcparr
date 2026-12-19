@@ -2,7 +2,7 @@
 
 Thank you for helping. MCParr reads the state of people's media stacks, some of them on private
 trackers, so a few rules matter more here than in most projects. They are in
-[`AGENTS.md`](AGENTS.md), which binds every contributor, human or AI; the product contract is
+[`AGENTS.md`](AGENTS.md), written for AI agents and followed by everyone who contributes; the product contract is
 [`docs/PRD.md`](docs/PRD.md). This file is the short version.
 
 ## Before you start

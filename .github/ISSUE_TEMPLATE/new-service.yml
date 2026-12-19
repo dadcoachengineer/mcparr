@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: >
-        MCParr reads only state an app has already stored. A request that searches an indexer,
+        Today MCParr reads only state an app has already stored. A request that searches an indexer,
         contacts a tracker, tests a connection, scans a library, refreshes metadata or changes
         anything is not something MCParr sends.
   - type: input

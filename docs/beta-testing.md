@@ -7,9 +7,10 @@ helped and where it fell short.
 ## What MCParr does, and doesn't, while you test
 
 Today MCParr only reads: each tool sends the read-only requests listed for it on the Tools page, and
-nothing else. No tool makes an app search an indexer, contact a tracker, test a connection, scan a
+each app's Test sends that app's read-only probe, listed in the README's Services table; nothing
+else. No tool makes an app search an indexer, contact a tracker, test a connection, scan a
 library or change a download. The Activity page lists every tool call it served. If you see MCParr
-send any request that is not on that list, that is a security issue: report it privately, as
+send any request that is not on those lists, that is a security issue: report it privately, as
 [`SECURITY.md`](../SECURITY.md) says.
 
 ## What to try
