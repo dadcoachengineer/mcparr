@@ -13,8 +13,8 @@ search an indexer, contact a tracker, rescan a library or touch a download, so i
 on a private tracker. Fixes you approve one at a time are [next](#whats-next).
 
 > **Public beta.** Every planned service is built except OpenAudible. Tests run against recorded
-> fixtures, never a live service, and each release has been run against one real stack. Beta
-> testers with different setups are very welcome: see [Help](#help-and-beta-testing).
+> fixtures, never a live service, and releases have also been run against one self-hosted stack.
+> Beta testers with different setups are very welcome: see [Help](#help-and-beta-testing).
 
 <img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/site/assets/screenshots/instances-dark.png" alt="MCParr's Instances page, showing the apps it is connected to, with made-up example data." width="720">
 
@@ -27,7 +27,7 @@ on a private tracker. Fixes you approve one at a time are [next](#whats-next).
 | *Why is this download stuck?* | What Sonarr or Radarr thinks is happening next to what qBittorrent is actually doing. | `sonarr_queue`, `radarr_queue`, `qbittorrent_torrents` |
 | *Why did this transcode fail?* | The files Tdarr failed, with the error line from each job report. | `tdarr_failed`, `tdarr_job`, `tdarr_file` |
 | *Who's watching, and is it transcoding?* | Every stream: who, what, and whether it's transcoded. No IP addresses. | `plex_sessions`, `tautulli_activity` |
-| *Is an indexer down?* | Which indexers Prowlarr has disabled, until when, and why. Nothing is tested or searched. | `prowlarr_indexers`, `prowlarr_history`, `prowlarr_status` |
+| *Is an indexer down?* | Which indexers Prowlarr has disabled, until when, and when each last failed. Nothing is tested or searched. | `prowlarr_indexers`, `prowlarr_history`, `prowlarr_status` |
 | *What's missing, and what's coming?* | Missing episodes and movies, the release calendar, and subtitles still wanted. | `sonarr_missing`, `sonarr_calendar`, `radarr_missing`, `radarr_calendar`, `bazarr_wanted` |
 
 ## Quickstart
@@ -62,8 +62,9 @@ docker exec mcparr cat /config/setup-token
 Enter it and choose a password. (Or run `docker exec -it mcparr mcparr admin create`.)
 
 **3. Add your apps.** On the Instances page, click **Add instance**. Give each app its address and
-API key, then click **Test**. Test sends only that app's read-only status request. Keys are never
-shown again.
+API key, then click **Test**. Test sends only that app's read-only probe, listed in
+[`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md). Keys
+are never shown again.
 
 **4. Connect your assistant.** Pick one:
 
@@ -121,7 +122,8 @@ Reaching MCParr from another machine, reverse proxies, PyPI, upgrades and every 
 
 You can run more than one of an app, like a second Radarr for 4K. Exactly what each tool reads, the
 least-privileged key it needs, and what it never returns are in
-[`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md). The Tools page in the interface shows the same.
+[`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md). The
+Tools page shows each tool's requests.
 
 ## What's next
 

@@ -119,7 +119,7 @@ MCParr keeps all its state in one data directory: `--data-dir`, else `$MCPARR_DA
   It's created at the first start. If it goes missing after that, MCParr refuses to start rather
   than make a new one.
 - `mcparr.db`, the database: the activity log, MCParr's own log, and what a tool keeps between
-  calls (`tdarr_missing_video`'s judged files). A tool's kept data is dropped with its instance, at
+  calls (`tdarr_missing_video`'s judged files). A tool's kept data is dropped with its instance at
   the hourly prune, or under `mcparr --stdio` alone, at the next start.
 
 ## Commands

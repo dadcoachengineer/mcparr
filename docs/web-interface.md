@@ -39,14 +39,15 @@ The Instances page edits `config.yaml` and the credential file for you.
   Jellyseerr for Seerr).
 - A credential you enter is kept in the credential file and never shown again. The form only says
   that one is set. A credential can also come from an environment variable or a file.
-- **Test** sends the app's read-only status request, never the app's own connection test. For an
+- **Test** sends the app's read-only probe (listed in [Services](services.md)), never the app's
+  own connection test. For an
   app read from files, it checks the files are there and readable where MCParr runs. Since Test
   sends a request to whatever address the form names, it's rate-limited: 60 per client address in
   ten minutes, and 4 at a time.
 - **A credential only goes to an address you've confirmed.** Saving a new instance, URL, name or
   stored credential asks for your password again, and so does Test for an address that isn't
-  confirmed yet. The password you give for a Test also covers a Save of the same addresses and credentials,
-  from the same browser, within five minutes.
+  confirmed yet. The password you give for a Test also covers a Save of the same addresses and
+  credentials, from the same browser, within five minutes.
   Wrong passwords count as failed logins.
 - **Show advanced** (remembered in the browser) lets you choose where each credential comes from:
   stored by MCParr, an environment variable, a file, or not set. The basic form shows one field per
@@ -61,8 +62,9 @@ until you fix it by hand. Mount the data directory, not `config.yaml` alone.
 **Changed credentials.** When you change a credential, MCParr keeps removing the old value from
 every answer for 30 days, because an app's own logs may still hold it (a failed login
 written before the change, say). Set the number of days in `server.changed_credentials_held_days`,
-or 0 to turn this off. Old values are never sent to an app. Deleting an instance drops its old
-values at once.
+or 0 to turn this off. That holds for a credential MCParr stores. An old value from an environment
+variable or a file is held in memory only, so a restart (an upgrade, say) ends its hold. Old values
+are never sent to an app. Deleting an instance drops its old values at once.
 
 ## Tools and Activity
 
