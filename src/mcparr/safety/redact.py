@@ -43,10 +43,7 @@ backstop, not a parser. Known gaps, which structured projection (not this redact
 - double-encoded URLs, short base64 and PEM bodies;
 - a passkey in a URL that is not an announce URL, unless it is hex or random-looking;
 - an announce URL with more than 2048 characters before ``announce`` or ``scrape``, which is not
-  found as one (the search for the word is bounded, so the time stays linear); its parts are still
-  redacted by shape;
-- a URL nested more than eight deep in a tracker URL's query, which is left to be redacted by
-  shape.
+  found as one; its parts are still redacted by shape.
 """
 
 from __future__ import annotations
@@ -132,8 +129,8 @@ _URL_USERINFO: Final = re.compile(
 )
 # A tracker URL's span ends before the next URL's scheme, so in a joined list (``,``, ``;``, ``|``)
 # each URL is matched on its own and none is swallowed by the one before. A URL that is the value
-# of one of its query parameters (``?next=https://...``) is part of it, and is taken with it, up to
-# eight deep (#4); so is a magnet's next ``&tr=`` URL, which is redacted either way.
+# of one of its query parameters (``?next=https://...``) is part of it, and is taken with it,
+# however deep (#4); so is a magnet's next ``&tr=`` URL, which is redacted either way.
 _SCHEME: Final = r"(?:https?|udp|wss?)"
 _URL_CHAR: Final = rf"""(?:(?!{_SCHEME}://)[^\s"'<>])"""
 _URL_CHAR_ENCODED: Final = rf"""(?:(?!{_SCHEME}%3A%2F%2F)[^\s"'<>&])"""
@@ -142,12 +139,12 @@ _URL_CHAR_ENCODED: Final = rf"""(?:(?!{_SCHEME}%3A%2F%2F)[^\s"'<>&])"""
 # scheme and takes nothing back, so each character is read once.
 _TRACKER_URL: Final = re.compile(
     rf"(?i){_SCHEME}://{_URL_CHAR}{{0,2048}}?(?:announce|scrape){_URL_CHAR}*+"
-    rf"(?:(?<==){_SCHEME}://{_URL_CHAR}*+){{0,8}}"
+    rf"(?:(?<==){_SCHEME}://{_URL_CHAR}*+)*+"
 )
 _TRACKER_URL_ENCODED: Final = re.compile(
     rf"(?i){_SCHEME}%3A%2F%2F{_URL_CHAR_ENCODED}{{0,2048}}?(?:announce|scrape)"
     rf"{_URL_CHAR_ENCODED}*+"
-    rf"(?:(?<=%3D){_SCHEME}%3A%2F%2F{_URL_CHAR_ENCODED}*+){{0,8}}"
+    rf"(?:(?<=%3D){_SCHEME}%3A%2F%2F{_URL_CHAR_ENCODED}*+)*+"
 )
 _JWT: Final = re.compile(
     r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,4096}\.[A-Za-z0-9_-]{8,4096}"

@@ -8,7 +8,7 @@ heading to the next, as the notes of that version's GitHub Release.
 - **A URL nested in a tracker URL's query is redacted with it** (#4). A tracker (announce or
   scrape) URL's span ended before the next scheme, so `…/announce?next=https://…/KEY` kept the
   inner URL, path and all. A URL that is the value of a query parameter (after `=`, or `%3D`
-  encoded) is now taken with the tracker URL, up to eight deep; a list joined with `,`, `;` or
+  encoded) is now taken with the tracker URL, however deep; a list joined with `,`, `;` or
   `|` still keeps each URL apart. The rest of a tracker URL after `announce` is read to its end:
   it stopped after 2048 characters, and a secret cut there left its tail. The redactor's known
   gaps now name its 2048-character bound before `announce`.

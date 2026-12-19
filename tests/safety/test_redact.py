@@ -282,13 +282,15 @@ def test_a_long_encoded_tracker_url_is_redacted_to_its_end(nested: bool) -> None
     assert out == "x [REDACTED-URL] end"
 
 
-def test_nested_urls_are_taken_eight_deep() -> None:
-    chain = "".join(f"n=http://h{depth}.example/?" for depth in range(8))
-    assert redact(f"x http://t.example/announce?{chain}KEYPART end") == "x [REDACTED-URL] end"
-    deeper = chain + "n=http://h8.example/KEYPART"
-    assert redact(f"x http://t.example/announce?{deeper} end").endswith(
-        "http://h8.example/KEYPART end"
-    )
+@pytest.mark.parametrize("depth", [1, 8, 9, 40])
+def test_nested_urls_are_taken_however_deep(depth: int) -> None:
+    # A cap left the next level bare, and lost the key-based redaction of "password=" there (#4).
+    chain = "".join(f"n=http://h{level}.example/?" for level in range(depth))
+    text = f"x http://t.example/announce?{chain}password=http://z.example/KEYPART end"
+    assert redact(text) == "x [REDACTED-URL] end"
+    encoded = text.replace("://", "%3A%2F%2F").replace("=", "%3D").replace("/", "%2F")
+    encoded = encoded.replace("?", "%3F")
+    assert redact(encoded) == "x [REDACTED-URL] end"
 
 
 def test_an_encoded_joined_list_keeps_a_plain_url_after_a_tracker_url() -> None:
