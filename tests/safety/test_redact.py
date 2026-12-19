@@ -480,6 +480,23 @@ def test_a_value_after_an_open_marker_a_key_masked_is_taken_whole() -> None:
     assert out == f"password={REDACTED} {REDACTED} end"
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "0123456789abcdef0123456789abcdef:FAKEPW1",
+        "S3cr3tV4lueAbCdEf9876xyz.FAKEPW1",
+        "192.0.2.4:FAKEPW1",
+        "hunter2pwFAKEPW1",
+    ],
+)
+def test_a_value_another_pass_masked_in_part_is_masked_whole(value: str) -> None:
+    # An address, a hex or random-looking run, or a held value at its start is masked first; the
+    # rest is still the key's value.
+    with holding(HeldSecrets(["hunter2pw"])):
+        out = redact(f"x http://t.example/announce?passkey= {value} end")
+    assert out == f"x {REDACTED_URL} {REDACTED} end"
+
+
 def test_the_truncation_notice_is_not_taken_as_a_value() -> None:
     text = "x http://t.example/announce?passkey= " + "y" * 50
     out = redact(text, max_length=len(text) - 50)

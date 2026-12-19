@@ -193,10 +193,11 @@ _KEY_TAIL: Final = 96
 # key passes take one, without a backslash. A quote or a backslash there is as likely a string's
 # end or escape as a value (``"…/announce?passkey=","next":…``), and masking it would break the
 # text's structure, so a quoted value there is left (see the known gaps). Nor is a value one that
-# starts with ``>`` (a tag's end), another marker or the truncation notice.
+# starts with ``>`` (a tag's end), the next tracker URL's open marker or the truncation notice; a
+# value that starts with what another pass masked (an address, a held value) is taken whole.
 _KEY_VALUE: Final = re.compile(
     rf"(?i)[{_KEYS}]([ \t]{{0,8}}){_AUTH_SCHEME}"
-    rf"(?!>|\[REDACTED|{re.escape(TRUNCATED)})"
+    rf"(?!>|{_MARKER_START}[{_NESTS}{_OPEN_VALUE}]|{re.escape(TRUNCATED)})"
     rf"""(?:[^\s&;,"'#%\\{_NESTS}{_OPEN_VALUE}]|%(?!26|3[Bb])[0-9A-Fa-f]{{2}}){{1,4096}}"""
 )
 

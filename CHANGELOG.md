@@ -9,8 +9,9 @@ heading to the next, as the notes of that version's GitHub Release.
   `…/announce?password= x`, `auth=Bearer x` or `token: x` at the end of a tracker URL, the URL's
   mask took the key, and the value after it showed. The value is now masked too, after every other
   pass, so nothing they read changes; also when the tracker URL is itself the value of a key, or
-  is nested in another. Still known gaps: a quoted value there, whose quote may as well end the
-  string the URL is in, so masking it would break that text's structure; and autobrr's error
+  is nested in another. Still known gaps: a value there that is quoted, holds a backslash or
+  starts with `>`, as each may as well end the string or tag the URL is in, so masking it would
+  break that text's structure; and autobrr's error
   texts, which are redacted twice and keep the value for the second pass, as they keep a nested
   URL.
 
