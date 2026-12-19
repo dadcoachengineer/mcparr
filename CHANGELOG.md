@@ -5,6 +5,10 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A shorter README** (#223): the front page is the pitch, what you can ask, the quickstart, the
+  services and what's next. The rest moved to guides in `docs/`: `install.md`, `web-interface.md`,
+  `services.md` (the per-service table) and `log-export.md`. Development and releases moved to
+  `CONTRIBUTING.md`. The densest edge-case paragraphs are now a sentence or two each.
 - **The website says it plainly** (#223): shorter copy throughout, a concrete example in place of
   abstract wording, the hard rules in plain words, and no note about made-up screenshot data.
 - **The README links the website** (#223), now that it is served at mcparr.com.
