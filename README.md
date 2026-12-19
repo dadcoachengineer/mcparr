@@ -2,24 +2,119 @@
 
 # MCParr
 
-An MCP server that lets an AI assistant read the state of a self-hosted media stack: the arr apps, the
-download client and its helpers, request and media servers, transcoding, and the book apps. It reads; it
-never acts.
+**Agentic ops for your media.**
 
-**MCParr reads only state the apps have already stored.** No tool makes an app search an indexer, contact
-a tracker, refresh metadata, test a connection, scan a library or change a download. That makes it safe
-for users of private trackers, where an automated search or a stalled torrent has consequences for the
-account.
+MCParr is an MCP server that gives an AI assistant one view of a self-hosted media stack: the arr
+apps, the download client and its helpers, request and media servers, transcoding, and the book
+apps. Your assistant correlates state across the services you connect, so troubleshooting goes
+from clicking through one web interface after another to asking one question, and its diagnosis
+tells you what to fix.
+
+**Today MCParr only reads, and only state the apps have already stored.** No tool makes an app
+search an indexer, contact a tracker, refresh metadata, test a connection, scan a library or change a
+download. That makes it safe for users of private trackers, where an automated search or a stalled
+torrent has consequences for the account. Named actions, each confirmed by a person and logged, are
+the planned next step: see [From diagnosis to action](#from-diagnosis-to-action).
 
 > **Status: pre-alpha.** Every service in [`docs/PRD.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/PRD.md) section 11 is built except
 > OpenAudible, along with the web interface and the [container image](#the-container-image). Its
-> tests run against recorded and hand-built fixtures, never a live service. Release 0.1.0 has also
+> tests run against recorded and hand-built fixtures, never a live service. Releases have also
 > been run against one self-hosted stack; what that found is fixed or tracked in the
 > [issues](https://github.com/dadcoachengineer/mcparr/issues). Releases are published as the
-> container image, and from 0.2.0 also to PyPI; each has a GitHub Release with its notes, which are
-> also in [`CHANGELOG.md`](https://github.com/dadcoachengineer/mcparr/blob/main/CHANGELOG.md).
+> container image and to PyPI; each has a GitHub Release with its notes, which are also in
+> [`CHANGELOG.md`](https://github.com/dadcoachengineer/mcparr/blob/main/CHANGELOG.md).
 
-## Running
+## What you can ask
+
+| Ask | What the assistant reads | Tools |
+|---|---|---|
+| *Why isn't this in Plex yet?* | The title in Sonarr's, Radarr's and Plex's libraries in one call, then the queue and the torrent, to see where it stopped. | `stack_find`, `sonarr_queue`, `radarr_queue`, `qbittorrent_torrents` |
+| *What's broken across the stack right now?* | Whether each instance answers, and its version; each app's own health checks; monitors that are down. | `stack_health`, `sonarr_status`, `radarr_status`, `prowlarr_status`, `bazarr_status`, `kuma_status` |
+| *Why is this download stuck?* | The arr queue's tracked state, errors and messages, and the torrent's state, progress and last activity. | `sonarr_queue`, `radarr_queue`, `qbittorrent_torrents` |
+| *Why did this transcode fail?* | The failed file's error line from its latest job report, and each job's outcome, times and frames decoded. | `tdarr_failed`, `tdarr_job`, `tdarr_file` |
+| *Who's watching, and is it transcoding?* | Each session's user, item, state, progress, whether it is transcoded, the app, and LAN or WAN. | `plex_sessions`, `tautulli_activity` |
+| *Is an indexer down?* | Each indexer's state as Prowlarr stored it: enabled, disabled until, most recent failure. No indexer is tested or searched. | `prowlarr_indexers`, `prowlarr_history`, `prowlarr_status` |
+| *What's missing, and what's coming?* | Missing episodes and films, the release calendar, and subtitles still wanted. | `sonarr_missing`, `sonarr_calendar`, `radarr_missing`, `radarr_calendar`, `bazarr_wanted` |
+
+Every tool, with the exact requests it may send, is in [Services](#services) and on the interface's
+Tools page.
+
+## Quickstart
+
+**1. Run it.** With Docker Compose, on the machine your assistant runs on:
+
+```yaml
+services:
+  mcparr:
+    image: ghcr.io/dadcoachengineer/mcparr:0.2
+    container_name: mcparr
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9797:9797"
+    volumes:
+      - ./mcparr:/config
+```
+
+The directory `./mcparr` must be writable by user `10001`, which the image runs as. To reach MCParr
+from another machine, see [the container image](#the-container-image) for the Host and Origin
+allowlists.
+
+**2. Sign in.** Open `http://localhost:9797`. On the first start, the one-time setup token is in the
+file `./mcparr/setup-token`; enter it and choose the administrator's password.
+
+**3. Add your apps.** On the Instances page, **Add instance** lists the apps MCParr reads. Give each
+one its address and its API key or other credential; **Test** checks the address and the key with
+that app's read-only probe, listed in [Services](#services). A credential is kept in MCParr's
+credential file and never shown again.
+
+**4. Connect your assistant.** Pick one:
+
+- **Claude Code, over HTTP.** In Settings, General, switch on the HTTP transport and make a bearer
+  token (it is shown once). Then:
+
+  ```sh
+  claude mcp add --transport http mcparr http://localhost:9797/mcp \
+    --header "Authorization: Bearer <token>"
+  ```
+
+  ([Claude Code's MCP documentation](https://code.claude.com/docs/en/mcp))
+
+- **Claude Desktop, over standard input and output.** A local client starts MCParr itself, so no
+  token is needed. Add this to `claude_desktop_config.json` (on macOS in
+  `~/Library/Application Support/Claude/`, on Windows in `%APPDATA%\Claude\`), then restart Claude
+  Desktop:
+
+  ```json
+  {
+    "mcpServers": {
+      "mcparr": {
+        "command": "docker",
+        "args": ["exec", "-i", "mcparr", "mcparr", "--stdio"]
+      }
+    }
+  }
+  ```
+
+  The stdio process runs in the container beside the server and shares its data directory. Without
+  Docker, use `"command": "uvx"` and `"args": ["mcparr", "--data-dir", "/path/to/mcparr", "--stdio"]`.
+  ([Connecting local servers to Claude Desktop](https://modelcontextprotocol.io/quickstart/user))
+
+- **Any other MCP client** that speaks Streamable HTTP: the endpoint is `/mcp`, with the header
+  `Authorization: Bearer <token>`. A client that starts its server itself runs `mcparr --stdio`.
+
+Then ask: *"Is anything in my media stack unhealthy?"*
+
+## From diagnosis to action
+
+Today the assistant tells you what is wrong and what to fix, and you fix it. The planned next step
+is named actions, such as a rescan of one item, a requeue of one file, or a restart of a container
+from an allowlist. The assistant that found the problem proposes the one action that fixes it, a
+person confirms it, and it is logged. Each action will be built on the same foundation as today's
+tools: requests pinned in code, arguments typed and checked, and every call in the activity log.
+None will make an app search an indexer or contact a tracker. This is planned, not built, and is a
+separate design ([`docs/PRD.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/PRD.md) section 11).
+
+## Running in detail
 
 From PyPI, from release 0.2.0 (Python 3.12 or later), with [uv](https://docs.astral.sh/uv/):
 
