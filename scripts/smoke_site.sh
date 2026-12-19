@@ -27,13 +27,17 @@ status() { curl -s -o /dev/null -w '%{http_code}' "$base$1" || true; }
 [ "$(status /assets/screenshots/instances-dark.png)" = 200 ] || { echo "a screenshot did not answer" >&2; exit 1; }
 [ "$(status /no-such-page)" = 404 ] || { echo "a missing path did not answer 404" >&2; exit 1; }
 
-headers="$(curl -s -D - -o /dev/null "$base/" | tr -d '\r')"
-grep -qi "^content-security-policy: default-src 'none'" <<<"$headers" || { echo "no Content-Security-Policy" >&2; exit 1; }
-grep -qi '^x-content-type-options: nosniff' <<<"$headers" || { echo "no X-Content-Type-Options" >&2; exit 1; }
-grep -qi '^server: nginx$' <<<"$headers" || { echo "the server header names a version" >&2; exit 1; }
+# Every response carries the security headers: the page, an asset and a 404 alike.
+for path in / /assets/mark.svg /no-such-page; do
+    headers="$(curl -s -D - -o /dev/null "$base$path" | tr -d '\r')"
+    grep -qi "^content-security-policy: default-src 'none'" <<<"$headers" || { echo "no Content-Security-Policy on $path" >&2; exit 1; }
+    grep -qi '^x-content-type-options: nosniff' <<<"$headers" || { echo "no X-Content-Type-Options on $path" >&2; exit 1; }
+    grep -qi '^referrer-policy: no-referrer' <<<"$headers" || { echo "no Referrer-Policy on $path" >&2; exit 1; }
+    grep -qi '^permissions-policy:' <<<"$headers" || { echo "no Permissions-Policy on $path" >&2; exit 1; }
+    grep -qi '^server: nginx$' <<<"$headers" || { echo "the server header names a version on $path" >&2; exit 1; }
+done
 svg="$(curl -s -D - -o /dev/null "$base/assets/mark.svg" | tr -d '\r')"
 grep -qi '^content-type: image/svg+xml' <<<"$svg" || { echo "the mark is not served as SVG" >&2; exit 1; }
-grep -qi "^content-security-policy:" <<<"$svg" || { echo "an asset lost the security headers" >&2; exit 1; }
 
 curl -s "$base/" | grep -q '<h1 id="hero-title">Agentic ops for your media.</h1>' || { echo "the page is not MCParr's" >&2; exit 1; }
 echo "site smoke test passed"

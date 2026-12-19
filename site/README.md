@@ -41,7 +41,8 @@ services:
 ```
 
 It speaks plain HTTP: put it behind the reverse proxy or tunnel that holds the public name and its
-TLS certificate. Rebuild it to publish a new version of the page. CI builds the image and runs
+TLS certificate. On a read-only root filesystem, the base image's start-up script notes that it
+cannot modify `default.conf` to add IPv6; that is expected, and the page is served over IPv4. Rebuild it to publish a new version of the page. CI builds the image and runs
 `scripts/smoke_site.sh` on it.
 
 ## Keeping it true
