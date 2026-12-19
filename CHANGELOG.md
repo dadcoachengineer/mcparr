@@ -5,6 +5,8 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The website says it plainly** (#223): shorter copy throughout, a concrete example in place of
+  abstract wording, the hard rules in plain words, and no note about made-up screenshot data.
 - **The README links the website** (#223), now that it is served at mcparr.com.
 - **The website's image is published** (#223): each change to the site on `main` builds it for
   linux/amd64 and linux/arm64, smoke-tests it, and publishes `ghcr.io/dadcoachengineer/mcparr-site`
