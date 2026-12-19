@@ -77,7 +77,8 @@ const SERVICES_WITH_INSTANCES = new Set(INSTANCES.map((i) => i["kind"] as string
 // The tool whose requests the Tools screenshot shows open.
 const TOOL_SHOWN = "autobrr_filters";
 
-const NOW = Math.floor(Date.now() / 1000);
+// A fixed moment, so the pictures do not change with the day they are taken, or its timezone.
+const NOW = Date.UTC(2026, 11, 18, 23, 50, 0) / 1000;
 
 function call(
   id: number,
@@ -190,14 +191,17 @@ async function fakeStack(page: Page): Promise<void> {
     };
     await route.fulfill({ json: { entries: ACTIVITY, next_before: null, values } });
   });
-  // The real status, with a container's data directory and platform in place of this machine's.
+  // The real status, with a container's Python, platform, data directory and start time in place
+  // of this machine's.
   await page.route(/\/api\/v1\/system\/status$/, async (route) => {
     const real = (await (await route.fetch()).json()) as Json;
     await route.fulfill({
       json: {
         ...real,
-        platform: "Linux-6.8.0-x86_64-with-glibc2.36",
+        python: "3.13",
+        platform: "Linux x86_64",
         data_directory: "/config",
+        started_at: NOW - 3 * 86_400 - 4 * 3_600,
         health: HEALTH,
       },
     });
@@ -221,6 +225,7 @@ async function fakeStack(page: Page): Promise<void> {
 
 async function open(page: Page, theme: "dark" | "light", hash: string, heading: string): Promise<void> {
   await page.addInitScript((value) => window.localStorage.setItem("mcparr.theme", value), theme);
+  await page.clock.setFixedTime(NOW * 1000);
   await fakeStack(page);
   await page.goto("./");
   await page.getByLabel("Username").fill(USER);

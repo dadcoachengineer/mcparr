@@ -10,7 +10,7 @@ assumed for the site itself.
 From the repository's root:
 
 ```sh
-python3 -m http.server -d site
+python3 -m http.server --bind 127.0.0.1 -d site
 ```
 
 then open <http://127.0.0.1:8000/>. The page follows the system's light or dark setting.
@@ -29,7 +29,7 @@ the page against them, in particular:
   `src/mcparr/tools/`);
 - the planned named actions in "From diagnosis to action" (`docs/PRD.md` section 11, "Later, not in
   the MVP"): only its examples, marked as planned, with no dates;
-- the hard rules (R1 to R7, `docs/PRD.md` section 6) and the quickstart (`README.md`, "Running").
+- the hard rules (R1 to R7, `docs/PRD.md` section 6) and the quickstart (`README.md`, "Quickstart").
 
 ## Screenshots
 

@@ -40,6 +40,8 @@ export default defineConfig({
     browserName: "chromium",
     viewport: { width: 1440, height: 900 },
     deviceScaleFactor: 1,
+    timezoneId: "UTC",
+    locale: "en-US",
   },
   webServer: {
     command: `uv run mcparr --data-dir "${dataDir}"`,

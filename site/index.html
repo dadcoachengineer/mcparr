@@ -262,8 +262,8 @@
               <h3><span class="rule-id">R5</span> Untrusted text is data</h3>
               <p>
                 Titles, release names, log lines and other text from a service are fenced as
-                untrusted, with control, zero-width and bidi characters stripped and their length
-                capped.
+                untrusted, with control, zero-width and bidi characters stripped, their own angle
+                brackets escaped, and their length capped.
               </p>
             </li>
             <li>
@@ -304,7 +304,7 @@
             <li>a container restart from an allowlist.</li>
           </ul>
           <p class="section-lede">
-            Each would be confirmed by a person, and none would break the pinned-request rule (R1).
+            Each would be confirmed by a person, pinned in code like today&rsquo;s requests, and none would make an app search an indexer or contact a tracker or metadata provider.
             They would build on what MCParr does today: requests pinned per service, typed arguments
             with no passthrough, and an activity log of every tool call. Named actions are a separate
             design, with no date.
@@ -324,9 +324,9 @@
             <figure>
               <a href="assets/screenshots/instances-dark.png">
                 <img src="assets/screenshots/instances-dark.png" width="1440" height="900" loading="lazy"
-                  alt="The Instances page in the dark theme: cards for sixteen example instances, among them two Sonarr, two Radarr (one disabled), Prowlarr, qBittorrent, Plex, Tdarr and Uptime Kuma, each with a made-up example address.">
+                  alt="The Instances page in the dark theme: cards for sixteen example instances, among them two Sonarr, two Radarr (one disabled), Prowlarr, qBittorrent, Plex, Tdarr and Uptime Kuma, with made-up example addresses.">
               </a>
-              <figcaption>Instances: each app MCParr reads, and where its credential comes from.</figcaption>
+              <figcaption>Instances: each app MCParr reads, with a Test for each.</figcaption>
             </figure>
             <figure>
               <a href="assets/screenshots/tools-dark.png">
@@ -373,7 +373,12 @@
           <div class="steps">
             <section aria-labelledby="qs-run">
               <h3 id="qs-run">1. Run it</h3>
-              <p>With Docker Compose, on the machine your assistant runs on:</p>
+              <p>
+                With Docker Compose, on the machine your assistant runs on. The image runs as user
+                <code>10001</code>, so first make its data directory, owned by that user:
+              </p>
+<pre><code>mkdir mcparr &amp;&amp; sudo chown 10001:10001 mcparr</code></pre>
+              <p>Then this <code>compose.yaml</code>, and <code>docker compose up -d</code>:</p>
 <pre><code>services:
   mcparr:
     image: ghcr.io/dadcoachengineer/mcparr:0.2
@@ -384,18 +389,21 @@
     volumes:
       - ./mcparr:/config</code></pre>
               <p>
-                The directory <code>./mcparr</code> must be writable by user <code>10001</code>,
-                which the image runs as. Or, with Python 3.12 or later,
-                <code>uvx mcparr</code> (<a href="https://docs.astral.sh/uv/">uv</a>) or
-                <code>pip install mcparr</code>.
+                The <code>container_name</code> is what step 4 uses. MCParr is also on PyPI
+                (<code>uvx mcparr</code> or <code>pip install mcparr</code>, Python 3.12 or later);
+                the README covers running it that way.
               </p>
             </section>
             <section aria-labelledby="qs-sign-in">
               <h3 id="qs-sign-in">2. Sign in</h3>
               <p>
-                Open <code>http://localhost:9797</code>. On the first start, the one-time setup
-                token is in the file <code>./mcparr/setup-token</code>; enter it and choose the
-                administrator's password.
+                Open <code>http://localhost:9797</code>. On the first start, MCParr writes a
+                one-time setup token, readable only by its own user:
+              </p>
+<pre><code>docker exec mcparr cat /config/setup-token</code></pre>
+              <p>
+                Enter it and choose the administrator's password, or create the administrator in a
+                terminal with <code>docker exec -it mcparr mcparr admin create</code>.
               </p>
             </section>
             <section aria-labelledby="qs-apps">
@@ -427,6 +435,10 @@
     }
   }
 }</code></pre>
+              <p>
+                If Claude Desktop cannot find <code>docker</code>, give its full path
+                (<code>which docker</code>).
+              </p>
               <p>
                 <strong>Any other MCP client:</strong> Streamable HTTP at <code>/mcp</code> with
                 <code>Authorization: Bearer &lt;token&gt;</code>, or have it start
