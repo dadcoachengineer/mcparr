@@ -10,6 +10,19 @@ heading to the next, as the notes of that version's GitHub Release.
   `key=value` pairs. A server that loses the export lease and takes it back clears the places of
   destinations switched off again, even when its own streams did not change.
 
+- **The Instances and Logging editors are steadier** (#27, #38). An edit dialog keeps Tab inside
+  it, gives focus back to what opened it, and asks before Escape discards a change. A number
+  option is read only as decimal text (`0x10` and `1e3` are refused for a whole number), and a
+  whole number past 2^53, which would be rounded, is refused. On Logging, a held Enter sends one
+  Test, and Enter in the password prompt repeats the last action tried, even one refused in the
+  form. A Save of the destination this session just tested with the password needs no second
+  password, unless one is given, which is checked. A failed Test says only whether the TLS
+  connection failed, the collector could not be reached, or the CA file cannot be used, not the
+  system's error. Logging Tests now count toward the same limits as the instances' Tests.
+  Typing the password a change asks for is not itself an edit, and an editor opened from the kind
+  picker gives focus back to Add instance. The restart notice on General now stays through a
+  login change, and a status poll refused for want of a login leaves no error behind it.
+
 - **A URL nested in a tracker URL's query is redacted with it** (#4). A tracker (announce or
   scrape) URL's span ended before the next scheme, so `…/announce?next=https://…/KEY` kept the
   inner URL, path and all. A URL that is the value of a tracker URL's parameter (after `=`, or

@@ -10,14 +10,17 @@ as the other pages.
 
 from __future__ import annotations
 
+import hashlib
+import ssl
 from collections.abc import Sequence
 from typing import Any
 
 from pydantic import ValidationError
 
-from mcparr.config import Config, ConfigError, LogDestination, parse_config
+from mcparr.config import Config, ConfigError, LogDestination, SyslogTransport, parse_config
 from mcparr.health import Health
 from mcparr.logexport.exporter import health_keys
+from mcparr.logexport.transport import EXPORT_ERRORS, tls_context
 from mcparr.web.instances import InstanceError, Workspace, config_document, kind_schemas
 
 
@@ -47,9 +50,43 @@ def plan_logging(ws: Workspace, data: object) -> Config:
         raise InstanceError(400, str(error)) from None
 
 
-def sends_somewhere_new(before: Sequence[LogDestination], after: Sequence[LogDestination]) -> bool:
+def new_destinations(
+    before: Sequence[LogDestination], after: Sequence[LogDestination]
+) -> list[LogDestination]:
+    """The destinations ``after`` sends to that ``before`` did not, as written: each needs the
+    administrator's password, or a Test of it that the password confirmed (#38)."""
     enabled = [d for d in before if d.enabled]
-    return any(d.enabled and d not in enabled for d in after)
+    return [d for d in after if d.enabled and d not in enabled]
+
+
+def destination_digest(destination: LogDestination) -> str:
+    """The same digest means the same destination, every field as written."""
+    return hashlib.sha256(
+        destination.model_dump_json().encode("utf-8", "surrogatepass")
+    ).hexdigest()
+
+
+CA_FILE_UNUSABLE = "the CA certificate file cannot be used"
+
+
+def ca_file_problem(destination: LogDestination) -> str | None:
+    """Why a TLS destination's CA file cannot be used, in one broad kind (#38): missing,
+    unreadable, too large and not a certificate all read alike."""
+    if destination.transport is not SyslogTransport.TLS or destination.tls_ca_file is None:
+        return None
+    try:
+        tls_context(destination)
+    except EXPORT_ERRORS:
+        return CA_FILE_UNUSABLE
+    return None
+
+
+def probe_failure(error: BaseException) -> str:
+    """Why a Test record was not sent, in two broad kinds (#38): not the error the system gave,
+    so a Test does not tell a closed port from a filtered one, or one failure from another."""
+    if isinstance(error, ssl.SSLError):
+        return "the TLS connection failed"
+    return "the collector could not be reached"
 
 
 def parse_destination(data: object) -> LogDestination:

@@ -71,6 +71,16 @@ test("a new port is saved for the next restart, and says so", async ({ page }) =
   await expect(page.getByRole("status")).toContainText("applies when MCParr restarts");
   await expect.poll(configText).toMatch(/port: 9800/);
   await expect(page.getByRole("form", { name: "Server" })).toHaveAttribute("aria-busy", "false");
+  // A login change reloads the page's settings, but the restart is still pending (#218 review).
+  const login = page.getByRole("form", { name: "Login" });
+  for (const name of ["admin2", "admin"]) {
+    await login.getByLabel("Username").fill(name);
+    await login.getByLabel("Your password").fill(PASSWORD);
+    await login.getByRole("button", { name: "Change the login" }).click();
+    await expect(login.getByRole("status")).toBeVisible();
+    await expect(login.getByLabel("Username")).toHaveValue(name);
+  }
+  await expect(page.getByText("applies when MCParr restarts")).toBeVisible();
   // A fresh read ends the notice that confirmed the save (#31).
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect(page.getByText("applies when MCParr restarts")).toBeHidden();
