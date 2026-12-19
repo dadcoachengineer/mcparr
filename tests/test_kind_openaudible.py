@@ -1,0 +1,829 @@
+"""OpenAudible: its status file, the end of its XML log, and the modified time of its library.
+
+Every value below is made up: the structure is OpenAudible 5.4's (#247), the content is not.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from xml.sax.saxutils import escape
+
+import pytest
+from kind_harness import call, dumped
+from pydantic import ValidationError
+
+from mcparr import files
+from mcparr.kinds import KINDS
+from mcparr.kinds import openaudible as oa
+from mcparr.kinds.openaudible import OPENAUDIBLE, OpenAudibleStatus, Options, StatusInput, paths
+from mcparr.tools.registry import ToolError
+from mcparr.web.instances import KIND_LABELS
+
+pytestmark = pytest.mark.anyio
+
+# What the log holds that must never come back.
+ACCOUNT = "Fake Listener"
+DEVICE = "FAKEDEVICE0000AAAA"
+STATE_TOKEN = "0" * 24 + "deadbeef" * 3
+BOOK_PATH = "/data/audiobooks/books/Secret_Folder/The_Example_Book.m4b"
+FFMPEG = "/config/OpenAudible/bin/ffmpeg"
+LEAKED_KEY = "fake-activation-bytes-0000"
+
+HEADER = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n'
+    '<!DOCTYPE log SYSTEM "logger.dtd">\n<log>\n'
+)
+STATS = "size:{size} remain:{remain} success:{success} fail:{fail} threads:1 jobs:{size}"
+
+
+def record(
+    sequence: int,
+    second: int,
+    cls: str,
+    method: str,
+    message: str,
+    *,
+    level: str = "INFO",
+    date: str | None = None,
+) -> str:
+    """A record as java.util.logging's XMLFormatter writes it."""
+    when = (
+        date
+        if date is not None
+        else f"2026-12-16T13:{second // 60:02d}:{second % 60:02d}.123456789Z"
+    )
+    return (
+        "<record>\n"
+        f"  <date>{when}</date>\n"
+        f"  <millis>1797515699123</millis>\n"
+        f"  <nanos>456789</nanos>\n"
+        f"  <sequence>{sequence}</sequence>\n"
+        f"  <logger>org.openaudible.{cls}</logger>\n"
+        f"  <level>{level}</level>\n"
+        f"  <class>org.openaudible.desktop.{cls}</class>\n"
+        f"  <method>{escape(method)}</method>\n"
+        "  <thread>1</thread>\n"
+        f"  <message>{escape(message)}</message>\n"
+        "</record>\n"
+    )
+
+
+def stats(size: int, remain: int, success: int, fail: int) -> str:
+    return STATS.format(size=size, remain=remain, success=success, fail=fail)
+
+
+def sample_log() -> str:
+    """A start, a sync, a download and a conversion, as OpenAudible logs them."""
+    records = [
+        ("AudibleGUI", "<init>", "audible desktop 5.4 linux"),
+        ("SimpleProcess", "<init>", "Running: uname -m"),
+        ("BookLibrary", "load", f"Loading {BOOK_PATH}"),
+        (
+            "API",
+            "renewCredentials",
+            "exp=Expired Wed Dec 16 07:00:00 CST 2026 now=Wed Dec 16 07:54:59 CST 2026 "
+            f"delta=0 hours, 54 minute(s) and 59 seconds {LEAKED_KEY}",
+        ),
+        ("AudibleGUI", "idle", "Idle auto refresh library"),
+        ("APIManager", "library", f"Scanning 1 account(s). [api us {DEVICE} {ACCOUNT}]"),
+        ("APIManager", "library", f"Scanning {ACCOUNT}"),
+        (
+            "LibraryScanner",
+            "library",
+            f"getting library changes from API, state token {STATE_TOKEN}",
+        ),
+        ("LibraryScanner", "library", "New books: 2 updated: 1 (any change: 3)"),
+        (
+            "LibraryScanner",
+            "library",
+            "Scan of library complete. Books not in library:0 meta errors:1",
+        ),
+        (
+            "ThreadedQueue",
+            "run",
+            f"Starting job MetaJob The Example Book MetaQueue {stats(2, 2, 0, 0)}",
+        ),
+        (
+            "Audible",
+            "jobCompleted",
+            f"MetaQueue completed:The Example Book MetaQueue {stats(2, 1, 1, 0)}",
+        ),
+        ("BookLibrary", "save", f"Saved books {BOOK_PATH}"),
+        (
+            "DownloadJob",
+            "download",
+            f"Downloaded {BOOK_PATH}=00ff time=12 Kbps=900 The Example Book",
+        ),
+        (
+            "Audible",
+            "jobCompleted",
+            f"DownloadQueue completed:The Example Book DownloadQueue {stats(1, 0, 1, 0)}",
+        ),
+        ("ThreadedQueue", "drain", f"Drained queue: DownloadQueue {stats(1, 0, 1, 0)} in 12034"),
+        ("SimpleProcess", "<init>", f"Running: {FFMPEG} -i {BOOK_PATH}"),
+        ("MetaTags", "createMetaData", f"meta data: ;FFMETADATA1\nartist={ACCOUNT}\n"),
+        (
+            "Audible",
+            "jobCompleted",
+            f"ConvertQueue completed:The Example Book ConvertQueue {stats(1, 0, 1, 0)}",
+        ),
+    ]
+    body = "".join(record(i, i, *r) for i, r in enumerate(records))
+    # OpenAudible is running: the log has no closing </log>.
+    return HEADER + body
+
+
+def status_json(**changes: Any) -> dict[str, Any]:
+    fields = {
+        "Books": "496",
+        "Hours": "4,210",
+        "AAX_Files": "12",
+        "M4B_Files": "480",
+        "M4A_Files": "0",
+        "MP3_Files": "3",
+        "PDFs": "4/9",
+        "Podcasts": "1",
+        "AYCE": "0",
+        "Ignored": "2",
+        "Missing_Links": "5",
+        "To_Download": "1",
+        "To_Convert": "0",
+        "Downloading": "",
+        "Converting": "",
+        "Duplicates": "",
+        "Removed_From_Audible": "",
+        "Has_Transcripts": "",
+        "Can_Upgrade": "",
+        "Connected": "Yes",
+        "License": "Valid",
+    }
+    fields.update(changes)
+    return {
+        "version": "5.4",
+        "quit": False,
+        "last_cmd": 0,
+        "command_file": "/config/OpenAudible/secret-commands.json",
+        "commands": ["Quit", "Sync_Quick", "Download_All", "Cancel_All_Jobs"],
+        "command_example": ["Sync_Quick", "Download_All"],
+        "queues": {},
+        "status": fields,
+    }
+
+
+STATUS_TIME = datetime(2026, 12, 16, 6, 53, 20, tzinfo=UTC).timestamp()
+LIBRARY_TIME = datetime(2026, 12, 16, 9, 40, tzinfo=UTC).timestamp()
+
+
+def install(
+    tmp_path: Path, log: str | bytes | None = None, status: object | None = None
+) -> tuple[Path, Path]:
+    status_path = tmp_path / "status.json"
+    status_path.write_text(json.dumps(status if status is not None else status_json()))
+    os.utime(status_path, (STATUS_TIME, STATUS_TIME))
+    log_path = tmp_path / "log.txt"
+    content = sample_log() if log is None else log
+    if isinstance(content, str):
+        log_path.write_text(content, encoding="utf-8")
+    else:
+        log_path.write_bytes(content)
+    return status_path, log_path
+
+
+async def run(
+    status_path: Path, log_path: Path, *, library: str | None = None, **arguments: Any
+) -> OpenAudibleStatus:
+    options: dict[str, Any] = {"status_file": str(status_path), "log_file": str(log_path)}
+    if library is not None:
+        options["library_file"] = library
+    output, _ = await call(
+        OPENAUDIBLE,
+        "openaudible_status",
+        {},
+        arguments,
+        files=[status_path, log_path],
+        options=options,
+    )
+    assert isinstance(output, OpenAudibleStatus)
+    return output
+
+
+def fenced(field: str, value: str) -> str:
+    return f"<<untrusted:openaudible.{field}>>{value}<</>>"
+
+
+# --- the kind -----------------------------------------------------------------------------------
+
+
+def test_openaudible_is_a_file_kind_with_no_credential() -> None:
+    assert KINDS["openaudible"] is OPENAUDIBLE
+    assert OPENAUDIBLE.request_list is None
+    assert OPENAUDIBLE.probe is None
+    assert OPENAUDIBLE.schema.url_required is False
+    assert OPENAUDIBLE.schema.credential_parts == frozenset()
+    assert [t.name for t in OPENAUDIBLE.tools] == ["openaudible_status"]
+    assert OPENAUDIBLE.tools[0].requests == ()
+    assert KIND_LABELS["openaudible"].group == "Books"
+
+
+def test_the_status_file_and_the_log_are_the_paths_it_needs() -> None:
+    options = Options(
+        status_file="/oa/status.json", log_file="/oa/log.txt", library_file="/lib/books.json"
+    )
+    # The library file is only looked at, and only when named: Test does not need it.
+    assert paths(options) == [Path("/oa/status.json"), Path("/oa/log.txt")]
+    from mcparr.kinds.servarr import NoOptions
+
+    with pytest.raises(TypeError):
+        paths(NoOptions())
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {},
+        {"status_file": "/oa/status.json"},
+        {"log_file": "/oa/log.txt"},
+        {"status_file": "oa/status.json", "log_file": "/oa/log.txt"},
+        {"status_file": "/oa/status.json", "log_file": "/oa/log\n.txt"},
+        {"status_file": "/oa/status.json", "log_file": "/oa/log.txt", "library_file": "books"},
+        {"status_file": "/oa/status.json", "log_file": "/" + "x" * 1024},
+        {"status_file": "/oa/status.json", "log_file": "/oa/log.txt", "extra": 1},
+    ],
+)
+def test_bad_options_are_refused(options: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        Options.model_validate(options)
+
+
+@pytest.mark.parametrize("limit", [0, 101])
+def test_the_event_limit_is_bounded(limit: int) -> None:
+    with pytest.raises(ValidationError):
+        StatusInput(limit=limit)
+
+
+def test_the_documented_limits() -> None:
+    """docs/services.md names these."""
+    assert oa.STATUS_BYTES == 64 * 1024
+    assert oa.TAIL_BYTES == 2 * 1024 * 1024
+    assert (oa.DEFAULT_EVENTS, oa.MAX_EVENTS) == (20, 100)
+
+
+# --- the status file ----------------------------------------------------------------------------
+
+
+async def test_the_status_counts_are_returned(tmp_path: Path) -> None:
+    output = await run(*install(tmp_path))
+    status = output.status
+    assert status.version == "5.4"
+    assert (status.connected, status.license) == ("Yes", "Valid")
+    assert (status.books, status.hours, status.to_download, status.to_convert) == (496, 4210, 1, 0)
+    assert (status.aax_files, status.m4b_files, status.m4a_files, status.mp3_files) == (
+        12,
+        480,
+        0,
+        3,
+    )
+    assert (status.podcasts, status.ignored, status.missing_links) == (1, 2, 5)
+    assert status.downloading is None
+    assert status.converting is None
+    assert status.changed == "2026-12-16T06:53:20Z"
+
+
+async def test_the_command_interface_is_never_returned(tmp_path: Path) -> None:
+    output = await run(*install(tmp_path))
+    text = dumped(output)
+    for value in ("secret-commands", "Sync_Quick", "Cancel_All_Jobs", "command"):
+        assert value not in text
+
+
+async def test_what_it_is_downloading_is_redacted_and_fenced(tmp_path: Path) -> None:
+    status = status_json(Downloading="The Example Book", Converting="token=fake-api-key-0000")
+    output = await run(*install(tmp_path, status=status))
+    assert output.status.downloading == fenced("status.downloading", "The Example Book")
+    assert output.status.converting is not None
+    assert "fake-api-key-0000" not in output.status.converting
+
+
+@pytest.mark.parametrize("value", ["", "12a", "-1", "1.5", 12, None, "1" * 13])
+async def test_a_count_that_is_not_digits_is_null(tmp_path: Path, value: object) -> None:
+    output = await run(*install(tmp_path, status=status_json(Books=value)))
+    assert output.status.books is None
+
+
+@pytest.mark.parametrize(
+    "value", ["Yes; rm", "x" * 41, 1, "ABCD-1234-EFGH-5678", "Ab3dEfhIjkLmnOpqRstUvwXyzAbcDef"]
+)
+async def test_a_state_that_is_not_a_word_is_null(tmp_path: Path, value: object) -> None:
+    output = await run(*install(tmp_path, status=status_json(Connected=value)))
+    assert output.status.connected is None
+
+
+@pytest.mark.parametrize("status", [[], {"version": "5.4"}, {"status": []}, "status"])
+async def test_a_status_file_that_is_not_openaudibles_is_an_error(
+    tmp_path: Path, status: object
+) -> None:
+    with pytest.raises(ToolError, match="is not OpenAudible's"):
+        await run(*install(tmp_path, status=status))
+
+
+async def test_a_status_file_that_is_not_json_is_an_error(tmp_path: Path) -> None:
+    status_path, log_path = install(tmp_path)
+    status_path.write_bytes(b"\xff{not json")
+    with pytest.raises(ToolError, match="is not OpenAudible's"):
+        await run(status_path, log_path)
+
+
+async def test_a_status_file_past_its_limit_is_an_error(tmp_path: Path) -> None:
+    status_path, log_path = install(tmp_path)
+    status_path.write_text(json.dumps({**status_json(), "pad": "x" * oa.STATUS_BYTES}))
+    with pytest.raises(ToolError, match="its status file is larger than 64 KiB"):
+        await run(status_path, log_path)
+
+
+async def test_a_status_file_that_cannot_be_read_is_an_error_without_its_path(
+    tmp_path: Path,
+) -> None:
+    _, log_path = install(tmp_path)
+    missing = tmp_path / "secret-dir" / "status.json"
+    with pytest.raises(ToolError) as raised:
+        await run(missing, log_path)
+    assert "FileNotFoundError" in str(raised.value)
+    assert "secret-dir" not in str(raised.value)
+    fifo = tmp_path / "fifo"
+    os.mkfifo(fifo)
+    with pytest.raises(ToolError, match="NotRegularFileError"):
+        await run(fifo, log_path)
+
+
+# --- the library file ---------------------------------------------------------------------------
+
+
+async def test_the_library_is_only_looked_at(tmp_path: Path) -> None:
+    library = tmp_path / "books.json"
+    library.write_text(json.dumps([{"user_id": "amzn1.account.FAKE", "download_link": "x"}]))
+    os.utime(library, (LIBRARY_TIME, LIBRARY_TIME))
+    output = await run(*install(tmp_path), library=str(library))
+    assert output.library_saved == "2026-12-16T09:40:00Z"
+    assert "amzn1.account.FAKE" not in dumped(output)
+
+
+async def test_with_no_library_file_its_save_is_null(tmp_path: Path) -> None:
+    output = await run(*install(tmp_path))
+    assert output.library_saved is None
+
+
+async def test_a_missing_library_file_is_an_error_without_its_path(tmp_path: Path) -> None:
+    with pytest.raises(ToolError) as raised:
+        await run(*install(tmp_path), library=str(tmp_path / "secret-dir" / "books.json"))
+    assert "FileNotFoundError" in str(raised.value)
+    assert "secret-dir" not in str(raised.value)
+    with pytest.raises(ToolError, match="NotRegularFileError"):
+        await run(*install(tmp_path), library=str(tmp_path))
+
+
+# --- the log ------------------------------------------------------------------------------------
+
+
+async def test_the_known_events_are_returned_newest_first(tmp_path: Path) -> None:
+    output = await run(*install(tmp_path))
+    kinds = [(e.kind, e.queue) for e in output.events]
+    assert kinds == [
+        ("finished", "convert"),
+        ("queue_drained", "download"),
+        ("finished", "download"),
+        ("library_saved", None),
+        ("library_scanned", None),
+        ("started", None),
+    ]
+    convert, drained, download, _saved, scanned, started = output.events
+    assert started.version == "5.4"
+    assert started.time == "2026-12-16T13:00:00Z"
+    assert (scanned.new_books, scanned.updated_books) == (2, 1)
+    assert (scanned.not_in_library, scanned.metadata_errors) == (0, 1)
+    # The scan's two records are one event, at the time of the second.
+    assert scanned.time == "2026-12-16T13:00:09Z"
+    assert download.title == fenced("event.title", "The Example Book")
+    assert download.counts is not None
+    assert (download.counts.succeeded, download.counts.failed) == (1, 0)
+    assert drained.counts is not None
+    assert drained.counts.remaining == 0
+    assert convert.title == fenced("event.title", "The Example Book")
+    assert output.records_read == 19
+    assert (output.warnings, output.severe) == (0, 0)
+
+
+async def test_metadata_and_cover_jobs_are_not_events(tmp_path: Path) -> None:
+    output = await run(*install(tmp_path))
+    assert all(e.queue != "metadata" for e in output.events)
+
+
+async def test_nothing_sensitive_in_the_log_is_returned(tmp_path: Path) -> None:
+    output = await run(*install(tmp_path))
+    text = dumped(output)
+    for secret in (ACCOUNT, DEVICE, STATE_TOKEN, "Secret_Folder", FFMPEG, LEAKED_KEY, "Kbps"):
+        assert secret not in text
+
+
+async def test_a_warning_is_returned_by_where_it_came_from_only(tmp_path: Path) -> None:
+    log = HEADER + "".join(
+        [
+            record(0, 0, "API", "renewCredentials", f"failed for {ACCOUNT}", level="WARNING"),
+            record(
+                1, 1, "ConvertJob", "convertFile", f"ffmpeg failed: {BOOK_PATH}", level="SEVERE"
+            ),
+            record(2, 2, "Weird", "bad method!", "x", level="SEVERE"),
+        ]
+    )
+    output = await run(*install(tmp_path, log=log))
+    assert (output.warnings, output.severe) == (1, 2)
+    weird, severe, warning = output.events
+    assert (warning.kind, warning.level, warning.source) == (
+        "problem",
+        "warning",
+        "API.renewCredentials",
+    )
+    assert (severe.level, severe.source) == ("severe", "ConvertJob.convertFile")
+    # A class or method that is not a plain name is not echoed either.
+    assert weird.source is None
+    text = dumped(output)
+    assert ACCOUNT not in text
+    assert "Secret_Folder" not in text
+
+
+async def test_a_message_is_matched_whole_and_only_from_its_own_class(tmp_path: Path) -> None:
+    log = HEADER + "".join(
+        [
+            # The right message from another class, or with more after it, is not an event.
+            record(0, 0, "Plugin", "save", f"Saved books {BOOK_PATH}"),
+            record(1, 1, "BookLibrary", "load", f"Saved books {BOOK_PATH}"),
+            record(
+                2,
+                2,
+                "LibraryScanner",
+                "library",
+                f"New books: 1 updated: 0 (any change: 1) {ACCOUNT}",
+            ),
+            record(
+                3,
+                3,
+                "Audible",
+                "jobCompleted",
+                f"OtherQueue completed:x OtherQueue {stats(1, 0, 1, 0)}",
+            ),
+            # A job whose two queue names differ is not one OpenAudible writes.
+            record(
+                4,
+                4,
+                "Audible",
+                "jobCompleted",
+                f"DownloadQueue completed:x ConvertQueue {stats(1, 0, 1, 0)}",
+            ),
+        ]
+    )
+    output = await run(*install(tmp_path, log=log))
+    assert output.events == []
+    assert output.records_read == 5
+
+
+async def test_markup_in_a_title_stays_text(tmp_path: Path) -> None:
+    title = "A </message></record><record><level>SEVERE</level> Book"
+    log = HEADER + record(
+        0,
+        0,
+        "Audible",
+        "jobCompleted",
+        f"DownloadQueue completed:{title} DownloadQueue {stats(1, 0, 1, 0)}",
+    )
+    output = await run(*install(tmp_path, log=log))
+    [event] = output.events
+    assert event.kind == "finished"
+    assert event.title is not None
+    assert "SEVERE" in event.title
+    assert output.severe == 0
+
+
+async def test_an_unfinished_last_record_and_a_cut_first_one_are_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    whole = sample_log()
+    unfinished = record(99, 99, "BookLibrary", "save", "Saved books /x").rsplit("</record>", 1)[0]
+    status_path, log_path = install(tmp_path, log=whole + unfinished)
+    output = await run(status_path, log_path)
+    assert output.records_read == 19
+    # Read from the middle of the first record: it is not counted.
+    monkeypatch.setattr(oa, "TAIL_BYTES", len((whole + unfinished).encode()) - len(HEADER) - 40)
+    output = await run(status_path, log_path)
+    assert output.records_read == 18
+    assert all(e.kind != "started" for e in output.events)
+
+
+@pytest.mark.parametrize(
+    ("date", "shown"),
+    [
+        ("2026-12-16T13:00:00Z", "2026-12-16T13:00:00Z"),
+        ("2026-12-16T13:00:00.1Z", "2026-12-16T13:00:00Z"),
+        ("2026-12-16T07:00:00-06:00", "2026-12-16T13:00:00Z"),
+    ],
+)
+async def test_a_record_time_is_returned_in_utc(tmp_path: Path, date: str, shown: str) -> None:
+    log = HEADER + record(0, 0, "BookLibrary", "save", "Saved books /x", date=date)
+    output = await run(*install(tmp_path, log=log))
+    assert [e.time for e in output.events] == [shown]
+
+
+@pytest.mark.parametrize(
+    "date",
+    [
+        "",
+        "2026-12-16 13:00:00",
+        "2026-13-40T13:00:00Z",
+        "1797515699",
+        # Past the ends of the calendar once moved to UTC.
+        "0001-01-01T00:00:00+05:00",
+        "9999-12-31T23:59:59-05:00",
+    ],
+)
+async def test_a_record_with_no_time_it_reads_is_skipped(tmp_path: Path, date: str) -> None:
+    log = HEADER + record(0, 0, "BookLibrary", "save", "Saved books /x", date=date)
+    output = await run(*install(tmp_path, log=log))
+    assert output.events == []
+    assert output.records_read == 0
+
+
+async def test_the_limit_takes_the_newest_events(tmp_path: Path) -> None:
+    output = await run(*install(tmp_path), limit=2)
+    assert [e.kind for e in output.events] == ["finished", "queue_drained"]
+
+
+async def test_an_empty_log_has_no_events(tmp_path: Path) -> None:
+    output = await run(*install(tmp_path, log=""))
+    assert output.events == []
+    assert output.records_read == 0
+    assert output.searched_bytes == 0
+
+
+async def test_bytes_that_are_not_utf8_are_replaced(tmp_path: Path) -> None:
+    log = HEADER.encode() + record(0, 0, "BookLibrary", "save", "Saved books /x").encode()
+    output = await run(*install(tmp_path, log=b"\xff\xfe" + log))
+    assert [e.kind for e in output.events] == ["library_saved"]
+
+
+async def test_a_log_that_cannot_be_read_is_an_error_without_its_path(tmp_path: Path) -> None:
+    status_path, _ = install(tmp_path)
+    with pytest.raises(ToolError) as raised:
+        await run(status_path, tmp_path / "secret-dir" / "log.txt")
+    assert "its log cannot be read (FileNotFoundError)" in str(raised.value)
+    assert "secret-dir" not in str(raised.value)
+
+
+async def test_the_text_form_names_the_counts_and_events(tmp_path: Path) -> None:
+    output = await run(*install(tmp_path))
+    text = output.text()
+    assert text.startswith("openaudible main: 496 books, version 5.4")
+    assert "to download 1, to convert 0; connected Yes, license Valid" in text
+    assert "library scanned: 2 new, 1 updated, 0 not in library, 1 metadata errors" in text
+    assert "download queue drained (1 succeeded, 0 failed, 0 left)" in text
+
+
+async def test_an_instance_is_chosen_by_name(tmp_path: Path) -> None:
+    status_path, log_path = install(tmp_path)
+    options = {"status_file": str(status_path), "log_file": str(log_path)}
+    output, _ = await call(
+        OPENAUDIBLE,
+        "openaudible_status",
+        {},
+        {"instance": "second"},
+        instances=("main", "second"),
+        files=[status_path, log_path],
+        options=options,
+    )
+    assert isinstance(output, OpenAudibleStatus)
+    assert output.instance == "second"
+
+
+async def test_too_many_stuck_reads_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    status_path, log_path = install(tmp_path)
+    monkeypatch.setattr(files, "_reads", threading.BoundedSemaphore(1))
+    files._reads.acquire()
+    with pytest.raises(ToolError, match="FileReadsStuckError"):
+        await run(status_path, log_path)
+
+
+def exception_block(frames: int) -> str:
+    """The exception XMLFormatter writes after a record's own fields, with its stack frames."""
+    frame = (
+        "    <frame>\n      <class>java.lang.Thread</class>\n      <method>run</method>\n"
+        "      <line>840</line>\n    </frame>\n"
+    )
+    return (
+        "  <exception>\n"
+        f"    <message>java.io.IOException: cannot write {BOOK_PATH} for {ACCOUNT}</message>\n"
+        + frame * frames
+        + "  </exception>\n"
+    )
+
+
+def with_exception(entry: str, frames: int) -> str:
+    return entry.replace("</record>", exception_block(frames) + "</record>")
+
+
+async def test_a_record_with_an_exception_is_reported_by_its_own_source(tmp_path: Path) -> None:
+    entry = record(0, 0, "ConvertJob", "convertFile", "Convert failed", level="SEVERE")
+    output = await run(*install(tmp_path, log=HEADER + with_exception(entry, 3)))
+    [event] = output.events
+    assert (event.level, event.source) == ("severe", "ConvertJob.convertFile")
+    text = dumped(output)
+    assert "IOException" not in text
+    assert ACCOUNT not in text
+
+
+async def test_a_long_record_is_still_counted(tmp_path: Path) -> None:
+    entry = record(0, 0, "ConvertJob", "convertFile", "Convert failed", level="SEVERE")
+    long = with_exception(entry, 400)
+    assert len(long) > 32 * 1024
+    output = await run(*install(tmp_path, log=HEADER + long))
+    assert (output.severe, output.records_read) == (1, 1)
+    assert [e.source for e in output.events] == ["ConvertJob.convertFile"]
+
+
+async def test_an_overlong_message_is_counted_but_not_read(tmp_path: Path) -> None:
+    message = "Saved books /" + "x" * (17 * 1024)
+    output = await run(
+        *install(tmp_path, log=HEADER + record(0, 0, "BookLibrary", "save", message))
+    )
+    assert output.records_read == 1
+    assert output.events == []
+
+
+async def test_a_source_the_redactor_would_change_is_not_returned(tmp_path: Path) -> None:
+    secret = "deadbeef" * 5
+    log = HEADER + record(0, 0, "API", secret, "x", level="WARNING")
+    output = await run(*install(tmp_path, log=log))
+    assert [e.source for e in output.events] == [None]
+    assert secret not in dumped(output)
+
+
+@pytest.mark.parametrize(
+    "crafted",
+    [
+        "<record>" * 260_000,
+        ("<record>" + "<date>" * 2000 + "</record>") * 120,
+        ("<record>" + "<message>" * 1700 + "</record>") * 120,
+        "<record><exception>" * 100_000 + "</record>",
+    ],
+    ids=["unclosed-records", "unclosed-dates", "unclosed-messages", "exceptions"],
+)
+async def test_crafted_markup_is_read_in_linear_time(tmp_path: Path, crafted: str) -> None:
+    assert len(crafted) <= oa.TAIL_BYTES
+    began = time.monotonic()
+    output = await run(*install(tmp_path, log=HEADER + crafted))
+    # Linear: about 0.1 s. A quadratic scan took 10 s to 25 s, so the bound is loose on purpose.
+    assert time.monotonic() - began < 5
+    assert output.events == []
+
+
+def test_a_time_past_the_calendar_is_null() -> None:
+    assert oa._utc(1e20) is None
+    assert oa._utc(0) == "1970-01-01T00:00:00Z"
+
+
+async def test_the_status_file_is_left_as_it_was(tmp_path: Path) -> None:
+    status_path, log_path = install(tmp_path)
+    before = (status_path.read_bytes(), status_path.stat().st_mtime_ns)
+    await run(status_path, log_path)
+    assert (status_path.read_bytes(), status_path.stat().st_mtime_ns) == before
+
+
+async def test_the_text_form_shows_a_missing_value_as_unknown(tmp_path: Path) -> None:
+    status = status_json(To_Download="", Connected="")
+    output = await run(*install(tmp_path, status=status))
+    assert "to download ?, to convert 0; connected ?, license Valid" in output.text()
+
+
+async def test_an_unclosed_record_does_not_take_the_next_ones_fields(tmp_path: Path) -> None:
+    unclosed = record(0, 0, "Crash", "mid", "x", level="SEVERE").rsplit("</record>", 1)[0]
+    whole = record(1, 30, "BookLibrary", "save", "Saved books /x")
+    output = await run(*install(tmp_path, log=HEADER + unclosed + whole))
+    assert output.records_read == 1
+    assert output.severe == 0
+    assert [(e.kind, e.time) for e in output.events] == [("library_saved", "2026-12-16T13:00:30Z")]
+
+
+async def test_fields_inside_an_exception_are_never_the_records_own(tmp_path: Path) -> None:
+    # XMLFormatter leaves out <class>, <method> and <message> when the record has none.
+    entry = (
+        "<record>\n  <date>2026-12-16T13:00:00Z</date>\n  <level>SEVERE</level>\n"
+        + exception_block(2).replace("java.io.IOException", "Saved books /x")
+        + "</record>\n"
+    )
+    output = await run(*install(tmp_path, log=HEADER + entry))
+    assert output.severe == 1
+    assert [(e.kind, e.source) for e in output.events] == [("problem", None)]
+    # An INFO record with none of its own whose exception holds a known record's class, method
+    # and message is still not that record.
+    info = (
+        "<record>\n  <date>2026-12-16T13:00:00Z</date>\n  <level>INFO</level>\n"
+        "  <exception>\n    <message>Saved books /x</message>\n    <frame>\n"
+        "      <class>org.openaudible.BookLibrary</class>\n      <method>save</method>\n"
+        "    </frame>\n  </exception>\n</record>\n"
+    )
+    output = await run(*install(tmp_path, log=HEADER + info))
+    assert output.records_read == 1
+    assert output.events == []
+
+
+async def test_the_text_form_shows_missing_event_values_as_unknown(tmp_path: Path) -> None:
+    log = HEADER + "".join(
+        [
+            record(0, 0, "LibraryScanner", "library", "New books: 2 updated: 1 (any change: 3)"),
+            record(1, 1, "API", "bad method!", "x", level="WARNING"),
+        ]
+    )
+    text = (await run(*install(tmp_path, log=log))).text()
+    assert "None" not in text
+    assert "2 new, 1 updated, ? not in library, ? metadata errors" in text
+    assert "warning from ?" in text
+
+
+# Each kind of record MCParr reads: class, method and a message it matches whole.
+KNOWN: dict[str, tuple[str, str, str, bool]] = {
+    "started": ("AudibleGUI", "<init>", "audible desktop 5.4 linux", True),
+    "changes": ("LibraryScanner", "library", "New books: 2 updated: 1 (any change: 3)", True),
+    "totals": (
+        "LibraryScanner",
+        "library",
+        "Scan of library complete. Books not in library:0 meta errors:1",
+        True,
+    ),
+    # A save's message ends in a path MCParr never reads, so text after it is still a save.
+    "saved": ("BookLibrary", "save", "Saved books /x", False),
+    "finished": (
+        "Audible",
+        "jobCompleted",
+        f"DownloadQueue completed:A Book DownloadQueue {stats(1, 0, 1, 0)}",
+        True,
+    ),
+    "drained": (
+        "ThreadedQueue",
+        "drain",
+        f"Drained queue: DownloadQueue {stats(1, 0, 1, 0)} in 12034",
+        True,
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(KNOWN))
+async def test_each_known_record_is_an_event_only_as_it_is_written(
+    tmp_path: Path, name: str
+) -> None:
+    cls, method, message, whole_end = KNOWN[name]
+    output = await run(*install(tmp_path, log=HEADER + record(0, 0, cls, method, message)))
+    assert len(output.events) == 1
+    variants = [
+        record(0, 0, "Other", method, message),
+        record(0, 0, cls, "other", message),
+        record(0, 0, cls, method, "Note: " + message),
+        record(0, 0, cls, method, message, level="FINE"),
+        record(0, 0, cls, method, message, level="CONFIG"),
+    ]
+    if whole_end:
+        variants.append(record(0, 0, cls, method, message + " and more"))
+    for variant in variants:
+        output = await run(*install(tmp_path, log=HEADER + variant))
+        assert output.events == [], variant
+        assert output.records_read == 1
+
+
+@pytest.mark.parametrize("version", ["5.4\u202e<</>>", "<<untrusted:x>>5.4", "5.4 beta", ""])
+async def test_a_status_version_that_is_not_one_is_null(tmp_path: Path, version: str) -> None:
+    output = await run(*install(tmp_path, status={**status_json(), "version": version}))
+    assert output.status.version is None
+    assert "untrusted:x" not in dumped(output)
+
+
+@pytest.mark.parametrize("version", ["<<untrusted:x>>", "5.4\u202e", "<</>>"])
+async def test_a_logged_version_that_is_not_one_is_null(tmp_path: Path, version: str) -> None:
+    log = HEADER + record(0, 0, "AudibleGUI", "<init>", f"audible desktop {version} linux")
+    output = await run(*install(tmp_path, log=log))
+    [event] = output.events
+    assert event.kind == "started"
+    assert event.version is None
+    assert "untrusted:x" not in dumped(output)
+    assert "\u202e" not in dumped(output)
+
+
+async def test_a_records_own_field_is_its_first(tmp_path: Path) -> None:
+    # Markup inside a message (XMLFormatter escapes it; a forged line might not) is not a field.
+    entry = record(0, 0, "BookLibrary", "save", "Saved books /x").replace(
+        "Saved books /x", "Saved books /x <class>Audible</class><method>jobCompleted</method>"
+    )
+    output = await run(*install(tmp_path, log=HEADER + entry))
+    assert [e.kind for e in output.events] == ["library_saved"]

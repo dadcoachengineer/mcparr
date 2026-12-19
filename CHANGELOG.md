@@ -5,6 +5,15 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **OpenAudible** (#247): `openaudible_status` reads two files OpenAudible writes, from read-only
+  mounts: its status file, for the library counts, what it is downloading or converting, and whether
+  it is connected and licensed; and the end of its XML log, for recent library scans, finished
+  downloads and conversions, and drained queues. Only records of those kinds are read, each matched
+  whole, and only their fields come back: never the account name, a token or a path. Warnings come
+  back by where they were logged, never their message. Optionally, the library file's modified time
+  says when OpenAudible last saved its library; its contents are never read. The formats were
+  confirmed on OpenAudible 5.4 only. `stack_find` does not search OpenAudible's library, as the PRD
+  had planned: each entry holds the Audible account id and a download link (#249).
 - **A shorter README** (#223): the front page is the pitch, what you can ask, the quickstart, the
   services and what's next. The rest moved to guides in `docs/`: `install.md`, `web-interface.md`,
   `services.md` (the per-service table) and `log-export.md`. Development and releases moved to

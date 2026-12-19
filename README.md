@@ -6,13 +6,13 @@
 
 MCParr connects your AI assistant to your self-hosted media stack. Ask why a show never showed up in
 Plex, and it checks Sonarr, the download queue, qBittorrent and Plex in one go, and tells you where
-things stalled. It's an open-source MCP server for 21 apps, from the arrs to Tdarr and Calibre-Web.
+things stalled. It's an open-source MCP server for 22 apps, from the arrs to Tdarr and Calibre-Web.
 
 **Read-only, for now.** MCParr only reads what your apps have already stored. It never makes an app
 search an indexer, contact a tracker, rescan a library or touch a download, so it's safe if you're
 on a private tracker. Fixes you approve one at a time are [next](#whats-next).
 
-> **Public beta.** Every planned service is built except OpenAudible. Tests run against recorded
+> **Public beta.** Every planned service is built. Tests run against recorded
 > fixtures, never a live service, and releases have also been run against one self-hosted stack.
 > Beta testers with different setups are very welcome: see [Help](#help-and-beta-testing).
 
@@ -117,7 +117,7 @@ Reaching MCParr from another machine, reverse proxies, PyPI, upgrades and every 
 | Requests and cleanup | Seerr (also Overseerr and Jellyseerr), Maintainerr |
 | Media server and stats | Plex, Tautulli, Kometa |
 | Transcoding | Tdarr |
-| Books | ReadMeABook, Shelfmark, Calibre-Web (also Calibre-Web Automated) |
+| Books | ReadMeABook, Shelfmark, Calibre-Web (also Calibre-Web Automated), OpenAudible |
 | Platform (optional) | Docker (through a read-only socket proxy), Uptime Kuma |
 
 You can run more than one of an app, like a second Radarr for 4K. Exactly what each tool reads, the
