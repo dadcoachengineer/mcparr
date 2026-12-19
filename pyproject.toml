@@ -1,13 +1,13 @@
 [project]
 name = "mcparr"
-version = "0.2.7"
+version = "0.3.0"
 description = "A read-only MCP server for a self-hosted media stack: it reads only state the apps have stored."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]
 requires-python = ">=3.12"
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 4 - Beta",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
