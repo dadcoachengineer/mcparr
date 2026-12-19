@@ -14,6 +14,10 @@ heading to the next, as the notes of that version's GitHub Release.
   its end, where it left its tail. The redactor's known gaps now name the 2048-character bound
   before `announce`, and a key at a tracker URL's own end whose value follows after a space or a
   quote (#216).
+- **`tdarr_missing_video` says how a suspect leads to `tdarr_job` and `tdarr_file`** (#214). A
+  suspect's `job_id` names one of the jobs `tdarr_job` lists for its `footprint_id`, which is
+  what `tdarr_job` takes; the tool's description and the README now say so, and that a suspect
+  gives its file's name, not its path, so `tdarr_file` needs the full path from Tdarr.
 
 ## 0.2.6
 
