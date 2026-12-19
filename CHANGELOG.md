@@ -29,9 +29,8 @@ a tracker URL's end is redacted, and General and Tools offer only real changes.
   pass, so nothing they read changes; also when the tracker URL is itself the value of a key, or
   is nested in another. Still known gaps: a value there that is quoted, holds a backslash or
   starts with `>`, as each may as well end the string or tag the URL is in, so masking it would
-  break that text's structure; and autobrr's error
-  texts, which are redacted twice and keep the value for the second pass, as they keep a nested
-  URL.
+  break that text's structure; and autobrr's error texts, which are redacted twice and keep the
+  value for the second pass, as they keep a nested URL.
 
 - **A project website, in `site/`** (#223): plain HTML and CSS with no script and no outside
   request, which serves from any static web server. It shows what MCParr is for, the services and
