@@ -1224,7 +1224,10 @@ class Suspect(ToolItem):
     library: str | None
     footprint_id: str = Field(description="The file's footprint id, for tdarr_job")
     checked_at: str | None = Field(description="When its health check last passed")
-    job_id: str | None = Field(description="The health check whose report gave the numbers")
+    job_id: str | None = Field(
+        description="The health check whose report gave the numbers: one of the jobs tdarr_job "
+        "lists for footprint_id (tdarr_job takes the footprint id, not this)"
+    )
     frames: int = Field(description="Video frames that health check decoded")
     decoded_seconds: float | None
     stream_fps: float | None = Field(
@@ -1995,7 +1998,8 @@ TOOLS: Final = (
         "confirm. Judges the newest checks first, a "
         "few files per call, and remembers what it judged, so a later call reads only newer "
         "checks; call again until the scan is complete. Says how many files it could not judge, "
-        "and why.",
+        "and why. For a suspect's job reports, pass its footprint_id to tdarr_job; a suspect "
+        "gives its file's name, not its path, so tdarr_file needs the full path from Tdarr.",
         service=KIND,
         input_model=MissingVideoInput,
         output_model=MissingVideo,

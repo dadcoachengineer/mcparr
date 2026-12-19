@@ -2231,3 +2231,12 @@ async def test_a_failed_files_report_that_succeeded_reads_a_status_of_up_to_60_c
         **{"job-tx": report("job-tx", text="-v error\nDone", status=status)},
     )
     assert show.error is None
+
+
+def test_a_suspect_says_how_it_leads_to_tdarr_job_and_tdarr_file() -> None:
+    # #214: a suspect's job_id is not tdarr_job's argument, and it holds no path for tdarr_file.
+    spec = next(t for t in TDARR.tools if t.name == "tdarr_missing_video")
+    assert "pass its footprint_id to tdarr_job" in spec.description
+    assert "tdarr_file needs the full path" in spec.description
+    job_id = td.Suspect.model_json_schema()["properties"]["job_id"]["description"]
+    assert "tdarr_job takes the footprint id, not this" in job_id
