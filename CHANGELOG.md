@@ -5,6 +5,9 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The website's image is published** (#223): each change to the site on `main` builds it for
+  linux/amd64 and linux/arm64, smoke-tests it, and publishes `ghcr.io/dadcoachengineer/mcparr-site`
+  with a build provenance attestation, so a host can run it pinned by digest instead of building it.
 - **The website takes the arr projects' layout** (#223): a black top bar with uppercase links and
   icons, a grey hero with a carousel of interface screenshots, and each question an assistant can
   answer as a feature row beside the tools it calls; the services, rules, plans and quickstart are

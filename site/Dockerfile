@@ -6,4 +6,7 @@ COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY index.html style.css /usr/share/nginx/html/
 COPY assets /usr/share/nginx/html/assets
 
+LABEL org.opencontainers.image.source="https://github.com/dadcoachengineer/mcparr" \
+      org.opencontainers.image.description="The MCParr website, served by unprivileged nginx" \
+      org.opencontainers.image.licenses="MIT"
 EXPOSE 8080
