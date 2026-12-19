@@ -1,6 +1,7 @@
 """Seeded secrets never survive the redactor. All values are fake; addresses are documentation
 ones."""
 
+import json
 import time
 
 import pytest
@@ -398,11 +399,73 @@ _SPAN_PREFIXES = {
 )
 def test_a_value_after_a_key_that_ends_a_tracker_url_is_redacted(prefix: str, keyed: str) -> None:
     # #4: a nested or long URL keeps a key after it, and its value, for the key passes. At a
-    # tracker URL's own end such a key is a known gap (see the module's docstring).
+    # tracker URL's own end, see the tests for #216 below.
     for text in (prefix + keyed, _encoded(prefix + keyed)):
         out = redact(f"x {text} end", max_length=20_000)
         assert "PW1" not in out
         assert out.endswith(" end")
+
+
+@pytest.mark.parametrize(
+    "keyed",
+    [
+        "password= FAKEPW1",
+        "password=\tFAKEPW1",
+        "passkey=  FAKEPW1",
+        "auth=Bearer FAKEPW1",
+        "password= Bearer FAKEPW1",
+        "token: FAKEPW1",
+        "apikey%3D FAKEPW1",
+        "password=<FAKEPW1>",
+    ],
+)
+def test_a_value_after_a_key_at_a_tracker_urls_end_is_redacted(keyed: str) -> None:
+    # #216: the tracker URL's span took the key, so the key passes never saw the value after it.
+    for url in ("http://t.example/announce?", "udp://t.example:80/scrape&n=1&"):
+        for text in (url + keyed, _encoded(url + keyed)):
+            out = redact(f"x {text} end")
+            assert "PW1" not in out
+            assert out.startswith("x [REDACTED-URL]")
+            assert out.endswith(f"{REDACTED} end")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # Not a credential key: what follows is read as before.
+        ("http://t.example/announce?ratingKey= 12345", "[REDACTED-URL] 12345"),
+        ("http://t.example/announce?n= plain", "[REDACTED-URL] plain"),
+        # A nested URL right after the key is masked with the tracker URL, as before.
+        ("http://t.example/announce?passkey=https://b.example/x", "[REDACTED-URL]"),
+        # A line break ends the value's search.
+        ("http://t.example/announce?passkey=\nnext line", "[REDACTED-URL]\nnext line"),
+    ],
+)
+def test_only_a_credential_keys_value_is_taken_after_a_tracker_url(
+    text: str, expected: str
+) -> None:
+    assert redact(f"x {text} end") == f"x {expected} end"
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"u": "x http://t.example/announce?passkey=", "next": "FAKEPW1"},
+        {"u": "see udp://t.example:80/announce&passkey:", "n": "plain"},
+        {"u": 'see https://t.example/scrape&passkey: x\\"', "n": "plain"},
+        {"u": "x https://t.example/announce?password=bearer<x>\\", "n": 1},
+    ],
+)
+def test_a_key_at_a_tracker_urls_end_never_breaks_json(document: dict[str, object]) -> None:
+    # A quote or backslash after the URL is as likely the string's end or an escape as a value.
+    out = redact(json.dumps(document))
+    assert json.loads(out).keys() == document.keys()
+
+
+def test_a_quoted_value_after_a_key_at_a_tracker_urls_end_is_left_as_before() -> None:
+    # A known gap (see the module's docstring): the quote could end the string the URL is in.
+    text = 'x http://t.example/announce?password="FAKEPW1" end'
+    assert redact(text) == 'x [REDACTED-URL]"FAKEPW1" end'
 
 
 def test_an_encoded_url_after_an_encoded_bracket_is_not_read_as_nested() -> None:
@@ -635,9 +698,13 @@ def test_a_pass_that_takes_part_of_an_open_marker_leaves_no_private_character(
 ) -> None:
     # A bounded pass can stop inside an open marker; its "]" is then given, as on main.
     text = f"password={'a' * before}https://t.example/announce?x=https://h.example/KEYPART end"
-    out = redact(text, max_length=20_000)
-    assert "\ue000" not in out
-    assert "\ue000" not in redact(text, max_length=20_000, keep_marks=True)
+    for each in (text, text.replace("?x=https://h.example/KEYPART", "?passkey= FAKEPW1")):
+        for out in (
+            redact(each, max_length=20_000),
+            redact(each, max_length=20_000, keep_marks=True),
+        ):
+            assert "\ue000" not in out
+            assert "\ue001" not in out
 
 
 @pytest.mark.parametrize("before", range(2025, 2050))

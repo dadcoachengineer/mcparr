@@ -3,6 +3,14 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **A credential's value after a key at a tracker URL's end is redacted** (#216). In
+  `…/announce?password= x`, `auth=Bearer x` or `token: x` at the end of a tracker URL, the URL's
+  mask took the key, and the value after it showed. The value is now masked too, after every other
+  pass, so nothing they read changes. A quoted value there is still a known gap: its quote may as
+  well end the string the URL is in, and masking it would break that text's structure.
+
 ## 0.2.7
 
 The interface polish release: edit dialogs that keep focus and ask before Escape discards a
