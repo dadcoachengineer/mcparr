@@ -41,7 +41,10 @@ parser. Known gaps, which structured projection (not this redactor) must cover:
 - an unkeyed ``Bearer`` value of letters only, under 24, with no padding;
 - values holding spaces or ``& ; , #`` when unquoted;
 - double-encoded URLs, short base64 and PEM bodies;
-- a passkey in a URL that is not an announce URL, unless it is hex or random-looking.
+- a passkey in a URL that is not an announce URL, unless it is hex or random-looking;
+- an announce URL with more than 2048 characters before ``announce`` or ``scrape``, which is not
+  found as one (each span is bounded, so the time stays linear); its parts are still redacted by
+  shape.
 """
 
 from __future__ import annotations
@@ -125,17 +128,21 @@ _HEADER_PLAIN: Final = re.compile(
 _URL_USERINFO: Final = re.compile(
     rf"(?i)(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{{0,31}}://){mark_room(r'^/\s@', 1, 256)}@"
 )
-# A tracker URL's span ends before the next URL's scheme, so in a joined list (``,``, ``;``, ``|``,
-# a magnet's ``&tr=``) each URL is matched on its own and none is swallowed by the one before.
+# A tracker URL's span ends before the next URL's scheme, so in a joined list (``,``, ``;``, ``|``)
+# each URL is matched on its own and none is swallowed by the one before. A URL that is the value
+# of one of its query parameters (``?next=https://...``) is part of it, and is taken with it, up to
+# eight deep (#4); so is a magnet's next ``&tr=`` URL, which is redacted either way.
 _SCHEME: Final = r"(?:https?|udp|wss?)"
 _URL_CHAR: Final = rf"""(?:(?!{_SCHEME}://)[^\s"'<>])"""
 _URL_CHAR_ENCODED: Final = rf"""(?:(?!{_SCHEME}%3A%2F%2F)[^\s"'<>&])"""
 _TRACKER_URL: Final = re.compile(
     rf"(?i){_SCHEME}://{_URL_CHAR}{{0,2048}}?(?:announce|scrape){_URL_CHAR}{{0,2048}}"
+    rf"(?:(?<==){_SCHEME}://{_URL_CHAR}{{0,2048}}){{0,8}}"
 )
 _TRACKER_URL_ENCODED: Final = re.compile(
     rf"(?i){_SCHEME}%3A%2F%2F{_URL_CHAR_ENCODED}{{0,2048}}?(?:announce|scrape)"
     rf"{_URL_CHAR_ENCODED}{{0,2048}}"
+    rf"(?:(?<=%3[Dd]){_SCHEME}%3A%2F%2F{_URL_CHAR_ENCODED}{{0,2048}}){{0,8}}"
 )
 _JWT: Final = re.compile(
     r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,4096}\.[A-Za-z0-9_-]{8,4096}"

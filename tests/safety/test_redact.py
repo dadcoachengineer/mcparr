@@ -215,6 +215,38 @@ def test_a_url_inside_a_tracker_url_query_does_not_end_redaction_early() -> None
     assert PASSKEY not in out
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "x http://t.example/announce?next=http://b.example/KEYPART end",
+        "x http://t.example/announce?a=1&next=https://b.example/KEYPART end",
+        "x http://t.example/announce?n=http://b.example/?m=https://c.example/KEYPART end",
+        "x http%3A%2F%2Ft.example%2Fannounce%3Fnext%3Dhttp%3A%2F%2Fb.example%2FKEYPART end",
+    ],
+)
+def test_a_url_nested_in_a_tracker_url_query_is_redacted_with_it(text: str) -> None:
+    # #4: the inner URL's scheme ended the span, and its path was left.
+    out = redact(text)
+    assert "KEYPART" not in out
+    assert "b.example" not in out
+    assert out.startswith("x ")
+    assert out.endswith(" end")
+
+
+@pytest.mark.parametrize("joiner", [",", ";", "|", ", "])
+def test_a_joined_list_still_keeps_a_plain_url_after_a_tracker_url(joiner: str) -> None:
+    # Only a URL after "=" is taken as nested; the joiner itself is a URL character.
+    out = redact(f"https://t1.example/announce{joiner}https://docs.example/page")
+    assert out.startswith("[REDACTED-URL]")
+    assert out.endswith("https://docs.example/page")
+
+
+def test_an_encoded_joined_list_keeps_a_plain_url_after_a_tracker_url() -> None:
+    out = redact("http%3A%2F%2Ft1.example%2Fannounce%2Chttp%3A%2F%2Fdocs.example%2Fpage")
+    assert out.startswith("[REDACTED-URL]")
+    assert out.endswith("http%3A%2F%2Fdocs.example%2Fpage")
+
+
 def test_every_url_in_an_encoded_tracker_list_is_redacted() -> None:
     text = (
         "magnet:?xt=urn:btih:x&tr=https%3A%2F%2Ft1.example%2Fannounce"

@@ -5,6 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A URL nested in a tracker URL's query is redacted with it** (#4). A tracker (announce or
+  scrape) URL's span ended before the next scheme, so `…/announce?next=https://…/KEY` kept the
+  inner URL, path and all. A URL that is the value of a query parameter (after `=`, or `%3D`
+  encoded) is now taken with the tracker URL, up to eight deep; a list joined with `,`, `;` or
+  `|` still keeps each URL apart. The redactor's known gaps now name its 2048-character bound
+  before `announce`.
 - **The login limits are tighter, and a dual-stack proxy is trusted** (#15, #25). A login that
   succeeds now takes back only its own attempt, so the address's earlier failures still count; a
   right setup token with a refused password no longer counts as a failure. A peer reached as
