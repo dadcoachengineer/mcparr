@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>MCParr: Agentic ops for your media.</title>
+    <meta name="description" content="Agentic ops for your media. MCParr is an open-source MCP server that lets an AI assistant see the state of a self-hosted media stack.">
+    <meta name="color-scheme" content="dark light">
+    <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="style.css">
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="topbar">
+      <div class="wrap topbar-inner">
+        <a class="brand" href="#top">
+          <img src="assets/mark.svg" alt="" width="28" height="28">
+          <span>MCParr</span>
+        </a>
+        <nav aria-label="Sections">
+          <ul>
+            <li><a href="#uses">What it's for</a></li>
+            <li><a href="#services">Services</a></li>
+            <li><a href="#safety">Read-only today</a></li>
+            <li><a href="#action">Next</a></li>
+            <li><a href="#interface">Interface</a></li>
+            <li><a href="#quickstart">Quickstart</a></li>
+            <li><a href="https://github.com/dadcoachengineer/mcparr">GitHub</a></li>
+          </ul>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero" id="top" aria-labelledby="hero-title">
+        <div class="wrap hero-inner">
+          <img class="hero-mark" src="assets/mark.svg" alt="MCParr's mark" width="96" height="96">
+          <h1 id="hero-title">Agentic ops for your media.</h1>
+          <p class="lede">
+            MCParr is an open-source MCP server that lets an AI assistant see the state of a
+            self-hosted media stack: the arr apps, the download client and its helpers, request and
+            media servers, transcoding, and the book apps.
+          </p>
+          <p class="lede">
+            MCParr lets your assistant correlate state across the services in your media stack, so
+            troubleshooting goes from clicking through one web UI after another to a single
+            question, and it can point out what needs fixing before it bites.
+          </p>
+          <p class="lede-sub">
+            Today it only reads: every request pinned, every answer redacted.
+          </p>
+          <p class="actions">
+            <a class="button primary" href="https://github.com/dadcoachengineer/mcparr">View on GitHub</a>
+            <a class="button" href="#quickstart">Quickstart</a>
+          </p>
+          <p class="status">
+            Pre-alpha. MIT licensed. Released as a container image and on PyPI; see the
+            <a href="https://github.com/dadcoachengineer/mcparr/releases">releases</a>.
+          </p>
+        </div>
+      </section>
+
+      <section class="band" id="uses" aria-labelledby="uses-title">
+        <div class="wrap">
+          <h2 id="uses-title">What it's for</h2>
+          <p class="section-lede">
+            Ask in plain words, and follow a symptom to its cause from one app to the next. The
+            assistant picks the tools; each card names the ones that hold the answer.
+          </p>
+          <ul class="cards">
+            <li>
+              <h3>Why isn't this in Plex yet?</h3>
+              <p>One call finds the title in Sonarr's, Radarr's and Plex's libraries at once: whether Radarr has its file, how many of a series' episodes have files, and which Plex library holds it. The queue and the torrent then show where it stopped.</p>
+              <p class="tools"><code>stack_find</code> <code>sonarr_queue</code> <code>radarr_queue</code> <code>qbittorrent_torrents</code></p>
+            </li>
+            <li>
+              <h3>What's broken across the stack right now?</h3>
+              <p>One call checks that every configured instance answers and gives its version, with MCParr's own health messages; each app's last health-check results and Uptime Kuma's monitors, down first, fill in the rest.</p>
+              <p class="tools"><code>stack_health</code> <code>sonarr_status</code> <code>radarr_status</code> <code>prowlarr_status</code> <code>bazarr_status</code> <code>kuma_status</code></p>
+            </li>
+            <li>
+              <h3>Why is this download stuck?</h3>
+              <p>Each queue item as Sonarr and Radarr last saw it, with its tracked state, errors and status messages, next to the torrent's state, progress and last activity in qBittorrent, filtered to the stalled ones.</p>
+              <p class="tools"><code>sonarr_queue</code> <code>radarr_queue</code> <code>qbittorrent_torrents</code></p>
+            </li>
+            <li>
+              <h3>Why did this transcode fail?</h3>
+              <p>Files whose last Tdarr transcode or health check failed, with the error line from the latest job report; then one file's jobs: outcome, start and end, frames decoded, and the end of each report.</p>
+              <p class="tools"><code>tdarr_failed</code> <code>tdarr_job</code> <code>tdarr_file</code></p>
+            </li>
+            <li>
+              <h3>Who's watching, and is it transcoding?</h3>
+              <p>For each stream: the user's display name, the title, its state and progress, whether it is transcoded, the app playing it, and lan or wan. No addresses or device names.</p>
+              <p class="tools"><code>plex_sessions</code> <code>tautulli_activity</code></p>
+            </li>
+            <li>
+              <h3>Is an indexer down?</h3>
+              <p>Each indexer as Prowlarr stored it: enabled, priority, disabled until, and its most recent failure; and Prowlarr's history of queries and grabs by indexer, with their outcome. No indexer is tested or searched.</p>
+              <p class="tools"><code>prowlarr_indexers</code> <code>prowlarr_history</code> <code>prowlarr_status</code></p>
+            </li>
+            <li>
+              <h3>What's missing, and what's coming?</h3>
+              <p>Monitored episodes and movies without a file, what airs or is released around today and whether its file is there, and what is missing subtitles, by language.</p>
+              <p class="tools"><code>sonarr_missing</code> <code>radarr_missing</code> <code>sonarr_calendar</code> <code>radarr_calendar</code> <code>bazarr_wanted</code></p>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section id="services" aria-labelledby="services-title">
+        <div class="wrap">
+          <h2 id="services-title">21 services, 61 tools</h2>
+          <p class="section-lede">
+            One server for the whole stack. Each service below has its own read tools, and two more
+            work across the stack: <code>stack_health</code> checks every configured instance, and
+            <code>stack_find</code> looks a title up across the stored libraries. A service with no
+            configured instance offers no tools, and a kind can have several instances, such as a
+            second Radarr for 4K.
+          </p>
+          <div class="groups">
+            <section class="group" aria-labelledby="g-library">
+              <h3 id="g-library">Library managers</h3>
+              <dl>
+                <dt>Sonarr</dt>
+                <dd><code>sonarr_status</code> <code>sonarr_queue</code> <code>sonarr_history</code> <code>sonarr_missing</code> <code>sonarr_calendar</code> <code>sonarr_item</code></dd>
+                <dt>Radarr</dt>
+                <dd><code>radarr_status</code> <code>radarr_queue</code> <code>radarr_history</code> <code>radarr_missing</code> <code>radarr_calendar</code> <code>radarr_item</code></dd>
+                <dt>Bazarr</dt>
+                <dd><code>bazarr_status</code> <code>bazarr_wanted</code> <code>bazarr_history</code></dd>
+                <dt>Recyclarr</dt>
+                <dd><code>recyclarr_last_run</code>, from its logs</dd>
+              </dl>
+            </section>
+            <section class="group" aria-labelledby="g-indexers">
+              <h3 id="g-indexers">Indexers and grabs</h3>
+              <dl>
+                <dt>Prowlarr</dt>
+                <dd><code>prowlarr_status</code> <code>prowlarr_indexers</code> <code>prowlarr_history</code></dd>
+                <dt>autobrr</dt>
+                <dd><code>autobrr_irc</code> <code>autobrr_filters</code> <code>autobrr_releases</code></dd>
+              </dl>
+            </section>
+            <section class="group" aria-labelledby="g-download">
+              <h3 id="g-download">Download</h3>
+              <dl>
+                <dt>qBittorrent</dt>
+                <dd><code>qbittorrent_transfer</code> <code>qbittorrent_torrents</code> <code>qbittorrent_categories</code></dd>
+                <dt>qbit_manage</dt>
+                <dd><code>qbitmanage_last_run</code>, from its log</dd>
+                <dt>FlareSolverr</dt>
+                <dd><code>flaresolverr_health</code></dd>
+                <dt>MouseHole</dt>
+                <dd><code>mousehole_status</code></dd>
+              </dl>
+            </section>
+            <section class="group" aria-labelledby="g-requests">
+              <h3 id="g-requests">Requests and cleanup</h3>
+              <dl>
+                <dt>Seerr <span class="also">(also Overseerr and Jellyseerr)</span></dt>
+                <dd><code>seerr_requests</code> <code>seerr_request_counts</code></dd>
+                <dt>Maintainerr</dt>
+                <dd><code>maintainerr_collections</code> <code>maintainerr_pending</code></dd>
+              </dl>
+            </section>
+            <section class="group" aria-labelledby="g-media">
+              <h3 id="g-media">Media server and stats</h3>
+              <dl>
+                <dt>Plex</dt>
+                <dd><code>plex_libraries</code> <code>plex_recent</code> <code>plex_item</code> <code>plex_sessions</code> <code>plex_collections</code> <code>plex_collection</code></dd>
+                <dt>Tautulli</dt>
+                <dd><code>tautulli_activity</code> <code>tautulli_history</code> <code>tautulli_libraries</code></dd>
+                <dt>Kometa</dt>
+                <dd><code>kometa_last_run</code>, from its log</dd>
+              </dl>
+            </section>
+            <section class="group" aria-labelledby="g-transcoding">
+              <h3 id="g-transcoding">Transcoding</h3>
+              <dl>
+                <dt>Tdarr</dt>
+                <dd><code>tdarr_nodes</code> <code>tdarr_queue</code> <code>tdarr_stats</code> <code>tdarr_failed</code> <code>tdarr_job</code> <code>tdarr_missing_video</code> <code>tdarr_file</code></dd>
+              </dl>
+            </section>
+            <section class="group" aria-labelledby="g-books">
+              <h3 id="g-books">Books</h3>
+              <dl>
+                <dt>ReadMeABook</dt>
+                <dd><code>readmeabook_requests</code></dd>
+                <dt>Shelfmark</dt>
+                <dd><code>shelfmark_stats</code></dd>
+                <dt>Calibre-Web <span class="also">(also Calibre-Web Automated)</span></dt>
+                <dd><code>calibreweb_find</code> <code>calibreweb_recent</code> <code>calibreweb_stats</code> <code>calibreweb_ingest</code></dd>
+              </dl>
+            </section>
+            <section class="group" aria-labelledby="g-platform">
+              <h3 id="g-platform">Platform (optional)</h3>
+              <dl>
+                <dt>Docker</dt>
+                <dd><code>docker_containers</code> <code>docker_container</code> <code>docker_logs</code>, through a read-only socket proxy</dd>
+                <dt>Uptime Kuma</dt>
+                <dd><code>kuma_status</code></dd>
+              </dl>
+            </section>
+          </div>
+          <p class="note">
+            For each service, the README lists the endpoints its tools read, the least-privileged
+            credential the app accepts, and what is never returned:
+            <a href="https://github.com/dadcoachengineer/mcparr#services">the per-service table</a>.
+            OpenAudible is in the plan and not built yet.
+          </p>
+        </div>
+      </section>
+
+      <section class="band" id="safety" aria-labelledby="safety-title">
+        <div class="wrap">
+          <h2 id="safety-title">Read-only today</h2>
+          <p class="section-lede">
+            Managing the stack with MCParr today means seeing and diagnosing all of it; named,
+            confirmed actions are planned next. For now, MCParr reads only state the apps have
+            already stored. No tool makes an app search
+            an indexer, contact a tracker, refresh metadata, test a connection, scan a library or
+            change a download, which matters to users of private trackers, where an automated search
+            or a stalled torrent has consequences for the account. These are its current hard rules;
+            each has a test that proves it.
+          </p>
+          <ol class="rules">
+            <li>
+              <h3><span class="rule-id">R1</span> Pinned requests</h3>
+              <p>
+                Each service has a list of the requests MCParr may send, each pinned by its HTTP
+                method and exact path, and by the operation where an API carries it in a parameter
+                or the body. A test fails on any other. No request makes an app search, grab,
+                refresh, rescan, test, sync or reannounce, or contact an indexer, tracker or
+                metadata provider. One exception is documented: Tautulli
+                may refresh its own user list from plex.tv while it answers for current activity.
+              </p>
+            </li>
+            <li>
+              <h3><span class="rule-id">R2</span> No writes to the services</h3>
+              <p>
+                No change to a torrent, a queue, a blocklist, a library, a request, a setting or a
+                container. There is no write tool, and MCParr starts no process and runs no command.
+              </p>
+            </li>
+            <li>
+              <h3><span class="rule-id">R3</span> Typed arguments, no passthrough</h3>
+              <p>
+                No tool takes a URL, an API path, a query string or SQL. A title to find is matched
+                only against stored data, and an enumerated argument is checked against a closed
+                list.
+              </p>
+            </li>
+            <li>
+              <h3><span class="rule-id">R4</span> No secrets out</h3>
+              <p>
+                No API key, password, cookie, session id, passkey, announce URL, Plex token, user
+                email or IP address in any result or error. Results are projected by allowlist, free
+                text passes a redactor, and every credential MCParr holds is removed from results,
+                errors, the activity log and MCParr's own log.
+              </p>
+            </li>
+            <li>
+              <h3><span class="rule-id">R5</span> Untrusted text is data</h3>
+              <p>
+                Titles, release names, log lines and other text from a service are fenced as
+                untrusted, with control, zero-width and bidi characters stripped, their own angle
+                brackets escaped, and their length capped.
+              </p>
+            </li>
+            <li>
+              <h3><span class="rule-id">R6</span> Fail closed</h3>
+              <p>
+                An unknown tool name in the allowlist, an unknown config key or an unreadable
+                credential file stops startup with a clear message.
+              </p>
+            </li>
+            <li>
+              <h3><span class="rule-id">R7</span> The assistant cannot reconfigure MCParr</h3>
+              <p>
+                No MCP tool reads or changes the configuration, a credential, the tool allowlist,
+                the log level or a log export destination. Only the web interface, behind its own
+                login, and the config file on disk change them.
+              </p>
+            </li>
+          </ol>
+          <p class="note">
+            The full rules are in
+            <a href="https://github.com/dadcoachengineer/mcparr/blob/main/docs/PRD.md#6-hard-rules">the product requirements, section 6</a>.
+            What comes next is in <a href="#action">From diagnosis to action</a>.
+          </p>
+        </div>
+      </section>
+
+      <section id="action" aria-labelledby="action-title">
+        <div class="wrap">
+          <h2 id="action-title">From diagnosis to action <span class="badge">Planned, not built</span></h2>
+          <p class="section-lede">
+            The natural next step: the assistant that found the problem would propose the one named
+            fix, you would confirm it, and it would be journaled. Not broad write access: no arbitrary API call and no
+            indexer search, only named actions such as:
+          </p>
+          <ul class="planned">
+            <li>a rescan of one item;</li>
+            <li>a requeue of one file;</li>
+            <li>a container restart from an allowlist.</li>
+          </ul>
+          <p class="section-lede">
+            Each would be confirmed by a person, pinned in code like today&rsquo;s requests, and none would make an app search an indexer or contact a tracker or metadata provider.
+            They would build on what MCParr does today: requests pinned per service, typed arguments
+            with no passthrough, and an activity log of every tool call. Named actions are a separate
+            design, with no date.
+          </p>
+        </div>
+      </section>
+
+      <section class="band" id="interface" aria-labelledby="interface-title">
+        <div class="wrap">
+          <h2 id="interface-title">A web interface for the operator</h2>
+          <p class="section-lede">
+            Add instances, switch tools on and off, see exactly which requests each tool may send,
+            and read every tool call the assistant made, with its arguments redacted. The data in
+            these screenshots is made up.
+          </p>
+          <div class="gallery">
+            <figure>
+              <a href="assets/screenshots/instances-dark.png">
+                <img src="assets/screenshots/instances-dark.png" width="1440" height="900" loading="lazy"
+                  alt="The Instances page in the dark theme: cards for sixteen example instances, among them two Sonarr, two Radarr (one disabled), Prowlarr, qBittorrent, Plex, Tdarr and Uptime Kuma, with made-up example addresses.">
+              </a>
+              <figcaption>Instances: each app MCParr reads, by name, kind and address.</figcaption>
+            </figure>
+            <figure>
+              <a href="assets/screenshots/tools-dark.png">
+                <img src="assets/screenshots/tools-dark.png" width="1440" height="900" loading="lazy"
+                  alt="The Tools page: autobrr's and Bazarr's tools with their on switches and descriptions; autobrr_filters is open, listing its two GET requests, /api/filters and /api/filters/{id:int}.">
+              </a>
+              <figcaption>Tools: each tool's switch and the exact requests it may send.</figcaption>
+            </figure>
+            <figure>
+              <a href="assets/screenshots/activity-dark.png">
+                <img src="assets/screenshots/activity-dark.png" width="1440" height="900" loading="lazy"
+                  alt="The Activity page: a table of example tool calls with time, tool, instance, client, arguments, outcome, duration and result size, such as sonarr_queue, qbittorrent_torrents and stack_find.">
+              </a>
+              <figcaption>Activity: every tool call, its arguments and its outcome.</figcaption>
+            </figure>
+            <figure>
+              <a href="assets/screenshots/status-dark.png">
+                <img src="assets/screenshots/status-dark.png" width="1440" height="900" loading="lazy"
+                  alt="The Status page: two health messages, a warning that an instance's credential is not confirmed for its URL and an error that a log export fails, then the version, platform and data directory.">
+              </a>
+              <figcaption>Status: MCParr's own health messages and version.</figcaption>
+            </figure>
+            <figure>
+              <a href="assets/screenshots/logging-dark.png">
+                <img src="assets/screenshots/logging-dark.png" width="1440" height="900" loading="lazy"
+                  alt="Settings, Logging: two example syslog destinations, one over TLS showing an export error, one over UDP that is disabled.">
+              </a>
+              <figcaption>Logging: export MCParr's logs and activity to a syslog collector.</figcaption>
+            </figure>
+            <figure>
+              <a href="assets/screenshots/instances-light.png">
+                <img src="assets/screenshots/instances-light.png" width="1440" height="900" loading="lazy"
+                  alt="The Instances page in the light theme, with the same example instances.">
+              </a>
+              <figcaption>A light theme, as well as the default dark one.</figcaption>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <section id="quickstart" aria-labelledby="quickstart-title">
+        <div class="wrap">
+          <h2 id="quickstart-title">Quickstart</h2>
+          <div class="steps">
+            <section aria-labelledby="qs-run">
+              <h3 id="qs-run">1. Run it</h3>
+              <p>
+                With Docker Compose, on the machine your assistant runs on. The image runs as user
+                <code>10001</code>, so first make its data directory, owned by that user:
+              </p>
+<pre><code>mkdir mcparr &amp;&amp; sudo chown 10001:10001 mcparr</code></pre>
+              <p>Then this <code>compose.yaml</code>, and <code>docker compose up -d</code>:</p>
+<pre><code>services:
+  mcparr:
+    image: ghcr.io/dadcoachengineer/mcparr:0.2
+    container_name: mcparr
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9797:9797"
+    volumes:
+      - ./mcparr:/config</code></pre>
+              <p>
+                The <code>container_name</code> is what step 4 uses. MCParr is also on PyPI
+                (<code>uvx mcparr</code> or <code>pip install mcparr</code>, Python 3.12 or later);
+                the README covers running it that way.
+              </p>
+            </section>
+            <section aria-labelledby="qs-sign-in">
+              <h3 id="qs-sign-in">2. Sign in</h3>
+              <p>
+                Open <code>http://localhost:9797</code>. On the first start, MCParr writes a
+                one-time setup token, readable only by its own user:
+              </p>
+<pre><code>docker exec mcparr cat /config/setup-token</code></pre>
+              <p>
+                Enter it and choose the administrator's password, or create the administrator in a
+                terminal with <code>docker exec -it mcparr mcparr admin create</code>.
+              </p>
+            </section>
+            <section aria-labelledby="qs-apps">
+              <h3 id="qs-apps">3. Add your apps</h3>
+              <p>
+                On the Instances page, <strong>Add instance</strong> lists the apps MCParr reads.
+                Give each one its address and its API key; <strong>Test</strong> checks them with
+                that app's read-only probe. A credential is never shown again.
+              </p>
+            </section>
+            <section aria-labelledby="qs-client">
+              <h3 id="qs-client">4. Connect your assistant</h3>
+              <p>
+                <strong>Claude Code, over HTTP.</strong> In Settings, General, switch on the HTTP
+                transport and make a bearer token (it is shown once). Then:
+              </p>
+<pre><code>claude mcp add --transport http mcparr http://localhost:9797/mcp \
+  --header "Authorization: Bearer &lt;token&gt;"</code></pre>
+              <p>
+                <strong>Claude Desktop, over stdio.</strong> Add this to
+                <code>claude_desktop_config.json</code> and restart Claude Desktop. The stdio
+                process runs in the container beside the server, so no token is needed:
+              </p>
+<pre><code>{
+  "mcpServers": {
+    "mcparr": {
+      "command": "docker",
+      "args": ["exec", "-i", "mcparr", "mcparr", "--stdio"]
+    }
+  }
+}</code></pre>
+              <p>
+                If Claude Desktop cannot find <code>docker</code>, give its full path
+                (<code>which docker</code>).
+              </p>
+              <p>
+                <strong>Any other MCP client:</strong> Streamable HTTP at <code>/mcp</code> with
+                <code>Authorization: Bearer &lt;token&gt;</code>, or have it start
+                <code>mcparr --stdio</code>.
+              </p>
+              <p>
+                Then ask: <em>&ldquo;Is anything in my media stack unhealthy?&rdquo;</em> The README
+                covers the rest: reaching MCParr from another machine, reverse proxies, verifying a
+                release, and every setting.
+                <a href="https://github.com/dadcoachengineer/mcparr#quickstart">Read the full guide</a>.
+              </p>
+            </section>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="wrap footer-inner">
+        <p>
+          MCParr is open source under the
+          <a href="https://github.com/dadcoachengineer/mcparr/blob/main/LICENSE">MIT License</a>.
+        </p>
+        <ul>
+          <li><a href="https://github.com/dadcoachengineer/mcparr">Source on GitHub</a></li>
+          <li><a href="https://github.com/dadcoachengineer/mcparr/releases">Releases</a></li>
+          <li><a href="https://github.com/dadcoachengineer/mcparr/blob/main/CHANGELOG.md">Changelog</a></li>
+          <li><a href="https://github.com/dadcoachengineer/mcparr/blob/main/SECURITY.md">Security policy</a></li>
+          <li><a href="https://github.com/dadcoachengineer/mcparr/blob/main/THIRD_PARTY_NOTICES">Third-party notices</a></li>
+        </ul>
+        <p class="fine">
+          MCParr is not affiliated with the Servarr projects or with any other service named on this
+          page. Service names are used only to say what MCParr works with.
+        </p>
+      </div>
+    </footer>
+  </body>
+</html>

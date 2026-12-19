@@ -1,0 +1,56 @@
+name: Bug report
+description: Something MCParr does wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Remove anything from your own installation before you submit: addresses, hostnames,
+        container and account names, tracker names, keys and tokens. Replace them with
+        `example` names or addresses such as 192.0.2.10. A vulnerability goes to private
+        reporting, not here.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "`mcparr --version`, or the image tag."
+      placeholder: "mcparr 0.2.7"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How MCParr runs
+      options:
+        - Container image
+        - PyPI (uvx or pip)
+        - From source
+    validations:
+      required: true
+  - type: input
+    id: area
+    attributes:
+      label: Service, tool or page
+      description: "For example `sonarr_queue`, the Instances page, or log export."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines or tool output
+      description: >
+        MCParr's log redacts what it knows to be secret, but read these lines yourself before
+        you paste them.
+      render: text
+  - type: checkboxes
+    id: checked
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed every address, name, key and token from my installation.
+          required: true
