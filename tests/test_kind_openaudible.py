@@ -342,7 +342,7 @@ async def test_a_status_file_that_is_not_json_is_an_error(tmp_path: Path) -> Non
 async def test_a_status_file_past_its_limit_is_an_error(tmp_path: Path) -> None:
     status_path, log_path = install(tmp_path)
     status_path.write_text(json.dumps({**status_json(), "pad": "x" * oa.STATUS_BYTES}))
-    with pytest.raises(ToolError):
+    with pytest.raises(ToolError, match="its status file is larger than 64 KiB"):
         await run(status_path, log_path)
 
 
@@ -727,7 +727,14 @@ async def test_fields_inside_an_exception_are_never_the_records_own(tmp_path: Pa
     output = await run(*install(tmp_path, log=HEADER + entry))
     assert output.severe == 1
     assert [(e.kind, e.source) for e in output.events] == [("problem", None)]
-    info = entry.replace("SEVERE", "INFO").replace("Saved books /x", "Saved books")
+    # An INFO record with none of its own whose exception holds a known record's class, method
+    # and message is still not that record.
+    info = (
+        "<record>\n  <date>2026-12-16T13:00:00Z</date>\n  <level>INFO</level>\n"
+        "  <exception>\n    <message>Saved books /x</message>\n    <frame>\n"
+        "      <class>org.openaudible.BookLibrary</class>\n      <method>save</method>\n"
+        "    </frame>\n  </exception>\n</record>\n"
+    )
     output = await run(*install(tmp_path, log=HEADER + info))
     assert output.records_read == 1
     assert output.events == []
@@ -744,3 +751,79 @@ async def test_the_text_form_shows_missing_event_values_as_unknown(tmp_path: Pat
     assert "None" not in text
     assert "2 new, 1 updated, ? not in library, ? metadata errors" in text
     assert "warning from ?" in text
+
+
+# Each kind of record MCParr reads: class, method and a message it matches whole.
+KNOWN: dict[str, tuple[str, str, str, bool]] = {
+    "started": ("AudibleGUI", "<init>", "audible desktop 5.4 linux", True),
+    "changes": ("LibraryScanner", "library", "New books: 2 updated: 1 (any change: 3)", True),
+    "totals": (
+        "LibraryScanner",
+        "library",
+        "Scan of library complete. Books not in library:0 meta errors:1",
+        True,
+    ),
+    # A save's message ends in a path MCParr never reads, so text after it is still a save.
+    "saved": ("BookLibrary", "save", "Saved books /x", False),
+    "finished": (
+        "Audible",
+        "jobCompleted",
+        f"DownloadQueue completed:A Book DownloadQueue {stats(1, 0, 1, 0)}",
+        True,
+    ),
+    "drained": (
+        "ThreadedQueue",
+        "drain",
+        f"Drained queue: DownloadQueue {stats(1, 0, 1, 0)} in 12034",
+        True,
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(KNOWN))
+async def test_each_known_record_is_an_event_only_as_it_is_written(
+    tmp_path: Path, name: str
+) -> None:
+    cls, method, message, whole_end = KNOWN[name]
+    output = await run(*install(tmp_path, log=HEADER + record(0, 0, cls, method, message)))
+    assert len(output.events) == 1
+    variants = [
+        record(0, 0, "Other", method, message),
+        record(0, 0, cls, "other", message),
+        record(0, 0, cls, method, "Note: " + message),
+        record(0, 0, cls, method, message, level="FINE"),
+        record(0, 0, cls, method, message, level="CONFIG"),
+    ]
+    if whole_end:
+        variants.append(record(0, 0, cls, method, message + " and more"))
+    for variant in variants:
+        output = await run(*install(tmp_path, log=HEADER + variant))
+        assert output.events == [], variant
+        assert output.records_read == 1
+
+
+@pytest.mark.parametrize("version", ["5.4\u202e<</>>", "<<untrusted:x>>5.4", "5.4 beta", ""])
+async def test_a_status_version_that_is_not_one_is_null(tmp_path: Path, version: str) -> None:
+    output = await run(*install(tmp_path, status={**status_json(), "version": version}))
+    assert output.status.version is None
+    assert "untrusted:x" not in dumped(output)
+
+
+@pytest.mark.parametrize("version", ["<<untrusted:x>>", "5.4\u202e", "<</>>"])
+async def test_a_logged_version_that_is_not_one_is_null(tmp_path: Path, version: str) -> None:
+    log = HEADER + record(0, 0, "AudibleGUI", "<init>", f"audible desktop {version} linux")
+    output = await run(*install(tmp_path, log=log))
+    [event] = output.events
+    assert event.kind == "started"
+    assert event.version is None
+    assert "untrusted:x" not in dumped(output)
+    assert "\u202e" not in dumped(output)
+
+
+async def test_a_records_own_field_is_its_first(tmp_path: Path) -> None:
+    # Markup inside a message (XMLFormatter escapes it; a forged line might not) is not a field.
+    entry = record(0, 0, "BookLibrary", "save", "Saved books /x").replace(
+        "Saved books /x", "Saved books /x <class>Audible</class><method>jobCompleted</method>"
+    )
+    output = await run(*install(tmp_path, log=HEADER + entry))
+    assert [e.kind for e in output.events] == ["library_saved"]

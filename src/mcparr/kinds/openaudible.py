@@ -42,7 +42,13 @@ import anyio
 from pydantic import BaseModel, ConfigDict, Field
 
 from mcparr.config import KindSchema
-from mcparr.files import NotRegularFileError, read_in_thread, read_regular, read_tail
+from mcparr.files import (
+    FileTooLargeError,
+    NotRegularFileError,
+    read_in_thread,
+    read_regular,
+    read_tail,
+)
 from mcparr.kinds.base import ServiceKind, clean_version
 from mcparr.kinds.common import InstanceInput, choose_instance, text, word
 from mcparr.safety.redact import redact
@@ -294,6 +300,7 @@ def _state(value: object) -> str | None:
     state = word(value)
     if state is None or not all(c.isalpha() or c == " " for c in state):
         return None
+    # Defence in depth: the redactor reshapes no such word today, but would one it holds.
     return state if redact(state) == state else None
 
 
@@ -512,6 +519,11 @@ async def openaudible_status(context: ToolContext, arguments: StatusInput) -> Op
         name = type(error).__name__
         raise ToolError(
             f"{KIND} instance {instance!r}: its status file cannot be read ({name})"
+        ) from None
+    except FileTooLargeError:
+        raise ToolError(
+            f"{KIND} instance {instance!r}: its status file is larger than "
+            f"{STATUS_BYTES // 1024} KiB"
         ) from None
     except (ValueError, RecursionError):
         raise ToolError(
