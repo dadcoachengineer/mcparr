@@ -68,10 +68,30 @@ function wholeNumber(text: string, label: string): number {
   return Number(text);
 }
 
+const LIST_FIELDS: ReadonlySet<keyof Draft> = new Set([
+  "allowed_hosts",
+  "allowed_origins",
+  "trusted_proxies",
+]);
+
+// Whether a field differs from its loaded value as it would be saved: spaces around a value, and
+// blank lines in a list, are no change (#225).
+function fieldChanged(field: keyof Draft, initial: Draft, draft: Draft): boolean {
+  const before = initial[field];
+  const after = draft[field];
+  if (typeof before === "boolean" || typeof after === "boolean") {
+    return before !== after;
+  }
+  if (LIST_FIELDS.has(field)) {
+    return lines(before).join("\n") !== lines(after).join("\n");
+  }
+  return before.trim() !== after.trim();
+}
+
 // The server section to send: every field the administrator left alone as loaded, the rest from
 // the form. An empty allowlist means the default (null), never an empty list.
 function serverOf(loaded: ServerSettings, initial: Draft, draft: Draft): ServerSettings {
-  const changed = (field: keyof Draft): boolean => draft[field] !== initial[field];
+  const changed = (field: keyof Draft): boolean => fieldChanged(field, initial, draft);
   const list = (text: string): string[] | null => {
     const values = lines(text);
     return values.length === 0 ? null : values;
@@ -140,15 +160,18 @@ export function GeneralSettingsPage({
   const [loaded, setLoaded] = useState<GeneralSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [restartPending, setRestartPending] = useState(false);
+  const [reads, setReads] = useState(0);
 
-  // Refresh is a fresh read, which shows the settings as stored, so it ends the notice that
-  // confirmed a save (#31); the read after a login change keeps it, as the restart is still due.
+  // Refresh is a fresh read, which shows the settings as stored: it ends the notice that confirmed
+  // a save (#31), and sets the form back to them, unsaved edits included, as Tools does (#225).
+  // The read after a login change keeps both, as the restart is still due.
   const load = useCallback(async (fresh = true): Promise<void> => {
     try {
       setLoaded(await generalSettings());
       setError(null);
       if (fresh) {
         setRestartPending(false);
+        setReads((count) => count + 1);
       }
     } catch (caught) {
       setError(describeError(caught));
@@ -180,7 +203,7 @@ export function GeneralSettingsPage({
             </p>
           )}
           <ServerForm
-            key={loaded.revision}
+            key={`${loaded.revision}:${reads}`}
             settings={loaded}
             onSaved={(saved, restart) => {
               setLoaded(saved);
@@ -242,7 +265,9 @@ function ServerForm({
   const bindFromEnv = effective?.bind?.source === "environment";
   const originsFromEnv = effective?.allowed_origins.source === "environment";
   const restart = settings.restart_fields ?? [];
-  const dirty = (Object.keys(draft) as (keyof Draft)[]).some((key) => draft[key] !== initial[key]);
+  const dirty = (Object.keys(draft) as (keyof Draft)[]).some((key) =>
+    fieldChanged(key, initial, draft),
+  );
 
   const set = <K extends keyof Draft>(field: K, value: Draft[K]): void => {
     setDraft((current) => ({ ...current, [field]: value }));

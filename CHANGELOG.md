@@ -10,6 +10,12 @@ heading to the next, as the notes of that version's GitHub Release.
   out how people treat each other here and how to report content, and the README has a short help
   and beta testing section.
 
+- **General and Tools offer only what they can stand behind** (#225, from the 0.2.7 field test).
+  On General, spaces around a value, or blank lines in a list, are no change, so Save is not
+  offered for them; and Refresh sets the form back to the settings as stored, unsaved edits
+  included, as Tools does. On Tools, while `config.yaml` cannot be used, the New tools selector
+  shows "unknown" rather than "on".
+
 - **A credential's value after a key at a tracker URL's end is redacted** (#216). In
   `…/announce?password= x`, `auth=Bearer x` or `token: x` at the end of a tracker URL, the URL's
   mask took the key, and the value after it showed. The value is now masked too, after every other

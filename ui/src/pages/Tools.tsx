@@ -153,12 +153,14 @@ export function ToolsPage(): ReactNode {
       <PageToolbar title="Tools">
         <label className="inline">
           New tools
+          {/* While config.yaml cannot be used, its default is not known: show none (#225). */}
           <select
             name="default"
-            value={defaultSwitch}
+            value={list?.default == null ? "" : defaultSwitch}
             disabled={list?.revision == null || busy}
             onChange={(event) => setDefaultSwitch(event.target.value as Switch)}
           >
+            {list?.default == null && <option value="">unknown</option>}
             <option value="enabled">on</option>
             <option value="disabled">off</option>
           </select>
