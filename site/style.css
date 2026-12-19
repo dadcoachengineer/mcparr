@@ -627,6 +627,16 @@ pre code {
 /* Narrow screens */
 
 @media (max-width: 52rem) {
+  /* Two rows of 44px targets would make a sticky bar cover what a link jumps to, and take a
+     fifth of the screen: on a phone the bar scrolls away with the page. */
+  html {
+    scroll-padding-top: 0.5rem;
+  }
+
+  .topbar {
+    position: static;
+  }
+
   .topbar nav span {
     position: absolute;
     width: 1px;
