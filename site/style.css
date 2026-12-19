@@ -323,12 +323,6 @@ pre code {
   background: var(--brand);
 }
 
-.carousel-note {
-  margin: 0.9rem 0 0;
-  color: #b8b8b8;
-  font-size: 0.85rem;
-}
-
 /* Bands and section headings */
 
 .band {
@@ -573,10 +567,6 @@ pre code {
   color: var(--brand-dark);
   font-family: var(--mono);
   margin-right: 0.25rem;
-}
-
-.planned {
-  padding-left: 1.25rem;
 }
 
 /* Quickstart */
