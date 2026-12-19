@@ -47,7 +47,7 @@ Then save this as `compose.yaml` and run `docker compose up -d`:
 ```yaml
 services:
   mcparr:
-    image: ghcr.io/dadcoachengineer/mcparr:0.3
+    image: ghcr.io/dadcoachengineer/mcparr:0.4
     container_name: mcparr
     restart: unless-stopped
     ports:
@@ -161,3 +161,5 @@ everywhere. Report a vulnerability as [`SECURITY.md`](https://github.com/dadcoac
 
 MIT, see [`LICENSE`](https://github.com/dadcoachengineer/mcparr/blob/main/LICENSE). Third-party notices are in
 [`THIRD_PARTY_NOTICES`](https://github.com/dadcoachengineer/mcparr/blob/main/THIRD_PARTY_NOTICES).
+
+<!-- mcp-name: io.github.dadcoachengineer/mcparr -->

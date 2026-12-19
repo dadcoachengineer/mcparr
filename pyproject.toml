@@ -1,6 +1,6 @@
 [project]
 name = "mcparr"
-version = "0.3.0"
+version = "0.4.0"
 description = "A read-only MCP server for a self-hosted media stack: it reads only state the apps have stored."
 readme = "README.md"
 license = "MIT"
@@ -53,6 +53,11 @@ artifacts = ["src/mcparr/web/static/**"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mcparr"]
+
+[tool.hatch.build.targets.sdist]
+# The website's video and images, and the README's animated copy of the video, are about 7 MB
+# that neither the package nor its tests use (#252).
+exclude = ["site/assets/", "docs/media/"]
 
 [tool.ruff]
 line-length = 100

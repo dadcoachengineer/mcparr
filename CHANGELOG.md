@@ -3,13 +3,22 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## Unreleased
+## 0.4.0
 
+OpenAudible, the 22nd app, and a project website at [mcparr.com](https://mcparr.com/) with a demo
+video. The README is now a front page, with guides in `docs/`. Release 0.4.0 uses the data
+directory of 0.3.0 as it is. The image's minor-version tag is now `0.4`: change `0.3` to upgrade.
+
+- **Ready to list in the MCP Registry:** the README names the server
+  `io.github.dadcoachengineer/mcparr`, as the registry requires to list a PyPI package, and the
+  image carries the same name in its `io.modelcontextprotocol.server.name` label.
+- **A smaller source package** (#252): the sdist leaves out the website's video and images and the
+  README's animated demo, about 7 MB that nothing in the package uses.
 - **The website's stylesheet can't go stale** (#253): the page links it by a URL versioned from
   its hash, so returning visitors get new styles with new markup. Before, a cached stylesheet
   left the demo video at full size, running off the page. The video's size attributes are now
-  960 by 540, so it fits even without its styles. The caption under the video is gone: the
-  video says it all, and it keeps an accessible name.
+  960 by 540, so it overflows far less even without its styles. The caption under the video is
+  gone: the video says it all, and it keeps an accessible name.
 - **A demo video** on the website and in the README: Claude Desktop answering five questions
   through MCParr, from why an episode isn't in Plex to what's downloading, in a real session on
   example data with the waits sped up. The site plays it muted with controls. Its
@@ -37,7 +46,7 @@ heading to the next, as the notes of that version's GitHub Release.
 - **The website takes the arr projects' layout** (#223): a black top bar with uppercase links and
   icons, a grey hero with a carousel of interface screenshots, and each question an assistant can
   answer as a feature row beside the tools it calls; the services, rules, plans and quickstart are
-  unchanged. MCParr's own code and colours; still no script and no outside request.
+  unchanged. MCParr's own code and colors; still no script and no outside request.
 
 - **A container for the website** (#223): `site/Dockerfile` serves the page with an unprivileged
   nginx, pinned by digest, on a read-only root filesystem, with a Content-Security-Policy that
@@ -46,11 +55,11 @@ heading to the next, as the notes of that version's GitHub Release.
 
 - **The Quickstart runs the current release** (#239, from the 0.3.0 field test): the compose
   files in the README and on the site named the `0.2` image, which is 0.2.7, without the fix for
-  #216; they name `0.3` now, and a test fails when an image tag in any document but this
-  changelog (the README, the site, `docs/`, `.github/`) is not the released version or its minor
-  version. The README also says that the `chown` was not needed on Docker Desktop for Mac in our
-  test, and that the first start's warning about the Host allowlist is expected with the
-  Quickstart's setup.
+  #216. They name the current minor version now (`0.4` in this release), and a test fails when
+  an image tag in any document but this changelog (the README, the site, `docs/`, `.github/`) is
+  not the released version or its minor version. The README also says that the `chown` was not
+  needed on Docker Desktop for Mac in our test, and that the first start's warning about the Host
+  allowlist is expected with the Quickstart's setup.
 
 - **The website names its home, mcparr.com** (#223): a canonical link and Open Graph tags, so a
   link to the site previews with its title, description and a screenshot of the interface.

@@ -26,6 +26,8 @@ args=(
     --label "org.opencontainers.image.licenses=MIT"
     --label "org.opencontainers.image.version=$version"
     --label "org.opencontainers.image.revision=$revision"
+    # The name the image is listed under in the MCP Registry, which checks it.
+    --label "io.modelcontextprotocol.server.name=io.github.dadcoachengineer/mcparr"
 )
 
 docker buildx build "${args[@]}" --load -t mcparr:release .
