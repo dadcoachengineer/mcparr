@@ -33,16 +33,19 @@ import json
 import os
 import re
 import stat
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Final, Literal
 
+import anyio
 from pydantic import BaseModel, ConfigDict, Field
 
 from mcparr.config import KindSchema
 from mcparr.files import NotRegularFileError, read_in_thread, read_regular, read_tail
 from mcparr.kinds.base import ServiceKind, clean_version
 from mcparr.kinds.common import InstanceInput, choose_instance, text, word
+from mcparr.safety.redact import redact
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "openaudible"
@@ -50,12 +53,10 @@ STATUS_BYTES: Final = 64 * 1024
 TAIL_BYTES: Final = 2 * 1024 * 1024
 DEFAULT_EVENTS: Final = 20
 MAX_EVENTS: Final = 100
-# A record longer than this is none of the kinds MCParr reads: those are a line or two.
-_MAX_RECORD: Final = 16 * 1024
+# A message longer than this is none of the kinds MCParr reads: those are a line or two.
+_MAX_MESSAGE: Final = 16 * 1024
 
 _PATH: Final = r"^/[^\x00-\x1f\x7f]*$"
-_RECORD: Final = re.compile(rf"<record>(.{{0,{_MAX_RECORD}}}?)</record>", re.DOTALL)
-_FIELD: Final = re.compile(r"<(date|level|class|method|message)>(.*?)</\1>", re.DOTALL)
 _DATE: Final = re.compile(
     r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.[0-9]{1,9})?"
     r"(Z|[+-][0-9]{2}:[0-9]{2})"
@@ -239,8 +240,8 @@ class OpenAudibleStatus(ToolOutput):
             head += f", version {s.version}"
         lines = [head]
         lines.append(
-            f"to download {s.to_download}, to convert {s.to_convert}; "
-            f"connected {s.connected}, license {s.license}"
+            f"to download {_shown(s.to_download)}, to convert {_shown(s.to_convert)}; "
+            f"connected {_shown(s.connected)}, license {_shown(s.license)}"
         )
         if s.downloading:
             lines.append(f"downloading {s.downloading}")
@@ -249,6 +250,10 @@ class OpenAudibleStatus(ToolOutput):
         lines.append(f"{self.warnings} warnings and {self.severe} severe in the log read")
         lines.extend(_event_line(e) for e in self.events)
         return "\n".join(lines)
+
+
+def _shown(value: object) -> str:
+    return "?" if value is None else str(value)
 
 
 def _event_line(event: Event) -> str:
@@ -276,8 +281,19 @@ def _count(value: object) -> int | None:
     return int(digits) if _DIGITS.fullmatch(digits) else None
 
 
-def _utc(seconds: float) -> str:
-    return datetime.fromtimestamp(seconds, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+def _utc(seconds: float) -> str | None:
+    try:
+        return datetime.fromtimestamp(seconds, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def _state(value: object) -> str | None:
+    """A state OpenAudible reports ("Yes", "Valid"): letters and spaces only, never a key."""
+    state = word(value)
+    if state is None or not all(c.isalpha() or c == " " for c in state):
+        return None
+    return state if redact(state) == state else None
 
 
 def status(content: bytes, changed: float) -> Status:
@@ -289,8 +305,8 @@ def status(content: bytes, changed: float) -> Status:
     version = data.get("version")
     return Status(
         version=clean_version(version) if isinstance(version, str) else None,
-        connected=word(fields.get("Connected")),
-        license=word(fields.get("License")),
+        connected=_state(fields.get("Connected")),
+        license=_state(fields.get("License")),
         **{name: _count(fields.get(key)) for key, name in _COUNTS.items()},
         downloading=text(KIND, "status.downloading", fields.get("Downloading")),
         converting=text(KIND, "status.converting", fields.get("Converting")),
@@ -304,9 +320,9 @@ def _time(value: str) -> str | None:
         return None
     try:
         parsed = datetime.fromisoformat(matched.group(1) + matched.group(2).replace("Z", "+00:00"))
-    except ValueError:
+        return parsed.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (OverflowError, ValueError):
         return None
-    return parsed.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _counts(groups: tuple[str | None, ...]) -> QueueCounts:
@@ -383,35 +399,74 @@ def _merge_scans(events: list[Event]) -> list[Event]:
     return merged
 
 
+def _records(content: str) -> Iterator[str]:
+    """Each whole record's inside, in order: a cut first record and an unfinished last are not.
+
+    Found with ``str.find``, which never looks at a character twice, so no log content can make
+    the search slow. A ``<record>`` with no ``</record>`` before the next is not a record.
+    """
+    at = 0
+    while (start := content.find("<record>", at)) != -1:
+        end = content.find("</record>", start)
+        if end == -1:
+            return
+        # The last opening tag before the close: earlier ones never closed.
+        start = content.rfind("<record>", start, end)
+        yield content[start + len("<record>") : end]
+        at = end + len("</record>")
+
+
+def _fields(record: str) -> dict[str, str]:
+    """The record's own fields: the first of each, before any ``<exception>`` and its frames."""
+    exception = record.find("<exception>")
+    own = record if exception == -1 else record[:exception]
+    fields: dict[str, str] = {}
+    for name in ("date", "level", "class", "method", "message"):
+        start = own.find(f"<{name}>")
+        if start == -1:
+            continue
+        start += len(name) + 2
+        end = own.find(f"</{name}>", start)
+        if end != -1:
+            fields[name] = own[start:end]
+    return fields
+
+
+def _source(cls: str, method: str) -> str | None:
+    if _IDENTIFIER.fullmatch(cls) is None or _IDENTIFIER.fullmatch(method) is None:
+        return None
+    source = f"{cls}.{method}"
+    return source if redact(source) == source else None
+
+
 def log(content: bytes) -> tuple[list[Event], int, int, int]:
     """The events in the log, oldest first, and its WARNING, SEVERE and total record counts."""
     events: list[Event] = []
     warnings = severe = total = 0
-    for matched in _RECORD.finditer(content.decode("utf-8", errors="replace")):
-        fields = {name: value for name, value in _FIELD.findall(matched.group(1))}
+    for record in _records(content.decode("utf-8", errors="replace")):
+        fields = _fields(record)
         time = _time(fields.get("date", ""))
-        level = fields.get("level", "")
-        cls = html.unescape(fields.get("class", "")).rsplit(".", 1)[-1]
-        method = html.unescape(fields.get("method", ""))
         if time is None:
             continue
         total += 1
+        level = fields.get("level", "")
+        cls = html.unescape(fields.get("class", "")).rsplit(".", 1)[-1]
+        method = html.unescape(fields.get("method", ""))
         if level in ("WARNING", "SEVERE"):
             if level == "WARNING":
                 warnings += 1
             else:
                 severe += 1
-            known = _IDENTIFIER.fullmatch(cls) and _IDENTIFIER.fullmatch(method)
             events.append(
                 Event(
                     time=time,
                     kind="problem",
                     level="warning" if level == "WARNING" else "severe",
-                    source=f"{cls}.{method}" if known else None,
+                    source=_source(cls, method),
                 )
             )
-        elif level == "INFO":
-            message = html.unescape(fields.get("message", "")).strip()
+        elif level == "INFO" and len(raw := fields.get("message", "")) <= _MAX_MESSAGE:
+            message = html.unescape(raw).strip()
             if (event := _event(time, cls, method, message)) is not None:
                 events.append(event)
     return _merge_scans(events), warnings, severe, total
@@ -474,7 +529,8 @@ async def openaudible_status(context: ToolContext, arguments: StatusInput) -> Op
             raise ToolError(
                 f"{KIND} instance {instance!r}: its library file cannot be found ({name})"
             ) from None
-    events, warnings, severe, total = log(tail)
+    # Parsed off the event loop: a call's deadline can then end it, and other calls go on.
+    events, warnings, severe, total = await anyio.to_thread.run_sync(log, tail)
     return OpenAudibleStatus(
         instance=instance,
         status=state,

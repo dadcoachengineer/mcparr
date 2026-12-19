@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -315,7 +316,9 @@ async def test_a_count_that_is_not_digits_is_null(tmp_path: Path, value: object)
     assert output.status.books is None
 
 
-@pytest.mark.parametrize("value", ["Yes; rm", "x" * 41, 1])
+@pytest.mark.parametrize(
+    "value", ["Yes; rm", "x" * 41, 1, "ABCD-1234-EFGH-5678", "Ab3dEfhIjkLmnOpqRstUvwXyzAbcDef"]
+)
 async def test_a_state_that_is_not_a_word_is_null(tmp_path: Path, value: object) -> None:
     output = await run(*install(tmp_path, status=status_json(Connected=value)))
     assert output.status.connected is None
@@ -534,7 +537,18 @@ async def test_a_record_time_is_returned_in_utc(tmp_path: Path, date: str, shown
     assert [e.time for e in output.events] == [shown]
 
 
-@pytest.mark.parametrize("date", ["", "2026-12-16 13:00:00", "2026-13-40T13:00:00Z", "1797515699"])
+@pytest.mark.parametrize(
+    "date",
+    [
+        "",
+        "2026-12-16 13:00:00",
+        "2026-13-40T13:00:00Z",
+        "1797515699",
+        # Past the ends of the calendar once moved to UTC.
+        "0001-01-01T00:00:00+05:00",
+        "9999-12-31T23:59:59-05:00",
+    ],
+)
 async def test_a_record_with_no_time_it_reads_is_skipped(tmp_path: Path, date: str) -> None:
     log = HEADER + record(0, 0, "BookLibrary", "save", "Saved books /x", date=date)
     output = await run(*install(tmp_path, log=log))
@@ -601,3 +615,93 @@ async def test_too_many_stuck_reads_is_an_error(
     files._reads.acquire()
     with pytest.raises(ToolError, match="FileReadsStuckError"):
         await run(status_path, log_path)
+
+
+def exception_block(frames: int) -> str:
+    """The exception XMLFormatter writes after a record's own fields, with its stack frames."""
+    frame = (
+        "    <frame>\n      <class>java.lang.Thread</class>\n      <method>run</method>\n"
+        "      <line>840</line>\n    </frame>\n"
+    )
+    return (
+        "  <exception>\n"
+        f"    <message>java.io.IOException: cannot write {BOOK_PATH} for {ACCOUNT}</message>\n"
+        + frame * frames
+        + "  </exception>\n"
+    )
+
+
+def with_exception(entry: str, frames: int) -> str:
+    return entry.replace("</record>", exception_block(frames) + "</record>")
+
+
+async def test_a_record_with_an_exception_is_reported_by_its_own_source(tmp_path: Path) -> None:
+    entry = record(0, 0, "ConvertJob", "convertFile", "Convert failed", level="SEVERE")
+    output = await run(*install(tmp_path, log=HEADER + with_exception(entry, 3)))
+    [event] = output.events
+    assert (event.level, event.source) == ("severe", "ConvertJob.convertFile")
+    text = dumped(output)
+    assert "IOException" not in text
+    assert ACCOUNT not in text
+
+
+async def test_a_long_record_is_still_counted(tmp_path: Path) -> None:
+    entry = record(0, 0, "ConvertJob", "convertFile", "Convert failed", level="SEVERE")
+    long = with_exception(entry, 400)
+    assert len(long) > 32 * 1024
+    output = await run(*install(tmp_path, log=HEADER + long))
+    assert (output.severe, output.records_read) == (1, 1)
+    assert [e.source for e in output.events] == ["ConvertJob.convertFile"]
+
+
+async def test_an_overlong_message_is_counted_but_not_read(tmp_path: Path) -> None:
+    message = "Saved books /" + "x" * (17 * 1024)
+    output = await run(
+        *install(tmp_path, log=HEADER + record(0, 0, "BookLibrary", "save", message))
+    )
+    assert output.records_read == 1
+    assert output.events == []
+
+
+async def test_a_source_the_redactor_would_change_is_not_returned(tmp_path: Path) -> None:
+    secret = "deadbeef" * 5
+    log = HEADER + record(0, 0, "API", secret, "x", level="WARNING")
+    output = await run(*install(tmp_path, log=log))
+    assert [e.source for e in output.events] == [None]
+    assert secret not in dumped(output)
+
+
+@pytest.mark.parametrize(
+    "crafted",
+    [
+        "<record>" * 260_000,
+        ("<record>" + "<date>" * 2000) * 120,
+        ("<record>" + "<message>" * 1700 + "</record>") * 120,
+        "<record><exception>" * 100_000 + "</record>",
+    ],
+    ids=["unclosed-records", "unclosed-dates", "unclosed-messages", "exceptions"],
+)
+async def test_crafted_markup_is_read_in_linear_time(tmp_path: Path, crafted: str) -> None:
+    assert len(crafted) <= oa.TAIL_BYTES
+    began = time.monotonic()
+    output = await run(*install(tmp_path, log=HEADER + crafted))
+    assert time.monotonic() - began < 2
+    assert output.events == []
+
+
+def test_a_time_past_the_calendar_is_null() -> None:
+    assert oa._utc(1e20) is None
+    assert oa._utc(0) == "1970-01-01T00:00:00Z"
+
+
+async def test_the_status_file_is_left_as_it_was(tmp_path: Path) -> None:
+    status_path, log_path = install(tmp_path)
+    before = (status_path.read_bytes(), status_path.stat().st_mtime_ns)
+    await run(status_path, log_path)
+    assert (status_path.read_bytes(), status_path.stat().st_mtime_ns) == before
+
+
+async def test_the_text_form_shows_a_missing_value_as_unknown(tmp_path: Path) -> None:
+    status = status_json(To_Download="", Connected="")
+    output = await run(*install(tmp_path, status=status))
+    assert "to download ?, to convert 0; connected ?, license Valid" in output.text()
