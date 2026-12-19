@@ -14,6 +14,9 @@ heading to the next, as the notes of that version's GitHub Release.
   password, unless one is given, which is checked. A failed Test says only whether the TLS
   connection failed, the collector could not be reached, or the CA file cannot be used, not the
   system's error. Logging Tests now count toward the same limits as the instances' Tests.
+  Typing the password a change asks for is not itself an edit, and an editor opened from the kind
+  picker gives focus back to Add instance. The restart notice on General now stays through a
+  login change, and a status poll refused for want of a login leaves no error behind it.
 
 - **The Tools and General pages show only real changes** (#29, #31). On Tools, a tool flipped to
   match the default (after the default moved back) counts as following it, so Save is not

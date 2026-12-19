@@ -20,6 +20,7 @@ from mcparr.config import CONFIG_FILE
 from mcparr.health import Severity
 from mcparr.web import auth
 from mcparr.web import instances as inst
+from mcparr.web.api import InstanceTestSlots
 from mcparr.web.logging_settings import probe_failure
 
 pytestmark = pytest.mark.anyio
@@ -269,6 +270,38 @@ async def test_logging_tests_count_with_the_instances_tests(site: Site) -> None:
         answers = [await c.post("/api/v1/settings/logging/test", json=body) for _ in "abc"]
     assert [a.status_code for a in answers] == [200, 200, 429]
     assert answers[2].json()["error"] == "too many tests; try again later"
+
+
+async def test_a_logging_test_gives_its_slot_back_however_it_ends(
+    site: Site, tmp_path: Path
+) -> None:
+    # A slot kept by a Test would refuse every later Test, logging or instance (#38).
+    site.state.test_slots = InstanceTestSlots(size=1)
+    unusable_ca = {**closed_local(), "transport": "tls", "tls_ca_file": str(tmp_path / "none")}
+    async with site.client() as c:
+        assert site.state.test_slots.take()
+        busy = await c.post(
+            "/api/v1/settings/logging/test",
+            json={"destination": closed_local(), "password": PASSWORD},
+        )
+        assert busy.status_code == 429
+        assert busy.headers["Retry-After"] == "5"
+        site.state.test_slots.release()
+        for destination in (unusable_ca, closed_local()):
+            await confirmed_test(c, destination)
+    assert site.state.test_slots.take()
+    assert not site.state.test_slots.take()
+
+
+async def test_a_test_of_a_switched_off_destination_does_not_confirm_switching_it_on(
+    site: Site,
+) -> None:
+    destination = closed_local()
+    async with site.client() as c:
+        await confirmed_test(c, {**destination, "enabled": False})
+        response = await save(c, [destination])
+    assert response.status_code == 403
+    assert not (site.data_dir / CONFIG_FILE).exists()
 
 
 def closed_local() -> dict[str, Any]:

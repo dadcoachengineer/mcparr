@@ -395,6 +395,32 @@ test("Escape asks before it discards an edit", async ({ page }) => {
   expect(fake.writes()).toEqual([]);
 });
 
+test("the password a Test asks for is not an edit, so Escape closes at once", async ({ page }) => {
+  const fake = new FakeInstances();
+  fake.instances = [{ ...SAVED, confirmed: false }];
+  await open(page, fake);
+  const dialog = await edit(page);
+  await dialog.getByRole("button", { name: "Test" }).click();
+  await dialog.getByLabel("Your password").fill("half-typed");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
+
+test("an editor opened from the kind picker gives focus back to Add instance", async ({
+  page,
+}) => {
+  // #219 review: the picker's button that opened the editor is gone once the editor shows.
+  const fake = new FakeInstances();
+  await open(page, fake);
+  const add = page.getByRole("button", { name: "Add instance" });
+  await add.click();
+  await page.getByRole("button", { name: "fakearr" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add fakearr" });
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(add).toBeFocused();
+});
+
 test("a bad option is refused in the form, and delete asks first", async ({ page }) => {
   const fake = new FakeInstances();
   fake.instances = [SAVED];

@@ -13,6 +13,19 @@ interface ModalProps {
 const FOCUSABLE =
   'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
+// Each open dialog's opener, so a dialog opened from another (the kind picker's choice opens the
+// editor as the picker closes) gives focus back to what opened the first.
+const OPENERS = new WeakMap<Element, HTMLElement>();
+
+function openerOf(element: Element | null): HTMLElement | null {
+  const dialog = element?.closest('[role="dialog"]');
+  const inherited = dialog === null || dialog === undefined ? undefined : OPENERS.get(dialog);
+  if (inherited !== undefined) {
+    return inherited;
+  }
+  return element instanceof HTMLElement ? element : null;
+}
+
 function focusable(root: HTMLElement): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
     (element) => element.getClientRects().length > 0,
@@ -33,9 +46,7 @@ export function Modal({
   const dialog = useRef<HTMLDivElement>(null);
   // What had focus when the dialog opened: read while rendering, before a field inside it takes
   // focus.
-  const [opener] = useState(() =>
-    document.activeElement instanceof HTMLElement ? document.activeElement : null,
-  );
+  const [opener] = useState(() => openerOf(document.activeElement));
   const edited = useRef(false);
   const [discarding, setDiscarding] = useState(false);
   const close = useRef(onClose);
@@ -43,6 +54,9 @@ export function Modal({
 
   useEffect(() => {
     const root = dialog.current;
+    if (root !== null && opener !== null) {
+      OPENERS.set(root, opener);
+    }
     if (root !== null && !root.contains(document.activeElement)) {
       (focusable(root)[0] ?? root).focus();
     }
@@ -100,7 +114,11 @@ export function Modal({
         aria-labelledby={titleId}
         tabIndex={-1}
         onKeyDown={trap}
-        onChange={() => {
+        onChange={(event) => {
+          // The password a change asks for is not itself a change to the form.
+          if (event.target instanceof Element && event.target.closest(".password-prompt")) {
+            return;
+          }
           edited.current = guardEdits;
         }}
       >

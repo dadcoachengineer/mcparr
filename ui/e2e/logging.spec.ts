@@ -151,6 +151,18 @@ test("a Save after a Test the password confirmed asks for it no second time", as
   }
 });
 
+test("Escape asks before it discards a destination being added", async ({ page }) => {
+  const form = await newDestination(page, 9);
+  await page.keyboard.press("Escape");
+  await expect(form.getByRole("alert")).toContainText("Discard your changes?");
+  await form.getByRole("button", { name: "Keep editing" }).click();
+  await expect(form.getByLabel("Name", { exact: true })).toHaveValue("collector");
+  await page.keyboard.press("Escape");
+  await form.getByRole("button", { name: "Discard" }).click();
+  await expect(form).toBeHidden();
+  await expect(page.getByRole("button", { name: "Add destination" })).toBeFocused();
+});
+
 test("a held Enter sends one Test while one is under way", async ({ page }) => {
   // #38: each repeated Enter in the password field sent another Test.
   let tests = 0;

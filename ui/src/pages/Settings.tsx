@@ -141,12 +141,15 @@ export function GeneralSettingsPage({
   const [error, setError] = useState<string | null>(null);
   const [restartPending, setRestartPending] = useState(false);
 
-  const load = useCallback(async (): Promise<void> => {
+  // Refresh is a fresh read, which shows the settings as stored, so it ends the notice that
+  // confirmed a save (#31); the read after a login change keeps it, as the restart is still due.
+  const load = useCallback(async (fresh = true): Promise<void> => {
     try {
       setLoaded(await generalSettings());
       setError(null);
-      // The notice confirms a save on this page; a fresh read shows the settings as stored (#31).
-      setRestartPending(false);
+      if (fresh) {
+        setRestartPending(false);
+      }
     } catch (caught) {
       setError(describeError(caught));
     }
@@ -192,7 +195,7 @@ export function GeneralSettingsPage({
           username={loaded.username ?? ""}
           onChanged={(session) => {
             onLoginChanged(session);
-            void load();
+            void load(false);
           }}
         />
       )}
