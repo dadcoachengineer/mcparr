@@ -42,7 +42,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mcparr import __version__
 from mcparr.applog import REFUSAL_LOG_SECONDS, CoalescedLog
-from mcparr.config import ConfigError
+from mcparr.config import ConfigError, LogDestination
 from mcparr.credentials import (
     CredentialError,
     new_mcp_token,
@@ -147,6 +147,8 @@ class WebState:
     # per client, and a client with many addresses could otherwise write a row per attempt.
     refusals: CoalescedLog = field(default_factory=lambda: CoalescedLog(_log, REFUSAL_LOG_SECONDS))
     test_confirmations: inst.TestConfirmations = field(default_factory=inst.TestConfirmations)
+    # The same for a log destination's Test and the Save that adds it (#38), kept apart.
+    logging_confirmations: inst.TestConfirmations = field(default_factory=inst.TestConfirmations)
 
 
 class _Refused(Exception):
@@ -781,8 +783,11 @@ async def _save_logging(request: Request, state: WebState) -> Response:
         ws = _workspace(state)
         _revision(body, ws)
         config = logging_page.plan_logging(ws, body["destinations"])
-        if logging_page.sends_somewhere_new(ws.config.log_export, config.log_export):
-            _confirm_with_password(request, state, body.get("password"), _LOGGING_REASON)
+        new = logging_page.new_destinations(ws.config.log_export, config.log_export)
+        # A password given is checked, even after a Test that confirmed the destination.
+        given = body.get("password")
+        if new and (given is not None or not _logging_confirmed_by_test(request, state, new)):
+            _confirm_with_password(request, state, given, _LOGGING_REASON)
         try:
             raw = inst.write_config(state.data_dir, config, ws.raw)
         except OSError as error:
@@ -794,6 +799,19 @@ async def _save_logging(request: Request, state: WebState) -> Response:
     except inst.InstanceError as error:
         return _instance_error(error)
     return JSONResponse(logging_page.logging_view(written, state.health))
+
+
+def _logging_confirmed_by_test(
+    request: Request, state: WebState, new: list[LogDestination]
+) -> bool:
+    """True if the one new destination is the one this session's last Test, confirmed by the
+    password, sent to (#38): the password has already confirmed it."""
+    if len(new) != 1 or not state.logging_confirmations.take(
+        _session_key(request), logging_page.destination_digest(new[0])
+    ):
+        return False
+    _log.info("the log destination was confirmed by this session's Test just before the Save")
+    return True
 
 
 async def _test_logging(request: Request, state: WebState) -> Response:
@@ -808,12 +826,26 @@ async def _test_logging(request: Request, state: WebState) -> Response:
         # (already confirmed) may be tested without it.
         if not destination.enabled or destination not in ws.config.log_export:
             _confirm_with_password(request, state, body.get("password"), _LOGGING_REASON)
+            state.logging_confirmations.record(
+                _session_key(request), logging_page.destination_digest(destination)
+            )
     except inst.InstanceError as error:
         return _instance_error(error)
+    # Counted with the instances' Tests (#38).
+    wait = state.tests.reserve(_client(request, state.trusted_proxies()))
+    if wait:
+        raise _Refused(429, "too many tests; try again later", {"Retry-After": str(wait)})
+    if not state.test_slots.take():
+        raise _Refused(429, "other tests are running; try again shortly", {"Retry-After": "5"})
     try:
+        problem = logging_page.ca_file_problem(destination)
+        if problem is not None:
+            return JSONResponse({"ok": False, "error": problem})
         await send_probe(destination, hostname=default_hostname(), now=time.time())
     except EXPORT_ERRORS as error:
-        return JSONResponse({"ok": False, "error": type(error).__name__})
+        return JSONResponse({"ok": False, "error": logging_page.probe_failure(error)})
+    finally:
+        state.test_slots.release()
     return JSONResponse({"ok": True})
 
 

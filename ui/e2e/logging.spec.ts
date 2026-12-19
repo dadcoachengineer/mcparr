@@ -117,6 +117,103 @@ test("a destination is added with the password, tested, switched off and removed
   }
 });
 
+async function newDestination(page: Page, port: number): Promise<Locator> {
+  await logging(page);
+  await page.getByRole("button", { name: "Add destination" }).click();
+  const form = editor(page);
+  await form.getByLabel("Name", { exact: true }).fill("collector");
+  await form.getByLabel("Host", { exact: true }).fill("127.0.0.1");
+  await form.getByLabel("Transport").selectOption("tcp");
+  await form.getByLabel("Port", { exact: true }).fill(String(port));
+  return form;
+}
+
+test("a Save after a Test the password confirmed asks for it no second time", async ({ page }) => {
+  // #38: the password was asked for the Test, then again for the Save.
+  const collected = await collector();
+  try {
+    const form = await newDestination(page, collected.port);
+    await form.getByRole("button", { name: "Test" }).click();
+    await form.getByLabel("Your password").fill(PASSWORD);
+    await form.getByLabel("Your password").press("Enter");
+    await expect(form.getByRole("status")).toHaveText("Test message sent");
+    await expect(form.getByLabel("Your password")).toBeHidden();
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(editor(page)).toBeHidden();
+    await expect.poll(configText).toMatch(`port: ${collected.port}`);
+    // Put it back as the other tests expect it: no destination.
+    await page.getByRole("button", { name: /collector/ }).click();
+    await editor(page).getByRole("button", { name: "Delete" }).click();
+    await editor(page).getByRole("button", { name: "Yes, delete" }).click();
+    await expect.poll(configText).not.toMatch(/log_export/);
+  } finally {
+    await collected.close();
+  }
+});
+
+test("a held Enter sends one Test while one is under way", async ({ page }) => {
+  // #38: each repeated Enter in the password field sent another Test.
+  let tests = 0;
+  let release: () => void = () => undefined;
+  const answered = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/\/api\/v1\/settings\/logging\/test$/, async (route) => {
+    tests += 1;
+    if (tests === 1) {
+      await route.fulfill({
+        status: 403,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "needs your password", password_required: true }),
+      });
+      return;
+    }
+    await answered;
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true }) });
+  });
+  const form = await newDestination(page, 1514);
+  await form.getByRole("button", { name: "Test" }).click();
+  const password = form.getByLabel("Your password");
+  await password.fill(PASSWORD);
+  for (let i = 0; i < 5; i += 1) {
+    await password.press("Enter");
+  }
+  await expect.poll(() => tests).toBe(2);
+  release();
+  await expect(form.getByRole("status")).toHaveText("Test message sent");
+  expect(tests).toBe(2);
+});
+
+test("Enter repeats the last action tried, even one refused in the form", async ({ page }) => {
+  // #38: after a Test asked for the password, a Save refused for a field left Enter on Test.
+  let tests = 0;
+  await page.route(/\/api\/v1\/settings\/logging\/test$/, async (route) => {
+    tests += 1;
+    await route.fulfill({
+      status: 403,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "a new destination needs your password", password_required: true }),
+    });
+  });
+  const form = await newDestination(page, 1514);
+  await form.getByRole("button", { name: "Test" }).click();
+  await expect(form.getByLabel("Your password")).toBeVisible();
+  await form.getByLabel("Port", { exact: true }).fill("99999");
+  await form.getByLabel("Your password").fill(PASSWORD);
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form.getByRole("alert")).toContainText("Port");
+  await form.getByLabel("Port", { exact: true }).fill("1514");
+  await form.getByLabel("Your password").fill(PASSWORD);
+  await form.getByLabel("Your password").press("Enter");
+  await expect(editor(page)).toBeHidden();
+  await expect.poll(configText).toMatch(/port: 1514/);
+  expect(tests).toBe(1);
+  await page.getByRole("button", { name: /collector/ }).click();
+  await editor(page).getByRole("button", { name: "Delete" }).click();
+  await editor(page).getByRole("button", { name: "Yes, delete" }).click();
+  await expect.poll(configText).not.toMatch(/log_export/);
+});
+
 test("a bad value is refused, with the field named", async ({ page }) => {
   await logging(page);
   await page.getByRole("button", { name: "Add destination" }).click();

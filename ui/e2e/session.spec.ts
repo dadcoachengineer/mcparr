@@ -89,3 +89,22 @@ test("a slower answer for the level shown before is not added to the new level's
   await expect(page.getByRole("cell", { name: "administrator logged in" })).toHaveCount(0);
   await expect(page.getByText("No log records at this level.")).toBeVisible();
 });
+
+test("a level the page does not know is shown plainly, with no class of its own", async ({
+  page,
+}) => {
+  // #17: the level went into a class name as sent; only the five known levels have a class.
+  await logIn(page);
+  await page.route("**/api/v1/system/logs?**", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { records: { level: string }[] };
+    for (const record of body.records) {
+      record.level = "BOGUS error";
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await page.getByRole("link", { name: "Logs" }).click();
+  const shown = page.locator(".level").first();
+  await expect(shown).toHaveText("bogus error");
+  await expect(shown).toHaveAttribute("class", "level ");
+});

@@ -5,6 +5,16 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The Instances and Logging editors are steadier** (#27, #38). An edit dialog keeps Tab inside
+  it, gives focus back to what opened it, and asks before Escape discards a change. A number
+  option is read only as decimal text (`0x10` and `1e3` are refused for a whole number), and a
+  whole number past 2^53, which would be rounded, is refused. On Logging, a held Enter sends one
+  Test, and Enter in the password prompt repeats the last action tried, even one refused in the
+  form. A Save of the destination this session just tested with the password needs no second
+  password, unless one is given, which is checked. A failed Test says only whether the TLS
+  connection failed, the collector could not be reached, or the CA file cannot be used, not the
+  system's error. Logging Tests now count toward the same limits as the instances' Tests.
+
 - **The Tools and General pages show only real changes** (#29, #31). On Tools, a tool flipped to
   match the default (after the default moved back) counts as following it, so Save is not
   offered to store an override equal to the default, and Refresh is unavailable while a save is
