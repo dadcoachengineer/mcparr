@@ -1,6 +1,7 @@
 """Seeded secrets never survive the redactor. All values are fake; addresses are documentation
 ones."""
 
+import json
 import time
 
 import pytest
@@ -398,11 +399,150 @@ _SPAN_PREFIXES = {
 )
 def test_a_value_after_a_key_that_ends_a_tracker_url_is_redacted(prefix: str, keyed: str) -> None:
     # #4: a nested or long URL keeps a key after it, and its value, for the key passes. At a
-    # tracker URL's own end such a key is a known gap (see the module's docstring).
+    # tracker URL's own end, see the tests for #216 below.
     for text in (prefix + keyed, _encoded(prefix + keyed)):
         out = redact(f"x {text} end", max_length=20_000)
         assert "PW1" not in out
         assert out.endswith(" end")
+
+
+@pytest.mark.parametrize(
+    "keyed",
+    [
+        "password= FAKEPW1",
+        "password=\tFAKEPW1",
+        "passkey=  FAKEPW1",
+        "auth=Bearer FAKEPW1",
+        "password= Bearer FAKEPW1",
+        "token: FAKEPW1",
+        "apikey%3D FAKEPW1",
+        "password=<FAKEPW1>",
+    ],
+)
+def test_a_value_after_a_key_at_a_tracker_urls_end_is_redacted(keyed: str) -> None:
+    # #216: the tracker URL's span took the key, so the key passes never saw the value after it.
+    for url in ("http://t.example/announce?", "udp://t.example:80/scrape&n=1&"):
+        for text in (url + keyed, _encoded(url + keyed)):
+            out = redact(f"x {text} end")
+            assert "PW1" not in out
+            assert out.startswith("x [REDACTED-URL]")
+            assert out.endswith(f"{REDACTED} end")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # The space or tab between key and value is kept as it was.
+        ("http://t.example/announce?password=\tFAKEPW1", f"{REDACTED_URL}\t{REDACTED}"),
+        ("http://t.example/announce?password=  FAKEPW1", f"{REDACTED_URL}  {REDACTED}"),
+        # Through a nested tracker URL whose own end is a key, raw or after a ":".
+        (
+            "http://a.example/announce?n=http://b.example/announce?passkey=http://c.example/PW1",
+            REDACTED_URL,
+        ),
+        (
+            "http://a.example/announce?n=http://b.example/announce?token: FAKEPW1",
+            f"{REDACTED_URL} {REDACTED}",
+        ),
+        # A credential key before the tracker URL masks the URL, and the value after it still is.
+        ("password=http://t.example/announce?passkey= FAKEPW1", f"password={REDACTED} {REDACTED}"),
+        ("token: http://t.example/announce?passkey= FAKEPW1", f"token: {REDACTED} {REDACTED}"),
+        ("api_key=http://t.example/announce?token: FAKEPW1", f"api_key={REDACTED} {REDACTED}"),
+        # Two in a row: the first value is not the second marker.
+        (
+            "http://a.example/announce?passkey= http://b.example/announce?password= FAKEPW2",
+            f"{REDACTED_URL} {REDACTED_URL} {REDACTED}",
+        ),
+        # A value that runs into the next marker stops at it, so that marker's value is masked.
+        (
+            "http://a.example/announce?passkey= Ahttp://b.example/announce?password= FAKEPW2",
+            f"{REDACTED_URL} {REDACTED}] {REDACTED}",
+        ),
+        # A tag's end is not a value.
+        ("<a href=http://t.example/announce?passkey=>link</a>", f"<a href={REDACTED_URL}>link</a>"),
+    ],
+)
+def test_the_value_after_a_key_at_a_tracker_urls_end_in_context(text: str, expected: str) -> None:
+    assert redact(f"x {text} end") == f"x {expected} end"
+
+
+def test_a_value_after_a_key_at_a_tracker_urls_end_after_a_marker_pass() -> None:
+    # The pass for a value after a marker and an "=" keeps the key's character too.
+    out = redact("token = Token token = http://t.example/announce?passkey= FAKEPW1 end")
+    assert "PW1" not in out
+    assert out.endswith(f" {REDACTED} end")
+
+
+def test_a_value_after_an_open_marker_a_key_masked_is_taken_whole() -> None:
+    # The key masks the tracker URL; the value after its marker is read as after any marker,
+    # backslash included, as before #216.
+    out = redact("password=http://t.example/announce?token: =FAKEPW1\\ end")
+    assert out == f"password={REDACTED} {REDACTED} end"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "0123456789abcdef0123456789abcdef:FAKEPW1",
+        "S3cr3tV4lueAbCdEf9876xyz.FAKEPW1",
+        "192.0.2.4:FAKEPW1",
+        "hunter2pwFAKEPW1",
+    ],
+)
+def test_a_value_another_pass_masked_in_part_is_masked_whole(value: str) -> None:
+    # An address, a hex or random-looking run, or a held value at its start is masked first; the
+    # rest is still the key's value.
+    with holding(HeldSecrets(["hunter2pw"])):
+        out = redact(f"x http://t.example/announce?passkey= {value} end")
+    assert out == f"x {REDACTED_URL} {REDACTED} end"
+
+
+def test_the_truncation_notice_is_not_taken_as_a_value() -> None:
+    text = "x http://t.example/announce?passkey= " + "y" * 50
+    out = redact(text, max_length=len(text) - 50)
+    assert out.endswith("…[truncated before redaction]")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # Not a credential key: what follows is read as before.
+        ("http://t.example/announce?ratingKey= 12345", "[REDACTED-URL] 12345"),
+        ("http://t.example/announce?n= plain", "[REDACTED-URL] plain"),
+        # A nested URL right after the key is masked with the tracker URL, as before.
+        ("http://t.example/announce?passkey=https://b.example/x", "[REDACTED-URL]"),
+        # A line break ends the value's search.
+        ("http://t.example/announce?passkey=\nnext line", "[REDACTED-URL]\nnext line"),
+    ],
+)
+def test_only_a_credential_keys_value_is_taken_after_a_tracker_url(
+    text: str, expected: str
+) -> None:
+    assert redact(f"x {text} end") == f"x {expected} end"
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"u": "x http://t.example/announce?passkey=", "next": "FAKEPW1"},
+        {"u": "see udp://t.example:80/announce&passkey:", "n": "plain"},
+        {"u": 'see https://t.example/scrape&passkey: x\\"', "n": "plain"},
+        {"u": "x https://t.example/announce?password=bearer<x>\\", "n": 1},
+        # After a ":" or a scheme word a URL is a value, not a nested URL that takes a backslash.
+        {"u": 'see http://t.example/announce?auth=Bearerhttp://n.example/x\\"', "n": "plain"},
+        {"u": 'see http://t.example/announce&passkey:http://n.example/x\\"', "n": "plain"},
+    ],
+)
+def test_a_key_at_a_tracker_urls_end_never_breaks_json(document: dict[str, object]) -> None:
+    # A quote or backslash after the URL is as likely the string's end or an escape as a value.
+    out = redact(json.dumps(document))
+    assert json.loads(out).keys() == document.keys()
+
+
+def test_a_quoted_value_after_a_key_at_a_tracker_urls_end_is_left_as_before() -> None:
+    # A known gap (see the module's docstring): the quote could end the string the URL is in.
+    text = 'x http://t.example/announce?password="FAKEPW1" end'
+    assert redact(text) == 'x [REDACTED-URL]"FAKEPW1" end'
 
 
 def test_an_encoded_url_after_an_encoded_bracket_is_not_read_as_nested() -> None:
@@ -635,9 +775,16 @@ def test_a_pass_that_takes_part_of_an_open_marker_leaves_no_private_character(
 ) -> None:
     # A bounded pass can stop inside an open marker; its "]" is then given, as on main.
     text = f"password={'a' * before}https://t.example/announce?x=https://h.example/KEYPART end"
-    out = redact(text, max_length=20_000)
-    assert "\ue000" not in out
-    assert "\ue000" not in redact(text, max_length=20_000, keep_marks=True)
+    for each in (
+        text,
+        text.replace("?x=https://h.example/KEYPART", "?passkey= FAKEPW1"),
+        text.replace("?x=https://h.example/KEYPART", '?token:"FAKEPW1"'),
+    ):
+        for out in (
+            redact(each, max_length=20_000),
+            redact(each, max_length=20_000, keep_marks=True),
+        ):
+            assert not set(out) & {"\ue000", "\ue001", "\ue002"}
 
 
 @pytest.mark.parametrize("before", range(2025, 2050))
