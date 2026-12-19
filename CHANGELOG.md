@@ -5,6 +5,10 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The code of conduct names the reporting paths that exist** (#236): GitHub sends a report to
+  the maintainers only for an organization's repositories, so a report goes to GitHub, and a
+  breach of the code that GitHub's rules may not cover is raised in a short issue.
+
 - **CI type-checks the website's screenshot scripts** (#230): `ui/tsconfig.site.json` checks
   `site/scripts` as strictly as the interface, against the interface's own packages, and the
   Interface job runs it (`npm run typecheck:site`).
