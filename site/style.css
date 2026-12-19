@@ -222,6 +222,27 @@ pre code {
   color: #d4d4d4;
 }
 
+.demo {
+  max-width: 64rem;
+  margin: 0 auto 2.5rem;
+}
+
+.demo-video {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 0.5rem;
+  background: #141414;
+  box-shadow: 0 1rem 2.5rem rgba(0, 0, 0, 0.35);
+}
+
+.demo figcaption {
+  max-width: 44rem;
+  margin: 0.75rem auto 0;
+  font-size: 0.9rem;
+  color: #c4c4c4;
+}
+
 .carousel {
   position: relative;
 }

@@ -16,7 +16,10 @@ on a private tracker. Fixes you approve one at a time are [next](#whats-next).
 > fixtures, never a live service, and releases have also been run against one self-hosted stack.
 > Beta testers with different setups are very welcome: see [Help](#help-and-beta-testing).
 
-<img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/site/assets/screenshots/instances-dark.png" alt="MCParr's Instances page, showing the apps it is connected to, with made-up example data." width="720">
+<img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/docs/media/demo.webp" alt="Claude Desktop answering five questions through MCParr, on example data: why an episode isn't in Plex, why its download stalled, who's waiting for it, what else is broken, and what's downloading. The waits are sped up." width="720">
+
+*A real Claude Desktop session on example data, with the waits sped up. With sound on
+[mcparr.com](https://mcparr.com).*
 
 ## What you can ask
 
