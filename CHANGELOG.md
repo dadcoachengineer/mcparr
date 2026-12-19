@@ -3,6 +3,11 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **The README links MCParr's listings:** its page on Glama, with a score badge, and its entry in
+  the official MCP Registry, where 0.4.0 is published as `io.github.dadcoachengineer/mcparr`.
+
 ## 0.4.0
 
 OpenAudible, the 22nd app, and a project website at [mcparr.com](https://mcparr.com/) with a demo
