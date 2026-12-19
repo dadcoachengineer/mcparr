@@ -99,7 +99,8 @@ _NICK_SUFFIX: Final = r"[0-9]*+"
 # redactor would have masked the whole address. The run starts at a boundary, so a long run of
 # such characters is read once, not from each of its characters (#43).
 _LOCAL_PART: Final = re.compile(
-    r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]++@(?:[A-Za-z0-9-]++\.)*+(?=" + re.escape(REDACTED) + ")"
+    r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]++@(?:[A-Za-z0-9-]++\.)*+"
+    rf"(?={re.escape(REDACTED)}|{HELD_MARK})"
 )
 # The local part and any labels before the secret are masked; the "@" and the marker stay, so
 # message() redacts a value after it ("[REDACTED] = ...") again.

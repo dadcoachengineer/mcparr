@@ -710,7 +710,9 @@ async def test_an_address_at_a_secret_host_is_masked_whole() -> None:
 @pytest.mark.parametrize(
     ("text", "secret"),
     [
-        ("a" * 400_000, "irc.example.net"),
+        # Not a hex letter, which the redactor would mask before the address step reads it.
+        ("g" * 400_000, "irc.example.net"),
+        ("g.-" * 130_000, "irc.example.net"),
         ("-b1" * 200_000 + "x", "b1"),
         ("b" + "1" * 400_000 + "x", "b"),
         ("_" * 400_000 + "x", "_"),
@@ -746,3 +748,11 @@ def test_the_address_step_leaves_the_redactor_its_context(text: str, kept: str) 
     assert kept in found
     assert "alice" not in found
     assert "hunter2xyz" not in found
+
+
+def test_an_address_at_a_held_value_is_masked_whole() -> None:
+    # The held value is marked first, so the address step reads its mark, not the marker.
+    with holding(HeldSecrets(["irc.example.net"])):
+        [found] = ab._errors("network.error", ["mail ops@irc.example.net now"], [])
+    assert "ops" not in found
+    assert "[REDACTED]@[REDACTED] now" in found
