@@ -14,11 +14,16 @@ per resource; these requests need ``read`` on config, irc, filters and releases:
 This is why PRD rule R1 exists: no filter test (``POST /api/filters/external/test``), no indexer or
 download client test, no IRC command, restart or announce, and no release retry is on the list.
 Never returned: an IRC network's server, port, password, nick, NickServ account, invite command,
-bouncer or proxy. A connection error's text, which autobrr builds from them, has each of their
-values removed (an invite command also word by word) and anything shaped like a host name masked;
-a port number in it stays; a filter's external filters (an exec
-command, a webhook's data and headers) and notifications; an action's download client and
-settings; a release's ``download_url`` and ``info_url`` (each can hold a passkey) and torrent ids.
+bouncer or proxy; a filter's external filters (an exec command, a webhook's data and headers) and
+notifications; an action's download client and settings; a release's ``download_url`` and
+``info_url`` (each can hold a passkey) and torrent ids.
+
+A connection error's text, which autobrr builds from a network's fields, has each of their values
+removed: an invite command also word by word, and a value under four characters only as a word or
+with digits after it (an alternative nick such as ``bob2``; a value of digits alone only as a word,
+so a port's digits stay). An e-mail address at such a value, or
+at a host under it, is masked whole, and anything shaped like a host name is masked, though not its
+port number.
 """
 
 from __future__ import annotations
@@ -52,7 +57,13 @@ from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.fence import clean_text
-from mcparr.safety.redact import HELD_MARK, REDACTED, mark_room, redact, scrub_held
+from mcparr.safety.redact import (
+    HELD_MARK,
+    REDACTED,
+    mark_room,
+    redact,
+    scrub_held,
+)
 from mcparr.tools.registry import ToolContext, ToolItem, ToolSpec
 
 KIND: Final = "autobrr"
@@ -78,6 +89,22 @@ _NESTED_SECRETS: Final = {
 # verbs, not secrets, and are left in the text.
 _INVITE_SPLIT: Final = re.compile(r"[\s;,]+")
 _IRC_VERBS: Final = frozenset({"privmsg", "notice", "msg", "/msg", "invite", "!invite"})
+# Digits that may follow a short value that is a nick, as in an alternative nick (``bob2``): the
+# value is found before them, and they stay. A ``_`` or other mark after it (``bob_0``, irc-go's
+# retry of a taken nick) already ends a word. Not for a value of digits alone, which would then be
+# found at the start of a port number. Digits only: a match starts after a character that is no
+# letter or digit, so no run is read again from a second start, whatever the value (#43).
+_NICK_SUFFIX: Final = r"[0-9]*+"
+# The local part of an e-mail address at a secret, or at a host under it: masked with it, as the
+# redactor would have masked the whole address. The run starts at a boundary, so a long run of
+# such characters is read once, not from each of its characters (#43).
+_LOCAL_PART: Final = re.compile(
+    r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]++@(?:[A-Za-z0-9-]++\.)*+"
+    rf"(?={re.escape(REDACTED)}|{HELD_MARK})"
+)
+# The local part and any labels before the secret are masked; the "@" and the marker stay, so
+# message() redacts a value after it ("[REDACTED] = ...") again.
+_LOCAL_PART_MASK: Final = REDACTED + "@"
 
 SCHEMA: Final = KindSchema(
     name=KIND,
@@ -137,7 +164,8 @@ def _scrub(value: str, secrets: Iterable[str]) -> str:
     for secret in secrets:
         pattern = re.escape(secret)
         if len(secret) < 4:
-            pattern = rf"(?<![A-Za-z0-9]){pattern}(?![A-Za-z0-9])"
+            suffix = "" if secret.isdigit() else _NICK_SUFFIX
+            pattern = rf"(?<![A-Za-z0-9]){pattern}(?={suffix}(?![A-Za-z0-9]))"
         value = re.sub(pattern, REDACTED, value, flags=re.IGNORECASE)
     return value
 
@@ -152,15 +180,21 @@ def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]
     # In this order: the credentials MCParr holds, before anything changes the text; invisible
     # characters out, so none can split a secret; each secret out of the raw text, whole,
     # whatever its shape (a proxy URL); then the redactor (held values again, as cleaned), so an
-    # address or a URL is masked whole before a host name in it is; then what still looks like a
-    # host name.
+    # address or a URL is masked whole before a host name in it is; then the local part of an
+    # address at a secret, on text the redactor has cut to its limit, with the "@" and the marker
+    # left for message() to read again (a value after "="); then what still looks like a host
+    # name.
     found = (
         message(
             KIND,
             field,
             # message() redacts again, which turns the held values' marks into the marker.
             _HOST.sub(
-                REDACTED_HOST, redact(_scrub(clean_text(scrub_held(v)), secrets), keep_marks=True)
+                REDACTED_HOST,
+                _LOCAL_PART.sub(
+                    _LOCAL_PART_MASK,
+                    redact(_scrub(clean_text(scrub_held(v)), secrets), keep_marks=True),
+                ),
             ),
         )
         for v in texts
