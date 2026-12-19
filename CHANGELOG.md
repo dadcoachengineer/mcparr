@@ -5,6 +5,13 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The login limits are tighter, and a dual-stack proxy is trusted** (#15, #25). A login that
+  succeeds now takes back only its own attempt, so the address's earlier failures still count; a
+  right setup token with a refused password no longer counts as a failure. A peer reached as
+  `::ffff:` plus an IPv4 address is matched against IPv4 `trusted_proxies` as well as IPv6 ones,
+  so its `X-Forwarded-For` is read. A request body must arrive within 10 seconds (408). A new
+  bearer token is written over the credential file as it is after the password check, so a change
+  saved meanwhile is kept. The README says how an `X-Forwarded-For` entry with a port is read.
 - **`autobrr_irc` finds a short nick with digits after it** (#43). A nick under four characters
   was removed from a connection error only as a whole word, so an alternative nick such as `bob12`
   kept it; `bob_0` was already found. It is now found when digits follow it; the digits stay, and a

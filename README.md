@@ -131,14 +131,22 @@ Passwords are 12 to 1024 characters and are stored as Argon2id hashes. A session
 without use, or a week after login. After five failed logins (or wrong setup tokens) from one
 address within 15 minutes, that address waits. After 30 from all addresses together, every
 address that has failed waits too; an address with no failures still gets its attempt, so
-failures from elsewhere cannot lock the administrator out. An IPv6 client counts by its /64.
+failures from elsewhere cannot lock the administrator out. A login that succeeds takes back only
+its own attempt: the address's earlier failures still count. On the setup page a wrong token
+counts, and a right one with a password that is refused does not. An IPv6 client counts by its
+/64, and an IPv4 client reached over IPv6 (`::ffff:192.0.2.5`) by its IPv4 address. A request
+body sent to the interface's API, a login's or any other, that has not arrived within 10 seconds
+is refused (408).
 A refused login, setup token or password confirmation is written to MCParr's log at most once a
 minute for each of the three, and the next such line counts the ones in between (#12).
 
 Behind a reverse proxy MCParr sees only the proxy's address, so every client would share one
 limit. List the proxy in `server.trusted_proxies` (addresses or networks, such as
 `["192.0.2.10"]`), and MCParr counts the nearest `X-Forwarded-For` address that is not itself a
-trusted proxy. Without that setting the header is ignored, because any client can send it.
+trusted proxy. A proxy that reaches MCParr's dual-stack socket as `::ffff:192.0.2.10` matches an
+entry in either form. The header is read from the nearest entry back; an entry that is not a plain address,
+such as `192.0.2.5:4711` with a port, ends the search, and the last address read counts, which may
+be the proxy's own. Without that setting the header is ignored, because any client can send it.
 
 ### Instances in the interface
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,7 @@ from mcparr.credentials import (
     read_credential_file,
     save_credential_file,
 )
-from mcparr.web import api
+from mcparr.web import api, auth
 
 pytestmark = pytest.mark.anyio
 
@@ -221,6 +222,64 @@ async def test_a_new_token_is_shown_once_and_kept_as_a_hash(site: Site) -> None:
     assert listed["token_set"] is True
     assert new not in str(listed)
     assert new not in (site.data_dir / "credentials.json").read_text()
+
+
+async def test_a_new_token_keeps_a_change_written_while_the_password_is_checked(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #25: the file is read again after the password check, the slow step.
+    checked = auth.login_matches
+
+    def meanwhile(*args: Any) -> bool:
+        path = site.data_dir / CREDENTIAL_FILE
+        current = read_credential_file(path)
+        save_credential_file(
+            site.data_dir,
+            dataclasses.replace(current, stored={"other": {"api_key": "fake-api-key-0000"}}),
+        )
+        return checked(*args)
+
+    async with site.client() as c:
+        monkeypatch.setattr(auth, "login_matches", meanwhile)
+        response = await c.post("/api/v1/settings/token", json={"password": PASSWORD})
+    assert response.status_code == 200
+    credentials = read_credential_file(site.data_dir / CREDENTIAL_FILE)
+    assert credentials.stored == {"other": {"api_key": "fake-api-key-0000"}}
+    assert credentials.mcp_token_matches(response.json()["token"])
+
+
+async def test_a_new_token_is_refused_when_the_file_breaks_meanwhile(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checked = auth.login_matches
+
+    def meanwhile(*args: Any) -> bool:
+        (site.data_dir / CREDENTIAL_FILE).write_text("{not json")
+        return checked(*args)
+
+    async with site.client() as c:
+        monkeypatch.setattr(auth, "login_matches", meanwhile)
+        response = await c.post("/api/v1/settings/token", json={"password": PASSWORD})
+    assert response.status_code == 409
+    assert "fix the credential file first" in response.json()["error"]
+    assert (site.data_dir / CREDENTIAL_FILE).read_text() == "{not json"
+
+
+async def test_a_new_token_is_refused_when_the_file_goes_meanwhile(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A new file would hold a new install secret, which resets every stored login rejection (R1).
+    checked = auth.login_matches
+
+    def meanwhile(*args: Any) -> bool:
+        (site.data_dir / CREDENTIAL_FILE).unlink()
+        return checked(*args)
+
+    async with site.client() as c:
+        monkeypatch.setattr(auth, "login_matches", meanwhile)
+        response = await c.post("/api/v1/settings/token", json={"password": PASSWORD})
+    assert response.status_code == 409
+    assert not (site.data_dir / CREDENTIAL_FILE).exists()
 
 
 # --- the login ----------------------------------------------------------------------------------

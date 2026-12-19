@@ -219,7 +219,8 @@ class RateLimiter:
     """Counts failures in a sliding window, per client and overall, in this process.
 
     An attempt is reserved before the password or token is checked and counts as a failure until
-    :meth:`succeeded` refunds it, so attempts sent in parallel cannot all pass one check. The
+    :meth:`succeeded` refunds it, so attempts sent in parallel cannot all pass one check. A success
+    refunds only its own attempt: the client's earlier failures still count (#15). The
     overall limit holds back only clients that have failed already: a client with a clean record
     always gets its attempt, so failures from elsewhere cannot lock the administrator out.
     """
@@ -262,8 +263,13 @@ class RateLimiter:
             return 0
 
     def succeeded(self, client: str) -> None:
-        """Refund ``client``'s attempts: it proved it holds the secret."""
+        """Refund the attempt that succeeded, ``client``'s latest. Its earlier failures still
+        count, so a client sharing an address with the administrator gets no fresh guesses each
+        time the administrator logs in (#15)."""
         with self._lock:
-            for stamp in self._failures.pop(client, []):
-                if stamp in self._all:
-                    self._all.remove(stamp)
+            mine = self._failures.get(client)
+            if not mine:
+                return
+            stamp = mine.pop()
+            if stamp in self._all:
+                self._all.remove(stamp)

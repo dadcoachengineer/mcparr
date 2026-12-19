@@ -94,6 +94,33 @@ def test_the_rate_limiter_window() -> None:
     assert limiter.reserve("c", now=112) == 0
 
 
+def test_a_success_refunds_only_its_own_attempt() -> None:
+    # #15: a client sharing an address with the administrator gets no fresh guesses each time the
+    # administrator logs in.
+    limiter = auth.RateLimiter(per_client=3, overall=30, window_seconds=100)
+    assert limiter.reserve("a", now=0) == 0
+    assert limiter.reserve("a", now=1) == 0
+    assert limiter.reserve("a", now=2) == 0  # this one succeeds
+    limiter.succeeded("a")
+    assert limiter.reserve("a", now=3) == 0
+    assert limiter.reserve("a", now=4) == 97  # the two failures still count
+    limiter.succeeded("nobody")  # no attempt to refund: nothing changes
+    assert limiter.reserve("b", now=5) == 0
+    limiter.succeeded("b")
+    limiter.succeeded("b")  # a second refund finds nothing
+    for n in range(3):
+        assert limiter.reserve("b", now=6 + n) == 0
+
+
+def test_a_success_also_frees_its_place_in_the_overall_count() -> None:
+    limiter = auth.RateLimiter(per_client=10, overall=2, window_seconds=100)
+    assert limiter.reserve("admin", now=0) == 0
+    limiter.succeeded("admin")
+    assert limiter.reserve("b", now=1) == 0
+    assert limiter.reserve("b", now=2) == 0  # the administrator's login took no place
+    assert limiter.reserve("b", now=3) == 99  # now the overall count is full
+
+
 # --- the CLI and the server's start -------------------------------------------------------------
 
 
