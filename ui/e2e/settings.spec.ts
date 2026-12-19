@@ -71,12 +71,30 @@ test("a new port is saved for the next restart, and says so", async ({ page }) =
   await expect(page.getByRole("status")).toContainText("applies when MCParr restarts");
   await expect.poll(configText).toMatch(/port: 9800/);
   await expect(page.getByRole("form", { name: "Server" })).toHaveAttribute("aria-busy", "false");
+  // A fresh read ends the notice that confirmed the save (#31).
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByText("applies when MCParr restarts")).toBeHidden();
   // Still served where it started; put it back.
   const again = page.getByRole("form", { name: "Server" });
   await again.getByLabel("Port").fill("9799");
   await saveServer(again, PASSWORD);
   await expect.poll(configText).toMatch(/port: 9799/);
   await expect(page.getByRole("form", { name: "Server" })).toHaveAttribute("aria-busy", "false");
+});
+
+test("a space added to the bind address is no change that needs a restart", async ({ page }) => {
+  // #31: the notice compared the text, so a space alone said a restart was needed.
+  const form = await general(page);
+  const bind = form.getByLabel("Bind address");
+  await bind.fill(`${await bind.inputValue()} `);
+  await form.getByLabel("Keep activity (days)").fill("31");
+  const saved = page.waitForResponse(
+    (response) => response.request().method() === "PUT" && response.ok(),
+  );
+  await saveServer(form, PASSWORD);
+  await saved;
+  await expect(page.getByRole("form", { name: "Server" })).toHaveAttribute("aria-busy", "false");
+  await expect(page.getByText("applies when MCParr restarts")).toBeHidden();
 });
 
 test("a bad number is refused in the form, and nothing is sent", async ({ page }) => {
@@ -206,6 +224,39 @@ test("an untouched field is sent back as loaded, and an environment list is read
     revision: "r1",
     server: { ...server, log_retention_days: 21, changed_credentials_held_days: 7 },
     password: PASSWORD,
+  });
+});
+
+test("a copy the browser refuses says so", async ({ page }) => {
+  // #31: a refused clipboard write was an unhandled rejection, and the button said nothing.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: () => Promise.reject(new Error("denied")) },
+    });
+  });
+  await general(page);
+  const form = page.getByRole("form", { name: "Bearer token" });
+  await form.getByLabel("Your password").fill(PASSWORD);
+  await form.getByRole("button", { name: "Make a new token" }).click();
+  await expect(form.getByLabel("New bearer token")).toBeVisible();
+  await form.getByRole("button", { name: "Copy" }).click();
+  await expect(form.getByRole("button", { name: "Copy failed" })).toBeVisible();
+});
+
+test.describe("in a locale that joins the date and time its own way", () => {
+  test.use({ locale: "ja-JP", timezoneId: "UTC" });
+
+  test("the default formats show them as the locale does", async ({ page }) => {
+    // #31: the date and time were joined with ", ", which ja-JP does not use.
+    await logIn(page);
+    await page.getByRole("link", { name: "UI" }).click();
+    await expect(page.getByLabel("Example time")).toHaveText(
+      /^\d{4}\/\d{1,2}\/\d{1,2} \d{1,2}:\d{2}:\d{2}$/,
+    );
+    await page.getByLabel("Time format").selectOption("24h");
+    await expect(page.getByLabel("Example time")).toHaveText(
+      /^\d{4}\/\d{1,2}\/\d{1,2}, \d{2}:\d{2}:\d{2}$/,
+    );
   });
 });
 

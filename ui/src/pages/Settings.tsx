@@ -145,6 +145,8 @@ export function GeneralSettingsPage({
     try {
       setLoaded(await generalSettings());
       setError(null);
+      // The notice confirms a save on this page; a fresh read shows the settings as stored (#31).
+      setRestartPending(false);
     } catch (caught) {
       setError(describeError(caught));
     }
@@ -256,8 +258,12 @@ function ServerForm({
       setError(invalid instanceof Error ? invalid.message : String(invalid));
       return;
     }
+    // A restart is needed when a value sent differs from the one loaded, not when its text does
+    // (a space added to the bind address is no change) (#31).
     const needsRestart = restart.some(
-      (field) => draft[field as keyof Draft] !== initial[field as keyof Draft],
+      (field) =>
+        JSON.stringify(next[field as keyof ServerSettings]) !==
+        JSON.stringify(server[field as keyof ServerSettings]),
     );
     setBusy(true);
     setError(null);
@@ -436,7 +442,7 @@ function TokenForm({ tokenSet }: { tokenSet: boolean }): ReactNode {
   const [password, setPassword] = useState("");
   const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"no" | "yes" | "failed">("no");
   const [busy, setBusy] = useState(false);
   const heading = useId();
 
@@ -450,7 +456,7 @@ function TokenForm({ tokenSet }: { tokenSet: boolean }): ReactNode {
     setError(null);
     try {
       setToken((await newBearerToken(password)).token);
-      setCopied(false);
+      setCopied("no");
     } catch (caught) {
       setError(refusal(caught));
     } finally {
@@ -475,10 +481,15 @@ function TokenForm({ tokenSet }: { tokenSet: boolean }): ReactNode {
           {clipboard && (
             <button
               type="button"
-              onClick={() => void navigator.clipboard.writeText(token).then(() => setCopied(true))}
+              onClick={() =>
+                void navigator.clipboard.writeText(token).then(
+                  () => setCopied("yes"),
+                  () => setCopied("failed"),
+                )
+              }
             >
               <Copy size={16} aria-hidden />
-              {copied ? "Copied" : "Copy"}
+              {{ no: "Copy", yes: "Copied", failed: "Copy failed" }[copied]}
             </button>
           )}
         </div>
