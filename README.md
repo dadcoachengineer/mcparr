@@ -41,7 +41,14 @@ Tools page.
 
 ## Quickstart
 
-**1. Run it.** With Docker Compose, on the machine your assistant runs on:
+**1. Run it.** With Docker Compose, on the machine your assistant runs on. The image runs as user
+`10001`, so first make its data directory, owned by that user:
+
+```sh
+mkdir mcparr && sudo chown 10001:10001 mcparr
+```
+
+Then this `compose.yaml`, and `docker compose up -d`:
 
 ```yaml
 services:
@@ -55,12 +62,18 @@ services:
       - ./mcparr:/config
 ```
 
-The directory `./mcparr` must be writable by user `10001`, which the image runs as. To reach MCParr
-from another machine, see [the container image](#the-container-image) for the Host and Origin
-allowlists.
+The `container_name` is what step 4 uses to reach the container. To reach MCParr from another
+machine, see [the container image](#the-container-image) for the Host and Origin allowlists.
 
-**2. Sign in.** Open `http://localhost:9797`. On the first start, the one-time setup token is in the
-file `./mcparr/setup-token`; enter it and choose the administrator's password.
+**2. Sign in.** Open `http://localhost:9797`. On the first start, MCParr writes a one-time setup
+token, readable only by its own user:
+
+```sh
+docker exec mcparr cat /config/setup-token
+```
+
+Enter it and choose the administrator's password. (Or create the administrator in a terminal, with
+`docker exec -it mcparr mcparr admin create`.)
 
 **3. Add your apps.** On the Instances page, **Add instance** lists the apps MCParr reads. Give each
 one its address and its API key or other credential; **Test** checks the address and the key with
@@ -97,6 +110,7 @@ credential file and never shown again.
 
   The stdio process runs in the container beside the server and shares its data directory. Without
   Docker, use `"command": "uvx"` and `"args": ["mcparr", "--data-dir", "/path/to/mcparr", "--stdio"]`.
+  If Claude Desktop cannot find `docker` or `uvx`, give the command's full path (`which docker`).
   ([Connecting local servers to Claude Desktop](https://modelcontextprotocol.io/quickstart/user))
 
 - **Any other MCP client** that speaks Streamable HTTP: the endpoint is `/mcp`, with the header
