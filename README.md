@@ -16,11 +16,12 @@ download. That makes it safe for users of private trackers, where an automated s
 torrent has consequences for the account. Named actions, each confirmed by a person and logged, are
 the planned next step: see [From diagnosis to action](#from-diagnosis-to-action).
 
-> **Status: pre-alpha.** Every service in [`docs/PRD.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/PRD.md) section 11 is built except
+> **Status: public beta.** Every service in [`docs/PRD.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/PRD.md) section 11 is built except
 > OpenAudible, along with the web interface and the [container image](#the-container-image). Its
 > tests run against recorded and hand-built fixtures, never a live service. Releases have also
 > been run against one self-hosted stack; what that found is fixed or tracked in the
-> [issues](https://github.com/dadcoachengineer/mcparr/issues). Releases are published as the
+> [issues](https://github.com/dadcoachengineer/mcparr/issues); [beta testers](#help-and-beta-testing)
+> with other stacks are welcome. Releases are published as the
 > container image and to PyPI; each has a GitHub Release with its notes, which are also in
 > [`CHANGELOG.md`](https://github.com/dadcoachengineer/mcparr/blob/main/CHANGELOG.md).
 
