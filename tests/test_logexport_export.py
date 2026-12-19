@@ -8,6 +8,7 @@ import json
 import socket
 import ssl
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,13 @@ from mcparr.applog import configure_logging
 from mcparr.config import LogDestination
 from mcparr.db import ActivityEntry, Database
 from mcparr.health import Health, Severity
-from mcparr.logexport.exporter import LEASE_HEALTH_KEY, Exporter, health_keys, send_probe
+from mcparr.logexport.exporter import (
+    LEASE_HEALTH_KEY,
+    LEASE_SECONDS,
+    Exporter,
+    health_keys,
+    send_probe,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -267,6 +274,24 @@ async def test_only_one_server_exports(db: Database) -> None:
         await until(lambda: len(collected.lines()) == 4)
         second.scope.cancel()
     assert messages(collected.lines()) == ["one", "two", "three", "four"]
+
+
+async def test_places_are_forgotten_again_after_the_lease_comes_back(db: Database) -> None:
+    # #35: with its streams unchanged, a server that lost the lease and took it back skipped the
+    # delete, so a place another server left (for a destination since switched off) stayed.
+    async with tcp_collector() as collected, anyio.create_task_group() as group:
+        running = await start(group, db, [dest(collected.port)], Health())
+        await until(lambda: db.export_cursors("collector") != {})
+        await anyio.sleep(0.1)
+        # Taken as by a server whose clock is past this one's lease: this one loses it.
+        later = time.time() + LEASE_SECONDS + 1
+        assert db.take_export_lease("other-server", now=later, seconds=1)
+        await anyio.sleep(0.2)
+        db.save_export_cursor("left-by-other", "app", 5)
+        db.release_export_lease("other-server")
+        await until(lambda: db.export_cursors("left-by-other") == {})
+        running.scope.cancel()
+    assert db.export_cursors("collector") != {}
 
 
 async def test_a_destination_switched_off_or_changed_is_followed(db: Database) -> None:
