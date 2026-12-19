@@ -28,9 +28,9 @@ it that you would not want seen.
 
 ## What happens
 
-The maintainers review each report they receive and may edit, hide or remove content, lock a thread, or block
-someone from the repository, temporarily or for good, depending on what happened. Someone who is
-asked to stop is expected to stop at once.
+The maintainers review each report they receive and may edit, hide or remove content, lock a
+thread, or block someone from the repository, temporarily or for good, depending on what happened.
+Someone who is asked to stop is expected to stop at once.
 
 This code applies in the repository's spaces on GitHub, and wherever someone represents the
 project.
