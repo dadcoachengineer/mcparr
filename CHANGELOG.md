@@ -5,6 +5,11 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A container for the website** (#223): `site/Dockerfile` serves the page with an unprivileged
+  nginx, pinned by digest, on a read-only root filesystem, with a Content-Security-Policy that
+  allows no script and nothing from elsewhere. CI builds it and checks the page, its assets, a
+  404 and the headers with `scripts/smoke_site.sh`.
+
 - **The Quickstart runs the current release** (#239, from the 0.3.0 field test): the compose
   files in the README and on the site named the `0.2` image, which is 0.2.7, without the fix for
   #216; they name `0.3` now, and a test fails when an image tag in any document but this

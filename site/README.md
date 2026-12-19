@@ -18,6 +18,33 @@ python3 -m http.server --bind 127.0.0.1 -d site
 
 then open <http://127.0.0.1:8000/>. The page follows the system's light or dark setting.
 
+## Serving it
+
+`Dockerfile` builds an image that serves the page with an unprivileged nginx on port 8080: static
+files only, with a Content-Security-Policy that allows no script and nothing from elsewhere, and
+no version in its `Server` header. From the repository's root, at the release you want:
+
+```sh
+docker build -t mcparr-site site
+```
+
+```yaml
+services:
+  mcparr-site:
+    image: mcparr-site
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    ports:
+      - "127.0.0.1:8080:8080"
+```
+
+It speaks plain HTTP: put it behind the reverse proxy or tunnel that holds the public name and its
+TLS certificate. On a read-only root filesystem, the base image's start-up script notes that it
+cannot modify `default.conf` to add IPv6; that is expected, and the page is served over IPv4. Rebuild it to publish a new version of the page. CI builds the image and runs
+`scripts/smoke_site.sh` on it.
+
 ## Keeping it true
 
 Every claim on the page comes from `README.md`, `docs/PRD.md` or the source. When they change, check
