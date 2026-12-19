@@ -191,6 +191,10 @@ def test_long_input_is_cut_before_redaction() -> None:
         '"password": "' + "a" * 200_000,
         "::" * 100_000,
         "eyJ" + "a" * 200_000,
+        "http://t/announce?n=" + "http://x=" * 40_000,
+        "http://announce=" * 40_000,
+        "http%3A%2F%2Ft%2Fannounce%3Fn%3D" + "http%3A%2F%2Fx%3D" * 20_000,
+        ("http://t/announce?n=http://" + "a" * 3000 + " ") * 100,
     ],
 )
 def test_redaction_time_is_linear_on_hostile_input(text: str) -> None:
@@ -239,6 +243,52 @@ def test_a_joined_list_still_keeps_a_plain_url_after_a_tracker_url(joiner: str) 
     out = redact(f"https://t1.example/announce{joiner}https://docs.example/page")
     assert out.startswith("[REDACTED-URL]")
     assert out.endswith("https://docs.example/page")
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        # A secret's shape where a 2048-character cap would have fallen (#4).
+        "a" * 2030 + "&password=FAKEPASSWORD",
+        "a" * 2040 + "/0123456789abcdef0123456789abcdef01234567",
+        "a" * 2045 + "/ops@mail.example.com",
+    ],
+)
+@pytest.mark.parametrize("nested", [True, False])
+def test_a_long_tracker_url_is_redacted_to_its_end(rest: str, nested: bool) -> None:
+    url = "http://t.example/announce?" + ("next=http://b.example/" if nested else "")
+    out = redact(f"x {url}{rest} end", max_length=10_000)
+    assert out == "x [REDACTED-URL] end"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "http%3A%2F%2Ft.example%2Fannounce%3Fn%3Dhttp%3A%2F%2Fb.example%2F%3Fm%3D"
+        "http%3A%2F%2Fc.example%2FKEYPART",
+        "http%3A%2F%2Ft.example%2Fannounce%3fn%3dhttp%3A%2F%2Fb.example%2FKEYPART",
+    ],
+)
+def test_an_encoded_nested_url_is_redacted_deep_and_in_lower_case(text: str) -> None:
+    assert redact(f"x {text} end") == "x [REDACTED-URL] end"
+
+
+@pytest.mark.parametrize("nested", [True, False])
+def test_a_long_encoded_tracker_url_is_redacted_to_its_end(nested: bool) -> None:
+    url = "http%3A%2F%2Ft.example%2Fannounce%3F" + (
+        "next%3Dhttp%3A%2F%2Fb.example%2F" if nested else ""
+    )
+    out = redact(f"x {url}{'a' * 2030}%26password%3DFAKEPASSWORD end", max_length=10_000)
+    assert out == "x [REDACTED-URL] end"
+
+
+def test_nested_urls_are_taken_eight_deep() -> None:
+    chain = "".join(f"n=http://h{depth}.example/?" for depth in range(8))
+    assert redact(f"x http://t.example/announce?{chain}KEYPART end") == "x [REDACTED-URL] end"
+    deeper = chain + "n=http://h8.example/KEYPART"
+    assert redact(f"x http://t.example/announce?{deeper} end").endswith(
+        "http://h8.example/KEYPART end"
+    )
 
 
 def test_an_encoded_joined_list_keeps_a_plain_url_after_a_tracker_url() -> None:

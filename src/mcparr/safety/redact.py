@@ -31,9 +31,9 @@ lines, error bodies). It replaces, in this order:
 10. a value after a marker and an ``=`` (``[REDACTED] = x``), which a scheme word that took a
     key's name as its value leaves behind.
 
-Every pattern is bounded, so redaction takes time linear in the input, and input longer than
-``max_length`` is cut first. It over-redacts rather than under-redacts: it is a backstop, not a
-parser. Known gaps, which structured projection (not this redactor) must cover:
+Every pattern is bounded or possessive, so redaction takes time linear in the input, and input
+longer than ``max_length`` is cut first. It over-redacts rather than under-redacts: it is a
+backstop, not a parser. Known gaps, which structured projection (not this redactor) must cover:
 
 - an unquoted number as a JSON credential value;
 - a credential in its own argv element (``"--apikey", "x"``);
@@ -43,7 +43,9 @@ parser. Known gaps, which structured projection (not this redactor) must cover:
 - double-encoded URLs, short base64 and PEM bodies;
 - a passkey in a URL that is not an announce URL, unless it is hex or random-looking;
 - an announce URL with more than 2048 characters before ``announce`` or ``scrape``, which is not
-  found as one (each span is bounded, so the time stays linear); its parts are still redacted by
+  found as one (the search for the word is bounded, so the time stays linear); its parts are still
+  redacted by shape;
+- a URL nested more than eight deep in a tracker URL's query, which is left to be redacted by
   shape.
 """
 
@@ -135,14 +137,17 @@ _URL_USERINFO: Final = re.compile(
 _SCHEME: Final = r"(?:https?|udp|wss?)"
 _URL_CHAR: Final = rf"""(?:(?!{_SCHEME}://)[^\s"'<>])"""
 _URL_CHAR_ENCODED: Final = rf"""(?:(?!{_SCHEME}%3A%2F%2F)[^\s"'<>&])"""
+# After ``announce``, the rest of the URL and each nested URL are read to their end, possessively:
+# a cap there would cut a secret's shape in two and leave its tail (#4). A span stops at every
+# scheme and takes nothing back, so each character is read once.
 _TRACKER_URL: Final = re.compile(
-    rf"(?i){_SCHEME}://{_URL_CHAR}{{0,2048}}?(?:announce|scrape){_URL_CHAR}{{0,2048}}"
-    rf"(?:(?<==){_SCHEME}://{_URL_CHAR}{{0,2048}}){{0,8}}"
+    rf"(?i){_SCHEME}://{_URL_CHAR}{{0,2048}}?(?:announce|scrape){_URL_CHAR}*+"
+    rf"(?:(?<==){_SCHEME}://{_URL_CHAR}*+){{0,8}}"
 )
 _TRACKER_URL_ENCODED: Final = re.compile(
     rf"(?i){_SCHEME}%3A%2F%2F{_URL_CHAR_ENCODED}{{0,2048}}?(?:announce|scrape)"
-    rf"{_URL_CHAR_ENCODED}{{0,2048}}"
-    rf"(?:(?<=%3[Dd]){_SCHEME}%3A%2F%2F{_URL_CHAR_ENCODED}{{0,2048}}){{0,8}}"
+    rf"{_URL_CHAR_ENCODED}*+"
+    rf"(?:(?<=%3D){_SCHEME}%3A%2F%2F{_URL_CHAR_ENCODED}*+){{0,8}}"
 )
 _JWT: Final = re.compile(
     r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,4096}\.[A-Za-z0-9_-]{8,4096}"
