@@ -1,0 +1,525 @@
+/* MCParr's website. Its colours are the web interface's own (ui/src/styles.css); system fonts
+   only, nothing loaded from elsewhere. Dark by default, light when the system asks for it. */
+
+:root {
+  color-scheme: dark light;
+  --brand: #14b8a6;
+  --brand-text: #2dd4bf;
+  --bg: #202020;
+  --band: #262626;
+  --surface: #2b2b2b;
+  --border: #3d3d3d;
+  --text: #cccccc;
+  --text-strong: #eeeeee;
+  --muted: #a0a2a3;
+  --link: #62a0ee;
+  --primary: #2f6dbf;
+  --primary-hover: #285fa8;
+  --on-primary: #ffffff;
+  --code-bg: #1a1a1a;
+  --focus: #66afe9;
+  --header: #2a2a2a;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --brand-text: #0f766e;
+    --bg: #f5f7fa;
+    --band: #ffffff;
+    --surface: #ffffff;
+    --border: #e1e4e8;
+    --text: #3d3e40;
+    --text-strong: #1f2021;
+    --muted: #5c5e60;
+    --link: #2a65b3;
+    --code-bg: #f1f3f6;
+    --focus: #3e85de;
+    --header: #3a3f51;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 4.5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 1.0625rem;
+  line-height: 1.6;
+}
+
+a {
+  color: var(--link);
+}
+
+a:focus-visible,
+.button:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+code,
+pre {
+  font-family: var(--mono);
+  font-size: 0.875em;
+}
+
+code {
+  background: var(--code-bg);
+  border-radius: 4px;
+  padding: 0.1em 0.35em;
+  overflow-wrap: anywhere;
+}
+
+pre {
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 1rem;
+  overflow-x: auto;
+  line-height: 1.45;
+}
+
+pre code {
+  background: none;
+  padding: 0;
+  overflow-wrap: normal;
+}
+
+h1,
+h2,
+h3 {
+  color: var(--text-strong);
+  line-height: 1.2;
+}
+
+h2 {
+  font-size: clamp(1.6rem, 3vw, 2.1rem);
+  margin: 0 0 0.75rem;
+}
+
+h3 {
+  font-size: 1.1rem;
+  margin: 0 0 0.5rem;
+}
+
+.wrap {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 0 1.25rem;
+}
+
+.skip {
+  position: absolute;
+  left: -999px;
+  top: 0.5rem;
+  background: var(--primary);
+  color: var(--on-primary);
+  padding: 0.5rem 1rem;
+  z-index: 10;
+}
+
+.skip:focus {
+  left: 0.5rem;
+}
+
+/* The header stays dark in both schemes, as the interface's does. */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--header);
+  border-bottom: 1px solid rgb(0 0 0 / 30%);
+}
+
+.topbar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 3.75rem;
+  flex-wrap: wrap;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: #eeeeee;
+  font-weight: 700;
+  font-size: 1.2rem;
+  text-decoration: none;
+}
+
+.topbar nav ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.topbar nav a {
+  color: #e1e2e3;
+  text-decoration: none;
+  font-size: 0.95rem;
+}
+
+.topbar nav a:hover {
+  color: #5eead4;
+}
+
+section {
+  padding: 4rem 0;
+}
+
+section section,
+.group,
+.rules li,
+.steps > section {
+  padding: 0;
+}
+
+.band {
+  background: var(--band);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.hero {
+  padding: 5rem 0 4rem;
+  text-align: center;
+}
+
+.hero-inner {
+  max-width: 48rem;
+}
+
+.hero-mark {
+  display: block;
+  margin: 0 auto 1.5rem;
+}
+
+.hero h1 {
+  font-size: clamp(2.4rem, 6vw, 3.75rem);
+  letter-spacing: -0.02em;
+  margin: 0 0 1.25rem;
+}
+
+.lede {
+  font-size: 1.25rem;
+  color: var(--text-strong);
+  margin: 0 0 0.75rem;
+}
+
+.lede-sub {
+  font-size: 1.1rem;
+  color: var(--brand-text);
+  font-weight: 600;
+  margin: 0 0 2rem;
+}
+
+.actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 0 0 1.5rem;
+}
+
+.button {
+  display: inline-block;
+  padding: 0.7rem 1.4rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-strong);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.button:hover {
+  border-color: var(--brand);
+}
+
+.button.primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-primary);
+}
+
+.button.primary:hover {
+  background: var(--primary-hover);
+}
+
+.status {
+  color: var(--muted);
+  font-size: 0.95rem;
+  margin: 0;
+}
+
+.section-lede {
+  max-width: 50rem;
+  margin: 0 0 2rem;
+}
+
+.note {
+  max-width: 50rem;
+  color: var(--muted);
+  font-size: 0.95rem;
+  margin: 2rem 0 0;
+}
+
+/* Services */
+.groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
+  gap: 1.25rem;
+}
+
+.group {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--brand);
+  border-radius: 6px;
+  padding: 1.1rem 1.25rem 1.25rem;
+}
+
+.group dl {
+  margin: 0;
+}
+
+.group dt {
+  color: var(--text-strong);
+  font-weight: 600;
+  margin-top: 0.75rem;
+}
+
+.group dt:first-child {
+  margin-top: 0;
+}
+
+.group dd {
+  margin: 0.2rem 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+  line-height: 1.9;
+}
+
+.also {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 0.9rem;
+}
+
+/* Rules */
+.rules {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr));
+  gap: 1.25rem;
+}
+
+.rules li {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 1.1rem 1.25rem;
+}
+
+.rules p {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.rule-id {
+  display: inline-block;
+  min-width: 2.2rem;
+  color: var(--brand-text);
+  font-family: var(--mono);
+}
+
+/* Use cases */
+.cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
+  gap: 1.25rem;
+}
+
+.cards li {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--brand);
+  border-radius: 6px;
+  padding: 1.1rem 1.25rem;
+}
+
+.cards h3 {
+  font-size: 1.15rem;
+}
+
+.cards p {
+  margin: 0 0 0.75rem;
+  font-size: 0.95rem;
+}
+
+.cards .tools {
+  margin: auto 0 0;
+  font-size: 0.8rem;
+  line-height: 1.9;
+}
+
+/* Planned */
+.badge {
+  display: inline-block;
+  vertical-align: middle;
+  margin-left: 0.5rem;
+  padding: 0.15rem 0.6rem;
+  border: 1px solid var(--brand-text);
+  border-radius: 999px;
+  color: var(--brand-text);
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.planned {
+  margin: 0 0 1.5rem;
+  padding-left: 1.25rem;
+}
+
+.planned li {
+  margin: 0.25rem 0;
+  color: var(--text-strong);
+}
+
+/* Gallery */
+.gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(26rem, 1fr));
+  gap: 1.75rem;
+}
+
+@media (max-width: 30rem) {
+  .gallery {
+    grid-template-columns: 1fr;
+  }
+}
+
+.gallery figure {
+  margin: 0;
+}
+
+.gallery img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.gallery figcaption {
+  margin-top: 0.6rem;
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
+/* Quickstart */
+.steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2.5rem;
+  max-width: 52rem;
+}
+
+.steps p {
+  font-size: 0.95rem;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+caption {
+  text-align: left;
+  font-weight: 600;
+  color: var(--text-strong);
+  padding-bottom: 0.4rem;
+}
+
+th,
+td {
+  text-align: left;
+  vertical-align: top;
+  padding: 0.45rem 0.5rem 0.45rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+th {
+  color: var(--text-strong);
+}
+
+td:first-child {
+  white-space: nowrap;
+}
+
+/* Footer */
+.footer {
+  padding: 2.5rem 0 3rem;
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
+.footer ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  list-style: none;
+  margin: 0.5rem 0 1rem;
+  padding: 0;
+}
+
+.footer p {
+  margin: 0;
+}
+
+.footer .fine {
+  font-size: 0.85rem;
+}
+
+/* On a narrow screen the wrapped navigation would take too much of the view to stay pinned. */
+@media (max-width: 40rem) {
+  .topbar {
+    position: static;
+  }
+
+  html {
+    scroll-padding-top: 0;
+  }
+}

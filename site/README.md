@@ -1,0 +1,51 @@
+# MCParr's website
+
+A static page: `index.html`, `style.css` and the images in `assets/`. No build step, no scripts, and
+nothing loaded from another site (no fonts, analytics or CDNs), so any static host can serve the
+folder as it is. Links to the project use `https://github.com/dadcoachengineer/mcparr`; no domain is
+assumed for the site itself.
+
+## Preview
+
+From the repository's root:
+
+```sh
+python3 -m http.server --bind 127.0.0.1 -d site
+```
+
+then open <http://127.0.0.1:8000/>. The page follows the system's light or dark setting.
+
+## Keeping it true
+
+Every claim on the page comes from `README.md`, `docs/PRD.md` or the source. When they change, check
+the page against them, in particular:
+
+- the services and their tool names (the per-service table in `README.md`, and each kind's tools in
+  `src/mcparr/kinds/`);
+- the counts in the services heading: services are the rows of `README.md`'s per-service table other
+  than Stack; tools are the names `build_registry` in `src/mcparr/service.py` registers;
+- the use-case cards in "What it's for": each names only tools that exist and describes only
+  fields they return (each tool's `ToolSpec` and output model in `src/mcparr/kinds/` and
+  `src/mcparr/tools/`);
+- the planned named actions in "From diagnosis to action" (`docs/PRD.md` section 11, "Later, not in
+  the MVP"): only its examples, marked as planned, with no dates;
+- the hard rules (R1 to R7, `docs/PRD.md` section 6) and the quickstart (`README.md`, "Quickstart").
+
+## Screenshots
+
+The screenshots in `assets/screenshots/` are taken by `scripts/screenshots.spec.ts`, with Playwright
+from `ui/`. It starts MCParr on 127.0.0.1, port 9819, with a fresh data directory in the system's
+temporary directory (removed at the end), creates an administrator, and routes the instance,
+activity, status and logging answers in the browser to made-up data on documentation addresses and
+`.example` names. The tool list is MCParr's own. Nothing is sent to any other service.
+
+```sh
+cd ui
+npm ci
+npm run build                        # builds the interface into the package
+npx playwright install chromium      # once
+NODE_PATH="$PWD/node_modules" npx playwright test --config ../site/scripts/screenshots.config.ts
+```
+
+`NODE_PATH` lets the script, which lives outside `ui/`, find Playwright in `ui/node_modules`.
+Look at each new image before committing it.
