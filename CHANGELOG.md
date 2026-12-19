@@ -5,6 +5,11 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Where to get help** (#231): Discussions are open for questions and ideas; `SUPPORT.md` says
+  where each kind of post goes, the issue chooser links to Discussions, `CODE_OF_CONDUCT.md` sets
+  out how people treat each other here and how to report content, and the README has a short help
+  and beta testing section.
+
 - **General and Tools offer only what they can stand behind** (#225, from the 0.2.7 field test).
   On General, spaces around a value, or blank lines in a list, are no change, so Save is not
   offered for them; and Refresh sets the form back to the settings as stored, unsaved edits
