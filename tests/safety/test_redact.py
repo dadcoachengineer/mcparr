@@ -195,6 +195,13 @@ def test_long_input_is_cut_before_redaction() -> None:
         "http://announce=" * 40_000,
         "http%3A%2F%2Ft%2Fannounce%3Fn%3D" + "http%3A%2F%2Fx%3D" * 20_000,
         ("http://t/announce?n=http://" + "a" * 3000 + " ") * 100,
+        'http://t/announce?p= "' + "a" * 200_000,
+        ('http://t/announce?p= "' + "a" * 50) * 4000,
+        "http://t/announce?p=bearer" * 10_000,
+        ("http://t/announce?p=bearer\t" + "\t" * 60 + "\n") * 3000,
+        ("http://t/announce?" + "<" * 10) * 10_000,
+        ("http%3A%2F%2Ft%2Fannounce%3Fp%3D '" + "a" * 50) * 4000,
+        "http://t/announce" + ":" * 200_000,
     ],
 )
 def test_redaction_time_is_linear_on_hostile_input(text: str) -> None:
@@ -291,6 +298,70 @@ def test_nested_urls_are_taken_however_deep(depth: int) -> None:
     encoded = text.replace("://", "%3A%2F%2F").replace("=", "%3D").replace("/", "%2F")
     encoded = encoded.replace("?", "%3F")
     assert redact(encoded) == "x [REDACTED-URL] end"
+
+
+_SPAN_PREFIXES = {
+    "direct": "http://t.example/announce?",
+    "nested": "http://t.example/announce?next=http://b.example/?",
+    "deep": "http://t.example/announce?" + "n=http://h.example/?" * 40,
+    "long": "http://t.example/announce?" + "a" * 2100 + "&",
+}
+
+
+@pytest.mark.parametrize("prefix", _SPAN_PREFIXES.values(), ids=_SPAN_PREFIXES.keys())
+@pytest.mark.parametrize(
+    "keyed",
+    [
+        'password="FAKEPW1"',
+        "password='FAKEPW1'",
+        "password= FAKEPW1",
+        "password=\tFAKEPW1",
+        "password=FA<KEPW1",
+        "auth=Bearer FAKEPW1",
+        "password= Bearer FAKEPW1",
+        "password=\tToken 'FAKEPW1'",
+        "token: FAKEPW1",
+    ],
+)
+def test_a_value_after_a_key_that_ends_a_tracker_url_is_redacted(prefix: str, keyed: str) -> None:
+    # #4: the span took the key and stopped at a space, a quote or "<", leaving the value.
+    for text in (prefix + keyed, _encoded(prefix + keyed)):
+        out = redact(f"x {text} end", max_length=20_000)
+        assert "PW1" not in out
+        assert out.endswith(" end")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Each form of separator in each kind of URL.
+        "http://t.example/announce?password%3D FAKEPW1",
+        "http%3A%2F%2Ft.example%2Fannounce%3Fpassword= FAKEPW1",
+        "http%3A%2F%2Ft.example%2Fannounce%3Fpassword%3A 'FAKEPW1'",
+        # A scheme word the span ends on, with a key the key passes do not know.
+        "http://t.example/announce?x:Bearer FAKEPW1>",
+        "http%3A%2F%2Ft.example%2Fannounce%3Fpassword%3Dbearer\t<FAKEPW1",
+        # The next URL after "=" in the other encoding is matched on its own, with its value.
+        "http%3A%2F%2Fa.example%2Fscrape?n=http%3A%2F%2Fb.example%2Fannounce%3Fx:Bearer FAKEPW1",
+        "http%3A%2F%2Fa.example%2Fscrape?n=udp%3A%2F%2Fb.example%2Fannounce"
+        "%3Fpassword%3Dbearer\t<FAKEPW1",
+    ],
+)
+def test_a_value_after_a_mixed_separator_or_scheme_word_is_redacted(text: str) -> None:
+    out = redact(f"x {text} end")
+    assert "PW1" not in out
+    assert out.endswith(" end")
+
+
+def test_an_encoded_url_after_an_encoded_bracket_is_not_read_as_nested() -> None:
+    out = redact("http%3A%2F%2Ft1.example%2Fannounce%3Chttp%3A%2F%2Fdocs.example%2Fpage")
+    assert out.endswith("http%3A%2F%2Fdocs.example%2Fpage")
+
+
+def _encoded(text: str) -> str:
+    for plain, encoded in (("://", "%3A%2F%2F"), ("=", "%3D"), (":", "%3A"), ("/", "%2F")):
+        text = text.replace(plain, encoded)
+    return text.replace("?", "%3F").replace("&", "%26")
 
 
 def test_an_encoded_joined_list_keeps_a_plain_url_after_a_tracker_url() -> None:

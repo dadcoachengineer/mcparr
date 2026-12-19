@@ -31,13 +31,15 @@ lines, error bodies). It replaces, in this order:
 10. a value after a marker and an ``=`` (``[REDACTED] = x``), which a scheme word that took a
     key's name as its value leaves behind.
 
-Every pattern is bounded or possessive, so redaction takes time linear in the input, and input
-longer than ``max_length`` is cut first. It over-redacts rather than under-redacts: it is a
+Every pattern is bounded, possessive, or followed by nothing that can fail (a long hex or token
+run), so redaction takes time linear in the input, and input longer than ``max_length`` is cut
+first. It over-redacts rather than under-redacts: it is a
 backstop, not a parser. Known gaps, which structured projection (not this redactor) must cover:
 
 - an unquoted number as a JSON credential value;
 - a credential in its own argv element (``"--apikey", "x"``);
-- names it does not know (``pass``, ``--password x``);
+- names it does not know (``pass``, ``--password x``), and a name run onto more than 64 other
+  name characters (``aaaa…apikey=x``);
 - an unkeyed ``Bearer`` value of letters only, under 24, with no padding;
 - values holding spaces or ``& ; , #`` when unquoted;
 - double-encoded URLs, short base64 and PEM bodies;
@@ -137,14 +139,40 @@ _URL_CHAR_ENCODED: Final = rf"""(?:(?!{_SCHEME}%3A%2F%2F)[^\s"'<>&])"""
 # After ``announce``, the rest of the URL and each nested URL are read to their end, possessively:
 # a cap there would cut a secret's shape in two and leave its tail (#4). A span stops at every
 # scheme and takes nothing back, so each character is read once.
+# A span that ends on a key's separator (``password=`` then a space, a quote or ``Bearer``) also
+# takes the value the key passes would have taken, had the key been left outside it; so does one
+# that ends at a ``<`` or ``>``, which a plain value holds and a URL does not (#4).
+# Not a value that is the next URL, which is matched on its own (with its own value after it).
+_SPAN_VALUE: Final = (
+    rf"\s{{0,8}}{_AUTH_SCHEME}(?!{_SCHEME}(?:://|%3A%2F%2F))(?:{_QUOTED_VALUE}|{_PLAIN_VALUE})"
+)
+_SCHEME_WORDS: Final = ("bearer", "basic", "apikey", "digest", "token", "mediabrowser")
+
+
+def _after_scheme_word(separators: tuple[str, ...]) -> str:
+    """A span that ends on an auth scheme's word after a separator (``auth=Bearer``), then its
+    value: one fixed-width lookbehind for each pair, which ``re`` needs."""
+    behind = "|".join(f"(?<={sep}{word})" for sep in separators for word in _SCHEME_WORDS)
+    return rf"(?:{behind})[ \t]{{1,64}}(?:{_QUOTED_VALUE}|{_PLAIN_VALUE})"
+
+
+# Either form of a separator ends either kind of span: an encoded URL can hold a plain "=", and a
+# plain one an encoded "%3D".
+_SEPARATORS: Final = ("=", ":", "%3D", "%3A")
+_AFTER_SEPARATOR: Final = "(?:" + "|".join(f"(?<={sep})" for sep in _SEPARATORS) + ")"
+_AFTER_SCHEME_WORD: Final = _after_scheme_word(_SEPARATORS)
+
+
 _TRACKER_URL: Final = re.compile(
     rf"(?i){_SCHEME}://{_URL_CHAR}{{0,2048}}?(?:announce|scrape){_URL_CHAR}*+"
     rf"(?:(?<==){_SCHEME}://{_URL_CHAR}*+)*+"
+    rf"(?:{_AFTER_SEPARATOR}{_SPAN_VALUE}|{_AFTER_SCHEME_WORD}|(?=[<>]){_PLAIN_VALUE})?"
 )
 _TRACKER_URL_ENCODED: Final = re.compile(
     rf"(?i){_SCHEME}%3A%2F%2F{_URL_CHAR_ENCODED}{{0,2048}}?(?:announce|scrape)"
     rf"{_URL_CHAR_ENCODED}*+"
     rf"(?:(?<=%3D){_SCHEME}%3A%2F%2F{_URL_CHAR_ENCODED}*+)*+"
+    rf"(?:{_AFTER_SEPARATOR}{_SPAN_VALUE}|{_AFTER_SCHEME_WORD}|(?=[<>]){_PLAIN_VALUE})?"
 )
 _JWT: Final = re.compile(
     r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,4096}\.[A-Za-z0-9_-]{8,4096}"

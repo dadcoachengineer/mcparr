@@ -10,8 +10,11 @@ heading to the next, as the notes of that version's GitHub Release.
   inner URL, path and all. A URL that is the value of a query parameter (after `=`, or `%3D`
   encoded) is now taken with the tracker URL, however deep; a list joined with `,`, `;` or
   `|` still keeps each URL apart. The rest of a tracker URL after `announce` is read to its end:
-  it stopped after 2048 characters, and a secret cut there left its tail. The redactor's known
-  gaps now name its 2048-character bound before `announce`.
+  it stopped after 2048 characters, and a secret cut there left its tail. A tracker URL that ends
+  on a key (`…announce?password=`) now takes the key's value too, when it is quoted, after a space,
+  after a scheme word such as `Bearer`, or holds a `<`: the span ended there and the value was
+  left behind. The redactor's known gaps now name its 2048-character bound before `announce`,
+  and a key run onto more than 64 other name characters.
 - **The login limits are tighter, and a dual-stack proxy is trusted** (#15, #25). A login that
   succeeds now takes back only its own attempt, so the address's earlier failures still count; a
   right setup token with a refused password no longer counts as a failure. A peer reached as
