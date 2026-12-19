@@ -236,13 +236,6 @@ pre code {
   box-shadow: 0 1rem 2.5rem rgba(0, 0, 0, 0.35);
 }
 
-.demo figcaption {
-  max-width: 44rem;
-  margin: 0.75rem auto 0;
-  font-size: 0.9rem;
-  color: #c4c4c4;
-}
-
 .carousel {
   position: relative;
 }

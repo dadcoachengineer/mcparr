@@ -5,6 +5,11 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The website's stylesheet can't go stale** (#253): the page links it by a URL versioned from
+  its hash, so returning visitors get new styles with new markup. Before, a cached stylesheet
+  left the demo video at full size, running off the page. The video's size attributes are now
+  960 by 540, so it fits even without its styles. The caption under the video is gone: the
+  video says it all, and it keeps an accessible name.
 - **A demo video** on the website and in the README: Claude Desktop answering five questions
   through MCParr, from why an episode isn't in Plex to what's downloading, in a real session on
   example data with the waits sped up. The site plays it muted with controls. Its
