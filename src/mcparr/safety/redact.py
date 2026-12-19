@@ -12,8 +12,8 @@ lines, error bodies). It replaces, in this order:
    similar), in ``Name: value`` form and in double- or single-quoted key forms;
 2. user information in a URL (``scheme://user:password@``);
 3. whole tracker URLs: any URL whose text holds ``announce`` or ``scrape``, plain or
-   percent-encoded (as in a magnet link's ``tr=`` parameter), up to 2048 characters past it and
-   on to the end of a token cut there; a URL that is the value of one of its parameters
+   percent-encoded (as in a magnet link's ``tr=`` parameter), up to 2048 characters past it; a
+   URL that is the value of one of its parameters
    (``…/announce?next=https://…``), however deep, is masked with it last, after step 10, so the
    passes in between read it as they would any other URL (#4);
 4. JSON Web Tokens;
@@ -47,7 +47,8 @@ parser. Known gaps, which structured projection (not this redactor) must cover:
 - double-encoded URLs, short base64 and PEM bodies;
 - a passkey in a URL that is not an announce URL, unless it is hex or random-looking;
 - more than 2048 characters before a tracker URL's ``announce``: not found as one, though its
-  parts are still redacted by shape;
+  parts are still redacted by shape; and a token cut by the bound 2048 characters after it, whose
+  tail is left when too short for its shape;
 - a credential key at a tracker URL's own end whose value comes after a space, a quote or a
   scheme word (``…/announce?password= x``): the key is masked with the URL, and the value is not
   (#216);
@@ -141,20 +142,12 @@ _URL_USERINFO: Final = re.compile(
 _SCHEME: Final = r"(?:https?|udp|wss?)"
 _URL_CHAR: Final = rf"""(?:(?!{_SCHEME}://)[^\s"'<>])"""
 _URL_CHAR_ENCODED: Final = rf"""(?:(?!{_SCHEME}%3A%2F%2F)[^\s"'<>&])"""
-# A span cut by its 2048-character bound after ``announce`` takes the rest of the run of letters,
-# digits, ``_`` and ``-`` it was cut in, so a secret cut there leaves no tail (#4); not when what
-# follows the run could join it to another pattern (a key's separator, even after spaces, ``@``,
-# ``.``), or when it ends in ``bearer``, the bearer pass's word: the run is then read as before.
-_RUN_TO_ITS_END: Final = (
-    r"""(?:[A-Za-z0-9_-]++(?<!bearer)(?=[\s"'<>&;,#/?|]|\Z)(?!\s{0,8}(?:[=:]|%3[DdAa])))?"""
-)
 _TRACKER_URL: Final = re.compile(
     rf"(?i){_SCHEME}://{_URL_CHAR}{{0,2048}}?(?:announce|scrape){_URL_CHAR}{{0,2048}}"
-    + _RUN_TO_ITS_END
 )
 _TRACKER_URL_ENCODED: Final = re.compile(
     rf"(?i){_SCHEME}%3A%2F%2F{_URL_CHAR_ENCODED}{{0,2048}}?(?:announce|scrape)"
-    rf"{_URL_CHAR_ENCODED}{{0,2048}}" + _RUN_TO_ITS_END
+    rf"{_URL_CHAR_ENCODED}{{0,2048}}"
 )
 # A URL that is the value of a tracker URL's query parameter (``…/announce?next=https://…``) is
 # masked with it (#4), but only after every other pass, the value after a marker included: a

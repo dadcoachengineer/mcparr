@@ -10,11 +10,10 @@ heading to the next, as the notes of that version's GitHub Release.
   inner URL, path and all. A URL that is the value of a tracker URL's parameter (after `=`, or
   `%3D` encoded) is now masked with it, however deep: after every other pass, so those passes
   read it as before and nothing they found is lost; a list joined with `,`, `;` or `|` still keeps
-  each URL apart. A token cut by the span's 2048-character bound after `announce` is now taken to
-  its end, where it left its tail. Text that a kind redacts again later (autobrr's error texts)
-  keeps its nested URL for that later pass, as before. The redactor's known gaps now name that
-  case, the 2048-character bound before `announce`, and a key at a tracker URL's own end whose
-  value follows after a space or a quote (#216).
+  each URL apart. Text that a kind redacts again later (autobrr's error texts) keeps its nested
+  URL for that later pass, as before. The redactor's known gaps now name that case, the
+  2048-character bounds before and after `announce` (a token cut by the second keeps its tail),
+  and a key at a tracker URL's own end whose value follows after a space or a quote (#216).
 
 - **The Tools and General pages show only real changes** (#29, #31). On Tools, a tool flipped to
   match the default (after the default moved back) counts as following it, so Save is not
