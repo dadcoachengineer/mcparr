@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 import pytest
+import yaml
 from fake_kinds import FAKE_SERVICE_KINDS
 from test_web_instances import PASSWORD, Site, arr, create
 
@@ -212,6 +213,83 @@ async def test_a_failed_write_is_a_plain_error(site: Site, monkeypatch: pytest.M
     assert "OSError" in response.json()["error"]
 
 
+def write_yaml(site: Site, document: dict[str, Any]) -> bytes:
+    raw = yaml.safe_dump(document, sort_keys=False).encode()
+    (site.data_dir / CONFIG_FILE).write_bytes(raw)
+    return raw
+
+
+STALE = {"fakearr_queue": "disabled", "old_tool": "enabled", "gone_tool": "disabled"}
+
+
+async def drop(c: httpx.AsyncClient, revision: Any, names: Any) -> httpx.Response:
+    return await c.post("/api/v1/tools/drop-unknown", json={"revision": revision, "names": names})
+
+
+async def test_switches_of_unknown_tools_can_be_removed_from_the_page(site: Site) -> None:
+    # #23: an override naming a tool this MCParr does not have refused the whole config, and the
+    # page could not fix it.
+    async with site.client() as c:
+        await create(c, arr(), password=PASSWORD)
+        document = site.config()
+        raw = write_yaml(site, {**document, "tools": {"default": "enabled", "overrides": STALE}})
+        listed = (await c.get("/api/v1/tools")).json()
+        assert listed["revision"] is None
+        assert "unknown tools" in listed["error"]
+        assert listed["unknown_overrides"] == ["gone_tool", "old_tool"]
+        response = await drop(c, listed["config_revision"], ["gone_tool", "old_tool"])
+    assert response.status_code == 200
+    assert response.json()["revision"] is not None
+    after = site.config()
+    assert after.pop("tools") == {"overrides": {"fakearr_queue": "disabled"}}
+    assert after == document
+    assert (site.data_dir / BACKUP_FILE).read_bytes() == raw
+    assert site.runtime().config.tools.is_enabled("fakearr_queue") is False
+
+
+@pytest.mark.parametrize(
+    ("revision", "names"),
+    [
+        ("stale", ["gone_tool", "old_tool"]),
+        (None, ["gone_tool"]),
+        (None, ["gone_tool", "old_tool", "fakearr_queue"]),
+        (None, "gone_tool"),
+    ],
+)
+async def test_only_the_names_shown_at_the_revision_shown_are_removed(
+    site: Site, revision: str | None, names: Any
+) -> None:
+    raw = write_yaml(site, {"tools": {"overrides": STALE}})
+    async with site.client() as c:
+        shown = (await c.get("/api/v1/tools")).json()["config_revision"]
+        response = await drop(c, revision or shown, names)
+    assert response.status_code == 409
+    assert (site.data_dir / CONFIG_FILE).read_bytes() == raw
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        # Another problem too: the page cannot fix that one, so it offers nothing.
+        {"tools": {"overrides": STALE}, "unknown_key": 1},
+        {"tools": {"overrides": {"fakearr_queue": "sometimes", "gone_tool": "enabled"}}},
+        {"tools": {"overrides": {1: "enabled"}}},
+        # Nothing unknown.
+        {"tools": {"overrides": {"fakearr_queue": "disabled"}}},
+    ],
+)
+async def test_nothing_is_offered_or_removed_unless_unknown_tools_are_the_only_problem(
+    site: Site, document: dict[str, Any]
+) -> None:
+    raw = write_yaml(site, document)
+    async with site.client() as c:
+        listed = (await c.get("/api/v1/tools")).json()
+        response = await drop(c, listed.get("config_revision", "x"), ["gone_tool"])
+    assert "unknown_overrides" not in listed
+    assert response.status_code == 409
+    assert (site.data_dir / CONFIG_FILE).read_bytes() == raw
+
+
 async def test_tools_and_activity_need_a_session_and_csrf(site: Site) -> None:
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=site.app),
@@ -223,7 +301,9 @@ async def test_tools_and_activity_need_a_session_and_csrf(site: Site) -> None:
     async with site.client() as c:
         del c.headers["x-csrf-token"]
         response = await c.put("/api/v1/tools", json={"revision": "x", "tools": {}})
+        dropped = await drop(c, "x", [])
     assert response.status_code == 403
+    assert dropped.status_code == 403
 
 
 # --- Activity -----------------------------------------------------------------------------------

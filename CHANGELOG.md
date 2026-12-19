@@ -5,6 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The Tools page can remove switches for tools MCParr does not have** (#23). Such a switch, left
+  by an upgrade that renamed or removed a tool, makes `config.yaml` unusable, and the page could
+  only show the error. When it is the only problem, the page now names those tools and, after a
+  confirmation, removes exactly those switches (`POST /api/v1/tools/drop-unknown`, at the
+  revision shown), keeping the old file as `config.yaml.bak`. Startup still refuses such a file.
+
 - **Log export follow-ups** (#35). A plain-text activity record is now `tool call` followed by
   `key=value` pairs only (`tool=… outcome=… client=… instance=…`, then the counts and the
   arguments), where it began `tool call NAME: OUTCOME`. A tool, outcome, client or instance value

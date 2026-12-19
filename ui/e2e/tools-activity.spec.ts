@@ -337,3 +337,45 @@ test("a slow answer to an earlier filter never replaces the current one", async 
   await expect(page.getByRole("cell", { name: "stale-client" })).toHaveCount(0);
   await expect(page.getByRole("cell", { name: "fresh-client" })).toBeVisible();
 });
+
+test("switches for tools MCParr does not have are removed after a confirmation", async ({
+  page,
+}) => {
+  // #23: such a switch refused the whole config, and the page could not fix it. The broken
+  // config.yaml is played by the browser; the server's own checks are tested in Python.
+  const sent: unknown[] = [];
+  let fixed = false;
+  await page.route("**/api/v1/tools", async (route) => {
+    if (fixed || route.request().method() !== "GET") {
+      await route.continue();
+      return;
+    }
+    await route.fulfill({
+      json: {
+        revision: null,
+        error: "fix config.yaml first: config.yaml: tools.overrides names unknown tools",
+        unknown_overrides: ["gone_tool", "old_tool"],
+        config_revision: "rev-1",
+        tools: [],
+      },
+    });
+  });
+  await page.route("**/api/v1/tools/drop-unknown", async (route) => {
+    sent.push(route.request().postDataJSON());
+    fixed = true;
+    const url = route.request().url().replace("/drop-unknown", "");
+    await route.fulfill({ response: await route.fetch({ method: "GET", url }) });
+  });
+  await toolsPage(page);
+  const card = page.getByRole("region", { name: "Unknown tools" });
+  await expect(card).toContainText("gone_tool, old_tool");
+  const remove = card.getByRole("button", { name: "Remove the unknown tools' switches" });
+  await remove.click();
+  await card.getByRole("button", { name: "Keep them" }).click();
+  expect(sent).toEqual([]);
+  await remove.click();
+  await card.getByRole("button", { name: "Yes, remove" }).click();
+  await expect(card).toBeHidden();
+  await expect(page.getByLabel("Offer stack_health")).toBeVisible();
+  expect(sent).toEqual([{ revision: "rev-1", names: ["gone_tool", "old_tool"] }]);
+});

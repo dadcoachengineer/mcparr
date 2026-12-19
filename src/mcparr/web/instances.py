@@ -105,15 +105,19 @@ def read_config_bytes(data_dir: Path) -> bytes:
 
 def parse_bytes(raw: bytes, kinds: Mapping[str, ServiceKind], tools: frozenset[str]) -> Config:
     """Parse ``config.yaml``'s bytes as a start would; an empty file is the default config."""
+    return parse_config(load_document(raw), kinds=kind_schemas(kinds), tools=tools)
+
+
+def load_document(raw: bytes) -> object:
+    """``config.yaml``'s bytes as plain data, as a start reads them; an empty file is ``{}``."""
     try:
-        data = yamlstrict.load(raw.decode("utf-8")) if raw.strip() else {}
+        return yamlstrict.load(raw.decode("utf-8")) if raw.strip() else {}
     except yaml.YAMLError as error:
         mark = getattr(error, "problem_mark", None)
         where = f" (line {mark.line + 1})" if mark is not None else ""
         raise ConfigError(f"config.yaml is not valid YAML{where}") from None
     except (UnicodeDecodeError, yamlstrict.StrictYamlError) as error:
         raise ConfigError(f"config.yaml cannot be read: {error}") from None
-    return parse_config(data, kinds=kind_schemas(kinds), tools=tools)
 
 
 def kind_schemas(kinds: Mapping[str, ServiceKind]) -> dict[str, Any]:

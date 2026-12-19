@@ -42,7 +42,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mcparr import __version__
 from mcparr.applog import REFUSAL_LOG_SECONDS, CoalescedLog
-from mcparr.config import ConfigError, LogDestination
+from mcparr.config import Config, ConfigError, LogDestination
 from mcparr.credentials import (
     CredentialError,
     new_mcp_token,
@@ -614,11 +614,27 @@ def _restore_credentials(state: WebState, ws: inst.Workspace) -> None:
         _log.error("the credential file could not be put back: %s", type(error).__name__)
 
 
+def _unknown_overrides(state: WebState) -> tuple[bytes, list[str], Config] | None:
+    try:
+        raw = inst.read_config_bytes(state.data_dir)
+    except inst.InstanceError:
+        return None
+    found = tools_page.unknown_overrides(raw, state.kinds, state.tools)
+    return None if found is None else (raw, *found)
+
+
 async def _tools(request: Request, state: WebState) -> Response:
     try:
         ws = _workspace(state)
     except inst.InstanceError as error:
-        return JSONResponse({"revision": None, "error": error.message, "tools": []})
+        body: dict[str, Any] = {"revision": None, "error": error.message, "tools": []}
+        found = _unknown_overrides(state)
+        if found is not None:
+            # The one problem the page can fix: switches for tools this MCParr does not have.
+            raw, names, _ = found
+            body["unknown_overrides"] = names
+            body["config_revision"] = inst.revision_of(raw)
+        return JSONResponse(body)
     return JSONResponse(
         {
             "revision": ws.revision,
@@ -650,6 +666,30 @@ async def _save_tools(request: Request, state: WebState) -> Response:
             "tools": tools_page.tool_views(state.kinds, config),
         }
     )
+
+
+async def _drop_unknown_overrides(request: Request, state: WebState) -> Response:
+    """Remove from ``config.yaml`` the switches of tools this MCParr does not have, when they are
+    its only problem: exactly the names the page showed, at the revision it showed them (#23)."""
+    body = await _json_object(request, required=frozenset({"revision", "names"}))
+    try:
+        found = _unknown_overrides(state)
+        if found is None:
+            raise inst.InstanceError(409, "config.yaml has no unknown tools to remove; reload")
+        raw, names, config = found
+        if body["revision"] != inst.revision_of(raw) or body["names"] != names:
+            raise inst.InstanceError(409, inst.CHANGED_SINCE_LOADED)
+        try:
+            inst.write_config(state.data_dir, config, raw)
+        except OSError as error:
+            _log.error("config.yaml could not be written: %s", type(error).__name__)
+            raise inst.InstanceError(
+                500, f"the change could not be written: {type(error).__name__}; see MCParr's log"
+            ) from None
+    except inst.InstanceError as error:
+        return _instance_error(error)
+    _log.info("the switches of %d unknown tools were removed from config.yaml", len(names))
+    return await _tools(request, state)
 
 
 _SETTINGS_REASON: Final = "changing these settings needs your password"
@@ -993,6 +1033,7 @@ def build_api(state: WebState, static_dir: Path = STATIC_DIR) -> ASGIApp:
             route("/activity", _activity, ["GET"]),
             route("/tools", _tools, ["GET"]),
             route("/tools", _save_tools, ["PUT"]),
+            route("/tools/drop-unknown", _drop_unknown_overrides, ["POST"]),
             route("/settings/general", _general, ["GET"]),
             route("/settings/general", _save_general, ["PUT"]),
             route("/settings/token", _new_token, ["POST"]),

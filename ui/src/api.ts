@@ -343,6 +343,10 @@ export interface ToolView {
 export interface ToolList {
   revision: string | null;
   error?: string;
+  // When config.yaml's only problem is switches for tools this MCParr does not have: their names,
+  // and the revision of config.yaml they were read from.
+  unknown_overrides?: string[];
+  config_revision?: string;
   default?: Switch;
   tools: ToolView[];
 }
@@ -356,6 +360,10 @@ export function saveTools(
   switches: { default: Switch; overrides: Record<string, Switch> },
 ): Promise<ToolList> {
   return request<ToolList>("PUT", "tools", { revision, tools: switches });
+}
+
+export function dropUnknownOverrides(revision: string, names: string[]): Promise<ToolList> {
+  return request<ToolList>("POST", "tools/drop-unknown", { revision, names });
 }
 
 // --- activity: every tool call, its arguments already redacted by the server.
