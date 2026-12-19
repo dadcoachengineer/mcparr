@@ -11,6 +11,13 @@ heading to the next, as the notes of that version's GitHub Release.
   confirmation, removes exactly those switches (`POST /api/v1/tools/drop-unknown`, at the
   revision shown), keeping the old file as `config.yaml.bak`. Startup still refuses such a file.
 
+- **Log export follow-ups** (#35). A plain-text activity record is now `tool call` followed by
+  `key=value` pairs only (`tool=… outcome=… client=… instance=…`, then the counts and the
+  arguments), where it began `tool call NAME: OUTCOME`. A tool, outcome, client or instance value
+  that holds a space, a `"` or an `=` is quoted, with `"` escaped, so a name a client chooses can
+  no longer pass for extra pairs. A server that loses the export lease and takes it back clears the places of
+  destinations switched off again, even when its own streams did not change.
+
 - **The Instances and Logging editors are steadier** (#27, #38). An edit dialog keeps Tab inside
   it, gives focus back to what opened it, and asks before Escape discards a change. A number
   option is read only as decimal text (`0x10` and `1e3` are refused for a whole number), and a

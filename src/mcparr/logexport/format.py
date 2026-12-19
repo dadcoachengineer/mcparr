@@ -10,6 +10,11 @@ the RFCs allow. A record longer than the destination's ``max_bytes`` has its tex
 a marker, until it fits; over UDP the limit is at most 2048 bytes (RFC 5426 section 3.2). The 5424
 message carries no byte order mark, so it is ``MSG-ANY`` (section 6.4) and a collector can parse
 the JSON from its first byte. RFC 3164 has no time zone; its timestamp is UTC.
+
+In plain text, an activity record is ``tool call`` and its ``key=value`` pairs. The tool, outcome,
+client and instance values come from the MCP client or are about it: one that holds a space, a
+``"`` or an ``=`` is quoted, with ``"`` escaped, so it cannot pass for more pairs (#35). The
+arguments come last and run to the end of the line.
 """
 
 from __future__ import annotations
@@ -116,6 +121,18 @@ def escape_text(text: str) -> str:
     return _CONTROL.sub(lambda m: _NAMED.get(m.group(), f"\\u{ord(m.group()):04x}"), text)
 
 
+_NEEDS_QUOTES: Final = re.compile(r'[\s"=]')
+
+
+def _pair_value(value: Value) -> str:
+    """A ``key=value`` pair's value, escaped as :func:`escape_text` does, and quoted when it holds
+    a space, a ``"`` or an ``=`` (or is empty)."""
+    text = escape_text(str(value))
+    if text and not _NEEDS_QUOTES.search(text):
+        return text
+    return '"' + text.replace('"', '\\"') + '"'
+
+
 def _json(payload: Mapping[str, Value]) -> str:
     # json.dumps escapes C0; the rest of the control set becomes \uXXXX, still valid JSON.
     text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
@@ -165,13 +182,16 @@ def _message(entry: Entry, destination: LogDestination, budget: int | None) -> s
             payload["truncated"] = True
         return _json(payload)
     if entry.stream == "activity":
-        text = (
-            f"{message} client={fields['client']} instance={fields['instance'] or '-'}"
+        # Each part escaped on its own, so the quotes' own backslashes are not doubled.
+        return (
+            f"tool call tool={_pair_value(fields['tool'])}"
+            f" outcome={_pair_value(fields['outcome'])}"
+            f" client={_pair_value(fields['client'])}"
+            f" instance={_pair_value(fields['instance'] or '-')}"
             f" duration_ms={fields['duration_ms']} result_bytes={fields['result_bytes']}"
-            f" arguments={fields['arguments']}"
+            f" arguments={escape_text(str(fields['arguments']))}"
         )
-    else:
-        text = f"{entry.level} {fields.get('logger', '-')}: {message}"
+    text = f"{entry.level} {fields.get('logger', '-')}: {message}"
     return escape_text(str(text))
 
 
