@@ -708,6 +708,8 @@ async def _save_general(request: Request, state: WebState) -> Response:
 async def _new_token(request: Request, state: WebState) -> Response:
     body = await _json_object(request, required=frozenset(), optional=frozenset({"password"}))
     try:
+        # Kept for its checks: a config.yaml or credential file it cannot use is refused (409)
+        # before the password is asked for.
         _workspace(state)
         _confirm_with_password(request, state, body.get("password"), _SETTINGS_REASON)
         # Read again after the password check, the slow step, so a change written meanwhile by

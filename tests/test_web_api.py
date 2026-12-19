@@ -631,6 +631,20 @@ async def test_a_dual_stack_peer_matches_a_trusted_proxy_written_as_ipv6(
         assert (await login(c)).status_code == 200
 
 
+async def test_a_mapped_forwarded_hop_matches_an_ipv4_trusted_proxy(site: Site) -> None:
+    # An inner proxy on a dual-stack listener writes its hop as ::ffff:192.0.2.5.
+    site.admin()
+    site.state.trusted_proxies = lambda: (ipaddress.ip_network("192.0.2.0/28"),)
+    forwarded = {"x-forwarded-for": "198.51.100.1, ::ffff:192.0.2.5"}
+    for _ in range(5):
+        async with client_at(site, "192.0.2.9", **forwarded) as c:
+            assert (await login(c, "wrong-password-00")).status_code == 401
+    async with client_at(site, "192.0.2.9", **{"x-forwarded-for": "198.51.100.2"}) as c:
+        assert (await login(c)).status_code == 200  # the five were 198.51.100.1's, not the proxy's
+    async with client_at(site, "192.0.2.9", **{"x-forwarded-for": "198.51.100.1"}) as c:
+        assert (await login(c)).status_code == 429
+
+
 async def test_a_forwarded_entry_with_a_port_ends_the_search(site: Site) -> None:
     # Entries are read from the nearest back; one that is not a plain address stops the walk, so
     # nothing further left, which the client could have written, is read.
