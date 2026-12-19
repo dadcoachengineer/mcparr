@@ -12,6 +12,12 @@ heading to the next, as the notes of that version's GitHub Release.
   so its `X-Forwarded-For` is read. A request body must arrive within 10 seconds (408). A new
   bearer token is written over the credential file as it is after the password check, so a change
   saved meanwhile is kept. The README says how an `X-Forwarded-For` entry with a port is read.
+- **`autobrr_irc` finds a short nick with digits after it** (#43). A nick under four characters
+  was removed from a connection error only as a whole word, so an alternative nick such as `bob12`
+  kept it; `bob_0` was already found. It is now found when digits follow it; the digits stay, and a
+  value of digits alone is still found only as a word. The local part of an e-mail address at a
+  removed value, such as the IRC server, or at a host under it, is now masked too
+  (`[REDACTED]@[REDACTED]`).
 - **A hand edit to `config.yaml` during a save is kept** (#23). The interface checked the file's
   revision when a change began, then wrote it after checking the change; an edit in between was
   overwritten, and the backup was the file as first read. The file is now compared again just
