@@ -7,6 +7,7 @@ import {
   type SystemStatus,
   setupRequired,
   systemStatus,
+  whenSignedOut,
 } from "./api";
 import { Layout } from "./components/Layout";
 import { useRoute, useTheme } from "./hooks";
@@ -26,6 +27,8 @@ type Gate =
   | { kind: "in"; session: Session };
 
 const STATUS_REFRESH_MS = 30_000;
+// How often a page that could not reach MCParr at load tries again, as after a restart.
+const RETRY_MS = 10_000;
 
 export function App(): ReactNode {
   const [gate, setGate] = useState<Gate>({ kind: "loading" });
@@ -47,7 +50,9 @@ export function App(): ReactNode {
         setGate({ kind: (await setupRequired()) ? "setup" : "login" });
       }
     } catch {
-      setGate({ kind: "unreachable" });
+      // A failure that is not a 401 (a 503, or no answer during a restart) keeps a logged-in page
+      // as it is: the status poll goes on, and the Status page shows the error (#17).
+      setGate((current) => (current.kind === "in" ? current : { kind: "unreachable" }));
     }
   }, []);
 
@@ -66,6 +71,22 @@ export function App(): ReactNode {
   useEffect(() => {
     void decide();
   }, [decide]);
+
+  useEffect(() => {
+    whenSignedOut(() => {
+      setStatus(null);
+      setGate({ kind: "login" });
+    });
+    return () => whenSignedOut(null);
+  }, []);
+
+  useEffect(() => {
+    if (gate.kind !== "unreachable") {
+      return undefined;
+    }
+    const timer = window.setInterval(() => void decide(), RETRY_MS);
+    return () => window.clearInterval(timer);
+  }, [gate.kind, decide]);
 
   useEffect(() => {
     if (gate.kind !== "in") {
@@ -89,8 +110,11 @@ export function App(): ReactNode {
       return (
         <div className="auth">
           <p className="error" role="alert">
-            MCParr cannot be reached.
+            MCParr cannot be reached. Trying again every {RETRY_MS / 1000} seconds.
           </p>
+          <button type="button" onClick={() => void decide()}>
+            Try again
+          </button>
         </div>
       );
     case "setup":

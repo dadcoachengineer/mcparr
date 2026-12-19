@@ -121,11 +121,27 @@ function storedFormats(): Formats {
 
 let formats: Formats = storedFormats();
 
+// Made once each (#31). With both formats the locale's own, one formatter gives the date and time
+// as the locale joins them; the others join them with ", ".
+const localeDateTime = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "medium",
+});
 const localeDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-const TIME_OPTIONS: Record<TimeFormat, Intl.DateTimeFormatOptions> = {
-  locale: { timeStyle: "medium" },
-  "24h": { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" },
-  "12h": { hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true },
+const TIME_FORMATTERS: Record<TimeFormat, Intl.DateTimeFormat> = {
+  locale: new Intl.DateTimeFormat(undefined, { timeStyle: "medium" }),
+  "24h": new Intl.DateTimeFormat(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }),
+  "12h": new Intl.DateTimeFormat(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: true,
+  }),
 };
 
 function pad(value: number): string {
@@ -134,11 +150,14 @@ function pad(value: number): string {
 
 export function formatTime(epochSeconds: number, chosen: Formats = formats): string {
   const when = new Date(epochSeconds * 1000);
+  if (chosen.date === "locale" && chosen.time === "locale") {
+    return localeDateTime.format(when);
+  }
   const date =
     chosen.date === "iso"
       ? `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}`
       : localeDate.format(when);
-  const time = new Intl.DateTimeFormat(undefined, TIME_OPTIONS[chosen.time]).format(when);
+  const time = TIME_FORMATTERS[chosen.time].format(when);
   return `${date}, ${time}`;
 }
 

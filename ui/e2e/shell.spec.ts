@@ -81,7 +81,25 @@ test("the page loads with no content security policy violation", async ({ page }
   });
   await page.goto("./");
   await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
+  // Past the login too, on the pages every session sees first (#17).
+  await page.getByLabel("Username").fill("admin");
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByRole("button", { name: "Log in" }).click();
+  await expect(page.getByRole("heading", { name: "About" })).toBeVisible();
+  await page.getByRole("link", { name: "Status" }).click();
+  await expect(page.getByRole("heading", { name: "Status" })).toBeVisible();
+  await page.getByRole("link", { name: "Logs" }).click();
+  await expect(page.getByRole("cell", { name: "administrator logged in" }).first()).toBeVisible();
   expect(violations).toEqual([]);
+});
+
+test("a kept light theme applies before the interface's own script runs", async ({ page }) => {
+  // #17: the theme was applied after the first paint, so a light theme showed dark for a moment.
+  // With the interface's script held back, only the early theme script can have set it.
+  await page.addInitScript(() => window.localStorage.setItem("mcparr.theme", "light"));
+  await page.route("**/assets/*.js", (route) => route.abort());
+  await page.goto("./");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
 
 test("the page names MCParr's own icon, and the server sends it as SVG", async ({ page, request }) => {

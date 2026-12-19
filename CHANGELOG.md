@@ -15,6 +15,25 @@ heading to the next, as the notes of that version's GitHub Release.
   keeps its nested URL for that later pass, as before. The redactor's known gaps now name that
   case, the 2048-character bound before `announce`, and a key at a tracker URL's own end whose
   value follows after a space or a quote (#216).
+
+- **The Tools and General pages show only real changes** (#29, #31). On Tools, a tool flipped to
+  match the default (after the default moved back) counts as following it, so Save is not
+  offered to store an override equal to the default, and Refresh is unavailable while a save is
+  in flight. On General, a restart is said to be needed only when a bind address, port or URL base
+  sent differs from the one loaded, not when only its spaces do, and Refresh ends the notice. A
+  copy of a new token the browser refuses says "Copy failed". Times in the default formats are
+  again written by one formatter, as the locale joins a date and a time (in ja-JP, with no
+  comma), and each time formatter is made once.
+
+- **The web interface keeps its page through a failure, and ends a lapsed session** (#17). A
+  failed status check (a 503, or no answer during a restart) no longer replaces a logged-in page
+  with "MCParr cannot be reached": the page stays, and the Status page shows the error. A page
+  that cannot reach MCParr when it loads tries again every 10 seconds, or at once with Try
+  again. A request refused because the session ended (it expired, or was ended elsewhere) goes
+  straight back to the login. On the Logs page, an answer for a level no longer shown is
+  ignored, and a level's style comes from a fixed list. A light theme kept in the browser is
+  applied before the page is first drawn, so it no longer shows dark for a moment.
+
 - **`tdarr_missing_video` says how a suspect leads to `tdarr_job` and `tdarr_file`** (#214). A
   suspect's `job_id` names one of the jobs `tdarr_job` lists for its `footprint_id`, which is
   what `tdarr_job` takes; the tool's description and the README now say so, and that a suspect

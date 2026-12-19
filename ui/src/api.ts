@@ -69,6 +69,16 @@ export interface LogPage {
 
 let csrfToken: string | null = null;
 
+// Told when a request is refused for want of a login: the session ended while the page was in use
+// (it expired, or was ended elsewhere), so the page goes back to the login (#17). Not for the
+// login itself, whose 401 is a wrong password, or for the session check, which asks exactly that.
+let signedOut: (() => void) | null = null;
+const ASKS_FOR_LOGIN = new Set(["login", "session"]);
+
+export function whenSignedOut(handler: (() => void) | null): void {
+  signedOut = handler;
+}
+
 function apiUrl(path: string): URL {
   return new URL(`api/v1/${path}`, document.baseURI);
 }
@@ -103,6 +113,10 @@ async function request<T>(method: Method, path: string, body?: object): Promise<
       typeof data === "object" &&
       "password_required" in data &&
       data.password_required === true;
+    if (response.status === 401 && !ASKS_FOR_LOGIN.has(path)) {
+      csrfToken = null;
+      signedOut?.();
+    }
     throw new ApiError(
       response.status,
       message,
