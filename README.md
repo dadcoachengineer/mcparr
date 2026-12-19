@@ -49,12 +49,15 @@ Tools page.
 mkdir mcparr && sudo chown 10001:10001 mcparr
 ```
 
+On Docker Desktop for Mac the `chown` is not needed: its file sharing lets the container write the
+folder as it is.
+
 Then this `compose.yaml`, and `docker compose up -d`:
 
 ```yaml
 services:
   mcparr:
-    image: ghcr.io/dadcoachengineer/mcparr:0.2
+    image: ghcr.io/dadcoachengineer/mcparr:0.3
     container_name: mcparr
     restart: unless-stopped
     ports:
@@ -75,6 +78,10 @@ docker exec mcparr cat /config/setup-token
 
 Enter it and choose the administrator's password. (Or create the administrator in a terminal, with
 `docker exec -it mcparr mcparr admin create`.)
+
+The container's log warns that MCParr is bound to every IPv4 address while its Host allowlist holds
+only `localhost`. With this setup that is expected: the port is published on `127.0.0.1` only, and
+you reach MCParr as `localhost`. The warning matters once you reach it by another name.
 
 **3. Add your apps.** On the Instances page, **Add instance** lists the apps MCParr reads. Give each
 one its address and its API key or other credential; **Test** checks the address and the key with
@@ -190,16 +197,16 @@ limit, is refused.
 ### The container image
 
 Each release is published as `ghcr.io/dadcoachengineer/mcparr`, for `linux/amd64` and `linux/arm64`,
-tagged with its version (`0.2.0`), its minor version (`0.2`, which moves to that minor version's
+tagged with its version (`0.3.0`), its minor version (`0.3`, which moves to that minor version's
 newest release) and `latest`. Each carries a signed build provenance attestation, which the GitHub CLI
 checks:
 
 ```sh
-gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.2.0 --owner dadcoachengineer
+gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.3.0 --owner dadcoachengineer
 ```
 
-A minor-version tag never moves to the next minor version: to go from 0.1 to 0.2, change the tag.
-Release 0.2.0 uses the data directory of 0.1.0 as it is.
+A minor-version tag never moves to the next minor version: to go from 0.2 to 0.3, change the tag.
+Release 0.3.0 uses the data directory of 0.2.7 as it is, as 0.2.0 used that of 0.1.0.
 
 Or build an image from a checkout; the build compiles the interface into the package, so it needs
 nothing installed but Docker:
@@ -217,7 +224,7 @@ still admits only `localhost` until you set it, so give the name you will use:
 ```yaml
 services:
   mcparr:
-    image: ghcr.io/dadcoachengineer/mcparr:0.2
+    image: ghcr.io/dadcoachengineer/mcparr:0.3
     restart: unless-stopped
     ports:
       - "9797:9797"
