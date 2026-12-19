@@ -308,10 +308,13 @@ log_export:
   [RFC 6587](https://www.rfc-editor.org/rfc/rfc6587), and TLS follows
   [RFC 5425](https://www.rfc-editor.org/rfc/rfc5425), which always uses octet counting.
 - The message is one JSON object (`time`, `stream`, `level`, `message` and the stream's own fields),
-  or plain text. Every record is one line: control characters, CR and LF included, are escaped.
+  or plain text. Every record is one line: control characters, CR and LF included, are escaped. In
+  plain text, an activity record is `tool call` and `key=value` pairs; a tool, outcome, client or
+  instance value that holds a space, `"` or `=` is quoted, so it cannot pass for more pairs.
   Records are already redacted, as everywhere else.
 - A new destination starts with the records written after it is added, and so does a destination
-  or stream switched off and on again. Each destination keeps its place per stream in the
+  or stream switched off and on again (MCParr reads the settings every second, so a switch undone
+  within that second goes unseen). Each destination keeps its place per stream in the
   database, so a restart of MCParr neither loses nor repeats records. Delivery is at least once:
   a connection that fails partway through a batch (at most 100 records) sends that batch again,
   and over UDP or a connection the collector drops at the moment of sending, a record can be lost.

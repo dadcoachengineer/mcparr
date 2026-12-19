@@ -109,6 +109,10 @@ class Exporter:
                     if wanted and (renewed_at is None or now - renewed_at >= self._renew):
                         held = await self._take_lease()
                         renewed_at = now
+                    if not held:
+                        # Another server may change the places while it holds the lease: forget
+                        # again on taking it back, even with this server's streams unchanged (#35).
+                        forgotten = None
                     target = {d.name: d for d in wanted} if held else {}
                     stopped = []
                     for name, (destination, scope, done) in list(running.items()):

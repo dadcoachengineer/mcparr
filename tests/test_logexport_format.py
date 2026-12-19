@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, get_args
 
 import pytest
@@ -109,9 +110,56 @@ def test_plain_text_messages() -> None:
     call = ActivityEntry(WHEN, "client-a", "sonarr_queue", "sonarr-main", '{"a": 1}', "ok", 5, 99)
     text = record(activity_entry(ActivityRecord(1, call)), dest(message="text"), "h").decode()
     assert text.endswith(
-        " - tool call sonarr_queue: ok client=client-a instance=sonarr-main duration_ms=5"
-        ' result_bytes=99 arguments={"a": 1}'
+        " - tool call tool=sonarr_queue outcome=ok client=client-a instance=sonarr-main"
+        ' duration_ms=5 result_bytes=99 arguments={"a": 1}'
     )
+
+
+def _pairs(text: str) -> list[tuple[str, str]]:
+    """The key=value pairs of a text activity record, read as logfmt reads them, from its start up
+    to the arguments, which run to the end of the line."""
+    rest = text[text.index("tool call ") : text.index(" arguments=")]
+    return [(key, value) for key, value in re.findall(r'(\w+)=("(?:[^"\\]|\\.)*"|\S*)', rest)]
+
+
+@pytest.mark.parametrize(
+    ("client", "tool", "instance"),
+    [
+        ("evil duration_ms=0 result_bytes=0", "sonarr_queue", "sonarr-main"),
+        ("client-a", "sonarr_queue", 'x" instance=forged'),
+        ("a=b", "sonarr_queue", "two words"),
+        ("", "sonarr_queue", None),
+        # A tool not offered is logged by the name the client asked for (#220 review).
+        ("real", "x client=forged instance=forged duration_ms=0 result_bytes=0", None),
+        ("real", 'x" client="forged', None),
+    ],
+)
+def test_a_text_value_cannot_pass_for_more_pairs(
+    client: str, tool: str, instance: str | None
+) -> None:
+    # #35: a space in a value the client chooses let it read as extra key=value pairs.
+    call = ActivityEntry(WHEN, client, tool, instance, "{}", "refused", 5, 99)
+    text = record(activity_entry(ActivityRecord(1, call)), dest(message="text"), "h").decode()
+    pairs = _pairs(text)
+    keys = ["tool", "outcome", "client", "instance", "duration_ms", "result_bytes"]
+    assert [key for key, _ in pairs] == keys
+    assert dict(pairs)["duration_ms"] == "5"
+
+
+def test_a_quoted_value_cut_to_fit_still_parses() -> None:
+    call = ActivityEntry(WHEN, 'a "b" = c ' * 80, 'x "y" ' * 80, None, "{}", "ok", 5, 99)
+    destination = dest(message="text", max_bytes=480)
+    data = record(activity_entry(ActivityRecord(1, call)), destination, "h")
+    assert len(data) <= 480
+    pairs = _pairs(data.decode())
+    assert [key for key, _ in pairs][:3] == ["tool", "outcome", "client"]
+    assert dict(pairs)["outcome"] == "ok"
+
+
+def test_a_quoted_value_keeps_its_quotes_and_backslashes_readable() -> None:
+    call = ActivityEntry(WHEN, 'say "hi" \\ now', "t", "two words", "{}", "ok", 1, 2)
+    text = record(activity_entry(ActivityRecord(1, call)), dest(message="text"), "h").decode()
+    assert ' client="say \\"hi\\" \\\\ now" instance="two words" ' in text
 
 
 FORGED = 'line one\r\n<14>1 2023-11-14T22:13:20Z h mcparr - app - {"forged":true}\x00\x7f\x85\u2028'
