@@ -7,8 +7,18 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-DOCS = [ROOT / "README.md", ROOT / "site" / "index.html", *sorted((ROOT / "docs").glob("*.md"))]
-IMAGE = re.compile(r"ghcr\.io/dadcoachengineer/mcparr:(\d+\.\d+(?:\.\d+)?)\b")
+# Every document but the changelog, whose released sections name the versions of their day.
+DOCS = sorted(
+    {
+        *(p for p in ROOT.glob("*.md") if p.name != "CHANGELOG.md"),
+        ROOT / "site" / "index.html",
+        *(ROOT / "site").glob("*.md"),
+        *(ROOT / "docs").glob("*.md"),
+        *(ROOT / ".github").rglob("*.md"),
+        *(ROOT / ".github").rglob("*.yml"),
+    }
+)
+IMAGE = re.compile(r"ghcr\.io/dadcoachengineer/mcparr:v?(\d+\.\d+(?:\.\d+)?)\b")
 
 
 def _version() -> str:

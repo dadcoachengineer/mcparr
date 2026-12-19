@@ -49,8 +49,8 @@ Tools page.
 mkdir mcparr && sudo chown 10001:10001 mcparr
 ```
 
-On Docker Desktop for Mac the `chown` is not needed: its file sharing lets the container write the
-folder as it is.
+On Docker Desktop for Mac, in our test, the `chown` was not needed: Docker Desktop's file sharing
+let the container write the folder as it was.
 
 Then this `compose.yaml`, and `docker compose up -d`:
 
