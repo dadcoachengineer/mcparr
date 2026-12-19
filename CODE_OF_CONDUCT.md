@@ -10,6 +10,8 @@ part is expected to:
 - never ask for, share or link to pirated content, tracker invites, or ways around a tracker's or
   service's rules.
 
+A vulnerability is never reported here: see [`SECURITY.md`](SECURITY.md).
+
 Not acceptable: harassment, insults, personal attacks, discriminatory language or imagery, sexual
 content, threats, and repeated off-topic or promotional posts.
 

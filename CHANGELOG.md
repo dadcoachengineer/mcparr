@@ -5,7 +5,7 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
-- **Where to get help** (#223): Discussions are open for questions and ideas; `SUPPORT.md` says
+- **Where to get help** (#231): Discussions are open for questions and ideas; `SUPPORT.md` says
   where each kind of post goes, the issue chooser links to Discussions, `CODE_OF_CONDUCT.md` sets
   out how people treat each other here and how to report content, and the README has a short help
   and beta testing section.
