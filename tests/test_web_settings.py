@@ -141,6 +141,23 @@ async def test_the_environment_wins_over_the_hosts_in_the_file(tmp_path: Path) -
     }
 
 
+async def test_an_unusable_environment_allowlist_is_shown_and_refuses_a_save(
+    tmp_path: Path,
+) -> None:
+    # #25: a start refuses such a value, so only the interface's own copy of the environment is
+    # given it here. The page reports the error rather than failing, and a save cannot pass the
+    # reachability gate.
+    site = Site(tmp_path)
+    site.state.env = {ENV_ALLOWED_HOSTS: "not a host!"}
+    async with site.client() as c:
+        effective = (await general(c))["effective"]
+        response = await save(c, {"allowed_hosts": ["localhost"]}, password=PASSWORD)
+    assert list(effective) == ["error"]
+    assert effective["error"].startswith("allowlist:")
+    assert response.status_code == 400
+    assert response.json()["error"].startswith("allowlist:")
+
+
 async def test_the_bind_in_force_and_where_it_comes_from(tmp_path: Path) -> None:
     for name in ("a", "b"):
         (tmp_path / name).mkdir()
