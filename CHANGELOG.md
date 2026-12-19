@@ -18,6 +18,16 @@ heading to the next, as the notes of that version's GitHub Release.
   picker gives focus back to Add instance. The restart notice on General now stays through a
   login change, and a status poll refused for want of a login leaves no error behind it.
 
+- **A URL nested in a tracker URL's query is redacted with it** (#4). A tracker (announce or
+  scrape) URL's span ended before the next scheme, so `…/announce?next=https://…/KEY` kept the
+  inner URL, path and all. A URL that is the value of a tracker URL's parameter (after `=`, or
+  `%3D` encoded) is now masked with it, however deep: after every other pass, so those passes
+  read it as before and nothing they found is lost; a list joined with `,`, `;` or `|` still keeps
+  each URL apart. Text that a kind redacts again later (autobrr's error texts) keeps its nested
+  URL for that later pass, as before. The redactor's known gaps now name that case, the
+  2048-character bounds before and after `announce` (a token cut by the second keeps its tail),
+  and a key at a tracker URL's own end whose value follows after a space or a quote (#216).
+
 - **The Tools and General pages show only real changes** (#29, #31). On Tools, a tool flipped to
   match the default (after the default moved back) counts as following it, so Save is not
   offered to store an override equal to the default, and Refresh is unavailable while a save is
