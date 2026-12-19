@@ -11,9 +11,10 @@ a marker, until it fits; over UDP the limit is at most 2048 bytes (RFC 5426 sect
 message carries no byte order mark, so it is ``MSG-ANY`` (section 6.4) and a collector can parse
 the JSON from its first byte. RFC 3164 has no time zone; its timestamp is UTC.
 
-In plain text, an activity record's ``key=value`` pairs come after its message; a client or an
-instance value that holds a space, a ``"`` or an ``=`` is quoted, with ``"`` escaped, so it cannot
-pass for more pairs (#35). The arguments come last and run to the end of the line.
+In plain text, an activity record is ``tool call`` and its ``key=value`` pairs. The tool, outcome,
+client and instance values come from the MCP client or are about it: one that holds a space, a
+``"`` or an ``=`` is quoted, with ``"`` escaped, so it cannot pass for more pairs (#35). The
+arguments come last and run to the end of the line.
 """
 
 from __future__ import annotations
@@ -183,7 +184,9 @@ def _message(entry: Entry, destination: LogDestination, budget: int | None) -> s
     if entry.stream == "activity":
         # Each part escaped on its own, so the quotes' own backslashes are not doubled.
         return (
-            f"{escape_text(str(message))} client={_pair_value(fields['client'])}"
+            f"tool call tool={_pair_value(fields['tool'])}"
+            f" outcome={_pair_value(fields['outcome'])}"
+            f" client={_pair_value(fields['client'])}"
             f" instance={_pair_value(fields['instance'] or '-')}"
             f" duration_ms={fields['duration_ms']} result_bytes={fields['result_bytes']}"
             f" arguments={escape_text(str(fields['arguments']))}"
