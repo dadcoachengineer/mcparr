@@ -314,6 +314,12 @@ pre code {
   background: var(--brand);
 }
 
+.carousel-note {
+  margin: 0.9rem 0 0;
+  color: #b8b8b8;
+  font-size: 0.85rem;
+}
+
 /* Bands and section headings */
 
 .band {
