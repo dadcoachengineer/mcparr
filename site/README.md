@@ -67,13 +67,20 @@ the page against them, in particular:
 - the services and their tool names (the per-service table in `README.md`, and each kind's tools in
   `src/mcparr/kinds/`);
 - the counts in the services heading: services are the rows of `README.md`'s per-service table other
-  than Stack; tools are the names `build_registry` in `src/mcparr/service.py` registers;
+  than Stack; tools are the names `build_registry` in `src/mcparr/service.py` registers. The hero
+  and the page's description name four services and count the rest ("17 other"), so they change
+  with the service count too;
 - the questions in "Features": each names only tools that exist and describes only
   fields they return (each tool's `ToolSpec` and output model in `src/mcparr/kinds/` and
   `src/mcparr/tools/`);
-- the planned named actions in "From diagnosis to action" (`docs/PRD.md` section 11, "Later, not in
+- the planned named actions in "Next: fixes you approve" (`docs/PRD.md` section 11, "Later, not in
   the MVP"): only its examples, marked as planned, with no dates;
-- the hard rules (R1 to R7, `docs/PRD.md` section 6) and the quickstart (`README.md`, "Quickstart").
+- the hard rules (R1 to R7, `docs/PRD.md` section 6), which the page puts in plain words: each
+  rule's one sentence must not promise more than the PRD's text;
+- the quickstart (`README.md`, "Quickstart").
+
+The page's copy is short and plain: product names rather than categories, one idea a sentence, no
+semicolons and no dashes. Keep it that way.
 
 ## Screenshots
 
