@@ -14,6 +14,11 @@ heading to the next, as the notes of that version's GitHub Release.
   ignored, and a level's style comes from a fixed list. A light theme kept in the browser is
   applied before the page is first drawn, so it no longer shows dark for a moment.
 
+- **`tdarr_missing_video` says how a suspect leads to `tdarr_job` and `tdarr_file`** (#214). A
+  suspect's `job_id` names one of the jobs `tdarr_job` lists for its `footprint_id`, which is
+  what `tdarr_job` takes; the tool's description and the README now say so, and that a suspect
+  gives its file's name, not its path, so `tdarr_file` needs the full path from Tdarr.
+
 ## 0.2.6
 
 The second part of the backlog review: tighter login limits and a trusted dual-stack proxy;
