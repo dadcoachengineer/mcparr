@@ -1,0 +1,139 @@
+# Installing and running MCParr
+
+The [Quickstart](../README.md#quickstart) gets you running with Docker Compose. This page covers
+everything else: the container image in detail, installing from PyPI, the data directory, reaching
+MCParr from another machine, and the command line.
+
+## The container image
+
+Each release is published as `ghcr.io/dadcoachengineer/mcparr`, for `linux/amd64` and
+`linux/arm64`. It's tagged with its version (`0.3.0`), its minor version (`0.3`, which moves to that
+minor version's newest release) and `latest`. Each image carries a signed build provenance
+attestation, which the GitHub CLI checks:
+
+```sh
+gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.3.0 --owner dadcoachengineer
+```
+
+**Upgrading.** A minor-version tag never moves to the next minor version: to go from 0.2 to 0.3,
+change the tag. Release 0.3.0 uses the data directory of 0.2.7 as it is, as 0.2.0 used that of
+0.1.0.
+
+**What's in it.** The image runs `mcparr` as user `10001`, not root, on the official
+`python:3.13-slim` base. It keeps its data in the volume `/config`, listens on every IPv4 address of
+the container (`MCPARR_BIND=0.0.0.0`), and exposes port 9797. Besides MCParr, it holds the base
+image's software (Debian and Python) and MCParr's Python dependencies, each under its own license.
+None of the dependencies is GPL or AGPL.
+
+**The data directory's owner.** A host directory mounted at `/config` must be writable by user
+`10001`, or start the container with `--user` set to the directory's owner. On Docker Desktop for
+Mac, in our test, this wasn't needed: its file sharing let the container write the folder as it
+was.
+
+**Building it yourself.** From a checkout, with nothing installed but Docker (the build compiles
+the interface into the package):
+
+```sh
+docker build -t mcparr .
+```
+
+`scripts/smoke_container.sh IMAGE` checks a built image: it runs as a user that is not root, starts
+on an empty volume, and serves only an allowed Host. CI runs it on every pull request.
+
+## Reaching MCParr from another machine
+
+By default MCParr answers only to the name `localhost`. That's why the container's log warns, on
+the Quickstart setup, that it is bound to every IPv4 address while its Host allowlist holds only
+`localhost`. With the port published on `127.0.0.1` and reached as `localhost`, that's expected.
+The warning matters once you reach MCParr by another name.
+
+To use another name, add it to the Host and Origin allowlists. They apply to the whole port, the
+interface and `/mcp` alike:
+
+```yaml
+services:
+  mcparr:
+    image: ghcr.io/dadcoachengineer/mcparr:0.3
+    restart: unless-stopped
+    ports:
+      - "9797:9797"
+    environment:
+      MCPARR_ALLOWED_HOSTS: mcparr.example.com
+      MCPARR_ALLOWED_ORIGINS: http://mcparr.example.com:9797
+    volumes:
+      - ./mcparr:/config
+```
+
+An origin is the scheme, name and port the browser uses. Behind a reverse proxy that serves
+`https://mcparr.example.com`, that's the origin to allow. The lists can also be set in
+`config.yaml` (`server.allowed_hosts` and `server.allowed_origins`). The environment variables take
+comma-separated lists, and they win over the file.
+
+Behind a reverse proxy, also list the proxy in `server.trusted_proxies`, so failed logins are
+counted per client rather than all at the proxy's address. See
+[the web interface](web-interface.md#signing-in).
+
+## The listening address
+
+The server listens on `server.bind`, `127.0.0.1` by default. `MCPARR_BIND` (an IP address, such as
+`0.0.0.0`) wins over it, so a container can listen on every IPv4 address before any `config.yaml`
+exists. An IPv6 address, `::` included, listens for IPv6 only. `0.0.0.0` listens on every IPv4
+address.
+
+An `MCPARR_BIND` that isn't an IP address stops startup. A port already in use ends it with one line
+and exit code 2. The log removes IP addresses, so its startup line says in words which addresses the
+server listens on, and where that setting came from (#12).
+
+## Default port
+
+MCParr listens on **9797** by default. No Servarr app uses that port by default, for HTTP or HTTPS.
+Each app's defaults are in `src/NzbDrone.Core/Configuration/ConfigFileProvider.cs` of its
+repository's default branch (read 2026-12-16):
+
+| App | HTTP | HTTPS | Source |
+|---|---|---|---|
+| Sonarr | 8989 | 9898 | [Sonarr/Sonarr](https://github.com/Sonarr/Sonarr/blob/develop/src/NzbDrone.Core/Configuration/ConfigFileProvider.cs) |
+| Radarr | 7878 | 9898 | [Radarr/Radarr](https://github.com/Radarr/Radarr/blob/develop/src/NzbDrone.Core/Configuration/ConfigFileProvider.cs) |
+| Lidarr | 8686 | 6868 | [Lidarr/Lidarr](https://github.com/Lidarr/Lidarr/blob/develop/src/NzbDrone.Core/Configuration/ConfigFileProvider.cs) |
+| Readarr | 8787 | 6868 | [Readarr/Readarr](https://github.com/Readarr/Readarr/blob/develop/src/NzbDrone.Core/Configuration/ConfigFileProvider.cs) |
+| Prowlarr | 9696 | 6969 | [Prowlarr/Prowlarr](https://github.com/Prowlarr/Prowlarr/blob/develop/src/NzbDrone.Core/Configuration/ConfigFileProvider.cs) |
+| Whisparr | 6969 | 8008 | [Whisparr/Whisparr](https://github.com/Whisparr/Whisparr/blob/v2-develop/src/NzbDrone.Core/Configuration/ConfigFileProvider.cs) |
+
+## Installing from PyPI
+
+From release 0.2.0, with Python 3.12 or later and [uv](https://docs.astral.sh/uv/):
+
+```sh
+uvx mcparr --version
+```
+
+Or `pip install mcparr`.
+
+## The data directory
+
+MCParr keeps all its state in one data directory: `--data-dir`, else `$MCPARR_DATA_DIR`, else
+`~/.config/mcparr` (`/config` in the container). It holds:
+
+- `config.yaml`, the configuration.
+- `credentials.json`, mode `0600`, which holds the stored credentials and the per-install secret.
+  It's created at the first start. If it goes missing after that, MCParr refuses to start rather
+  than make a new one.
+- `mcparr.db`, the database: the activity log, MCParr's own log, and what a tool keeps between
+  calls (`tdarr_missing_video`'s judged files). A tool's kept data is dropped with its instance at
+  the hourly prune, or under `mcparr --stdio` alone, at the next start.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `mcparr` | The server: one HTTP port for the web interface and, when switched on, MCP at `/mcp`. |
+| `mcparr --stdio` | MCP over standard input and output, for a client that starts MCParr itself. Logs go to standard error. |
+| `mcparr check` | Checks `config.yaml`, the credential file and every credential reference, then exits. |
+| `mcparr token` | Creates the HTTP transport's bearer token. It's printed once and stored only as a hash. |
+| `mcparr admin create` | Creates the web interface's administrator. It prompts for the password and never takes it as an argument. |
+
+## MCP over HTTP
+
+The HTTP transport is off by default. Switch it on in Settings, General, or set
+`server.http_transport.enabled: true` in `config.yaml` and run `mcparr token`. Clients then send
+`Authorization: Bearer <token>` to `/mcp`.

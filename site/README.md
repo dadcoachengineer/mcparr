@@ -61,13 +61,14 @@ publish a new version of the page, move the digest to the new image. CI builds t
 
 ## Keeping it true
 
-Every claim on the page comes from `README.md`, `docs/PRD.md` or the source. When they change, check
-the page against them, in particular:
+Every claim on the page comes from `README.md`, the guides in `docs/` or the source. When they
+change, check the page against them, in particular:
 
-- the services and their tool names (the per-service table in `README.md`, and each kind's tools in
-  `src/mcparr/kinds/`);
-- the counts in the services heading: services are the rows of `README.md`'s per-service table other
-  than Stack; tools are the names `build_registry` in `src/mcparr/service.py` registers. The hero
+- the services and their tool names (the per-service table in `docs/services.md`, and each kind's
+  tools in `src/mcparr/kinds/`);
+- the counts in the services heading: services are the rows of the per-service table in
+  `docs/services.md` other than Stack; tools are the names `build_registry` in
+  `src/mcparr/service.py` registers. The hero
   and the page's description name four services and count the rest ("17 other"), so they change
   with the service count too;
 - the questions in "Features": each names only tools that exist and describes only

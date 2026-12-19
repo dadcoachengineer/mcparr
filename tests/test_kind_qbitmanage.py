@@ -401,7 +401,7 @@ async def test_a_cut_read_drops_exactly_the_one_cut_line(
 
 
 def test_the_documented_limits() -> None:
-    """The README says 2 MiB; the PR body says at most 30 counts."""
+    """docs/services.md says 2 MiB; the PR body says at most 30 counts."""
     assert qbm.TAIL_BYTES == 2 * 1024 * 1024
     assert qbm.MAX_COUNTS == 30
 

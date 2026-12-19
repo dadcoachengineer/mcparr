@@ -196,7 +196,7 @@ _REPORT_NAME: Final = re.compile(
 )
 _ERROR: Final = re.compile(r"\b(?:error|errors|failed|failure)\b", re.IGNORECASE)
 _ETA: Final = re.compile(r"[0-9]{1,4}(?::[0-9]{2}){1,2}")
-# What a report line can carry that the README rules out, and is reduced before it is returned:
+# What a report line can carry that docs/services.md rules out, reduced before it is returned:
 # Tdarr's own file record, the job, node and worker that wrote the line, and folder paths.
 _FILE_RECORD: Final = re.compile(r"fileVfileVersionLogJSONString:.*", re.DOTALL)
 # Every repeat is bounded, so a hostile line costs time linear in its length. A name has room for
@@ -760,10 +760,11 @@ def _no_error(outcome: str | None) -> bool:
 
 
 def _reduced(line: str) -> str:
-    """``line`` without what the README says is never returned: Tdarr's file-record JSON, a node's
-    configuration, a flow function's code that reads as source, the job, node and worker that wrote
-    it, or that its job was sent to, and the folders of any path (only its last part is kept). A
-    path with spaces is found only in quotes; unquoted, its folders up to a space may remain."""
+    """``line`` without what docs/services.md says is never returned: Tdarr's file-record JSON, a
+    node's configuration, a flow function's code that reads as source, the job, node and worker
+    that wrote it, or that its job was sent to, and the folders of any path (only its last part is
+    kept). A path with spaces is found only in quotes; unquoted, its folders up to a space may
+    remain."""
     # A held credential the cut would split goes whole, and every held one goes before a path is
     # shortened, which could break one up (GHSA-g586-q6f4-wwfc).
     line = scrub_held(cut_held(line, MAX_LINE_CHARS))

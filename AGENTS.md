@@ -34,7 +34,7 @@ rather than repeating it.
 ## Grounding
 
 A service's endpoint, field or credential scope is confirmed from that app's documentation or source, and
-cited in the README's per-service table. If it cannot be confirmed, say so there; do not guess.
+cited in the per-service table in `docs/services.md`. If it cannot be confirmed, say so there; do not guess.
 
 ## Git and pull requests
 

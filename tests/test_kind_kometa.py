@@ -501,7 +501,7 @@ async def test_an_instance_is_chosen_by_name(tmp_path: Path) -> None:
 
 
 def test_the_documented_limits() -> None:
-    """The README says the last 2 MiB, the first 256 KiB, and the 20 most frequent messages."""
+    """docs/services.md says the last 2 MiB, the first 256 KiB and the 20 most frequent messages."""
     assert km.TAIL_BYTES == 2 * 1024 * 1024
     assert km.HEAD_BYTES == 256 * 1024
     assert km.MAX_PROBLEMS == 20

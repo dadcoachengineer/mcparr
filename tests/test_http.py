@@ -848,7 +848,7 @@ async def test_a_transport_switched_off_before_the_response_starts_gets_404(
 
 
 def test_the_sdks_event_streams_ping_every_15_seconds() -> None:
-    # The README and the CHANGELOG say a stream under a replaced token ends within 15 s.
+    # docs/web-interface.md and the CHANGELOG say a stream under a replaced token ends within 15 s.
     from sse_starlette import EventSourceResponse
 
     assert EventSourceResponse.DEFAULT_PING_INTERVAL == 15

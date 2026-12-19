@@ -1,13 +1,13 @@
 # Beta tester guide
 
 Thank you for trying MCParr. A beta test is most useful when it covers a stack we have not seen. Set
-it up from the [README](../README.md#quickstart) alone, ask it real questions, and tell us where it
+it up from the [README's quickstart](../README.md#quickstart) alone, ask it real questions, and tell us where it
 helped and where it fell short.
 
 ## What MCParr does, and doesn't, while you test
 
 Today MCParr only reads: each tool sends the read-only requests listed for it on the Tools page, and
-each app's Test sends that app's read-only probe, listed in the README's Services table; nothing
+each app's Test sends that app's read-only probe, listed in `docs/services.md`; nothing
 else. No tool makes an app search an indexer, contact a tracker, test a connection, scan a
 library or change a download. The Activity page lists every tool call it served. If you see MCParr
 send any request that is not on those lists, that is a security issue: report it privately, as

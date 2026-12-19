@@ -120,7 +120,7 @@ async def test_a_full_memory_and_a_failing_database_are_tool_errors(
 
 
 def test_the_limits_are_those_the_docs_and_reviews_rely_on() -> None:
-    # 100,000 rows an instance is in the README; the key and value sizes bound each row.
+    # 100,000 rows an instance is in docs/services.md; the key and value sizes bound each row.
     assert (MAX_MEMORY_KEY, MAX_MEMORY_VALUE, MAX_MEMORY_ROWS) == (128, 4096, 100_000)
 
 
