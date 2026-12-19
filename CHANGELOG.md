@@ -3,13 +3,22 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## Unreleased
+## 0.4.0
 
+OpenAudible, the 22nd app, and a project website at [mcparr.com](https://mcparr.com/) with a demo
+video. The README is now a front page, with guides in `docs/`. Release 0.4.0 uses the data
+directory of 0.3.0 as it is. The image's minor-version tag is now `0.4`: change `0.3` to upgrade.
+
+- **Ready for the MCP Registry:** the README names the server `io.github.dadcoachengineer/mcparr`,
+  as the registry requires to list a PyPI package, and the image carries the same name in its
+  `io.modelcontextprotocol.server.name` label.
+- **A smaller source package** (#252): the sdist leaves out the website's video and images and the
+  README's animated demo, about 6.9 MB that nothing in the package uses.
 - **The website's stylesheet can't go stale** (#253): the page links it by a URL versioned from
   its hash, so returning visitors get new styles with new markup. Before, a cached stylesheet
   left the demo video at full size, running off the page. The video's size attributes are now
-  960 by 540, so it fits even without its styles. The caption under the video is gone: the
-  video says it all, and it keeps an accessible name.
+  960 by 540, so it overflows far less even without its styles. The caption under the video is
+  gone: the video says it all, and it keeps an accessible name.
 - **A demo video** on the website and in the README: Claude Desktop answering five questions
   through MCParr, from why an episode isn't in Plex to what's downloading, in a real session on
   example data with the waits sped up. The site plays it muted with controls. Its

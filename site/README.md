@@ -31,7 +31,7 @@ carousel is links and CSS scroll snapping, so the page still runs no script. Its
 The demo video in `assets/demo/` is a screen recording of a real Claude Desktop session, with
 MCParr connected to a stand-in stack that serves made-up example data. Only the waits are sped
 up. The answers are as Claude wrote them. The captions are set in Inter (SIL Open Font License),
-and the music was synthesised for the video. `docs/media/demo.webp` is the same video, silent, for
+and the music was synthesized for the video. `docs/media/demo.webp` is the same video, silent, for
 the project README.
 
 ## Serving it
