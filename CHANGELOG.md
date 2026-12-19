@@ -10,6 +10,11 @@ heading to the next, as the notes of that version's GitHub Release.
   tools, the rules it keeps today, the planned named actions, screenshots of the interface (taken
   from fake data by `site/scripts/screenshots.spec.ts`), and the quickstart.
 
+- **The README opens with what MCParr is for** (#223): the questions an assistant can answer with
+  it and the tools each uses, a quickstart from `docker compose` to a connected client (Claude
+  Code over HTTP, Claude Desktop over stdio through `docker exec -i`, or any MCP client), and the
+  planned named actions. The reference follows as before.
+
 ## 0.2.7
 
 The interface polish release: edit dialogs that keep focus and ask before Escape discards a
