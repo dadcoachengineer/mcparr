@@ -145,6 +145,11 @@ searches. Planned, with no date yet ([`docs/PRD.md`](https://github.com/dadcoach
 - [Log export](https://github.com/dadcoachengineer/mcparr/blob/main/docs/log-export.md): sending logs to a syslog collector
 - [The hard rules](https://github.com/dadcoachengineer/mcparr/blob/main/docs/PRD.md#6-hard-rules) (R1 to R7), each proved by a test
 - [`CHANGELOG.md`](https://github.com/dadcoachengineer/mcparr/blob/main/CHANGELOG.md): what changed in each release
+- Listings: [MCParr on Glama](https://glama.ai/mcp/servers/dadcoachengineer/mcparr), where you can
+  browse its tools and their quality score, and the official
+  [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.dadcoachengineer/mcparr)
+  as `io.github.dadcoachengineer/mcparr`.
+  [![MCParr on Glama](https://glama.ai/mcp/servers/dadcoachengineer/mcparr/badges/score.svg)](https://glama.ai/mcp/servers/dadcoachengineer/mcparr)
 
 ## Help and beta testing
 
