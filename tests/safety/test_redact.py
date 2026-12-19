@@ -338,11 +338,12 @@ def test_a_value_after_a_key_that_ends_a_tracker_url_is_redacted(prefix: str, ke
         "http://t.example/announce?password%3D FAKEPW1",
         "http%3A%2F%2Ft.example%2Fannounce%3Fpassword= FAKEPW1",
         "http%3A%2F%2Ft.example%2Fannounce%3Fpassword%3A 'FAKEPW1'",
-        # A scheme word the span ends on, with a key the key passes do not know.
-        "http://t.example/announce?x:Bearer FAKEPW1>",
+        # A scheme word the span ends on, after a key the key passes do not know: an unkeyed
+        # Bearer value is found from eight characters.
+        "http://t.example/announce?x:Bearer FAKEPW1XYZ>",
         "http%3A%2F%2Ft.example%2Fannounce%3Fpassword%3Dbearer\t<FAKEPW1",
         # The next URL after "=" in the other encoding is matched on its own, with its value.
-        "http%3A%2F%2Fa.example%2Fscrape?n=http%3A%2F%2Fb.example%2Fannounce%3Fx:Bearer FAKEPW1",
+        "http%3A%2F%2Fa.example%2Fscrape?n=http%3A%2F%2Fb.example%2Fannounce%3Fx:Bearer FAKEPW1XYZ",
         "http%3A%2F%2Fa.example%2Fscrape?n=udp%3A%2F%2Fb.example%2Fannounce"
         "%3Fpassword%3Dbearer\t<FAKEPW1",
     ],
@@ -356,6 +357,73 @@ def test_a_value_after_a_mixed_separator_or_scheme_word_is_redacted(text: str) -
 def test_an_encoded_url_after_an_encoded_bracket_is_not_read_as_nested() -> None:
     out = redact("http%3A%2F%2Ft1.example%2Fannounce%3Chttp%3A%2F%2Fdocs.example%2Fpage")
     assert out.endswith("http%3A%2F%2Fdocs.example%2Fpage")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # #4 round 4: a value that a key after the tracker URL holds, outside it.
+        '{"tracker":"http://t.example/announce?a=","password":"FAKEPW1"}',
+        '{"tracker":"http://t.example/announce?a=", "password":"FAKEPW1"}',
+        'x http://t.example/announce?x= "password": "FAKEPW1" end',
+        'x http://t.example/announce>password="FAKEPW1" end',
+        "x http://t.example/announce>password = FAKEPW1 end",
+        '{"url":"https://t.example/announce%3D\npassword = Basic "FAKEPW1"}',
+        # A key alone at the span's end, its separator after a space.
+        "x http://t.example/announce?n=http://b.example/?password =FAKEPW1 end",
+        "x http://t.example/announce?n=http://b.example/?apikey :FAKEPW1 end",
+        "x http://t.example/announce?" + "a" * 2100 + "&password =FAKEPW1 end",
+        # A scheme word that is the key itself, and a key in a nested URL with no path.
+        'x http://t.example/scrape?n=http://b.example//;token : Token "FAKEPW1" end',
+        "x http://t.example/announce?n=https://auth%3DToken FAKEPW1 end",
+        # The longest suffix; the encoded separator before a "<".
+        "x http://t.example/announce?activation_bytes= FAKEPW1 end",
+        "x http%3A%2F%2Ft.example%2Fannounce%3Fpassword%3DFA<KEPW1 end",
+        "x http://t.example/announce?n=http://b.example/?password=FA>KEPW1 end",
+    ],
+)
+def test_a_key_after_or_at_the_end_of_a_tracker_url_keeps_its_redaction(text: str) -> None:
+    assert "PW1" not in redact(text, max_length=20_000)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # #4 round 4: nothing after a tracker URL is taken with it but a secret.
+        (
+            "Tracker http://t.example/announce: connection refused by peer",
+            f"Tracker {REDACTED_URL} connection refused by peer",
+        ),
+        (
+            "see http://t.example/announce: ftp://docs.example/page",
+            f"see {REDACTED_URL} ftp://docs.example/page",
+        ),
+        (
+            "see http://t.example/announce?x= and https://docs.example/page",
+            f"see {REDACTED_URL} and https://docs.example/page",
+        ),
+        # A key's name with no separator after it stays in the URL.
+        ("see http://t.example/announce?token is down", f"see {REDACTED_URL} is down"),
+        # Only the credential suffix is given back, the longest, and not the name before it.
+        (
+            "x http://t.example/announce/" + "ab" * 16 + "key=<FAKEPW1 end",
+            f"x {REDACTED_URL}key={REDACTED} end",
+        ),
+        ("x http://t.example/announce?passkey= FAKEPW1", f"x {REDACTED_URL}passkey= {REDACTED}"),
+        (
+            "x http://t.example/announce?n=http://x.token:8080/p<q end",
+            f"x {REDACTED_URL}token:{REDACTED} end",
+        ),
+        # A key whose value ended before a "&" keeps the URL whole.
+        ("x http://t.example/announce?password=FAKEPW1&y<z end", f"x {REDACTED_URL}<z end"),
+        (
+            "x http%3A%2F%2Ft.example%2Fannounce%3Fpassword%3DFAKEPW1%26y<z end",
+            f"x {REDACTED_URL}<z end",
+        ),
+    ],
+)
+def test_a_tracker_url_gives_back_only_a_credential_suffix(text: str, expected: str) -> None:
+    assert redact(text) == expected
 
 
 def _encoded(text: str) -> str:
