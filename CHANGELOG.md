@@ -3,6 +3,12 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **CI type-checks the website's screenshot scripts** (#230): `ui/tsconfig.site.json` checks
+  `site/scripts` as strictly as the interface, against the interface's own packages, and the
+  Interface job runs it (`npm run typecheck:site`).
+
 ## 0.3.0
 
 The public beta. MCParr now leads with what it is for: the README opens with the questions an
