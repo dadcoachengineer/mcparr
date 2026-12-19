@@ -702,8 +702,8 @@ async def test_an_address_at_a_secret_host_is_masked_whole() -> None:
     output, _ = await call(AUTOBRR, "autobrr_irc", {"/api/irc": [network]})
     [result] = output.model_dump()["networks"]
     assert result["errors"] == [
-        "<<untrusted:autobrr.network.error>>mail [REDACTED-EMAIL], [REDACTED-EMAIL] or "
-        "[REDACTED-EMAIL]<</>>"
+        "<<untrusted:autobrr.network.error>>mail [REDACTED]@[REDACTED], [REDACTED]@[REDACTED] or "
+        "[REDACTED]@[REDACTED]<</>>"
     ]
 
 
@@ -713,6 +713,8 @@ async def test_an_address_at_a_secret_host_is_masked_whole() -> None:
         ("a" * 400_000, "irc.example.net"),
         ("-b1" * 200_000 + "x", "b1"),
         ("b" + "1" * 400_000 + "x", "b"),
+        ("_" * 400_000 + "x", "_"),
+        ("1_" * 200_000 + "x", "1_"),
     ],
 )
 def test_long_runs_cost_time_linear_in_their_length(text: str, secret: str) -> None:
@@ -728,3 +730,19 @@ def test_a_short_value_of_digits_alone_is_not_found_at_the_start_of_a_port() -> 
         "network.error", ["dial tcp irc.example.net:6697 refused; 66 left"], ["66"]
     )
     assert ":6697 refused; [REDACTED] left" in found
+
+
+@pytest.mark.parametrize(
+    ("text", "kept"),
+    [
+        # The user name in a URL and a value after "=" are the redactor's to find, by the "@" and
+        # the marker; the address step comes after it.
+        ("https://alice:pw@irc.example.net/x", "https://[REDACTED]@[REDACTED]/x"),
+        ("login ops@irc.example.net = hunter2xyz", "login [REDACTED]@[REDACTED] = [REDACTED]"),
+    ],
+)
+def test_the_address_step_leaves_the_redactor_its_context(text: str, kept: str) -> None:
+    [found] = ab._errors("network.error", [text], ["irc.example.net"])
+    assert kept in found
+    assert "alice" not in found
+    assert "hunter2xyz" not in found

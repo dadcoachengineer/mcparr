@@ -8,9 +8,9 @@ heading to the next, as the notes of that version's GitHub Release.
 - **`autobrr_irc` finds a short nick with digits after it** (#43). A nick under four characters
   was removed from a connection error only as a whole word, so an alternative nick such as `bob12`
   kept it; `bob_0` was already found. It is now found when digits follow it; the digits stay, and a
-  value of digits alone is still found only as a word. An e-mail address at
-  a removed value, such as the IRC server, or at a host under it, is masked whole, not left with
-  its local part.
+  value of digits alone is still found only as a word. The local part of an e-mail address at a
+  removed value, such as the IRC server, or at a host under it, is now masked too
+  (`[REDACTED]@[REDACTED]`).
 - **A hand edit to `config.yaml` during a save is kept** (#23). The interface checked the file's
   revision when a change began, then wrote it after checking the change; an edit in between was
   overwritten, and the backup was the file as first read. The file is now compared again just
