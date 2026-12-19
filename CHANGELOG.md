@@ -16,6 +16,16 @@ heading to the next, as the notes of that version's GitHub Release.
   the value is found by its key as before; only the suffix (`password`) is shown, never the rest
   of the URL. The redactor's known gaps now name its 2048-character bound before `announce`,
   and a key run onto more than 64 other name characters.
+
+## 0.2.6
+
+The second part of the backlog review: tighter login limits and a trusted dual-stack proxy;
+short IRC nicks with digits found, and an address at a secret masked; a hand edit to
+`config.yaml` during a save kept, and the credential file put back when a save fails; a hung
+mount no longer stalls Test; quieter, clearer logs and startup messages; Tdarr health checks
+worded as checks and their held-up output named; and a Tools page that shows every part of a
+request's rule.
+
 - **The login limits are tighter, and a dual-stack proxy is trusted** (#15, #25). A login that
   succeeds now takes back only its own attempt, so the address's earlier failures still count; a
   right setup token with a refused password no longer counts as a failure. A peer reached as
