@@ -5,6 +5,15 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The Tools and General pages show only real changes** (#29, #31). On Tools, a tool flipped to
+  match the default (after the default moved back) counts as following it, so Save is not
+  offered to store an override equal to the default, and Refresh is unavailable while a save is
+  in flight. On General, a restart is said to be needed only when a bind address, port or URL base
+  sent differs from the one loaded, not when only its spaces do, and Refresh ends the notice. A
+  copy of a new token the browser refuses says "Copy failed". Times in the default formats are
+  again written by one formatter, as the locale joins a date and a time (in ja-JP, with no
+  comma), and each time formatter is made once.
+
 - **The web interface keeps its page through a failure, and ends a lapsed session** (#17). A
   failed status check (a 503, or no answer during a restart) no longer replaces a logged-in page
   with "MCParr cannot be reached": the page stays, and the Status page shows the error. A page

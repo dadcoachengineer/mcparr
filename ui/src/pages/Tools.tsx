@@ -41,6 +41,17 @@ function flipped(tool: ToolView, on: boolean, defaultSwitch: Switch): Switch | n
   return chosen === defaultSwitch ? null : chosen;
 }
 
+// The overrides as they would be saved: a tool flipped here whose override now equals the default
+// follows the default instead, as flipping it now would make it (#29). A stored override is kept.
+function effective(overrides: Overrides, saved: Overrides, defaultSwitch: Switch): Overrides {
+  return Object.fromEntries(
+    Object.entries(overrides).map(([name, value]) => [
+      name,
+      value !== saved[name] && value === defaultSwitch ? null : value,
+    ]),
+  );
+}
+
 export function ToolsPage(): ReactNode {
   const [list, setList] = useState<ToolList | null>(null);
   const [defaultSwitch, setDefaultSwitch] = useState<Switch>("enabled");
@@ -68,16 +79,19 @@ export function ToolsPage(): ReactNode {
     void load();
   }, [load]);
 
-  const dirty = useMemo(() => {
-    if (list === null) {
-      return false;
-    }
-    const saved = overridesOf(list);
-    return (
-      defaultSwitch !== (list.default ?? "enabled") ||
-      Object.entries(overrides).some(([name, value]) => saved[name] !== value)
-    );
-  }, [list, defaultSwitch, overrides]);
+  const saved = useMemo(() => (list === null ? {} : overridesOf(list)), [list]);
+  const shown = useMemo(
+    () => effective(overrides, saved, defaultSwitch),
+    [overrides, saved, defaultSwitch],
+  );
+
+  const dirty = useMemo(
+    () =>
+      list !== null &&
+      (defaultSwitch !== (list.default ?? "enabled") ||
+        Object.entries(shown).some(([name, value]) => saved[name] !== value)),
+    [list, defaultSwitch, shown, saved],
+  );
 
   async function save(): Promise<void> {
     if (list === null || list.revision === null) {
@@ -88,7 +102,7 @@ export function ToolsPage(): ReactNode {
       show(
         await saveTools(list.revision, {
           default: defaultSwitch,
-          overrides: stored(overrides),
+          overrides: stored(shown),
         }),
       );
     } catch (caught) {
@@ -102,7 +116,6 @@ export function ToolsPage(): ReactNode {
       setBusy(false);
     }
   }
-
 
   const services = useMemo(() => {
     const groups = new Map<string, ToolView[]>();
@@ -136,7 +149,7 @@ export function ToolsPage(): ReactNode {
           <Save size={16} aria-hidden />
           Save
         </button>
-        <button type="button" onClick={() => void load()}>
+        <button type="button" disabled={busy} onClick={() => void load()}>
           <RefreshCw size={16} aria-hidden />
           Refresh
         </button>
@@ -161,7 +174,7 @@ export function ToolsPage(): ReactNode {
             <tbody>
               {group.map((tool) => {
                 const expanded = open.has(tool.name);
-                const override = overrides[tool.name] ?? null;
+                const override = shown[tool.name] ?? null;
                 const on = (override ?? defaultSwitch) === "enabled";
                 return (
                   <Fragment key={tool.name}>

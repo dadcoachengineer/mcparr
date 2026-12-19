@@ -71,7 +71,10 @@ test("nothing can be changed while a save is in flight, so no edit is lost", asy
   await expect.poll(configText).toMatch(/stack_health: disabled/);
   await expect(page.getByLabel("New tools")).toBeDisabled();
   await expect(page.getByLabel("Offer stack_health")).toBeDisabled();
+  // A Refresh's answer could otherwise land before the save's, or after it (#29).
+  await expect(page.getByRole("button", { name: "Refresh" })).toBeDisabled();
   release();
+  await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
   await expect(page.getByLabel("Offer stack_health")).toBeEnabled();
   await expect(page.getByLabel("Offer stack_health")).not.toBeChecked();
   await page.getByLabel("Offer stack_health").check();
@@ -244,6 +247,46 @@ test("a tool's own setting is kept when the default moves", async ({ page }) => 
   expect(saved[0]).toEqual({
     revision: "r1",
     tools: { default: "disabled", overrides: { pinned_off: "disabled", pinned_on: "enabled" } },
+  });
+});
+
+test("a flip the default then matches leaves nothing to save", async ({ page }) => {
+  // #29: the tool showed what was saved, yet Save was enabled, to store an override equal to the
+  // default.
+  const saved: unknown[] = [];
+  await page.route(/\/api\/v1\/tools$/, async (route) => {
+    if (route.request().method() === "PUT") {
+      saved.push(route.request().postDataJSON());
+    }
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        revision: "r1",
+        default: "enabled",
+        tools: [stubTool("follower", null), stubTool("pinned_on", "enabled")],
+      }),
+    });
+  });
+  await toolsPage(page);
+  const save = page.getByRole("button", { name: "Save" });
+  const follower = page.getByRole("row", { name: /follower/ });
+
+  await page.getByLabel("New tools").selectOption("disabled");
+  await page.getByLabel("Offer follower").check();
+  await expect(follower.getByText("own setting")).toBeVisible();
+  await page.getByLabel("New tools").selectOption("enabled");
+  await expect(page.getByLabel("Offer follower")).toBeChecked();
+  await expect(follower.getByText("own setting")).toBeHidden();
+  await expect(save).toBeDisabled();
+
+  // The flip is still there if the default moves away again.
+  await page.getByLabel("New tools").selectOption("disabled");
+  await expect(page.getByLabel("Offer follower")).toBeChecked();
+  await save.click();
+  await expect.poll(() => saved.length).toBe(1);
+  expect(saved[0]).toEqual({
+    revision: "r1",
+    tools: { default: "disabled", overrides: { follower: "enabled", pinned_on: "enabled" } },
   });
 });
 
