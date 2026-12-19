@@ -5,6 +5,7 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The README links the website** (#223), now that it is served at mcparr.com.
 - **The website's image is published** (#223): each change to the site on `main` builds it for
   linux/amd64 and linux/arm64, smoke-tests it, and publishes `ghcr.io/dadcoachengineer/mcparr-site`
   with a build provenance attestation, so a host can run it pinned by digest instead of building it.
