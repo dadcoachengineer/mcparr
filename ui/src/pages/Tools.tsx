@@ -4,6 +4,7 @@ import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useState } f
 import {
   ApiError,
   describeError,
+  dropUnknownOverrides,
   type RequestView,
   type Switch,
   saveTools,
@@ -59,9 +60,11 @@ export function ToolsPage(): ReactNode {
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmDrop, setConfirmDrop] = useState(false);
 
   const show = useCallback((loaded: ToolList): void => {
     setList(loaded);
+    setConfirmDrop(false);
     setDefaultSwitch(loaded.default ?? "enabled");
     setOverrides(overridesOf(loaded));
     setError(loaded.error ?? null);
@@ -117,6 +120,26 @@ export function ToolsPage(): ReactNode {
     }
   }
 
+  async function drop(names: string[], revision: string): Promise<void> {
+    setBusy(true);
+    try {
+      show(await dropUnknownOverrides(revision, names));
+    } catch (caught) {
+      const message = describeError(caught);
+      setConfirmDrop(false);
+      setError(
+        caught instanceof ApiError && caught.status === 409
+          ? `${message}. Refresh the page.`
+          : message,
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const unknown = list?.unknown_overrides ?? [];
+  const unknownRevision = list?.config_revision;
+
   const services = useMemo(() => {
     const groups = new Map<string, ToolView[]>();
     for (const tool of list?.tools ?? []) {
@@ -155,6 +178,43 @@ export function ToolsPage(): ReactNode {
         </button>
       </PageToolbar>
       <ErrorNote message={error} />
+      {unknown.length > 0 && unknownRevision !== undefined && (
+        <section className="card" aria-label="Unknown tools">
+          <p>
+            config.yaml switches tools this version of MCParr does not have:{" "}
+            {unknown.map((name, index) => (
+              <Fragment key={name}>
+                {index > 0 && ", "}
+                <code>{name}</code>
+              </Fragment>
+            ))}
+            . Removing those switches changes no tool that is served. config.yaml is written again
+            without its comments, and the file as it was is kept as config.yaml.bak.
+          </p>
+          <div className="form-actions">
+            {confirmDrop ? (
+              <>
+                <span className="confirm-text">Remove {unknown.length === 1 ? "it" : "them"}?</span>
+                <button
+                  type="button"
+                  className="danger"
+                  disabled={busy}
+                  onClick={() => void drop(unknown, unknownRevision)}
+                >
+                  Yes, remove
+                </button>
+                <button type="button" disabled={busy} onClick={() => setConfirmDrop(false)}>
+                  Keep them
+                </button>
+              </>
+            ) : (
+              <button type="button" disabled={busy} onClick={() => setConfirmDrop(true)}>
+                Remove the unknown tools' switches
+              </button>
+            )}
+          </div>
+        </section>
+      )}
       <p className="hint page-hint">
         A tool switched on is offered to assistants while an enabled instance of its service exists.
         The requests listed are the only ones its client can send.

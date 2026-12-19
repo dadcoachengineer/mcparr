@@ -17,7 +17,13 @@ from mcparr.outbound.rules import RequestRule
 from mcparr.service import allowed_for, build_registry
 from mcparr.tools.registry import ToolSpec
 from mcparr.tools.stack import StackSources
-from mcparr.web.instances import InstanceError, Workspace, config_document, kind_schemas
+from mcparr.web.instances import (
+    InstanceError,
+    Workspace,
+    config_document,
+    kind_schemas,
+    load_document,
+)
 
 MAX_OVERRIDES: Final = 1000
 
@@ -111,3 +117,30 @@ def plan_tools(ws: Workspace, data: object) -> Config:
         return parse_config(document, kinds=kind_schemas(ws.kinds), tools=ws.tools)
     except ConfigError as error:
         raise InstanceError(400, str(error)) from None
+
+
+def unknown_overrides(
+    raw: bytes, kinds: Mapping[str, ServiceKind], tools: frozenset[str]
+) -> tuple[list[str], Config] | None:
+    """When ``config.yaml`` (``raw``) fails only because ``tools.overrides`` names tools this
+    MCParr does not have (one renamed or removed by an upgrade, say), those names and the config
+    without them; otherwise None (#23). Dropping them switches nothing on, since no such tool is
+    served."""
+    try:
+        data = load_document(raw)
+    except ConfigError:
+        return None
+    if not isinstance(data, dict) or not isinstance(section := data.get("tools"), dict):
+        return None
+    overrides = section.get("overrides")
+    if not isinstance(overrides, dict) or not all(isinstance(name, str) for name in overrides):
+        return None
+    unknown = sorted(name for name in overrides if name not in tools)
+    if not unknown:
+        return None
+    kept = {name: value for name, value in overrides.items() if name in tools}
+    document = {**data, "tools": {**section, "overrides": kept}}
+    try:
+        return unknown, parse_config(document, kinds=kind_schemas(kinds), tools=tools)
+    except ConfigError:
+        return None

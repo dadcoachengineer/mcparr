@@ -225,6 +225,9 @@ the page cannot show more or less than MCParr enforces: each request's method, p
 (pinned values, free names, and any parameter that carries the credential) and body (its kind,
 pinned values, free names, and pinned or empty arrays) (#23). Its switches are the `tools` section of
 `config.yaml` (`default`, and `overrides` per tool), written the same way as the Instances page.
+An override naming a tool this MCParr does not have (one renamed or removed by an upgrade) still
+stops startup (R6); when it is `config.yaml`'s only problem, the page names those tools and offers,
+after a confirmation, to remove their switches, which changes no tool that is served.
 A tool switched on is offered only while an enabled instance of its service exists. The Activity
 page lists every tool call, with its arguments redacted (as typed, with characters that do not print
 escaped), and filters by tool, instance and outcome. A call that named no instance is listed under

@@ -5,6 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The Tools page can remove switches for tools MCParr does not have** (#23). Such a switch, left
+  by an upgrade that renamed or removed a tool, makes `config.yaml` unusable, and the page could
+  only show the error. When it is the only problem, the page now names those tools and, after a
+  confirmation, removes exactly those switches (`POST /api/v1/tools/drop-unknown`, at the
+  revision shown), keeping the old file as `config.yaml.bak`. Startup still refuses such a file.
+
 - **The Instances and Logging editors are steadier** (#27, #38). An edit dialog keeps Tab inside
   it, gives focus back to what opened it, and asks before Escape discards a change. A number
   option is read only as decimal text (`0x10` and `1e3` are refused for a whole number), and a
