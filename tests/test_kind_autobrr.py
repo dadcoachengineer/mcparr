@@ -709,10 +709,22 @@ async def test_an_address_at_a_secret_host_is_masked_whole() -> None:
 
 @pytest.mark.parametrize(
     ("text", "secret"),
-    [("a" * 400_000, "irc.example.net"), ("-12" * 200_000 + "x", "12"), ("1" * 400_000 + "x", "1")],
+    [
+        ("a" * 400_000, "irc.example.net"),
+        ("-b1" * 200_000 + "x", "b1"),
+        ("b" + "1" * 400_000 + "x", "b"),
+    ],
 )
 def test_long_runs_cost_time_linear_in_their_length(text: str, secret: str) -> None:
     # #43: an address's local part or a short nick's digits, read once, not from every start.
     started = time.perf_counter()
     ab._errors("network.error", [text], [secret])
     assert time.perf_counter() - started < 1.0
+
+
+def test_a_short_value_of_digits_alone_is_not_found_at_the_start_of_a_port() -> None:
+    # #43: digits after a short nick are allowed; after a value of digits they are a port's.
+    [found] = ab._errors(
+        "network.error", ["dial tcp irc.example.net:6697 refused; 66 left"], ["66"]
+    )
+    assert ":6697 refused; [REDACTED] left" in found

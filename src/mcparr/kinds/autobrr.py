@@ -89,13 +89,14 @@ _NESTED_SECRETS: Final = {
 # verbs, not secrets, and are left in the text.
 _INVITE_SPLIT: Final = re.compile(r"[\s;,]+")
 _IRC_VERBS: Final = frozenset({"privmsg", "notice", "msg", "/msg", "invite", "!invite"})
-# Digits that may follow a short value that is a nick, as in an alternative nick (``bob2``); they
-# are taken with it. A ``_`` or other mark after it (``bob_0``, irc-go's retry of a taken nick)
-# already ends a word. Possessive, so a long run costs time linear in its length (#43).
+# Digits that may follow a short value that is a nick, as in an alternative nick (``bob2``): the
+# value is found before them, and they stay. A ``_`` or other mark after it (``bob_0``, irc-go's
+# retry of a taken nick) already ends a word. Not for a value of digits alone, which would then be
+# found at the start of a port number (#43).
 _NICK_SUFFIX: Final = r"[0-9]*+"
 # The local part of an e-mail address at a secret, or at a host under it: masked with it, as the
-# redactor would have masked the whole address. The run starts at a boundary and is possessive, so
-# a long run of such characters is read once (#43).
+# redactor would have masked the whole address. The run starts at a boundary, so a long run of
+# such characters is read once, not from each of its characters (#43).
 _LOCAL_PART: Final = re.compile(
     r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]++@(?:[A-Za-z0-9-]++\.)*+" + re.escape(REDACTED)
 )
@@ -158,7 +159,8 @@ def _scrub(value: str, secrets: Iterable[str]) -> str:
     for secret in secrets:
         pattern = re.escape(secret)
         if len(secret) < 4:
-            pattern = rf"(?<![A-Za-z0-9]){pattern}(?={_NICK_SUFFIX}(?![A-Za-z0-9]))"
+            suffix = "" if secret.isdigit() else _NICK_SUFFIX
+            pattern = rf"(?<![A-Za-z0-9]){pattern}(?={suffix}(?![A-Za-z0-9]))"
         value = re.sub(pattern, REDACTED, value, flags=re.IGNORECASE)
     return _LOCAL_PART.sub(REDACTED_EMAIL, value)
 
