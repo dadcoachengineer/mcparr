@@ -12,7 +12,10 @@ lines, error bodies). It replaces, in this order:
    similar), in ``Name: value`` form and in double- or single-quoted key forms;
 2. user information in a URL (``scheme://user:password@``);
 3. whole tracker URLs: any URL whose text holds ``announce`` or ``scrape``, plain or
-   percent-encoded (as in a magnet link's ``tr=`` parameter);
+   percent-encoded (as in a magnet link's ``tr=`` parameter), up to 2048 characters past it and
+   on to the end of a token cut there; a URL that is the value of one of its parameters
+   (``…/announce?next=https://…``), however deep, is masked with it last, after step 10, so the
+   passes in between read it as they would any other URL (#4);
 4. JSON Web Tokens;
 5. secret parameters: a name that ends in ``apikey``, ``token``, ``passkey``, ``password`` and
    similar (so ``MY_API_KEY`` and ``SONARR__AUTH__APIKEY`` count), followed by ``=``, ``:`` or
@@ -31,21 +34,23 @@ lines, error bodies). It replaces, in this order:
 10. a value after a marker and an ``=`` (``[REDACTED] = x``), which a scheme word that took a
     key's name as its value leaves behind.
 
-Every pattern is bounded, possessive, or followed by nothing that can fail (a long hex or token
-run), so redaction takes time linear in the input, and input longer than ``max_length`` is cut
-first. It over-redacts rather than under-redacts: it is a
-backstop, not a parser. Known gaps, which structured projection (not this redactor) must cover:
+Every pattern is bounded or possessive, or (a long hex or token run) followed by nothing that can
+fail, so redaction takes time linear in the input, and input longer than
+``max_length`` is cut first. It over-redacts rather than under-redacts: it is a backstop, not a
+parser. Known gaps, which structured projection (not this redactor) must cover:
 
 - an unquoted number as a JSON credential value;
 - a credential in its own argv element (``"--apikey", "x"``);
-- names it does not know (``pass``, ``--password x``), and a name run onto more than 64 other
-  name characters (``aaaa…apikey=x``);
+- names it does not know (``pass``, ``--password x``);
 - an unkeyed ``Bearer`` value of letters only, under 24, with no padding;
 - values holding spaces or ``& ; , #`` when unquoted;
 - double-encoded URLs, short base64 and PEM bodies;
 - a passkey in a URL that is not an announce URL, unless it is hex or random-looking;
-- an announce URL with more than 2048 characters before ``announce`` or ``scrape``, which is not
-  found as one; its parts are still redacted by shape.
+- more than 2048 characters before a tracker URL's ``announce``: not found as one, though its
+  parts are still redacted by shape;
+- a credential key at a tracker URL's own end whose value comes after a space, a quote or a
+  scheme word (``…/announce?password= x``): the key is masked with the URL, and the value is not
+  (#216).
 """
 
 from __future__ import annotations
@@ -129,108 +134,59 @@ _HEADER_PLAIN: Final = re.compile(
 _URL_USERINFO: Final = re.compile(
     rf"(?i)(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{{0,31}}://){mark_room(r'^/\s@', 1, 256)}@"
 )
-# A tracker URL's span ends before the next URL's scheme, so in a joined list (``,``, ``;``, ``|``)
-# each URL is matched on its own and none is swallowed by the one before. A URL that is the value
-# of one of its query parameters (``?next=https://...``) is part of it, and is taken with it,
-# however deep (#4); so is a magnet's next ``&tr=`` URL, which is redacted either way.
+# A tracker URL's span ends before the next URL's scheme, so in a joined list (``,``, ``;``, ``|``,
+# a magnet's ``&tr=``) each URL is matched on its own and none is swallowed by the one before.
 _SCHEME: Final = r"(?:https?|udp|wss?)"
 _URL_CHAR: Final = rf"""(?:(?!{_SCHEME}://)[^\s"'<>])"""
 _URL_CHAR_ENCODED: Final = rf"""(?:(?!{_SCHEME}%3A%2F%2F)[^\s"'<>&])"""
-# After ``announce``, the rest of the URL and each nested URL are read to their end, possessively:
-# a cap there would cut a secret's shape in two and leave its tail (#4). A span stops at every
-# scheme and takes nothing back, so each character is read once.
+# A span cut by its 2048-character bound after ``announce`` takes the rest of the run of letters,
+# digits, ``_`` and ``-`` it was cut in, so a secret cut there leaves no tail (#4); not when what
+# follows the run could join it to another pattern (a key's separator, even after spaces, ``@``,
+# ``.``), or when it ends in ``bearer``, the bearer pass's word: the run is then read as before.
+_RUN_TO_ITS_END: Final = (
+    r"""(?:[A-Za-z0-9_-]++(?<!bearer)(?=[\s"'<>&;,#/?|]|\Z)(?!\s{0,8}(?:[=:]|%3[DdAa])))?"""
+)
 _TRACKER_URL: Final = re.compile(
-    rf"(?i){_SCHEME}://{_URL_CHAR}{{0,2048}}?(?:announce|scrape){_URL_CHAR}*+"
-    rf"(?:(?<==){_SCHEME}://{_URL_CHAR}*+)*+"
+    rf"(?i){_SCHEME}://{_URL_CHAR}{{0,2048}}?(?:announce|scrape){_URL_CHAR}{{0,2048}}"
+    + _RUN_TO_ITS_END
 )
 _TRACKER_URL_ENCODED: Final = re.compile(
     rf"(?i){_SCHEME}%3A%2F%2F{_URL_CHAR_ENCODED}{{0,2048}}?(?:announce|scrape)"
-    rf"{_URL_CHAR_ENCODED}*+"
-    rf"(?:(?<=%3D){_SCHEME}%3A%2F%2F{_URL_CHAR_ENCODED}*+)*+"
+    rf"{_URL_CHAR_ENCODED}{{0,2048}}" + _RUN_TO_ITS_END
 )
-# A span that ends inside a credential key's text, with the key's value going on past it (after a
-# space, a quote, or a "<" or ">" that a plain value holds and a URL does not), gives the key's
-# credential suffix back: the span stops before it, and the key passes find it and its value, as
-# they did when a shorter span left the key outside (#4). What is given back is only a suffix
-# such as ``password``, never the name before it, and it takes nothing a later pass reads.
-_SEPARATOR: Final = re.compile(r"(?i)[=:]|%3[DA]")
-_SEPARATOR_AT_END: Final = re.compile(r"(?i)(?:[=:]|%3[DA])\Z")
-_SCHEME_WORD_AT_END: Final = re.compile(r"(?i)(?:bearer|basic|apikey|digest|token|mediabrowser)\Z")
+# A URL that is the value of a tracker URL's query parameter (``…/announce?next=https://…``) is
+# masked with it (#4), but only after every other pass: a tracker URL's span still ends before the
+# nested URL's scheme, so the passes read the nested URL as they did, and masking it afterwards
+# can only hide more. Such a span's marker ends in _OPEN in place of its "]" until then: the same
+# length, and read alike by every pattern. Input cannot hold _OPEN: a private-use character, which
+# strip_invisible removes first.
+_OPEN: Final = "\ue000"
+_REDACTED_URL_OPEN: Final = REDACTED_URL[:-1] + _OPEN
+_NESTED_SCHEME: Final = re.compile(rf"(?i){_SCHEME}(?:://|%3A%2F%2F)")
+_NESTED_PART: Final = (
+    rf"(?:{_SCHEME}://{_URL_CHAR}*+|{_SCHEME}%3A%2F%2F{_URL_CHAR_ENCODED}*+"
+    rf"|{re.escape(REDACTED_URL[:-1])}[\]{_OPEN}])"
+)
+_NESTED: Final = re.compile(
+    rf"(?i){re.escape(_REDACTED_URL_OPEN)}{_NESTED_PART}"
+    rf"(?:(?:(?<==)|(?<=%3D)|(?<={_OPEN})){_NESTED_PART})*+"
+)
 
 
-def _reversed_suffixes() -> re.Pattern[str]:
-    """The credential suffixes, each written backwards and the longest first: matched at the
-    start of a key's reversed text, they find the longest suffix it ends with in one try."""
-    parts = []
-    for suffix in _CREDENTIAL_SUFFIXES.split("|"):
-        pieces = suffix.split("[_-]?")
-        parts.append("[_-]?".join(piece[::-1] for piece in reversed(pieces)))
-    parts.sort(key=lambda part: len(part.replace("[_-]?", "_")), reverse=True)
-    return re.compile("(?i)(?:" + "|".join(parts) + ")")
+def _tracker_url(match: re.Match[str]) -> str:
+    """A tracker URL's marker: open when the URL ends at a parameter's ``=`` before a nested URL."""
+    url = match.group(0)
+    nested = url.endswith("=") or url[-3:].upper() == "%3D"
+    if nested and _NESTED_SCHEME.match(match.string, match.end()):
+        return _REDACTED_URL_OPEN
+    return REDACTED_URL
 
 
-_SUFFIX_REVERSED: Final = _reversed_suffixes()
-_VALUE_STOP: Final = re.compile(r"(?i)[&;,#]|%26|%3B")
-_SEPARATOR_AFTER_SPACE: Final = re.compile(r"(?i)\s{0,8}(?:[=:]|%3[DA])")
-_LONGEST_SUFFIX: Final = 16
-_TAIL: Final = 128
-
-
-def _key_start(text: str, at: int) -> int | None:
-    """Where the credential suffix that ends at ``at`` starts (the longest, such as ``password``
-    or ``api_key``), or None. Only the suffix is given back: it is all the key passes need, and
-    the name before it may be part of the URL (``…/0123abcd…key=``). A suffix holds only letters,
-    ``_`` and ``-``, so it never runs back over a scheme or a value's stop."""
-    suffix = _SUFFIX_REVERSED.match(text[max(0, at - _LONGEST_SUFFIX) : at][::-1])
-    return None if suffix is None else at - suffix.end()
-
-
-def _span_end(text: str, start: int, end: int) -> int:
-    """Where the tracker URL matched at ``text[start:end]`` is to end: before a credential key
-    whose value goes on past ``end``, or at ``end``."""
-    if end >= len(text):
-        return end
-    after = text[end]
-    if after.isspace() or after in "\"'":
-        tail = text[max(start, end - _TAIL) : end]
-        cut = end
-        sep = None
-        # A scheme word only after a separator: alone, ``token`` and ``apikey`` are keys.
-        if after in " \t" and (word := _SCHEME_WORD_AT_END.search(tail)):
-            at = end - (len(tail) - word.start())
-            sep = _SEPARATOR_AT_END.search(text[max(start, at - 3) : at])
-            if sep is not None:
-                cut = at
-        if sep is None:
-            sep = _SEPARATOR_AT_END.search(text[max(start, cut - 3) : cut])
-        if sep is None and (cut != end or not _SEPARATOR_AFTER_SPACE.match(text, end)):
-            return end
-        key = _key_start(text, cut - len(sep.group()) if sep else cut)
-        # A scheme word after a key that is not a credential's: the word and its value are
-        # still a credential (``x:Bearer v``), for the bearer pass.
-        return key if key is not None else cut
-    if after in "<>":
-        span = text[start:end]
-        stops = [m.end() for m in _VALUE_STOP.finditer(span)]
-        run = stops[-1] if stops else 0
-        for sep in _SEPARATOR.finditer(span, run):
-            key = _key_start(text, start + sep.start())
-            if key is not None:
-                return key
-    return end
-
-
-def _tracker_urls(pattern: re.Pattern[str], text: str) -> str:
-    """``text`` with each tracker URL ``pattern`` finds replaced by the URL marker."""
-    shown: list[str] = []
-    done = 0
-    for match in pattern.finditer(text):
-        start, end = match.span()
-        shown.append(text[done:start])
-        shown.append(REDACTED_URL)
-        done = _span_end(text, start, end)
-    shown.append(text[done:])
-    return "".join(shown)
+def _close_nested(text: str) -> str:
+    """``text`` with each URL nested in a tracker URL masked with it, and every marker closed."""
+    if _OPEN not in text:
+        return text
+    return _NESTED.sub(REDACTED_URL, text).replace(_REDACTED_URL_OPEN, REDACTED_URL)
 
 
 _JWT: Final = re.compile(
@@ -640,8 +596,8 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     text = _HEADER_KEYED.sub(rf"\1{REDACTED}", text)
     text = _HEADER_PLAIN.sub(rf"\1 {REDACTED}", text)
     text = _URL_USERINFO.sub(rf"\1{REDACTED}@", text)
-    text = _tracker_urls(_TRACKER_URL, text)
-    text = _tracker_urls(_TRACKER_URL_ENCODED, text)
+    text = _TRACKER_URL.sub(_tracker_url, text)
+    text = _TRACKER_URL_ENCODED.sub(_tracker_url, text)
     text = _JWT.sub(REDACTED, text)
     text = _SECRET_KEYED.sub(_secret, text)
     text = _SECRET_PARAM.sub(_secret, text)
@@ -652,7 +608,7 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     text = _LONG_HEX.sub(REDACTED, text)
     text = _TOKEN_LIKE.sub(_token_like, text)
     if keep_marks:
-        return text
+        return _close_nested(text)
     # Every held value's mark, here or from a kind's own step before (see HELD_MARK), and only now.
     text = text.replace(HELD_MARK, REDACTED)
-    return _AFTER_MARKER.sub(rf"\1{REDACTED}", text)
+    return _close_nested(_AFTER_MARKER.sub(rf"\1{REDACTED}", text))

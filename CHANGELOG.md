@@ -7,15 +7,13 @@ heading to the next, as the notes of that version's GitHub Release.
 
 - **A URL nested in a tracker URL's query is redacted with it** (#4). A tracker (announce or
   scrape) URL's span ended before the next scheme, so `…/announce?next=https://…/KEY` kept the
-  inner URL, path and all. A URL that is the value of a query parameter (after `=`, or `%3D`
-  encoded) is now taken with the tracker URL, however deep; a list joined with `,`, `;` or
-  `|` still keeps each URL apart. The rest of a tracker URL after `announce` is read to its end:
-  it stopped after 2048 characters, and a secret cut there left its tail. A tracker URL that ends
-  on a credential key whose value goes on past it (`…announce?password= "x"`, a space, a quote,
-  a scheme word such as `Bearer`, or a `<` or `>` in the value) gives the key's suffix back, so
-  the value is found by its key as before; only the suffix (`password`) is shown, never the rest
-  of the URL. The redactor's known gaps now name its 2048-character bound before `announce`,
-  and a key run onto more than 64 other name characters.
+  inner URL, path and all. A URL that is the value of a tracker URL's parameter (after `=`, or
+  `%3D` encoded) is now masked with it, however deep: after every other pass, so those passes
+  read it as before and nothing they found is lost; a list joined with `,`, `;` or `|` still keeps
+  each URL apart. A token cut by the span's 2048-character bound after `announce` is now taken to
+  its end, where it left its tail. The redactor's known gaps now name the 2048-character bound
+  before `announce`, and a key at a tracker URL's own end whose value follows after a space or a
+  quote (#216).
 
 ## 0.2.6
 
