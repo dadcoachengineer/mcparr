@@ -185,6 +185,7 @@ pre code {
 /* Hero and carousel */
 
 .hero {
+  --focus: #ffffff;
   position: relative;
   overflow: hidden;
   background: var(--hero);
@@ -296,21 +297,29 @@ pre code {
 .dots {
   display: flex;
   justify-content: center;
-  gap: 0.7rem;
+  gap: 0;
   margin: 1.25rem 0 0;
   padding: 0;
   list-style: none;
 }
 
 .dots a {
-  display: block;
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 50%;
+}
+
+.dots a::before {
+  content: "";
   width: 0.7rem;
   height: 0.7rem;
   border-radius: 50%;
   background: #9a9a9a;
 }
 
-.dots a:hover {
+.dots a:hover::before {
   background: var(--brand);
 }
 
@@ -574,7 +583,12 @@ pre code {
 
 .steps {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
+}
+
+.steps > section {
+  min-width: 0;
 }
 
 .steps h3 {
@@ -623,7 +637,14 @@ pre code {
   }
 
   .topbar nav a {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    justify-content: center;
     font-size: 1.1rem;
+  }
+
+  .topbar nav ul {
+    gap: 0;
   }
 
   .feature {
