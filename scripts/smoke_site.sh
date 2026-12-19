@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Smoke-test a built website image: it runs as a user that is not root, on a read-only root
+# filesystem, serves the page and its assets with the security headers, and answers 404 for a
+# path that is not there. It talks only to the container it starts, published on loopback.
+# Usage: scripts/smoke_site.sh IMAGE
+set -euo pipefail
+
+image="${1:?usage: smoke_site.sh IMAGE}"
+
+uid="$(docker run --rm --entrypoint id "$image" -u)"
+[ "$uid" != 0 ] || { echo "the image runs as root" >&2; exit 1; }
+
+cid="$(docker run -d --read-only --tmpfs /tmp -p 127.0.0.1::8080 "$image")"
+trap 'docker logs "$cid" >&2 || true; docker rm -f "$cid" >/dev/null' EXIT
+port="$(docker port "$cid" 8080/tcp | head -n 1 | sed 's/.*://')"
+base="http://127.0.0.1:${port}"
+
+for _ in $(seq 30); do
+    curl -s -o /dev/null "$base/" && break
+    sleep 1
+done
+
+status() { curl -s -o /dev/null -w '%{http_code}' "$base$1" || true; }
+[ "$(status /)" = 200 ] || { echo "the page did not answer" >&2; exit 1; }
+[ "$(status /style.css)" = 200 ] || { echo "style.css did not answer" >&2; exit 1; }
+[ "$(status /assets/mark.svg)" = 200 ] || { echo "the mark did not answer" >&2; exit 1; }
+[ "$(status /assets/screenshots/instances-dark.png)" = 200 ] || { echo "a screenshot did not answer" >&2; exit 1; }
+[ "$(status /no-such-page)" = 404 ] || { echo "a missing path did not answer 404" >&2; exit 1; }
+
+headers="$(curl -s -D - -o /dev/null "$base/" | tr -d '\r')"
+grep -qi "^content-security-policy: default-src 'none'" <<<"$headers" || { echo "no Content-Security-Policy" >&2; exit 1; }
+grep -qi '^x-content-type-options: nosniff' <<<"$headers" || { echo "no X-Content-Type-Options" >&2; exit 1; }
+grep -qi '^server: nginx$' <<<"$headers" || { echo "the server header names a version" >&2; exit 1; }
+svg="$(curl -s -D - -o /dev/null "$base/assets/mark.svg" | tr -d '\r')"
+grep -qi '^content-type: image/svg+xml' <<<"$svg" || { echo "the mark is not served as SVG" >&2; exit 1; }
+grep -qi "^content-security-policy:" <<<"$svg" || { echo "an asset lost the security headers" >&2; exit 1; }
+
+curl -s "$base/" | grep -q '<h1 id="hero-title">Agentic ops for your media.</h1>' || { echo "the page is not MCParr's" >&2; exit 1; }
+echo "site smoke test passed"
