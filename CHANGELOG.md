@@ -11,9 +11,10 @@ heading to the next, as the notes of that version's GitHub Release.
   `%3D` encoded) is now masked with it, however deep: after every other pass, so those passes
   read it as before and nothing they found is lost; a list joined with `,`, `;` or `|` still keeps
   each URL apart. A token cut by the span's 2048-character bound after `announce` is now taken to
-  its end, where it left its tail. The redactor's known gaps now name the 2048-character bound
-  before `announce`, and a key at a tracker URL's own end whose value follows after a space or a
-  quote (#216).
+  its end, where it left its tail. Text that a kind redacts again later (autobrr's error texts)
+  keeps its nested URL for that later pass, as before. The redactor's known gaps now name that
+  case, the 2048-character bound before `announce`, and a key at a tracker URL's own end whose
+  value follows after a space or a quote (#216).
 - **`tdarr_missing_video` says how a suspect leads to `tdarr_job` and `tdarr_file`** (#214). A
   suspect's `job_id` names one of the jobs `tdarr_job` lists for its `footprint_id`, which is
   what `tdarr_job` takes; the tool's description and the README now say so, and that a suspect

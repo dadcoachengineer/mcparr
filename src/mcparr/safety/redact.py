@@ -34,8 +34,8 @@ lines, error bodies). It replaces, in this order:
 10. a value after a marker and an ``=`` (``[REDACTED] = x``), which a scheme word that took a
     key's name as its value leaves behind.
 
-Every pattern is bounded or possessive, or (a long hex or token run) followed by nothing that can
-fail, so redaction takes time linear in the input, and input longer than
+Every pattern is bounded or possessive, or (a long hex or token run) a run whose start a
+lookbehind pins, so redaction takes time linear in the input, and input longer than
 ``max_length`` is cut first. It over-redacts rather than under-redacts: it is a backstop, not a
 parser. Known gaps, which structured projection (not this redactor) must cover:
 
@@ -50,7 +50,9 @@ parser. Known gaps, which structured projection (not this redactor) must cover:
   parts are still redacted by shape;
 - a credential key at a tracker URL's own end whose value comes after a space, a quote or a
   scheme word (``…/announce?password= x``): the key is masked with the URL, and the value is not
-  (#216).
+  (#216);
+- with ``keep_marks`` (text a kind redacts again later), a URL nested in a tracker URL, which is
+  then not masked with it.
 """
 
 from __future__ import annotations
@@ -155,11 +157,14 @@ _TRACKER_URL_ENCODED: Final = re.compile(
     rf"{_URL_CHAR_ENCODED}{{0,2048}}" + _RUN_TO_ITS_END
 )
 # A URL that is the value of a tracker URL's query parameter (``…/announce?next=https://…``) is
-# masked with it (#4), but only after every other pass: a tracker URL's span still ends before the
-# nested URL's scheme, so the passes read the nested URL as they did, and masking it afterwards
-# can only hide more. Such a span's marker ends in _OPEN in place of its "]" until then: the same
-# length, and read alike by every pattern. Input cannot hold _OPEN: a private-use character, which
-# strip_invisible removes first.
+# masked with it (#4), but only after every other pass, the value after a marker included: a
+# tracker URL's span still ends before the nested URL's scheme, so the passes read the nested URL
+# as they did, and masking it afterwards can only hide more. Not with ``keep_marks``, whose text is
+# redacted again later: masking would take from that pass what it reads (a key in the nested URL,
+# before a value after it), so there the marker is only closed. Such a span's marker ends in _OPEN
+# in place of its "]" until then: the same length, and read alike by every pattern. Input cannot
+# hold _OPEN: a private-use character, which strip_invisible removes first. A pass that took part
+# of an open marker leaves its _OPEN, which is closed as "]", as the marker's own "]" would be.
 _OPEN: Final = "\ue000"
 _REDACTED_URL_OPEN: Final = REDACTED_URL[:-1] + _OPEN
 _NESTED_PART: Final = (
@@ -181,11 +186,12 @@ def _tracker_url(match: re.Match[str]) -> str:
     return REDACTED_URL
 
 
-def _close_nested(text: str) -> str:
-    """``text`` with each URL nested in a tracker URL masked with it, and every marker closed."""
+def _close_nested(text: str, *, mask: bool = True) -> str:
+    """``text`` with each URL nested in a tracker URL masked with it (with ``mask``), and every
+    marker closed."""
     if _OPEN not in text:
         return text
-    return _NESTED.sub(REDACTED_URL, text).replace(_REDACTED_URL_OPEN, REDACTED_URL)
+    return (_NESTED.sub(REDACTED_URL, text) if mask else text).replace(_OPEN, "]")
 
 
 _JWT: Final = re.compile(
@@ -226,6 +232,7 @@ _BEARER: Final = re.compile(
 _AFTER_MARKER: Final = re.compile(
     rf"({re.escape(REDACTED)}[ \t]{{0,8}}=[ \t]{{0,8}})(?:{_QUOTED_VALUE}|{_PLAIN_VALUE})"
 )
+
 _EMAIL: Final = re.compile(
     rf"(?<![A-Za-z0-9._%+-]){mark_room('A-Za-z0-9._%+-', 1, 64)}@"
     rf"{mark_room('A-Za-z0-9-', 1, 63)}(?:\.{mark_room('A-Za-z0-9-', 1, 63)}){{1,8}}"
@@ -607,7 +614,7 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     text = _LONG_HEX.sub(REDACTED, text)
     text = _TOKEN_LIKE.sub(_token_like, text)
     if keep_marks:
-        return _close_nested(text)
+        return _close_nested(text, mask=False)
     # Every held value's mark, here or from a kind's own step before (see HELD_MARK), and only now.
     text = text.replace(HELD_MARK, REDACTED)
     return _close_nested(_AFTER_MARKER.sub(rf"\1{REDACTED}", text))

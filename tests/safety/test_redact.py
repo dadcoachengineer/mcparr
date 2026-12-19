@@ -5,11 +5,14 @@ import time
 
 import pytest
 
+from mcparr.kinds import autobrr
 from mcparr.safety.redact import (
     REDACTED,
     REDACTED_EMAIL,
     REDACTED_IP,
     REDACTED_URL,
+    HeldSecrets,
+    holding,
     redact,
 )
 
@@ -307,8 +310,9 @@ def test_a_run_cut_by_the_bound_is_not_taken_to_its_end_before_a_separator(key: 
 def test_the_open_marker_never_shows(text: str, keep_marks: bool) -> None:
     out = redact(f"x {text} end", keep_marks=keep_marks)
     assert "\ue000" not in out
-    assert "KEYPART" not in out
-    assert "b.example/x" not in out or "n= http" in text
+    if not keep_marks:  # with keep_marks, the nested URL is left for the later pass
+        assert "KEYPART" not in out
+        assert "b.example/x" not in out or "n= http" in text
 
 
 @pytest.mark.parametrize(
@@ -575,3 +579,58 @@ def test_bearer_scan_is_fast_on_adversarial_input() -> None:
         started = time.perf_counter()
         redact(text, max_length=200_000)
         assert time.perf_counter() - started < 1.0
+
+
+_AFTER_A_NESTED_MARKER = (
+    "x https://t.example/announce?next=https://h.example/?auth=Token token = FAKEPW1XYZ end"
+)
+
+
+def test_a_value_after_a_marker_at_a_nested_urls_end_is_redacted() -> None:
+    # Round 6 of #4: masking the nested URL before the after-marker pass took the marker with it,
+    # and left the value after it.
+    assert "FAKEPW1XYZ" not in redact(_AFTER_A_NESTED_MARKER)
+    assert "FAKEPW1XYZ" not in redact(redact(_AFTER_A_NESTED_MARKER, keep_marks=True))
+
+
+def test_a_value_after_a_held_mark_at_a_nested_urls_end_is_redacted() -> None:
+    text = "x https://t.example/announce?n=https://h.example/?a=fakeheldvalue1 = FAKEPW1XYZ end"
+    with holding(HeldSecrets(["fakeheldvalue1"])):
+        once = redact(text)
+        kept = redact(text, keep_marks=True)
+        twice = redact(kept)
+    assert "FAKEPW1XYZ" not in once
+    assert "FAKEPW1XYZ" not in twice
+    assert "fakeheldvalue1" not in kept
+
+
+def test_an_autobrr_error_with_a_nested_tracker_url_keeps_its_redaction() -> None:
+    # autobrr redacts with keep_marks, then again in message().
+    [error] = autobrr._errors("network.error", [f"irc: {_AFTER_A_NESTED_MARKER}"])
+    assert "FAKEPW1XYZ" not in error
+
+
+def test_text_redacted_again_later_keeps_its_nested_url_for_that_pass() -> None:
+    # With keep_marks the nested URL is left, its marker closed, so the later pass reads its keys.
+    kept = redact(
+        "x https://t.example/announce?n=https://h.example/?password=FAKEPW1XYZ end",
+        keep_marks=True,
+    )
+    assert kept == f"x {REDACTED_URL}https://h.example/?password={REDACTED} end"
+
+
+@pytest.mark.parametrize("before", range(4080, 4100))
+def test_a_pass_that_takes_part_of_an_open_marker_leaves_no_private_character(
+    before: int,
+) -> None:
+    # A bounded pass can stop inside an open marker; its "]" is then given, as on main.
+    text = f"password={'a' * before}https://t.example/announce?x=https://h.example/KEYPART end"
+    out = redact(text, max_length=20_000)
+    assert "" not in out
+    assert "" not in redact(text, max_length=20_000, keep_marks=True)
+
+
+@pytest.mark.parametrize("before", range(2025, 2050))
+def test_an_encoded_tracker_url_cut_at_its_bound_leaves_no_private_character(before: int) -> None:
+    text = f"x http%3A%2F%2Ft.example%2Fannounce{'a' * before}http://h.example/announce=http://k"
+    assert "" not in redact(text, max_length=20_000)
