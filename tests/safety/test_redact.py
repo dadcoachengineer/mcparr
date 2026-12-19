@@ -5,11 +5,14 @@ import time
 
 import pytest
 
+from mcparr.kinds import autobrr
 from mcparr.safety.redact import (
     REDACTED,
     REDACTED_EMAIL,
     REDACTED_IP,
     REDACTED_URL,
+    HeldSecrets,
+    holding,
     redact,
 )
 
@@ -191,6 +194,17 @@ def test_long_input_is_cut_before_redaction() -> None:
         '"password": "' + "a" * 200_000,
         "::" * 100_000,
         "eyJ" + "a" * 200_000,
+        "http://t/announce?n=" + "http://x=" * 40_000,
+        "http://announce=" * 40_000,
+        "http%3A%2F%2Ft%2Fannounce%3Fn%3D" + "http%3A%2F%2Fx%3D" * 20_000,
+        ("http://t/announce?n=http://" + "a" * 3000 + " ") * 100,
+        'http://t/announce?p= "' + "a" * 200_000,
+        ('http://t/announce?p= "' + "a" * 50) * 4000,
+        "http://t/announce?p=bearer" * 10_000,
+        ("http://t/announce?p=bearer\t" + "\t" * 60 + "\n") * 3000,
+        ("http://t/announce?" + "<" * 10) * 10_000,
+        ("http%3A%2F%2Ft%2Fannounce%3Fp%3D '" + "a" * 50) * 4000,
+        "http://t/announce" + ":" * 200_000,
     ],
 )
 def test_redaction_time_is_linear_on_hostile_input(text: str) -> None:
@@ -213,6 +227,252 @@ def test_every_url_in_a_joined_tracker_list_is_redacted(joiner: str) -> None:
 def test_a_url_inside_a_tracker_url_query_does_not_end_redaction_early() -> None:
     out = redact(f"https://t2.example/{PASSKEY}/announce.php?x=https://y.example")
     assert PASSKEY not in out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "x http://t.example/announce?next=http://b.example/KEYPART end",
+        "x http://t.example/announce?a=1&next=https://b.example/KEYPART end",
+        "x http://t.example/announce?n=http://b.example/?m=https://c.example/KEYPART end",
+        "x http%3A%2F%2Ft.example%2Fannounce%3Fnext%3Dhttp%3A%2F%2Fb.example%2FKEYPART end",
+    ],
+)
+def test_a_url_nested_in_a_tracker_url_query_is_redacted_with_it(text: str) -> None:
+    # #4: the inner URL's scheme ended the span, and its path was left.
+    out = redact(text)
+    assert "KEYPART" not in out
+    assert "b.example" not in out
+    assert out.startswith("x ")
+    assert out.endswith(" end")
+
+
+@pytest.mark.parametrize("joiner", [",", ";", "|", ", "])
+def test_a_joined_list_still_keeps_a_plain_url_after_a_tracker_url(joiner: str) -> None:
+    # Only a URL after "=" is taken as nested; the joiner itself is a URL character.
+    out = redact(f"https://t1.example/announce{joiner}https://docs.example/page")
+    assert out.startswith("[REDACTED-URL]")
+    assert out.endswith("https://docs.example/page")
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        # A secret's shape where a 2048-character cap would have fallen in a nested URL (#4). In
+        # the tracker URL's own text, a token cut there keeps its tail: a known gap.
+        "a" * 2030 + "&password=FAKEPASSWORD",
+        "a" * 2040 + "/0123456789abcdef0123456789abcdef01234567",
+        "a" * 2045 + "/ops@mail.example.com",
+    ],
+)
+def test_a_long_nested_url_is_redacted_to_its_end(rest: str) -> None:
+    url = "http://t.example/announce?next=http://b.example/"
+    out = redact(f"x {url}{rest} end", max_length=10_000)
+    assert out.startswith(f"x {REDACTED_URL}")
+    assert out.endswith(" end")
+    for part in ("PASSWORD", "SWORD", "234567", "mail.example", "ops@"):
+        assert part not in out
+
+
+@pytest.mark.parametrize(
+    "key", ["password=FAKEPW1", "apikey :FAKEPW1", "token%3DFAKEPW1", "Bearer FAKEPW1FAKE"]
+)
+def test_a_key_just_past_the_tracker_bound_is_still_redacted(key: str) -> None:
+    # The bound cuts the tracker URL in its padding (``aaa…password``): the key passes must still
+    # read the key after it. The bearer case has the bound fall just before its word.
+    pad = "a" * (2047 if key.startswith("Bearer") else 2050)
+    out = redact(f"x http://t.example/announce?{pad}{key} end", max_length=10_000)
+    assert "PW1" not in out
+
+
+@pytest.mark.parametrize(
+    ("text", "out"),
+    [
+        *(
+            (
+                f"x http://t.example/announce?u=https://a.example/x{sep}"
+                "https://docs.example/page end",
+                "x [REDACTED-URL]https://docs.example/page end",
+            )
+            for sep in (",", ";", "|")
+        ),
+        (
+            "x http%3A%2F%2Ft.example%2Fannounce%3Fu%3Dhttp%3A%2F%2Fa.example%2Fx"
+            "%2Chttp%3A%2F%2Fdocs.example%2Fpage end",
+            "x [REDACTED-URL]http%3A%2F%2Fdocs.example%2Fpage end",
+        ),
+    ],
+)
+def test_a_joined_list_keeps_a_plain_url_after_a_nested_tracker_url(text: str, out: str) -> None:
+    # The nested URL is masked to the next URL in the list, not past it, raw or encoded.
+    assert redact(text) == out
+
+
+@pytest.mark.parametrize("keep_marks", [False, True])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "http://t.example/announce?n=http://b.example/x",
+        "http://t.example/announce?n=",
+        "http://t.example/announce?n= http://b.example/x",
+        "http://t.example/announce?n=http://b.example/announce?m=http://c.example/KEYPART",
+        "http%3A%2F%2Ft.example%2Fannounce%3Fn%3Dhttp%3A%2F%2Fb.example%2FKEYPART",
+        "passkey=http://t.example/announce?n=http://b.example/x",
+    ],
+)
+def test_the_open_marker_never_shows(text: str, keep_marks: bool) -> None:
+    out = redact(f"x {text} end", keep_marks=keep_marks)
+    assert "\ue000" not in out
+    if not keep_marks:  # with keep_marks, the nested URL is left for the later pass
+        assert "KEYPART" not in out
+        assert "b.example/x" not in out or "n= http" in text
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A nested tracker URL's own marker joins its parent's, raw or encoded, at any depth.
+        ("http://t.example/announce?n=http://b.example/announce?m=http://c.example/K", ""),
+        ("http://t.example/announce?n=http%3A%2F%2Fb.example%2Fannounce%3Fm%3Dhttp%3A%2F%2Fc", ""),
+        ("http%3A%2F%2Ft.example%2Fannounce%3Fn%3Dhttp://b.example/scrape?m=http://c.example", ""),
+        # What follows an "=" that is not a URL is read as before.
+        ("http://t.example/announce?n=", ""),
+        ("http://t.example/announce?n= docs", " docs"),
+        ("http://t.example/announce?n=,http://docs.example/p", "http://docs.example/p"),
+    ],
+)
+def test_nested_tracker_urls_leave_one_marker(text: str, expected: str) -> None:
+    assert redact(f"x {text} end") == f"x {REDACTED_URL}{expected} end"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "http%3A%2F%2Ft.example%2Fannounce%3Fn%3Dhttp%3A%2F%2Fb.example%2F%3Fm%3D"
+        "http%3A%2F%2Fc.example%2FKEYPART",
+        "http%3A%2F%2Ft.example%2Fannounce%3fn%3dhttp%3A%2F%2Fb.example%2FKEYPART",
+    ],
+)
+def test_an_encoded_nested_url_is_redacted_deep_and_in_lower_case(text: str) -> None:
+    assert redact(f"x {text} end") == "x [REDACTED-URL] end"
+
+
+def test_a_long_encoded_nested_url_is_redacted_to_its_end() -> None:
+    url = "http%3A%2F%2Ft.example%2Fannounce%3Fnext%3Dhttp%3A%2F%2Fb.example%2F"
+    out = redact(f"x {url}{'a' * 2030}%26password%3DFAKEPASSWORD end", max_length=10_000)
+    assert out == "x [REDACTED-URL] end"
+
+
+@pytest.mark.parametrize("depth", [1, 8, 9, 40])
+def test_nested_urls_are_taken_however_deep(depth: int) -> None:
+    # A cap left the next level bare, and lost the key-based redaction of "password=" there (#4).
+    chain = "".join(f"n=http://h{level}.example/?" for level in range(depth))
+    text = f"x http://t.example/announce?{chain}password=http://z.example/KEYPART end"
+    assert redact(text) == "x [REDACTED-URL] end"
+    encoded = text.replace("://", "%3A%2F%2F").replace("=", "%3D").replace("/", "%2F")
+    encoded = encoded.replace("?", "%3F")
+    assert redact(encoded) == "x [REDACTED-URL] end"
+
+
+_SPAN_PREFIXES = {
+    "nested": "http://t.example/announce?next=http://b.example/?",
+    "deep": "http://t.example/announce?" + "n=http://h.example/?" * 40,
+    "long": "http://t.example/announce?" + "a" * 2100 + "&",
+}
+
+
+@pytest.mark.parametrize("prefix", _SPAN_PREFIXES.values(), ids=_SPAN_PREFIXES.keys())
+@pytest.mark.parametrize(
+    "keyed",
+    [
+        'password="FAKEPW1"',
+        "password='FAKEPW1'",
+        "password= FAKEPW1",
+        "password=\tFAKEPW1",
+        "password=FA<KEPW1",
+        "auth=Bearer FAKEPW1",
+        "password= Bearer FAKEPW1",
+        "password=\tToken 'FAKEPW1'",
+        "token: FAKEPW1",
+    ],
+)
+def test_a_value_after_a_key_that_ends_a_tracker_url_is_redacted(prefix: str, keyed: str) -> None:
+    # #4: a nested or long URL keeps a key after it, and its value, for the key passes. At a
+    # tracker URL's own end such a key is a known gap (see the module's docstring).
+    for text in (prefix + keyed, _encoded(prefix + keyed)):
+        out = redact(f"x {text} end", max_length=20_000)
+        assert "PW1" not in out
+        assert out.endswith(" end")
+
+
+def test_an_encoded_url_after_an_encoded_bracket_is_not_read_as_nested() -> None:
+    out = redact("http%3A%2F%2Ft1.example%2Fannounce%3Chttp%3A%2F%2Fdocs.example%2Fpage")
+    assert out.endswith("http%3A%2F%2Fdocs.example%2Fpage")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # #4 round 4: a value that a key after the tracker URL holds, outside it.
+        '{"tracker":"http://t.example/announce?a=","password":"FAKEPW1"}',
+        '{"tracker":"http://t.example/announce?a=", "password":"FAKEPW1"}',
+        'x http://t.example/announce?x= "password": "FAKEPW1" end',
+        'x http://t.example/announce>password="FAKEPW1" end',
+        "x http://t.example/announce>password = FAKEPW1 end",
+        '{"url":"https://t.example/announce%3D\npassword = Basic "FAKEPW1"}',
+        # A key alone at the span's end, its separator after a space.
+        "x http://t.example/announce?n=http://b.example/?password =FAKEPW1 end",
+        "x http://t.example/announce?n=http://b.example/?apikey :FAKEPW1 end",
+        "x http://t.example/announce?" + "a" * 2100 + "&password =FAKEPW1 end",
+        # A scheme word that is the key itself, and a key in a nested URL with no path.
+        'x http://t.example/scrape?n=http://b.example//;token : Token "FAKEPW1" end',
+        "x http://t.example/announce?n=https://auth%3DToken FAKEPW1 end",
+        "x http://t.example/announce?n=http://b.example/?password=FA>KEPW1 end",
+    ],
+)
+def test_a_key_after_a_tracker_url_keeps_its_redaction(text: str) -> None:
+    assert "PW1" not in redact(text, max_length=20_000)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # #4 round 4: nothing after a tracker URL is taken with it but a secret.
+        (
+            "Tracker http://t.example/announce: connection refused by peer",
+            f"Tracker {REDACTED_URL} connection refused by peer",
+        ),
+        (
+            "see http://t.example/announce: ftp://docs.example/page",
+            f"see {REDACTED_URL} ftp://docs.example/page",
+        ),
+        (
+            "see http://t.example/announce?x= and https://docs.example/page",
+            f"see {REDACTED_URL} and https://docs.example/page",
+        ),
+        ("see http://t.example/announce?token is down", f"see {REDACTED_URL} is down"),
+        # A key whose value ended before a "&" keeps the URL whole.
+        ("x http://t.example/announce?password=FAKEPW1&y<z end", f"x {REDACTED_URL}<z end"),
+        (
+            "x http%3A%2F%2Ft.example%2Fannounce%3Fpassword%3DFAKEPW1%26y<z end",
+            f"x {REDACTED_URL}<z end",
+        ),
+    ],
+)
+def test_text_after_a_tracker_url_is_kept(text: str, expected: str) -> None:
+    assert redact(text) == expected
+
+
+def _encoded(text: str) -> str:
+    for plain, encoded in (("://", "%3A%2F%2F"), ("=", "%3D"), (":", "%3A"), ("/", "%2F")):
+        text = text.replace(plain, encoded)
+    return text.replace("?", "%3F").replace("&", "%26")
+
+
+def test_an_encoded_joined_list_keeps_a_plain_url_after_a_tracker_url() -> None:
+    out = redact("http%3A%2F%2Ft1.example%2Fannounce%2Chttp%3A%2F%2Fdocs.example%2Fpage")
+    assert out.startswith("[REDACTED-URL]")
+    assert out.endswith("http%3A%2F%2Fdocs.example%2Fpage")
 
 
 def test_every_url_in_an_encoded_tracker_list_is_redacted() -> None:
@@ -329,3 +589,58 @@ def test_bearer_scan_is_fast_on_adversarial_input() -> None:
         started = time.perf_counter()
         redact(text, max_length=200_000)
         assert time.perf_counter() - started < 1.0
+
+
+_AFTER_A_NESTED_MARKER = (
+    "x https://t.example/announce?next=https://h.example/?auth=Token token = FAKEPW1XYZ end"
+)
+
+
+def test_a_value_after_a_marker_at_a_nested_urls_end_is_redacted() -> None:
+    # Round 6 of #4: masking the nested URL before the after-marker pass took the marker with it,
+    # and left the value after it.
+    assert "FAKEPW1XYZ" not in redact(_AFTER_A_NESTED_MARKER)
+    assert "FAKEPW1XYZ" not in redact(redact(_AFTER_A_NESTED_MARKER, keep_marks=True))
+
+
+def test_a_value_after_a_held_mark_at_a_nested_urls_end_is_redacted() -> None:
+    text = "x https://t.example/announce?n=https://h.example/?a=fakeheldvalue1 = FAKEPW1XYZ end"
+    with holding(HeldSecrets(["fakeheldvalue1"])):
+        once = redact(text)
+        kept = redact(text, keep_marks=True)
+        twice = redact(kept)
+    assert "FAKEPW1XYZ" not in once
+    assert "FAKEPW1XYZ" not in twice
+    assert "fakeheldvalue1" not in kept
+
+
+def test_an_autobrr_error_with_a_nested_tracker_url_keeps_its_redaction() -> None:
+    # autobrr redacts with keep_marks, then again in message().
+    [error] = autobrr._errors("network.error", [f"irc: {_AFTER_A_NESTED_MARKER}"])
+    assert "FAKEPW1XYZ" not in error
+
+
+def test_text_redacted_again_later_keeps_its_nested_url_for_that_pass() -> None:
+    # With keep_marks the nested URL is left, its marker closed, so the later pass reads its keys.
+    kept = redact(
+        "x https://t.example/announce?n=https://h.example/?password=FAKEPW1XYZ end",
+        keep_marks=True,
+    )
+    assert kept == f"x {REDACTED_URL}https://h.example/?password={REDACTED} end"
+
+
+@pytest.mark.parametrize("before", range(4080, 4100))
+def test_a_pass_that_takes_part_of_an_open_marker_leaves_no_private_character(
+    before: int,
+) -> None:
+    # A bounded pass can stop inside an open marker; its "]" is then given, as on main.
+    text = f"password={'a' * before}https://t.example/announce?x=https://h.example/KEYPART end"
+    out = redact(text, max_length=20_000)
+    assert "\ue000" not in out
+    assert "\ue000" not in redact(text, max_length=20_000, keep_marks=True)
+
+
+@pytest.mark.parametrize("before", range(2025, 2050))
+def test_an_encoded_tracker_url_cut_at_its_bound_leaves_no_private_character(before: int) -> None:
+    text = f"x http%3A%2F%2Ft.example%2Fannounce{'a' * before}http://h.example/announce=http://k"
+    assert "\ue000" not in redact(text, max_length=20_000)
