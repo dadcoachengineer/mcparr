@@ -2,7 +2,7 @@
 
 # MCParr
 
-**Agentic ops for your media.**
+**Agentic ops for your media.** Website: [mcparr.com](https://mcparr.com/).
 
 MCParr is an MCP server that gives an AI assistant one view of a self-hosted media stack: the arr
 apps, the download client and its helpers, request and media servers, transcoding, and the book
