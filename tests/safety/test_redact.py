@@ -277,12 +277,35 @@ def test_a_long_nested_url_is_redacted_to_its_end(rest: str) -> None:
 @pytest.mark.parametrize(
     "key", ["password=FAKEPW1", "apikey :FAKEPW1", "token%3DFAKEPW1", "Bearer FAKEPW1FAKE"]
 )
-def test_a_run_cut_by_the_bound_is_not_taken_to_its_end_before_a_separator(key: str) -> None:
-    # The run then holds a key's name (``aaa…password``), which the key passes must still read; the
-    # bearer case has the bound fall just before its word, as the bearer pass needs it.
+def test_a_key_just_past_the_tracker_bound_is_still_redacted(key: str) -> None:
+    # The bound cuts the tracker URL in its padding (``aaa…password``): the key passes must still
+    # read the key after it. The bearer case has the bound fall just before its word.
     pad = "a" * (2047 if key.startswith("Bearer") else 2050)
     out = redact(f"x http://t.example/announce?{pad}{key} end", max_length=10_000)
     assert "PW1" not in out
+
+
+@pytest.mark.parametrize(
+    ("text", "out"),
+    [
+        *(
+            (
+                f"x http://t.example/announce?u=https://a.example/x{sep}"
+                "https://docs.example/page end",
+                "x [REDACTED-URL]https://docs.example/page end",
+            )
+            for sep in (",", ";", "|")
+        ),
+        (
+            "x http%3A%2F%2Ft.example%2Fannounce%3Fu%3Dhttp%3A%2F%2Fa.example%2Fx"
+            "%2Chttp%3A%2F%2Fdocs.example%2Fpage end",
+            "x [REDACTED-URL]http%3A%2F%2Fdocs.example%2Fpage end",
+        ),
+    ],
+)
+def test_a_joined_list_keeps_a_plain_url_after_a_nested_tracker_url(text: str, out: str) -> None:
+    # The nested URL is masked to the next URL in the list, not past it, raw or encoded.
+    assert redact(text) == out
 
 
 @pytest.mark.parametrize("keep_marks", [False, True])
