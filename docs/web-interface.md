@@ -1,0 +1,105 @@
+# The web interface
+
+MCParr's web interface is where you add your apps, choose which tools your assistant gets, see
+every call it made, and change MCParr's settings. Your assistant can't reach any of this: no MCP
+tool reads or changes MCParr's configuration (PRD R7).
+
+## Signing in
+
+The interface always needs a login. There is one administrator, created in one of two ways:
+
+- run `mcparr admin create` (add `--username NAME` for a name other than `admin`), or
+- open the interface and enter the one-time setup token. While no administrator exists, each start
+  of the server writes a new token to `setup-token` in the data directory (mode `0600`). The token
+  is never logged. The file is deleted once an administrator exists, and the setup page is gone
+  from then on.
+
+Passwords are 12 to 1024 characters, stored as Argon2id hashes. A session ends after a day without
+use, or a week after login.
+
+**Failed logins.** After five failed logins (or wrong setup tokens) from one address in 15 minutes,
+that address has to wait. After 30 failures from all addresses together, every address that has
+failed waits too. An address with no failures still gets its attempt, so failures from elsewhere
+can't lock you out. An IPv6 client is counted by its /64.
+
+**Behind a reverse proxy** MCParr sees only the proxy's address, so every client would share one
+limit. List the proxy in `server.trusted_proxies` (addresses or networks, such as
+`["192.0.2.10"]`), and MCParr counts the nearest `X-Forwarded-For` address that isn't itself a
+trusted proxy. Without that setting the header is ignored, because any client can send it.
+
+Refused logins are written to MCParr's log at most once a minute, with a count of the ones in
+between (#12).
+
+## Instances
+
+The Instances page edits `config.yaml` and the credential file for you.
+
+- **Add instance** lists the apps MCParr reads, in groups (Arr apps, Downloads, Media, Books,
+  System). Type to filter. An app is also found by the other names it covers (Overseerr and
+  Jellyseerr for Seerr).
+- A credential you enter is kept in the credential file and never shown again. The form only says
+  that one is set. A credential can also come from an environment variable or a file.
+- **Test** sends the app's read-only status request, never the app's own connection test. For an
+  app read from files, it checks the files are there and readable where MCParr runs. Since Test
+  sends a request to whatever address the form names, it's rate-limited: 60 per client address in
+  ten minutes, and 4 at a time.
+- **A credential only goes to an address you've confirmed.** Saving a new instance, URL, name or
+  stored credential asks for your password again, and so does Test for an address that isn't
+  confirmed yet. The password you give for a Test also covers a Save of the same addresses and credentials,
+  from the same browser, within five minutes.
+  Wrong passwords count as failed logins.
+- **Show advanced** (remembered in the browser) lets you choose where each credential comes from:
+  stored by MCParr, an environment variable, a file, or not set. The basic form shows one field per
+  credential. Either way, `config.yaml` accepts every source.
+
+**Saving.** Each change is checked the way a start would check it before it's written, and the
+previous file is kept as `config.yaml.bak`. Saving rewrites `config.yaml`, so **comments in it are
+not kept**. If `config.yaml` changed since the page loaded (by hand, or in another tab), the save is
+refused: reload and try again. If `config.yaml` has an error, the page shows it and saves nothing
+until you fix it by hand. Mount the data directory, not `config.yaml` alone.
+
+**Changed credentials.** When you change a credential, MCParr keeps removing the old value from
+every answer for 30 days, because an app's own logs may still hold it (a failed login
+written before the change, say). Set the number of days in `server.changed_credentials_held_days`,
+or 0 to turn this off. Old values are never sent to an app. Deleting an instance drops its old
+values at once.
+
+## Tools and Activity
+
+The **Tools** page lists every tool with the exact requests it may send: method, path, query and
+body. It's built from the same list MCParr enforces, so it can't show more or less than MCParr
+actually sends (#23). Each tool has a switch. The switches are the `tools` section of
+`config.yaml` (`default`, and `overrides` per tool). A tool that's switched on is offered only while
+an enabled instance of its service exists.
+
+A switch for a tool this MCParr doesn't have (one an upgrade renamed or removed) stops startup
+(R6). When that's `config.yaml`'s only problem, the Tools page names those tools and offers to
+remove their switches.
+
+The **Activity** page lists every tool call, with its arguments redacted, and filters by tool,
+instance and outcome. Results aren't kept. A Test from the Instances page is logged too, with its
+outcome and the short reason the page showed (such as `request failed (HTTP 401)`).
+
+## Settings
+
+**General** edits the `server` section of `config.yaml`, makes the HTTP transport's bearer token,
+and changes the administrator's login. Each change asks for your password again, because these
+settings decide who can reach MCParr.
+
+- The bind address, port and URL base apply at the next restart. New retention periods apply at the
+  next hourly prune. Everything else applies at once.
+- A change that would lock out the page you're using (its host or origin left off the allowlists)
+  is refused.
+- A new bearer token is shown once, and only its hash is kept. A client's stream opened with the old
+  token ends within 15 seconds.
+- Changing the login ends every other session.
+- Settings that come from environment variables (`MCPARR_ALLOWED_HOSTS`, `MCPARR_ALLOWED_ORIGINS`,
+  `MCPARR_BIND`) are shown read-only, since the environment wins.
+
+**Logging** adds, edits, switches off and removes [log export](log-export.md) destinations, and
+shows each one's health. Adding one, switching one on, or changing one that's on asks for your
+password again, because it decides where your logs go. **Test** sends one test record to the
+destination.
+
+**UI** holds the theme and the date and time formats. They're kept in the browser, not on the
+server.

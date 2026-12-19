@@ -35,8 +35,8 @@ trackers, so a few rules matter more here than in most projects. They are in
   code, CSS, icons or artwork; such projects are a source of ideas only. Permissively licensed code
   may be reused, with its notice added to [`THIRD_PARTY_NOTICES`](THIRD_PARTY_NOTICES).
 - **Grounding.** A service's endpoint, field or credential scope is confirmed from that app's
-  documentation or source and cited in the README's per-service table. If it cannot be confirmed,
-  say so there.
+  documentation or source and cited in the per-service table in
+  [`docs/services.md`](docs/services.md). If it cannot be confirmed, say so there.
 
 ## Building and testing
 
@@ -58,6 +58,11 @@ npx playwright install chromium      # once
 npm run test:e2e
 ```
 
+The interface is a React and TypeScript (strict) app in `ui/`, built with Vite into
+`src/mcparr/web/static/`, which ships inside the package and is not committed. `npm run dev` serves
+it with hot reload and sends `/api` to a server on port 9797. Start that server with
+`MCPARR_ALLOWED_ORIGINS=http://localhost:5173`, so the dev page passes the Origin allowlist.
+
 Every behaviour has a test that checks the behaviour, not the implementation, and coverage stays at
 or above the floor in `pyproject.toml`. Each of the PRD's hard rules (R1 to R7) has a test that
 proves it; a change that weakens one is a change to the PRD, made on purpose.
@@ -73,3 +78,20 @@ proves it; a change that weakens one is a change to the PRD, made on purpose.
 - Before you push, read your diff for anything from your own installation.
 - Every pull request gets an adversarial review before it is merged; see
   [`AGENTS.md`](AGENTS.md#review-and-merge-policy).
+
+## Releases
+
+A release is a pull request that sets `version` in `pyproject.toml` (then `uv lock`) and adds the
+version's notes to `CHANGELOG.md`, and, once it is merged, a tag `vMAJOR.MINOR.PATCH` on that commit
+of `main`. The Release workflow refuses a tag that is not on `main`, does not match the version or
+has no notes. It then publishes, in order:
+
+1. **The image.** It builds and smoke-tests the image and checks the version it reports, then builds
+   both platforms, pushes them and attests them (`scripts/release_image.sh`).
+2. **PyPI.** It builds the sdist and the wheel (`scripts/release_dists.sh`), installs each, checks
+   that each serves the interface, then attests them and uploads them to PyPI by trusted publishing,
+   from the `pypi` environment.
+3. **The GitHub Release,** with the notes (`scripts/release_notes.sh`) and the two files.
+
+A pull request that changes the release's build runs every build and check without publishing, as
+the scripts do on a machine with Docker, uv and Node.js.

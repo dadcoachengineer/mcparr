@@ -90,7 +90,7 @@ the server's size limit is cut from the end to fit, and marked truncated, rather
 | Uptime Kuma (optional) | `kuma_status` (each monitor's name, type, status, response time, certificate days left; never its URL or host; named so since a tool name cannot be the verb "monitor", which in the arr apps is a write), from `GET /metrics` with a Kuma API key; no socket.io client, since that interface can change monitors |
 
 For each service the builder confirms the read endpoints and the least-privileged credential the app
-accepts, and lists both in the README. Where an app has no read-only credential, the README says so.
+accepts, and lists both in `docs/services.md`. Where an app has no read-only credential, it says so there.
 
 ## 6. Hard rules
 
@@ -153,7 +153,7 @@ Each must be proven by a test.
   after a part's value changes, its old value too (an app's log can still hold it: kept in the
   credential file for a stored part and removed from it when its time ends, in memory until the next
   restart for one from a file or the environment, kept when its instance is renamed (a removed and
-  an added instance are paired as the README's "Instances in the interface" says), and dropped at
+  an added instance are paired as `renamed` in `src/mcparr/runtime.py` says), and dropped at
   once when the instance is deleted in the interface), is removed as itself, whatever its shape: as
   is, JSON-escaped, percent-encoded and markup-escaped, from every result, error and Activity entry
   and from each record of MCParr's own log, written in a tool call or not (#134): its message and

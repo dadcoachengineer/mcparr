@@ -493,7 +493,7 @@ async def test_an_instance_is_chosen_by_name(tmp_path: Path) -> None:
 
 
 def test_the_documented_limits() -> None:
-    """The README names these limits."""
+    """docs/services.md names these limits."""
     assert rc.TAIL_BYTES == 2 * 1024 * 1024
     assert (rc.MAX_FILES, rc.MAX_ENTRIES) == (10, 1000)
     assert (rc.MAX_INSTANCES, rc.MAX_PROBLEMS) == (20, 10)

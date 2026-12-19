@@ -116,7 +116,7 @@ class FakeTdarr:
             self.lookups.append(data["docID"])
             found = [r for r in self.rows if isinstance(r, dict) and r["_id"] == data["docID"]]
             # An empty answer for a record Tdarr does not have: assumed, as its documentation
-            # does not say (the README states it).
+            # does not say (docs/services.md states it).
             return httpx.Response(200, json=found[0]) if found else httpx.Response(200)
         if path == TABLES:
             if self.table_fails is not None:
