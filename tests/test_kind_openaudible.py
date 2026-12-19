@@ -675,7 +675,7 @@ async def test_a_source_the_redactor_would_change_is_not_returned(tmp_path: Path
     "crafted",
     [
         "<record>" * 260_000,
-        ("<record>" + "<date>" * 2000) * 120,
+        ("<record>" + "<date>" * 2000 + "</record>") * 120,
         ("<record>" + "<message>" * 1700 + "</record>") * 120,
         "<record><exception>" * 100_000 + "</record>",
     ],
@@ -685,7 +685,8 @@ async def test_crafted_markup_is_read_in_linear_time(tmp_path: Path, crafted: st
     assert len(crafted) <= oa.TAIL_BYTES
     began = time.monotonic()
     output = await run(*install(tmp_path, log=HEADER + crafted))
-    assert time.monotonic() - began < 2
+    # Linear: about 0.1 s. A quadratic scan took 10 s to 25 s, so the bound is loose on purpose.
+    assert time.monotonic() - began < 5
     assert output.events == []
 
 
@@ -705,3 +706,41 @@ async def test_the_text_form_shows_a_missing_value_as_unknown(tmp_path: Path) ->
     status = status_json(To_Download="", Connected="")
     output = await run(*install(tmp_path, status=status))
     assert "to download ?, to convert 0; connected ?, license Valid" in output.text()
+
+
+async def test_an_unclosed_record_does_not_take_the_next_ones_fields(tmp_path: Path) -> None:
+    unclosed = record(0, 0, "Crash", "mid", "x", level="SEVERE").rsplit("</record>", 1)[0]
+    whole = record(1, 30, "BookLibrary", "save", "Saved books /x")
+    output = await run(*install(tmp_path, log=HEADER + unclosed + whole))
+    assert output.records_read == 1
+    assert output.severe == 0
+    assert [(e.kind, e.time) for e in output.events] == [("library_saved", "2026-12-16T13:00:30Z")]
+
+
+async def test_fields_inside_an_exception_are_never_the_records_own(tmp_path: Path) -> None:
+    # XMLFormatter leaves out <class>, <method> and <message> when the record has none.
+    entry = (
+        "<record>\n  <date>2026-12-16T13:00:00Z</date>\n  <level>SEVERE</level>\n"
+        + exception_block(2).replace("java.io.IOException", "Saved books /x")
+        + "</record>\n"
+    )
+    output = await run(*install(tmp_path, log=HEADER + entry))
+    assert output.severe == 1
+    assert [(e.kind, e.source) for e in output.events] == [("problem", None)]
+    info = entry.replace("SEVERE", "INFO").replace("Saved books /x", "Saved books")
+    output = await run(*install(tmp_path, log=HEADER + info))
+    assert output.records_read == 1
+    assert output.events == []
+
+
+async def test_the_text_form_shows_missing_event_values_as_unknown(tmp_path: Path) -> None:
+    log = HEADER + "".join(
+        [
+            record(0, 0, "LibraryScanner", "library", "New books: 2 updated: 1 (any change: 3)"),
+            record(1, 1, "API", "bad method!", "x", level="WARNING"),
+        ]
+    )
+    text = (await run(*install(tmp_path, log=log))).text()
+    assert "None" not in text
+    assert "2 new, 1 updated, ? not in library, ? metadata errors" in text
+    assert "warning from ?" in text

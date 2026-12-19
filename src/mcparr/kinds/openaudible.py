@@ -258,15 +258,16 @@ def _shown(value: object) -> str:
 
 def _event_line(event: Event) -> str:
     detail = {
-        "started": f"started, version {event.version}",
+        "started": f"started, version {_shown(event.version)}",
         "library_scanned": (
-            f"library scanned: {event.new_books} new, {event.updated_books} updated, "
-            f"{event.not_in_library} not in library, {event.metadata_errors} metadata errors"
+            f"library scanned: {_shown(event.new_books)} new, {_shown(event.updated_books)} "
+            f"updated, {_shown(event.not_in_library)} not in library, "
+            f"{_shown(event.metadata_errors)} metadata errors"
         ),
         "library_saved": "library saved",
         "finished": f"{event.queue} finished: {event.title}",
         "queue_drained": f"{event.queue} queue drained",
-        "problem": f"{event.level} from {event.source}",
+        "problem": f"{event.level} from {_shown(event.source)}",
     }[event.kind]
     if event.counts is not None:
         c = event.counts
@@ -402,8 +403,9 @@ def _merge_scans(events: list[Event]) -> list[Event]:
 def _records(content: str) -> Iterator[str]:
     """Each whole record's inside, in order: a cut first record and an unfinished last are not.
 
-    Found with ``str.find``, which never looks at a character twice, so no log content can make
-    the search slow. A ``<record>`` with no ``</record>`` before the next is not a record.
+    Found with ``str.find`` and ``str.rfind``, in time linear in the log's length, so no log
+    content can make the search slow. A ``<record>`` with no ``</record>`` before the next is
+    not a record.
     """
     at = 0
     while (start := content.find("<record>", at)) != -1:
@@ -529,7 +531,7 @@ async def openaudible_status(context: ToolContext, arguments: StatusInput) -> Op
             raise ToolError(
                 f"{KIND} instance {instance!r}: its library file cannot be found ({name})"
             ) from None
-    # Parsed off the event loop: a call's deadline can then end it, and other calls go on.
+    # Parsed off the event loop, so other calls go on meanwhile; the parse is linear and bounded.
     events, warnings, severe, total = await anyio.to_thread.run_sync(log, tail)
     return OpenAudibleStatus(
         instance=instance,
