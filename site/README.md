@@ -2,8 +2,11 @@
 
 A static page: `index.html`, `style.css` and the images in `assets/`. No build step, no scripts, and
 nothing loaded from another site (no fonts, analytics or CDNs), so any static host can serve the
-folder as it is. Links to the project use `https://github.com/dadcoachengineer/mcparr`; no domain is
-assumed for the site itself.
+folder as it is. Links to the project use `https://github.com/dadcoachengineer/mcparr`. The site's
+home is `https://mcparr.com/`: the page's canonical link and its Open Graph tags (the title,
+description and image a link preview shows) name it, so its absolute URLs work only once the
+folder is served there. Every other asset and internal link is relative, so a preview still works
+anywhere.
 
 ## Preview
 

@@ -5,6 +5,9 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The website names its home, mcparr.com** (#223): a canonical link and Open Graph tags, so a
+  link to the site previews with its title, description and a screenshot of the interface.
+
 - **The code of conduct names the reporting paths that exist** (#236): GitHub sends a report to
   the maintainers only for an organization's repositories, so a report goes to GitHub, and a
   breach of the code that GitHub's rules may not cover is raised in a short issue.
