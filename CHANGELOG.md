@@ -5,6 +5,11 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A project website, in `site/`** (#223): plain HTML and CSS with no script and no outside
+  request, which serves from any static web server. It shows what MCParr is for, the services and
+  tools, the rules it keeps today, the planned named actions, screenshots of the interface (taken
+  from fake data by `site/scripts/screenshots.spec.ts`), and the quickstart.
+
 - **Contributing** (#223): `CONTRIBUTING.md` sets out the rules that matter most and how to build
   and test; issue forms for a bug, a beta test report and a new service each ask that nothing from
   the reporter's installation be pasted; a pull request template; and a
