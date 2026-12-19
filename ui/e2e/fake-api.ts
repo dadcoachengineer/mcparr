@@ -6,6 +6,12 @@ import type { Page, Request } from "@playwright/test";
 // the real server's rules where the page depends on them (src/mcparr/web/api.py): a stale revision
 // is a 409; the password is asked for (403, password_required) only for a new instance, a new name
 // or URL, or a Test of an address not yet confirmed; a wrong one is a 403; too many is a 429.
+//
+// It is stricter than the server in two ways, which the tests rely on and which are safe (#27): it
+// asks for the password on any change to the URL's text and for every new instance, where the
+// server compares origins and asks only when a credential would go somewhere it has not; and it
+// does not run the server's checks of a draft (parse_draft), so a value the server would refuse
+// with a 400 is accepted here. Tests of those rules run against the real server, in Python.
 
 export const PASSWORD = "e2e-fake-password-0000";
 
@@ -32,6 +38,7 @@ export const KIND = {
     title: "FakeOptions",
     properties: {
       timeout: { type: "integer", title: "Timeout", default: 30 },
+      ratio: { type: "number", title: "Ratio" },
       mode: { $ref: "#/$defs/Mode", default: "fast" },
       verbose: { type: "boolean", title: "Verbose", default: false },
       retries: { anyOf: [{ type: "integer" }, { type: "null" }], title: "Retries", default: 3 },

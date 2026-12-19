@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 
 import {
+  ApiError,
   currentSession,
   logout,
   type Session,
@@ -62,7 +63,11 @@ export function App(): ReactNode {
       setStatus(next);
       setLoadedVersion((loaded) => loaded ?? next.version);
       setStatusError(null);
-    } catch {
+    } catch (caught) {
+      // A 401 has already gone back to the login; it is no status error to show after it.
+      if (caught instanceof ApiError && caught.status === 401) {
+        return;
+      }
       setStatusError("the status could not be loaded");
       await decide();
     }

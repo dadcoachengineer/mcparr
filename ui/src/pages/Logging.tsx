@@ -5,6 +5,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useRef,
   useState,
 } from "react";
 
@@ -216,6 +217,8 @@ function DestinationEditor({
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  // Set at once, not at the next render: a held Enter repeats faster than a render (#38).
+  const running = useRef(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const set = <K extends keyof LogDestination>(key: K, value: LogDestination[K]): void =>
@@ -240,12 +243,20 @@ function DestinationEditor({
     which: "save" | "test" | "delete",
     action: (password: string | null) => Promise<void>,
   ): Promise<void> {
+    if (running.current) {
+      return;
+    }
+    if (which !== "delete") {
+      // Enter in the password prompt repeats the last action tried, whatever became of it (#38).
+      setPending(which);
+    }
     const asked = passwordPrompt !== null && which !== "delete";
     if (asked && password === "") {
       // An empty password would only count as a failed login.
       setError("Enter your password");
       return;
     }
+    running.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -265,6 +276,7 @@ function DestinationEditor({
       }
       setPassword("");
     } finally {
+      running.current = false;
       setBusy(false);
     }
   }
@@ -360,6 +372,7 @@ function DestinationEditor({
       title={original === null ? "Add destination" : `Edit ${original.name}`}
       onClose={onClose}
       footer={footer}
+      guardEdits
     >
       <form id="destination-form" className="form" onSubmit={save} aria-busy={busy}>
         <fieldset disabled={busy}>

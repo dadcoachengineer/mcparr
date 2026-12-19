@@ -324,6 +324,103 @@ test("a nullable option keeps an explicit none apart from its default", async ({
   expect(sent(fake, 1)["options"]).toEqual({});
 });
 
+test("a number is read only as decimal text, and a whole number only when exact", async ({
+  page,
+}) => {
+  // #27: Number() read "0x10" as 16, and rounded a whole number past 2^53.
+  const fake = new FakeInstances();
+  fake.instances = [SAVED];
+  await open(page, fake);
+  const dialog = await edit(page);
+  const save = dialog.getByRole("button", { name: "Save" });
+  for (const [label, text, said] of [
+    ["Timeout (optional)", "0x10", "Timeout must be a whole number"],
+    ["Timeout (optional)", "1e3", "Timeout must be a whole number"],
+    ["Timeout (optional)", "9007199254740993", "Timeout is too large to send exactly"],
+    ["Ratio (optional)", "0x10", "Ratio must be a number"],
+    ["Ratio (optional)", "Infinity", "Ratio must be a number"],
+  ] as const) {
+    await dialog.getByLabel(label).fill(text);
+    await save.click();
+    await expect(dialog.getByRole("alert")).toHaveText(said);
+    await dialog.getByLabel(label).fill("");
+  }
+  expect(fake.writes()).toEqual([]);
+  await dialog.getByLabel("Timeout (optional)").fill(" 45 ");
+  await dialog.getByLabel("Ratio (optional)").fill("-1.5e2");
+  await save.click();
+  await expect(dialog).toBeHidden();
+  expect(sent(fake, 0)["options"]).toMatchObject({ timeout: 45, ratio: -150 });
+});
+
+test("the editor keeps Tab inside it, and gives focus back to its card", async ({ page }) => {
+  // #27: Tab left the dialog for the page behind it, and focus was lost when it closed.
+  const fake = new FakeInstances();
+  fake.instances = [SAVED];
+  await open(page, fake);
+  const card = page.getByRole("button", { name: /main/ });
+  const dialog = await edit(page);
+  for (let i = 0; i < 40; i += 1) {
+    await page.keyboard.press("Tab");
+    expect(await dialog.evaluate((root) => root.contains(document.activeElement))).toBe(true);
+  }
+  for (let i = 0; i < 40; i += 1) {
+    await page.keyboard.press("Shift+Tab");
+    expect(await dialog.evaluate((root) => root.contains(document.activeElement))).toBe(true);
+  }
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(card).toBeFocused();
+});
+
+test("Escape asks before it discards an edit", async ({ page }) => {
+  // #27: Escape closed the editor and lost what was typed.
+  const fake = new FakeInstances();
+  fake.instances = [SAVED];
+  await open(page, fake);
+  let dialog = await edit(page);
+  // Nothing changed: Escape closes at once.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+
+  dialog = await edit(page);
+  await dialog.getByLabel("Timeout (optional)").fill("45");
+  await page.keyboard.press("Escape");
+  await expect(dialog.getByRole("alert")).toContainText("Discard your changes?");
+  await dialog.getByRole("button", { name: "Keep editing" }).click();
+  await expect(dialog.getByLabel("Timeout (optional)")).toHaveValue("45");
+  await page.keyboard.press("Escape");
+  await dialog.getByRole("button", { name: "Discard" }).click();
+  await expect(dialog).toBeHidden();
+  expect(fake.writes()).toEqual([]);
+});
+
+test("the password a Test asks for is not an edit, so Escape closes at once", async ({ page }) => {
+  const fake = new FakeInstances();
+  fake.instances = [{ ...SAVED, confirmed: false }];
+  await open(page, fake);
+  const dialog = await edit(page);
+  await dialog.getByRole("button", { name: "Test" }).click();
+  await dialog.getByLabel("Your password").fill("half-typed");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
+
+test("an editor opened from the kind picker gives focus back to Add instance", async ({
+  page,
+}) => {
+  // #219 review: the picker's button that opened the editor is gone once the editor shows.
+  const fake = new FakeInstances();
+  await open(page, fake);
+  const add = page.getByRole("button", { name: "Add instance" });
+  await add.click();
+  await page.getByRole("button", { name: "fakearr" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add fakearr" });
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(add).toBeFocused();
+});
+
 test("a bad option is refused in the form, and delete asks first", async ({ page }) => {
   const fake = new FakeInstances();
   fake.instances = [SAVED];

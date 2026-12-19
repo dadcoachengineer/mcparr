@@ -485,6 +485,7 @@ function InstanceEditor({
       title={original === null ? `Add ${kind.title}` : `Edit ${original}`}
       onClose={onClose}
       footer={footer}
+      guardEdits
     >
       <form id="instance-form" className="form" onSubmit={save}>
         <label>

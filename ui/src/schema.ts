@@ -143,6 +143,9 @@ export function defaultText(field: Field): string {
   return typeof field.fallback === "string" ? field.fallback : JSON.stringify(field.fallback);
 }
 
+const INTEGER_TEXT = /^\s*-?\d+\s*$/;
+const NUMBER_TEXT = /^\s*-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?\s*$/;
+
 export class FieldError extends Error {}
 
 // The option values to send: what the instance had for every field left alone, the form's value
@@ -191,10 +194,15 @@ export function optionValues(
         break;
       case "integer":
       case "number": {
+        // Decimal text only: Number() also reads "0x10" as 16 and "1e3" as a whole number (#27).
+        const integer = field.type === "integer";
         const number = Number(text);
-        if (!Number.isFinite(number) || (field.type === "integer" && !Number.isInteger(number))) {
-          const kind = field.type === "integer" ? "whole number" : "number";
-          throw new FieldError(`${field.label} must be a ${kind}`);
+        if (!(integer ? INTEGER_TEXT : NUMBER_TEXT).test(text) || !Number.isFinite(number)) {
+          throw new FieldError(`${field.label} must be a ${integer ? "whole number" : "number"}`);
+        }
+        if (integer && !Number.isSafeInteger(number)) {
+          // Past 2^53 a whole number is rounded, so the value sent would not be the one typed.
+          throw new FieldError(`${field.label} is too large to send exactly`);
         }
         result[field.name] = number;
         break;

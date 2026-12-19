@@ -1,28 +1,127 @@
 import { X } from "lucide-react";
-import { type ReactNode, useEffect, useId } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 interface ModalProps {
   title: string;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  // Ask before Escape discards what was typed or changed in it: for an edit form.
+  guardEdits?: boolean;
+}
+
+const FOCUSABLE =
+  'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+// Each open dialog's opener, so a dialog opened from another (the kind picker's choice opens the
+// editor as the picker closes) gives focus back to what opened the first.
+const OPENERS = new WeakMap<Element, HTMLElement>();
+
+function openerOf(element: Element | null): HTMLElement | null {
+  const dialog = element?.closest('[role="dialog"]');
+  const inherited = dialog === null || dialog === undefined ? undefined : OPENERS.get(dialog);
+  if (inherited !== undefined) {
+    return inherited;
+  }
+  return element instanceof HTMLElement ? element : null;
+}
+
+function focusable(root: HTMLElement): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+    (element) => element.getClientRects().length > 0,
+  );
 }
 
 // An edit form over the page, as the Servarr apps use: Escape or the close button dismisses it.
-export function Modal({ title, onClose, children, footer }: ModalProps): ReactNode {
+// Tab stays inside it, and focus goes back to what opened it (#27). With guardEdits, Escape asks
+// before it discards anything typed or changed in it.
+export function Modal({
+  title,
+  onClose,
+  children,
+  footer,
+  guardEdits = false,
+}: ModalProps): ReactNode {
   const titleId = useId();
+  const dialog = useRef<HTMLDivElement>(null);
+  // What had focus when the dialog opened: read while rendering, before a field inside it takes
+  // focus.
+  const [opener] = useState(() => openerOf(document.activeElement));
+  const edited = useRef(false);
+  const [discarding, setDiscarding] = useState(false);
+  const close = useRef(onClose);
+  close.current = onClose;
+
   useEffect(() => {
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        onClose();
+    const root = dialog.current;
+    if (root !== null && opener !== null) {
+      OPENERS.set(root, opener);
+    }
+    if (root !== null && !root.contains(document.activeElement)) {
+      (focusable(root)[0] ?? root).focus();
+    }
+    return () => {
+      if (opener !== null && opener.isConnected) {
+        opener.focus();
+      }
+    };
+  }, [opener]);
+
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent): void => {
+      if (event.key !== "Escape") {
+        return;
+      }
+      event.preventDefault();
+      if (edited.current) {
+        setDiscarding(true);
+      } else {
+        close.current();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, []);
+
+  function trap(event: KeyboardEvent<HTMLDivElement>): void {
+    const root = dialog.current;
+    if (event.key !== "Tab" || root === null) {
+      return;
+    }
+    const inside = focusable(root);
+    const first = inside[0];
+    const last = inside[inside.length - 1];
+    if (first === undefined || last === undefined) {
+      event.preventDefault();
+      return;
+    }
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === root)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
   return (
     <div className="modal-backdrop">
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <div
+        ref={dialog}
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={trap}
+        onChange={(event) => {
+          // The password a change asks for is not itself a change to the form.
+          if (event.target instanceof Element && event.target.closest(".password-prompt")) {
+            return;
+          }
+          edited.current = guardEdits;
+        }}
+      >
         <div className="modal-header">
           <h2 id={titleId}>{title}</h2>
           <button type="button" className="icon-button" aria-label="Close" onClick={onClose}>
@@ -30,7 +129,19 @@ export function Modal({ title, onClose, children, footer }: ModalProps): ReactNo
           </button>
         </div>
         <div className="modal-body">{children}</div>
-        {footer !== undefined && <div className="modal-footer">{footer}</div>}
+        {discarding ? (
+          <div className="modal-footer" role="alert">
+            <span>Discard your changes?</span>
+            <button type="button" className="danger" onClick={onClose}>
+              Discard
+            </button>
+            <button type="button" autoFocus onClick={() => setDiscarding(false)}>
+              Keep editing
+            </button>
+          </div>
+        ) : (
+          footer !== undefined && <div className="modal-footer">{footer}</div>
+        )}
       </div>
     </div>
   );

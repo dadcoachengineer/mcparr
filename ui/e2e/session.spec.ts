@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { logIn } from "./fake-api";
+import { logIn, PASSWORD } from "./fake-api";
 
 // How the logged-in page meets a server that fails or a session that ends (#17). Failures are
 // routed in the browser; the server itself stays up.
@@ -88,4 +88,56 @@ test("a slower answer for the level shown before is not added to the new level's
   await late;
   await expect(page.getByRole("cell", { name: "administrator logged in" })).toHaveCount(0);
   await expect(page.getByText("No log records at this level.")).toBeVisible();
+});
+
+test("a level the page does not know is shown plainly, with no class of its own", async ({
+  page,
+}) => {
+  // #17: the level went into a class name as sent; only the five known levels have a class.
+  await logIn(page);
+  await page.route("**/api/v1/system/logs?**", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { records: { level: string }[] };
+    for (const record of body.records) {
+      record.level = "BOGUS error";
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await page.getByRole("link", { name: "Logs" }).click();
+  const shown = page.locator(".level").first();
+  await expect(shown).toHaveText("bogus error");
+  await expect(shown).toHaveAttribute("class", "level ");
+});
+
+test("a status poll refused for want of a login leaves no error for the next login", async ({
+  page,
+}) => {
+  // #217 review: the 401 also set the status error, which showed again after logging back in.
+  await page.clock.install();
+  await logIn(page);
+  await page.route("**/api/v1/system/status", (route) =>
+    route.fulfill({ status: 401, json: { error: "login required" } }),
+  );
+  await page.clock.runFor(31_000);
+  await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
+
+  // Logged in again, with the first status answer held back.
+  await page.unroute("**/api/v1/system/status");
+  let release = (): void => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/v1/system/status", async (route) => {
+    await held;
+    await route.continue();
+  });
+  try {
+    await page.getByLabel("Username").fill("admin");
+    await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+    await page.getByRole("button", { name: "Log in" }).click();
+    await expect(page.getByRole("heading", { name: "Status" })).toBeVisible();
+    await expect(page.getByText("the status could not be loaded")).toHaveCount(0);
+  } finally {
+    release();
+  }
 });
