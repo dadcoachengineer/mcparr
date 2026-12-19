@@ -3,7 +3,14 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## Unreleased
+## 0.2.6
+
+The second part of the backlog review: tighter login limits and a trusted dual-stack proxy;
+short IRC nicks with digits found, and an address at a secret masked; a hand edit to
+`config.yaml` during a save kept, and the credential file put back when a save fails; a hung
+mount no longer stalls Test; quieter, clearer logs and startup messages; Tdarr health checks
+worded as checks and their held-up output named; and a Tools page that shows every part of a
+request's rule.
 
 - **The login limits are tighter, and a dual-stack proxy is trusted** (#15, #25). A login that
   succeeds now takes back only its own attempt, so the address's earlier failures still count; a
