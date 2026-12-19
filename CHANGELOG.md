@@ -5,6 +5,11 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The website takes the arr projects' layout** (#223): a black top bar with uppercase links and
+  icons, a grey hero with a carousel of interface screenshots, and each question an assistant can
+  answer as a feature row beside the tools it calls; the services, rules, plans and quickstart are
+  unchanged. MCParr's own code and colours; still no script and no outside request.
+
 - **A container for the website** (#223): `site/Dockerfile` serves the page with an unprivileged
   nginx, pinned by digest, on a read-only root filesystem, with a Content-Security-Policy that
   allows no script and nothing from elsewhere. CI builds it and checks the page, its assets, a

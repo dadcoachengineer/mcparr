@@ -16,7 +16,13 @@ From the repository's root:
 python3 -m http.server --bind 127.0.0.1 -d site
 ```
 
-then open <http://127.0.0.1:8000/>. The page follows the system's light or dark setting.
+then open <http://127.0.0.1:8000/>.
+
+The layout follows the conventions of the arr projects' sites: a black top bar with uppercase
+links, a grey hero with a screenshot carousel, and feature rows on white. It is MCParr's own code,
+with no code, CSS, icons or artwork from those projects (Radarr and Sonarr are GPL-3.0). The
+carousel is links and CSS scroll snapping, so the page still runs no script. Its icons are Lucide's
+(ISC), inline in an SVG sprite at the top of `index.html`, and listed in `THIRD_PARTY_NOTICES`.
 
 ## Serving it
 
@@ -54,7 +60,7 @@ the page against them, in particular:
   `src/mcparr/kinds/`);
 - the counts in the services heading: services are the rows of `README.md`'s per-service table other
   than Stack; tools are the names `build_registry` in `src/mcparr/service.py` registers;
-- the use-case cards in "What it's for": each names only tools that exist and describes only
+- the questions in "Features": each names only tools that exist and describes only
   fields they return (each tool's `ToolSpec` and output model in `src/mcparr/kinds/` and
   `src/mcparr/tools/`);
 - the planned named actions in "From diagnosis to action" (`docs/PRD.md` section 11, "Later, not in
