@@ -18,6 +18,10 @@ python3 -m http.server --bind 127.0.0.1 -d site
 
 then open <http://127.0.0.1:8000/>.
 
+`index.html` links the stylesheet as `style.css?v=` plus the first 12 hex digits of its SHA-256,
+so a browser that cached an older copy fetches the new one. When you change `style.css`, update
+that link: `tests/test_site_assets.py` fails until it matches, and says what to write.
+
 The layout follows the conventions of the arr projects' sites: a black top bar with uppercase
 links, a grey hero with a demo video and a screenshot carousel, and feature rows on white. It is MCParr's own code,
 with no code, CSS, icons or artwork from those projects (Radarr and Sonarr are GPL-3.0). The
