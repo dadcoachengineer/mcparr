@@ -5,6 +5,11 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Contributing** (#223): `CONTRIBUTING.md` sets out the rules that matter most and how to build
+  and test; issue forms for a bug, a beta test report and a new service each ask that nothing from
+  the reporter's installation be pasted; a pull request template; and a
+  [beta tester guide](docs/beta-testing.md).
+
 - **The README opens with what MCParr is for** (#223): the questions an assistant can answer with
   it and the tools each uses, a quickstart from `docker compose` to a connected client (Claude
   Code over HTTP, Claude Desktop over stdio through `docker exec -i`, or any MCP client), and the
