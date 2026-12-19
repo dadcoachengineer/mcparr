@@ -5,6 +5,11 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The website takes the arr projects' layout** (#223): a black top bar with uppercase links and
+  icons, a grey hero with a carousel of interface screenshots, and each question an assistant can
+  answer as a feature row beside the tools it calls; the services, rules, plans and quickstart are
+  unchanged. MCParr's own code and colours; still no script and no outside request.
+
 - **The website names its home, mcparr.com** (#223): a canonical link and Open Graph tags, so a
   link to the site previews with its title, description and a screenshot of the interface.
 

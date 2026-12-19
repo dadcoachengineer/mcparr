@@ -21,22 +21,35 @@
     <link rel="stylesheet" href="style.css">
   </head>
   <body>
+    <svg class="sprite" aria-hidden="true" focusable="false">
+      <symbol id="i-house" viewBox="0 0 24 24"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+      <symbol id="i-star" viewBox="0 0 24 24"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z"/></symbol>
+      <symbol id="i-server" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M12 19h8"/><path d="m4 17 6-6-6-6"/></symbol>
+      <symbol id="i-life-buoy" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m4.93 4.93 4.24 4.24"/><path d="m14.83 9.17 4.24-4.24"/><path d="m14.83 14.83 4.24 4.24"/><path d="m9.17 14.83-4.24 4.24"/><circle cx="12" cy="12" r="4"/></symbol>
+      <symbol id="i-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/></symbol>
+      <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+      <symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+      <symbol id="i-map" viewBox="0 0 24 24"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/></symbol>
+    </svg>
     <a class="skip" href="#main">Skip to content</a>
     <header class="topbar">
       <div class="wrap topbar-inner">
         <a class="brand" href="#top">
-          <img src="assets/mark.svg" alt="" width="28" height="28">
+          <img src="assets/mark.svg" alt="" width="34" height="34">
           <span>MCParr</span>
         </a>
         <nav aria-label="Sections">
           <ul>
-            <li><a href="#uses">What it's for</a></li>
-            <li><a href="#services">Services</a></li>
-            <li><a href="#safety">Read-only today</a></li>
-            <li><a href="#action">Next</a></li>
-            <li><a href="#interface">Interface</a></li>
-            <li><a href="#quickstart">Quickstart</a></li>
-            <li><a href="https://github.com/dadcoachengineer/mcparr">GitHub</a></li>
+            <li><a href="#top"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-house"></use></svg><span>Home</span></a></li>
+            <li><a href="#features"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-star"></use></svg><span>Features</span></a></li>
+            <li><a href="#services"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-server"></use></svg><span>Services</span></a></li>
+            <li><a href="#safety"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-shield-check"></use></svg><span>Read-only today</span></a></li>
+            <li><a href="#action"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-map"></use></svg><span>Roadmap</span></a></li>
+            <li><a href="#quickstart"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-terminal"></use></svg><span>Quickstart</span></a></li>
+            <li><a href="https://github.com/dadcoachengineer/mcparr/discussions"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-life-buoy"></use></svg><span>Support</span></a></li>
+            <li><a href="https://github.com/dadcoachengineer/mcparr"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-code"></use></svg><span>GitHub</span></a></li>
           </ul>
         </nav>
       </div>
@@ -44,25 +57,95 @@
 
     <main id="main">
       <section class="hero" id="top" aria-labelledby="hero-title">
+        <img class="hero-art" src="assets/mark.svg" alt="" width="640" height="640">
         <div class="wrap hero-inner">
-          <img class="hero-mark" src="assets/mark.svg" alt="MCParr's mark" width="96" height="96">
           <h1 id="hero-title">Agentic ops for your media.</h1>
-          <p class="lede">
-            MCParr is an open-source MCP server that lets an AI assistant see the state of a
-            self-hosted media stack: the arr apps, the download client and its helpers, request and
-            media servers, transcoding, and the book apps.
+          <p class="hero-lede">
+            An open-source MCP server that lets an AI assistant see the state of a self-hosted media
+            stack: the arr apps, the download client and its helpers, request and media servers,
+            transcoding, and the book apps.
           </p>
-          <p class="lede">
+          <div class="carousel" aria-label="Screenshots of the web interface, with made-up data">
+            <ol class="slides">
+            <li class="slide" id="shot-instances">
+              <figure>
+                <figcaption>Every app you connect, by name, kind and address.</figcaption>
+                <a href="assets/screenshots/instances-dark.png"><img src="assets/screenshots/instances-dark.png" width="1440" height="900"
+                  alt="The Instances page in the dark theme: cards for sixteen example instances, among them two Sonarr, two Radarr (one disabled), Prowlarr, qBittorrent, Plex, Tdarr and Uptime Kuma, with made-up example addresses."></a>
+              </figure>
+              <a class="arrow arrow-prev" href="#shot-light" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
+              <a class="arrow arrow-next" href="#shot-tools" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
+            </li>
+            <li class="slide" id="shot-tools">
+              <figure>
+                <figcaption>Each tool's switch, and the exact requests it may send.</figcaption>
+                <a href="assets/screenshots/tools-dark.png"><img src="assets/screenshots/tools-dark.png" width="1440" height="900" loading="lazy"
+                  alt="The Tools page: autobrr's and Bazarr's tools with their on switches and descriptions; autobrr_filters is open, listing its two GET requests, /api/filters and /api/filters/{id:int}."></a>
+              </figure>
+              <a class="arrow arrow-prev" href="#shot-instances" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
+              <a class="arrow arrow-next" href="#shot-activity" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
+            </li>
+            <li class="slide" id="shot-activity">
+              <figure>
+                <figcaption>Every tool call the assistant made, with its outcome.</figcaption>
+                <a href="assets/screenshots/activity-dark.png"><img src="assets/screenshots/activity-dark.png" width="1440" height="900" loading="lazy"
+                  alt="The Activity page: a table of example tool calls with time, tool, instance, client, arguments, outcome, duration and result size, such as sonarr_queue, qbittorrent_torrents and stack_find."></a>
+              </figure>
+              <a class="arrow arrow-prev" href="#shot-tools" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
+              <a class="arrow arrow-next" href="#shot-status" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
+            </li>
+            <li class="slide" id="shot-status">
+              <figure>
+                <figcaption>MCParr's own health messages and version.</figcaption>
+                <a href="assets/screenshots/status-dark.png"><img src="assets/screenshots/status-dark.png" width="1440" height="900" loading="lazy"
+                  alt="The Status page: two health messages, a warning that an instance's credential is not confirmed for its URL and an error that a log export fails, then the version, platform and data directory."></a>
+              </figure>
+              <a class="arrow arrow-prev" href="#shot-activity" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
+              <a class="arrow arrow-next" href="#shot-logging" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
+            </li>
+            <li class="slide" id="shot-logging">
+              <figure>
+                <figcaption>Logs and activity, exported to a syslog collector.</figcaption>
+                <a href="assets/screenshots/logging-dark.png"><img src="assets/screenshots/logging-dark.png" width="1440" height="900" loading="lazy"
+                  alt="Settings, Logging: two example syslog destinations, one over TLS showing an export error, one over UDP that is disabled."></a>
+              </figure>
+              <a class="arrow arrow-prev" href="#shot-status" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
+              <a class="arrow arrow-next" href="#shot-light" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
+            </li>
+            <li class="slide" id="shot-light">
+              <figure>
+                <figcaption>A light theme, as well as the default dark one.</figcaption>
+                <a href="assets/screenshots/instances-light.png"><img src="assets/screenshots/instances-light.png" width="1440" height="900" loading="lazy"
+                  alt="The Instances page in the light theme, with the same example instances."></a>
+              </figure>
+              <a class="arrow arrow-prev" href="#shot-logging" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
+              <a class="arrow arrow-next" href="#shot-instances" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
+            </li>
+            </ol>
+            <ol class="dots">
+            <li><a href="#shot-instances" aria-label="Screenshot 1: Every app you connect, by name, kind and address"></a></li>
+            <li><a href="#shot-tools" aria-label="Screenshot 2: Each tool's switch, and the exact requests it may send"></a></li>
+            <li><a href="#shot-activity" aria-label="Screenshot 3: Every tool call the assistant made, with its outcome"></a></li>
+            <li><a href="#shot-status" aria-label="Screenshot 4: MCParr's own health messages and version"></a></li>
+            <li><a href="#shot-logging" aria-label="Screenshot 5: Logs and activity, exported to a syslog collector"></a></li>
+            <li><a href="#shot-light" aria-label="Screenshot 6: A light theme, as well as the default dark one"></a></li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      <section class="band intro" aria-labelledby="intro-title">
+        <div class="wrap">
+          <h2 id="intro-title" class="visually-hidden">What MCParr does</h2>
+          <p class="intro-lede">
             MCParr lets your assistant correlate state across the services in your media stack, so
             troubleshooting goes from clicking through one web UI after another to a single
             question, and it can point out what needs fixing before it bites.
           </p>
-          <p class="lede-sub">
-            Today it only reads: every request pinned, every answer redacted.
-          </p>
+          <p class="intro-sub">Today it only reads: every request pinned, every answer redacted.</p>
           <p class="actions">
-            <a class="button primary" href="https://github.com/dadcoachengineer/mcparr">View on GitHub</a>
-            <a class="button" href="#quickstart">Quickstart</a>
+            <a class="button primary" href="#quickstart">Get started</a>
+            <a class="button" href="https://github.com/dadcoachengineer/mcparr">View on GitHub</a>
           </p>
           <p class="status">
             Public beta. MIT licensed. Released as a container image and on PyPI; see the
@@ -71,54 +154,87 @@
         </div>
       </section>
 
-      <section class="band" id="uses" aria-labelledby="uses-title">
+      <section class="band" id="features" aria-labelledby="features-title">
         <div class="wrap">
-          <h2 id="uses-title">What it's for</h2>
+          <h2 id="features-title">Features</h2>
           <p class="section-lede">
             Ask in plain words, and follow a symptom to its cause from one app to the next. The
-            assistant picks the tools; each card names the ones that hold the answer.
+            assistant picks the tools; each question shows the ones that hold the answer.
           </p>
-          <ul class="cards">
-            <li>
-              <h3>Why isn't this in Plex yet?</h3>
+          <article class="feature">
+            <div class="console" role="img" aria-label="The tools the assistant calls for this question">
+              <p class="console-ask">Why isn't this in Plex yet?</p>
+              <ol class="console-calls"><li>stack_find</li><li>sonarr_queue</li><li>radarr_queue</li><li>qbittorrent_torrents</li></ol>
+            </div>
+            <div class="feature-text">
+              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>Why isn't this in Plex yet?</h3>
               <p>One call finds the title in Sonarr's, Radarr's and Plex's libraries at once: whether Radarr has its file, how many of a series' episodes have files, and which Plex library holds it. The queue and the torrent then show where it stopped.</p>
-              <p class="tools"><code>stack_find</code> <code>sonarr_queue</code> <code>radarr_queue</code> <code>qbittorrent_torrents</code></p>
-            </li>
-            <li>
-              <h3>What's broken across the stack right now?</h3>
+            </div>
+          </article>
+          <article class="feature feature-flip">
+            <div class="console" role="img" aria-label="The tools the assistant calls for this question">
+              <p class="console-ask">What's broken across the stack right now?</p>
+              <ol class="console-calls"><li>stack_health</li><li>sonarr_status</li><li>radarr_status</li><li>prowlarr_status</li><li>bazarr_status</li><li>kuma_status</li></ol>
+            </div>
+            <div class="feature-text">
+              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>What's broken across the stack right now?</h3>
               <p>One call checks that every configured instance answers and gives its version, with MCParr's own health messages; each app's last health-check results and Uptime Kuma's monitors, down first, fill in the rest.</p>
-              <p class="tools"><code>stack_health</code> <code>sonarr_status</code> <code>radarr_status</code> <code>prowlarr_status</code> <code>bazarr_status</code> <code>kuma_status</code></p>
-            </li>
-            <li>
-              <h3>Why is this download stuck?</h3>
+            </div>
+          </article>
+          <article class="feature">
+            <div class="console" role="img" aria-label="The tools the assistant calls for this question">
+              <p class="console-ask">Why is this download stuck?</p>
+              <ol class="console-calls"><li>sonarr_queue</li><li>radarr_queue</li><li>qbittorrent_torrents</li></ol>
+            </div>
+            <div class="feature-text">
+              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>Why is this download stuck?</h3>
               <p>Each queue item as Sonarr and Radarr last saw it, with its tracked state, errors and status messages, next to the torrent's state, progress and last activity in qBittorrent, filtered to the stalled ones.</p>
-              <p class="tools"><code>sonarr_queue</code> <code>radarr_queue</code> <code>qbittorrent_torrents</code></p>
-            </li>
-            <li>
-              <h3>Why did this transcode fail?</h3>
+            </div>
+          </article>
+          <article class="feature feature-flip">
+            <div class="console" role="img" aria-label="The tools the assistant calls for this question">
+              <p class="console-ask">Why did this transcode fail?</p>
+              <ol class="console-calls"><li>tdarr_failed</li><li>tdarr_job</li><li>tdarr_file</li></ol>
+            </div>
+            <div class="feature-text">
+              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>Why did this transcode fail?</h3>
               <p>Files whose last Tdarr transcode or health check failed, with the error line from the latest job report; then one file's jobs: outcome, start and end, frames decoded, and the end of each report.</p>
-              <p class="tools"><code>tdarr_failed</code> <code>tdarr_job</code> <code>tdarr_file</code></p>
-            </li>
-            <li>
-              <h3>Who's watching, and is it transcoding?</h3>
+            </div>
+          </article>
+          <article class="feature">
+            <div class="console" role="img" aria-label="The tools the assistant calls for this question">
+              <p class="console-ask">Who's watching, and is it transcoding?</p>
+              <ol class="console-calls"><li>plex_sessions</li><li>tautulli_activity</li></ol>
+            </div>
+            <div class="feature-text">
+              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>Who's watching, and is it transcoding?</h3>
               <p>For each stream: the user's display name, the title, its state and progress, whether it is transcoded, the app playing it, and lan or wan. No addresses or device names.</p>
-              <p class="tools"><code>plex_sessions</code> <code>tautulli_activity</code></p>
-            </li>
-            <li>
-              <h3>Is an indexer down?</h3>
+            </div>
+          </article>
+          <article class="feature feature-flip">
+            <div class="console" role="img" aria-label="The tools the assistant calls for this question">
+              <p class="console-ask">Is an indexer down?</p>
+              <ol class="console-calls"><li>prowlarr_indexers</li><li>prowlarr_history</li><li>prowlarr_status</li></ol>
+            </div>
+            <div class="feature-text">
+              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>Is an indexer down?</h3>
               <p>Each indexer as Prowlarr stored it: enabled, priority, disabled until, and its most recent failure; and Prowlarr's history of queries and grabs by indexer, with their outcome. No indexer is tested or searched.</p>
-              <p class="tools"><code>prowlarr_indexers</code> <code>prowlarr_history</code> <code>prowlarr_status</code></p>
-            </li>
-            <li>
-              <h3>What's missing, and what's coming?</h3>
+            </div>
+          </article>
+          <article class="feature">
+            <div class="console" role="img" aria-label="The tools the assistant calls for this question">
+              <p class="console-ask">What's missing, and what's coming?</p>
+              <ol class="console-calls"><li>sonarr_missing</li><li>radarr_missing</li><li>sonarr_calendar</li><li>radarr_calendar</li><li>bazarr_wanted</li></ol>
+            </div>
+            <div class="feature-text">
+              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>What's missing, and what's coming?</h3>
               <p>Monitored episodes and movies without a file, what airs or is released around today and whether its file is there, and what is missing subtitles, by language.</p>
-              <p class="tools"><code>sonarr_missing</code> <code>radarr_missing</code> <code>sonarr_calendar</code> <code>radarr_calendar</code> <code>bazarr_wanted</code></p>
-            </li>
-          </ul>
+            </div>
+          </article>
         </div>
       </section>
 
-      <section id="services" aria-labelledby="services-title">
+      <section class="band band-grey" id="services" aria-labelledby="services-title">
         <div class="wrap">
           <h2 id="services-title">21 services, 61 tools</h2>
           <p class="section-lede">
@@ -301,7 +417,7 @@
         </div>
       </section>
 
-      <section id="action" aria-labelledby="action-title">
+      <section class="band band-grey" id="action" aria-labelledby="action-title">
         <div class="wrap">
           <h2 id="action-title">From diagnosis to action <span class="badge">Planned, not built</span></h2>
           <p class="section-lede">
@@ -323,62 +439,7 @@
         </div>
       </section>
 
-      <section class="band" id="interface" aria-labelledby="interface-title">
-        <div class="wrap">
-          <h2 id="interface-title">A web interface for the operator</h2>
-          <p class="section-lede">
-            Add instances, switch tools on and off, see exactly which requests each tool may send,
-            and read every tool call the assistant made, with its arguments redacted. The data in
-            these screenshots is made up.
-          </p>
-          <div class="gallery">
-            <figure>
-              <a href="assets/screenshots/instances-dark.png">
-                <img src="assets/screenshots/instances-dark.png" width="1440" height="900" loading="lazy"
-                  alt="The Instances page in the dark theme: cards for sixteen example instances, among them two Sonarr, two Radarr (one disabled), Prowlarr, qBittorrent, Plex, Tdarr and Uptime Kuma, with made-up example addresses.">
-              </a>
-              <figcaption>Instances: each app MCParr reads, by name, kind and address.</figcaption>
-            </figure>
-            <figure>
-              <a href="assets/screenshots/tools-dark.png">
-                <img src="assets/screenshots/tools-dark.png" width="1440" height="900" loading="lazy"
-                  alt="The Tools page: autobrr's and Bazarr's tools with their on switches and descriptions; autobrr_filters is open, listing its two GET requests, /api/filters and /api/filters/{id:int}.">
-              </a>
-              <figcaption>Tools: each tool's switch and the exact requests it may send.</figcaption>
-            </figure>
-            <figure>
-              <a href="assets/screenshots/activity-dark.png">
-                <img src="assets/screenshots/activity-dark.png" width="1440" height="900" loading="lazy"
-                  alt="The Activity page: a table of example tool calls with time, tool, instance, client, arguments, outcome, duration and result size, such as sonarr_queue, qbittorrent_torrents and stack_find.">
-              </a>
-              <figcaption>Activity: every tool call, its arguments and its outcome.</figcaption>
-            </figure>
-            <figure>
-              <a href="assets/screenshots/status-dark.png">
-                <img src="assets/screenshots/status-dark.png" width="1440" height="900" loading="lazy"
-                  alt="The Status page: two health messages, a warning that an instance's credential is not confirmed for its URL and an error that a log export fails, then the version, platform and data directory.">
-              </a>
-              <figcaption>Status: MCParr's own health messages and version.</figcaption>
-            </figure>
-            <figure>
-              <a href="assets/screenshots/logging-dark.png">
-                <img src="assets/screenshots/logging-dark.png" width="1440" height="900" loading="lazy"
-                  alt="Settings, Logging: two example syslog destinations, one over TLS showing an export error, one over UDP that is disabled.">
-              </a>
-              <figcaption>Logging: export MCParr's logs and activity to a syslog collector.</figcaption>
-            </figure>
-            <figure>
-              <a href="assets/screenshots/instances-light.png">
-                <img src="assets/screenshots/instances-light.png" width="1440" height="900" loading="lazy"
-                  alt="The Instances page in the light theme, with the same example instances.">
-              </a>
-              <figcaption>A light theme, as well as the default dark one.</figcaption>
-            </figure>
-          </div>
-        </div>
-      </section>
-
-      <section id="quickstart" aria-labelledby="quickstart-title">
+      <section class="band" id="quickstart" aria-labelledby="quickstart-title">
         <div class="wrap">
           <h2 id="quickstart-title">Quickstart</h2>
           <div class="steps">
