@@ -28,16 +28,23 @@ carousel is links and CSS scroll snapping, so the page still runs no script. Its
 
 `Dockerfile` builds an image that serves the page with an unprivileged nginx on port 8080: static
 files only, with a Content-Security-Policy that allows no script and nothing from elsewhere, and
-no version in its `Server` header. From the repository's root, at the release you want:
+no version in its `Server` header.
+
+Each change to the site on `main` publishes the image as `ghcr.io/dadcoachengineer/mcparr-site`,
+tagged `main` and `sha-<commit>`, for linux/amd64 and linux/arm64, with a build provenance
+attestation (`.github/workflows/site.yml`). Pin it by digest, and check it before you run it:
 
 ```sh
-docker build -t mcparr-site site
+gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr-site@sha256:<digest> \
+  --owner dadcoachengineer
 ```
+
+Or build it yourself, from the repository's root: `docker build -t mcparr-site site`.
 
 ```yaml
 services:
   mcparr-site:
-    image: mcparr-site
+    image: ghcr.io/dadcoachengineer/mcparr-site@sha256:<digest>
     restart: unless-stopped
     read_only: true
     tmpfs:
@@ -48,7 +55,8 @@ services:
 
 It speaks plain HTTP: put it behind the reverse proxy or tunnel that holds the public name and its
 TLS certificate. On a read-only root filesystem, the base image's start-up script notes that it
-cannot modify `default.conf` to add IPv6; that is expected, and the page is served over IPv4. Rebuild it to publish a new version of the page. CI builds the image and runs
+cannot modify `default.conf` to add IPv6; that is expected, and the page is served over IPv4. To
+publish a new version of the page, move the digest to the new image. CI builds the image and runs
 `scripts/smoke_site.sh` on it.
 
 ## Keeping it true
