@@ -674,8 +674,8 @@ def test_a_host_label_neither_starts_nor_ends_with_a_dash(name: str, masked: boo
     assert (ab.REDACTED_HOST in found) is masked
 
 
-async def test_a_short_nick_is_found_with_the_suffix_a_taken_nick_gets() -> None:
-    # #43: irc-go retries a taken nick as nick_0, nick_1; a server can add digits.
+async def test_a_short_nick_is_found_with_digits_after_it() -> None:
+    # #43: an alternative nick adds digits (bob12); a "_" (bob_0, irc-go's retry) ends a word.
     network = {
         "name": "F",
         "nick": "bob",
@@ -695,10 +695,24 @@ async def test_an_address_at_a_secret_host_is_masked_whole() -> None:
     network = {
         "name": "G",
         "server": "irc.example.net",
-        "connection_errors": ["mail ops+irc@irc.example.net about it"],
+        "connection_errors": [
+            "mail ops+irc@irc.example.net, OPS@IRC.EXAMPLE.NET or ops@mail.irc.example.net"
+        ],
     }
     output, _ = await call(AUTOBRR, "autobrr_irc", {"/api/irc": [network]})
     [result] = output.model_dump()["networks"]
     assert result["errors"] == [
-        "<<untrusted:autobrr.network.error>>mail [REDACTED-EMAIL] about it<</>>"
+        "<<untrusted:autobrr.network.error>>mail [REDACTED-EMAIL], [REDACTED-EMAIL] or "
+        "[REDACTED-EMAIL]<</>>"
     ]
+
+
+@pytest.mark.parametrize(
+    ("text", "secret"),
+    [("a" * 400_000, "irc.example.net"), ("-12" * 200_000 + "x", "12"), ("1" * 400_000 + "x", "1")],
+)
+def test_long_runs_cost_time_linear_in_their_length(text: str, secret: str) -> None:
+    # #43: an address's local part or a short nick's digits, read once, not from every start.
+    started = time.perf_counter()
+    ab._errors("network.error", [text], [secret])
+    assert time.perf_counter() - started < 1.0

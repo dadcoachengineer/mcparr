@@ -20,8 +20,9 @@ notifications; an action's download client and settings; a release's ``download_
 
 A connection error's text, which autobrr builds from a network's fields, has each of their values
 removed: an invite command also word by word, and a value under four characters only as a word or
-as a nick with the digits or "_" added to a nick that is taken. An e-mail address at such a value
-is masked whole, and anything shaped like a host name is masked, though not its port number.
+with digits after it (an alternative nick such as ``bob2``). An e-mail address at such a value, or
+at a host under it, is masked whole, and anything shaped like a host name is masked, though not its
+port number.
 """
 
 from __future__ import annotations
@@ -88,13 +89,16 @@ _NESTED_SECRETS: Final = {
 # verbs, not secrets, and are left in the text.
 _INVITE_SPLIT: Final = re.compile(r"[\s;,]+")
 _IRC_VERBS: Final = frozenset({"privmsg", "notice", "msg", "/msg", "invite", "!invite"})
-# What may follow a short value that is a nick: irc-go, autobrr's IRC library, retries a nick that
-# is taken as ``nick_0``, ``nick_1`` and so on (ircevent/irc_callback.go, handleUnavailableNick);
-# digits and the other characters a nick may end in are taken with them.
-_NICK_SUFFIX: Final = r"[0-9_`^|\-]*"
-# The local part of an e-mail address whose domain a secret was: masked with it, as the redactor
-# would have masked the whole address.
-_LOCAL_PART: Final = re.compile(r"[A-Za-z0-9._%+-]+@" + re.escape(REDACTED))
+# Digits that may follow a short value that is a nick, as in an alternative nick (``bob2``); they
+# are taken with it. A ``_`` or other mark after it (``bob_0``, irc-go's retry of a taken nick)
+# already ends a word. Possessive, so a long run costs time linear in its length (#43).
+_NICK_SUFFIX: Final = r"[0-9]*+"
+# The local part of an e-mail address at a secret, or at a host under it: masked with it, as the
+# redactor would have masked the whole address. The run starts at a boundary and is possessive, so
+# a long run of such characters is read once (#43).
+_LOCAL_PART: Final = re.compile(
+    r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]++@(?:[A-Za-z0-9-]++\.)*+" + re.escape(REDACTED)
+)
 
 SCHEMA: Final = KindSchema(
     name=KIND,
