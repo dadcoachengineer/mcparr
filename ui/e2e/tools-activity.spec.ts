@@ -369,6 +369,9 @@ test("switches for tools MCParr does not have are removed after a confirmation",
   await toolsPage(page);
   const card = page.getByRole("region", { name: "Unknown tools" });
   await expect(card).toContainText("gone_tool, old_tool");
+  // #225: while config.yaml is refused its default is not known, so none is shown.
+  await expect(page.getByLabel("New tools")).toHaveValue("");
+  await expect(page.getByLabel("New tools")).toBeDisabled();
   const remove = card.getByRole("button", { name: "Remove the unknown tools' switches" });
   await remove.click();
   await card.getByRole("button", { name: "Keep them" }).click();
@@ -377,5 +380,6 @@ test("switches for tools MCParr does not have are removed after a confirmation",
   await card.getByRole("button", { name: "Yes, remove" }).click();
   await expect(card).toBeHidden();
   await expect(page.getByLabel("Offer stack_health")).toBeVisible();
+  await expect(page.getByLabel("New tools")).toHaveValue("enabled");
   expect(sent).toEqual([{ revision: "rev-1", names: ["gone_tool", "old_tool"] }]);
 });
