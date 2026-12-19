@@ -5,6 +5,14 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The Quickstart runs the current release** (#239, from the 0.3.0 field test): the compose
+  files in the README and on the site named the `0.2` image, which is 0.2.7, without the fix for
+  #216; they name `0.3` now, and a test fails when an image tag in any document but this
+  changelog (the README, the site, `docs/`, `.github/`) is not the released version or its minor
+  version. The README also says that the `chown` was not needed on Docker Desktop for Mac in our
+  test, and that the first start's warning about the Host allowlist is expected with the
+  Quickstart's setup.
+
 - **The website names its home, mcparr.com** (#223): a canonical link and Open Graph tags, so a
   link to the site previews with its title, description and a screenshot of the interface.
 
