@@ -23,11 +23,12 @@ report goes to GitHub, which acts on what breaks its own rules; GitHub offers no
 the maintainers of a repository that belongs to a personal account, as this one does.
 
 For a breach of this code that GitHub's rules may not cover, open a short issue that links the
-content without repeating it, and a maintainer will follow up.
+content without repeating it, and a maintainer will follow up. An issue is public: put nothing in
+it that you would not want seen.
 
 ## What happens
 
-The maintainers review each report and may edit, hide or remove content, lock a thread, or block
+The maintainers review each report they receive and may edit, hide or remove content, lock a thread, or block
 someone from the repository, temporarily or for good, depending on what happened. Someone who is
 asked to stop is expected to stop at once.
 
