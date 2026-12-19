@@ -3,6 +3,12 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **CI type-checks the website's screenshot scripts** (#230): `ui/tsconfig.site.json` checks
+  `site/scripts` as strictly as the interface, against the interface's own packages, and the
+  Interface job runs it (`npm run typecheck:site`).
+
 ## 0.3.0
 
 The public beta. MCParr now leads with what it is for: the README opens with the questions an
@@ -11,10 +17,6 @@ and the planned step from diagnosis to action; a project website lives in `site/
 repository is ready for beta testers, with a contributing guide, issue forms, a beta tester
 guide, Discussions, `SUPPORT.md` and a code of conduct. Also: a credential's value after a key at
 a tracker URL's end is redacted, and General and Tools offer only real changes.
-
-- **CI type-checks the website's screenshot scripts** (#230): `ui/tsconfig.site.json` checks
-  `site/scripts` as strictly as the interface, against the interface's own packages, and the
-  Interface job runs it (`npm run typecheck:site`).
 
 - **Where to get help** (#231): Discussions are open for questions and ideas; `SUPPORT.md` says
   where each kind of post goes, the issue chooser links to Discussions, `CODE_OF_CONDUCT.md` sets
