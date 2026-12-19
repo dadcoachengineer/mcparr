@@ -5,6 +5,11 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **`autobrr_irc` finds a short nick with the suffix of a taken nick** (#43). A nick under four
+  characters was removed from a connection error only as a whole word, so `bob_0` or `bob1`, the
+  nick autobrr's IRC library or a server gives when `bob` is taken, kept it. It is now removed with
+  such a suffix too. An e-mail address at a removed value, such as the IRC server, is masked whole,
+  not left with its local part.
 - **A hand edit to `config.yaml` during a save is kept** (#23). The interface checked the file's
   revision when a change began, then wrote it after checking the change; an edit in between was
   overwritten, and the backup was the file as first read. The file is now compared again just

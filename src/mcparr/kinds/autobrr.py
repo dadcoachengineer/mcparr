@@ -14,11 +14,14 @@ per resource; these requests need ``read`` on config, irc, filters and releases:
 This is why PRD rule R1 exists: no filter test (``POST /api/filters/external/test``), no indexer or
 download client test, no IRC command, restart or announce, and no release retry is on the list.
 Never returned: an IRC network's server, port, password, nick, NickServ account, invite command,
-bouncer or proxy. A connection error's text, which autobrr builds from them, has each of their
-values removed (an invite command also word by word) and anything shaped like a host name masked;
-a port number in it stays; a filter's external filters (an exec
-command, a webhook's data and headers) and notifications; an action's download client and
-settings; a release's ``download_url`` and ``info_url`` (each can hold a passkey) and torrent ids.
+bouncer or proxy; a filter's external filters (an exec command, a webhook's data and headers) and
+notifications; an action's download client and settings; a release's ``download_url`` and
+``info_url`` (each can hold a passkey) and torrent ids.
+
+A connection error's text, which autobrr builds from a network's fields, has each of their values
+removed: an invite command also word by word, and a value under four characters only as a word or
+as a nick with the digits or "_" added to a nick that is taken. An e-mail address at such a value
+is masked whole, and anything shaped like a host name is masked, though not its port number.
 """
 
 from __future__ import annotations
@@ -52,7 +55,14 @@ from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.fence import clean_text
-from mcparr.safety.redact import HELD_MARK, REDACTED, mark_room, redact, scrub_held
+from mcparr.safety.redact import (
+    HELD_MARK,
+    REDACTED,
+    REDACTED_EMAIL,
+    mark_room,
+    redact,
+    scrub_held,
+)
 from mcparr.tools.registry import ToolContext, ToolItem, ToolSpec
 
 KIND: Final = "autobrr"
@@ -78,6 +88,13 @@ _NESTED_SECRETS: Final = {
 # verbs, not secrets, and are left in the text.
 _INVITE_SPLIT: Final = re.compile(r"[\s;,]+")
 _IRC_VERBS: Final = frozenset({"privmsg", "notice", "msg", "/msg", "invite", "!invite"})
+# What may follow a short value that is a nick: irc-go, autobrr's IRC library, retries a nick that
+# is taken as ``nick_0``, ``nick_1`` and so on (ircevent/irc_callback.go, handleUnavailableNick);
+# digits and the other characters a nick may end in are taken with them.
+_NICK_SUFFIX: Final = r"[0-9_`^|\-]*"
+# The local part of an e-mail address whose domain a secret was: masked with it, as the redactor
+# would have masked the whole address.
+_LOCAL_PART: Final = re.compile(r"[A-Za-z0-9._%+-]+@" + re.escape(REDACTED))
 
 SCHEMA: Final = KindSchema(
     name=KIND,
@@ -137,9 +154,9 @@ def _scrub(value: str, secrets: Iterable[str]) -> str:
     for secret in secrets:
         pattern = re.escape(secret)
         if len(secret) < 4:
-            pattern = rf"(?<![A-Za-z0-9]){pattern}(?![A-Za-z0-9])"
+            pattern = rf"(?<![A-Za-z0-9]){pattern}(?={_NICK_SUFFIX}(?![A-Za-z0-9]))"
         value = re.sub(pattern, REDACTED, value, flags=re.IGNORECASE)
-    return value
+    return _LOCAL_PART.sub(REDACTED_EMAIL, value)
 
 
 def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]:

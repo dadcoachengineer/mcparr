@@ -303,9 +303,11 @@ async def test_every_identifying_field_is_scrubbed_from_error_text() -> None:
         fenced("invite rejected by [REDACTED]: bad key [REDACTED]x"),
         # A longer value before its parts: the password holds the account name.
         fenced("server password [REDACTED] rejected by [REDACTED]"),
-        # A short value only as a whole word.
+        # A short value as a whole word, or as a nick with digits or "_" after it (#43), never
+        # inside another word.
         fenced(
-            "[REDACTED] is taken; zedd, xzed and zed2 are free, now [REDACTED], wanted [REDACTED]"
+            "[REDACTED] is taken; zedd, xzed and [REDACTED]2 are free, now [REDACTED], wanted "
+            "[REDACTED]"
         ),
         fenced("SASL [REDACTED] refused for [REDACTED]"),
         fenced("proxy [REDACTED] is disabled; [REDACTED]:[REDACTED] at [REDACTED] refused"),
@@ -670,3 +672,33 @@ def test_many_host_labels_with_held_values_cost_time_linear_in_their_number() ->
 def test_a_host_label_neither_starts_nor_ends_with_a_dash(name: str, masked: bool) -> None:
     [found] = ab._errors("network.error", [f"dial tcp: lookup {name}: no such host"], [])
     assert (ab.REDACTED_HOST in found) is masked
+
+
+async def test_a_short_nick_is_found_with_the_suffix_a_taken_nick_gets() -> None:
+    # #43: irc-go retries a taken nick as nick_0, nick_1; a server can add digits.
+    network = {
+        "name": "F",
+        "nick": "bob",
+        "connection_errors": ["bob_0 and bob12 and bob_ joined; bobcat, bob2x and xbob stayed"],
+    }
+    output, _ = await call(AUTOBRR, "autobrr_irc", {"/api/irc": [network]})
+    [result] = output.model_dump()["networks"]
+    assert result["errors"] == [
+        "<<untrusted:autobrr.network.error>>[REDACTED]_0 and [REDACTED]12 and [REDACTED]_ "
+        "joined; bobcat, bob2x and xbob stayed<</>>"
+    ]
+
+
+async def test_an_address_at_a_secret_host_is_masked_whole() -> None:
+    # #43: the secret goes first, so the redactor no longer sees an address; its local part
+    # goes with it.
+    network = {
+        "name": "G",
+        "server": "irc.example.net",
+        "connection_errors": ["mail ops+irc@irc.example.net about it"],
+    }
+    output, _ = await call(AUTOBRR, "autobrr_irc", {"/api/irc": [network]})
+    [result] = output.model_dump()["networks"]
+    assert result["errors"] == [
+        "<<untrusted:autobrr.network.error>>mail [REDACTED-EMAIL] about it<</>>"
+    ]
