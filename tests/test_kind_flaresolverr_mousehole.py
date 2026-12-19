@@ -12,7 +12,7 @@ from mcparr.kinds.flaresolverr import FLARESOLVERR
 from mcparr.kinds.flaresolverr import REQUESTS as FLARESOLVERR_REQUESTS
 from mcparr.kinds.mousehole import MOUSEHOLE
 from mcparr.kinds.mousehole import REQUESTS as MOUSEHOLE_REQUESTS
-from mcparr.outbound.client import ServiceClient
+from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.tools.registry import ToolError
 
@@ -121,6 +121,65 @@ async def test_odd_metrics_give_no_result_or_time(body: bytes) -> None:
 async def test_metrics_that_are_not_text_are_a_tool_error() -> None:
     with pytest.raises(ToolError, match="expected shape"):
         await call(MOUSEHOLE, "mousehole_status", {"/metrics": b"\xff\xfe"})
+
+
+def _metrics(selected: str) -> bytes:
+    return "\n".join(
+        f'mousehole_last_x_contact{{result="{status}"}} {int(status == selected)}'
+        for status in ("ok", "throttled", "rejected", "unreachable", "no-cookie", "pending")
+    ).encode()
+
+
+@pytest.mark.parametrize(
+    "selected", ["ok", "throttled", "rejected", "unreachable", "no-cookie", "pending"]
+)
+async def test_every_contact_status_is_read(selected: str) -> None:
+    output, _ = await call(MOUSEHOLE, "mousehole_status", {"/metrics": _metrics(selected)})
+    assert output.model_dump()["result"] == selected
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'mousehole_last_x_contact{result="ok"} 1 1797408000\n',
+        b'mousehole_last_x_contact{result="ok"} 10\n',
+        b"mousehole_last_x_contact_timestamp_seconds 1797408000 1797408001\n",
+    ],
+)
+async def test_a_gauge_line_with_more_after_it_is_not_read(body: bytes) -> None:
+    output, _ = await call(MOUSEHOLE, "mousehole_status", {"/metrics": body})
+    data = output.model_dump()
+    assert (data["result"], data["last_contact"]) == (None, None)
+
+
+async def test_the_client_is_closed_when_the_request_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closed: list[ServiceClient] = []
+    close = ServiceClient.aclose
+
+    async def recorded(self: ServiceClient) -> None:
+        closed.append(self)
+        await close(self)
+
+    monkeypatch.setattr(ServiceClient, "aclose", recorded)
+    with pytest.raises(ServiceError, match="HTTP 403"):
+        await call(MOUSEHOLE, "mousehole_status", {"/metrics": lambda _: httpx.Response(403)})
+    assert len(closed) == 1
+
+
+async def test_the_status_text_names_the_result_and_its_time() -> None:
+    output, _ = await call(MOUSEHOLE, "mousehole_status", {"/metrics": METRICS})
+    assert output.text() == ("mousehole main: last update throttled at 2026-12-16T08:00:00.500000Z")
+    output, _ = await call(MOUSEHOLE, "mousehole_status", {"/metrics": b""})
+    assert output.text() == "mousehole main: last update unknown"
+
+
+async def test_the_health_text_says_unknown_for_an_odd_status() -> None:
+    output, _ = await call(FLARESOLVERR, "flaresolverr_health", {"/health": {"status": "ok"}})
+    assert output.text() == "flaresolverr main: ok"
+    output, _ = await call(FLARESOLVERR, "flaresolverr_health", {"/health": {"status": 5}})
+    assert output.text() == "flaresolverr main: unknown"
 
 
 @pytest.mark.parametrize("kind", [FLARESOLVERR, MOUSEHOLE])
