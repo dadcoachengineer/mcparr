@@ -453,6 +453,10 @@ def test_a_value_after_a_key_at_a_tracker_urls_end_is_redacted(keyed: str) -> No
             "http://a.example/announce?passkey= http://b.example/announce?password= FAKEPW2",
             f"{REDACTED_URL} {REDACTED_URL} {REDACTED}",
         ),
+        (
+            "http://a.example/announce?passkey= http://b.example/announce?token: FAKEPW2",
+            f"{REDACTED_URL} {REDACTED_URL} {REDACTED}",
+        ),
         # A value that runs into the next marker stops at it, so that marker's value is masked.
         (
             "http://a.example/announce?passkey= Ahttp://b.example/announce?password= FAKEPW2",
