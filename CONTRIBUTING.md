@@ -7,6 +7,9 @@ trackers, so a few rules matter more here than in most projects. They are in
 
 ## Before you start
 
+- **Questions** go to [Discussions](https://github.com/dadcoachengineer/mcparr/discussions);
+  [`SUPPORT.md`](SUPPORT.md) says where everything else goes. Everyone taking part follows the
+  [code of conduct](CODE_OF_CONDUCT.md).
 - **Found a vulnerability?** Report it privately, as [`SECURITY.md`](SECURITY.md) says, not in an
   issue.
 - **A bug** starts with an issue, using the bug form. A pull request that fixes it names the issue.

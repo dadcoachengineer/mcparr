@@ -128,6 +128,15 @@ tools: requests pinned in code, arguments typed and checked, and every call in t
 None will make an app search an indexer or contact a tracker. This is planned, not built, and is a
 separate design ([`docs/PRD.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/PRD.md) section 11).
 
+## Help and beta testing
+
+MCParr is in public testing. Questions go to
+[Discussions](https://github.com/dadcoachengineer/mcparr/discussions), bugs to the
+[issue forms](https://github.com/dadcoachengineer/mcparr/issues/new/choose), and what you find
+while testing to a beta test report: the [beta tester guide](docs/beta-testing.md) says what to
+try. [`SUPPORT.md`](SUPPORT.md) lists where everything goes, [`CONTRIBUTING.md`](CONTRIBUTING.md)
+how to contribute, and the [code of conduct](CODE_OF_CONDUCT.md) applies everywhere.
+
 ## Running in detail
 
 From PyPI, from release 0.2.0 (Python 3.12 or later), with [uv](https://docs.astral.sh/uv/):

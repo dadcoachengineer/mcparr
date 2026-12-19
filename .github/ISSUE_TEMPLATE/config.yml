@@ -1,5 +1,11 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Ask a question
+    url: https://github.com/dadcoachengineer/mcparr/discussions/categories/q-a
+    about: Help with setting MCParr up or using it.
+  - name: Share an idea
+    url: https://github.com/dadcoachengineer/mcparr/discussions/categories/ideas
+    about: Ideas and requests that are not yet a concrete service or bug.
   - name: Report a vulnerability
     url: https://github.com/dadcoachengineer/mcparr/security/advisories/new
     about: Report security issues privately, not in a public issue.
