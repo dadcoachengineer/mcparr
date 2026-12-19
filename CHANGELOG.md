@@ -5,6 +5,13 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The login limits are tighter, and a dual-stack proxy is trusted** (#15, #25). A login that
+  succeeds now takes back only its own attempt, so the address's earlier failures still count; a
+  right setup token with a refused password no longer counts as a failure. A peer reached as
+  `::ffff:` plus an IPv4 address is matched against IPv4 `trusted_proxies`, so its
+  `X-Forwarded-For` is read. A request body must arrive within 10 seconds (408). A new bearer token
+  is written over the credential file as it is after the password check, so a change saved
+  meanwhile is kept. The README says how an `X-Forwarded-For` entry with a port is read.
 - **A hand edit to `config.yaml` during a save is kept** (#23). The interface checked the file's
   revision when a change began, then wrote it after checking the change; an edit in between was
   overwritten, and the backup was the file as first read. The file is now compared again just
