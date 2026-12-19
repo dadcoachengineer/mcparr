@@ -5,6 +5,15 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The web interface keeps its page through a failure, and ends a lapsed session** (#17). A
+  failed status check (a 503, or no answer during a restart) no longer replaces a logged-in page
+  with "MCParr cannot be reached": the page stays, and the Status page shows the error. A page
+  that cannot reach MCParr when it loads tries again every 10 seconds, or at once with Try
+  again. A request refused because the session ended (it expired, or was ended elsewhere) goes
+  straight back to the login. On the Logs page, an answer for a level no longer shown is
+  ignored, and a level's style comes from a fixed list. A light theme kept in the browser is
+  applied before the page is first drawn, so it no longer shows dark for a moment.
+
 - **`tdarr_missing_video` says how a suspect leads to `tdarr_job` and `tdarr_file`** (#214). A
   suspect's `job_id` names one of the jobs `tdarr_job` lists for its `footprint_id`, which is
   what `tdarr_job` takes; the tool's description and the README now say so, and that a suspect
