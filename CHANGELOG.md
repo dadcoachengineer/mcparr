@@ -3,6 +3,14 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **General and Tools offer only what they can stand behind** (#225, from the 0.2.7 field test).
+  On General, spaces around a value, or blank lines in a list, are no change, so Save is not
+  offered for them; and Refresh sets the form back to the settings as stored, unsaved edits
+  included, as Tools does. On Tools, while `config.yaml` cannot be used, the New tools selector
+  shows "unknown" rather than "on".
+
 ## 0.2.7
 
 The interface polish release: edit dialogs that keep focus and ask before Escape discards a

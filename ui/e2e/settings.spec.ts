@@ -107,6 +107,31 @@ test("a space added to the bind address is no change that needs a restart", asyn
   await expect(page.getByText("applies when MCParr restarts")).toBeHidden();
 });
 
+test("spaces around a value, or blank lines in a list, are no change to save", async ({ page }) => {
+  // #225: Save compared the text, so spaces alone offered a save that would change nothing.
+  const form = await general(page);
+  const save = form.getByRole("button", { name: "Save" });
+  const port = form.getByLabel("Port");
+  await port.fill(` ${await port.inputValue()}  `);
+  const hosts = form.getByLabel("Allowed hosts");
+  await hosts.fill(`\n${await hosts.inputValue()}\n\n`);
+  await expect(save).toBeDisabled();
+  await port.fill("9798");
+  await expect(save).toBeEnabled();
+});
+
+test("Refresh sets the form back to the settings as stored", async ({ page }) => {
+  // #225: an unsaved edit outlived Refresh, as the form was kept for the same revision.
+  const form = await general(page);
+  const level = form.getByLabel("Log level");
+  const stored = await level.inputValue();
+  await level.selectOption(stored === "debug" ? "info" : "debug");
+  await expect(form.getByRole("button", { name: "Save" })).toBeEnabled();
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(level).toHaveValue(stored);
+  await expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+});
+
 test("a bad number is refused in the form, and nothing is sent", async ({ page }) => {
   const form = await general(page);
   const puts: string[] = [];
