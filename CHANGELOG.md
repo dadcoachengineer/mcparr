@@ -5,6 +5,11 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Log export follow-ups** (#35). In plain-text records, a client or instance name that holds a
+  space, a `"` or an `=` is quoted, with `"` escaped, so it can no longer pass for extra
+  `key=value` pairs. A server that loses the export lease and takes it back clears the places of
+  destinations switched off again, even when its own streams did not change.
+
 - **A URL nested in a tracker URL's query is redacted with it** (#4). A tracker (announce or
   scrape) URL's span ended before the next scheme, so `…/announce?next=https://…/KEY` kept the
   inner URL, path and all. A URL that is the value of a tracker URL's parameter (after `=`, or
