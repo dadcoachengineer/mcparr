@@ -5,6 +5,10 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **CI type-checks the website's screenshot scripts** (#230): `ui/tsconfig.site.json` checks
+  `site/scripts` as strictly as the interface, against the interface's own packages, and the
+  Interface job runs it (`npm run typecheck:site`).
+
 - **Where to get help** (#231): Discussions are open for questions and ideas; `SUPPORT.md` says
   where each kind of post goes, the issue chooser links to Discussions, `CODE_OF_CONDUCT.md` sets
   out how people treat each other here and how to report content, and the README has a short help

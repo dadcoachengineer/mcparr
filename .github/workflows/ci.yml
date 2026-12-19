@@ -82,6 +82,8 @@ jobs:
         working-directory: ui
       - run: npm run build
         working-directory: ui
+      - run: npm run typecheck:site
+        working-directory: ui
       - run: npx playwright install --with-deps chromium
         working-directory: ui
       - run: npm run test:e2e
