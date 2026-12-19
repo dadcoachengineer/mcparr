@@ -3,6 +3,17 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **The web interface keeps its page through a failure, and ends a lapsed session** (#17). A
+  failed status check (a 503, or no answer during a restart) no longer replaces a logged-in page
+  with "MCParr cannot be reached": the page stays, and the Status page shows the error. A page
+  that cannot reach MCParr when it loads tries again every 10 seconds, or at once with Try
+  again. A request refused because the session ended (it expired, or was ended elsewhere) goes
+  straight back to the login. On the Logs page, an answer for a level no longer shown is
+  ignored, and a level's style comes from a fixed list. A light theme kept in the browser is
+  applied before the page is first drawn, so it no longer shows dark for a moment.
+
 ## 0.2.6
 
 The second part of the backlog review: tighter login limits and a trusted dual-stack proxy;
