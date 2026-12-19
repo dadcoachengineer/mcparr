@@ -166,15 +166,10 @@ type _Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 
 def _address(text: str) -> _Address | None:
-    """An address, an IPv4-mapped IPv6 one as its IPv4 address, so a dual-stack peer is matched
-    against IPv4 trusted proxies (#15)."""
     try:
-        address = ipaddress.ip_address(text.strip().removeprefix("[").removesuffix("]"))
+        return ipaddress.ip_address(text.strip().removeprefix("[").removesuffix("]"))
     except ValueError:
         return None
-    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
-        return address.ipv4_mapped
-    return address
 
 
 def _client(request: Request, trusted: tuple[Network, ...]) -> str:
@@ -188,7 +183,12 @@ def _client(request: Request, trusted: tuple[Network, ...]) -> str:
         return "unknown"
 
     def is_trusted(address: _Address) -> bool:
-        return any(address in network for network in trusted)
+        # An IPv4-mapped address (a dual-stack socket's ::ffff:192.0.2.9) is matched in both forms,
+        # against IPv4 networks and against IPv6 ones written to hold it (#15).
+        forms: list[_Address] = [address]
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+            forms.append(address.ipv4_mapped)
+        return any(form in network for form in forms for network in trusted)
 
     client = peer
     if is_trusted(peer):
@@ -201,6 +201,8 @@ def _client(request: Request, trusted: tuple[Network, ...]) -> str:
             if not is_trusted(address):
                 break
     if isinstance(client, ipaddress.IPv6Address):
+        if client.ipv4_mapped is not None:
+            return str(client.ipv4_mapped)
         return str(ipaddress.IPv6Network((client, 64), strict=False))
     return str(client)
 

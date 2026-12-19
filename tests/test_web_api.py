@@ -618,6 +618,34 @@ async def test_a_dual_stack_peer_matches_an_ipv4_trusted_proxy(site: Site) -> No
         assert (await login(c)).status_code == 429  # a mapped client counts as its IPv4 address
 
 
+@pytest.mark.parametrize("network", ["::ffff:192.0.2.9/128", "::ffff:0:0/96", "::/0"])
+async def test_a_dual_stack_peer_matches_a_trusted_proxy_written_as_ipv6(
+    site: Site, network: str
+) -> None:
+    site.admin()
+    site.state.trusted_proxies = lambda: (ipaddress.ip_network(network),)
+    for _ in range(5):
+        async with client_at(site, "::ffff:192.0.2.9", **{"x-forwarded-for": "198.51.100.1"}) as c:
+            assert (await login(c, "wrong-password-00")).status_code == 401
+    async with client_at(site, "::ffff:192.0.2.9", **{"x-forwarded-for": "198.51.100.2"}) as c:
+        assert (await login(c)).status_code == 200
+
+
+async def test_a_forwarded_entry_with_a_port_ends_the_search(site: Site) -> None:
+    # Entries are read from the nearest back; one that is not a plain address stops the walk, so
+    # nothing further left, which the client could have written, is read.
+    site.admin()
+    site.state.trusted_proxies = lambda: (ipaddress.ip_network("192.0.2.0/28"),)
+    forwarded = {"x-forwarded-for": "198.51.100.1, 192.0.2.5:4711"}
+    for _ in range(5):
+        async with client_at(site, "192.0.2.9", **forwarded) as c:
+            assert (await login(c, "wrong-password-00")).status_code == 401
+    async with client_at(site, "192.0.2.9", **{"x-forwarded-for": "198.51.100.7"}) as c:
+        assert (await login(c)).status_code == 200  # the proxy's key was counted, not 198.51.100.7
+    async with client_at(site, "192.0.2.9") as c:
+        assert (await login(c)).status_code == 429  # the proxy's own key took the five
+
+
 async def test_a_body_sent_too_slowly_is_a_408(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(api, "BODY_READ_SECONDS", 0.2)
 

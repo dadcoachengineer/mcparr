@@ -248,6 +248,23 @@ async def test_a_new_token_is_refused_when_the_file_breaks_meanwhile(
     assert (site.data_dir / CREDENTIAL_FILE).read_text() == "{not json"
 
 
+async def test_a_new_token_is_refused_when_the_file_goes_meanwhile(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A new file would hold a new install secret, which resets every stored login rejection (R1).
+    checked = auth.login_matches
+
+    def meanwhile(*args: Any) -> bool:
+        (site.data_dir / CREDENTIAL_FILE).unlink()
+        return checked(*args)
+
+    async with site.client() as c:
+        monkeypatch.setattr(auth, "login_matches", meanwhile)
+        response = await c.post("/api/v1/settings/token", json={"password": PASSWORD})
+    assert response.status_code == 409
+    assert not (site.data_dir / CREDENTIAL_FILE).exists()
+
+
 # --- the login ----------------------------------------------------------------------------------
 
 
