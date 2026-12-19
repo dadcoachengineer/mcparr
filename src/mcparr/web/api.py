@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
+import anyio
 import httpx
 from starlette._utils import get_route_path
 from starlette.applications import Starlette
@@ -66,6 +67,8 @@ API_PREFIX: Final = "/api/v1"
 SESSION_COOKIE: Final = "mcparr_session"
 CSRF_HEADER: Final = "x-csrf-token"
 MAX_BODY_BYTES: Final = 64 * 1024
+# How long a request body may take to arrive (#15).
+BODY_READ_SECONDS: Final = 10.0
 MAX_LOG_PAGE: Final = 500
 MAX_FILTER_LENGTH: Final = 200
 # Test sends a request to an address the draft names, so it is limited even for a kind that sends
@@ -180,7 +183,12 @@ def _client(request: Request, trusted: tuple[Network, ...]) -> str:
         return "unknown"
 
     def is_trusted(address: _Address) -> bool:
-        return any(address in network for network in trusted)
+        # An IPv4-mapped address (a dual-stack socket's ::ffff:192.0.2.9) is matched in both forms,
+        # against IPv4 networks and against IPv6 ones written to hold it (#15).
+        forms: list[_Address] = [address]
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+            forms.append(address.ipv4_mapped)
+        return any(form in network for form in forms for network in trusted)
 
     client = peer
     if is_trusted(peer):
@@ -226,10 +234,16 @@ async def _read_json(request: Request) -> object:
     if length is not None and (not length.isdigit() or int(length) > MAX_BODY_BYTES):
         raise _Refused(413, "the body is too large")
     body = b""
-    async for chunk in request.stream():
-        body += chunk
-        if len(body) > MAX_BODY_BYTES:
-            raise _Refused(413, "the body is too large")
+    try:
+        # A deadline for the whole body, so a client that sends it slowly cannot hold the
+        # request open (#15).
+        with anyio.fail_after(BODY_READ_SECONDS):
+            async for chunk in request.stream():
+                body += chunk
+                if len(body) > MAX_BODY_BYTES:
+                    raise _Refused(413, "the body is too large")
+    except TimeoutError:
+        raise _Refused(408, "the body was not sent in time") from None
     try:
         data = json.loads(body.decode("utf-8"))
         _check_text(data)
@@ -336,13 +350,14 @@ async def _setup(request: Request, state: WebState) -> Response:
     if not auth.setup_token_matches(state.data_dir, body["token"]):
         state.refusals("setup refused: wrong setup token")
         raise _Refused(403, "the setup token is wrong")
+    # The token is right, so the attempt is refunded even if the password is refused (#15).
+    state.setups.succeeded(client)
     try:
         auth.create_admin(state.db, state.data_dir, body["username"], body["password"])
     except auth.AuthError as error:
         if state.db.admin() is not None:
             raise _Refused(404, "not found") from None
         raise _Refused(400, str(error)) from None
-    state.setups.succeeded(client)
     state.health.clear("admin")
     _log.info("administrator created through first-run setup")
     return _logged_in(request, state, body["username"], status=201)
@@ -693,9 +708,17 @@ async def _save_general(request: Request, state: WebState) -> Response:
 async def _new_token(request: Request, state: WebState) -> Response:
     body = await _json_object(request, required=frozenset(), optional=frozenset({"password"}))
     try:
-        ws = _workspace(state)
+        # Kept for its checks: a config.yaml or credential file it cannot use is refused (409)
+        # before the password is asked for.
+        _workspace(state)
         _confirm_with_password(request, state, body.get("password"), _SETTINGS_REASON)
-        token, updated = new_mcp_token(ws.credentials)
+        # Read again after the password check, the slow step, so a change written meanwhile by
+        # another process (mcparr token, say) is kept (#25).
+        try:
+            current = open_credential_file(state.data_dir, create=False)
+        except CredentialError as error:
+            raise inst.InstanceError(409, f"fix the credential file first: {error}") from None
+        token, updated = new_mcp_token(current)
         try:
             save_credential_file(state.data_dir, updated)
         except (OSError, CredentialError) as error:

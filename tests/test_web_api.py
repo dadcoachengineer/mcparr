@@ -23,7 +23,7 @@ from mcparr.http import HttpApp
 from mcparr.kinds import KINDS
 from mcparr.runtime import Runtime, load_runtime
 from mcparr.service import McpService
-from mcparr.web import auth
+from mcparr.web import api, auth
 from mcparr.web.api import SESSION_COOKIE, WebState, build_api
 
 pytestmark = pytest.mark.anyio
@@ -601,6 +601,96 @@ async def test_forwarded_for_counts_only_behind_a_trusted_proxy(site: Site) -> N
         assert (await login(c)).status_code == 429  # the forged first hop is not believed
     async with client_at(site, proxy, **{"x-forwarded-for": "198.51.100.2"}) as c:
         assert (await login(c)).status_code == 200
+
+
+async def test_a_dual_stack_peer_matches_an_ipv4_trusted_proxy(site: Site) -> None:
+    # #15: the proxy reaches a dual-stack socket as ::ffff:192.0.2.9.
+    site.admin()
+    site.state.trusted_proxies = lambda: (ipaddress.ip_network("192.0.2.9/32"),)
+    for _ in range(5):
+        async with client_at(site, "::ffff:192.0.2.9", **{"x-forwarded-for": "198.51.100.1"}) as c:
+            assert (await login(c, "wrong-password-00")).status_code == 401
+    async with client_at(site, "::ffff:192.0.2.9", **{"x-forwarded-for": "198.51.100.2"}) as c:
+        assert (await login(c)).status_code == 200  # another client behind the same proxy
+    async with client_at(site, "::ffff:192.0.2.9", **{"x-forwarded-for": "198.51.100.1"}) as c:
+        assert (await login(c)).status_code == 429
+    async with client_at(site, "::ffff:198.51.100.1") as c:
+        assert (await login(c)).status_code == 429  # a mapped client counts as its IPv4 address
+
+
+@pytest.mark.parametrize("network", ["::ffff:192.0.2.9/128", "::ffff:0:0/96", "::/0"])
+async def test_a_dual_stack_peer_matches_a_trusted_proxy_written_as_ipv6(
+    site: Site, network: str
+) -> None:
+    site.admin()
+    site.state.trusted_proxies = lambda: (ipaddress.ip_network(network),)
+    for _ in range(5):
+        async with client_at(site, "::ffff:192.0.2.9", **{"x-forwarded-for": "198.51.100.1"}) as c:
+            assert (await login(c, "wrong-password-00")).status_code == 401
+    async with client_at(site, "::ffff:192.0.2.9", **{"x-forwarded-for": "198.51.100.2"}) as c:
+        assert (await login(c)).status_code == 200
+
+
+async def test_a_mapped_forwarded_hop_matches_an_ipv4_trusted_proxy(site: Site) -> None:
+    # An inner proxy on a dual-stack listener writes its hop as ::ffff:192.0.2.5.
+    site.admin()
+    site.state.trusted_proxies = lambda: (ipaddress.ip_network("192.0.2.0/28"),)
+    forwarded = {"x-forwarded-for": "198.51.100.1, ::ffff:192.0.2.5"}
+    for _ in range(5):
+        async with client_at(site, "192.0.2.9", **forwarded) as c:
+            assert (await login(c, "wrong-password-00")).status_code == 401
+    async with client_at(site, "192.0.2.9", **{"x-forwarded-for": "198.51.100.2"}) as c:
+        assert (await login(c)).status_code == 200  # the five were 198.51.100.1's, not the proxy's
+    async with client_at(site, "192.0.2.9", **{"x-forwarded-for": "198.51.100.1"}) as c:
+        assert (await login(c)).status_code == 429
+
+
+async def test_a_forwarded_entry_with_a_port_ends_the_search(site: Site) -> None:
+    # Entries are read from the nearest back; one that is not a plain address stops the walk, so
+    # nothing further left, which the client could have written, is read.
+    site.admin()
+    site.state.trusted_proxies = lambda: (ipaddress.ip_network("192.0.2.0/28"),)
+    forwarded = {"x-forwarded-for": "198.51.100.1, 192.0.2.5:4711"}
+    for _ in range(5):
+        async with client_at(site, "192.0.2.9", **forwarded) as c:
+            assert (await login(c, "wrong-password-00")).status_code == 401
+    async with client_at(site, "192.0.2.9", **{"x-forwarded-for": "198.51.100.7"}) as c:
+        assert (await login(c)).status_code == 200  # the proxy's key was counted, not 198.51.100.7
+    async with client_at(site, "192.0.2.9") as c:
+        assert (await login(c)).status_code == 429  # the proxy's own key took the five
+
+
+async def test_a_body_sent_too_slowly_is_a_408(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(api, "BODY_READ_SECONDS", 0.2)
+
+    async def body() -> AsyncIterator[bytes]:
+        yield b'{"username": "admin", '
+        await anyio.sleep(5)
+        yield b'"password": "fake-password-0000"}'
+
+    site.admin()
+    with anyio.fail_after(3):
+        async with site.client() as c:
+            response = await c.post(
+                "/api/v1/login", content=body(), headers={"content-type": "application/json"}
+            )
+    assert response.status_code == 408
+
+
+async def test_a_right_setup_token_with_a_refused_password_is_not_a_failure(site: Site) -> None:
+    # #15: only a wrong token counts against the setup limit.
+    auth.write_setup_token(site.data_dir)
+    token = (site.data_dir / auth.SETUP_TOKEN_FILE).read_text().strip()
+    async with site.client() as c:
+        for _ in range(6):
+            response = await c.post(
+                "/api/v1/setup", json={"token": token, "username": "admin", "password": "short"}
+            )
+            assert response.status_code == 400
+        done = await c.post(
+            "/api/v1/setup", json={"token": token, "username": "admin", "password": PASSWORD}
+        )
+    assert done.status_code == 201
 
 
 @pytest.mark.parametrize(
