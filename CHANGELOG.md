@@ -5,6 +5,11 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A demo video** on the website and in the README: Claude Desktop answering five questions
+  through MCParr, from why an episode isn't in Plex to what's downloading, in a real session on
+  example data with the waits sped up. The site plays it muted with controls. Its
+  Content-Security-Policy now allows media from the site itself (`media-src 'self'`), and the
+  smoke test checks the video is served as MP4 and answers range requests.
 - **OpenAudible** (#247): `openaudible_status` reads two files OpenAudible writes, from read-only
   mounts: its status file, for the library counts, what it is downloading or converting, and whether
   it is connected and licensed; and the end of its XML log, for recent library scans, finished

@@ -19,10 +19,16 @@ python3 -m http.server --bind 127.0.0.1 -d site
 then open <http://127.0.0.1:8000/>.
 
 The layout follows the conventions of the arr projects' sites: a black top bar with uppercase
-links, a grey hero with a screenshot carousel, and feature rows on white. It is MCParr's own code,
+links, a grey hero with a demo video and a screenshot carousel, and feature rows on white. It is MCParr's own code,
 with no code, CSS, icons or artwork from those projects (Radarr and Sonarr are GPL-3.0). The
 carousel is links and CSS scroll snapping, so the page still runs no script. Its icons are Lucide's
 (ISC), inline in an SVG sprite at the top of `index.html`, and listed in `THIRD_PARTY_NOTICES`.
+
+The demo video in `assets/demo/` is a screen recording of a real Claude Desktop session, with
+MCParr connected to a stand-in stack that serves made-up example data. Only the waits are sped
+up. The answers are as Claude wrote them. The captions are set in Inter (SIL Open Font License),
+and the music was synthesised for the video. `docs/media/demo.webp` is the same video, silent, for
+the project README.
 
 ## Serving it
 

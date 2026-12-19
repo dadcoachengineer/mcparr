@@ -25,6 +25,7 @@ status() { curl -s -o /dev/null -w '%{http_code}' "$base$1" || true; }
 [ "$(status /style.css)" = 200 ] || { echo "style.css did not answer" >&2; exit 1; }
 [ "$(status /assets/mark.svg)" = 200 ] || { echo "the mark did not answer" >&2; exit 1; }
 [ "$(status /assets/screenshots/instances-dark.png)" = 200 ] || { echo "a screenshot did not answer" >&2; exit 1; }
+[ "$(status /assets/demo/poster.jpg)" = 200 ] || { echo "the demo poster did not answer" >&2; exit 1; }
 [ "$(status /no-such-page)" = 404 ] || { echo "a missing path did not answer 404" >&2; exit 1; }
 
 # Every response carries the security headers: the page, an asset and a 404 alike.
@@ -38,6 +39,12 @@ for path in / /assets/mark.svg /no-such-page; do
 done
 svg="$(curl -s -D - -o /dev/null "$base/assets/mark.svg" | tr -d '\r')"
 grep -qi '^content-type: image/svg+xml' <<<"$svg" || { echo "the mark is not served as SVG" >&2; exit 1; }
+grep -qi "^content-security-policy: .*media-src 'self'" <<<"$svg" || { echo "the policy does not allow the demo video" >&2; exit 1; }
+
+# The demo video is served as MP4 and answers range requests, which Safari needs to play it.
+video="$(curl -s -D - -o /dev/null -H 'Range: bytes=0-1023' "$base/assets/demo/demo.mp4" | tr -d '\r')"
+grep -q '^HTTP/[0-9.]* 206' <<<"$video" || { echo "the demo video does not answer a range request" >&2; exit 1; }
+grep -qi '^content-type: video/mp4' <<<"$video" || { echo "the demo video is not served as MP4" >&2; exit 1; }
 
 curl -s "$base/" | grep -q '<h1 id="hero-title">Agentic ops for your media.</h1>' || { echo "the page is not MCParr's" >&2; exit 1; }
 echo "site smoke test passed"
