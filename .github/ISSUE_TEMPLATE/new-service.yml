@@ -1,0 +1,37 @@
+name: New service or tool
+description: Ask for MCParr to read another app, or more of one it reads.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        MCParr reads only state an app has already stored. A request that searches an indexer,
+        contacts a tracker, tests a connection, scans a library, refreshes metadata or changes
+        anything is not something MCParr sends.
+  - type: input
+    id: app
+    attributes:
+      label: App
+      placeholder: "Lidarr"
+    validations:
+      required: true
+  - type: textarea
+    id: questions
+    attributes:
+      label: What would you ask?
+      description: The questions an assistant should be able to answer with it.
+    validations:
+      required: true
+  - type: textarea
+    id: api
+    attributes:
+      label: Where the data comes from
+      description: >
+        Endpoints or files, with a link to the app's API documentation or source, and the
+        license of that source if you know it. Each request MCParr sends must be confirmed
+        from the app's documentation or source.
+  - type: textarea
+    id: credential
+    attributes:
+      label: Credentials
+      description: How the app authenticates, and whether a read-only key exists. No real keys.

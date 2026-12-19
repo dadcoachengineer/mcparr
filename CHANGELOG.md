@@ -3,6 +3,13 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **Contributing** (#223): `CONTRIBUTING.md` sets out the rules that matter most and how to build
+  and test; issue forms for a bug, a beta test report and a new service each ask that nothing from
+  the reporter's installation be pasted; a pull request template; and a
+  [beta tester guide](docs/beta-testing.md).
+
 ## 0.2.7
 
 The interface polish release: edit dialogs that keep focus and ask before Escape discards a

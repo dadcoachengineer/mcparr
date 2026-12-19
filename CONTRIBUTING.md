@@ -1,0 +1,72 @@
+# Contributing to MCParr
+
+Thank you for helping. MCParr reads the state of people's media stacks, some of them on private
+trackers, so a few rules matter more here than in most projects. They are in
+[`AGENTS.md`](AGENTS.md), which binds every contributor, human or AI; the product contract is
+[`docs/PRD.md`](docs/PRD.md). This file is the short version.
+
+## Before you start
+
+- **Found a vulnerability?** Report it privately, as [`SECURITY.md`](SECURITY.md) says, not in an
+  issue.
+- **A bug** starts with an issue, using the bug form. A pull request that fixes it names the issue.
+- **A new service, or a new tool** for one, starts with the new-service form, so the requests it
+  would send can be agreed before any code: each must be one the app's documentation or source
+  confirms, read only, and never a search, a test or anything that makes the app contact an indexer
+  or a tracker (PRD rule R1).
+- **Testing a release?** See the [beta tester guide](docs/beta-testing.md).
+
+## The rules that matter most
+
+- **No requests to trackers or indexers,** directly or by making another app send one: no indexer
+  search or test in Prowlarr, no filter or indexer test in autobrr, no search command in Sonarr or
+  Radarr.
+- **Fixtures only.** Tests and scripts run against hand-built or recorded fixtures. None calls a live
+  service.
+- **Nothing from your own installation** goes into the repository, an issue or a pull request: no
+  real addresses, hostnames, container names, tracker names, account names, keys or tokens. Fixtures
+  use obviously fake values (`fake-api-key-0000`) and documentation addresses (`192.0.2.0/24`,
+  `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`, `*.example`). `scripts/check_hygiene.py`
+  fails CI on a private-range address.
+- **Licenses.** MCParr is MIT. Nothing from GPL or AGPL projects, including the Servarr apps: not
+  code, CSS, icons or artwork; such projects are a source of ideas only. Permissively licensed code
+  may be reused, with its notice added to [`THIRD_PARTY_NOTICES`](THIRD_PARTY_NOTICES).
+- **Grounding.** A service's endpoint, field or credential scope is confirmed from that app's
+  documentation or source and cited in the README's per-service table. If it cannot be confirmed,
+  say so there.
+
+## Building and testing
+
+Python 3.12 or later, with [uv](https://docs.astral.sh/uv/); Node.js for the web interface.
+
+```sh
+uv sync
+uv run ruff check . && uv run ruff format --check .
+uv run mypy
+uv run pytest
+uv run python scripts/check_hygiene.py
+```
+
+```sh
+cd ui
+npm ci
+npm run build
+npx playwright install chromium      # once
+npm run test:e2e
+```
+
+Every behaviour has a test that checks the behaviour, not the implementation, and coverage stays at
+or above the floor in `pyproject.toml`. Each of the PRD's hard rules (R1 to R7) has a test that
+proves it; a change that weakens one is a change to the PRD, made on purpose.
+
+## Pull requests
+
+- Work on a branch (`feat/...`, `fix/issue-N-...`, `docs/...`, `test/...`); keep each pull request
+  to one change, small enough to review in one pass.
+- The title is under 70 characters. The body has a `## Summary` and a `## Test plan` (the template
+  sets them out).
+- Add a line to the `## Unreleased` section of [`CHANGELOG.md`](CHANGELOG.md) for anything a user
+  would notice.
+- Before you push, read your diff for anything from your own installation.
+- Every pull request gets an adversarial review before it is merged; see
+  [`AGENTS.md`](AGENTS.md#review-and-merge-policy).
