@@ -49,9 +49,10 @@ parser. Known gaps, which structured projection (not this redactor) must cover:
 - more than 2048 characters before a tracker URL's ``announce``: not found as one, though its
   parts are still redacted by shape; and a token cut by the bound 2048 characters after it, whose
   tail is left when too short for its shape;
-- a credential key at a tracker URL's own end whose value is quoted or holds a backslash
-  (``…/announce?password="x"``): the key is masked with the URL and the value is not, since the
-  quote may as well end the string the URL is in; an unquoted value is masked (#216);
+- a credential key at a tracker URL's own end whose value is quoted, holds a backslash or starts
+  with ``>`` (``…/announce?password="x"``): the key is masked with the URL and the value is not,
+  since the quote may as well end the string the URL is in; an unquoted value is masked (#216),
+  also when a key before the URL masked the URL;
 - with ``keep_marks`` (text a kind redacts again later), a URL nested in a tracker URL, or a value
   after a key at a tracker URL's end, which is then not masked with it.
 """
@@ -161,20 +162,25 @@ _TRACKER_URL_ENCODED: Final = re.compile(
 #
 # A span that ends on a credential key and its separator (``…/announce?password=``, ``token:``,
 # ``auth=Bearer``) took the key, so the key passes never see the value after it, which the span
-# stops before when it starts with a space, a quote or ``<`` (#216). Its marker ends in _OPEN_KEY,
-# and the value after it is masked at the same point as a nested URL, for the same reasons. Both
-# private characters are "open": a nested URL may follow either.
+# stops before when it starts with a space, a quote or ``<`` (#216). Its marker ends in a key
+# character, and the value after it is masked at the same point as a nested URL, for the same
+# reasons: _OPEN_KEY after an ``=``, where a nested URL may also follow, as after _OPEN, and
+# _OPEN_VALUE after a ``:`` or a scheme word, where only a value is read. A pass that masks a value
+# ending in a key character (a key before the tracker URL, or a nested URL) keeps that character
+# at its own marker's end, so the value after it is still masked.
 _OPEN: Final = "\ue000"
 _OPEN_KEY: Final = "\ue001"
-_OPENS: Final = _OPEN + _OPEN_KEY
+_OPEN_VALUE: Final = "\ue002"
+_NESTS: Final = _OPEN + _OPEN_KEY
+_KEYS: Final = _OPEN_KEY + _OPEN_VALUE
 _MARKER_START: Final = re.escape(REDACTED_URL[:-1])
 _NESTED_PART: Final = (
     rf"(?:{_SCHEME}://{_URL_CHAR}*+|{_SCHEME}%3A%2F%2F{_URL_CHAR_ENCODED}*+"
-    rf"|{_MARKER_START}[\]{_OPENS}])"
+    rf"|{_MARKER_START}[\]{_NESTS}{_OPEN_VALUE}])"
 )
 _NESTED: Final = re.compile(
-    rf"(?i){_MARKER_START}[{_OPENS}]{_NESTED_PART}"
-    rf"(?:(?:(?<==)|(?<=%3D)|(?<=[{_OPENS}])){_NESTED_PART})*+"
+    rf"(?i){_MARKER_START}[{_NESTS}]{_NESTED_PART}"
+    rf"(?:(?:(?<==)|(?<=%3D)|(?<=[{_NESTS}])){_NESTED_PART})*+"
 )
 # The key at a span's end: a credential name, its separator, and a scheme word that may start its
 # value. Searched for in the span's last characters only.
@@ -183,13 +189,15 @@ _KEY_AT_END: Final = re.compile(
     r"(?:[=:]|%3[DdAa])(?:bearer|basic|apikey|digest|token|mediabrowser)?\Z"
 )
 _KEY_TAIL: Final = 96
-# The value after such a marker: an unquoted value, after spaces or tabs, as the key passes take
-# one, without a backslash. A quote or a backslash there is as likely a string's end or escape as a
-# value (``"…/announce?passkey=","next":…``), and masking it would break the text's structure, so
-# a quoted value there is left (see the known gaps).
+# The value after such a marker's key character: an unquoted value, after spaces or tabs, as the
+# key passes take one, without a backslash. A quote or a backslash there is as likely a string's
+# end or escape as a value (``"…/announce?passkey=","next":…``), and masking it would break the
+# text's structure, so a quoted value there is left (see the known gaps). Nor is a value one that
+# starts with ``>`` (a tag's end), another marker or the truncation notice.
 _KEY_VALUE: Final = re.compile(
-    rf"(?i){_MARKER_START}{_OPEN_KEY}([ \t]{{0,8}}){_AUTH_SCHEME}"
-    r"""(?:[^\s&;,"'#%\\]|%(?!26|3[Bb])[0-9A-Fa-f]{2}){1,4096}"""
+    rf"(?i)[{_KEYS}]([ \t]{{0,8}}){_AUTH_SCHEME}"
+    rf"(?!>|\[REDACTED|{re.escape(TRUNCATED)})"
+    rf"""(?:[^\s&;,"'#%\\{_NESTS}{_OPEN_VALUE}]|%(?!26|3[Bb])[0-9A-Fa-f]{{2}}){{1,4096}}"""
 )
 
 
@@ -197,23 +205,30 @@ def _tracker_url(match: re.Match[str]) -> str:
     """A tracker URL's marker: open when the URL ends at a parameter's ``=`` (a nested URL may
     follow) or at a credential key (its value follows); :func:`_close_nested` closes it."""
     url = match.group(0)
+    nests = url.endswith("=") or url[-3:].upper() == "%3D"
     key = _KEY_AT_END.search(url[-_KEY_TAIL:])
     if key is not None and not _NOT_SECRET.search(key.group(0)):
-        return REDACTED_URL[:-1] + _OPEN_KEY
-    if url.endswith("=") or url[-3:].upper() == "%3D":
+        return REDACTED_URL[:-1] + (_OPEN_KEY if nests else _OPEN_VALUE)
+    if nests:
         return REDACTED_URL[:-1] + _OPEN
     return REDACTED_URL
+
+
+def _marker(masked: str, marker: str) -> str:
+    """``marker`` for text ``masked``: ending in its key character when ``masked`` ends in one,
+    so the value after it is still masked (see _OPEN_KEY)."""
+    return marker[:-1] + masked[-1] if masked and masked[-1] in _KEYS else marker
 
 
 def _close_nested(text: str, *, mask: bool = True) -> str:
     """``text`` with each URL nested in a tracker URL, and each value after a key at a tracker
     URL's end, masked with it (with ``mask``), and every marker closed."""
-    if _OPEN not in text and _OPEN_KEY not in text:
+    if not any(open_ in text for open_ in _NESTS + _OPEN_VALUE):
         return text
     if mask:
-        text = _NESTED.sub(REDACTED_URL, text)
-        text = _KEY_VALUE.sub(lambda match: REDACTED_URL + match.group(1) + REDACTED, text)
-    return text.replace(_OPEN, "]").replace(_OPEN_KEY, "]")
+        text = _NESTED.sub(lambda match: _marker(match.group(0), REDACTED_URL), text)
+        text = _KEY_VALUE.sub(lambda match: "]" + match.group(1) + REDACTED, text)
+    return text.translate({ord(open_): "]" for open_ in _NESTS + _OPEN_VALUE})
 
 
 _JWT: Final = re.compile(
@@ -252,7 +267,9 @@ _BEARER: Final = re.compile(
 # ``token``), leaving the key's own value after the marker. Since this pass only replaces text in
 # what the others left, it can only remove more.
 _AFTER_MARKER: Final = re.compile(
-    rf"({re.escape(REDACTED)}[ \t]{{0,8}}=[ \t]{{0,8}})(?:{_QUOTED_VALUE}|{_PLAIN_VALUE})"
+    # A marker that masked a tracker URL ending in a key keeps its key character (see _OPEN_KEY).
+    rf"({re.escape(REDACTED[:-1])}[\]{_KEYS}][ \t]{{0,8}}=[ \t]{{0,8}})"
+    rf"(?:{_QUOTED_VALUE}|{_PLAIN_VALUE})"
 )
 
 _EMAIL: Final = re.compile(
@@ -273,7 +290,11 @@ _TOKEN_LIKE: Final = re.compile(r"(?<![0-9A-Za-z_-])[0-9A-Za-z_-]{20,}(?![0-9A-Z
 def _secret(match: re.Match[str]) -> str:
     if _NOT_SECRET.search(match.group(1)):
         return match.group(0)
-    return match.group(1) + REDACTED
+    return match.group(1) + _marker(match.group(0), REDACTED)
+
+
+def _after_marker(match: re.Match[str]) -> str:
+    return match.group(1) + _marker(match.group(0), REDACTED)
 
 
 def _ipv6(match: re.Match[str]) -> str:
@@ -639,4 +660,4 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
         return _close_nested(text, mask=False)
     # Every held value's mark, here or from a kind's own step before (see HELD_MARK), and only now.
     text = text.replace(HELD_MARK, REDACTED)
-    return _close_nested(_AFTER_MARKER.sub(rf"\1{REDACTED}", text))
+    return _close_nested(_AFTER_MARKER.sub(_after_marker, text))

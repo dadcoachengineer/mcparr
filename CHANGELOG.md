@@ -8,8 +8,11 @@ heading to the next, as the notes of that version's GitHub Release.
 - **A credential's value after a key at a tracker URL's end is redacted** (#216). In
   `…/announce?password= x`, `auth=Bearer x` or `token: x` at the end of a tracker URL, the URL's
   mask took the key, and the value after it showed. The value is now masked too, after every other
-  pass, so nothing they read changes. A quoted value there is still a known gap: its quote may as
-  well end the string the URL is in, and masking it would break that text's structure.
+  pass, so nothing they read changes; also when the tracker URL is itself the value of a key, or
+  is nested in another. Still known gaps: a quoted value there, whose quote may as well end the
+  string the URL is in, so masking it would break that text's structure; and autobrr's error
+  texts, which are redacted twice and keep the value for the second pass, as they keep a nested
+  URL.
 
 ## 0.2.7
 
