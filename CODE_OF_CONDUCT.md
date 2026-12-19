@@ -1,0 +1,30 @@
+# Code of conduct
+
+MCParr's issues, pull requests and discussions are for building and using MCParr. Everyone taking
+part is expected to:
+
+- be respectful and assume good faith, including in disagreement;
+- keep to the topic, and give the detail others need to help;
+- respect privacy: never post anyone's personal details, addresses, account names or credentials,
+  your own included;
+- never ask for, share or link to pirated content, tracker invites, or ways around a tracker's or
+  service's rules.
+
+Not acceptable: harassment, insults, personal attacks, discriminatory language or imagery, sexual
+content, threats, and repeated off-topic or promotional posts.
+
+## Reporting
+
+To report a comment, issue, pull request or discussion, use GitHub's **Report content** menu on it
+and choose to report it to the repository's maintainers; that report is private. For anything that
+does not fit there, or that breaks GitHub's own rules, use GitHub's
+[report abuse](https://github.com/contact/report-abuse) form.
+
+## What happens
+
+The maintainers review each report and may edit, hide or remove content, lock a thread, or block
+someone from the repository, temporarily or for good, depending on what happened. Someone who is
+asked to stop is expected to stop at once.
+
+This code applies in the repository's spaces on GitHub, and wherever someone represents the
+project.
