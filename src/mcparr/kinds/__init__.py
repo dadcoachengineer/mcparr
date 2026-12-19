@@ -14,6 +14,7 @@ from mcparr.kinds.kometa import KOMETA
 from mcparr.kinds.kuma import KUMA
 from mcparr.kinds.maintainerr import MAINTAINERR
 from mcparr.kinds.mousehole import MOUSEHOLE
+from mcparr.kinds.openaudible import OPENAUDIBLE
 from mcparr.kinds.plex import PLEX
 from mcparr.kinds.prowlarr import PROWLARR
 from mcparr.kinds.qbitmanage import QBITMANAGE
@@ -50,6 +51,7 @@ KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
             READMEABOOK,
             SHELFMARK,
             CALIBREWEB,
+            OPENAUDIBLE,
             DOCKER,
             KUMA,
         )

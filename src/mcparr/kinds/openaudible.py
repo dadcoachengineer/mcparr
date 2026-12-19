@@ -1,0 +1,510 @@
+"""OpenAudible (PRD sections 4 and 5): its status, read from the files it writes.
+
+OpenAudible's source is not published, so what follows was confirmed on an install, not in
+source: OpenAudible 5.4 on Linux, its files read as structure only on 2026-12-19 (#247). It has
+no API that MCParr uses. In its ``OpenAudible`` folder it writes:
+
+- ``status.json``: a JSON object whose ``status`` object holds its library counts (``Books``,
+  ``To_Download``, ...) as strings of digits, what it is downloading and converting (an empty
+  string when idle), and ``Connected`` and ``License``. Its ``version`` is OpenAudible's. The same
+  file lists the commands OpenAudible accepts and the file to write them to: MCParr reads it and
+  never writes anything. It is rewritten when OpenAudible's state changes, not on a timer.
+- ``tmp/log.txt``: java.util.logging's XML format, a ``<record>`` per message (its ``<date>`` in
+  UTC, ``<level>``, ``<class>``, ``<method>`` and ``<message>``), with no closing ``</log>`` while
+  OpenAudible runs. It starts afresh when OpenAudible starts.
+
+And in its library folder, ``books.json``: the library, which holds the Audible account id and
+download links. MCParr never reads it. If the administrator names it, only its modified time is
+read: the last time OpenAudible saved its library.
+
+The log's messages hold the Audible account name, a device id and a sync token, and titles and
+paths, beside what MCParr wants. So MCParr reads only records of the kinds below, each by its
+class, method and a pattern for the whole message, and returns their fields, never a message:
+OpenAudible's start (its version), a library scan's results, a library save, a download or
+conversion finished (its title, redacted and fenced, and the queue's counts), and a queue
+drained. A record at WARNING or above is returned by its level, class and method only: no such
+record was seen, so no message of one is known to be safe.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import os
+import re
+import stat
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Annotated, Final, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from mcparr.config import KindSchema
+from mcparr.files import NotRegularFileError, read_in_thread, read_regular, read_tail
+from mcparr.kinds.base import ServiceKind, clean_version
+from mcparr.kinds.common import InstanceInput, choose_instance, text, word
+from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
+
+KIND: Final = "openaudible"
+STATUS_BYTES: Final = 64 * 1024
+TAIL_BYTES: Final = 2 * 1024 * 1024
+DEFAULT_EVENTS: Final = 20
+MAX_EVENTS: Final = 100
+# A record longer than this is none of the kinds MCParr reads: those are a line or two.
+_MAX_RECORD: Final = 16 * 1024
+
+_PATH: Final = r"^/[^\x00-\x1f\x7f]*$"
+_RECORD: Final = re.compile(rf"<record>(.{{0,{_MAX_RECORD}}}?)</record>", re.DOTALL)
+_FIELD: Final = re.compile(r"<(date|level|class|method|message)>(.*?)</\1>", re.DOTALL)
+_DATE: Final = re.compile(
+    r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.[0-9]{1,9})?"
+    r"(Z|[+-][0-9]{2}:[0-9]{2})"
+)
+_IDENTIFIER: Final = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]{0,63}|<init>|<clinit>")
+_DIGITS: Final = re.compile(r"[0-9]{1,12}")
+
+type Queue = Literal["download", "convert", "metadata", "cover"]
+
+_QUEUES: Final[dict[str, Queue]] = {
+    "DownloadQueue": "download",
+    "ConvertQueue": "convert",
+    "MetaQueue": "metadata",
+    "GetBookImageQueue": "cover",
+}
+_QUEUE: Final = "(" + "|".join(_QUEUES) + ")"
+_STATS: Final = (
+    r"size:([0-9]{1,9}) remain:([0-9]{1,9}) success:([0-9]{1,9}) fail:([0-9]{1,9})"
+    r" threads:[0-9]{1,4} jobs:[0-9]{1,9}"
+)
+_STARTED: Final = re.compile(r"audible desktop ([^ ]{1,32}) [a-z0-9_]{1,16}")
+_CHANGES: Final = re.compile(
+    r"New books: ([0-9]{1,9}) updated: ([0-9]{1,9}) \(any change: [0-9]{1,9}\)"
+)
+_SCANNED: Final = re.compile(
+    r"Scan of library complete\. Books not in library:([0-9]{1,9}) meta errors:([0-9]{1,9})"
+)
+# Only that it happened: the path after it is never read.
+_SAVED: Final = re.compile(r"Saved books \S.*", re.DOTALL)
+_COMPLETED: Final = re.compile(rf"{_QUEUE} completed:(.{{1,1000}}) \1 {_STATS}", re.DOTALL)
+_DRAINED: Final = re.compile(rf"Drained queue: {_QUEUE} {_STATS} in [0-9]{{1,12}}")
+
+# The status counts MCParr returns, by OpenAudible's name: each a string of digits.
+_COUNTS: Final[dict[str, str]] = {
+    "Books": "books",
+    "Hours": "hours",
+    "To_Download": "to_download",
+    "To_Convert": "to_convert",
+    "AAX_Files": "aax_files",
+    "M4B_Files": "m4b_files",
+    "M4A_Files": "m4a_files",
+    "MP3_Files": "mp3_files",
+    "Podcasts": "podcasts",
+    "Ignored": "ignored",
+    "Missing_Links": "missing_links",
+}
+
+type Level = Literal["warning", "severe"]
+type EventKind = Literal[
+    "started", "library_scanned", "library_saved", "finished", "queue_drained", "problem"
+]
+
+
+class Options(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status_file: Annotated[
+        str,
+        Field(
+            min_length=2,
+            max_length=1024,
+            pattern=_PATH,
+            title="Status file",
+            description=(
+                "The absolute path of OpenAudible's status.json on a read-only mount: it is "
+                "OpenAudible/status.json in its home folder (/config/OpenAudible/status.json in "
+                "its container). Mount the file, not the folder, which holds its credentials"
+            ),
+        ),
+    ]
+    log_file: Annotated[
+        str,
+        Field(
+            min_length=2,
+            max_length=1024,
+            pattern=_PATH,
+            title="Log file",
+            description=(
+                "The absolute path of OpenAudible's log.txt on a read-only mount: it is "
+                "OpenAudible/tmp/log.txt in its home folder (/config/OpenAudible/tmp/log.txt in "
+                "its container)"
+            ),
+        ),
+    ]
+    library_file: Annotated[
+        str | None,
+        Field(
+            min_length=2,
+            max_length=1024,
+            pattern=_PATH,
+            title="Library file (optional)",
+            description=(
+                "The absolute path of OpenAudible's books.json on a read-only mount, in its "
+                "library folder. Only its modified time is read, never its contents"
+            ),
+        ),
+    ] = None
+
+
+SCHEMA: Final = KindSchema(
+    name=KIND,
+    credential_parts=frozenset(),
+    required_parts=frozenset(),
+    options=Options,
+    url_required=False,
+)
+
+
+def paths(options: BaseModel) -> list[Path]:
+    if not isinstance(options, Options):
+        raise TypeError("not OpenAudible's options")
+    # Only the files that must be there: books.json, if named, is only looked at.
+    return [Path(options.status_file), Path(options.log_file)]
+
+
+class Status(ToolItem):
+    version: str | None = Field(description="OpenAudible's version")
+    connected: str | None = Field(description="Whether it is connected to Audible, as it says")
+    license: str | None = Field(description="Its license state, as it says")
+    books: int | None
+    hours: int | None = Field(description="Hours of audio in the library")
+    to_download: int | None = Field(description="Books not yet downloaded")
+    to_convert: int | None = Field(description="Books downloaded and not yet converted")
+    aax_files: int | None
+    m4b_files: int | None
+    m4a_files: int | None
+    mp3_files: int | None
+    podcasts: int | None
+    ignored: int | None
+    missing_links: int | None = Field(description="Books with no download link")
+    downloading: str | None = Field(description="What it is downloading; null when idle")
+    converting: str | None = Field(description="What it is converting; null when idle")
+    changed: str | None = Field(description="When OpenAudible last wrote its status, UTC")
+
+
+class QueueCounts(ToolItem):
+    size: int
+    remaining: int
+    succeeded: int
+    failed: int
+
+
+class Event(ToolItem):
+    time: str = Field(description="When it was logged, UTC")
+    kind: EventKind
+    version: str | None = Field(default=None, description="started: OpenAudible's version")
+    new_books: int | None = Field(default=None, description="library_scanned: books added")
+    updated_books: int | None = Field(default=None, description="library_scanned: books changed")
+    not_in_library: int | None = Field(
+        default=None, description="library_scanned: books no longer in the Audible library"
+    )
+    metadata_errors: int | None = Field(default=None, description="library_scanned")
+    queue: Queue | None = Field(default=None, description="finished and queue_drained: which queue")
+    title: str | None = Field(default=None, description="finished: the book")
+    counts: QueueCounts | None = Field(
+        default=None, description="finished and queue_drained: the queue's counts at that time"
+    )
+    level: Level | None = Field(default=None, description="problem: its level")
+    source: str | None = Field(
+        default=None,
+        description="problem: the class and method that logged it; its message is not returned",
+    )
+
+
+class OpenAudibleStatus(ToolOutput):
+    instance: str
+    status: Status
+    library_saved: str | None = Field(
+        description="When books.json was last written, UTC; null if no library file is named"
+    )
+    events: list[Event] = Field(description="What it logged that MCParr reads, newest first")
+    warnings: int = Field(description="Records at WARNING in the part of the log read")
+    severe: int = Field(description="Records at SEVERE in the part of the log read")
+    records_read: int = Field(description="Records in the part of the log read")
+    searched_bytes: int = Field(description="How much of the end of the log was read")
+
+    def text(self) -> str:
+        s = self.status
+        head = f"{KIND} {self.instance}: {s.books if s.books is not None else '?'} books"
+        if s.version:
+            head += f", version {s.version}"
+        lines = [head]
+        lines.append(
+            f"to download {s.to_download}, to convert {s.to_convert}; "
+            f"connected {s.connected}, license {s.license}"
+        )
+        if s.downloading:
+            lines.append(f"downloading {s.downloading}")
+        if s.converting:
+            lines.append(f"converting {s.converting}")
+        lines.append(f"{self.warnings} warnings and {self.severe} severe in the log read")
+        lines.extend(_event_line(e) for e in self.events)
+        return "\n".join(lines)
+
+
+def _event_line(event: Event) -> str:
+    detail = {
+        "started": f"started, version {event.version}",
+        "library_scanned": (
+            f"library scanned: {event.new_books} new, {event.updated_books} updated, "
+            f"{event.not_in_library} not in library, {event.metadata_errors} metadata errors"
+        ),
+        "library_saved": "library saved",
+        "finished": f"{event.queue} finished: {event.title}",
+        "queue_drained": f"{event.queue} queue drained",
+        "problem": f"{event.level} from {event.source}",
+    }[event.kind]
+    if event.counts is not None:
+        c = event.counts
+        detail += f" ({c.succeeded} succeeded, {c.failed} failed, {c.remaining} left)"
+    return f"{event.time} {detail}"
+
+
+def _count(value: object) -> int | None:
+    if not isinstance(value, str):
+        return None
+    digits = value.replace(",", "")
+    return int(digits) if _DIGITS.fullmatch(digits) else None
+
+
+def _utc(seconds: float) -> str:
+    return datetime.fromtimestamp(seconds, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def status(content: bytes, changed: float) -> Status:
+    """The fields MCParr returns from ``status.json``; raises ValueError if it is not one."""
+    data = json.loads(content.decode("utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("status"), dict):
+        raise ValueError("not OpenAudible's status file")
+    fields = data["status"]
+    version = data.get("version")
+    return Status(
+        version=clean_version(version) if isinstance(version, str) else None,
+        connected=word(fields.get("Connected")),
+        license=word(fields.get("License")),
+        **{name: _count(fields.get(key)) for key, name in _COUNTS.items()},
+        downloading=text(KIND, "status.downloading", fields.get("Downloading")),
+        converting=text(KIND, "status.converting", fields.get("Converting")),
+        changed=_utc(changed),
+    )
+
+
+def _time(value: str) -> str | None:
+    matched = _DATE.fullmatch(value)
+    if matched is None:
+        return None
+    try:
+        parsed = datetime.fromisoformat(matched.group(1) + matched.group(2).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _counts(groups: tuple[str | None, ...]) -> QueueCounts:
+    size, remaining, succeeded, failed = (int(g or 0) for g in groups)
+    return QueueCounts(size=size, remaining=remaining, succeeded=succeeded, failed=failed)
+
+
+def _event(time: str, cls: str, method: str, message: str) -> Event | None:
+    """The event in an INFO record of a kind MCParr reads, or None for any other."""
+    where = (cls, method)
+    if where == ("AudibleGUI", "<init>"):
+        if (m := _STARTED.fullmatch(message)) is not None:
+            return Event(time=time, kind="started", version=clean_version(m.group(1)))
+    elif where == ("LibraryScanner", "library"):
+        if (m := _SCANNED.fullmatch(message)) is not None:
+            return Event(
+                time=time,
+                kind="library_scanned",
+                not_in_library=int(m.group(1)),
+                metadata_errors=int(m.group(2)),
+            )
+        if (m := _CHANGES.fullmatch(message)) is not None:
+            return Event(
+                time=time,
+                kind="library_scanned",
+                new_books=int(m.group(1)),
+                updated_books=int(m.group(2)),
+            )
+    elif where == ("BookLibrary", "save"):
+        if _SAVED.fullmatch(message) is not None:
+            return Event(time=time, kind="library_saved")
+    elif where == ("Audible", "jobCompleted"):
+        m = _COMPLETED.fullmatch(message)
+        # Only downloads and conversions: a metadata or cover job runs for every book in a sync.
+        if m is not None and _QUEUES[m.group(1)] in ("download", "convert"):
+            return Event(
+                time=time,
+                kind="finished",
+                queue=_QUEUES[m.group(1)],
+                title=text(KIND, "event.title", m.group(2)),
+                counts=_counts(m.group(3, 4, 5, 6)),
+            )
+    elif where == ("ThreadedQueue", "drain") and (m := _DRAINED.fullmatch(message)) is not None:
+        return Event(
+            time=time,
+            kind="queue_drained",
+            queue=_QUEUES[m.group(1)],
+            counts=_counts(m.group(2, 3, 4, 5)),
+        )
+    return None
+
+
+def _merge_scans(events: list[Event]) -> list[Event]:
+    """A scan's two records (its changes, then its totals) as one event."""
+    merged: list[Event] = []
+    for event in events:
+        previous = merged[-1] if merged else None
+        if (
+            event.kind == "library_scanned"
+            and previous is not None
+            and previous.kind == "library_scanned"
+            and previous.not_in_library is None
+            and event.new_books is None
+        ):
+            merged[-1] = previous.model_copy(
+                update={
+                    "time": event.time,
+                    "not_in_library": event.not_in_library,
+                    "metadata_errors": event.metadata_errors,
+                }
+            )
+        else:
+            merged.append(event)
+    return merged
+
+
+def log(content: bytes) -> tuple[list[Event], int, int, int]:
+    """The events in the log, oldest first, and its WARNING, SEVERE and total record counts."""
+    events: list[Event] = []
+    warnings = severe = total = 0
+    for matched in _RECORD.finditer(content.decode("utf-8", errors="replace")):
+        fields = {name: value for name, value in _FIELD.findall(matched.group(1))}
+        time = _time(fields.get("date", ""))
+        level = fields.get("level", "")
+        cls = html.unescape(fields.get("class", "")).rsplit(".", 1)[-1]
+        method = html.unescape(fields.get("method", ""))
+        if time is None:
+            continue
+        total += 1
+        if level in ("WARNING", "SEVERE"):
+            if level == "WARNING":
+                warnings += 1
+            else:
+                severe += 1
+            known = _IDENTIFIER.fullmatch(cls) and _IDENTIFIER.fullmatch(method)
+            events.append(
+                Event(
+                    time=time,
+                    kind="problem",
+                    level="warning" if level == "WARNING" else "severe",
+                    source=f"{cls}.{method}" if known else None,
+                )
+            )
+        elif level == "INFO":
+            message = html.unescape(fields.get("message", "")).strip()
+            if (event := _event(time, cls, method, message)) is not None:
+                events.append(event)
+    return _merge_scans(events), warnings, severe, total
+
+
+def _modified(path: Path) -> float:
+    """The modified time of the regular file at ``path``, without reading it."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+    try:
+        info = os.fstat(fd)
+    finally:
+        os.close(fd)
+    if not stat.S_ISREG(info.st_mode):
+        raise NotRegularFileError(f"{path.name} is not a regular file")
+    return info.st_mtime
+
+
+def _read_status(path: Path) -> tuple[bytes, float]:
+    return read_regular(path, STATUS_BYTES), _modified(path)
+
+
+class StatusInput(InstanceInput):
+    limit: int = Field(
+        default=DEFAULT_EVENTS,
+        ge=1,
+        le=MAX_EVENTS,
+        description=f"Most log events to return, newest first (1 to {MAX_EVENTS})",
+    )
+
+
+async def openaudible_status(context: ToolContext, arguments: StatusInput) -> OpenAudibleStatus:
+    instance = choose_instance(context, KIND, arguments.instance)
+    status_path, log_path = context.files(instance)
+    options = context.options(instance)
+    if not isinstance(options, Options):
+        raise ToolError(f"{KIND} instance {instance!r}: its options cannot be used")
+    try:
+        content, changed = await read_in_thread(_read_status, status_path)
+        state = status(content, changed)
+    except OSError as error:
+        name = type(error).__name__
+        raise ToolError(
+            f"{KIND} instance {instance!r}: its status file cannot be read ({name})"
+        ) from None
+    except (ValueError, RecursionError):
+        raise ToolError(
+            f"{KIND} instance {instance!r}: its status file is not OpenAudible's"
+        ) from None
+    try:
+        tail, _ = await read_in_thread(read_tail, log_path, TAIL_BYTES)
+    except OSError as error:
+        name = type(error).__name__
+        raise ToolError(f"{KIND} instance {instance!r}: its log cannot be read ({name})") from None
+    saved: str | None = None
+    if options.library_file is not None:
+        try:
+            saved = _utc(await read_in_thread(_modified, Path(options.library_file)))
+        except OSError as error:
+            name = type(error).__name__
+            raise ToolError(
+                f"{KIND} instance {instance!r}: its library file cannot be found ({name})"
+            ) from None
+    events, warnings, severe, total = log(tail)
+    return OpenAudibleStatus(
+        instance=instance,
+        status=state,
+        library_saved=saved,
+        events=list(reversed(events))[: arguments.limit],
+        warnings=warnings,
+        severe=severe,
+        records_read=total,
+        searched_bytes=len(tail),
+    )
+
+
+TOOLS: Final = (
+    ToolSpec(
+        name="openaudible_status",
+        title="OpenAudible status",
+        description=(
+            "OpenAudible's status, from the files it writes: its library counts (books, hours, "
+            "to download, to convert), what it is downloading or converting, whether it is "
+            "connected and licensed, when it last saved its library, and recent events from its "
+            "log, newest first: library scans, downloads and conversions finished, queues "
+            "drained, and warnings by where they came from (never their message)."
+        ),
+        service=KIND,
+        input_model=StatusInput,
+        output_model=OpenAudibleStatus,
+        run=openaudible_status,
+    ),
+)
+
+OPENAUDIBLE: Final = ServiceKind(
+    schema=SCHEMA, request_list=None, probe=None, tools=TOOLS, paths=paths
+)
