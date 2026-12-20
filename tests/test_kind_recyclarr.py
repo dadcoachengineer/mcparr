@@ -866,7 +866,8 @@ def unscoped_records_among_many_names() -> bytes:
 )
 def test_a_crafted_log_parses_in_time_linear_in_its_length(content: Callable[[], bytes]) -> None:
     # #275: the names were sorted for each record, and the span scanned for each fault result's
-    # name: 6 to 15 s for such a log of 2 MiB, against well under a second.
+    # name: 6 to 12 s (longer under coverage) for such a log of 2 MiB, against well under a
+    # second.
     log = content()
     assert len(log) > rc.TAIL_BYTES - 200
     started = time.perf_counter()

@@ -19,18 +19,22 @@ heading to the next, as the notes of that version's GitHub Release.
   data directory could each send a login with the same credential at the same instant, before
   either stored a rejection. A process now takes a short lease on the credential in the database
   before it logs in, and the other waits for its outcome. A lease left by a process that ended
-  expires after 70 seconds with default settings. MCParr adds the table of leases when it opens the
-  database, with no new schema version, so 0.4.1 still opens it and ignores the table. A process of
-  0.4.1 or earlier takes no lease, so upgrade the server and any `--stdio` process together
+  expires after 70 seconds. MCParr adds the table of leases when it opens the database, with no
+  new schema version, so 0.4.1 still opens it and ignores the table. A process of 0.4.1 or earlier
+  takes no lease, so upgrade the server and any `--stdio` process together
   ([#286](https://github.com/dadcoachengineer/mcparr/issues/286)).
 - **Recyclarr reads a crafted log in time; a malformed qBittorrent key is not kept:**
   `recyclarr_last_run` tried every instance name a log held against each record, so a 2 MiB log
-  crafted with thousands of names took from 6 to 40 seconds to read in our tests. It now reads such
+  crafted with thousands of names took from 6 to 12 seconds to read in our tests. It now reads such
   a log in well under a second, with the same answers
   ([#52](https://github.com/dadcoachengineer/mcparr/issues/52)). The warning that a qBittorrent
   `api_key` is not the shape qBittorrent issues, given once for each key, now remembers each key by
   an HMAC with a key of the process's own, so the server's memory no longer keeps the last 32 such
   keys ([#88](https://github.com/dadcoachengineer/mcparr/issues/88)).
+- **Kometa: a cut-short Report Error is no longer read as a clean run:** when the end of `meta.log`
+  that `kometa_last_run` reads began inside a `Report Error` whose later lines, each blank or a
+  border, filled everything before the footer, the run was reported as clean with no counts. It is
+  now reported as a failed report ([#292](https://github.com/dadcoachengineer/mcparr/issues/292)).
 
 ## 0.4.1
 
