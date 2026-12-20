@@ -19,10 +19,12 @@ from mcparr.files import (
     NotRegularFileError,
     TooManyEntriesError,
     file_names,
+    read_at,
     read_head,
     read_in_thread,
     read_regular,
     read_tail,
+    regular_file,
     walk_files,
 )
 
@@ -91,6 +93,28 @@ def test_a_tail_is_read_only_from_a_regular_file(tmp_path: Path) -> None:
         read_tail(fifo, 10)
     with pytest.raises(FileNotFoundError):
         read_tail(tmp_path / "missing", 10)
+
+
+def test_an_open_regular_file_is_read_at_given_places(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "log"
+    path.write_bytes(b"0123456789")
+    real = os.pread
+    monkeypatch.setattr(os, "pread", lambda fd, n, at: real(fd, min(n, 3), at))
+    with regular_file(path) as fd:
+        assert read_at(fd, 2, 5) == b"23456"
+        assert read_at(fd, 8, 5) == b"89"  # fewer at its end
+        assert read_at(fd, 12, 5) == b""
+
+
+def test_only_a_regular_file_is_opened_for_reads_at_places(tmp_path: Path) -> None:
+    fifo = tmp_path / "fifo"
+    os.mkfifo(fifo)
+    with pytest.raises(NotRegularFileError), regular_file(fifo):
+        pass
+    with pytest.raises(OSError), regular_file(tmp_path):  # noqa: PT011 - the platform picks it
+        pass
 
 
 def test_a_small_file_is_read_whole_from_its_head(tmp_path: Path) -> None:

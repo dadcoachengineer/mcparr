@@ -9,7 +9,8 @@ from __future__ import annotations
 import os
 import stat
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -105,6 +106,35 @@ def read_head(path: Path, max_bytes: int) -> tuple[bytes, bool]:
     Raises OSError (FileNotFoundError, NotRegularFileError, ...).
     """
     return _read_part(path, max_bytes, from_end=False)
+
+
+@contextmanager
+def regular_file(path: Path) -> Iterator[int]:
+    """An open descriptor of the regular file at ``path``, for reads at given places
+    (:func:`read_at`): a log searched back from its end in parts is opened once.
+
+    Raises OSError (FileNotFoundError, NotRegularFileError, ...).
+    """
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise NotRegularFileError(f"{path.name} is not a regular file")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def read_at(fd: int, start: int, length: int) -> bytes:
+    """At most ``length`` bytes of an open file from ``start``: fewer at its end."""
+    chunks: list[bytes] = []
+    read = 0
+    while read < length:
+        chunk = os.pread(fd, length - read, start + read)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        read += len(chunk)
+    return b"".join(chunks)
 
 
 def _read_part(path: Path, max_bytes: int, *, from_end: bool) -> tuple[bytes, bool]:
