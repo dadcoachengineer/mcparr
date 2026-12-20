@@ -289,13 +289,13 @@ async def _one(
 
 def _searched(context: ToolContext, service: str, instance: str) -> bool:
     """Whether ``instance`` is searched. A check that fails counts as yes, so the instance's own
-    search reports the error beside the others instead of failing the whole call."""
+    search reports (and, if unexpected, logs) the error beside the others instead of failing the
+    whole call."""
     if service not in SEARCHED:
         return True
     try:
         return SEARCHED[service](context, instance)
     except Exception:  # noqa: BLE001 - one odd instance must not hide the others
-        _log.exception("stack_find could not tell whether to search %s", instance)
         return True
 
 

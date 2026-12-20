@@ -29,7 +29,7 @@ from mcparr.runtime import load_runtime
 from mcparr.service import _Context, allowed_for, build_registry
 from mcparr.tools import find as fd
 from mcparr.tools.find import STACK_FIND, FindInput, StackFind
-from mcparr.tools.registry import ToolError
+from mcparr.tools.registry import ToolContext, ToolError
 from mcparr.tools.stack import StackSources
 from mcparr.web.tools import requests_of
 
@@ -604,10 +604,32 @@ async def test_openaudible_options_that_fail_to_load_fail_that_source_alone(
     # Options a check cannot load (here, ones that fail validation) do not fail the whole call.
     options = {"oa": {"status_file": "not absolute", "log_file": "/oa/log.txt"}}
     output, _ = await run({"title": "expanse"}, options, oa=(OPENAUDIBLE, {}))
-    states = {s.service: s.state for s in output.sources}
-    assert states.pop("openaudible") == "error"
-    assert set(states.values()) == {"ok"}
+    states = {s.service: (s.state, s.detail) for s in output.sources}
+    assert states.pop("openaudible") == (
+        "error",
+        "openaudible instance 'oa': its options cannot be used",
+    )
+    assert {state for state, _ in states.values()} == {"ok"}
     assert len(states) == 5
+
+
+async def test_a_check_of_whether_to_search_that_fails_searches_the_instance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(context: ToolContext, instance: str) -> bool:
+        raise RuntimeError("an unexpected failure")
+
+    monkeypatch.setitem(fd.SEARCHED, "openaudible", broken)
+    output, _ = await run(
+        {"title": "voyage"}, {"oa": openaudible(tmp_path, [book()])}, oa=(OPENAUDIBLE, {})
+    )
+    states = {s.service: s.state for s in output.sources}
+    assert states == dict.fromkeys(states, "ok")
+    assert [m.service for m in output.matches].count("openaudible") == 1
+
+
+def test_the_description_says_what_is_kept_of_an_audiobook() -> None:
+    assert "series and its number, year and length" in STACK_FIND.description
 
 
 async def test_the_server_lets_stack_find_read_openaudibles_library_only(tmp_path: Path) -> None:

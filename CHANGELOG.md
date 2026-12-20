@@ -9,20 +9,26 @@ heading to the next, as the notes of that version's GitHub Release.
   records, its changes (new and updated books) and its totals (books not in library and metadata
   errors). On one install the two were logged in the same second and came back as two events, each
   with `?` for the other's counts. They are now one event when they are logged in the same second,
-  in either order and with only other events of that second between them, as well as when the totals
-  come right after the changes. A record with no other half stays an event of its own: its missing
-  counts are null, and its text leaves them out instead of showing `?`. What the count of books not
-  in library counts is not confirmed, so the description of the `not_in_library` field no longer
-  says what it counts ([#309](https://github.com/dadcoachengineer/mcparr/issues/309)).
-- **OpenAudible's library search gives up sooner on a file that is not a library:** `stack_find`
-  stops reading `books.json` at the book after the 50,000th, and matches the first 300 characters of
-  a title (as much as it shows) instead of 1,000. On crafted 32 MiB files with no real book, a
-  search on one fast machine took 10.4 s (`[0,0,...]`), 5.4 s (`[{},{},...]`) and 8.8 s (titles of
-  U+FDFA that never match); it now takes 0.03 s, 0.03 s and 2.8 s. A file that does not parse now
-  says it "could not be read as OpenAudible's library (it may have been saving); try again", as a
-  read during OpenAudible's in-place save can end that way, not that it "is not OpenAudible's".
-  OpenAudible options that cannot be loaded no longer fail the whole `stack_find` call, only that
-  instance's source ([#312](https://github.com/dadcoachengineer/mcparr/issues/312)).
+  in either order and with only other events of that second between them, or when the totals come
+  right after the changes and at most a second later. Any other scan record stays an event of its
+  own, so a record whose other half was cut off at the start of the log read takes none from the
+  next scan: its missing counts are null, and its text leaves them out instead of showing `?`. What
+  the count of books not in library counts is not confirmed, so the description of the
+  `not_in_library` field no longer says what it counts
+  ([#309](https://github.com/dadcoachengineer/mcparr/issues/309)).
+- **OpenAudible's library search refuses a file no real library could be:** `stack_find` now reports
+  a `books.json` with more than 50,000 books, or with more title text than a search folds (3,000,000
+  characters, each title's counted before and after folding), as one it did not search, and stops
+  reading it there. It also matches the first 300 characters of a title (as much as it shows)
+  instead of 1,000. A library of 4,800 books with 300-character titles, about what 32 MiB holds at
+  one install's size per book, is searched. On crafted 32 MiB files with no real book, on one fast
+  machine, a search that took 10.6 s (`[0,0,...]`), 5.5 s (`[{},{},...]`), 9.1 s (titles of 300
+  U+FDFA, which never match) or 4.2 s (titles of 300 combining marks out of order) now stops in 0.03
+  s, 0.03 s, 0.13 s and 1.0 s. A file that does not parse now says it "could not be read as
+  OpenAudible's library (it may have been saving); try again", as a read during OpenAudible's
+  in-place save can end that way, not that it "is not OpenAudible's". OpenAudible options that
+  cannot be used no longer fail the whole `stack_find` call: that instance's source says its options
+  cannot be used ([#312](https://github.com/dadcoachengineer/mcparr/issues/312)).
 - **`stack_find` searches OpenAudible's library:** where an OpenAudible instance names its
   `library_file` (`books.json`, at most 32 MiB), `stack_find` matches book titles in it, ignoring
   case and accents. Only each book's title, author, narrator, series and its number, release year

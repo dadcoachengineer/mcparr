@@ -37,7 +37,6 @@ record was seen, so no message of one is known to be safe.
 
 from __future__ import annotations
 
-import contextlib
 import html
 import json
 import os
@@ -50,7 +49,7 @@ from pathlib import Path
 from typing import Annotated, Any, Final, Literal
 
 import anyio
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from mcparr.config import KindSchema
 from mcparr.files import (
@@ -77,6 +76,12 @@ LIBRARY_BYTES: Final = 32 * 1024 * 1024
 # The most books a search looks at, and the most of a title it matches: as much as is shown.
 MAX_BOOKS: Final = 50_000
 MAX_TITLE: Final = 300
+# The most title text a search folds, counted as the characters each title has before and after
+# folding. A library of real books that fits in LIBRARY_BYTES folds less (one install's books took
+# about 7 KB each, so 32 MiB holds about 4,800, or 2.9 million even if every title is 300 ASCII
+# characters long). At the slowest rate measured, about 320 ns a character for combining marks
+# that must be reordered, this bounds the folding at about a second.
+MAX_FOLDED: Final = 3_000_000
 # A message longer than this is none of the kinds MCParr reads: those are a line or two.
 _MAX_MESSAGE: Final = 16 * 1024
 
@@ -440,10 +445,15 @@ def _half(event: Event) -> Literal["changes", "totals"] | None:
     return None
 
 
-def _partner(merged: list[Event], event: Event) -> int | None:
-    """Where in ``merged`` the other record of ``event``'s scan is, or None: the nearest scan
-    record logged at the same time (to the second), with only other events of that time between,
-    or else, in the order the install showed, the changes right before the totals."""
+def _seconds(time: str) -> float:
+    return datetime.strptime(time, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
+
+
+def _same_second(merged: list[Event], event: Event) -> int | None:
+    """Where in ``merged`` the other record of ``event``'s scan is, logged in the same second,
+    either first: the nearest scan record of that second, with only other events of it between.
+    Two scans in one second, as changes, changes, totals, totals, pair the second changes with
+    the first totals: the log does not say which is which."""
     half = _half(event)
     if half is None:
         return None
@@ -451,33 +461,52 @@ def _partner(merged: list[Event], event: Event) -> int | None:
     while at >= 0 and merged[at].time == event.time and merged[at].kind != "library_scanned":
         at -= 1
     if at < 0 or merged[at].time != event.time:
-        at = len(merged) - 1 if half == "totals" else -1
-    if at < 0:
         return None
     other = _half(merged[at])
     return at if other is not None and other != half else None
 
 
+def _paired(changes: Event, totals: Event, time: str) -> Event:
+    return changes.model_copy(
+        update={
+            "time": time,
+            "not_in_library": totals.not_in_library,
+            "metadata_errors": totals.metadata_errors,
+        }
+    )
+
+
 def _merge_scans(events: list[Event]) -> list[Event]:
     """A scan's two records, its changes and its totals, as one event at the later one's time.
-    A scan record with no other half (see :func:`_partner`) stays an event of its own."""
+
+    First, records logged in the same second pair, in either order (:func:`_same_second`). Then,
+    of the records left, changes right before totals pair if the totals came at most a second
+    later, the order the install showed. Any other scan record stays an event of its own, so a
+    record whose other half was not read (cut off at the start of the log read) takes none from
+    another scan.
+    """
     merged: list[Event] = []
     for event in events:
-        into = _partner(merged, event)
+        into = _same_second(merged, event)
         if into is None:
             merged.append(event)
-            continue
-        changes, totals = (
-            (merged[into], event) if _half(event) == "totals" else (event, merged[into])
-        )
-        merged[into] = changes.model_copy(
-            update={
-                "time": event.time,
-                "not_in_library": totals.not_in_library,
-                "metadata_errors": totals.metadata_errors,
-            }
-        )
-    return merged
+        elif _half(event) == "totals":
+            merged[into] = _paired(merged[into], event, event.time)
+        else:
+            merged[into] = _paired(event, merged[into], event.time)
+    paired: list[Event] = []
+    for event in merged:
+        previous = paired[-1] if paired else None
+        if (
+            previous is not None
+            and _half(previous) == "changes"
+            and _half(event) == "totals"
+            and 0 <= _seconds(event.time) - _seconds(previous.time) <= 1
+        ):
+            paired[-1] = _paired(previous, event, event.time)
+        else:
+            paired.append(event)
+    return paired
 
 
 def _records(content: str) -> Iterator[str]:
@@ -710,13 +739,14 @@ def _book(fields: dict[str, Any]) -> Book:
     )
 
 
-class _Stop(Exception):
-    """Raised by :class:`_Search` past :data:`MAX_BOOKS`, so the rest of the file is not read."""
+class LibraryTooLargeError(Exception):
+    """The file holds more books, or more title text, than a search reads: no real library does."""
 
 
 class _Search:
     """Each book as it is read: up to ``limit`` whose title holds ``wanted``, and whether there
-    may be more (a further match, or books past :data:`MAX_BOOKS`, which are not read)."""
+    may be more. Past :data:`MAX_BOOKS` books, or :data:`MAX_FOLDED` of title text, it raises
+    :class:`LibraryTooLargeError`, so the rest of the file is not read."""
 
     def __init__(self, wanted: str, limit: int) -> None:
         self.folded = fold(wanted)
@@ -724,17 +754,24 @@ class _Search:
         self.found: list[Book] = []
         self.more = False
         self.seen = 0
+        self.spent = 0
 
     def __call__(self, element: object) -> None:
         self.seen += 1
         if self.seen > MAX_BOOKS:
-            self.more = True
-            raise _Stop
+            raise LibraryTooLargeError(f"more than {MAX_BOOKS} books")
         fields = kept_fields(element)
         if fields is None or (self.more and len(self.found) == self.limit):
             return
         title = fields.get("title")
-        if isinstance(title, str) and self.folded in fold(title[:MAX_TITLE]):
+        if not isinstance(title, str):
+            return
+        head = title[:MAX_TITLE]
+        folded = fold(head)
+        self.spent += len(head) + len(folded)
+        if self.spent > MAX_FOLDED:
+            raise LibraryTooLargeError(f"more than {MAX_FOLDED} characters of titles")
+        if self.folded in folded:
             if len(self.found) == self.limit:
                 self.more = True
             else:
@@ -744,14 +781,13 @@ class _Search:
 def _search(path: Path, wanted: str, limit: int) -> tuple[list[Book], bool]:
     """The books in the books.json at ``path`` whose title holds ``wanted`` (case and accents
     aside), and whether there may be more. The file is read a piece at a time and parsed one book
-    at a time, so only the book being read is held whole, and no further than the book after
-    :data:`MAX_BOOKS`. Raises OSError, FileTooLargeError or ValueError (a JSON list in UTF-8 it
-    is not)."""
+    at a time, so only the book being read is held whole. Raises OSError, FileTooLargeError,
+    LibraryTooLargeError (as soon as it is known) or ValueError (a JSON list in UTF-8 it is
+    not)."""
     search = _Search(wanted, limit)
     reader = ArrayReader(search)
-    with contextlib.suppress(_Stop):
-        feed_regular(path, LIBRARY_BYTES, reader.feed, chunk_bytes=_CHUNK_BYTES)
-        reader.close()
+    feed_regular(path, LIBRARY_BYTES, reader.feed, chunk_bytes=_CHUNK_BYTES)
+    reader.close()
     return search.found, search.more
 
 
@@ -760,7 +796,7 @@ def has_library(context: ToolContext, instance: str) -> bool:
     that cannot be read count as named, so the search reports why."""
     try:
         options = context.options(instance)
-    except ToolError:
+    except (ToolError, ValidationError):
         return True
     return not isinstance(options, Options) or options.library_file is not None
 
@@ -770,7 +806,10 @@ async def find_titles(
 ) -> tuple[list[Book], bool]:
     """Books in the instance's ``books.json`` whose title holds ``wanted``, and whether there may
     be more. The file is read and parsed off the event loop, abandoned at the call's deadline."""
-    options = context.options(instance)
+    try:
+        options = context.options(instance)
+    except ValidationError:
+        options = None
     if not isinstance(options, Options):
         raise ToolError(f"{KIND} instance {instance!r}: its options cannot be used")
     if options.library_file is None:
@@ -786,6 +825,11 @@ async def find_titles(
         raise ToolError(
             f"{KIND} instance {instance!r}: its library file is larger than "
             f"{LIBRARY_BYTES // 2**20} MiB, so it was not searched"
+        ) from None
+    except LibraryTooLargeError:
+        raise ToolError(
+            f"{KIND} instance {instance!r}: its library file holds more than MCParr searches, so "
+            "it was not searched"
         ) from None
     except (ValueError, RecursionError):
         raise ToolError(

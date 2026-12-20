@@ -661,6 +661,86 @@ async def test_scan_records_not_logged_together_stay_apart(
     assert found == scans
 
 
+def scan(new: int | None, missing: int | None, day: int, clock: str) -> str:
+    """A scan's changes (``new``) or totals (``missing``) record, logged on ``day`` at ``clock``."""
+    message = (
+        f"New books: {new} updated: 0 (any change: {new})"
+        if new is not None
+        else f"Scan of library complete. Books not in library:{missing} meta errors:0"
+    )
+    return record(0, 0, "LibraryScanner", "library", message, date=f"2026-12-{day:02d}T{clock}Z")
+
+
+@pytest.mark.parametrize(
+    ("records", "scans"),
+    [
+        # Changes whose totals were cut off at the start of the log read, then scans that log
+        # their totals first: each scan pairs only its own records.
+        (
+            [
+                scan(100, None, 14, "13:00:05.2"),
+                scan(None, 401, 15, "13:00:05.1"),
+                scan(101, None, 15, "13:00:05.2"),
+                scan(None, 402, 16, "13:00:05.1"),
+                scan(102, None, 16, "13:00:05.2"),
+            ],
+            [(102, 402), (101, 401), (100, None)],
+        ),
+        # A scan logging its totals first across a second's end stays two events, and the next
+        # day's scan is whole.
+        (
+            [
+                scan(None, 400, 14, "13:00:05.999"),
+                scan(100, None, 14, "13:00:06.001"),
+                scan(None, 401, 15, "13:00:05.1"),
+                scan(101, None, 15, "13:00:05.2"),
+            ],
+            [(101, 401), (100, None), (None, 400)],
+        ),
+        # Changes then totals a second apart pair across midnight, but not a day apart.
+        (
+            [scan(1, None, 14, "23:59:59.9"), scan(None, 401, 15, "00:00:00.1")],
+            [(1, 401)],
+        ),
+        (
+            [scan(1, None, 14, "13:00:05.1"), scan(None, 401, 15, "13:00:05.2")],
+            [(None, 401), (1, None)],
+        ),
+        (
+            [scan(1, None, 14, "13:00:05.1"), scan(None, 401, 14, "13:00:07.0")],
+            [(None, 401), (1, None)],
+        ),
+        # Totals logged after changes but dated before them are not its totals.
+        (
+            [scan(1, None, 14, "13:00:07.0"), scan(None, 401, 14, "13:00:05.0")],
+            [(None, 401), (1, None)],
+        ),
+        # Two scans in one second, changes, changes, totals, totals: the log does not say which
+        # is which, so the second changes takes the first totals and the others stay apart.
+        (
+            [
+                scan(1, None, 15, "13:00:05.1"),
+                scan(2, None, 15, "13:00:05.2"),
+                scan(None, 401, 15, "13:00:05.3"),
+                scan(None, 402, 15, "13:00:05.4"),
+            ],
+            [(None, 402), (2, 401), (1, None)],
+        ),
+    ],
+)
+async def test_a_scan_record_pairs_only_with_its_own_scan(
+    tmp_path: Path, records: list[str], scans: list[tuple[int | None, int | None]]
+) -> None:
+    output = await run(*install(tmp_path, log=HEADER + "".join(records)))
+    assert [(e.new_books, e.not_in_library) for e in output.events] == scans
+
+
+async def test_a_scan_paired_across_midnight_has_its_totals_time(tmp_path: Path) -> None:
+    log = HEADER + scan(1, None, 14, "23:59:59.9") + scan(None, 401, 15, "00:00:00.1")
+    [event] = (await run(*install(tmp_path, log=log))).events
+    assert event.time == "2026-12-15T00:00:00Z"
+
+
 async def test_an_unfinished_last_record_and_a_cut_first_one_are_skipped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
