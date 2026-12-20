@@ -900,6 +900,16 @@ _HEX64 = "19e67263f05fe4de8a8634fc9be63f02c63818c9a88aae99fccd92f71ce69f68"
         ("auth aliceeyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.c2lnbmF0dXJl x", ["alice"], [], "c2lnbmF0"),
         # The rest of an address chain after a masked address.
         ("SASL ops@lab.example.org.s3cretpw%-alice@example.com failed", ["s3cretpw"], [], "alice"),
+        # A short held value glued to a domain's last label after a token: the passes for the
+        # mark read the run so that it would show, so the error is what 0.4.1 gave (#212).
+        ("eyJ7UNjgUEu.TdXvS72E.netpw01x@e.msS8h#n", ["netpw01"], ["sS8h#n"], "sS8h"),
+        ("eyJ7UNjgUEu.TdXvS72E.[REDACTED]x@e.msS8h#n", [], ["sS8h#n"], "sS8h"),
+        (
+            "b198.51.100.7c1zaz1bea933f6b9a006f019b994782d4c84fc0b7518b0fe4897bf64c33y@e.m6697",
+            ["1bea933f"],
+            ["6697"],
+            "6697",
+        ),
     ],
 )
 def test_a_removed_value_still_ends_the_values_beside_it(
@@ -909,6 +919,40 @@ def test_a_removed_value_still_ends_the_values_beside_it(
         [found] = ab._errors("network.error", [text], secrets)
     assert gone not in found
     assert "zqmcparr" not in found
+
+
+def test_an_error_that_would_show_a_value_0_4_1_hid_is_what_0_4_1_gave() -> None:
+    # #212 review: the passes for the mark mask more of nearly every error, but where they would
+    # show a held or a network value that f2c9936 hid, the error is f2c9936's, by construction.
+    text = "eyJ7UNjgUEu.TdXvS72E.netpw01x@e.msS8h#n"
+    with holding(HeldSecrets(["sS8h#n"])):
+        found = ab._errors("network.error", [text], ["netpw01"])
+        before = ab._error_as_before("network.error", text, ["netpw01"])
+    assert found == [before]
+    # As message() gives, no error for empty text.
+    assert ab._error_as_before("network.error", "", []) is None
+    assert found == [
+        "<<untrusted:autobrr.network.error>>[REDACTED][REDACTED][REDACTED-EMAIL]#n<</>>"
+    ]
+
+
+def test_an_error_the_mark_passes_mask_more_of_is_not_what_0_4_1_gave() -> None:
+    # The check above gives f2c9936's error only where that hides a value this one shows.
+    text = "dial A-eyJW99pnrg79V.VzVVa0pdzg.eRxrdVLBROLHF.ESEKXC3y2BBOB1c2y0ycAC end"
+    [found] = ab._errors("network.error", [text], ["vlbrolhf.esekx"])
+    before = ab._error_as_before("network.error", text, ["vlbrolhf.esekx"])
+    fenced = "<<untrusted:autobrr.network.error>>dial [REDACTED-HOST][REDACTED]{} end<</>>"
+    assert before == fenced.format("C3y2BBOB1c2y0ycAC")
+    assert found == fenced.format("")
+
+
+def test_the_local_part_step_masks_a_run_before_an_address_with_no_held_value() -> None:
+    # #212: the local part before an "@" and a marker is masked from the last "@" before it too,
+    # in any error, so a little more is masked than in 0.4.1 (which showed "u_1@" here).
+    found = ab._errors("network.error", ["SASL u_1@ops@example.com failed"], ["zzz9"])
+    assert found == [
+        "<<untrusted:autobrr.network.error>>SASL [REDACTED]@[REDACTED-EMAIL] failed<</>>"
+    ]
 
 
 def test_a_value_that_is_part_of_the_mark_leaves_no_mark_letters() -> None:

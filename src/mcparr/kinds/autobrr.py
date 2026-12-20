@@ -38,6 +38,7 @@ from pydantic import Field
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
+    MESSAGE_LENGTH,
     Paged,
     PagedInput,
     as_dict,
@@ -56,16 +57,19 @@ from mcparr.kinds.common import (
 from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
-from mcparr.safety.fence import clean_text
+from mcparr.safety.fence import clean_text, fence, one_line
 from mcparr.safety.redact import (
     HELD_MARK,
     JWT_SHAPE,
     REDACTED,
     REDACTED_EMAIL,
+    held_values,
     mark_room,
     marked,
     redact,
+    redact_as_before,
     scrub_held,
+    value_forms,
 )
 from mcparr.tools.registry import ToolContext, ToolItem, ToolSpec
 
@@ -136,6 +140,11 @@ _LOCAL_PART_ENCODED: Final = re.compile(
 # A token right after a value taken out, which the redactor would not find once the marker is a
 # mark: masked with the value, as it was beside the marker (#212).
 _TOKEN_AFTER_VALUE: Final = re.compile(rf"(?<={re.escape(REDACTED)}){JWT_SHAPE}")
+# f2c9936's local part, for the output that version gives (see _error).
+_LOCAL_PART_AS_BEFORE: Final = re.compile(
+    r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]++@(?:[A-Za-z0-9-]++\.)*+"
+    rf"(?={re.escape(REDACTED)}|{HELD_MARK})"
+)
 # The local part and any labels before the secret are masked; the "@" and the marker stay, so
 # message() redacts a value after it ("[REDACTED] = ...") again.
 _LOCAL_PART_MASK: Final = REDACTED + "@"
@@ -212,6 +221,17 @@ def _scrub(value: str, secrets: Iterable[str]) -> str:
     return value.replace(REDACTED, HELD_MARK)
 
 
+def _scrub_as_before(value: str, secrets: Iterable[str]) -> str:
+    # _scrub as it was at f2c9936, for the output that version gives (see _error).
+    for secret in secrets:
+        pattern = re.escape(secret)
+        if len(secret) < 4:
+            suffix = "" if secret.isdigit() else _NICK_SUFFIX
+            pattern = rf"(?<![A-Za-z0-9]){pattern}(?={suffix}(?![A-Za-z0-9]))"
+        value = re.sub(pattern, REDACTED, value, flags=re.IGNORECASE)
+    return value
+
+
 def _held_beside_marks(value: str) -> str:
     # A short held value is found only as a whole word, and a mark's letters join it to the value
     # removed before it, where the marker it becomes would not: so it is looked for again between
@@ -222,8 +242,8 @@ def _held_beside_marks(value: str) -> str:
 def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]:
     # Each secret also as it reads once a held value in it is marked, so it is still found whole;
     # not one that is only marks, which the held values already cover and a host name may hold.
-    marked = (scrub_held(s) for s in secrets)
-    found_as = {*secrets, *(m for m in marked if m.replace(HELD_MARK, "").strip())}
+    as_marked = (scrub_held(s) for s in secrets)
+    found_as = {*secrets, *(m for m in as_marked if m.replace(HELD_MARK, "").strip())}
     secrets = sorted(found_as, key=len, reverse=True)
     texts = (v for v in (value if isinstance(value, list) else []) if isinstance(v, str))
     found = (_error(field, v, secrets) for v in texts)
@@ -247,7 +267,42 @@ def _error(field: str, value: str, secrets: list[str]) -> str | None:
     # message() redacts again, which turns the held values' marks into the marker, with the passes
     # for a mark even where the pass above masked every one with the run around it (#212).
     with marked():
-        return message(KIND, field, _held_beside_marks(_HOST_MARKED.sub(REDACTED_HOST, text)))
+        found = message(KIND, field, _held_beside_marks(_HOST_MARKED.sub(REDACTED_HOST, text)))
+    # Then what f2c9936 gave for the same text. The mark lets the passes read a run whole, which
+    # masks more, but a short held value glued in a run was hidden then by a pass the run no longer
+    # meets: where this output shows a held or network value that one did not, that one is given.
+    before = _error_as_before(field, value, secrets)
+    values = [*held_values(), *(s for s in secrets if HELD_MARK not in s)]
+    if _shown(found, values) - _shown(before, values):
+        return before
+    return found
+
+
+def _error_as_before(field: str, value: str, secrets: list[str]) -> str | None:
+    text = redact_as_before(
+        _scrub_as_before(clean_text(scrub_held(value)), secrets), keep_marks=True
+    )
+    text = _HOST.sub(REDACTED_HOST, _LOCAL_PART_AS_BEFORE.sub(_LOCAL_PART_MASK, text))
+    # As message() would, with f2c9936's redactor.
+    if text == "":
+        return None
+    return fence(KIND, field, redact_as_before(one_line(text)), max_length=MESSAGE_LENGTH)
+
+
+def _shown(error: str | None, values: Iterable[str]) -> set[str]:
+    """The values any form of which ``error`` shows, in any case: as a word for a form shorter
+    than 4 characters, anywhere for any other."""
+    low = (error or "").lower()
+    return {
+        value
+        for value in values
+        if any(
+            re.search(rf"(?<![a-z0-9]){re.escape(form)}(?![a-z0-9])", low)
+            if len(form) < 4
+            else form in low
+            for form in value_forms(value)
+        )
+    }
 
 
 # --- autobrr_irc ----------------------------------------------------------------------------------

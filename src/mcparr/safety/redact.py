@@ -333,9 +333,11 @@ _AFTER_NAMED_MARKER: Final = re.compile(
     rf"|{_QUOTED_VALUE}|{_PLAIN_VALUE_TO_OPEN})"
 )
 # Last, a value after any marker's "=" that a pass above took as part of an earlier value: the
-# marker is read in the text as it was, so a value taken before it does not hide it (#212).
+# marker is read in the text as it was, so a value taken before it does not hide it (#212). Not
+# a marker that is the value alone, but one with more of the value after it, which it would hide.
 _AFTER_TAKEN_MARKER: Final = re.compile(
-    rf"(?<=\])([ \t]{{0,8}}=[ \t]{{0,8}})(?!{re.escape(REDACTED[:-1])})"
+    rf"(?<=\])([ \t]{{0,8}}=[ \t]{{0,8}})"
+    rf"""(?!{re.escape(REDACTED[:-1])}(?:-[A-Z]{{1,8}})?\](?![^\s&;,"'#%=]))"""
     rf"(?:{_QUOTED_VALUE}|{_PLAIN_VALUE_TO_OPEN})"
 )
 
@@ -733,6 +735,17 @@ def cut_held(text: str, limit: int) -> str:
     return held.cut(text, limit, HELD_MARK) if held is not None else text[:limit]
 
 
+def held_values() -> tuple[str, ...]:
+    """During a tool call, the values held (see :func:`holding`)."""
+    held = _HELD.get()
+    return held.values if held is not None else ()
+
+
+def value_forms(value: str) -> frozenset[str]:
+    """``value`` as an app, MCParr or a fence may write it (see HeldSecrets), in lower case."""
+    return frozenset(form.lower() for form in _forms(value))
+
+
 def scrub_held(text: str) -> str:
     """During a tool call, ``text`` with every held value replaced by the marker: for service
     text that is rewritten (paths shortened, characters removed) before :func:`redact` sees it,
@@ -764,16 +777,7 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     With ``keep_marks``, a held value keeps its mark (see HELD_MARK), for a kind's own pattern to
     read after this; the text must then pass :func:`redact` again, which turns it into the
     marker."""
-    # Held values first, found as written and as a fence would show them (see HeldSecrets.scrub),
-    # then the text as a fence would show it, so a character the fence drops hides no secret's
-    # shape either (#167). Line breaks stay, so a log record keeps its lines; text bound for a
-    # fence comes here as the one line the fence makes of it (kinds.common.text).
-    held = _HELD.get()
-    if held is not None:
-        text = held.scrub(text, HELD_MARK)
-    text = strip_invisible(text)
-    if len(text) > max_length:
-        text = _clear_of_marks(text, max_length) + TRUNCATED
+    text = _prepared(text, max_length)
     # Text with no held value's mark, here or from a kind's step before, takes the passes of
     # f2c9936 as they were; the ones added for the mark run only where there is one, or was one
     # (see marked) (#212).
@@ -806,8 +810,31 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     return _close_nested(_AFTER_TAKEN_MARKER.sub(_after_taken_marker, text))
 
 
+def redact_as_before(
+    text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool = False
+) -> str:
+    """:func:`redact` as it was at f2c9936, on any text: for a kind that checks its own output
+    against what that version showed (#212)."""
+    return _redact_unmarked(_prepared(text, max_length), keep_marks=keep_marks)
+
+
+def _prepared(text: str, max_length: int) -> str:
+    # Held values first, found as written and as a fence would show them (see HeldSecrets.scrub),
+    # then the text as a fence would show it, so a character the fence drops hides no secret's
+    # shape either (#167). Line breaks stay, so a log record keeps its lines; text bound for a
+    # fence comes here as the one line the fence makes of it (kinds.common.text).
+    held = _HELD.get()
+    if held is not None:
+        text = held.scrub(text, HELD_MARK)
+    text = strip_invisible(text)
+    if len(text) > max_length:
+        text = _clear_of_marks(text, max_length) + TRUNCATED
+    return text
+
+
 def _redact_unmarked(text: str, *, keep_marks: bool) -> str:
-    """:func:`redact`'s passes on text with no held value's mark, as they were at f2c9936."""
+    """:func:`redact`'s passes as they were at f2c9936: on text with no held value's mark, and
+    for :func:`redact_as_before`."""
     text = _HEADER_KEYED.sub(rf"\1{REDACTED}", text)
     text = _HEADER_PLAIN.sub(rf"\1 {REDACTED}", text)
     text = _URL_USERINFO.sub(rf"\1{REDACTED}@", text)
@@ -824,4 +851,6 @@ def _redact_unmarked(text: str, *, keep_marks: bool) -> str:
     text = _TOKEN_LIKE.sub(_token_like, text)
     if keep_marks:
         return _close_nested(text, mask=False)
+    # Every held value's mark, here or from a kind's own step before (see HELD_MARK), and only now.
+    text = text.replace(HELD_MARK, REDACTED)
     return _close_nested(_AFTER_MARKER.sub(_after_marker, text))

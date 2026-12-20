@@ -17,7 +17,9 @@ heading to the next, as the notes of that version's GitHub Release.
   it is a short run or word glued to a removed value (65 of them 8 characters or less, or letters
   only; 44 next to an address). In 280 of 40,000 errors built around JSON Web Tokens, it is mostly
   such a run too (241), or part of a token glued to other text (30); one shows the last three
-  parts of an IPv4 address. None shows a network's value or a held value that was hidden before
+  parts of an IPv4 address. No error shows a network's value or a held value that 0.4.1 hid: each
+  is checked against the error 0.4.1 gives for the same text, and where it would show one that
+  error is given instead (11 of about 413,500 generated errors)
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
 - **Held values leave less of their neighbors showing:** in text that holds one of the values
   MCParr holds, a hex run of 32 or more characters right beside the value is masked with the token
@@ -31,10 +33,12 @@ heading to the next, as the notes of that version's GitHub Release.
   address can still show when a `Bearer` value right after a held value runs into it, and so can
   the part of such a value after a `!` or `$` in it
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
-- **Text that holds none of MCParr's values is redacted as before:** the passes above run only on
-  text that holds a held value, now or before a kind's own step. Text with none is redacted exactly
-  as in 0.4.1, so these maskings do not apply to it
-  ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
+- **Text that holds none of MCParr's values is redacted as before:** the redactor every kind
+  shares runs the passes above only on text that holds a held value, now or before a kind's own
+  step. Text with none is redacted by it exactly as in 0.4.1, so these maskings do not apply to it.
+  autobrr's own step for the local part of an address is the exception: it masks a little more in
+  any error, with a held value or not (`u_1@` in `SASL u_1@ops@example.com failed`, which 0.4.1
+  showed) ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
 - **A tested credential stays held:** a password or key that Test used and no instance has now, one
   typed in and never saved, say, is now removed from every answer and from MCParr's own log for
   `server.changed_credentials_held_days` after the Test, as a changed value is, since the app may

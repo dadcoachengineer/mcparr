@@ -166,9 +166,13 @@ def text(service: str, field: str, value: object, *, max_length: int = 300) -> s
     return fence(service, field, redact(one_line(value)), max_length=max_length)
 
 
+# The most of a message() that is shown.
+MESSAGE_LENGTH: Final = 500
+
+
 def message(service: str, field: str, value: object) -> str | None:
     """Longer untrusted free text (an error, a health message): redacted and fenced."""
-    return text(service, field, value, max_length=500)
+    return text(service, field, value, max_length=MESSAGE_LENGTH)
 
 
 def word(value: object, *, max_length: int = 40) -> str | None:

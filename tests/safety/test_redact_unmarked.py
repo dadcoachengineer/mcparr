@@ -27,8 +27,10 @@ def test_text_with_no_mark_is_redacted_as_before(text: str, expected: str) -> No
     assert redact(text) == expected
 
 
+# autobrr's own step for an address's local part masks a little more in any error (see
+# test_kind_autobrr); these errors hold no run that it now reads further.
 @pytest.mark.parametrize(("text", "secrets", "expected"), _CASES["autobrr"])
-def test_an_autobrr_error_with_no_mark_is_redacted_as_before(
+def test_an_autobrr_error_with_no_mark_or_local_part_run_is_redacted_as_before(
     text: str, secrets: list[str], expected: list[str]
 ) -> None:
     assert autobrr._errors("network.error", [text], secrets) == expected

@@ -8,6 +8,7 @@ import pytest
 
 from mcparr.kinds import autobrr
 from mcparr.safety.redact import (
+    HELD_MARK,
     REDACTED,
     REDACTED_EMAIL,
     REDACTED_IP,
@@ -166,6 +167,15 @@ def test_text_that_held_a_mark_takes_its_passes_with_none_left() -> None:
     with marked():
         assert redact(text) == f"{REDACTED_EMAIL}= {REDACTED}"
     assert redact(text) == text
+
+
+def test_a_taken_value_that_starts_with_a_marker_is_masked_whole() -> None:
+    # #212 review, round 7: a value after an "=" that a pass took as part of an earlier value,
+    # which starts with a marker, is masked whole; the marker does not hide the rest of it.
+    text = f"8a6ca79fd4e025a1e15249e9b28a4ca272f2cce82b3c873{HELD_MARK}password = x ="
+    assert redact(f"{text}[REDACTED-HOST]secretvalue123") == f"{REDACTED} = {REDACTED} ={REDACTED}"
+    # A marker that is the value alone stays.
+    assert redact(f"{text}{REDACTED_EMAIL} end") == f"{REDACTED} = {REDACTED} ={REDACTED_EMAIL} end"
 
 
 @pytest.mark.parametrize(
