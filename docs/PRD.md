@@ -122,7 +122,23 @@ Each must be proven by a test.
   rename nor another way of writing the address frees it (#166). Every process reads it before
   logging in, until the credential changes, because qBittorrent bans an address after repeated
   failed logins. It errs towards not logging in: another instance given the same credential is not
-  logged in with it either. Only the administrator lifts a rejection, from an instance's Test
+  logged in with it either. Logins with one credential are sent one at a time by every process
+  that shares the database, the server and any `--stdio` process alike (#286): a process takes a
+  lease on the credential in the database before it sends one and gives it back once the login's
+  outcome is stored. Another process waits for it, or is withheld at once if the credential is
+  already rejected (`test_two_processes_send_one_login_at_a_time_with_one_credential`). A lease
+  whose process ended expires on its own, after the call's time limit, one request timeout and 30
+  seconds. That expiry is read from the wall clock, so a forward step of the clock larger than what
+  is left of a lease (an NTP step, a resumed virtual machine, `docker pause`) ends it early, and
+  another process can then log in before the first has stored its answer. A waiting process polls
+  the lease every 0.1 seconds and holds no place in a queue: behind a steady run of logins by
+  another process it can wait out its own time limit and fail with a timeout, sending no login.
+  Once sent, a login is not cut off by a cancel or by the call's time limit: it runs until
+  it is answered, or until one request timeout past that limit, so a rejection that arrives is
+  stored (`test_a_login_cancelled_before_its_answer_waits_for_it_and_stores_a_rejection`,
+  `test_a_rejection_that_arrives_as_the_deadline_fires_is_stored`). A login with no answer by then
+  stores nothing, as one that times out does: no answer says nothing about the credential.
+  Only the administrator lifts a rejection, from an instance's Test
   with their password (#46), and only a login that succeeds clears it. A retry claims the
   rejections stored before its password was checked and sends one login; they stay in the store,
   withholding the credential from every process, until that login succeeds. A ban, an error, a

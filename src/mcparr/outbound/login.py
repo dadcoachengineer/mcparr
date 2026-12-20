@@ -4,7 +4,8 @@ qBittorrent bans an address after repeated failed logins, so a rejected login is
 shared database, found by an HMAC of the credential alone (section 8, #166), and every process
 reads it before logging in: no login with that credential is sent again until it changes or the
 administrator confirms one retry with their password (#46), whatever the instance is called or
-however its address is written.
+however its address is written. A login with one credential is sent by one process at a time, under
+a lease in that database, so another process waits for its outcome (#286).
 
 A kind with a login describes it with :class:`LoginForm`; the server binds it to one instance's
 credential and to the rejection store as a :class:`LoginGate`, which a
@@ -60,7 +61,12 @@ class LoginGate:
     ``record_rejection`` stores a rejection under this instance. ``on_success`` runs once a login
     is accepted, before any read: a retry clears the rejections it claimed there (#46), so only a
     login that worked frees the credential. ``lock`` serializes the logins of one process with one
-    credential, so a rejection is stored before the next login is tried.
+    credential, so a rejection is stored before the next login is tried. ``take_lease`` does the
+    same across processes (#286): it takes this credential's lease in the shared database for the
+    seconds given, or returns False while another process holds it; ``release_lease`` gives it
+    back once the login's outcome is stored. ``rejected_meanwhile`` is read while waiting for the
+    lease: a credential already rejected is withheld at once. A retry's gate never says so, since
+    the retry may claim that rejection once it holds the lease.
     """
 
     form: LoginForm
@@ -69,3 +75,6 @@ class LoginGate:
     record_rejection: Callable[[], None]
     lock: anyio.Lock = field(default_factory=anyio.Lock)
     on_success: Callable[[], None] = lambda: None
+    take_lease: Callable[[float], bool] = lambda _: True
+    release_lease: Callable[[], None] = lambda: None
+    rejected_meanwhile: Callable[[], bool] = lambda: False

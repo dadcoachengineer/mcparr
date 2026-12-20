@@ -34,6 +34,9 @@ DEFAULT_DEADLINE_SECONDS: Final = 30.0
 DEFAULT_MAX_RESPONSE_BYTES: Final = 16 * 1024 * 1024
 MAX_STREAMED_BYTES: Final = 128 * 1024 * 1024
 """The largest JSON array :meth:`ServiceClient.send_each` reads: it keeps one element at a time."""
+LOGIN_LEASE_MARGIN_SECONDS: Final = 30.0
+"""How long a login lease outlasts the longest a login can take, for its database writes (#286)."""
+LOGIN_LEASE_POLL_SECONDS: Final = 0.1
 _TIMEOUT_PHASES: Final = ("connect", "read", "write", "pool")
 _HOST_NAME: Final = re.compile(
     r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?)*"
@@ -207,6 +210,7 @@ class ServiceClient:
         if not math.isfinite(deadline) or deadline < timeout:
             raise ValueError("deadline must be finite and at least the timeout")
         self._deadline = deadline
+        self._timeout = timeout
         self.instance = instance
         self.kind = request_list.kind
         self._base_url = base_url
@@ -280,49 +284,78 @@ class ServiceClient:
         raise ServiceError(self.kind, self.instance, "timed out")
 
     async def _log_in(self, gate: LoginGate) -> None:
-        """Log in once, unless this credential's login was rejected before (R1)."""
+        """Log in once, unless this credential's login was rejected before (R1).
+
+        While another process holds the credential's login lease, wait for it (#286): its login's
+        outcome is stored before it gives the lease back. A lease whose process ended expires. A
+        credential already rejected is withheld at once, not after the wait.
+        """
         async with gate.lock:
             if self._logged_in:
                 return
-            if await anyio.to_thread.run_sync(gate.is_rejected):
-                raise LoginWithheld(self.kind, self.instance)
-            request = build_request(
-                self._request_list,
-                gate.form.rule,
-                self._base_url,
-                body=gate.form.fields(gate.credentials),
-            )
-            request.headers.update(self._headers)
-            rejected = False
+            # The login can outlast this call's deadline by one timeout (see _send_login).
+            seconds = self._deadline + self._timeout + LOGIN_LEASE_MARGIN_SECONDS
             try:
-                response = await self._exchange(request)
-            except ServiceError as error:
-                if error.status == 403:
-                    raise ServiceError(
-                        self.kind, self.instance, "login refused; the address may be banned", 403
-                    ) from None
-                if error.status not in gate.form.rejected_statuses:
-                    raise
-                rejected, status = True, error.status
-            else:
-                status = response.status
-                try:
-                    cookie = gate.form.session(response)
-                except LoginRejected:
-                    rejected = True
-            if rejected:
-                # The service has counted a failed login: store it whatever happens next.
+                while not await anyio.to_thread.run_sync(gate.take_lease, seconds):
+                    if await anyio.to_thread.run_sync(gate.rejected_meanwhile):
+                        raise LoginWithheld(self.kind, self.instance)
+                    await anyio.sleep(LOGIN_LEASE_POLL_SECONDS)
+                await self._send_login(gate)
+            finally:
                 with anyio.CancelScope(shield=True):
-                    await anyio.to_thread.run_sync(gate.record_rejection)
-                raise ServiceError(self.kind, self.instance, "login rejected", status)
-            if cookie is not None:
-                if not _HEADER_VALUE.fullmatch(cookie):
-                    raise ServiceError(self.kind, self.instance, "unexpected login answer")
-                self._headers["Cookie"] = cookie
-            # The login worked: a retry's claimed rejections are cleared whatever happens next.
+                    await anyio.to_thread.run_sync(gate.release_lease)
+
+    async def _send_login(self, gate: LoginGate) -> None:
+        if await anyio.to_thread.run_sync(gate.is_rejected):
+            raise LoginWithheld(self.kind, self.instance)
+        request = build_request(
+            self._request_list,
+            gate.form.rule,
+            self._base_url,
+            body=gate.form.fields(gate.credentials),
+        )
+        request.headers.update(self._headers)
+        # Once sent, the login runs to its answer, so a cancel cannot lose a rejection the service
+        # has counted (#286). It ends one timeout past the call's deadline at the latest, so an
+        # answer that is arriving as the deadline fires is still read. No answer by then stores
+        # nothing, as a login that times out does.
+        answer: Response | ServiceError | None = None
+        deadline = anyio.current_effective_deadline() + self._timeout
+        with anyio.CancelScope(shield=True, deadline=deadline):
+            try:
+                answer = await self._exchange(request)
+            except ServiceError as error:
+                answer = error
+        if answer is None:
+            raise ServiceError(self.kind, self.instance, "timed out")
+        rejected = False
+        if isinstance(answer, ServiceError):
+            if answer.status == 403:
+                raise ServiceError(
+                    self.kind, self.instance, "login refused; the address may be banned", 403
+                )
+            if answer.status not in gate.form.rejected_statuses:
+                raise answer
+            rejected, status = True, answer.status
+        else:
+            status = answer.status
+            try:
+                cookie = gate.form.session(answer)
+            except LoginRejected:
+                rejected = True
+        if rejected:
+            # The service has counted a failed login: store it whatever happens next.
             with anyio.CancelScope(shield=True):
-                await anyio.to_thread.run_sync(gate.on_success)
-            self._logged_in = True
+                await anyio.to_thread.run_sync(gate.record_rejection)
+            raise ServiceError(self.kind, self.instance, "login rejected", status)
+        if cookie is not None:
+            if not _HEADER_VALUE.fullmatch(cookie):
+                raise ServiceError(self.kind, self.instance, "unexpected login answer")
+            self._headers["Cookie"] = cookie
+        # The login worked: a retry's claimed rejections are cleared whatever happens next.
+        with anyio.CancelScope(shield=True):
+            await anyio.to_thread.run_sync(gate.on_success)
+        self._logged_in = True
 
     async def _exchange(
         self, request: httpx.Request, *, reader: ArrayReader | None = None

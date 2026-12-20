@@ -11,6 +11,8 @@ processes can write to it at once. It holds:
   whatever the instance is called or wherever it points (R1, #166, #46). Each row's ``seq`` comes
   from a counter in ``meta`` that only grows, so a retry claims, and after its login succeeds
   clears, only rejections stored before it was confirmed;
+- ``login_leases``: per credential (by its HMAC), which process is sending a login with it, until
+  when, so one login with a credential is in flight at a time across processes (R1, #286);
 - ``bindings``: the origins the administrator has confirmed for each credential source (section 7);
 - ``admin``: the one administrator of the web interface, with an Argon2id password hash;
 - ``sessions``: web interface sessions, keyed by a SHA-256 hash of the session cookie, never the
@@ -74,6 +76,12 @@ CREATE TABLE IF NOT EXISTS login_rejections (
     time REAL NOT NULL,
     seq INTEGER,
     PRIMARY KEY (instance, credential_hmac)
+);
+-- Made at every open, so a database from an earlier release gains it with no new version (#286).
+CREATE TABLE IF NOT EXISTS login_leases (
+    credential_hmac TEXT PRIMARY KEY,
+    holder TEXT NOT NULL,
+    expires REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS bindings (
     credential TEXT NOT NULL,
@@ -444,6 +452,35 @@ class Database:
                 (credential_hmac, up_to),
             )
             return cursor.rowcount > 0
+
+    def take_login_lease(
+        self, credential_hmac: str, holder: str, *, now: float, seconds: float
+    ) -> bool:
+        """Take or renew the lease on sending a login with this credential (#286); False while
+        another holder's lease on it is unexpired. A holder that never releases it, because its
+        process ended, holds it only until it expires."""
+        # _connect's transaction is IMMEDIATE, so two processes cannot both read "free" and take it.
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT holder, expires FROM login_leases WHERE credential_hmac = ?",
+                (credential_hmac,),
+            ).fetchone()
+            if row is not None and row[0] != holder and row[1] > now:
+                return False
+            conn.execute(
+                "INSERT INTO login_leases (credential_hmac, holder, expires) VALUES (?, ?, ?)"
+                " ON CONFLICT (credential_hmac) DO UPDATE SET holder = excluded.holder,"
+                " expires = excluded.expires",
+                (credential_hmac, holder, now + seconds),
+            )
+            return True
+
+    def release_login_lease(self, credential_hmac: str, holder: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM login_leases WHERE credential_hmac = ? AND holder = ?",
+                (credential_hmac, holder),
+            )
 
     # --- origin bindings (section 7) ------------------------------------------------------------
 
