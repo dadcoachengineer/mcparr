@@ -15,7 +15,7 @@ import pytest
 from mcparr.credentials import open_credential_file
 from mcparr.db import Database
 from mcparr.kinds.base import Probe, ServiceKind
-from mcparr.logins import LoginLocks, credential_hmac, login_gate
+from mcparr.logins import LoginLocks, credential_hmac, is_login_withheld, login_gate
 from mcparr.outbound.client import Response, ServiceClient, ServiceError
 from mcparr.outbound.login import LoginForm, LoginGate, LoginRejected
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
@@ -362,6 +362,50 @@ async def test_a_rejection_is_stored_per_credential_whatever_the_name_or_address
         ("fake-user", "fake-password-0001"),
         ("fake-user-2", "fake-password-0000"),
     ]
+
+
+def test_a_retry_claims_its_login_and_clears_the_rejection_only_on_success(
+    tmp_path: Path,
+) -> None:
+    # A retry the administrator confirmed (#46) claims one login under the gate's lock. The
+    # rejection stays until that login succeeds, so it withholds the credential from every other
+    # caller meanwhile, and a second retry confirmed at the same mark is withheld.
+    db = Database(tmp_path / "mcparr.db")
+    credential_file = open_credential_file(tmp_path, create=True)
+    digest = credential_hmac(credential_file, CREDENTIALS)
+    db.record_login_rejection("main", digest)
+    assert is_login_withheld(kind(), CREDENTIALS, db, credential_file)
+    plain = login_gate(kind(), "main", CREDENTIALS, db, credential_file, LoginLocks())
+    assert plain is not None
+    assert plain.is_rejected()
+    mark = db.login_rejection_mark()
+    gate = login_gate(kind(), "main", CREDENTIALS, db, credential_file, LoginLocks(), retry=mark)
+    assert gate is not None
+    assert not gate.is_rejected()
+    assert db.is_login_rejected(digest)
+    assert plain.is_rejected()
+    late = login_gate(kind(), "main", CREDENTIALS, db, credential_file, LoginLocks(), retry=mark)
+    assert late is not None
+    assert late.is_rejected()
+    gate.on_success()
+    assert not db.is_login_rejected(digest)
+    assert not is_login_withheld(kind(), CREDENTIALS, db, credential_file)
+    # Rejected again: the same gate withholds it, and a plain gate's success clears nothing.
+    gate.record_rejection()
+    assert gate.is_rejected()
+    plain.on_success()
+    assert is_login_withheld(kind(), CREDENTIALS, db, credential_file)
+    # A retry with no rejection to claim sends its login and clears nothing on success.
+    other = {**CREDENTIALS, "password": "fake-password-0009"}
+    fresh = login_gate(
+        kind(), "main", other, db, credential_file, LoginLocks(), retry=db.login_rejection_mark()
+    )
+    assert fresh is not None
+    assert not fresh.is_rejected()
+    fresh.on_success()
+    assert db.is_login_rejected(digest)
+    # A kind with no login never withholds one.
+    assert not is_login_withheld(kind(login=None), CREDENTIALS, db, credential_file)
 
 
 def test_the_hmac_tells_the_username_from_the_password(tmp_path: Path) -> None:

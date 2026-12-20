@@ -62,7 +62,7 @@ from mcparr.credentials import (
 from mcparr.db import Database
 from mcparr.files import FileReadsStuckError, FileTooLargeError, read_in_thread, read_regular
 from mcparr.kinds.base import Folder, ServiceKind
-from mcparr.logins import LoginLocks, login_gate
+from mcparr.logins import LoginLocks, is_login_withheld, login_gate
 from mcparr.outbound.client import ServiceClient
 from mcparr.runtime import origin_string
 from mcparr.tools.stack import ProbeResult, run_probe
@@ -704,6 +704,12 @@ def test_values(ws: Workspace, plan: TestPlan) -> dict[str, str]:
     return values
 
 
+def login_withheld(ws: Workspace, plan: TestPlan, values: Mapping[str, str]) -> bool:
+    """True if Test's credential is one whose login was rejected (R1), so the interface can offer
+    to try it once more."""
+    return is_login_withheld(plan.kind, values, ws.db, ws.credentials)
+
+
 async def run_test(
     plan: TestPlan,
     values: Mapping[str, str],
@@ -711,8 +717,14 @@ async def run_test(
     db: Database,
     credential_file: CredentialFile,
     login_locks: LoginLocks,
+    *,
+    retry_login: int | None = None,
 ) -> ProbeResult:
-    """Send the kind's status request (never the app's own connection test), or check files."""
+    """Send the kind's status request (never the app's own connection test), or check files.
+
+    ``retry_login`` is the rejection mark taken when the administrator's password confirmed a
+    retry: the credential's rejections up to it are claimed for one login, and cleared only if
+    that login succeeds (#46)."""
     kind, instance = plan.kind, plan.instance
     if kind.request_list is not None and kind.probe is not None and instance.url is not None:
         client = ServiceClient(
@@ -723,8 +735,10 @@ async def run_test(
             max_response_bytes=kind.max_response_bytes,
             transport=transport,
             # The same stored rejections as every tool call (R1): a credential whose login was
-            # rejected is not tried again by Test either, until it changes.
-            login=login_gate(kind, instance.name, values, db, credential_file, login_locks),
+            # rejected is not tried again by Test either, until it changes or a retry is confirmed.
+            login=login_gate(
+                kind, instance.name, values, db, credential_file, login_locks, retry=retry_login
+            ),
         )
         probed = await run_probe(kind, client, instance.name)
         if probed.state != "ok" or kind.paths is None:
