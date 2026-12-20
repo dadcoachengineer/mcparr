@@ -8,6 +8,7 @@ import io
 import json
 import logging
 import sqlite3
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -28,7 +29,7 @@ from mcparr.health import Health
 from mcparr.http import HttpApp
 from mcparr.kinds.qbittorrent import QBITTORRENT
 from mcparr.logins import credential_hmac
-from mcparr.runtime import Runtime, load_runtime
+from mcparr.runtime import Runtime, carry_changed, load_runtime
 from mcparr.safety.redact import HeldSecrets, hold_for_process
 from mcparr.service import McpService
 from mcparr.web import auth
@@ -1105,12 +1106,12 @@ async def test_a_value_an_interface_test_sent_stays_held_after_the_test(tmp_path
     stack = Stack(tmp_path, EchoNet("fake-password-0004"))
     async with interface(stack) as c:
         await press_test(c, "fake-password-0004")
-    names = await torrent_names(stack)
-    assert "fake-password-0004" not in names
-    assert "login failed for [REDACTED]" in names
     with own_log(stack) as stream:
         logging.getLogger("mcparr.test").warning("the app said: %s", "fake-password-0004")
         assert "the app said: [REDACTED]" in stream.getvalue()
+    names = await torrent_names(stack)
+    assert "fake-password-0004" not in names
+    assert "login failed for [REDACTED]" in names
 
 
 async def test_a_reload_keeps_a_value_a_test_sent_until_old_values_are_not_held(
@@ -1134,5 +1135,34 @@ async def test_a_test_of_the_saved_values_holds_nothing_more(tmp_path: Path) -> 
     stack = Stack(tmp_path, Net())
     async with interface(stack) as c:
         await press_test(c)
-    assert stack.service.unsaved.held() == {}
+    assert stack.service.unsaved.held(now=time.time()) == {}
     assert stack.service.unsaved.revision == 0
+
+
+async def test_a_value_a_test_used_is_no_longer_held_once_its_time_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #281: it ends as a changed value's hold does, without waiting for a reload or a Test.
+    stack = Stack(tmp_path, EchoNet("fake-password-0006"))
+    async with interface(stack) as c:
+        await press_test(c, "fake-password-0006")
+    assert "fake-password-0006" not in await torrent_names(stack)
+    later = time.time() + 30 * 86_400 + 60
+    monkeypatch.setattr(time, "time", lambda: later)
+    assert "fake-password-0006" in await torrent_names(stack)
+    # MCParr's own log stops removing it from that tool call on.
+    with own_log(stack) as stream:
+        logging.getLogger("mcparr.test").warning("the app said: %s", "fake-password-0006")
+        assert "the app said: fake-password-0006" in stream.getvalue()
+
+
+async def test_a_test_of_an_old_value_holds_it_from_the_test_on(tmp_path: Path) -> None:
+    # #281: a value held only as the old value of a changed credential is held for the days
+    # from this Test, as an unsaved one is, and not only until its old hold ends.
+    stack = Stack(tmp_path, Net())
+    stack.env = {**ENV, "QBT_PASS": "fake-password-0007"}
+    stack.service.use(carry_changed(stack.runtime, stack.load()))
+    assert "fake-password-0000" in stack.service.runtime.held_values()
+    async with interface(stack) as c:
+        await press_test(c, "fake-password-0000")
+    assert "fake-password-0000" in stack.service.unsaved.held(now=time.time())["qbt"]

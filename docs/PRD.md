@@ -175,22 +175,23 @@ Each must be proven by a test.
   restart for one from a file or the environment, kept when its instance is renamed (a removed and
   an added instance are paired as `renamed` in `src/mcparr/runtime.py` says), and dropped at
   once when the instance is deleted in the interface), and for the same days from a Test in the
-  interface, each value that Test sent that MCParr did not hold already, one typed in and never
-  saved, say (#281: the app can log a password it was sent; held in the memory of the process
-  that ran the Test only, the 32 sent last at most, never written down, so a restart ends its
-  hold and a `--stdio` process on the same data directory never holds it; a reload keeps it
-  unless the reload turns old values off or holds the value itself), is removed as itself,
-  whatever its shape: as is, JSON-escaped, percent-encoded and markup-escaped, from every result,
-  error and Activity entry and from each record of MCParr's own log, written in a tool call or not
-  (#134): its message and
-  its exception and stack text, while the time, level and logger name, set by the code that logs
-  and never text from a service, are written as they are (#195);
+  interface, each value that Test uses that no instance has now, one typed in and never saved, say,
+  or the old value of a changed credential, held from that Test on (#281: the app can log a password
+  it was sent; held in the memory of the process that ran the Test only, the 32 used last at most,
+  never written down, so a restart ends its hold and a `--stdio` process on the same data directory
+  never holds it; a reload keeps it unless the reload turns old values off or an instance then has
+  the value; MCParr's own log stops removing it at the first tool call or reload after its time
+  ends), is removed as itself, whatever its shape: as is, JSON-escaped, percent-encoded and
+  markup-escaped, from every result, error and Activity entry and from each record of MCParr's own
+  log, written in a tool call or not (#134): its message and its exception and stack text, while the
+  time, level and logger name, set by the code that logs and never text from a service, are written
+  as they are (#195);
   a form shorter than 8 characters, of a value shorter than 8, only where it stands as a whole
   word, `_` and `-` counting as boundaries, so a short user name that is also an ordinary word in
   the stack (an app's or a container's name) masks that word wherever it stands alone.
   An instance that holds a value shorter than 5 characters (a 4-digit PIN, say), now or as an old
   value still held, gets a health warning that names it, never the value (#134); so does an
-  instance, saved or not, that a Test sent such a value for while that value is still held (#281).
+  instance, saved or not, that a Test used such a value for, until that value's hold ends (#281).
   Where MCParr cuts service text before the redactor runs, a held value the cut would split is
   removed whole; where it rewrites service text first (a path shortened to its last part,
   invisible characters removed), held values are removed before it.

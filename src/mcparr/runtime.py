@@ -197,13 +197,13 @@ def carry_changed(old: Runtime, new: Runtime, *, now: float | None = None) -> Ru
     return dataclasses.replace(new, changed=changed)
 
 
-# The most values Test sent, unsaved, held at once (#281): the last few Tests' worth, so Tests
+# The most values Test used, unsaved, held at once (#281): the last few Tests' worth, so Tests
 # sent one after another cannot grow what every answer is searched for.
 MAX_UNSAVED_HELD: Final = 32
 
 
 class UnsavedValues:
-    """Credential values the interface's Test sent that the running configuration did not hold,
+    """Credential values the interface's Test used that the running configuration did not have,
     still held after the Test (#281): an app can write one into its log, and a later tool call
     read it back. Held, as a changed value is, for ``server.changed_credentials_held_days`` from
     the Test (0 holds none), and only in this process's memory: an unsaved value is never
@@ -224,8 +224,9 @@ class UnsavedValues:
         days: int,
         now: float,
     ) -> bool:
-        """Hold each of ``values`` not in ``held`` for ``days`` from ``now``, under the name of
-        the instance tested. One held already starts its time again. True if anything changed."""
+        """Hold each of ``values`` not in ``held``, the values instances have now, for ``days``
+        from ``now``, under the name of the instance tested. One held already starts its time
+        again and counts as sent last. True if anything changed."""
         if days <= 0:
             return False
         fresh = [v for v in dict.fromkeys(values) if v and v not in held]
@@ -242,15 +243,17 @@ class UnsavedValues:
         return True
 
     def prune(self, *, held: Collection[str], days: int, now: float) -> None:
-        """On a reload: drop values past their time, those the configuration now holds itself,
-        and all of them when ``days`` is 0."""
+        """On a reload: drop values past their time, those an instance now has (``held``), and
+        all of them when ``days`` is 0."""
         self._drop(lambda value, until: days <= 0 or until <= now or value in held)
 
-    def held(self) -> dict[str, dict[str, float]]:
-        """The values held, by the name of the instance tested, each with its end time."""
+    def held(self, *, now: float) -> dict[str, dict[str, float]]:
+        """The values held at ``now``, by the name of the instance tested, each with its end
+        time: one past its time is left out even before it is dropped."""
         by_instance: dict[str, dict[str, float]] = {}
         for value, (instance, until) in self._entries.items():
-            by_instance.setdefault(instance, {})[value] = until
+            if until > now:
+                by_instance.setdefault(instance, {})[value] = until
         return by_instance
 
     def _drop(self, gone: Callable[[str, float], bool]) -> None:

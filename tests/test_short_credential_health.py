@@ -224,7 +224,7 @@ def test_a_short_value_a_test_sent_and_still_held_is_named(tmp_path: Path) -> No
     service.hold_tested("draft", ["alice-fake", "p1n4"])
     [(key, message)] = unsaved_warnings(health).items()
     assert key == "short-unsaved-credential:draft"
-    assert message.startswith("instance draft: a credential value sent by Test and not saved, ")
+    assert message.startswith("instance draft: a credential value used by Test and not saved, ")
     assert message.endswith(f", is short, {MASKED}")
     assert ", held until " in message
     assert "p1n4" not in message
@@ -233,6 +233,19 @@ def test_a_short_value_a_test_sent_and_still_held_is_named(tmp_path: Path) -> No
     service.use(
         load(tmp_path, [arr("long", "LONG_KEY")], ENV, {"changed_credentials_held_days": 0})
     )
+    assert unsaved_warnings(health) == {}
+
+
+def test_the_warning_for_a_short_value_a_test_sent_ends_with_its_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #281: it never shows a date that has passed.
+    service, health = serve(tmp_path, load(tmp_path, [arr("long", "LONG_KEY")], ENV))
+    monkeypatch.setattr(time, "time", lambda: NOW)
+    service.hold_tested("draft", ["p1n4"])
+    [message] = unsaved_warnings(health).values()
+    assert f"held until {day(NOW + 30 * 86_400)} (UTC)" in message
+    monkeypatch.setattr(time, "time", lambda: NOW + 30 * 86_400)
     assert unsaved_warnings(health) == {}
 
 

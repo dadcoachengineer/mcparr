@@ -16,6 +16,7 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import math
 import sqlite3
 import time
 import unicodedata
@@ -92,6 +93,11 @@ def _serialization_schema(model: type[BaseModel]) -> dict[str, Any]:
 
 def _short(value: str) -> bool:
     return 0 < len(value) < SHORT_CREDENTIAL_BELOW
+
+
+def _current_values(runtime: Runtime) -> frozenset[str]:
+    """Every value an instance has now, without the old values still held (#281)."""
+    return frozenset(value for values in runtime.held_by_instance.values() for value in values)
 
 
 def _held_until(until: float) -> str:
@@ -408,6 +414,8 @@ class McpService:
         self.runtime = runtime
         self._held_from: Runtime | None = None
         self._held_revision = 0
+        # When the first value a Test used, held in _held_secrets, ends: they are built again then.
+        self._held_ends = math.inf
         self._held_secrets = HeldSecrets(())
         # Values the interface's Test sent, unsaved, held after it (#281).
         self.unsaved = UnsavedValues()
@@ -493,29 +501,41 @@ class McpService:
         return f"instance {name}: an old credential value, {held}, is short, {_MASKED_ON_ITS_OWN}"
 
     def _update_unsaved_health(self) -> None:
-        """A warning for each instance a Test sent a short value for that is still held, as for
-        a saved one (#281): it masks every whole word equal to it until its time ends."""
+        """A warning for each instance a Test used a short value for that is still held, as for
+        a saved one (#281): it masks every whole word equal to it until its time ends, when the
+        warning ends too."""
         self._health.clear_prefix(SHORT_UNSAVED_HEALTH_PREFIX)
-        for name, values in self.unsaved.held().items():
+        for name, values in self.unsaved.held(now=time.time()).items():
             ends = [until for value, until in values.items() if _short(value)]
             if ends:
                 self._health.set(
                     f"{SHORT_UNSAVED_HEALTH_PREFIX}{name}",
                     Severity.WARNING,
-                    f"instance {name}: a credential value sent by Test and not saved, "
+                    f"instance {name}: a credential value used by Test and not saved, "
                     f"{_held_until(max(ends))}, is short, {_MASKED_ON_ITS_OWN}",
+                    until=max(ends),
                 )
 
     @property
     def _held(self) -> HeldSecrets:
         """The credential values the running configuration holds (GHSA-g586-q6f4-wwfc), and
-        those the interface's Test sent, unsaved, still held (#281), also removed from this
-        process's own log (#134)."""
-        if self._held_from is not self.runtime or self._held_revision != self.unsaved.revision:
-            unsaved = (value for values in self.unsaved.held().values() for value in values)
-            self._held_secrets = HeldSecrets(dict.fromkeys([*self.runtime.held_values(), *unsaved]))
+        those the interface's Test used, unsaved, still held (#281), also removed from this
+        process's own log (#134). Built again when one of the latter ends."""
+        now = time.time()
+        if (
+            self._held_from is not self.runtime
+            or self._held_revision != self.unsaved.revision
+            or now >= self._held_ends
+        ):
+            unsaved = self.unsaved.held(now=now)
+            values = [value for held in unsaved.values() for value in held]
+            self._held_secrets = HeldSecrets(dict.fromkeys([*self.runtime.held_values(), *values]))
             self._held_from = self.runtime
             self._held_revision = self.unsaved.revision
+            self._held_ends = min(
+                (until for held in unsaved.values() for until in held.values()), default=math.inf
+            )
+            hold_for_process(self._held_secrets)
         return self._held_secrets
 
     def _hold_for_log(self) -> None:
@@ -523,13 +543,13 @@ class McpService:
         hold_for_process(self._held)
 
     def hold_tested(self, instance: str, values: Iterable[str]) -> None:
-        """Hold the values the interface's Test sends to ``instance``, saved or not, after the
-        Test too (#281): those the running configuration does not hold already, kept as
-        :class:`UnsavedValues` says."""
+        """Hold the values the interface's Test uses for ``instance``, saved or not, after the
+        Test too (#281): those no instance has now, kept as :class:`UnsavedValues` says. One held
+        only as an old value of a changed credential is held from this Test on."""
         added = self.unsaved.add(
             instance,
             values,
-            held=frozenset(self.runtime.held_values()),
+            held=_current_values(self.runtime),
             days=self.runtime.config.server.changed_credentials_held_days,
             now=time.time(),
         )
@@ -540,11 +560,11 @@ class McpService:
     def use(self, runtime: Runtime) -> None:
         """Serve from a reloaded runtime. :meth:`notify_tools_changed` then tells the clients.
 
-        A value a Test sent stays held, unless the reload turned holding off or now holds the
-        value itself (#281)."""
+        A value a Test used stays held, unless the reload turned holding off or an instance now
+        has the value (#281)."""
         self.runtime = runtime
         self.unsaved.prune(
-            held=frozenset(runtime.held_values()),
+            held=_current_values(runtime),
             days=runtime.config.server.changed_credentials_held_days,
             now=time.time(),
         )
