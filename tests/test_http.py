@@ -867,3 +867,49 @@ def test_an_origin_padded_with_other_space_is_not_one(origin: str) -> None:
     # #12: only the spaces and tabs HTTP allows around a value are trimmed.
     assert normalized_origin(origin) is None
     assert normalized_origin(" http://localhost:9797\t") == "http://localhost:9797"
+
+
+async def test_startup_logs_the_unreachable_warning_for_an_open_bind(tmp_path: Path) -> None:
+    port = _free_port()
+    write_config(tmp_path, {"port": port, "bind": "0.0.0.0"})  # noqa: S104 - the case under test
+    open_credential_file(tmp_path, create=True)
+    stop = anyio.Event()
+    async with anyio.create_task_group() as group:
+        group.start_soon(lambda: serve_http(tmp_path, kinds=KINDS, env={}, stop=stop))
+        with anyio.fail_after(30):
+            while True:
+                try:
+                    async with httpx.AsyncClient() as probe:
+                        await probe.get(f"http://127.0.0.1:{port}/api/v1/auth/state")
+                    break
+                except httpx.ConnectError:
+                    await anyio.sleep(0.05)
+        stop.set()
+    warnings = [
+        r for r in Database(tmp_path / "mcparr.db").logs_after(0) if "bound to" in r.message
+    ]
+    assert [r.message for r in warnings] == [
+        "bound to every IPv4 address, but the Host allowlist holds only localhost: set "
+        "server.allowed_hosts or MCPARR_ALLOWED_HOSTS to reach MCParr by another name"
+    ]
+    assert [r.level for r in warnings] == ["warning"]
+
+
+def test_a_scoped_ipv6_bind_is_accepted_and_described(tmp_path: Path) -> None:
+    write_config(tmp_path, {"bind": "2001:db8::1%eth0"})
+    runtime = load(tmp_path, create=True)
+    assert runtime.bind == Bind("2001:db8::1%eth0", "config")
+    assert bind_described(runtime.bind) == "one IPv6 address, from server.bind"
+    assert unreachable_warning(runtime) is None
+    from_env = load(tmp_path, env={"MCPARR_BIND": "2001:db8::1%eth0"}, create=True)
+    assert from_env.bind == Bind("2001:db8::1%eth0", "environment")
+    assert bind_described(from_env.bind) == "one IPv6 address, from MCPARR_BIND"
+
+
+def test_a_bracketed_scoped_bind_is_refused_with_a_clear_message(tmp_path: Path) -> None:
+    write_config(tmp_path, {"bind": "[2001:db8::1%eth0]"})
+    with pytest.raises(ConfigError, match="bind must be an IP address"):
+        load(tmp_path, create=True)
+    write_config(tmp_path, {})
+    with pytest.raises(ConfigError, match="MCPARR_BIND"):
+        load(tmp_path, env={"MCPARR_BIND": "[2001:db8::1%eth0]"}, create=True)

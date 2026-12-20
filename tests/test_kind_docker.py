@@ -4,6 +4,8 @@ only for allowed containers, redacted and fenced (R5)."""
 from __future__ import annotations
 
 import struct
+import threading
+import tracemalloc
 from typing import Any
 
 import httpx
@@ -555,6 +557,39 @@ def test_a_created_time_out_of_range_is_unknown() -> None:
 )
 def test_last_lines(payload: bytes, count: int, expected: list[bytes]) -> None:
     assert dk.last_lines(payload, count) == expected
+
+
+def test_last_lines_splits_only_as_far_as_it_must() -> None:
+    """A flood of lines costs a handful of pieces, not one per line."""
+    payload = b"ab\n" * 500_000 + b"last\n"
+    tracemalloc.start()
+    try:
+        assert dk.last_lines(payload, 2) == [b"ab", b"last"]
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 5_000_000
+
+
+async def test_logs_are_parsed_off_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[int] = []
+    real = dk.parse_logs
+
+    def parse(content: bytes, tty: bool, lines: int) -> list[dk.LogLine]:
+        seen.append(threading.get_ident())
+        return real(content, tty, lines)
+
+    monkeypatch.setattr(dk, "parse_logs", parse)
+    output, _ = await call(
+        DOCKER,
+        "docker_logs",
+        {"/containers/web/json": inspection(), LOGS: MUXED},
+        {"container": "web", "lines": 50},
+        options=ALLOWED,
+    )
+    assert isinstance(output, dk.Logs)
+    assert seen
+    assert threading.get_ident() not in seen
 
 
 def counting(monkeypatch: pytest.MonkeyPatch) -> list[int]:

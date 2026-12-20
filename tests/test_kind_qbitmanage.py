@@ -422,3 +422,104 @@ async def test_too_many_stuck_reads_is_an_error(
     files._reads.acquire()
     with pytest.raises(ToolError, match="FileReadsStuckError"):
         await last_run(write(tmp_path, ""))
+
+
+def summary_log(messages: list[str]) -> str:
+    return "\n".join(json_line("2026-12-16 10:00:00", m) for m in ["Finished Run", *messages])
+
+
+@pytest.mark.parametrize(
+    ("logged", "shown"),
+    [
+        ("Run Time: 100 days, 0:00:00", "100 days, 0:00:00"),
+        ("Run Time: 999999 days, 23:59:59", "999999 days, 23:59:59"),
+        ("Run Time: 12:34:56", "12:34:56"),
+        ("Run Time: 0:00:00", "0:00:00"),
+        ("Run Time: 1000000 days, 0:00:00", None),
+        ("Run Time: 1 day, 2 days, 0:00:12", None),
+        ("Run Time: 123:00:00", None),
+        ("Run Time: 0:0:12", None),
+        ("Run Time: 0:00:12 extra", None),
+        ("Run Time:  0:00:12", None),
+    ],
+)
+async def test_the_run_time_has_the_widths_str_timedelta_writes(
+    tmp_path: Path, logged: str, shown: str | None
+) -> None:
+    output = await last_run(write(tmp_path, summary_log([logged])))
+    assert output.run_time == shown
+
+
+@pytest.mark.parametrize("message", ["  Finished Run", "Finished Run  ", "\tFinished Run\r"])
+async def test_a_json_message_is_stripped(tmp_path: Path, message: str) -> None:
+    output = await last_run(write(tmp_path, json_line("2026-12-16 10:00:00", message)))
+    assert output.finished == "2026-12-16T10:00:00"
+
+
+@pytest.mark.parametrize(
+    ("prefix", "recognized"),
+    [
+        ("[2026-12-16 10:00:00,123] [a.py:1] [INFO] ", True),
+        ("[2026-12-16 10:00:00,123] [a.py:1]   [INFO]   ", True),
+        ("[2026-12-16 10:00:00,123] [a.py:1][INFO] ", False),
+        ("[2026-12-16 10:00:00,123] [a.py:1] [INFO]", False),
+        ("[2026-12-16 10:00:00,123] [] [INFO] ", True),
+        (f"[2026-12-16 10:00:00,123] [{'a' * 200}] [INFO] ", True),
+        (f"[2026-12-16 10:00:00,123] [{'a' * 201}] [INFO] ", False),
+        ("[2026-12-16 10:00:00,123] [a.py:1] [INFOINFOIN] ", True),
+        ("[2026-12-16 10:00:00,123] [a.py:1] [INFOINFOINF] ", False),
+        ("[2026-12-16 10:00:00,123] [a.py:1] [] ", False),
+        ("[2026-12-16 10:00:00,123] [a.py:1] [info] ", False),
+    ],
+)
+async def test_a_text_line_has_the_shape_qbit_manage_writes(
+    tmp_path: Path, prefix: str, recognized: bool
+) -> None:
+    output = await last_run(write(tmp_path, prefix + "| Finished Run |\n"))
+    assert (output.finished is not None) is recognized
+
+
+LABEL_100 = ("ab " * 34)[:99] + "z"
+
+
+@pytest.mark.parametrize(
+    ("message", "label", "count"),
+    [
+        ("Total A: 1", "A", 1),
+        ("Total " + LABEL_100 + ": 7", LABEL_100, 7),
+        ("Total " + LABEL_100 + "z: 7", None, None),
+        ("Total A: 123456789012", "A", 123456789012),
+        ("Total A: 1234567890123", None, None),
+    ],
+)
+async def test_a_count_line_has_the_widths_of_qbit_manage_labels(
+    tmp_path: Path, message: str, label: str | None, count: int | None
+) -> None:
+    output = await last_run(write(tmp_path, summary_log([message])))
+    if label is None:
+        assert output.counts == []
+    else:
+        assert [(c.label, c.count) for c in output.counts] == [(fenced(label), count)]
+
+
+@pytest.mark.parametrize(
+    ("lines_before", "taken"), [(qbm._MAX_BLOCK_LINES - 1, True), (qbm._MAX_BLOCK_LINES, False)]
+)
+async def test_the_run_time_is_found_only_within_the_block(
+    tmp_path: Path, lines_before: int, taken: bool
+) -> None:
+    # Lines after "Finished Run" that are no count: the block is 38 lines, the run time included.
+    filler = ["Executed Commands: x"] * lines_before
+    output = await last_run(write(tmp_path, summary_log([*filler, "Run Time: 0:00:12"])))
+    assert output.run_time == ("0:00:12" if taken else None)
+
+
+def test_the_block_holds_a_line_a_count_the_commands_the_run_time_and_the_separators() -> None:
+    assert qbm._MAX_BLOCK_LINES == 38
+
+
+async def test_the_thirtieth_count_is_kept_and_the_thirty_first_is_not(tmp_path: Path) -> None:
+    thirty_one = [f"Total Label {i}: {i}" for i in range(31)]
+    output = await last_run(write(tmp_path, summary_log([*thirty_one, "Run Time: 0:00:12"])))
+    assert [c.count for c in output.counts] == list(range(30))
+    assert output.run_time == "0:00:12"
