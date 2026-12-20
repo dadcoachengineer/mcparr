@@ -7,6 +7,7 @@ import json
 import time
 from typing import Any
 
+import anyio
 import httpx
 import pytest
 from kind_harness import FAKE_KEY, call, dumped, tool
@@ -19,7 +20,7 @@ from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed, build_request
 from mcparr.safety.redact import REDACTED, HeldSecrets, holding, redact
 from mcparr.service import MAX_RESULT_BYTES, allowed_for
-from mcparr.tools.registry import ToolError
+from mcparr.tools.registry import ToolError, ToolOutput
 
 pytestmark = pytest.mark.anyio
 
@@ -609,6 +610,15 @@ async def test_nodes_are_projected_without_addresses_config_or_folders() -> None
     assert "Idle" in out
 
 
+async def test_a_worker_limit_not_given_is_a_question_mark_in_the_text() -> None:
+    found = {"node-busy-1": node(workerLimits={"transcodecpu": 2, "transcodegpu": "many"})}
+    output, _ = await call(TDARR, "tdarr_nodes", answers(**{NODES: found}))
+    assert isinstance(output, td.Nodes)
+    text = output.text()
+    assert "transcodecpu 1/2, transcodegpu 0/?, healthcheckcpu 0/?, healthcheckgpu 1/?" in text
+    assert "None" not in text
+
+
 async def test_a_worker_not_marked_idle_counts_as_busy() -> None:
     workers = {"w": worker(), "x": {k: v for k, v in worker(_id="x").items() if k != "idle"}}
     output, _ = await call(TDARR, "tdarr_nodes", answers(**{NODES: {"n": node(workers=workers)}}))
@@ -989,15 +999,56 @@ async def test_a_bare_cancelled_transcode_status_counts_as_cancelled() -> None:
     assert output.libraries[0].transcode.cancelled == 3
 
 
-async def test_of_two_libraries_with_one_name_the_first_is_read() -> None:
-    listed = [{"_id": "lib-a", "name": "Shows"}, {"_id": "lib-b", "name": "shows"}]
+SHARED_NAME = [
+    {"_id": "lib-a", "name": "Shows"},
+    {"_id": "lib-c", "name": "Films"},
+    {"_id": "lib-b", "name": "shows"},
+]
+
+
+@pytest.mark.parametrize("name", ["tdarr_stats", "tdarr_queue"])
+async def test_a_name_two_libraries_share_is_an_error_that_lists_their_ids(name: str) -> None:
+    asked: list[httpx.Request] = []
+
+    def pies(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        return httpx.Response(200, json={"pieStats": pie_stats()})
+
+    found = answers(**{CRUD: SHARED_NAME, PIES: pies})
+    with pytest.raises(ToolError, match=r"2 libraries with that name .*: lib-a, lib-b$"):
+        await call(TDARR, name, found, {"library": "SHOWS"})
+    assert asked == []
+
+
+async def test_of_two_libraries_with_one_name_either_can_be_read_by_its_id() -> None:
     pies = pies_by_library({"lib-a": pie_stats(), "lib-b": pie_stats()})
     output, context = await call(
-        TDARR, "tdarr_stats", answers(**{CRUD: listed, PIES: pies}), {"library": "SHOWS"}
+        TDARR, "tdarr_stats", answers(**{CRUD: SHARED_NAME, PIES: pies}), {"library": "lib-b"}
     )
     assert isinstance(output, td.Stats)
-    assert [s.library_id for s in output.libraries] == ["lib-a"]
-    assert bodies(context.sent, PIES) == [{"data": {"libraryId": "lib-a"}}]
+    assert [s.library_id for s in output.libraries] == ["lib-b"]
+    assert bodies(context.sent, PIES) == [{"data": {"libraryId": "lib-b"}}]
+
+
+async def test_a_library_id_is_matched_before_another_library_of_that_name() -> None:
+    listed = [{"_id": "lib-a", "name": "lib-b"}, {"_id": "lib-b", "name": "Shows"}]
+    pies = pies_by_library({"lib-a": pie_stats(), "lib-b": pie_stats()})
+    output, _ = await call(
+        TDARR, "tdarr_stats", answers(**{CRUD: listed, PIES: pies}), {"library": "lib-b"}
+    )
+    assert isinstance(output, td.Stats)
+    assert [s.library_id for s in output.libraries] == ["lib-b"]
+
+
+async def test_the_ids_of_a_shared_name_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(td, "MAX_LIBRARIES", 2)
+    with pytest.raises(ToolError, match=r"3 libraries with that name .*: lib-a, lib-b, \.\.\.$"):
+        await call(
+            TDARR,
+            "tdarr_stats",
+            answers(**{CRUD: [*SHARED_NAME, {"_id": "lib-d", "name": "SHOWS"}]}),
+            {"library": "shows"},
+        )
 
 
 # --- tdarr_failed and tdarr_job: the requests (R1) -----------------------------------------------
@@ -1320,6 +1371,76 @@ async def test_a_report_that_cannot_be_read_costs_only_its_error_line(
     assert isinstance(output, td.Failed)
     assert [f.error for f in output.files] == [None, None]
     assert output.reports_unavailable == unavailable
+
+
+async def stall(_: httpx.Request) -> httpx.Response:
+    """A Tdarr that never answers."""
+    await anyio.sleep_forever()
+    raise AssertionError("never answered")
+
+
+def names_or_stall(stalled: str) -> Any:
+    """The report names of every file but ``stalled``, whose request never gets an answer."""
+    listed = names_answer()
+
+    async def answer(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content)["data"]["footprintId"] == stalled:
+            return await stall(request)
+        response: httpx.Response = listed(request)
+        return response
+
+    return answer
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{report_path("job-hc"): stall}, {REPORTS: names_or_stall("fp-broken")}],
+    ids=["report", "report names"],
+)
+async def test_reports_not_read_in_time_are_counted_and_the_files_still_returned(
+    monkeypatch: pytest.MonkeyPatch, overrides: dict[str, object]
+) -> None:
+    monkeypatch.setattr(td, "REPORTS_MARGIN_SECONDS", 2.5)
+    output: ToolOutput | None = None
+    # The call's deadline, as the server sets one; the reports stop 2.5 seconds before it.
+    with anyio.move_on_after(4.0) as deadline:
+        output, context = await call(TDARR, "tdarr_failed", failed_answers(**overrides))
+    assert not deadline.cancelled_caught
+    assert isinstance(output, td.Failed)
+    show, broken, film = output.files
+    assert show.error == fenced("report.error", "Conversion failed!")
+    # fp-broken's report never came, and fp-film-1's was never asked for: both have no error
+    # line, and both are counted in reports_unavailable.
+    assert (broken.footprint_id, broken.error) == ("fp-broken", None)
+    assert (film.footprint_id, film.error) == ("fp-film-1", None)
+    assert {"data": {"footprintId": "fp-film-1"}} not in bodies(context.sent, REPORTS)
+    assert output.reports_unavailable == 2
+    assert (output.total, output.returned, output.truncated) == (8, 3, True)
+    shown = "8 failed files, 3 shown; 2 files' reports not read or unreadable, so no error line"
+    assert shown in output.text()
+
+
+async def test_no_report_is_read_once_the_call_is_nearly_out_of_time() -> None:
+    output: ToolOutput | None = None
+    # Less time left than the margin: the files are listed, and every report is counted unread.
+    with anyio.move_on_after(td.REPORTS_MARGIN_SECONDS / 2) as deadline:
+        output, context = await call(TDARR, "tdarr_failed", failed_answers())
+    assert not deadline.cancelled_caught
+    assert isinstance(output, td.Failed)
+    assert [f.footprint_id for f in output.files] == ["fp-show-2", "fp-broken", "fp-film-1"]
+    assert [f.error for f in output.files] == [None, None, None]
+    assert bodies(context.sent, REPORTS) == []
+    assert output.reports_unavailable == 3
+
+
+async def test_a_file_without_a_footprint_is_not_counted_as_a_report_not_read() -> None:
+    rows = [row(), row(footprintId=None, lastTranscodeDate=1765000100)]
+    answer = tables_answer(transcode={"array": rows, "totalCount": 2}, health={"array": []})
+    with anyio.move_on_after(td.REPORTS_MARGIN_SECONDS / 2):
+        output, _ = await call(TDARR, "tdarr_failed", failed_answers(**{TABLES: answer}))
+    assert isinstance(output, td.Failed)
+    assert [f.footprint_id for f in output.files] == ["fp-show-2", None]
+    assert output.reports_unavailable == 1
 
 
 @pytest.mark.parametrize(
