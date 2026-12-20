@@ -27,6 +27,12 @@ heading to the next, as the notes of that version's GitHub Release.
 - **`tdarr_failed` answers when Tdarr is slow:** instead of timing out, it returns the files it
   read, and counts those whose job reports it had no time to read in `reports_unavailable`
   ([#65](https://github.com/dadcoachengineer/mcparr/issues/65)).
+- **Tdarr schedules explain an idle queue:** `tdarr_queue` gives each library's Process Library
+  setting and the hours its schedule is off, and `tdarr_nodes` whether each node's schedule is on
+  and its worker limits by hour. Set the new `time_zone` option on a Tdarr instance (an IANA name
+  such as `America/Chicago`, the zone of Tdarr's server clock) and both also say what applies now
+  and when it next changes, by the server's clock and in UTC. Without it, which hour is now is
+  reported as unknown ([#268](https://github.com/dadcoachengineer/mcparr/issues/268)).
 - **Calibre-Web: `calibreweb_recent` counts what the feed shows:** `total` now counts the feed's
   first page, and `truncated` comes from the feed alone, so a user who may see only part of the
   library is no longer told books were left out when every book they may see came back. The
@@ -40,6 +46,13 @@ heading to the next, as the notes of that version's GitHub Release.
   subfolder swapped for a link after it was listed, and an entry it cannot look at marks the
   listing incomplete instead of failing it or being left out unsaid
   ([#72](https://github.com/dadcoachengineer/mcparr/issues/72)).
+- **Kometa: a failed report no longer reads as a clean run:** when the last record before
+  `kometa_last_run`'s footer is a `Report Error`, Kometa failed while writing its summaries, and
+  text in an error message can pose as a summary. The run now sets `report_failed`, reads no
+  counts and says so, where it used to show 0 warnings and 0 errors. When `meta.log` is missing,
+  as between a run's rollover and its first record, the call reads the previous log and sets
+  `log_missing` instead of failing; a missing logs folder is still an error
+  ([#50](https://github.com/dadcoachengineer/mcparr/issues/50)).
 
 ## 0.4.0
 
