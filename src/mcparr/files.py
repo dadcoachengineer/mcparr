@@ -91,6 +91,34 @@ def read_regular(path: Path, max_bytes: int) -> bytes:
     return b"".join(chunks)
 
 
+def feed_regular(
+    path: Path, max_bytes: int, feed: Callable[[bytes], None], *, chunk_bytes: int
+) -> None:
+    """Pass the bytes of the regular file at ``path`` (symbolic links followed) to ``feed``, in
+    pieces of at most ``chunk_bytes``, so the whole file is never held at once.
+
+    A file larger than ``max_bytes`` when it is opened is refused before any of it is read, and
+    one that grows past it while it is read is refused there: so whoever ``feed`` gives the bytes
+    to must keep nothing it was given if this raises. Raises OSError (FileNotFoundError,
+    NotRegularFileError, ...) or FileTooLargeError.
+    """
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise NotRegularFileError(f"{path.name} is not a regular file")
+        if info.st_size > max_bytes:
+            raise FileTooLargeError(f"{path.name} is larger than {max_bytes} bytes")
+        size = 0
+        while chunk := os.read(fd, min(chunk_bytes, max_bytes + 1 - size)):
+            size += len(chunk)
+            if size > max_bytes:
+                raise FileTooLargeError(f"{path.name} is larger than {max_bytes} bytes")
+            feed(chunk)
+    finally:
+        os.close(fd)
+
+
 def read_tail(path: Path, max_bytes: int) -> tuple[bytes, bool]:
     """The last ``max_bytes`` of the regular file at ``path``, and whether it began earlier.
 

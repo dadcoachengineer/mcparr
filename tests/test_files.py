@@ -18,6 +18,7 @@ from mcparr.files import (
     FoundFile,
     NotRegularFileError,
     TooManyEntriesError,
+    feed_regular,
     file_names,
     read_at,
     read_head,
@@ -37,6 +38,60 @@ def test_a_regular_file_up_to_the_cap(tmp_path: Path) -> None:
         read_regular(path, 9)
     os.symlink(path, tmp_path / "link")
     assert read_regular(tmp_path / "link", 10) == b"x" * 10
+
+
+def test_a_file_is_fed_in_pieces_up_to_the_cap(tmp_path: Path) -> None:
+    path = tmp_path / "f"
+    path.write_bytes(b"0123456789")
+    pieces: list[bytes] = []
+    feed_regular(path, 10, pieces.append, chunk_bytes=4)
+    assert pieces == [b"0123", b"4567", b"89"]
+    os.symlink(path, tmp_path / "link")
+    pieces.clear()
+    feed_regular(tmp_path / "link", 10, pieces.append, chunk_bytes=100)
+    assert pieces == [b"0123456789"]
+
+
+def test_a_file_over_the_cap_is_refused_before_any_of_it_is_fed(tmp_path: Path) -> None:
+    path = tmp_path / "f"
+    path.write_bytes(b"x" * 11)
+    pieces: list[bytes] = []
+    with pytest.raises(FileTooLargeError):
+        feed_regular(path, 10, pieces.append, chunk_bytes=4)
+    assert pieces == []
+
+
+def test_a_file_that_grows_past_the_cap_while_fed_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "f"
+    path.write_bytes(b"x" * 8)
+    pieces: list[bytes] = []
+
+    def grow(piece: bytes) -> None:
+        pieces.append(piece)
+        if len(pieces) == 1:
+            with path.open("ab") as more:
+                more.write(b"y" * 8)
+
+    with pytest.raises(FileTooLargeError):
+        feed_regular(path, 10, grow, chunk_bytes=4)
+    # The piece that went past the cap was not fed.
+    assert b"".join(pieces) == b"x" * 8
+
+
+@pytest.mark.parametrize("target", ["fifo", "/dev/zero", "folder", "missing"])
+def test_only_a_regular_file_is_fed(tmp_path: Path, target: str) -> None:
+    if target == "fifo":
+        os.mkfifo(tmp_path / "fifo")
+        path = tmp_path / "fifo"
+    elif target == "folder":
+        path = tmp_path
+    elif target == "missing":
+        path = tmp_path / "missing"
+    else:
+        path = tmp_path / "dev"
+        os.symlink(target, path)
+    with pytest.raises(OSError):  # noqa: PT011 - the platform picks the subclass
+        feed_regular(path, 10, lambda _: None, chunk_bytes=4)
 
 
 def test_a_fifo_is_refused_without_blocking(tmp_path: Path) -> None:
