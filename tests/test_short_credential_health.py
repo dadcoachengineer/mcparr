@@ -182,3 +182,28 @@ def test_an_old_stored_value_is_not_named_when_old_values_are_not_held(tmp_path:
     assert "2024" not in runtime.held_values()
     _, health = serve(tmp_path, runtime)
     assert short_warnings(health) == {}
+
+
+@pytest.mark.parametrize("until", [10**12, 10**18])
+def test_an_old_value_held_past_any_date_is_named_without_one(tmp_path: Path, until: int) -> None:
+    # A hand-edited credential file can hold a time no date shows: startup must not fail on it.
+    instance = {
+        "kind": "fakearr",
+        "name": "main",
+        "url": URL,
+        "credential": {"api_key": {"stored": True}},
+    }
+    load(tmp_path, [arr("main", "LONG_KEY")], ENV)
+    credentials = dataclasses.replace(
+        open_credential_file(tmp_path, create=False),
+        stored={"main": {"api_key": ENV["LONG_KEY"]}},
+        retired={"main": {"2024": until}},
+    )
+    save_credential_file(tmp_path, credentials)
+    runtime = load(tmp_path, [instance], ENV)
+    assert "2024" in runtime.held_values()
+    _, health = serve(tmp_path, runtime)
+    assert short_warnings(health) == {
+        "short-credential:main": f"instance main: an old credential value, still held, is short, "
+        f"{MASKED}"
+    }

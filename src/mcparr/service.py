@@ -467,17 +467,20 @@ class McpService:
         old = dict(self.runtime.changed.get(name, {}))
         if self.runtime.config.server.changed_credentials_held_days > 0:
             now = time.time()
+            # Checked now, not at load as for masking: one that ends in between masks unnamed
+            # until the next reload.
             for value, until in self.runtime.credentials.retired.get(name, {}).items():
                 if until > now:
                     old[value] = max(until, old.get(value, 0.0))
         ends = [until for value, until in old.items() if _short(value)]
         if not ends:
             return None
-        day = datetime.fromtimestamp(max(ends), UTC).date().isoformat()
-        return (
-            f"instance {name}: an old credential value, held until {day} (UTC), is short, "
-            f"{_MASKED_ON_ITS_OWN}"
-        )
+        try:
+            held = f"held until {datetime.fromtimestamp(max(ends), UTC).date().isoformat()} (UTC)"
+        except (OverflowError, ValueError, OSError):
+            # A time past what a date can show, from a hand-edited credential file.
+            held = "still held"
+        return f"instance {name}: an old credential value, {held}, is short, {_MASKED_ON_ITS_OWN}"
 
     @property
     def _held(self) -> HeldSecrets:

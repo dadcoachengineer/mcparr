@@ -167,9 +167,9 @@ Each must be proven by a test.
   An instance that holds a value shorter than 5 characters (a 4-digit PIN, say), now or as an old
   value still held, gets a health warning that names it, never the value (#134).
   Where MCParr cuts service text before the redactor runs, a held value the cut would split is
-  removed whole; where it rewrites service
-  text first (a path shortened to its last part, invisible characters removed), held values are
-  removed before it. Where a service cut it first (a log line Docker split into partial messages, a
+  removed whole; where it rewrites service text first (a path shortened to its last part,
+  invisible characters removed), held values are removed before it.
+  Where a service cut it first (a log line Docker split into partial messages, a
   health check's output Docker kept 4096 bytes of), MCParr joins the parts again, or removes the
   part of a held value left at the cut: any length at a cut it knows of, 3 characters or more at the
   start of the first log line of each stream in an answer, which may or may not go on from a line
