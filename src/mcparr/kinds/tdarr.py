@@ -463,7 +463,8 @@ def _slot_hour(start: str, end: str) -> int | None:
 
 def _slot_name(field: str, name: str) -> str:
     """A slot's name from Tdarr, for a note: untrusted, so short, redacted and fenced (R4, R5)."""
-    return fence(KIND, field, redact(one_line(name)), max_length=_SLOT_NAME_LENGTH)
+    # Only a name that is not empty is given, so text() never gives None here.
+    return text(KIND, field, name, max_length=_SLOT_NAME_LENGTH) or fence(KIND, field, "")
 
 
 def _unreadable(lead: str, why: str) -> str:
