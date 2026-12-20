@@ -4,6 +4,8 @@ reported beside the others."""
 from __future__ import annotations
 
 import json
+import logging
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +20,7 @@ from test_kind_openaudible_library import SENTINELS, book
 from mcparr.cli import tool_names
 from mcparr.kinds import KINDS
 from mcparr.kinds.calibreweb import CALIBREWEB
+from mcparr.kinds.common import fold
 from mcparr.kinds.kuma import KUMA
 from mcparr.kinds.openaudible import OPENAUDIBLE
 from mcparr.kinds.plex import PLEX
@@ -626,6 +629,82 @@ async def test_a_check_of_whether_to_search_that_fails_searches_the_instance(
     states = {s.service: s.state for s in output.sources}
     assert states == dict.fromkeys(states, "ok")
     assert [m.service for m in output.matches].count("openaudible") == 1
+
+
+async def test_an_unexpected_options_failure_is_logged_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    real = FakeContext.options
+
+    def options(self: FakeContext, instance: str) -> Any:
+        if instance == "oa":
+            raise RuntimeError("an unexpected failure")
+        return real(self, instance)
+
+    monkeypatch.setattr(FakeContext, "options", options)
+    with caplog.at_level(logging.WARNING):
+        output, _ = await run(
+            {"title": "voyage"}, {"oa": openaudible(tmp_path, [book()])}, oa=(OPENAUDIBLE, {})
+        )
+    [source] = [s for s in output.sources if s.service == "openaudible"]
+    assert (source.state, source.detail) == ("error", "unexpected response")
+    assert [r.levelno for r in caplog.records] == [logging.ERROR]
+
+
+# What fold gives, as it gave before combining marks were also dropped before decomposing: every
+# match in stack_find and the item tools depends on it.
+FOLDED = {
+    "Caf\u00e9": "cafe",
+    "e\u0301": "e",
+    "\u0345": "",
+    "\u1fb3": "\u03b1",
+    "\u1f8f": "\u03b1",
+    "\u0390": "\u03b9",
+    "\u0344": "",
+    "\u0f73": "",
+    "\u0f75\u0f81": "",
+    "\u00df": "ss",
+    "STRASSE": "strasse",
+    "\ufb01ne": "fine",
+    "\u0130stanbul": "istanbul",
+    "\u039f\u0394\u03a5\u03a3\u03a3\u0395\u0399\u0391\u03a3": (
+        "\u03bf\u03b4\u03c5\u03c3\u03c3\u03b5\u03b9\u03b1\u03c3"
+    ),
+    "\u03c2": "\u03c3",
+    "\ufdfa": (
+        "\u0635\u0644\u0649 \u0627\u0644\u0644\u0647 \u0639\u0644\u064a\u0647 "
+        "\u0648\u0633\u0644\u0645"
+    ),
+    "\u0149": "\u02bcn",
+    "\u01f0": "j",
+    "\u1e9b\u0323": "s",
+    "\u212b": "a",
+    "\u2126": "\u03c9",
+    "\u212a": "k",
+    "\u1100\u1161\u11a8\uac01": "\u1100\u1161\u11a8\u1100\u1161\u11a8",
+    "\u2460\u00bd": "11\u20442",
+    "\u0301\u0316" + "\u0344" * 3 + "\u0f73" * 3 + "a": "a",
+    "\uff21\uff22": "ab",
+}
+
+
+@pytest.mark.parametrize(("value", "folded"), list(FOLDED.items()))
+def test_fold_is_unchanged_on_tricky_text(value: str, folded: str) -> None:
+    assert fold(value) == folded
+
+
+def test_combining_marks_never_reach_the_decomposition(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A long run of them out of canonical order would cost a quadratic reordering (#312).
+    decomposed: list[str] = []
+    real = unicodedata.normalize
+
+    def normalize(form: Any, value: str) -> str:
+        decomposed.append(value)
+        return real(form, value)
+
+    monkeypatch.setattr(unicodedata, "normalize", normalize)
+    assert fold("\u0344" * 50 + "Caf\u00e9" + "\u0301\u0316" * 50) == "cafe"
+    assert decomposed == ["Caf\u00e9"]
 
 
 def test_the_description_says_what_is_kept_of_an_audiobook() -> None:

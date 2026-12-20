@@ -20,15 +20,22 @@ heading to the next, as the notes of that version's GitHub Release.
   a `books.json` with more than 50,000 books, or with more title text than a search folds (3,000,000
   characters, each title's counted before and after folding), as one it did not search, and stops
   reading it there. It also matches the first 300 characters of a title (as much as it shows)
-  instead of 1,000. A library of 4,800 books with 300-character titles, about what 32 MiB holds at
-  one install's size per book, is searched. On crafted 32 MiB files with no real book, on one fast
-  machine, a search that took 10.6 s (`[0,0,...]`), 5.5 s (`[{},{},...]`), 9.1 s (titles of 300
-  U+FDFA, which never match) or 4.2 s (titles of 300 combining marks out of order) now stops in 0.03
-  s, 0.03 s, 0.13 s and 1.0 s. A file that does not parse now says it "could not be read as
-  OpenAudible's library (it may have been saving); try again", as a read during OpenAudible's
-  in-place save can end that way, not that it "is not OpenAudible's". OpenAudible options that
-  cannot be used no longer fail the whole `stack_find` call: that instance's source says its options
-  cannot be used ([#312](https://github.com/dadcoachengineer/mcparr/issues/312)).
+  instead of 1,000. Matching titles, in every tool that does, now drops combining marks before
+  decomposing a title as well as after: the result is the same for every code point and for 250,000
+  mixed strings (checked on Unicode 15.0, 15.1 and 16.0), so a run of combining marks out of order
+  no longer costs a quadratic reordering (characters that decompose into marks, such as U+0F73,
+  still do, and the budget bounds them). A library of 4,800 books with 300-character titles, about
+  what 32 MiB holds at one install's size per book, is searched, and a generated library of 4,700
+  books (31.9 MiB, titles of 68 characters on average) uses a fifth of the budget and is searched in
+  0.14 s. On crafted 32 MiB files with no real book, on one fast machine, a search that took 10.3 s
+  (`[0,0,...]`), 5.4 s (`[{},{},...]`), 8.7 s (titles of 300 U+FDFA, which never match), 4.1 s
+  (titles of 300 combining marks out of order), 8.8 s (titles of U+0344 and U+0F73, each two marks
+  out of order) or 3.6 s (titles of 300 U+0F73) now stops in 0.03 s, 0.04 s, 0.14 s, 0.09 s, 0.46 s
+  and 1.1 s. A file that does not parse now says it "could not be read as OpenAudible's library (it
+  may have been saving); try again", as a read during OpenAudible's in-place save can end that way,
+  not that it "is not OpenAudible's". OpenAudible options that cannot be used no longer fail the
+  whole `stack_find` call: that instance's source says its options cannot be used
+  ([#312](https://github.com/dadcoachengineer/mcparr/issues/312)).
 - **`tdarr_queue` says when a library's schedule is always on:** a library whose schedule is on in
   every hour of the week had a correct schedule (`off_slots: 0`, `on_now: true`) but nothing about
   it in its line of text, so a reader couldn't tell whether the schedule was read at all. The line

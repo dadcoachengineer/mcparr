@@ -79,8 +79,9 @@ MAX_TITLE: Final = 300
 # The most title text a search folds, counted as the characters each title has before and after
 # folding. A library of real books that fits in LIBRARY_BYTES folds less (one install's books took
 # about 7 KB each, so 32 MiB holds about 4,800, or 2.9 million even if every title is 300 ASCII
-# characters long). At the slowest rate measured, about 320 ns a character for combining marks
-# that must be reordered, this bounds the folding at about a second.
+# characters long). The slowest title text measured folds at about 350 ns a character: U+0F73,
+# which decomposes into two combining marks that must be reordered. 32 MiB of it stops at this
+# budget after 1.1 s on one fast machine.
 MAX_FOLDED: Final = 3_000_000
 # A message longer than this is none of the kinds MCParr reads: those are a line or two.
 _MAX_MESSAGE: Final = 16 * 1024
