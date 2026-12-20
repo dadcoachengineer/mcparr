@@ -28,7 +28,6 @@ from mcparr.kinds.calibreweb import CALIBREWEB, REQUESTS
 from mcparr.logins import LoginLocks
 from mcparr.outbound.client import (
     DEFAULT_MAX_RESPONSE_BYTES,
-    ResponseTooLarge,
     ServiceClient,
     ServiceError,
 )
@@ -308,7 +307,7 @@ async def test_recent_books_are_projected_without_comments_tags_or_links() -> No
         assert secret not in out, secret
     assert (
         output.text().splitlines()[0]
-        == "calibreweb main: 2 of 2 books in the feed, 120 in the library"
+        == "calibreweb main: 2 of 2 books on the feed's first page, 120 in the library"
     )
 
 
@@ -317,20 +316,32 @@ async def test_recent_is_cut_to_the_limit_and_marks_a_next_page() -> None:
     output, _ = await call(CALIBREWEB, "calibreweb_recent", answers(**{RECENT: page}), {"limit": 3})
     assert isinstance(output, cw.Recent)
     assert (output.total, output.returned, output.truncated) == (5, 3, True)
+    head = "calibreweb main: 3 of 5 books on the feed's first page, 120 in the library"
+    assert output.text().splitlines()[0] == head
+
+
+FIRST_PAGE = "calibreweb main: 2 of 2 books on the feed's first page"
 
 
 @pytest.mark.parametrize(
-    ("page", "books", "truncated"),
+    ("page", "books", "truncated", "head"),
     [
-        (feed(FIRST, SECOND), 2, False),  # the whole library
-        (feed(FIRST, SECOND, next_page=True), 2, True),  # a count below what Calibre-Web has
-        (feed(FIRST, SECOND), None, False),  # no count
+        (feed(FIRST, SECOND), 2, False, f"{FIRST_PAGE}, 2 in the library"),  # the whole library
+        # A count below what Calibre-Web has: the next page says so.
+        (
+            feed(FIRST, SECOND, next_page=True),
+            2,
+            True,
+            f"{FIRST_PAGE}, 2 in the library; the feed has more",
+        ),
+        (feed(FIRST, SECOND, next_page=True), None, True, f"{FIRST_PAGE}; the feed has more"),
+        (feed(FIRST, SECOND), None, False, FIRST_PAGE),  # no count
         # #70: a restricted user sees every book the feed holds for them, of a larger library.
-        (feed(FIRST, SECOND), 120, False),
+        (feed(FIRST, SECOND), 120, False, f"{FIRST_PAGE}, 120 in the library"),
     ],
 )
 async def test_only_the_feed_says_whether_books_were_left_out(
-    page: bytes, books: int | None, truncated: bool
+    page: bytes, books: int | None, truncated: bool, head: str
 ) -> None:
     output, _ = await call(
         CALIBREWEB,
@@ -340,8 +351,7 @@ async def test_only_the_feed_says_whether_books_were_left_out(
     assert isinstance(output, cw.Recent)
     assert (output.total, output.returned, output.truncated) == (2, 2, truncated)
     assert output.library_total == books
-    head = output.text().splitlines()[0]
-    assert head.endswith("books in the feed" if books is None else f", {books} in the library")
+    assert output.text().splitlines()[0] == head
 
 
 # --- calibreweb_find ---------------------------------------------------------------------------
@@ -352,8 +362,16 @@ async def test_a_feed_over_the_kind_cap_is_refused() -> None:
     assert CALIBREWEB.max_response_bytes == cw.MAX_FEED_BYTES < DEFAULT_MAX_RESPONSE_BYTES
     big = feed(entry(extra=f"<padding>{'x' * cw.MAX_FEED_BYTES}</padding>"))
     assert len(big) < DEFAULT_MAX_RESPONSE_BYTES
-    with pytest.raises(ResponseTooLarge):
+    with pytest.raises(ToolError) as found:
         await call(CALIBREWEB, "calibreweb_find", answers(**{SEARCH: big}), {"words": "x"})
+    assert str(found.value) == (
+        "calibreweb instance 'main': too many books match; use more specific words"
+    )
+    with pytest.raises(ToolError) as recent:
+        await call(CALIBREWEB, "calibreweb_recent", answers(**{RECENT: big}))
+    assert str(recent.value) == (
+        "calibreweb instance 'main': its newest books' feed is larger than MCParr reads (4 MiB)"
+    )
 
 
 async def test_search_sends_only_the_query() -> None:
@@ -560,17 +578,17 @@ async def test_a_download_link_with_a_query_or_fragment_before_it_is_ignored(pre
 async def test_a_time_with_no_offset_is_utc_whatever_the_local_zone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    with monkeypatch.context() as zone:
-        zone.setenv("TZ", "America/New_York")
-        time.tzset()
-        try:
+    try:
+        with monkeypatch.context() as zone:
+            zone.setenv("TZ", "America/New_York")
+            time.tzset()
             naive = entry(updated="2026-12-10T08:00:00")
             output, _ = await call(
                 CALIBREWEB, "calibreweb_find", answers(**{SEARCH: feed(naive)}), {"words": "x"}
             )
-        finally:
-            zone.undo()
-            time.tzset()
+    finally:
+        # Once the context has put TZ back.
+        time.tzset()
     assert isinstance(output, cw.Books)
     assert output.books[0].updated == "2026-12-10T08:00:00Z"
 

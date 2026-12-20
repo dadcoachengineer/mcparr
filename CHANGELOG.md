@@ -22,6 +22,19 @@ heading to the next, as the notes of that version's GitHub Release.
 - **`tdarr_failed` answers when Tdarr is slow:** instead of timing out, it returns the files it
   read, and counts those whose job reports it had no time to read in `reports_unavailable`
   ([#65](https://github.com/dadcoachengineer/mcparr/issues/65)).
+- **Calibre-Web: `calibreweb_recent` counts what the feed shows:** `total` now counts the feed's
+  first page, and `truncated` comes from the feed alone, so a user who may see only part of the
+  library is no longer told books were left out when every book they may see came back. The
+  library's book count, which ignores what a user may see, moves to a new field,
+  `library_total`. Calibre-Web answers over 4 MiB are refused, since parsing one takes many times
+  its size in memory; a search that matches too many books says to use more specific words
+  ([#70](https://github.com/dadcoachengineer/mcparr/issues/70)).
+- **File reads: a folder is checked as a folder:** the interface's Test refuses a file where a
+  folder is needed, such as Calibre-Web Automated's ingest folder or Recyclarr's logs folder,
+  instead of passing it and leaving the tool to fail. The ingest walk no longer follows a
+  subfolder swapped for a link after it was listed, and an entry it cannot look at marks the
+  listing incomplete instead of failing it or being left out unsaid
+  ([#72](https://github.com/dadcoachengineer/mcparr/issues/72)).
 
 ## 0.4.0
 

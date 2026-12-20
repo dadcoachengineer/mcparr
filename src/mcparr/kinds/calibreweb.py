@@ -71,7 +71,7 @@ from mcparr.kinds.common import (
     when,
     whole,
 )
-from mcparr.outbound.client import ServiceClient
+from mcparr.outbound.client import ResponseTooLarge, ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.tools.registry import (
     FREE_TEXT,
@@ -235,6 +235,13 @@ async def _feed(
     client = context.client(instance)
     try:
         response = await client.send(rule, query=query)
+    except ResponseTooLarge:
+        # Nothing of the feed is returned: it is not read past MAX_FEED_BYTES (#70).
+        why = "too many books match; use more specific words"
+        if rule != "search":
+            cap = MAX_FEED_BYTES // 2**20
+            why = f"its newest books' feed is larger than MCParr reads ({cap} MiB)"
+        raise ToolError(f"{KIND} instance {instance!r}: {why}") from None
     finally:
         await client.aclose()
     try:
@@ -294,15 +301,22 @@ def _has_next(root: Element) -> bool:
 
 class Recent(Books):
     total: int = Field(description="How many books the first page of the feed holds")
+    truncated: bool = Field(
+        description="True if books of the first page were left out, or the feed has more pages"
+    )
     library_total: int | None = Field(
         description="How many books Calibre-Web's library holds, from its stats, which do not "
         "apply the user's visibility limits: a restricted user may see fewer"
     )
 
     def _head(self) -> str:
-        head = f"{KIND} {self.instance}: {self.returned} of {self.total} books in the feed"
+        head = f"{KIND} {self.instance}: {self.returned} of {self.total} books"
+        head += " on the feed's first page"
         if self.library_total is not None:
             head += f", {self.library_total} in the library"
+        # Every book of the first page was returned, so only a next page can have left some out.
+        if self.truncated and self.returned == self.total:
+            head += "; the feed has more"
         return head
 
 

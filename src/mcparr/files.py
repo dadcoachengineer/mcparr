@@ -167,12 +167,12 @@ def walk_files(folder: Path, max_depth: int, max_entries: int) -> tuple[list[Fou
     """The regular files under ``folder`` and up to ``max_depth`` subfolders down, and whether
     every entry was seen.
 
-    No link is followed, to a file or a folder: each subfolder is opened from its parent's open
-    descriptor and refused if it is a link, even one swapped in after it was listed. The walk stops
-    after ``max_entries`` entries of any kind. A subfolder deeper than ``max_depth`` or one that
-    cannot be read is left out, and so is an entry whose type cannot be told; each makes the
-    listing incomplete. An entry that goes before it is looked at is left out too. Raises OSError
-    if ``folder`` itself cannot be listed.
+    ``folder`` is opened as given, and no link under it is followed, to a file or a folder: each
+    subfolder is opened from its parent's open descriptor and refused if it is a link, even one
+    swapped in after it was listed. The walk stops after ``max_entries`` entries of any kind. A
+    subfolder deeper than ``max_depth`` or one that cannot be read is left out, and so is an entry
+    whose type or size cannot be told; each makes the listing incomplete. An entry that goes before
+    it is looked at is left out too. Raises OSError if ``folder`` itself cannot be listed.
     """
     found: list[FoundFile] = []
     complete = True
@@ -203,12 +203,17 @@ def walk_files(folder: Path, max_depth: int, max_entries: int) -> tuple[list[Fou
                 elif is_file:
                     try:
                         info = entry.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
                     except OSError:
+                        complete = False
                         continue
                     found.append(FoundFile((*where, entry.name), info.st_size, info.st_mtime))
         for name in folders:
             try:
                 child = os.open(name, _SUBFOLDER, dir_fd=fd)
+            except FileNotFoundError:
+                continue
             except OSError:
                 complete = False
                 continue

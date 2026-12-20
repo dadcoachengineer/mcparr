@@ -242,6 +242,71 @@ def test_a_file_removed_during_a_walk_is_left_out(
     assert [f.parts for f in found] == [("kept.epub",)]
 
 
+class _Unstatable:
+    """A regular file whose stat fails, as in a folder that can be read but not searched."""
+
+    name = "odd.epub"
+    path = "/nowhere/odd.epub"
+
+    def __init__(self, error: type[OSError]) -> None:
+        self.error = error
+
+    def is_dir(self, *, follow_symlinks: bool) -> bool:
+        return False
+
+    def is_file(self, *, follow_symlinks: bool) -> bool:
+        return True
+
+    def stat(self, *, follow_symlinks: bool) -> os.stat_result:
+        raise self.error(self.path)
+
+
+@pytest.mark.parametrize(
+    ("error", "complete"),
+    [(PermissionError, False), (FileNotFoundError, True)],  # a file gone is no loss
+)
+def test_a_file_whose_size_cannot_be_told_makes_the_walk_incomplete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[OSError], complete: bool
+) -> None:
+    # R6: a file left out for an error is not reported as a complete listing.
+    (tmp_path / "kept.epub").write_bytes(b"x")
+    real = os.scandir
+
+    @contextlib.contextmanager
+    def scandir(path: str) -> Iterator[list[object]]:
+        with real(path) as entries:
+            yield [_Unstatable(error), *entries]
+
+    monkeypatch.setattr("mcparr.files.os.scandir", scandir)
+    found, seen_all = walk_files(tmp_path, 8, 100)
+    assert seen_all is complete
+    assert [f.parts for f in found] == [("kept.epub",)]
+
+
+def test_a_subfolder_removed_after_it_is_listed_is_left_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As a file that goes before it is looked at: nothing was there to list.
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "kept.epub").write_bytes(b"x")
+    real = os.scandir
+    removed: list[bool] = []
+
+    @contextlib.contextmanager
+    def scandir(path: str) -> Iterator[list[os.DirEntry[str]]]:
+        with real(path) as entries:
+            yield list(entries)
+        if not removed:
+            removed.append(True)
+            (tmp_path / "sub").rmdir()
+
+    monkeypatch.setattr("mcparr.files.os.scandir", scandir)
+    found, complete = walk_files(tmp_path, 8, 100)
+    assert removed
+    assert complete
+    assert [f.parts for f in found] == [("kept.epub",)]
+
+
 def test_a_subfolder_swapped_for_a_link_after_it_is_listed_is_not_followed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
