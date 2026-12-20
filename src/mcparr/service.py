@@ -96,7 +96,8 @@ def _short(value: str) -> bool:
 
 
 def _current_values(runtime: Runtime) -> frozenset[str]:
-    """Every value an instance has now, without the old values still held (#281)."""
+    """Every value an instance has now: saved or disabled instance values, not old values of
+    changed credentials or retired file values (#281)."""
     return frozenset(value for values in runtime.held_by_instance.values() for value in values)
 
 

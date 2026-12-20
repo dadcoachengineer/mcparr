@@ -245,6 +245,8 @@ def _report_failed(records: list[Record], cut: bool) -> bool:
     reported as failed too, as its first line cannot be seen.
     """
     end = len(records)
+    # A blank record matches _BORDER too, and is passed over on purpose: it holds no message, and
+    # passing over it can only bring a Report Error before it into reach.
     while end > 0 and _BORDER.fullmatch(records[end - 1].message) is not None:
         end -= 1
     if end == 0:

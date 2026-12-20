@@ -80,6 +80,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Final, Literal
@@ -315,6 +316,7 @@ def _instances(records: list[_Line]) -> dict[str, _Instance]:
     """Each instance's records: those scoped with its name, and (v7) the unscoped records after
     its unscoped ``Processing`` record."""
     found: dict[str, _Instance] = {}
+    sizes: list[int] = []
     current: _Instance | None = None
     for record in records:
         processing = _PROCESSING.fullmatch(record.message)
@@ -324,11 +326,13 @@ def _instances(records: list[_Line]) -> dict[str, _Instance]:
                 "sonarr" if processing.group("service") == "Sonarr" else "radarr"
             )
             instance = found.setdefault(name, _Instance(name, service))
+            if len(name) not in sizes:
+                sizes = sorted([*sizes, len(name)], reverse=True)
             # An unscoped Processing (v7) owns the unscoped records after it; a scoped one (v8,
             # v9) owns only its scoped records.
             current = instance if processing.group("scope") is None else None
             continue
-        owner, message = _owner(record.message, found, current)
+        owner, message = _owner(record.message, found, sizes, current)
         if owner is None:
             continue
         if record.level in ("ERR", "FTL"):
@@ -340,13 +344,22 @@ def _instances(records: list[_Line]) -> dict[str, _Instance]:
     return found
 
 
+def _sizes(names: Iterable[str]) -> list[int]:
+    """The lengths of the names, longest first. Of the names of one length, only one can stand at
+    a given place in a message, so trying each length, longest first, finds the longest name there
+    in time set by the lengths (a name has at most 100 characters), not by how many names there
+    are (#275)."""
+    return sorted({len(name) for name in names}, reverse=True)
+
+
 def _owner(
-    message: str, found: dict[str, _Instance], current: _Instance | None
+    message: str, found: dict[str, _Instance], sizes: list[int], current: _Instance | None
 ) -> tuple[_Instance | None, str]:
-    """The instance a record belongs to, and its message without the instance's scope."""
-    for name, instance in sorted(found.items(), key=lambda item: -len(item[0])):
-        if message.startswith(f"{name}: "):
-            return instance, message[len(name) + 2 :]
+    """The instance a record belongs to, and its message without the instance's scope. ``sizes``
+    is :func:`_sizes` of ``found``."""
+    for size in sizes:
+        if message.startswith(": ", size) and (instance := found.get(message[:size])) is not None:
+            return instance, message[size + 2 :]
     return current, message
 
 
@@ -435,6 +448,7 @@ def parse_server(content: bytes, cut: bool) -> Sync | None:
     last = at if job is not None else at + 1
     live = records[first:last]
     instances = _instances(live)
+    sizes = _sizes(instances)
     # A job's own problems are those scoped with an instance's name, every unscoped fault record
     # from the end of the job before to its end (ServerSyncFaultReporter.cs, SyncJobRunner.cs and
     # SyncOrchestrator.cs at v9.1.0: an instance's fault can come before its Processing record or
@@ -443,7 +457,7 @@ def parse_server(content: bytes, cut: bool) -> Sync | None:
     picked = [
         (i, records[i])
         for i in range(since, last)
-        if (first <= i and _owner(records[i].message, instances, None)[0] is not None)
+        if (first <= i and _owner(records[i].message, instances, sizes, None)[0] is not None)
         or _FAULT.fullmatch(records[i].message)
     ]
     if job is None and all(i != at for i, _ in picked):
@@ -463,22 +477,32 @@ def parse_server(content: bytes, cut: bool) -> Sync | None:
     )
 
 
-def _credit(instances: dict[str, _Instance], record: _Line) -> None:
-    """Count a result record that names an instance (SyncResultLogger.cs) as that instance's."""
-    for name in sorted(instances, key=len, reverse=True):
-        if record.message.startswith(
-            (
-                f"Sync instance {name} stopped with ",
-                f"Sync instance {name} completed with fault ",
-                f"Planning outcome for {name}: ",
-                f"Pipeline outcome for {name}/",
-            )
-        ):
-            if record.level == "WRN":
-                instances[name].warnings += 1
-            else:
-                instances[name].errors += 1
-            return
+# The shapes of a result record that names an instance (SyncResultLogger.cs): the text before
+# the name, and the texts that can follow it.
+_CREDITED: Final = (
+    ("Sync instance ", (" stopped with ", " completed with fault ")),
+    ("Planning outcome for ", (": ",)),
+    ("Pipeline outcome for ", ("/",)),
+)
+
+
+def _credit(instances: dict[str, _Instance], sizes: list[int], record: _Line) -> None:
+    """Count a result record that names an instance as that instance's: the longest name it holds
+    in one of the shapes. ``sizes`` is :func:`_sizes` of ``instances``."""
+    message = record.message
+    for size in sizes:
+        for head, tails in _CREDITED:
+            end = len(head) + size
+            if (
+                message.startswith(head)
+                and message.startswith(tails, end)
+                and (instance := instances.get(message[len(head) : end])) is not None
+            ):
+                if record.level == "WRN":
+                    instance.warnings += 1
+                else:
+                    instance.errors += 1
+                return
 
 
 def _results(
@@ -517,17 +541,12 @@ def _results(
     for record in results:
         if (m := status.fullmatch(record.message)) is not None:
             services[m.group(1)] = "sonarr" if m.group(2) == "Sonarr" else "radarr"
-    for record in results:
-        if (m := faulted.fullmatch(record.message)) is None:
-            continue
-        name, ref = m.group(1), m.group(2)
-        if (
-            name not in instances
-            and name in services
-            and ref in seen
-            and not any(r.message.startswith(f"{name}: ") for r in records[since:at])
-        ):
+    faults = [m.groups() for r in results if (m := faulted.fullmatch(r.message)) is not None]
+    scoped = _scopes(records[since:at]) if faults else set()
+    for name, ref in faults:
+        if name not in instances and name in services and ref in seen and name not in scoped:
             instances[name] = _Instance(name, services[name])
+    sizes = _sizes(instances)
     after: list[_Line] = []
     for record in results:
         if (m := status.fullmatch(record.message)) is not None:
@@ -542,13 +561,25 @@ def _results(
             ref = found.group(1) if found is not None else None
             if ref is not None and ref in seen:
                 # Its record is counted already: only the instance it names is credited.
-                _credit(instances, record)
+                _credit(instances, sizes, record)
                 continue
             if ref is not None:
                 seen.add(ref)
-            _credit(instances, record)
+            _credit(instances, sizes, record)
             after.append(record)
     return after
+
+
+def _scopes(records: list[_Line]) -> set[str]:
+    """Every name, of at most 100 characters, that a record could be scoped with: each part of
+    its message before a ": "."""
+    found: set[str] = set()
+    for record in records:
+        at = record.message.find(": ", 1, 102)
+        while at != -1:
+            found.add(record.message[:at])
+            at = record.message.find(": ", at + 1, 102)
+    return found
 
 
 def parse_cli(content: bytes, cut: bool, began: dt.datetime) -> Sync | None:

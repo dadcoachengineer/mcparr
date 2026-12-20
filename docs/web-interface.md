@@ -55,11 +55,11 @@ The Instances page edits `config.yaml` and the credential file for you.
   password, or a reverse proxy or a host check that refused it. Then click **Send one login again**
   under the result and give your password. MCParr sends one login, and forgets the rejection
   only if that login succeeds. If the app rejects it, bans the address or doesn't answer, or the
-  retry is cut off, the credential stays withheld. Two retries sent at once send one login,
-  unless the first succeeds: then the second logs in too, with the password that just worked. A
-  retry sent while another's login is still unanswered is withheld if that login is rejected,
-  sends its own if that login ends with a ban, an error or no answer, and logs in too if it
-  succeeds. A new credential needs no retry.
+  retry is cut off before the login is accepted, the credential stays withheld. Two retries sent at
+  once send one login, unless the first succeeds: then the second logs in too, with the password
+  that just worked. A retry sent while another's login is still unanswered is withheld if that login
+  is rejected, sends its own if that login ends with a ban, an error or no answer, and logs in too
+  if it succeeds. A new credential needs no retry.
 - Some apps have options below their credentials, such as a folder to read or the time zone of
   Tdarr's server clock. [Services](services.md) says what each one is for.
 - **Show advanced** (remembered in the browser) lets you choose where each credential comes from:
@@ -80,10 +80,12 @@ variable or a file is held in memory only, so a restart (an upgrade, say) ends i
 are never sent to an app. Deleting an instance drops its old values at once.
 
 **Tested credentials.** A credential that **Test** uses and no instance has now (one you typed in
-and never saved, say) is removed from every answer for the same number of days from the Test,
-because the app may have logged it (#281). It is held in the memory of the server process only and
-never written down, so a restart ends its hold, and a `mcparr --stdio` process on the same data
-directory doesn't hold it. MCParr holds the last 32 values tested this way.
+and never saved, say, or the old value of a changed credential) is removed from every answer for the
+same number of days from the Test, because the app may have logged it (#281). So an old value that a
+Test uses is held from that Test on, even when its own hold would end sooner. It is held in the
+memory of the server process only and never written down, so a restart ends its hold, and a
+`mcparr --stdio` process on the same data directory doesn't hold it. MCParr holds the last 32 values
+tested this way.
 
 ## Tools and Activity
 

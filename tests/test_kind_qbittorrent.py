@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 from typing import Any
 
 import httpx
@@ -269,6 +270,22 @@ async def test_a_malformed_key_is_warned_of_once_however_often_a_client_is_built
             credentials={"api_key": "fake-api-key-other"},
         )
     assert caplog.text.count("api_key is not sent") == 2
+
+
+def test_the_warning_is_remembered_without_the_key(caplog: pytest.LogCaptureFixture) -> None:
+    # A malformed key is a credential: what the warning's cache keeps of it is an HMAC.
+    key = "fake-api-key-not-kept"
+    with caplog.at_level("WARNING"):
+        for _ in range(2):
+            assert qb.headers({"api_key": key}) == {}
+    assert caplog.text.count("api_key is not sent") == 1
+    [cache] = [
+        r
+        for r in gc.get_referents(qb._warn_malformed)
+        if isinstance(r, dict) and r is not qb._warn_malformed.__dict__
+    ]
+    assert len(cache) == 1
+    assert key not in repr(list(cache))
 
 
 @pytest.mark.parametrize(
