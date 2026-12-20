@@ -1003,12 +1003,16 @@ def test_a_network_value_that_0_4_1_hid_is_not_shown() -> None:
     assert found == ["<<untrusted:autobrr.network.error>>[REDACTED]=[REDACTED]<</>>"]
 
 
-def test_a_short_network_value_shown_once_decoded_is_not_shown() -> None:
-    # #212 review, round 8: "%50V" reads "PV", a network value, as a word once the run before it is
-    # masked; f2c9936 left it glued to that run. No run shows that f2c9936 did not, so only the
-    # value check, on the text as written and percent-decoded, finds it.
+@pytest.mark.parametrize(
+    ("secrets", "held"), [(["Fy1c7H3SK", "PV", "Grg"], []), (["Fy1c7H3SK"], ["PV"])]
+)
+def test_a_short_value_shown_once_decoded_is_not_shown(secrets: list[str], held: list[str]) -> None:
+    # #212 review, round 8: "%50V" reads "PV", a network or a held value, as a word once the run
+    # before it is masked; f2c9936 left it glued to that run. No run shows that f2c9936 did not,
+    # so only the value check, on the text as written and percent-decoded, finds it.
     text = "574b5d689c0f8975fb1e74bf562294bbd74d4PV[REDACTED]CbpV%50V+z_c%40lab."
-    found = ab._errors("network.error", [text], ["Fy1c7H3SK", "PV", "Grg"])
+    with holding(HeldSecrets(held)):
+        found = ab._errors("network.error", [text], secrets)
     assert found == [
         "<<untrusted:autobrr.network.error>>[REDACTED][REDACTED]CbpV%50V+z_c%40lab.<</>>"
     ]
