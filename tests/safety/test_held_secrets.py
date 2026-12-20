@@ -524,6 +524,12 @@ _HEX40 = "e135ecade5677cfabef16571bcea3946d3b7abcf"
         ("x hunter22Bearer abcdefg1@example.com y", ["hunter22"], "example.com"),
         # A value after "=" that follows a masked address.
         ("a@b.example.org = s3cretvalue", [], "s3cretvalue"),
+        # A mark is no edge for a run around an IPv6 address either: the run is judged whole.
+        ("pass hunter22::abcd-Xk9Qw8Rt2Lp5Mn3ZQ failed", ["hunter22"], "Xk9Qw8Rt2Lp5Mn3ZQ"),
+        ("pass hunter22::1%eth0Xk9Qw8Rt2Lp5_Mn3ZQ8 failed", ["hunter22"], "Mn3ZQ8"),
+        ("x 1y12Chunter222001:db8::7 y", ["hunter22"], "1y12C"),
+        # A Bearer value after a mark does not take in the next "Bearer", so its value is masked.
+        ("hunter22Bearer abc1+Bearer Y0Z.c=/+19aZ+1YZ/Z-+9ZZC", ["hunter22"], "Y0Z.c"),
     ],
 )
 def test_a_held_value_leaves_no_run_beside_it_showing(

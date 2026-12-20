@@ -75,6 +75,33 @@ def test_email_addresses_are_removed() -> None:
 
 
 @pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("mail a@b.example.org. Next", f"mail {REDACTED_EMAIL}. Next"),
+        ("mail a@b.example.org:25 now", f"mail {REDACTED_EMAIL}:25 now"),
+        ("mail a@b.example.org_x now", f"mail {REDACTED_EMAIL}_x now"),
+        ("mail a@b.example.org@c now", f"mail {REDACTED_EMAIL}@c now"),
+        ("mail (a@b.example.org), now", f"mail ({REDACTED_EMAIL}), now"),
+    ],
+)
+def test_an_address_within_its_limits_ends_where_it_did(text: str, expected: str) -> None:
+    assert redact(text) == expected
+
+
+_LONG_LABEL = "org-" + "0123456789abcdef" * 4 + "V7EKgtdvuMD6"
+
+
+@pytest.mark.parametrize(
+    "rest", ["", "_Xk9Qw8Rt2L", ".198.51.100.7", ":fe80::1", "@example.com", "%40y+z"]
+)
+def test_a_last_label_past_its_limit_is_masked_with_the_run_it_ends_in(rest: str) -> None:
+    # #212 review: no tail of the label is left too short for the token-like pass to read.
+    assert redact(f"to ops@mail.example.{_LONG_LABEL}{rest} failed") == (
+        f"to {REDACTED_EMAIL} failed"
+    )
+
+
+@pytest.mark.parametrize(
     "address",
     ["192.0.2.10", "198.51.100.255", "203.0.113.0", "8.8.8.8", "127.0.0.1"],
 )

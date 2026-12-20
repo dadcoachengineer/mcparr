@@ -252,11 +252,7 @@ _SECRET_PARAM: Final = re.compile(
 # A bearer credential anywhere in text, keyed or not. Unkeyed, the word "bearer" is also plain
 # English ("Bearer authentication failed"), so the value must look like a credential: a digit, a
 # symbol between letters, base64 padding, or 24 or more letters.
-_BEARER: Final = re.compile(
-    # After a held value's mark too, which is an edge as the marker it becomes is (#212); there
-    # not into an "@", an email address the email pattern masks whole.
-    rf"(?i)(?:(?<![A-Za-z0-9_-])|(?<={HELD_MARK})"
-    rf"(?!bearer[ \t]{{1,64}}[A-Za-z0-9._~+/=-]{{0,4096}}+@))(bearer[ \t]{{1,64}})"
+_BEARER_VALUE: Final = (
     r"(?=[A-Za-z._~+/=-]{0,4096}[0-9]"
     r"|[A-Za-z0-9]{1,4096}[._~+/]{1,64}[A-Za-z0-9]"
     r"|[A-Za-z0-9+/]{7,4096}={1,3}(?![A-Za-z0-9_~+/=-])"
@@ -265,6 +261,15 @@ _BEARER: Final = re.compile(
     # a value that runs into an "@", an email address the email pattern masks whole.
     rf"|(?![A-Za-z0-9._~+/=-]{{0,4096}}+@)[A-Za-z0-9._~+/=-]{{0,4096}}{HELD_MARK})"
     r"[A-Za-z0-9._~+/=-]{8,4096}"
+)
+_BEARER: Final = re.compile(rf"(?i)(?<![A-Za-z0-9_-])(bearer[ \t]{{1,64}}){_BEARER_VALUE}")
+# Run after _BEARER, on what it left: a "Bearer" right after a held value's mark, which is an edge
+# as the marker it becomes is (#212). So it can only remove more. Not one whose value runs into an
+# address the email pattern masks whole, which runs after it and would otherwise read the marker.
+_BEARER_AT_MARK: Final = re.compile(
+    rf"(?i)(?<={HELD_MARK})"
+    r"(?!bearer[ \t]{1,64}[A-Za-z0-9._~+/=-]{0,4096}+@[A-Za-z0-9-]++\.[A-Za-z0-9])"
+    rf"(bearer[ \t]{{1,64}}){_BEARER_VALUE}"
 )
 # Run last, on text every other pass has redacted: a value after a marker and an "=" is redacted
 # too. A scheme word can take a key's name as its value (in ``auth=Token token = x`` the value is
@@ -280,15 +285,22 @@ _AFTER_MARKER: Final = re.compile(
 _EMAIL: Final = re.compile(
     rf"(?<![A-Za-z0-9._%+-]){mark_room('A-Za-z0-9._%+-', 1, 64)}@"
     rf"{mark_room('A-Za-z0-9-', 1, 63)}(?:\.{mark_room('A-Za-z0-9-', 1, 63)}){{1,8}}"
+    # A last label longer than its limit is masked to its end, with the run it ends in, so no
+    # tail of it is left for a later pass to read too short (#212). Any other address ends as is.
+    r"(?:(?=[A-Za-z0-9-])[A-Za-z0-9_.:%+@-]*+)?"
 )
-# A held value's mark (see HELD_MARK) is an edge for an address beside it, as the marker it
-# becomes is (#212). Not for a hex run: one beside a mark is judged with its whole run by the
-# token-like pass, so the mark cannot split a longer run (see _token_like).
-_IPV6: Final = re.compile(
-    rf"(?:(?<![0-9A-Za-z:.])|(?<={HELD_MARK}))("
+_IPV6_CORE: Final = (
     r"(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}"
     r"|(?:[0-9A-Fa-f]{0,4}:){2,6}\d{1,3}(?:\.\d{1,3}){3}"
-    r")(?:%[0-9A-Za-z]{1,16})?"
+)
+_IPV6: Final = re.compile(
+    rf"(?<![0-9A-Za-z:.])({_IPV6_CORE})(?:%[0-9A-Za-z]{{1,16}})?(?![0-9A-Za-z:]|\.\d)"
+)
+# Run after the token-like pass, on what it left: an address beside a held value's mark, which is
+# an edge as the marker it becomes is (#212). The runs around the mark were judged whole first,
+# so the mark cannot split one, and this pass can only remove more (see _ipv6_at_mark).
+_IPV6_AT_MARK: Final = re.compile(
+    rf"(?:(?<![0-9A-Za-z:.])|(?<={HELD_MARK}))({_IPV6_CORE})(?:%[0-9A-Za-z]{{1,16}})?"
     rf"(?:(?![0-9A-Za-z:]|\.\d)|(?={HELD_MARK}))"
 )
 _IPV4: Final = re.compile(r"(?<!\d)(?<!\d\.)(\d{1,3}(?:\.\d{1,3}){3})(?!\.?\d)")
@@ -316,6 +328,14 @@ def _ipv6(match: re.Match[str]) -> str:
     except ValueError:
         return match.group(0)
     return REDACTED_IP
+
+
+def _ipv6_at_mark(match: re.Match[str]) -> str:
+    # Only an address with a mark on one side: any other was read by the first pass already.
+    text, start, end = match.string, match.start(), match.end()
+    if text.endswith(HELD_MARK, 0, start) or text.startswith(HELD_MARK, end):
+        return _ipv6(match)
+    return match.group(0)
 
 
 def _ipv4(match: re.Match[str]) -> str:
@@ -663,11 +683,13 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     text = _SECRET_KEYED.sub(_secret, text)
     text = _SECRET_PARAM.sub(_secret, text)
     text = _BEARER.sub(rf"\1{REDACTED}", text)
+    text = _BEARER_AT_MARK.sub(rf"\1{REDACTED}", text)
     text = _EMAIL.sub(REDACTED_EMAIL, text)
     text = _IPV6.sub(_ipv6, text)
     text = _IPV4.sub(_ipv4, text)
     text = _LONG_HEX.sub(REDACTED, text)
     text = _TOKEN_LIKE.sub(_token_like, text)
+    text = _IPV6_AT_MARK.sub(_ipv6_at_mark, text)
     if keep_marks:
         return _close_nested(text, mask=False)
     # Every held value's mark, here or from a kind's own step before (see HELD_MARK), and only now.

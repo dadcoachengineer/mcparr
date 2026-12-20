@@ -108,9 +108,16 @@ _AT_SECRET: Final = (
     # Or an address the redactor masked whole, which the value ran into ("ops@MARK-a@example.org").
     rf"(?={re.escape(REDACTED)}|{re.escape(REDACTED_EMAIL)}|{HELD_MARK})"
 )
-_LOCAL_PART: Final = re.compile(rf"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]++@{_AT_SECRET}")
+# A local part may also start right after a mark, which is an edge as the marker it becomes is
+# ("xMARK0b37-u_1@MARK"); from there it does not run past the next mark, so each run is still
+# read once.
+_LOCAL_PART: Final = re.compile(
+    rf"(?:(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]++"
+    rf"|(?<={HELD_MARK})(?:{_NOT_MARK}[A-Za-z0-9._%+-])++)@{_AT_SECRET}"
+)
 _LOCAL_PART_ENCODED: Final = re.compile(
-    rf"(?<![A-Za-z0-9._%+-])(?:(?!%40)[A-Za-z0-9._%+-])++%40{_AT_SECRET}"
+    rf"(?:(?<![A-Za-z0-9._%+-])(?:(?!%40)[A-Za-z0-9._%+-])++"
+    rf"|(?<={HELD_MARK})(?:(?!%40){_NOT_MARK}[A-Za-z0-9._%+-])++)%40{_AT_SECRET}"
 )
 # The local part and any labels before the secret are masked; the "@" and the marker stay, so
 # message() redacts a value after it ("[REDACTED] = ...") again.

@@ -808,6 +808,9 @@ def test_long_address_runs_cost_time_linear_in_their_length(text: str) -> None:
     assert time.perf_counter() - started < 1.0
 
 
+_HEX64 = "19e67263f05fe4de8a8634fc9be63f02c63818c9a88aae99fccd92f71ce69f68"
+
+
 @pytest.mark.parametrize(
     ("text", "secrets", "held", "gone"),
     [
@@ -827,6 +830,13 @@ def test_long_address_runs_cost_time_linear_in_their_length(text: str) -> None:
         ("xirc@007-user@example.com", ["007"], [], "xirc"),
         # A value after "=" that follows a masked address.
         ("a.b@lab.alice.example.com=ALICE-xirc", ["alice"], [], "xirc"),
+        # A Bearer value after a removed value, which runs into an "@" but no address.
+        ("auth s3cretpwBearer abc123def456ghi@; failed", ["s3cretpw"], [], "abc123def456ghi"),
+        # An address whose last label is longer than its limit is masked to the end of its run.
+        (f"to ops@s3cretpw.example.org-{_HEX64}V7EKgtdvuMD6 failed", ["s3cretpw"], [], "MD6"),
+        # The local part of an address that starts right after a removed value.
+        ("ops@xirc.example.net0b37ec5f-u_1@irc.example.net-[", ["irc.example.net"], [], "u_1"),
+        ("ops%40xirc.example.net0b37ec5f-u_1%40irc.example.net-[", ["irc.example.net"], [], "u_1"),
     ],
 )
 def test_a_removed_value_still_ends_the_values_beside_it(
