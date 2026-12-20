@@ -594,11 +594,24 @@ def refused(_: httpx.Request) -> httpx.Response:
     raise httpx.ConnectError("connection refused")
 
 
-@pytest.mark.parametrize(
-    "answer",
-    [lambda _: httpx.Response(403), lambda _: httpx.Response(502), refused],
-    ids=["banned", "bad-gateway", "refused"],
-)
+def unanswered(_: httpx.Request) -> httpx.Response:
+    raise httpx.ReadTimeout("timed out")
+
+
+def banned(_: httpx.Request) -> httpx.Response:
+    return httpx.Response(403)
+
+
+def bad_gateway(_: httpx.Request) -> httpx.Response:
+    return httpx.Response(502)
+
+
+# A retry's login that ends without success and without a rejection: nothing is stored.
+FAILURES: list[Answer] = [banned, bad_gateway, refused, unanswered]
+FAILURE_IDS = ["banned", "bad-gateway", "refused", "no-answer"]
+
+
+@pytest.mark.parametrize("answer", FAILURES, ids=FAILURE_IDS)
 async def test_a_retry_that_gets_no_answer_on_the_credential_keeps_it_withheld(
     tmp_path: Path, answer: Answer
 ) -> None:
@@ -632,17 +645,21 @@ class AsyncNet(Net):
         return super().__call__(request)
 
 
-async def test_two_banned_retries_at_once_send_one_login(tmp_path: Path) -> None:
-    # A ban stores nothing, so the second retry must find the first one's claim, not a gap.
+@pytest.mark.parametrize("answer", FAILURES, ids=FAILURE_IDS)
+async def test_two_retries_at_once_send_one_login_after_a_ban_or_error(
+    tmp_path: Path, answer: Answer
+) -> None:
+    # A ban, an error or no answer stores nothing, so the second retry must find the first one's
+    # claim, not a gap.
     net = AsyncNet()
     stack = Stack(tmp_path, net)
     assert (await stack.call("qbittorrent_transfer")).is_error
 
-    async def banned(_: httpx.Request) -> httpx.Response:
+    async def slow(request: httpx.Request) -> httpx.Response:
         await anyio.sleep(0.2)
-        return httpx.Response(403)
+        return answer(request)
 
-    net.slow_login = banned
+    net.slow_login = slow
     answers: list[dict[str, Any]] = []
     async with interface(stack) as c:
 
@@ -822,30 +839,31 @@ async def test_a_retry_that_succeeds_keeps_a_rejection_stored_after_its_claim(
     assert stack.db.is_login_rejected(stack.digest())
 
 
-async def test_a_retry_sent_while_another_is_unanswered_sends_its_own_login(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Pinned as documented (#46): a retry confirmed while another retry's login is still in flight
-    # takes its mark after that one's claim. When that login ends with a ban, the second retry
-    # claims the same rejection and sends its own login: three in all, not two. Each retry is one
-    # login, and the credential stays withheld after both.
+async def overlapping_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: Answer
+) -> tuple[Stack, list[dict[str, Any]]]:
+    """A retry whose password is checked while another retry's login is still unanswered. That
+    first login is answered with ``answer`` once the second has taken its mark; any later login
+    gets ``answer`` at once."""
     net = AsyncNet()
     stack = Stack(tmp_path, net)
     assert (await stack.call("qbittorrent_transfer")).is_error
     arrived, release, marked = anyio.Event(), anyio.Event(), anyio.Event()
 
-    async def banned(_: httpx.Request) -> httpx.Response:
+    async def held(request: httpx.Request) -> httpx.Response:
         if not arrived.is_set():
             arrived.set()
             await release.wait()
-        return httpx.Response(403)
+        return answer(request)
 
-    net.slow_login = banned
+    net.slow_login = held
     answers: list[dict[str, Any]] = []
     async with interface(stack) as c, anyio.create_task_group() as tg:
 
         async def retry() -> None:
-            answers.append((await retry_login(c, ADMIN_PASSWORD)).json())
+            response = await retry_login(c, ADMIN_PASSWORD)
+            assert response.status_code == 200, response.text
+            answers.append(response.json())
 
         tg.start_soon(retry)
         await arrived.wait()
@@ -859,9 +877,43 @@ async def test_a_retry_sent_while_another_is_unanswered_sends_its_own_login(
         tg.start_soon(retry)
         await marked.wait()
         release.set()
-    assert net.paths == [LOGIN, LOGIN, LOGIN]
+    return stack, answers
+
+
+async def test_a_retry_sent_while_another_is_unanswered_is_withheld_if_that_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The rejection is stored with a seq above the second retry's mark, so it withholds it.
+    stack, answers = await overlapping_retries(tmp_path, monkeypatch, lambda _: httpx.Response(401))
+    assert stack.net.paths == [LOGIN, LOGIN]
     assert [a["login_withheld"] for a in answers] == [True, True]
     assert stack.db.is_login_rejected(stack.digest())
+
+
+@pytest.mark.parametrize("answer", FAILURES, ids=FAILURE_IDS)
+async def test_a_retry_sent_while_another_is_unanswered_sends_its_own_login(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: Answer
+) -> None:
+    # Pinned as documented (#46): the second retry took its mark after the first one's claim.
+    # When that login ends with a ban, an error or no answer, nothing newer is stored, so the
+    # second claims the same rejection and sends its own login: three in all. Each retry is one
+    # login, and the credential stays withheld after both.
+    stack, answers = await overlapping_retries(tmp_path, monkeypatch, answer)
+    assert stack.net.paths == [LOGIN, LOGIN, LOGIN]
+    assert [a["login_withheld"] for a in answers] == [True, True]
+    assert stack.db.is_login_rejected(stack.digest())
+
+
+async def test_a_retry_sent_while_another_is_unanswered_logs_in_too_if_that_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The first login clears the rejection, so the second has nothing to claim and logs in with
+    # the credential that has just worked.
+    stack, answers = await overlapping_retries(tmp_path, monkeypatch, ok)
+    version = "/api/v2/app/version"
+    assert stack.net.paths == [LOGIN, LOGIN, version, LOGIN, version]
+    assert [(a["state"], a["login_withheld"]) for a in answers] == [("ok", False), ("ok", False)]
+    assert not stack.db.is_login_rejected(stack.digest())
 
 
 async def test_the_test_endpoint_and_a_tool_call_at_once_log_in_once(tmp_path: Path) -> None:

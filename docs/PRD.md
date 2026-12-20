@@ -125,14 +125,19 @@ Each must be proven by a test.
   rejections stored before its password was checked and sends one login; they stay in the store,
   withholding the credential from every process, until that login succeeds. A ban, an error, a
   cancel or a crash leaves them, and a rejection is stored again. One retry sends at most one
-  login. Two retries whose passwords are both checked before either login is sent send one when
-  the first ends without success (a rejection, a ban, an error or no answer). If the first
-  succeeds, its clear leaves the second nothing to claim, so the second logs in too, with a
-  credential that has just worked
-  (`test_two_retries_at_once_log_in_twice_when_the_first_succeeds`). A retry whose password is
-  checked while another retry's login is unanswered takes its mark after that claim, so once that
-  login ends without success it sends its own: each retry is one deliberate login
-  (`test_a_retry_sent_while_another_is_unanswered_sends_its_own_login`).
+  login. Of two retries whose passwords are both checked before either login is sent, the second
+  is withheld if the first's login is rejected
+  (`test_two_retries_at_once_send_one_login`) or ends with a ban, an error or no answer
+  (`test_two_retries_at_once_send_one_login_after_a_ban_or_error`): the first's claim, or the
+  rejection stored over it, is newer than the second's mark. If the first succeeds, its clear
+  leaves the second nothing to claim, so the second logs in too, with a credential that has just
+  worked (`test_two_retries_at_once_log_in_twice_when_the_first_succeeds`). A retry whose
+  password is checked while another retry's login is unanswered takes its mark after that claim.
+  It is withheld if that login is rejected, since the rejection is stored above its mark
+  (`test_a_retry_sent_while_another_is_unanswered_is_withheld_if_that_is_rejected`). It sends its
+  own login if that one ends with a ban, an error or no answer, which store nothing newer
+  (`test_a_retry_sent_while_another_is_unanswered_sends_its_own_login`). It logs in too if that
+  one succeeds (`test_a_retry_sent_while_another_is_unanswered_logs_in_too_if_that_succeeds`).
 - R2. **No writes to the services.** No change to a torrent, a queue, a blocklist, a library, a request, a setting or a
   container. The MVP has no write tool, and a test proves the tool registry has none. MCParr starts no
   process and runs no command, in its own container or another (no `exec`, also not through the Docker

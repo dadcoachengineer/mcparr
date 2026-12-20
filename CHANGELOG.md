@@ -9,10 +9,10 @@ heading to the next, as the notes of that version's GitHub Release.
   host check withheld the credential until you changed it. Once you've fixed the cause, **Send one
   login again** under the instance's Test result sends one login, with your password. The
   rejection is cleared only if that login succeeds: a rejection, a ban, an error or a cut-off
-  retry leaves the credential withheld. Two retries sent at once send one login when the first
-  ends without success (a rejection, a ban, an error or no answer). If the first succeeds, the
-  second logs in too, with a password that has just worked. A retry sent while another's login is
-  still unanswered sends its own, once that one ends without success.
+  retry leaves the credential withheld. Two retries sent at once send one login, unless the
+  first succeeds: then the second logs in too, with the password that just worked. A retry sent
+  while another's login is still unanswered is withheld if that login is rejected, sends its own
+  if that login ends with a ban, an error or no answer, and logs in too if it succeeds.
   Upgrade every MCParr process that shares a data directory (the server and any `--stdio`
   processes) together: an older one stores rejections that a retry can't tell apart from earlier
   ones

@@ -410,8 +410,8 @@ class Database:
             return _login_rejection_seq(conn)
 
     def claim_login_retry(self, credential_hmac: str, up_to: int) -> LoginRetryClaim | None:
-        """Claim the one login of a retry confirmed at the mark ``up_to`` (#46), or None if this
-        credential was rejected again since, by another retry say: that rejection withholds it.
+        """Claim the one login of a retry confirmed at the mark ``up_to`` (#46), or None if a
+        rejection of this credential, or another retry's claim on it, is newer than the mark.
 
         The credential's rejections are not cleared: they are stamped with a new ``seq``, so they
         still withhold it from every process, and from any other retry confirmed at ``up_to``,

@@ -52,9 +52,9 @@ def login_gate(
     ``retry`` is the rejection mark (:meth:`Database.login_rejection_mark`) taken when the
     administrator's password confirmed one more try (#46). Under the gate's lock, just before the
     login, the retry claims it (:meth:`Database.claim_login_retry`), once: a rejection stored
-    since the mark, by another retry say, withholds it. The claimed rejections stay in place, and
-    withhold the credential from every other caller, until the login succeeds; only then are they
-    cleared. A ban, an error, a cancel or a crash leaves them."""
+    since the mark, or another retry's claim made since, withholds it. The claimed rejections stay
+    in place, and withhold the credential from every other caller, until the login succeeds; only
+    then are they cleared. A ban, an error, a cancel or a crash leaves them."""
     if kind.login is None or not kind.login.applies_to(credentials):
         return None
     digest = credential_hmac(credential_file, credentials)
