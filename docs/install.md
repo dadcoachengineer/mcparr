@@ -16,12 +16,13 @@ gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.4.1 --owner dadcoa
 ```
 
 **Upgrading.** A minor-version tag never moves to the next minor version: to go from 0.3 to 0.4,
-change the tag. Release 0.4.0 uses the data directory of 0.3.0 as it is. Release 0.4.1 opens that
-of 0.4.0 and adds a `seq` column to its table of rejected logins in place, keeping the schema
-version. 0.4.0 can still use the directory afterwards: it names the columns it writes and never
-reads the new one. Upgrade every MCParr process that shares a data directory, the server and any
-`--stdio` process, together: an older one stores rejected logins that a newer one's retry can't
-tell apart from earlier ones.
+change the tag. Release 0.4.0 uses the data directory of 0.3.0 as it is. Release 0.4.1 opens that of
+0.4.0 and adds a `seq` column to its table of rejected logins in place, keeping the schema version.
+0.4.0 can still use the database afterwards: it names the columns it writes and never reads the new
+one. It refuses a `config.yaml` in which a Tdarr instance sets `time_zone`, new in 0.4.1, so remove
+that option before going back. Upgrade every MCParr process that shares a data directory, the server
+and any `--stdio` process, together: an older one stores rejected logins that a newer one's retry
+can't tell apart from earlier ones.
 
 **What's in it.** The image runs `mcparr` as user `10001`, not root, on the official
 `python:3.13-slim` base. It keeps its data in the volume `/config`, listens on every IPv4 address of

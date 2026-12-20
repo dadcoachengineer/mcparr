@@ -9,21 +9,19 @@ A patch release. A qBittorrent login that was rejected can be tried again from T
 schedules explain an idle queue, and a credential value shorter than 5 characters gets a health
 warning. The rest are fixes, for Kometa, Recyclarr, Tdarr, Seerr, Calibre-Web, OpenAudible and
 the web interface among others, and clearer notes. Release 0.4.1 opens the data directory of 0.4.0
-and adds a column to its table of rejected logins in place; 0.4.0 can still use it afterwards.
+and adds a column to its table of rejected logins in place. 0.4.0 can still use the database
+afterwards, but not a configuration in which a Tdarr instance sets the new `time_zone` option.
 Upgrade every MCParr process that shares a data directory, the server and any `--stdio` process,
 together. The image's minor-version tag stays `0.4`.
 
-- **A rejected qBittorrent login can be tried again:** a 401 from a reverse proxy or a failed
-  host check withheld the credential until you changed it. Once you've fixed the cause, **Send one
-  login again** under the instance's Test result sends one login, with your password. The
-  rejection is cleared only if that login succeeds: a rejection, a ban, an error or a cut-off
-  retry leaves the credential withheld. Two retries sent at once send one login, unless the
-  first succeeds: then the second logs in too, with the password that just worked. A retry sent
-  while another's login is still unanswered is withheld if that login is rejected, sends its own
-  if that login ends with a ban, an error or no answer, and logs in too if it succeeds.
-  Upgrade every MCParr process that shares a data directory (the server and any `--stdio`
-  processes) together: an older one stores rejections that a retry can't tell apart from earlier
-  ones
+- **A rejected qBittorrent login can be tried again:** a 401 from a reverse proxy or a failed host
+  check withheld the credential until you changed it. Once you've fixed the cause, **Send one login
+  again** under the instance's Test result sends one login, once you confirm with your MCParr
+  password. The rejection is cleared only if that login succeeds: a rejection, a ban, an error or a
+  cut-off retry leaves the credential withheld. Two retries sent at once send one login, unless the
+  first succeeds: then the second logs in too, with the credential that just worked. A retry sent
+  while another's login is still unanswered is withheld if that login is rejected, sends its own if
+  that login ends with a ban, an error or no answer, and logs in too if it succeeds
   ([#46](https://github.com/dadcoachengineer/mcparr/issues/46)).
 - **Tdarr schedules explain an idle queue:** `tdarr_queue` gives each library's Process Library
   setting and the hours its schedule is off, and `tdarr_nodes` whether each node's schedule is on
