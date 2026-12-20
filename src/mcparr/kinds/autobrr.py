@@ -98,13 +98,17 @@ _NICK_SUFFIX: Final = r"[0-9]*+"
 # The local part of an e-mail address at a secret, or at a host under it: masked with it, as the
 # redactor would have masked the whole address. The run starts at a boundary, so a long run of
 # such characters is read once, not from each of its characters (#43).
-# The "@" may be percent-encoded ("%40"), and the secret may start partway into a label
-# ("ops@xirc..."): the labels and the part of one before it are masked too, up to the mark (#212).
+# The secret may start partway into a label ("ops@xirc..."): the labels and the part of one
+# before it are masked too, up to the mark. The "@" may be percent-encoded ("%40"), which a second
+# pass reads, after the first has masked any address with a plain "@" (#212).
 _NOT_MARK: Final = rf"(?!{HELD_MARK})"
-_LOCAL_PART: Final = re.compile(
-    r"(?<![A-Za-z0-9._%+-])(?:(?!%40)[A-Za-z0-9._%+-])++(?:@|%40)"
+_AT_SECRET: Final = (
     rf"(?:(?:{_NOT_MARK}[A-Za-z0-9-])++\.)*+(?:{_NOT_MARK}[A-Za-z0-9-])*+"
     rf"(?={re.escape(REDACTED)}|{HELD_MARK})"
+)
+_LOCAL_PART: Final = re.compile(rf"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]++@{_AT_SECRET}")
+_LOCAL_PART_ENCODED: Final = re.compile(
+    rf"(?<![A-Za-z0-9._%+-])(?:(?!%40)[A-Za-z0-9._%+-])++%40{_AT_SECRET}"
 )
 # The local part and any labels before the secret are masked; the "@" and the marker stay, so
 # message() redacts a value after it ("[REDACTED] = ...") again.
@@ -165,16 +169,20 @@ def _secrets(network: Mapping[str, Any]) -> list[str]:
 
 
 def _scrub(value: str, secrets: Iterable[str]) -> str:
-    # Each secret becomes the held values' letters-only mark, not the bracketed marker, so the
-    # redactor still reads the run around it whole (a token, a "Bearer" value) and masks it all
-    # (#212); redact() turns the mark into the marker last.
+    # Each secret is found with the bracketed marker as the edge of every value removed before it
+    # (a mark's letters would join a short value or a held one to its neighbour), and the held
+    # values are found again with those edges. Only then does every marker become the held values'
+    # letters-only mark, so the redactor reads the run around it whole (a token, a "Bearer" value)
+    # and masks it all (#212); redact() turns the mark into the marker last.
+    value = value.replace(HELD_MARK, REDACTED)
     for secret in secrets:
+        secret = secret.replace(HELD_MARK, REDACTED)
         pattern = re.escape(secret)
         if len(secret) < 4:
             suffix = "" if secret.isdigit() else _NICK_SUFFIX
             pattern = rf"(?<![A-Za-z0-9]){pattern}(?={suffix}(?![A-Za-z0-9]))"
-        value = re.sub(pattern, HELD_MARK, value, flags=re.IGNORECASE)
-    return value
+        value = re.sub(pattern, REDACTED, value, flags=re.IGNORECASE)
+    return scrub_held(value).replace(REDACTED, HELD_MARK)
 
 
 def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]:
@@ -198,9 +206,12 @@ def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]
             # message() redacts again, which turns the held values' marks into the marker.
             _HOST.sub(
                 REDACTED_HOST,
-                _LOCAL_PART.sub(
+                _LOCAL_PART_ENCODED.sub(
                     _LOCAL_PART_MASK,
-                    redact(_scrub(clean_text(scrub_held(v)), secrets), keep_marks=True),
+                    _LOCAL_PART.sub(
+                        _LOCAL_PART_MASK,
+                        redact(_scrub(clean_text(scrub_held(v)), secrets), keep_marks=True),
+                    ),
                 ),
             ),
         )

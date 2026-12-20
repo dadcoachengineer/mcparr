@@ -778,7 +778,7 @@ def test_a_removed_value_leaves_no_fragment_of_the_run_around_it(
     [found] = ab._errors("network.error", [text], [secret])
     assert kept in found
     assert gone not in found
-    assert "zqmcparrheldzq" not in found
+    assert "zqmcparr" not in found
 
 
 @pytest.mark.parametrize(
@@ -806,3 +806,38 @@ def test_long_address_runs_cost_time_linear_in_their_length(text: str) -> None:
     started = time.perf_counter()
     ab._errors("network.error", [text], ["irc.example.net"])
     assert time.perf_counter() - started < 1.0
+
+
+@pytest.mark.parametrize(
+    ("text", "secrets", "held", "gone"),
+    [
+        # #212 review: a removed value's edge still ends a short value or a held one beside it.
+        ("auth adminpwirc.example.net refused", ["irc.example.net"], ["adminpw"], "adminpw"),
+        ("join bobirc.example.net refused", ["irc.example.net", "bob"], [], "bob"),
+        ("login bobhunter22 refused", ["hunter22", "bob"], [], "bob"),
+        # A hex run or an IPv6 address beside a removed value is still masked.
+        ("key hunter22" + "deadbeef0123" * 4 + " end", ["hunter22"], [], "deadbeef"),
+        ("key " + "DEADBEEF0123" * 4 + "hunter22 end", ["hunter22"], [], "DEADBEEF"),
+        ("via 2001:db8::7@x refused", ["7"], [], "2001:db8"),
+        ("addr hunter22fe80::1 end", ["hunter22"], [], "fe80"),
+        # A "%40" in a local part before a plain "@".
+        ("mail x%40y@irc.example.net failed", ["irc.example.net"], [], "x%40y"),
+        # A value after "=" that follows a masked address.
+        ("a.b@lab.alice.example.com=ALICE-xirc", ["alice"], [], "xirc"),
+    ],
+)
+def test_a_removed_value_still_ends_the_values_beside_it(
+    text: str, secrets: list[str], held: list[str], gone: str
+) -> None:
+    with holding(HeldSecrets(held)):
+        [found] = ab._errors("network.error", [text], secrets)
+    assert gone not in found
+    assert "zqmcparr" not in found
+
+
+def test_a_value_that_is_part_of_the_mark_leaves_no_mark_letters() -> None:
+    # #212 review: a network value matching letters of the held values' mark is removed before
+    # any mark is written, so it cannot cut one.
+    [found] = ab._errors("network.error", ["server irc.example.net"], ["irc.example.net", "held"])
+    assert "zqmc" not in found
+    assert "server [REDACTED]" in found

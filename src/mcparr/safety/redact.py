@@ -253,7 +253,8 @@ _SECRET_PARAM: Final = re.compile(
 # English ("Bearer authentication failed"), so the value must look like a credential: a digit, a
 # symbol between letters, base64 padding, or 24 or more letters.
 _BEARER: Final = re.compile(
-    r"(?i)(?<![A-Za-z0-9_-])(bearer[ \t]{1,64})"
+    # After a held value's mark too, which is an edge as the marker it becomes is (#212).
+    rf"(?i)(?:(?<![A-Za-z0-9_-])|(?<={HELD_MARK}))(bearer[ \t]{{1,64}})"
     r"(?=[A-Za-z._~+/=-]{0,4096}[0-9]"
     r"|[A-Za-z0-9]{1,4096}[._~+/]{1,64}[A-Za-z0-9]"
     r"|[A-Za-z0-9+/]{7,4096}={1,3}(?![A-Za-z0-9_~+/=-])"
@@ -269,7 +270,8 @@ _BEARER: Final = re.compile(
 # what the others left, it can only remove more.
 _AFTER_MARKER: Final = re.compile(
     # A marker that masked a tracker URL ending in a key keeps its key character (see _OPEN_KEY).
-    rf"({re.escape(REDACTED[:-1])}[\]{_KEYS}][ \t]{{0,8}}=[ \t]{{0,8}})"
+    # Also after a marker that names what it masked ("[REDACTED-EMAIL] = ...").
+    rf"({re.escape(REDACTED[:-1])}(?:-[A-Z]{{1,8}})?[\]{_KEYS}][ \t]{{0,8}}=[ \t]{{0,8}})"
     rf"(?:{_QUOTED_VALUE}|{_PLAIN_VALUE})"
 )
 
@@ -277,14 +279,19 @@ _EMAIL: Final = re.compile(
     rf"(?<![A-Za-z0-9._%+-]){mark_room('A-Za-z0-9._%+-', 1, 64)}@"
     rf"{mark_room('A-Za-z0-9-', 1, 63)}(?:\.{mark_room('A-Za-z0-9-', 1, 63)}){{1,8}}"
 )
+# A held value's mark (see HELD_MARK) is an edge for an address or a hex run beside it, as the
+# marker it becomes is (#212).
 _IPV6: Final = re.compile(
-    r"(?<![0-9A-Za-z:.])("
+    rf"(?:(?<![0-9A-Za-z:.])|(?<={HELD_MARK}))("
     r"(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}"
     r"|(?:[0-9A-Fa-f]{0,4}:){2,6}\d{1,3}(?:\.\d{1,3}){3}"
-    r")(?:%[0-9A-Za-z]{1,16})?(?![0-9A-Za-z:]|\.\d)"
+    r")(?:%[0-9A-Za-z]{1,16})?"
+    rf"(?:(?![0-9A-Za-z:]|\.\d)|(?={HELD_MARK}))"
 )
 _IPV4: Final = re.compile(r"(?<!\d)(?<!\d\.)(\d{1,3}(?:\.\d{1,3}){3})(?!\.?\d)")
-_LONG_HEX: Final = re.compile(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{32,}(?![0-9A-Za-z])")
+_LONG_HEX: Final = re.compile(
+    rf"(?:(?<![0-9A-Za-z])|(?<={HELD_MARK}))[0-9A-Fa-f]{{32,}}(?:(?![0-9A-Za-z])|(?={HELD_MARK}))"
+)
 _TOKEN_LIKE: Final = re.compile(r"(?<![0-9A-Za-z_-])[0-9A-Za-z_-]{20,}(?![0-9A-Za-z_-])")
 
 
