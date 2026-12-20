@@ -90,9 +90,9 @@ class Site:
         )
 
     @contextlib.asynccontextmanager
-    async def client(self) -> AsyncIterator[httpx.AsyncClient]:
+    async def client(self, address: str = "127.0.0.1") -> AsyncIterator[httpx.AsyncClient]:
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=self.app),
+            transport=httpx.ASGITransport(app=self.app, client=(address, 50000)),
             base_url="http://localhost:9797",
             headers={"origin": ORIGIN},
         ) as c:
@@ -571,21 +571,95 @@ async def test_only_a_few_tests_run_at_once_and_a_finished_one_frees_its_slot(si
     assert after.json()["state"] == "ok"
 
 
-async def test_a_failed_test_frees_its_slot(site: Site) -> None:
+async def test_a_busy_refusal_uses_no_attempt(site: Site) -> None:
+    site.state.tests = auth.RateLimiter(per_client=2, overall=100, window_seconds=600)
     site.state.test_slots = InstanceTestSlots(1)
+    entered, release = anyio.Event(), anyio.Event()
 
-    def broken(request: httpx.Request) -> httpx.Response:
-        raise RuntimeError("the transport broke")
+    async def held(request: httpx.Request) -> httpx.Response:
+        entered.set()
+        await release.wait()
+        return httpx.Response(200, json={"version": "4.0.1.0"})
 
-    site.state.transport = httpx.MockTransport(broken)
+    site.state.transport = httpx.MockTransport(held)
     body = {"instance": arr(), "password": PASSWORD}
     async with site.client() as c:
-        first = await c.post("/api/v1/instances/test", json=body)
-        site.state.transport = httpx.MockTransport(
-            lambda _: httpx.Response(200, json={"version": "4.0.1.0"})
-        )
+        async with anyio.create_task_group() as group:
+            group.start_soon(lambda: c.post("/api/v1/instances/test", json=body))
+            with anyio.fail_after(5):
+                await entered.wait()
+            busy = [await c.post("/api/v1/instances/test", json=body) for _ in range(3)]
+            release.set()
+        after = await c.post("/api/v1/instances/test", json=body)
+        limited = await c.post("/api/v1/instances/test", json=body)
+    assert {b.json()["error"] for b in busy} == {"other tests are running; try again shortly"}
+    assert after.json()["state"] == "ok"
+    assert limited.json()["error"] == "too many tests; try again later"
+
+
+async def test_a_busy_log_export_test_uses_no_attempt(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site.state.tests = auth.RateLimiter(per_client=1, overall=100, window_seconds=600)
+    site.state.test_slots = InstanceTestSlots(1)
+    sent: list[object] = []
+
+    async def probe(destination: object, **_: object) -> None:
+        sent.append(destination)
+
+    monkeypatch.setattr(api, "send_probe", probe)
+    body = {
+        "destination": {"name": "collector", "host": "192.0.2.9", "port": 514, "transport": "tcp"},
+        "password": PASSWORD,
+    }
+    async with site.client() as c:
+        assert site.state.test_slots.take()
+        busy = await c.post("/api/v1/settings/logging/test", json=body)
+        site.state.test_slots.release()
+        after = await c.post("/api/v1/settings/logging/test", json=body)
+    assert busy.status_code == 429
+    assert busy.json()["error"] == "other tests are running; try again shortly"
+    assert after.status_code == 200
+    assert len(sent) == 1
+
+
+async def test_the_overall_cap_holds_back_a_client_that_has_tested_before(
+    site: Site, tmp_path: Path
+) -> None:
+    site.state.tests = auth.RateLimiter(per_client=100, overall=3, window_seconds=600)
+    entry = {"kind": "fakefile", "name": "files", "options": {"folder": str(tmp_path)}}
+    url = "/api/v1/instances/test"
+    async with (
+        site.client("192.0.2.1") as bob,
+        site.client("192.0.2.2") as alice,
+        site.client("192.0.2.3") as carol,
+    ):
+        assert (await bob.post(url, json={"instance": entry})).status_code == 200
+        for _ in range(2):
+            assert (await alice.post(url, json={"instance": entry})).status_code == 200
+        held_back = await bob.post(url, json={"instance": entry})
+        newcomer = await carol.post(url, json={"instance": entry})
+    assert held_back.status_code == 429
+    assert held_back.json()["error"] == "too many tests; try again later"
+    assert int(held_back.headers["retry-after"]) > 0
+    assert newcomer.status_code == 200
+
+
+async def test_a_failed_test_frees_its_slot(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:
+    site.state.test_slots = InstanceTestSlots(1)
+
+    async def broken(*_: object, **__: object) -> ProbeResult:
+        raise RuntimeError("the test broke")
+
+    monkeypatch.setattr(inst, "run_test", broken)
+    body = {"instance": arr(), "password": PASSWORD}
+    async with site.client() as c:
+        with pytest.raises(RuntimeError, match="the test broke"):
+            await c.post("/api/v1/instances/test", json=body)
+        assert site.state.test_slots.take()
+        site.state.test_slots.release()
+        monkeypatch.undo()
         second = await c.post("/api/v1/instances/test", json=body)
-    assert first.json()["state"] == "error"
     assert second.json()["state"] == "ok"
 
 
