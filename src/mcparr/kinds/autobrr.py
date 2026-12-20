@@ -28,6 +28,7 @@ port number.
 
 from __future__ import annotations
 
+import itertools
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from enum import StrEnum
@@ -261,7 +262,8 @@ def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]
     overlapping = [_secret_pattern(s) for s in secrets if HELD_MARK not in s]
     texts = (v for v in (value if isinstance(value, list) else []) if isinstance(v, str))
     found = (_error(field, v, secrets, overlapping) for v in texts)
-    return [error for error in found if error is not None][:MAX_ERRORS]
+    # Only as many as are returned are read, so a user name is noted only from those (#300).
+    return list(itertools.islice((error for error in found if error is not None), MAX_ERRORS))
 
 
 def _error(

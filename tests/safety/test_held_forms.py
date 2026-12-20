@@ -14,7 +14,7 @@ from urllib.parse import quote, quote_plus
 
 import pytest
 
-from mcparr.kinds.autobrr import _error_as_before, _errors, _looser, _unfenced
+from mcparr.kinds.autobrr import MAX_ERRORS, _error_as_before, _errors, _looser, _unfenced
 from mcparr.safety.fence import MARKUP_ESCAPES, clean_text, strip_invisible
 from mcparr.safety.redact import (
     HELD_MARK,
@@ -280,3 +280,14 @@ def test_an_error_is_looser_when_it_shows_a_value_its_bound_does_not() -> None:
     assert not shows_more(_unfenced(error, field), _unfenced(bound, field))
     assert _looser(error, bound, field, ["fake user"])
     assert not _looser(bound, error, field, ["fake user"])
+
+
+def test_a_user_name_is_noted_only_from_the_autobrr_errors_returned() -> None:
+    held = HeldSecrets(["fakeuser01"], watch=["fakeuser01"])
+    returned = [f"error {i} refused" for i in range(MAX_ERRORS)]
+    with holding(held):
+        assert len(_errors("network.error", [*returned, "nick fakeuser01 refused"])) == MAX_ERRORS
+    assert held.seen == set()
+    with holding(held):
+        _errors("network.error", [*returned[1:], "nick fakeuser01 refused"])
+    assert held.seen == {"fakeuser01"}

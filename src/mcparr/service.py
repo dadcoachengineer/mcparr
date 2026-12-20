@@ -583,14 +583,15 @@ class McpService:
             hold_for_process(self._held_secrets)
         return self._held_secrets
 
-    def _note_user_names(self, held: HeldSecrets) -> None:
+    def _note_user_names(self, held: HeldSecrets, runtime: Runtime) -> None:
         """A warning for each instance whose user name ``held`` has found and masked in text
         MCParr returned or logged (a tool's result or arguments, a line of its own log), until
         the next reload (#300): a user name that is also an ordinary word, or part of a
         container's or an image's name, is masked there too. It names the instance, never the
-        value; a short one has its own warning already. Not from a ``held`` a reload has since
-        replaced: its warnings were cleared with it."""
-        if held is not self._held:
+        value; a short one has its own warning already. ``runtime`` is the one ``held`` was
+        built from: none is given once a reload has replaced it, as its warnings were cleared
+        then. A rebuild for a Test's values, from the same runtime, still gives them."""
+        if runtime is not self.runtime:
             return
         for value in tuple(held.seen):
             if _short(value):
@@ -724,7 +725,7 @@ class McpService:
                 result_bytes=result_bytes,
             )
             # The arguments, a validation error and log lines are noted too (#300).
-            self._note_user_names(self._held)
+            self._note_user_names(self._held, self.runtime)
             with anyio.CancelScope(shield=True):
                 await self._record(entry)
 
@@ -750,7 +751,7 @@ class McpService:
             self.login_locks,
             used,
         )
-        held = self._held
+        held, runtime = self._held, self.runtime
         output: ToolOutput | None = None
         message: str | None = None
         try:
@@ -768,7 +769,7 @@ class McpService:
         except Exception:  # noqa: BLE001 - the tool boundary: no exception text reaches a client
             _log.exception("%s failed", spec.name)
             message = f"{spec.name}: internal error; see MCParr's log"
-        self._note_user_names(held)
+        self._note_user_names(held, runtime)
         if output is None:
             return _error_result(held.scrub(message or f"{spec.name}: failed")), "error", 0
         structured = output.model_dump(mode="json")
@@ -789,7 +790,7 @@ class McpService:
                 return _error_result(f"{spec.name}: the result could not be returned"), "error", 0
             structured = output.model_dump(mode="json")
             dumped = json.dumps(structured)
-            self._note_user_names(held)
+            self._note_user_names(held, runtime)
         size = len(dumped)
         if size > MAX_RESULT_BYTES:
             fitted = _fit(output)

@@ -213,7 +213,9 @@ Each must be proven by a test.
   value still held, gets a health warning that names it, never the value (#134); so does an
   instance, saved or not, that a Test used such a value for, until that value's hold ends (#281).
   An instance whose user name MCParr finds and masks in text it returns or logs gets a health
-  warning that names it, never the value, until the next reload (#300).
+  warning that names it, never the value, until the next reload (#300). In a Tdarr report line or
+  path, a user name holding `/`, `\`, a quote, a bracket, a space or a JSON escape can be missed,
+  or noted from a part left out.
   Where MCParr cuts service text before the redactor runs, a held value the cut would split is
   removed whole; where it rewrites service text first (a path shortened to its last part,
   invisible characters removed), held values are removed before it.

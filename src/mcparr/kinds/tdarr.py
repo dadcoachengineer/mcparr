@@ -58,6 +58,7 @@ library a worker's file is in, so the queue reports processing per instance, fro
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import json
 import math
@@ -91,6 +92,7 @@ from mcparr.outbound.client import ResponseTooLarge, ServiceClient, ServiceError
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety.fence import fence, one_line
 from mcparr.safety.redact import (
+    HELD_MARK,
     cut_held,
     held_spans,
     mark_room,
@@ -383,14 +385,27 @@ def _last_part_held(value: str) -> str:
     separator splits is left in it. A watched user name is noted only from the part kept, not
     from a folder left out (#300)."""
     if watches_held(value):
-        spans = held_spans(value)
-        outside = [
-            at.start()
-            for at in _SEPARATOR.finditer(value)
-            if not any(s <= at.start() < e for s, e in spans)
-        ]
-        note_held(value[outside[-1] + 1 if outside else 0 :])
+        note_held(value[_last_separator(value, held_spans(value)) + 1 :])
     return _SEPARATOR.split(scrub_held(value, note=False))[-1]
+
+
+def _last_separator(value: str, spans: list[tuple[int, int]]) -> int:
+    """Where ``value``'s last separator outside every one of ``spans`` is, or -1: found from
+    the end, stepping over a whole span at a time, so the time is linear in the path."""
+    merged: list[list[int]] = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    starts = [start for start, _ in merged]
+    end = len(value)
+    while (at := max(value.rfind("/", 0, end), value.rfind("\\", 0, end))) != -1:
+        inside = bisect.bisect_right(starts, at) - 1
+        if inside < 0 or at >= merged[inside][1]:
+            return at
+        end = merged[inside][0]
+    return -1
 
 
 # --- schedules (#268, #293)
@@ -1317,9 +1332,13 @@ def _reduced(line: str) -> str:
     line = cut_held(line, MAX_LINE_CHARS)
     # A watched user name is noted from what the line keeps, as written, not from a part left
     # out (#300).
+    # The line as written is reduced again only when the reduction left out a held value.
+    scrubbed = scrub_held(line, note=False)
+    kept = _left(scrubbed)
     if watches_held(line):
-        note_held(_left(line))
-    return _left(scrub_held(line, note=False))
+        whole = kept.count(HELD_MARK) == scrubbed.count(HELD_MARK)
+        note_held(line if whole else _left(line))
+    return kept
 
 
 def _left(line: str) -> str:

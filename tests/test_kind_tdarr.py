@@ -1845,6 +1845,34 @@ def test_a_user_name_only_in_a_left_out_part_is_not_noted() -> None:
     assert held.seen == {"mediafake"}
 
 
+def test_a_user_name_with_a_separator_in_it_is_noted_from_the_kept_name() -> None:
+    # The last separator is looked for outside held values: one inside the user name is not it.
+    held = HeldSecrets(["fakedomain\\fakeuser"], watch=["fakedomain\\fakeuser"])
+    with holding(held):
+        assert td._stored_name("/mnt/fakedomain\\fakeuser.mkv") == HELD_MARK + ".mkv"
+    assert held.seen == {"fakedomain\\fakeuser"}
+
+
+def test_a_user_name_past_a_line_s_cut_is_not_noted() -> None:
+    held = HeldSecrets(["mediafake"], watch=["mediafake"])
+    # It starts at the cut, where the cut looks for a value that crosses it.
+    line = "x" * td.MAX_LINE_CHARS + "mediafake signed in"
+    with holding(held):
+        assert "mediafake" not in td._reduced(line)
+    assert held.seen == set()
+
+
+def test_a_long_path_holding_a_watched_name_is_read_in_linear_time() -> None:
+    held = HeldSecrets(["media", "fake-pass-0000"], watch=["media"])
+    path = "/media" * (65536 // 6)
+    start = time.perf_counter()
+    with holding(held):
+        assert td._stored_name(path) == HELD_MARK
+        assert td._file_name(path) is not None
+    assert time.perf_counter() - start < 0.5
+    assert held.seen == {"media"}
+
+
 def test_a_kept_path_is_checked_without_noting_a_user_name() -> None:
     held = HeldSecrets(["fakeuser01"], watch=["fakeuser01"])
     with holding(held):

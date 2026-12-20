@@ -183,8 +183,19 @@ async def test_a_call_that_spans_a_reload_does_not_warn_from_the_old_values(
     tmp_path: Path,
 ) -> None:
     service, health, _ = serve(tmp_path)
-    old = service._held
+    old, runtime = service._held, service.runtime
     old.scrub(f"container {USER}-plex")
     service.use(dataclasses.replace(service.runtime))
-    service._note_user_names(old)
+    service._note_user_names(old, runtime)
     assert warnings(health) == {}
+
+
+async def test_a_call_that_spans_a_test_still_warns(tmp_path: Path) -> None:
+    # A Test's values rebuild the held set from the same runtime: what the call found counts.
+    service, health, _ = serve(tmp_path)
+    held, runtime = service._held, service.runtime
+    held.scrub(f"container {USER}-plex")
+    service.hold_tested("main", ["fake-tested-0000"])
+    assert service._held is not held
+    service._note_user_names(held, runtime)
+    assert warnings(health) == {"user-name-found:main": WARNING}
