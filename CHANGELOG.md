@@ -5,6 +5,17 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **`stack_health` says when the running MCParr isn't the one installed:** after an upgrade in
+  place (`pip install --upgrade`, `uv tool upgrade`), a running server or `mcparr --stdio` process
+  kept answering as the release it started as, and only its `mcparr_version` told. `stack_health`
+  now reads the version installed on disk at each call, from MCParr's own `dist-info` folder only,
+  and gives it as `installed_version`; when that differs from `mcparr_version`, its messages start
+  with a warning to restart MCParr or reconnect the MCP client that started it. An install it can't
+  read gives a null `installed_version` and no warning, and this check can never fail
+  `stack_health`. A container's install never changes under it, so there the two always match. The
+  upgrade notes in [docs/install.md](docs/install.md) now also say to recreate the container or
+  restart the server, and that checking `mcparr_version` applies over HTTP and stdio alike
+  ([#315](https://github.com/dadcoachengineer/mcparr/issues/315)).
 - **`tdarr_queue` says when a library's schedule is always on:** a library whose schedule is on in
   every hour of the week had a correct schedule (`off_slots: 0`, `on_now: true`) but nothing about
   it in its line of text, so a reader couldn't tell whether the schedule was read at all. The line

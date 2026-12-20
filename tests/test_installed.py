@@ -1,0 +1,151 @@
+"""The MCParr installed on disk against the running one: ``stack_health`` says when they differ,
+and an install it can't read never fails it or warns (#315)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from importlib.metadata import PackageNotFoundError
+from pathlib import Path
+from typing import cast
+
+import pytest
+
+import mcparr
+from mcparr import installed
+from mcparr.health import HealthMessage, Severity
+from mcparr.installed import INSTALL_FOLDER, installed_version
+from mcparr.tools.registry import ToolContext
+from mcparr.tools.stack import NoArguments, StackHealth, StackSources, stack_health_tool
+
+pytestmark = pytest.mark.anyio
+
+RUNNING = mcparr.__version__
+NEWER = "99.0.1"
+
+
+def dist_info(folder: Path, version: str, metadata: str | None = None) -> Path:
+    path = folder / f"mcparr-{version}.dist-info"
+    path.mkdir()
+    if metadata is None:
+        # A Version line in the description, after the headers, is not the version.
+        metadata = (
+            f"Metadata-Version: 2.4\nName: mcparr\nVersion: {version}\nSummary: fake\n\n"
+            "Version: 0.0.0\n"
+        )
+    (path / "METADATA").write_text(metadata, encoding="utf-8")
+    return path
+
+
+def test_reads_the_version_from_the_one_dist_info(tmp_path: Path) -> None:
+    dist_info(tmp_path, NEWER)
+    (tmp_path / "other_pkg-1.0.dist-info").mkdir()
+    assert installed_version(tmp_path) == NEWER
+
+
+def test_reads_again_on_each_call(tmp_path: Path) -> None:
+    old = dist_info(tmp_path, "0.4.1")
+    assert installed_version(tmp_path) == "0.4.1"
+    (old / "METADATA").unlink()
+    old.rmdir()
+    dist_info(tmp_path, "0.4.2")
+    assert installed_version(tmp_path) == "0.4.2"
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        "Metadata-Version: 2.4\nName: mcparr\n",
+        "Metadata-Version: 2.4\nName: mcparr\n\nVersion: 1.2.3\n",
+        "",
+    ],
+)
+def test_no_version_header_reads_as_none(tmp_path: Path, metadata: str) -> None:
+    dist_info(tmp_path, "1.2.3", metadata)
+    assert installed_version(tmp_path) is None
+
+
+def test_none_or_two_installs_read_as_none(tmp_path: Path) -> None:
+    assert installed_version(tmp_path) is None
+    dist_info(tmp_path, "0.4.1")
+    dist_info(tmp_path, "0.4.2")
+    assert installed_version(tmp_path) is None
+
+
+def test_an_unreadable_install_reads_as_none(tmp_path: Path) -> None:
+    (tmp_path / "mcparr-1.0.dist-info").mkdir()
+    assert installed_version(tmp_path) is None
+    (tmp_path / "mcparr-1.0.dist-info" / "METADATA").mkdir()
+    assert installed_version(tmp_path) is None
+    assert installed_version(tmp_path / "missing") is None
+
+
+def test_no_install_folder_reads_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    dist_info(tmp_path, NEWER)
+    monkeypatch.chdir(tmp_path)
+    assert installed_version(None) is None
+
+
+def test_a_process_without_metadata_has_no_install_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing(name: str) -> None:
+        raise PackageNotFoundError(name)
+
+    monkeypatch.setattr(installed, "distribution", missing)
+    assert installed._install_folder() is None
+
+
+def test_this_install_reads_as_the_running_version() -> None:
+    assert INSTALL_FOLDER is not None
+    assert installed_version() == RUNNING
+
+
+async def health(
+    read: Callable[[], str | None], messages: Callable[[], list[HealthMessage]] = list
+) -> StackHealth:
+    sources = StackSources(instances=tuple, kinds={}, messages=messages, installed_version=read)
+    spec = stack_health_tool(sources)
+    result = await spec.run(cast(ToolContext, object()), NoArguments())
+    assert isinstance(result, StackHealth)
+    return result
+
+
+async def test_a_newer_install_is_a_warning() -> None:
+    result = await health(lambda: NEWER)
+    assert result.mcparr_version == RUNNING
+    assert result.installed_version == NEWER
+    warning = (
+        f"MCParr {RUNNING} is running, but {NEWER} is installed: restart MCParr, or reconnect the "
+        "MCP client that started it"
+    )
+    assert [(m.severity, m.message) for m in result.messages] == [("warning", warning)]
+    assert f"warning: {warning}" in result.text()
+
+
+async def test_the_warning_comes_before_other_messages() -> None:
+    other = HealthMessage("config", Severity.ERROR, "config.yaml could not be read")
+    result = await health(lambda: NEWER, lambda: [other])
+    assert [m.severity for m in result.messages] == ["warning", "error"]
+    assert result.messages[0].message.startswith(f"MCParr {RUNNING} is running")
+
+
+async def test_the_same_version_gives_no_warning() -> None:
+    result = await health(lambda: RUNNING)
+    assert result.installed_version == RUNNING
+    assert result.messages == []
+
+
+def fails() -> str | None:
+    raise RuntimeError("disk on fire")
+
+
+@pytest.mark.parametrize(
+    "read",
+    [lambda: None, lambda: "<script>alert(1)</script>", lambda: "", lambda: "1" * 41, fails],
+    ids=["unreadable", "markup", "empty", "too-long", "raises"],
+)
+async def test_an_unknown_install_gives_no_warning_and_never_fails(
+    read: Callable[[], str | None],
+) -> None:
+    result = await health(read)
+    assert result.mcparr_version == RUNNING
+    assert result.installed_version is None
+    assert result.messages == []

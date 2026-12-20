@@ -27,11 +27,24 @@ MCParr process that shares a data directory, the server and any `--stdio` proces
 older one stores rejected logins that a newer one's retry can't tell apart from earlier ones, and it
 takes no lease before a login, so it can log in at the same instant as a newer one.
 
-**After upgrading.** Restart or reconnect every MCP client that runs MCParr over stdio. A client
-starts its `mcparr --stdio` process once and keeps it, so until the client reconnects, that process
-answers as the release it started as: with the configuration it read then, and without any newer
-tools. Nothing in its answers says so except the version. Once the client has reconnected, call
-`stack_health` and check that its `mcparr_version` is the release you installed.
+**After upgrading.** Recreate the container (with Compose, `docker compose up -d` after changing
+the tag), or restart the server where you installed it from PyPI, and restart or reconnect every MCP
+client that runs MCParr over stdio. A client starts its `mcparr --stdio` process once and keeps it,
+so until the client reconnects, that process answers as the release it started as: with the
+configuration it read then, and without any newer tools. Then call `stack_health`, over HTTP and
+over each stdio client, and check that its `mcparr_version` is the release you installed: that is
+the check for both transports.
+
+Where MCParr is installed from PyPI and upgraded in place, as `pip install --upgrade` or `uv tool
+upgrade` does, `stack_health` also notices a process that isn't the release installed. Its
+`installed_version` is the release installed on disk now, read from MCParr's own package metadata
+at each call; when that differs from `mcparr_version`, the result starts with a warning such as
+`MCParr 0.4.1 is running, but 0.4.2 is installed`. It lists only MCParr's own `dist-info` folder by
+name and reads the start of its `METADATA` file, and it sends nothing. `installed_version` is null
+when the install can't be read, during an upgrade say, and then there's no warning. A container's
+install never changes under a running process, and `uvx` may run a newer release from another
+cached environment, which this check doesn't look at, so for those `mcparr_version` is the only
+check.
 
 **What's in it.** The image runs `mcparr` as user `10001`, not root, on the official
 `python:3.13-slim` base. It keeps its data in the volume `/config`, listens on every IPv4 address of
