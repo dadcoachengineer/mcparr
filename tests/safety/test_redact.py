@@ -337,6 +337,8 @@ def test_a_nested_tracker_url_after_a_keyed_value_is_masked_whole(text: str) -> 
         ('QBT_SID_8080="fakeSessIdValue01"; HttpOnly', f"{REDACTED}; HttpOnly"),
         ('{"QBT_SID_8080": "fakeSessIdValue01"}', f'{{"QBT_SID_8080": {REDACTED}}}'),
         ("QBT_SID_8080 = fakeSessIdValue01", REDACTED),
+        # Spelled as an IGNORECASE pattern also reads it.
+        ("login ok, QBT_S\u0130D_8080=fakeSessIdValue01 set", f"login ok, {REDACTED} set"),
     ],
 )
 def test_qbittorrent_s_session_cookie_named_for_its_port_is_masked(

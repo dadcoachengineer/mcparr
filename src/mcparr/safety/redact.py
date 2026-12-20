@@ -64,7 +64,7 @@ import itertools
 import json
 import re
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Final
@@ -384,10 +384,6 @@ _AFTER_TAKEN_MARKER: Final = re.compile(
     rf"""(?!{re.escape(REDACTED[:-1])}(?:-[A-Z]{{1,8}})?\](?![^\s&;,"'#%=]))"""
     rf"(?:{_QUOTED_VALUE}|{_PLAIN_VALUE_TO_OPEN})"
 )
-
-# Text the fixes since f2c9936 can change (see redact): a "Bearer" (#285), a tracker URL (#288),
-# qBittorrent's cookie name, or a held value's mark (#134, #284).
-_FIXED: Final = re.compile(rf"(?i:bearer|announce|scrape|sid_[0-9])|{HELD_MARK}")
 
 # What shows_more reads as a gap between words: each of MCParr's own markers, and a held value's
 # mark. Not a marker an app wrote itself, which is text like any other (#296).
@@ -849,12 +845,10 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     # f2c9936's output for the same text is the bound for every text: where an output shows a
     # word, or a character, more often than that one (see shows_more), that one is given (#212).
     # The fixes since (#134, #284, #285, #288) mask more, but a value read further can take in the
-    # start of what a later pass masked whole; they are tried only on text they can change.
-    before = _redact_unmarked(text, keep_marks=keep_marks, as_before=True)
-    plain = before
-    if _FIXED.search(text):
-        fixed = _redact_unmarked(text, keep_marks=keep_marks)
-        plain = before if shows_more(fixed, before) else fixed
+    # start of what a later pass masked whole.
+    before, plain = _redact_both(text, keep_marks=keep_marks)
+    if plain is not before and plain != before and shows_more(plain, before):
+        plain = before
     # Text with no held value's mark, here or from a kind's step before, ends here; the passes
     # added for the mark run only where there is one, or was one (see marked) (#212).
     if HELD_MARK not in text and not _MARKED.get():
@@ -942,26 +936,97 @@ def _prepared(text: str, max_length: int) -> str:
     return text
 
 
+# A pass: text in, text out.
+_Pass = Callable[[str], str]
+
+
+def _sub(pattern: re.Pattern[str], replace: str | Callable[[re.Match[str]], str]) -> _Pass:
+    return lambda text: pattern.sub(replace, text)
+
+
+def _unchanged(text: str) -> str:
+    return text
+
+
+# redact()'s passes for text with no held value's mark, in order, in pairs: f2c9936's, and the
+# same with the fixes since (#134, #284, #285, #288). These the two share.
+_SAME: Final[tuple[_Pass, ...]] = (
+    _sub(_HEADER_KEYED, rf"\1{REDACTED}"),
+    _sub(_HEADER_PLAIN, rf"\1 {REDACTED}"),
+    _sub(_URL_USERINFO, rf"\1{REDACTED}@"),
+    _sub(_TRACKER_URL, _tracker_url),
+    _sub(_TRACKER_URL_ENCODED, _tracker_url),
+)
+_TAIL: Final[tuple[_Pass, ...]] = (
+    _sub(_EMAIL, REDACTED_EMAIL),
+    _sub(_IPV6, _ipv6),
+    _sub(_IPV4, _ipv4),
+    _sub(_LONG_HEX, REDACTED),
+    _sub(_TOKEN_LIKE, _token_like),
+)
+# Each pair also with the words without which its two passes give the same text, found in the
+# text folded as an IGNORECASE pattern reads it (see _folded): passes only ever take text out and
+# put markers in, so no pass writes such a word where the text had none.
+_UNMARKED_PASSES: Final[tuple[tuple[_Pass, _Pass, tuple[str, ...]], ...]] = (
+    *((shared, shared, ()) for shared in _SAME),
+    (_sub(_JWT, REDACTED), _sub(_JWT_AT_MARK, REDACTED), (HELD_MARK,)),
+    (_unchanged, _sub(_SESSION_COOKIE, REDACTED), ("qbt_sid_",)),
+    (_sub(_SECRET_KEYED, _secret), _sub(_SECRET_KEYED_WIDE, _secret), ("sid_", HELD_MARK)),
+    (_sub(_SECRET_PARAM, _secret), _sub(_SECRET_PARAM_WIDE, _secret), ("sid_", HELD_MARK)),
+    (_sub(_BEARER, rf"\1{REDACTED}"), _sub(_BEARER_WHOLE, rf"\1{REDACTED}"), ("bearer",)),
+    *((shared, shared, ()) for shared in _TAIL),
+)
+
+
+def _folded(text: str) -> str:
+    """``text`` case-folded, with the dotted and dotless ``i`` an IGNORECASE pattern also reads as
+    ``i``: a word an IGNORECASE pattern finds in ``text`` is in this as the word is spelled."""
+    return text.casefold().replace("i\u0307", "i").replace("\u0131", "i")
+
+
 def _redact_unmarked(text: str, *, keep_marks: bool, as_before: bool = False) -> str:
     """:func:`redact`'s passes for text with no held value's mark: f2c9936's, with the fixes
     since (#134, #284, #285, #288), or with ``as_before`` exactly as they were then, the bound for
     every text and :func:`redact_as_before`."""
-    text = _HEADER_KEYED.sub(rf"\1{REDACTED}", text)
-    text = _HEADER_PLAIN.sub(rf"\1 {REDACTED}", text)
-    text = _URL_USERINFO.sub(rf"\1{REDACTED}@", text)
-    text = _TRACKER_URL.sub(_tracker_url, text)
-    text = _TRACKER_URL_ENCODED.sub(_tracker_url, text)
-    text = (_JWT if as_before else _JWT_AT_MARK).sub(REDACTED, text)
     if not as_before:
-        text = _SESSION_COOKIE.sub(REDACTED, text)
-    text = (_SECRET_KEYED if as_before else _SECRET_KEYED_WIDE).sub(_secret, text)
-    text = (_SECRET_PARAM if as_before else _SECRET_PARAM_WIDE).sub(_secret, text)
-    text = (_BEARER if as_before else _BEARER_WHOLE).sub(rf"\1{REDACTED}", text)
-    text = _EMAIL.sub(REDACTED_EMAIL, text)
-    text = _IPV6.sub(_ipv6, text)
-    text = _IPV4.sub(_ipv4, text)
-    text = _LONG_HEX.sub(REDACTED, text)
-    text = _TOKEN_LIKE.sub(_token_like, text)
+        return _redact_both(text, keep_marks=keep_marks)[1]
+    for before, _, _ in _UNMARKED_PASSES:
+        text = before(text)
+    return _unmarked_end(text, keep_marks=keep_marks, as_before=True)
+
+
+def _redact_both(text: str, *, keep_marks: bool) -> tuple[str, str]:
+    """:func:`_redact_unmarked` as before and with the fixes, the two run side by side: while
+    their texts are the same, a pass whose two forms give the same text runs once, so text the
+    fixes cannot change costs about what one run does."""
+    folded = _folded(text)
+    before = fixed = text
+    for before_pass, fixed_pass, words in _UNMARKED_PASSES:
+        if before is fixed and (
+            before_pass is fixed_pass or not any(word in folded for word in words)
+        ):
+            before = fixed = before_pass(before)
+            continue
+        before, fixed = before_pass(before), fixed_pass(fixed)
+        if before == fixed:
+            fixed = before
+    if before is not fixed:
+        return (
+            _unmarked_end(before, keep_marks=keep_marks, as_before=True),
+            _unmarked_end(fixed, keep_marks=keep_marks, as_before=False),
+        )
+    # The two passes after a marker differ only where a tracker URL's marker is still open, which
+    # the fixed one stops a value before.
+    if keep_marks or not any(open_ in before for open_ in _NESTS + _OPEN_VALUE):
+        end = _unmarked_end(before, keep_marks=keep_marks, as_before=True)
+        return end, end
+    return (
+        _unmarked_end(before, keep_marks=keep_marks, as_before=True),
+        _unmarked_end(fixed, keep_marks=keep_marks, as_before=False),
+    )
+
+
+def _unmarked_end(text: str, *, keep_marks: bool, as_before: bool) -> str:
     if keep_marks:
         return _close_nested(text, mask=False)
     # Every held value's mark, here or from a kind's own step before (see HELD_MARK), and only now.

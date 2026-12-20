@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from mcparr.kinds import autobrr
+from mcparr.safety import redact as redact_module
 from mcparr.safety.redact import HELD_MARK, redact, redact_as_before, shows_more
 
 _CASES = json.loads(
@@ -51,3 +52,37 @@ def test_an_autobrr_error_with_no_mark_or_local_part_run_is_redacted_as_before(
     text: str, secrets: list[str], expected: list[str]
 ) -> None:
     assert autobrr._errors("network.error", [text], secrets) == expected
+
+
+def _in_turn(text: str, *, keep_marks: bool, fixed: bool) -> str:
+    for before_pass, fixed_pass, _ in redact_module._UNMARKED_PASSES:
+        text = fixed_pass(text) if fixed else before_pass(text)
+    return redact_module._unmarked_end(text, keep_marks=keep_marks, as_before=not fixed)
+
+
+_SIDE_BY_SIDE = [
+    *(text for text, _ in _CASES["redact"]),
+    "x Bearer abcdef123456!rest y",
+    "QBT_SID_8080=fakeSessIdValue01, qbt_s\u0130d_1=fakeSessIdValue01",
+    "login ok, QBT_\u017fID_2=fakeSessIdValue01 set",
+    "QBT_S\u0131D_3=fakeSessIdValue01 Bearer abc1!def$ghi",
+    f"auth {HELD_MARK}eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJlMTIz end",
+    f"password={'x' * 4080}{HELD_MARK}tail99 end, {HELD_MARK.upper()} = x",
+    "apikey=k = https://t.example/announce?u=https://inner.example/a&u=jsmith end",
+    "http://announce=" * 50,
+    "token=abc = http%3A%2F%2Ft%2Fannounce%3Fn%3Dhttp%3A%2F%2Fx%3D&u=jsmith",
+]
+
+
+@pytest.mark.parametrize("text", _SIDE_BY_SIDE)
+@pytest.mark.parametrize("keep_marks", [False, True])
+def test_the_two_pass_sets_side_by_side_give_what_each_gives_alone(
+    text: str, keep_marks: bool
+) -> None:
+    # redact() runs f2c9936's passes and the fixed ones side by side, and a pass whose two forms
+    # give the same text on text without certain words runs once: that is the same as running
+    # each set in turn, IGNORECASE spellings of those words included.
+    assert redact_module._redact_both(text, keep_marks=keep_marks) == (
+        _in_turn(text, keep_marks=keep_marks, fixed=False),
+        _in_turn(text, keep_marks=keep_marks, fixed=True),
+    )
