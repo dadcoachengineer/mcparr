@@ -15,12 +15,11 @@ heading to the next, as the notes of that version's GitHub Release.
   a host name the value ran into is still masked, and a short held value right after one is still
   found. Some text that was masked before can still show. In 76 of about 113,500 generated errors
   it is a short run or word glued to a removed value (65 of them 8 characters or less, or letters
-  only; 44 next to an address). In 280 of 40,000 errors built around JSON Web Tokens, it is mostly
-  such a run too (241), or part of a token glued to other text (30); one shows the last three
-  parts of an IPv4 address. No error shows a network's value or a held value that 0.4.1 hid: each
-  is checked against the error 0.4.1 gives for the same text, and where it would show one that
-  error is given instead (11 of about 413,500 generated errors)
-  ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
+  only; 44 next to an address). In 277 of 40,000 errors built around JSON Web Tokens, it is mostly
+  such a run too (238), or a longer run, often part of a token, glued to other text (39). No error
+  shows a network's value or a held value that 0.4.1 hid: each is checked against the error 0.4.1
+  gives for the same text, and where it would show one, that error is given instead (11 of about
+  413,500 generated errors) ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
 - **Held values leave less of their neighbors showing:** in text that holds one of the values
   MCParr holds, a hex run of 32 or more characters right beside the value is masked with the token
   run it is part of, and an IPv6 address right beside it, a `Bearer` credential right after it and
