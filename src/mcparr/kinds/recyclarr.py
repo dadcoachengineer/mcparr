@@ -48,8 +48,13 @@ trustworthy as those.
 
 MCParr lists the ``server`` and ``cli`` folders of the ``logs`` folder the administrator names in
 the instance's options (on a read-only mount), reads the end (:data:`TAIL_BYTES`) of the newest
-debug logs there, at most :data:`MAX_FILES` in each (as many as Recyclarr keeps), and reports the
-sync that finished last.
+debug logs there, at most :data:`MAX_FILES` in each, and reports the sync that finished last. That
+limit is fixed, and not Recyclarr's setting for how many logs it keeps: if Recyclarr keeps more,
+the older syncs are not read.
+
+The end read is :data:`TAIL_BYTES` long, so it can begin in the middle of a job. Then the records
+before it are missing: the job's first instances, if they logged before it, are not reported, and
+``started`` is the time of the first instance record the tail holds.
 """
 
 from __future__ import annotations
@@ -72,7 +77,7 @@ from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, 
 KIND: Final = "recyclarr"
 TAIL_BYTES: Final = 2 * 1024 * 1024
 MAX_ENTRIES: Final = 1000
-MAX_FILES: Final = 10  # as many as Recyclarr keeps of each (its janitor's default)
+MAX_FILES: Final = 10  # fixed: not Recyclarr's own setting for how many logs it keeps
 MAX_INSTANCES: Final = 20
 MAX_PROBLEMS: Final = 10
 
@@ -226,7 +231,10 @@ class Problem(ToolItem):
 
 class Sync(ToolItem):
     source: Source = Field(description="server: a v9 server log; cli: a v7 or v8 run's log")
-    started: str | None = Field(description="Recyclarr's local time, if known")
+    started: str | None = Field(
+        description="Recyclarr's local time of its first instance record, if known; if the end of "
+        "the log read begins in the middle of a job, the first instance in that part"
+    )
     finished: str
     status: str | None = Field(
         description="The job's status (v9 only): Succeeded, Partial, Failed or Blocked"
@@ -404,14 +412,43 @@ def parse_server(content: bytes, cut: bool) -> Sync | None:
     last = at if job is not None else at + 1
     live = records[first:last]
     instances = _instances(live)
+    # A job's own problems are those scoped with an instance's name, and the error that ended a
+    # job with no job line. An unscoped record in its window is the server's (a request log, say).
+    own = [r for r in live if _owner(r.message, instances, None)[0] is not None]
+    if job is None and all(r is not records[at] for r in own):
+        own.append(records[at])
+    before: list[_Line] = []
+    after: list[_Line] = []
     if job is not None:
+        guid = job.group(1)
         status = re.compile(
-            rf"Sync instance (.{{1,100}}) \((?:Sonarr|Radarr)\) completed with status "
-            rf"([A-Za-z]{{1,20}}) for job {job.group(1)}"
+            rf"Sync instance (.{{1,100}}) \((Sonarr|Radarr)\) completed with status "
+            rf"([A-Za-z]{{1,20}}) for job {guid}"
         )
+        reported = re.compile(rf".* completed with status [A-Za-z]{{1,20}} for job {guid}")
         for record in records[at + 1 :]:
-            if (m := status.fullmatch(record.message)) is not None and m.group(1) in instances:
-                instances[m.group(1)].status = word(m.group(2), max_length=20)
+            if (m := status.fullmatch(record.message)) is not None:
+                name = m.group(1)
+                if name not in instances:
+                    # An instance that failed before its first Processing record (scope creation,
+                    # say): its faults are before the window, scoped with its name.
+                    service: Literal["sonarr", "radarr"] = (
+                        "sonarr" if m.group(2) == "Sonarr" else "radarr"
+                    )
+                    lost = _Instance(name, service)
+                    if faults := _scoped_problems(records[since:first], lost):
+                        instances[name] = lost
+                        before.extend(faults)
+                if name in instances:
+                    instances[name].status = word(m.group(3), max_length=20)
+            elif (
+                record.level in _LEVELS
+                and guid in record.message
+                and reported.fullmatch(record.message) is None
+            ):
+                # The job's own results, logged after its job line (SyncResultLogger). A status
+                # it reports is the job's or an instance's status already, not a problem more.
+                after.append(record)
     return _sync(
         "server",
         records[first].time if first < at else None,
@@ -419,8 +456,21 @@ def parse_server(content: bytes, cut: bool) -> Sync | None:
         None if job is None else word(job.group(2), max_length=20),
         ended,
         instances,
-        live,
+        before + own + after,
     )
+
+
+def _scoped_problems(records: list[_Line], instance: _Instance) -> list[_Line]:
+    """The WRN, ERR and FTL records scoped with the instance's name, counted as its own."""
+    found = []
+    for record in records:
+        if record.level in _LEVELS and record.message.startswith(f"{instance.name}: "):
+            found.append(record)
+            if record.level == "WRN":
+                instance.warnings += 1
+            else:
+                instance.errors += 1
+    return found
 
 
 def parse_cli(content: bytes, cut: bool, began: dt.datetime) -> Sync | None:

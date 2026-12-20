@@ -576,6 +576,92 @@ async def test_a_result_for_an_instance_that_did_not_run_adds_none(tmp_path: Pat
     assert len(sync.instances) == 2
 
 
+async def test_a_failed_jobs_results_after_its_job_line_are_its_problems(tmp_path: Path) -> None:
+    content = [
+        srv("03:00:06", "INF", "main: Processing Sonarr server main"),
+        srv("03:00:08", "INF", "main: Sonarr Version: 4.0.16.2944"),
+        srv("03:00:09", "WRN", f"Sync job {GUID} completed with status Failed"),
+        srv(
+            "03:00:09",
+            "INF",
+            f"Sync instance main (Sonarr) completed with status Failed for job {GUID}",
+        ),
+        srv(
+            "03:00:09",
+            "ERR",
+            f"Sync instance main (Sonarr) stopped with Unreachable for job {GUID}",
+        ),
+        srv("03:00:09", "ERR", f"Planning outcome: unreachable (job {GUID})"),
+        srv("03:00:09", "ERR", f"Planning outcome: unreachable (job {OTHER})"),
+        srv("03:00:10", "WRN", "Failed to send notification: Response status code 500"),
+    ]
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert (sync.status, sync.warnings, sync.errors) == ("Failed", 0, 2)
+    assert [p.message for p in sync.problems] == [
+        fenced(
+            "problem.message",
+            f"Sync instance main (Sonarr) stopped with Unreachable for job {GUID}",
+        ),
+        fenced("problem.message", f"Planning outcome: unreachable (job {GUID})"),
+    ]
+    assert sync.instances[0].status == "Failed"
+
+
+async def test_a_fault_before_an_instances_first_processing_record_is_its_own(
+    tmp_path: Path,
+) -> None:
+    content = [
+        srv("03:00:01", "ERR", "lost: Unexpected sync fault: scope creation failed"),
+        srv("03:00:02", "WRN", "other: a scoped record of an instance that never ran"),
+        *job(),
+        srv("03:00:12", "ERR", f"Sync instance lost (Sonarr) stopped with Fault for job {GUID}"),
+        srv(
+            "03:00:12",
+            "WRN",
+            f"Sync instance lost (Sonarr) completed with status Failed for job {GUID}",
+        ),
+    ]
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    names = [i.name for i in sync.instances]
+    assert names == [fenced("instance.name", n) for n in ("main", "4k", "lost")]
+    lost = sync.instances[2]
+    assert (lost.service, lost.status, lost.completed) == ("sonarr", "Failed", False)
+    assert (lost.warnings, lost.errors) == (0, 1)
+    assert (sync.warnings, sync.errors) == (1, 3)
+    assert fenced("problem.message", "lost: Unexpected sync fault: scope creation failed") in [
+        p.message for p in sync.problems
+    ]
+
+
+async def test_unscoped_server_records_in_a_jobs_window_are_not_its_problems(
+    tmp_path: Path,
+) -> None:
+    content = job()
+    content.insert(5, srv("03:00:08", "ERR", "Request finished with status 503 in 4 ms"))
+    content.insert(5, srv("03:00:08", "WRN", "Quartz misfire: the trigger was late"))
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert (sync.warnings, sync.errors) == (1, 1)
+    assert all("503" not in p.message and "Quartz" not in p.message for p in sync.problems)
+
+
+async def test_a_tail_that_begins_in_the_middle_of_a_job_starts_at_its_first_instance_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    content = job()
+    text = "\n".join(content) + "\n"
+    # Cut after the first instance's records: the tail holds the second instance only.
+    cut = text.index("[2026-12-16 03:00:11 INF] 4k: Processing")
+    monkeypatch.setattr(rc, "TAIL_BYTES", len(text) - cut + 5)
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert sync.started == "2026-12-16T03:00:11"
+    assert [i.name for i in sync.instances] == [fenced("instance.name", "4k")]
+    assert sync.status == "Partial"
+
+
 async def test_exactly_as_many_instances_as_shown_is_not_more(tmp_path: Path) -> None:
     content = [
         cli("10:00:00", "DBG", f"Processing Sonarr server s{i}") for i in range(rc.MAX_INSTANCES)

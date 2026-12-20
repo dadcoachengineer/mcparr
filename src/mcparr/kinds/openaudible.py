@@ -15,7 +15,8 @@ no API that MCParr uses. In its ``OpenAudible`` folder it writes:
 
 And in its library folder, ``books.json``: the library, which holds the Audible account id and
 download links. MCParr never reads it. If the administrator names it, only its modified time is
-read: the last time OpenAudible saved its library.
+read: the last time OpenAudible saved its library. A file that cannot be read does not fail the
+call: ``library_saved`` is null and ``library_error`` names the error's type.
 
 The log's messages hold the Audible account name, a device id and a sync token, and titles and
 paths, beside what MCParr wants. So MCParr reads only records of the kinds below, each by its
@@ -231,7 +232,13 @@ class OpenAudibleStatus(ToolOutput):
     instance: str
     status: Status
     library_saved: str | None = Field(
-        description="When books.json was last written, UTC; null if no library file is named"
+        description="When books.json was last written, UTC; null if no library file is named or "
+        "it cannot be read (then library_error says why)"
+    )
+    library_error: str | None = Field(
+        default=None,
+        description="Why library_saved is null although a library file is named: the error's "
+        "type (FileNotFoundError, PermissionError, ...), never the path",
     )
     events: list[Event] = Field(description="What it logged that MCParr reads, newest first")
     warnings: int = Field(description="Records at WARNING in the part of the log read")
@@ -253,6 +260,8 @@ class OpenAudibleStatus(ToolOutput):
             lines.append(f"downloading {s.downloading}")
         if s.converting:
             lines.append(f"converting {s.converting}")
+        if self.library_error is not None:
+            lines.append(f"library file cannot be read ({self.library_error})")
         lines.append(f"{self.warnings} warnings and {self.severe} severe in the log read")
         lines.extend(_event_line(e) for e in self.events)
         return "\n".join(lines)
@@ -300,7 +309,8 @@ def _state(value: object) -> str | None:
     state = word(value)
     if state is None or not all(c.isalpha() or c == " " for c in state):
         return None
-    # Defence in depth: the redactor reshapes no such word today, but would one it holds.
+    # Defence in depth: the redactor reshapes a word of 32 or more letters from a to f (the
+    # long-hex shape), and this drops it.
     return state if redact(state) == state else None
 
 
@@ -535,20 +545,19 @@ async def openaudible_status(context: ToolContext, arguments: StatusInput) -> Op
         name = type(error).__name__
         raise ToolError(f"{KIND} instance {instance!r}: its log cannot be read ({name})") from None
     saved: str | None = None
+    library_error: str | None = None
     if options.library_file is not None:
         try:
             saved = _utc(await read_in_thread(_modified, Path(options.library_file)))
         except OSError as error:
-            name = type(error).__name__
-            raise ToolError(
-                f"{KIND} instance {instance!r}: its library file cannot be found ({name})"
-            ) from None
+            library_error = type(error).__name__
     # Parsed off the event loop, so other calls go on meanwhile; the parse is linear and bounded.
     events, warnings, severe, total = await anyio.to_thread.run_sync(log, tail)
     return OpenAudibleStatus(
         instance=instance,
         status=state,
         library_saved=saved,
+        library_error=library_error,
         events=list(reversed(events))[: arguments.limit],
         warnings=warnings,
         severe=severe,
