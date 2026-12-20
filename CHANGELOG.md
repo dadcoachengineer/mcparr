@@ -29,6 +29,18 @@ heading to the next, as the notes of that version's GitHub Release.
   characters is masked to the end of the run it ends in, and a run that goes on from a masked
   address to another `@` is masked with it to the end of that run, so `a@example.com@2026-01-01`
   shows no date ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
+- **A rejected qBittorrent login can be tried again:** a 401 from a reverse proxy or a failed
+  host check withheld the credential until you changed it. Once you've fixed the cause, **Send one
+  login again** under the instance's Test result sends one login, with your password. The
+  rejection is cleared only if that login succeeds: a rejection, a ban, an error or a cut-off
+  retry leaves the credential withheld. Two retries sent at once send one login, unless the
+  first succeeds: then the second logs in too, with the password that just worked. A retry sent
+  while another's login is still unanswered is withheld if that login is rejected, sends its own
+  if that login ends with a ban, an error or no answer, and logs in too if it succeeds.
+  Upgrade every MCParr process that shares a data directory (the server and any `--stdio`
+  processes) together: an older one stores rejections that a retry can't tell apart from earlier
+  ones
+  ([#46](https://github.com/dadcoachengineer/mcparr/issues/46)).
 - **Kometa: a Report Error of several lines is a failed report too:** when the message of a
   `Report Error` just before `kometa_last_run`'s footer ran to several lines, its later lines could
   pose as a summary and be read as the run's counts. The records of that message are now read

@@ -114,12 +114,30 @@ Each must be proven by a test.
   library or download, and contacts no indexer, tracker or metadata provider.
   Some reads are POSTs (logins, Tdarr's API), so the method is part of the pin. The HTTP client follows no
   redirects and has a timeout on every request.
-  A rejected login is never retried: the rejection is stored in the shared database (section 8) and
-  found by an HMAC of the credential alone, under a per-install secret (kept in the credential file,
-  section 8), not by the instance's name or address, so neither a rename nor another way of writing
-  the address frees it (#166). Every process reads it before logging in, until the credential
-  changes, because qBittorrent bans an address after repeated failed logins. It errs towards not
-  logging in: another instance given the same credential is not logged in with it either.
+  A rejected login is never retried on MCParr's own: the rejection is stored in the shared
+  database (section 8) and found by an HMAC of the credential alone, under a per-install secret
+  (kept in the credential file, section 8), not by the instance's name or address, so neither a
+  rename nor another way of writing the address frees it (#166). Every process reads it before
+  logging in, until the credential changes, because qBittorrent bans an address after repeated
+  failed logins. It errs towards not logging in: another instance given the same credential is not
+  logged in with it either. Only the administrator lifts a rejection, from an instance's Test
+  with their password (#46), and only a login that succeeds clears it. A retry claims the
+  rejections stored before its password was checked and sends one login; they stay in the store,
+  withholding the credential from every process, until that login succeeds. A ban, an error, a
+  cancel or a crash leaves them, and a rejection is stored again. One retry sends at most one
+  login. Of two retries whose passwords are both checked before either login is sent, the second
+  is withheld if the first's login is rejected
+  (`test_two_retries_at_once_send_one_login`) or ends with a ban, an error or no answer
+  (`test_two_retries_at_once_send_one_login_after_a_ban_or_error`): the first's claim, or the
+  rejection stored over it, is newer than the second's mark. If the first succeeds, its clear
+  leaves the second nothing to claim, so the second logs in too, with a credential that has just
+  worked (`test_two_retries_at_once_log_in_twice_when_the_first_succeeds`). A retry whose
+  password is checked while another retry's login is unanswered takes its mark after that claim.
+  It is withheld if that login is rejected, since the rejection is stored above its mark
+  (`test_a_retry_sent_while_another_is_unanswered_is_withheld_if_that_is_rejected`). It sends its
+  own login if that one ends with a ban, an error or no answer, which store nothing newer
+  (`test_a_retry_sent_while_another_is_unanswered_sends_its_own_login`). It logs in too if that
+  one succeeds (`test_a_retry_sent_while_another_is_unanswered_logs_in_too_if_that_succeeds`).
 - R2. **No writes to the services.** No change to a torrent, a queue, a blocklist, a library, a request, a setting or a
   container. The MVP has no write tool, and a test proves the tool registry has none. MCParr starts no
   process and runs no command, in its own container or another (no `exec`, also not through the Docker

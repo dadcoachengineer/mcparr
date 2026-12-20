@@ -383,7 +383,12 @@ async def test_test_sends_only_the_status_request_and_records_no_binding(site: S
         result = await c.post(
             "/api/v1/instances/test", json={"instance": arr(), "password": PASSWORD}
         )
-    assert result.json() == {"state": "ok", "version": "4.0.1.0", "detail": None}
+    assert result.json() == {
+        "state": "ok",
+        "version": "4.0.1.0",
+        "detail": None,
+        "login_withheld": False,
+    }
     assert [(r.method, r.url.path) for r in site.net.requests] == [("GET", "/api/v3/system/status")]
     assert site.net.requests[0].headers["x-api-key"] == SECRET
     assert SECRET not in result.text
