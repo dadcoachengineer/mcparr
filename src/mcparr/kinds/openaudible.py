@@ -144,7 +144,13 @@ class Options(BaseModel):
             description=(
                 "The absolute path of OpenAudible's log.txt on a read-only mount: it is "
                 "OpenAudible/tmp/log.txt in its home folder (/config/OpenAudible/tmp/log.txt in "
-                "its container)"
+                "its container). Mount the OpenAudible/tmp folder, not the file: OpenAudible "
+                "creates log.txt anew each time it starts (observed on one install), so a "
+                "single-file mount goes stale after a restart. On that install the folder held "
+                "none of its sign-in, license or web-password files, and log.txt held, among other "
+                "values, the account name, a device id, a sync token and decryption keys, as a "
+                "single-file mount would: MCParr reads only allowlisted records and never "
+                "returns them"
             ),
         ),
     ]

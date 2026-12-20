@@ -5,6 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **`tdarr_nodes` reports each node's engine, and says it has no version on Tdarr 3.11:** Tdarr
+  3.11.00's `get-nodes` sends no node version (the key structure of a node was read with keys and
+  types only), so `version` was null for every node. Each node now has `engine` (`nodeEngine`, a
+  short tag such as `rust`, null if it is not one), `version` still reads `nodeVersion` when an
+  older Tdarr sends it, and the tool's description points to `stack_health` for the server's
+  version. `protocolVersion` is not read (#299).
 - **autobrr error text masks more around a removed value:** when a network's own values (its
   server, nick, password, account, proxy or invite words) are taken out of a connection error, the
   text around one is read as one run, as it was before the value was taken out of it: a token or
@@ -59,16 +65,27 @@ heading to the next, as the notes of that version's GitHub Release.
   keeps writing health-check and request records between jobs, so a sync a day or two old can lie
   more than 2 MiB before the end of its log. When a server log's end holds no sync, it is now
   searched back for the last one, at most 32 MiB of logs in all and for at most 20 seconds. If none
-  is found within that bound and the log goes back further, the last sync is reported unknown
-  (`last_sync_known` false) instead of an older log's, and the v7 and v8 run logs are not read, since the
-  server's sync could be later. An older server log is read only when the newer ones were searched
-  to their start and hold no sync
+  is found within that bound and the log goes back further, or the log shrinks while it is read,
+  the last sync is reported unknown (`last_sync_known` false) instead of an older log's, and the v7
+  and v8 run logs are not read, since the server's sync could be later. An older server log is
+  read only when the newer ones were searched to their start and hold no sync
   ([#298](https://github.com/dadcoachengineer/mcparr/issues/298)). A v7 or v8 run's log longer
   than 2 MiB whose end holds no `Processing` record is searched back the same way, within the same
   bound, for its last one, instead of the run before being reported; the records between the part
   read around it and the end, if any, are not read, and `skipped_bytes` gives their length
   ([#305](https://github.com/dadcoachengineer/mcparr/issues/305)). New fields: `last_sync_known`,
   `searched_bytes` and `skipped_bytes`.
+- **OpenAudible: mount its `tmp` folder for the log, not `log.txt` alone:** on one install,
+  OpenAudible rewrites `status.json` in place, so mounting that one file works, but it creates
+  `tmp/log.txt` anew each time it starts, so a single-file mount of the log goes stale after an
+  OpenAudible restart. The docs and the `log_file` option now recommend mounting the
+  `OpenAudible/tmp` folder read-only, with `log_file` pointing inside it. On that
+  install it held `log.txt`, `log.txt.lck` and temporary audio during conversions, and none of
+  the sign-in, license or web-password files, which were in `OpenAudible/`. `log.txt` itself
+  held, among other values, the Audible account name, a device id, a sync token and decryption
+  keys, which a single-file mount exposes just the same; MCParr reads only allowlisted records
+  and never returns those values. This was observed on one install, not documented by
+  OpenAudible ([#297](https://github.com/dadcoachengineer/mcparr/issues/297)).
 
 ## 0.4.2
 
