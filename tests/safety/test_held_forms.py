@@ -194,6 +194,18 @@ def test_an_autobrr_secret_overlapping_a_held_value_shows_no_part(nick: str) -> 
     assert errors == [f"<<untrusted:autobrr.network.error>>{REDACTED} quit<</>>"]
 
 
+def test_an_autobrr_overlap_is_masked_when_the_0_4_1_bound_is_given() -> None:
+    # The key glued before " = " runs past the shape's 64-character name limit only with the
+    # mark path, so the error 0.4.1's passes give is the one returned: it hides the nick too.
+    glued = "opsbot_irc_example_net_registered_with_sasl_mechanism_plain_password"
+    text = f"{glued} = Zq7 rejected; irc-nickfakeuser01 quit"
+    with holding(HeldSecrets(["fakeuser01"])):
+        errors = _errors("network.error", [text], ["opsbot", "irc-nickfake"])
+    assert len(errors) == 1
+    assert "irc-nick" not in errors[0].lower()
+    assert errors[0].endswith(f"rejected; {REDACTED} quit<</>>")
+
+
 def test_a_watched_value_is_noted_when_found() -> None:
     held = HeldSecrets(["alice-fake", "s3cretValue99"], watch=["alice-fake", "not-held"])
     assert held.watch == {"alice-fake"}

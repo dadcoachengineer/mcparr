@@ -211,8 +211,8 @@ Each must be proven by a test.
   An instance that holds a value shorter than 5 characters (a 4-digit PIN, say), now or as an old
   value still held, gets a health warning that names it, never the value (#134); so does an
   instance, saved or not, that a Test used such a value for, until that value's hold ends (#281).
-  An instance whose user name MCParr finds and masks in what an app sent gets a health warning
-  that names it, never the value, until the next reload (#300).
+  An instance whose user name MCParr finds and masks in text it returns or logs gets a health
+  warning that names it, never the value, until the next reload (#300).
   Where MCParr cuts service text before the redactor runs, a held value the cut would split is
   removed whole; where it rewrites service text first (a path shortened to its last part,
   invisible characters removed), held values are removed before it.
@@ -275,7 +275,7 @@ Pages:
 | Settings, General | Bind address, port and URL base (these three apply at the next restart), the allowed Host names and Origins (section 8), the login, the HTTP transport (on or off) and its bearer token, log level, retention of activity (default 30 days) and of application-log records (default 14 days), and how long a changed credential's old value is still removed from answers (default 30 days). |
 | Settings, Logging | Log export destinations (section 8): add, edit, switch off, and a Test button that sends one test message. |
 | Settings, UI | Theme (dark, light, follow the system), date and time formats. |
-| System, Status | Version, runtime, data directory, and health messages (an unreachable instance, a credential the app rejects, a tool switched on whose instance is missing, a credential value short enough to mask ordinary words, a user name found in what an app sent). |
+| System, Status | Version, runtime, data directory, and health messages (an unreachable instance, a credential the app rejects, a tool switched on whose instance is missing, a credential value short enough to mask ordinary words, a user name found in text MCParr returned or logged). |
 | System, Logs | MCParr's own log in a table with a level filter, and its rotated log files to view or download. |
 
 Rules for the interface (each proven by a test):

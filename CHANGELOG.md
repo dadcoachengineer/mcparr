@@ -77,8 +77,8 @@ heading to the next, as the notes of that version's GitHub Release.
   into a held value (`irc-nick` before `fakeuser01`), in any case, no longer leaves its first part
   ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)).
 - **A user name found in other text is named in a health warning:** when MCParr finds and masks an
-  instance's user name in what an app sent (a container's or an image's name, a log line), the
-  instance gets a health warning that names it, never the value, until the next reload. A user
+  instance's user name in text it returns or logs (a container's or an image's name, a log line),
+  the instance gets a health warning that names it, never the value, until the next reload. A user
   name used for nothing else keeps that text readable; see docs/services.md
   ([#300](https://github.com/dadcoachengineer/mcparr/issues/300)).
 

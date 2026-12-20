@@ -52,8 +52,8 @@ included, wherever that value appears (PRD rule R4). A user name that is also an
 part of a container's, an image's, a service's or a network's name in your stack, is masked
 there too, which makes `docker_container` results and log lines hard to read. Give each service
 account MCParr signs in with (Calibre-Web, qBittorrent) a user name used for nothing else, such as
-`mcparr-reader`. When MCParr finds an instance's user name in what an app sent, the instance gets
-a health warning that names it, never the value, until the next reload (#300).
+`mcparr-reader`. When MCParr finds an instance's user name in text it returns or logs, the
+instance gets a health warning that names it, never the value, until the next reload (#300).
 
 ## How a tool answers
 

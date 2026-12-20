@@ -32,9 +32,9 @@ USER = "mediafake"
 PASSWORD = "fake-pass-0000"
 PAIR = base64.b64encode(f"{USER}:{PASSWORD}".encode()).decode("ascii")
 WARNING = (
-    "instance main: its user name was found in what an app sent, and is masked wherever it "
-    "stands (a word, or part of a container's or an image's name); a user name used for "
-    "nothing else keeps such text readable"
+    "instance main: its user name was found in text MCParr returned or logged, and is masked "
+    "wherever it stands (a word, or part of a container's or an image's name); a user name "
+    "used for nothing else keeps such text readable"
 )
 
 

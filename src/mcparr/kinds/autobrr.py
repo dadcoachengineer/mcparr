@@ -272,7 +272,7 @@ def _error(
     # that masked it then, and a short held value glued in one was hidden by a pass the run no
     # longer meets: where this error shows a word more often than that one (see shows_more), or
     # any form of a held or network value that one did not, that one is given (#212).
-    before = _error_as_before(field, value, secrets)
+    before = _error_as_before(field, value, secrets, overlapping)
     values = [*held_values(), *secrets]
     words = shows_more(_unfenced(found, field), _unfenced(before, field))
     if words or _shown(found, values) - _shown(before, values):
@@ -310,9 +310,13 @@ def _error_read_whole(
         return message(KIND, field, _held_beside_marks(_HOST_MARKED.sub(REDACTED_HOST, text)))
 
 
-def _error_as_before(field: str, value: str, secrets: list[str]) -> str | None:
+def _error_as_before(
+    field: str, value: str, secrets: list[str], overlapping: Sequence[re.Pattern[str]] = ()
+) -> str | None:
+    # A secret that overlaps a held value is removed with it here too, so the bound shows no
+    # part of it either (#134).
     text = redact_as_before(
-        _scrub_as_before(clean_text(scrub_held(value)), secrets), keep_marks=True
+        _scrub_as_before(clean_text(scrub_held(value, also=overlapping)), secrets), keep_marks=True
     )
     text = _HOST.sub(REDACTED_HOST, _LOCAL_PART_AS_BEFORE.sub(_LOCAL_PART_MASK, text))
     # As message() would, with f2c9936's redactor.
