@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import threading
 
 import httpx
 import pytest
@@ -14,6 +15,7 @@ from mcparr.kinds import kuma as km
 from mcparr.kinds.kuma import KUMA, REQUESTS
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.safety.fence import TRUNCATION_MARKER
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -363,3 +365,30 @@ async def test_ids_and_days_out_of_range_are_unknown_and_a_repeat_is_ignored() -
     web = got["<<untrusted:kuma.monitor.name>>Web site<</>>"]
     assert (web.status, web.cert_days_remaining) == ("down", -3)
     assert got["<<untrusted:kuma.monitor.name>>Storage<</>>"].cert_days_remaining is None
+
+
+async def test_a_long_monitor_name_is_cut_at_200_characters() -> None:
+    long_name = labels("web " * 100, "http", monitor_id=7)
+    output, _ = await call(KUMA, "kuma_status", {METRICS: metrics(f"monitor_status{long_name} 1")})
+    assert isinstance(output, km.Monitors)
+    (shown,) = [m.name for m in output.monitors]
+    assert shown is not None
+    body = shown.removeprefix("<<untrusted:kuma.monitor.name>>").removesuffix("<</>>")
+    assert body.startswith("web " * 50)
+    assert len(body.removesuffix(TRUNCATION_MARKER)) == 200
+    assert body.endswith(TRUNCATION_MARKER)
+
+
+async def test_the_metrics_are_parsed_off_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    loop_thread = threading.get_ident()
+    parsed_on: list[int] = []
+    real = km._samples
+
+    def spy(content: bytes) -> list[km.Sample]:
+        parsed_on.append(threading.get_ident())
+        return real(content)
+
+    monkeypatch.setattr(km, "_samples", spy)
+    await call(KUMA, "kuma_status", {METRICS: FULL})
+    assert parsed_on
+    assert loop_thread not in parsed_on
