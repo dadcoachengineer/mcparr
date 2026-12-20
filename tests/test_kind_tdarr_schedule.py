@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 from kind_harness import call, dumped
 from pydantic import ValidationError
-from test_kind_tdarr import CRUD, NODES, PIES, answers, node, pie_stats, pies_by_library
+from test_kind_tdarr import CRUD, NODES, PIES, answers, fenced, node, pie_stats, pies_by_library
 
 from mcparr.config import ConfigError, parse_config
 from mcparr.kinds import KINDS
@@ -102,6 +102,12 @@ async def nodes_of(
     return output
 
 
+def claims_no_hour(text: str) -> None:
+    """With no time zone, no library or node line says what holds now, only that it is unknown."""
+    for line in text.splitlines()[1:]:
+        assert " now" not in line or "is unknown" in line, line
+
+
 def only(output: td.Queue) -> td.LibraryQueue:
     (found,) = output.libraries
     return found
@@ -128,10 +134,12 @@ async def test_without_a_time_zone_a_library_gives_its_off_hours_only(
         "next_change": None,
         "next_change_utc": None,
     }
-    lines = output.text().splitlines()
-    assert lines[1].endswith("; schedule off 17:00-23:00 every day")
-    assert lines[2] == f"Schedule times are Tdarr's server clock: {td.ZONE_UNKNOWN}"
-    assert "Process Library" not in output.text()
+    assert output.text().splitlines()[1:] == [
+        f"{fenced('library.name', 'Shows')}: transcode 12 queued, 5 failed; health check 15 "
+        "queued, 4 failed; schedule off 17:00-23:00 every day",
+        f"Schedule times are Tdarr's server clock: {td.ZONE_UNKNOWN}",
+    ]
+    claims_no_hour(output.text())
 
 
 async def test_with_a_time_zone_a_library_says_it_is_outside_its_schedule_now(
@@ -211,6 +219,41 @@ async def test_the_next_change_follows_the_zones_own_clock(
     assert (schedule.next_change, schedule.next_change_utc) == change
 
 
+async def test_a_change_days_away_is_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    def weekends(day: str, hour: int) -> bool:
+        return day in ("Sat", "Sun")
+
+    # Monday 09:00 in Chicago; the library next goes off at Saturday 00:00.
+    now = datetime(2026, 12, 21, 15, 0, tzinfo=UTC)
+    output = await queue_of([library(schedule=slots(weekends))], monkeypatch, CHICAGO, now)
+    schedule = only(output).schedule
+    assert schedule is not None
+    assert schedule.on_now is True
+    assert (schedule.next_change, schedule.next_change_utc) == (
+        "2026-12-26T00:00:00-06:00",
+        "2026-12-26T06:00:00Z",
+    )
+
+
+async def test_a_change_in_an_hour_clocks_skip_is_found_two_weeks_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def early_sunday(day: str, hour: int) -> bool:
+        return day == "Sun" and hour == 2
+
+    # Sunday 7 March 2027, 03:00 in Chicago, as the off hour ends. 02:00 is skipped on 14 March,
+    # so the library is next off on 21 March: just under two weeks away.
+    now = datetime(2027, 3, 7, 9, 0, tzinfo=UTC)
+    output = await queue_of([library(schedule=slots(early_sunday))], monkeypatch, CHICAGO, now)
+    schedule = only(output).schedule
+    assert schedule is not None
+    assert schedule.on_now is True
+    assert (schedule.next_change, schedule.next_change_utc) == (
+        "2027-03-21T02:00:00-05:00",
+        "2027-03-21T07:00:00Z",
+    )
+
+
 async def test_off_hours_across_the_end_of_the_week(monkeypatch: pytest.MonkeyPatch) -> None:
     def weekend_night(day: str, hour: int) -> bool:
         return (day, hour) in {("Sat", 23), ("Sun", 0)}
@@ -249,9 +292,15 @@ async def test_a_day_with_two_off_ranges_and_days_that_differ(
     assert schedule.every_day is None
     assert "Wed 01:00-03:00" in schedule.off_hours
     assert "Wed 20:00-21:00" in schedule.off_hours
-    assert "schedule off Sun 20:00-21:00, Mon 20:00-21:00, Tue 20:00-21:00, Wed 01:00-03:00, " in (
+    assert (
         output.text()
+        .splitlines()[1]
+        .endswith(
+            "; schedule off Sun 20:00-21:00, Mon 20:00-21:00, Tue 20:00-21:00, Wed 01:00-03:00, "
+            "Wed 20:00-21:00, Thu 20:00-21:00, Fri 20:00-21:00, Sat 20:00-21:00"
+        )
     )
+    claims_no_hour(output.text())
 
 
 async def test_a_schedule_on_all_week_adds_nothing_to_the_text(
@@ -319,13 +368,39 @@ async def test_a_library_without_a_schedule_is_not_reported(
     assert (found.schedule, found.schedule_note) == (None, td.LIBRARY_SCHEDULE_UNREADABLE)
 
 
-@pytest.mark.parametrize(("value", "expected"), [(False, False), (True, True), ("no", None)])
+@pytest.mark.parametrize(
+    ("value", "expected", "mark"),
+    [
+        (False, False, "; Process Library off;"),
+        (True, True, None),
+        ("no", None, "; Process Library unknown;"),
+        (0, None, "; Process Library unknown;"),
+    ],
+)
 async def test_process_library_is_reported(
-    monkeypatch: pytest.MonkeyPatch, value: object, expected: bool | None
+    monkeypatch: pytest.MonkeyPatch, value: object, expected: bool | None, mark: str | None
 ) -> None:
     output = await queue_of([library(processLibrary=value)], monkeypatch)
-    assert only(output).process_library is expected
-    assert ("; Process Library off" in output.text()) is (expected is False)
+    found = only(output)
+    assert found.process_library is expected
+    note = td.PROCESS_LIBRARY_UNKNOWN if expected is None else None
+    assert found.process_library_note == note
+    line = output.text().splitlines()[1]
+    assert line.count("Process Library") == (0 if mark is None else 1)
+    assert mark is None or mark in line
+
+
+async def test_a_library_that_does_not_say_whether_it_is_processed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry = {key: value for key, value in library().items() if key != "processLibrary"}
+    output = await queue_of([entry], monkeypatch)
+    found = only(output)
+    assert (found.process_library, found.process_library_note) == (
+        None,
+        td.PROCESS_LIBRARY_UNKNOWN,
+    )
+    assert "; Process Library unknown;" in output.text()
 
 
 async def test_the_queue_text_stays_one_line_a_library(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -339,6 +414,7 @@ async def test_the_queue_text_stays_one_line_a_library(monkeypatch: pytest.Monke
     assert all(line.endswith("every day") for line in lines[1:13])
     assert sum("Process Library off" in line for line in lines) == 6
     assert lines[-1] == f"Schedule times are Tdarr's server clock: {td.ZONE_UNKNOWN}"
+    claims_no_hour(output.text())
 
 
 async def test_the_schedules_need_no_other_request(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -393,7 +469,10 @@ async def test_without_a_time_zone_a_node_gives_its_schedule_by_hour(
     assert found.schedule.limits_now is None
     assert found.schedule.next_change is None
     assert found.schedule.limits_next is None
-    assert output.text().splitlines()[2] == f"  schedule on: {td.NODE_ZONE_UNKNOWN}"
+    lines = output.text().splitlines()
+    assert lines[2] == "  schedule on"
+    assert lines[-1] == f"Schedule times are Tdarr's server clock: {td.NODE_ZONE_UNKNOWN}"
+    claims_no_hour(output.text())
 
 
 async def test_with_a_time_zone_a_node_gives_its_limits_now_and_next(
@@ -417,10 +496,12 @@ async def test_with_a_time_zone_a_node_gives_its_limits_now_and_next(
     )
     assert schedule.limits_next is not None
     assert [w.limit for w in schedule.limits_next] == [0, 3, 3, 0]
-    assert output.text().splitlines()[2] == (
+    lines = output.text().splitlines()
+    assert lines[2] == (
         "  schedule on: now (17:00-18:00 server time) transcodecpu 0, transcodegpu 0, "
         "healthcheckcpu 0, healthcheckgpu 0, until 23:00 (05:00 UTC)"
     )
+    assert lines[-1] == "Schedule times are Tdarr's server clock (America/Chicago)"
     # Tdarr's current worker limits stay as Tdarr reports them.
     assert [w.limit for w in found.workers] == [2, 1, 1, None]
 
@@ -441,15 +522,27 @@ async def test_a_node_schedule_the_same_all_day_never_changes(
     assert output.text().splitlines()[2].endswith("healthcheckgpu 0")
 
 
-@pytest.mark.parametrize("enabled", [False, None, "true"])
-async def test_a_schedule_that_is_not_on_is_not_reported(
+async def test_a_schedule_that_is_off_is_not_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    output = await nodes_of({"n": node(**scheduled(scheduleEnabled=False))}, monkeypatch, CHICAGO)
+    (found,) = output.nodes
+    assert found.schedule_enabled is False
+    assert (found.schedule, found.schedule_note) == (None, None)
+    assert "schedule" not in output.text().lower()
+
+
+@pytest.mark.parametrize("enabled", [None, "true", 1, "missing"])
+async def test_a_node_that_does_not_say_whether_its_schedule_is_on(
     monkeypatch: pytest.MonkeyPatch, enabled: object
 ) -> None:
-    output = await nodes_of({"n": node(**scheduled(scheduleEnabled=enabled))}, monkeypatch, CHICAGO)
+    fields = scheduled(scheduleEnabled=enabled)
+    if enabled == "missing":
+        del fields["scheduleEnabled"]
+    output = await nodes_of({"n": node(**fields)}, monkeypatch, CHICAGO)
     (found,) = output.nodes
-    assert found.schedule_enabled is (False if enabled is False else None)
-    assert (found.schedule, found.schedule_note) == (None, None)
-    assert "schedule" not in output.text()
+    assert found.schedule_enabled is None
+    assert (found.schedule, found.schedule_note) == (None, td.NODE_SCHEDULE_UNKNOWN)
+    assert output.text().splitlines()[2] == "  schedule unknown"
+    assert "Schedule times" not in output.text()
 
 
 def node_renamed(old: str, **fields: object) -> list[dict[str, Any]]:
@@ -537,6 +630,10 @@ def test_a_time_zone_is_an_iana_name_this_system_knows(zone: str) -> None:
         {"time_zone": "+05:00"},
         {"time_zone": 5},
         {"time_zone": "America/Chicago", "other": 1},
+        {"time_zone": "america/chicago"},
+        {"time_zone": "AMERICA/CHICAGO"},
+        {"time_zone": "Etc/../UTC"},
+        {"time_zone": "Etc/../.."},
     ],
 )
 def test_any_other_time_zone_is_refused(options: dict[str, object]) -> None:
