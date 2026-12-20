@@ -25,7 +25,7 @@ import json
 import logging
 import platform
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -143,6 +143,8 @@ class WebState:
     transport: httpx.AsyncBaseTransport | None = None
     # The MCP service's, so Test and tool calls never log in to one instance at once (R1).
     login_locks: LoginLocks = field(default_factory=LoginLocks)
+    # The MCP service's, so the values a Test sends stay held after it (#281).
+    hold_tested: Callable[[str, Iterable[str]], None] = field(default=lambda _name, _values: None)
     # A refused login, setup or password confirmation, once a minute each (#12): the throttle is
     # per client, and a client with many addresses could otherwise write a row per attempt.
     refusals: CoalescedLog = field(default_factory=lambda: CoalescedLog(_log, REFUSAL_LOG_SECONDS))
@@ -1010,7 +1012,9 @@ async def _test_instance(request: Request, state: WebState) -> Response:
     # No await from here to take(), so Tests sent in parallel are counted one by one.
     _take_test_slot(request, state)
     try:
-        # The values sent are held for the Test's own log lines, saved or not (#134).
+        # The values sent are held, saved or not, for the Test's own log lines (#134) and after
+        # it, for what an app that logged one hands back later (#281).
+        state.hold_tested(plan.instance.name, values.values())
         with holding_also(values.values()):
             result = await inst.run_test(
                 plan,

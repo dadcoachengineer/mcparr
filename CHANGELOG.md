@@ -35,6 +35,12 @@ heading to the next, as the notes of that version's GitHub Release.
   text that holds a held value, now or before a kind's own step. Text with none is redacted exactly
   as in 0.4.1, so these maskings do not apply to it
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
+- **A tested credential stays held:** a password or key that Test used and no instance has now, one
+  typed in and never saved, say, is now removed from every answer and from MCParr's own log for
+  `server.changed_credentials_held_days` after the Test, as a changed value is, since the app may
+  have written it into a log that a later `docker_logs` call reads. It is kept in the server
+  process's memory only, never written down, the last 32 at most, so a restart ends its hold and a
+  `--stdio` process doesn't hold it ([#281](https://github.com/dadcoachengineer/mcparr/issues/281)).
 
 ## 0.4.1
 
