@@ -12,11 +12,26 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SITE = ROOT / "site"
-LINK = re.compile(r'<link rel="stylesheet" href="([^"]+)">')
+LINK = re.compile(r"<link\b[^>]*>")
+REL = re.compile(r'\brel="stylesheet"')
+HREF = re.compile(r'\bhref="([^"]+)"')
+
+
+def _stylesheet_hrefs(page: str) -> list[str]:
+    return [m.group(1) for tag in LINK.findall(page) if REL.search(tag) and (m := HREF.search(tag))]
 
 
 def _stylesheets() -> list[str]:
-    return LINK.findall((SITE / "index.html").read_text(encoding="utf-8"))
+    return _stylesheet_hrefs((SITE / "index.html").read_text(encoding="utf-8"))
+
+
+def test_stylesheet_links_are_found_whatever_the_attribute_order() -> None:
+    page = (
+        '<link rel="stylesheet" href="a.css">'
+        '<link href="b.css" rel="stylesheet">'
+        '<link rel="icon" href="c.svg">'
+    )
+    assert _stylesheet_hrefs(page) == ["a.css", "b.css"]
 
 
 def test_the_page_links_one_stylesheet() -> None:
