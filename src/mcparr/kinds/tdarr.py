@@ -585,11 +585,11 @@ def _library_schedule(slots: tuple[bool, ...], clock: Clock) -> LibrarySchedule:
 
 
 def _schedule_text(schedule: LibrarySchedule | None, note: str | None) -> str:
-    """A library's schedule, for its line in the queue's text: nothing when it is always on."""
+    """A library's schedule, for its line in the queue's text."""
     if schedule is None:
         return "; schedule not readable" if note else ""
     if schedule.off_slots == 0:
-        return ""
+        return "; schedule always on"
     if schedule.off_slots == WEEK_HOURS:
         return "; outside its schedule all week"
     if schedule.every_day is not None:
