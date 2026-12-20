@@ -25,9 +25,13 @@ that line, and every later line of the same message, with a full prefix of its o
 (``modules/logs.py``, ``_log``). So MCParr reads only
 the structure Kometa writes at a run's end: a footer that is the file's last record (borders
 aside), and the summaries in the unbroken run of summary records just before it. One exception:
-a run whose last record before the footer is ``Report Error: <message>`` (Kometa failed while
+a run whose last message before the footer is ``Report Error: <message>`` (Kometa failed while
 writing its summaries) has no counts read, and is marked ``report_failed``: what precedes it can
-be a stacktrace holding anything.
+be a stacktrace holding anything. That message can run to several lines, and its later records
+carry its first line's file, line and level: the records just before the footer that share the
+last one's are all read as one message, and a ``Report Error`` among them counts. A message that
+runs past the start of the part read (:data:`TAIL_BYTES`) is reported as failed too, with no
+counts: its first line cannot be seen.
 
 MCParr reads the end of ``meta.log`` (:data:`TAIL_BYTES`). If it holds no finished run, a run is
 under way (or stopped without finishing): its start is read from the beginning of ``meta.log``
@@ -163,9 +167,10 @@ class Run(ToolItem):
     more_problems: bool = Field(description="True if the summary held more messages than these")
     report_failed: bool = Field(
         default=False,
-        description="True when the last record before the run's footer is a Report Error (Kometa "
-        "failed while writing its summaries): the counts and messages are then not read, and "
-        "show as 0",
+        description="True when the last message before the run's footer is a Report Error, "
+        "including one of several lines (Kometa failed while writing its summaries), or when that "
+        "message runs past the start of the part of the log read: the counts and messages are "
+        "then not read, and show as 0",
     )
 
 
@@ -224,18 +229,32 @@ def _in_summary(message: str) -> bool:
     )
 
 
-def _report_failed(records: list[Record]) -> bool:
-    """Whether the last record before the footer (its top border aside) is a ``Report Error``.
+def _report_failed(records: list[Record], cut: bool) -> bool:
+    """Whether the last message before the footer (its top border aside) is a ``Report Error``.
 
     Kometa logs that when it fails while writing its summaries. Its stacktrace and any message
     before it can hold anything, so nothing before it is read: not the summaries, and not rows a
     message forged. No Kometa version read (2.0.0 to current) seems able to log it there; the
     flag keeps a future one from being read as clean.
+
+    Its own message can run to several lines, and from a line that starts with a bar each one is
+    a record with the first line's source (``modules/logs.py``, ``_log``). So the unbroken run of
+    records that share the last one's source is read as one message (or more, logged from the
+    same line), and a ``Report Error`` anywhere in it counts. When that run reaches the start of a
+    part that began inside the log (``cut``), the message may have started before the read: it is
+    reported as failed too, as its first line cannot be seen.
     """
     end = len(records)
     while end > 0 and _BORDER.fullmatch(records[end - 1].message) is not None:
         end -= 1
-    return end > 0 and _REPORT_ERROR.match(records[end - 1].message) is not None
+    if end == 0:
+        return False
+    first = end - 1
+    while first > 0 and records[first - 1].source == records[end - 1].source:
+        first -= 1
+    if first == 0 and cut:
+        return True
+    return any(_REPORT_ERROR.match(r.message) is not None for r in records[first:end])
 
 
 def _summary_block(records: list[Record]) -> list[Record]:
@@ -291,7 +310,7 @@ def parse(content: bytes, cut: bool) -> Run | None:
         return None  # a run's footer is its last record: this one is not a run's end
     version = _VERSION.fullmatch(after[0].message) if after else None
     times = _TIMES.fullmatch(after[1].message) if len(after) > 1 else None
-    report_failed = _report_failed(records[:at])
+    report_failed = _report_failed(records[:at], cut)
     totals, problems = (
         ({"warning": 0, "error": 0, "critical": 0}, [])
         if report_failed
@@ -396,8 +415,9 @@ TOOLS: Final = (
             "Kometa's last finished run, from its log: its type, when it started and finished "
             "(Kometa's local time), how long it took, its version, and how many warnings, errors "
             "and critical messages it logged, with the most frequent (report_failed is true "
-            "when its last record before the footer is a Report Error: its counts are then not "
-            "read); and whether a run is under way. log_missing is true when meta.log does not "
+            "when its last message (all its lines) before the footer is a Report Error, or runs "
+            "past the start of the part read: its counts are then not read); and whether a run "
+            "is under way. log_missing is true when meta.log does not "
             "exist (a run's rollover has not written its first record yet, Kometa has not run, "
             "or the folder is not Kometa's logs folder): no "
             "run is then claimed to be under way."
