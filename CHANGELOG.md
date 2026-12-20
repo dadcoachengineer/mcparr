@@ -3,7 +3,15 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## Unreleased
+## 0.4.2
+
+A patch release. Tdarr 3.11.00's library schedules are read, a credential that Test used stays
+held after the Test, and qBittorrent logins no longer lose a rejection or race another process.
+The rest are fixes for Recyclarr, qBittorrent and Kometa. Release 0.4.2 opens the data directory
+of 0.4.1 and adds a table of login leases when it opens the database, keeping the schema version,
+and 0.4.1 can still use the database afterwards. There are no new configuration options. Upgrade
+every MCParr process that shares a data directory, the server and any `--stdio` process, together.
+The image's minor-version tag stays `0.4`.
 
 - **Tdarr 3.11.00's library schedules are read:** `tdarr_queue` reported every library's schedule
   as not readable on Tdarr 3.11.00, which names Thursday's slots `Thur` and ends each day's last
