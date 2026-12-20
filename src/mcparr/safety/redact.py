@@ -301,6 +301,13 @@ _AFTER_NAMED_MARKER: Final = re.compile(
     rf"(?:{re.escape(REDACTED[:-1])}(?:-[A-Z]{{1,8}})?\](?=[ \t]{{0,8}}=)"
     rf"|{_QUOTED_VALUE}|{_PLAIN_VALUE})"
 )
+# Last, a value after any marker's "=" that a pass above took as part of an earlier value: the
+# marker is read in the text as it was, so a value taken before it does not hide it (#212).
+_AFTER_TAKEN_MARKER: Final = re.compile(
+    rf"(?<=\])([ \t]{{0,8}}=[ \t]{{0,8}})(?!{re.escape(REDACTED[:-1])})"
+    rf"(?:{_QUOTED_VALUE}|{_PLAIN_VALUE})"
+)
+_MARKER_BEFORE: Final = re.compile(rf"{re.escape(REDACTED[:-1])}(?:-[A-Z]{{1,8}})?\]\Z")
 
 _EMAIL: Final = re.compile(
     rf"(?<![A-Za-z0-9._%+-]){mark_room('A-Za-z0-9._%+-', 1, 64)}@"
@@ -343,6 +350,12 @@ def _secret(match: re.Match[str]) -> str:
 
 def _after_marker(match: re.Match[str]) -> str:
     return match.group(1) + _marker(match.group(0), REDACTED)
+
+
+def _after_taken_marker(match: re.Match[str]) -> str:
+    if _MARKER_BEFORE.search(match.string, max(0, match.start() - 24), match.start()) is None:
+        return match.group(0)
+    return _after_marker(match)
 
 
 def _ipv6(match: re.Match[str]) -> str:
@@ -723,4 +736,5 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     text = text.replace(HELD_MARK, REDACTED)
     text = _AFTER_MARKER.sub(_after_marker, text)
     text = _AFTER_NAMED_MARKER.sub(_after_marker, text)
-    return _close_nested(_AFTER_MARKER.sub(_after_marker, text))
+    text = _AFTER_MARKER.sub(_after_marker, text)
+    return _close_nested(_AFTER_TAKEN_MARKER.sub(_after_taken_marker, text))

@@ -545,6 +545,13 @@ _HEX40 = "e135ecade5677cfabef16571bcea3946d3b7abcf"
         ("x hunter22Bearer abcdefg1@lab.-y.example z", ["hunter22"], "lab.-y"),
         # An address that a mark let run on into the next one leaves no part of the next.
         ("to a@b.example.orghunter22-c@example.com now", ["hunter22"], "example.com"),
+        # A value after a marker's "=" is masked even when the value before that marker took the
+        # marker in with it (#212 review, round 5).
+        (
+            "mail hunter223a0b4e671398d19e361c4769904c76a4b09pass=!x[REDACTED] = deadbeef",
+            ["hunter22"],
+            "deadbeef",
+        ),
     ],
 )
 def test_a_held_value_leaves_no_run_beside_it_showing(

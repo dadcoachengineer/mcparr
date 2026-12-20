@@ -146,6 +146,11 @@ def test_a_named_marker_taken_as_a_value_leaves_no_token_after_its_equals_sign()
     assert "RWoLCsUNJU4e" not in found
 
 
+def test_a_value_after_a_bracket_that_is_no_marker_is_left() -> None:
+    # #212 review, round 5: only a marker's "=" is read again after the passes above.
+    assert redact("items[0] = ready, [b] =go") == "items[0] = ready, [b] =go"
+
+
 _LONG_LABEL = "org-" + "0123456789abcdef" * 4 + "V7EKgtdvuMD6"
 
 

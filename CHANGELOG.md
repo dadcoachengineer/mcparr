@@ -12,20 +12,23 @@ heading to the next, as the notes of that version's GitHub Release.
   after one is masked to the end of the line, and a JSON Web Token right after one is masked whole.
   The local part of an address is masked too when its host starts with the value (also with a
   percent-encoded `@`), when it runs into another address, or when it starts right after the value.
-  Some text that was masked before can still show beside a removed value, most often the end of a
-  chain of addresses written together with no space between them
+  Some text that was masked before can still show: in 98 of about 113,500 generated errors, a
+  short run or word glued to a removed value (85 of them 8 characters or less, or letters only;
+  about half next to an address). None of them is a network's value or a held value
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
 - **Held values leave less of their neighbors showing:** anywhere MCParr redacts text, a hex run
   of 32 or more characters right beside one of the values MCParr holds is masked with the token run
   it is part of, and an IPv6 address right beside one, a `Bearer` credential right after one and a
   credential header right after one are masked too. Part of an IPv6 address can still show when a
-  `Bearer` value right after a held value runs into it
-  ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
+  `Bearer` value right after a held value runs into it, and so can the part of such a value after a
+  `!` or `$` in it ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
 - **More is masked around email addresses and markers:** in any text, held value or not, a value
-  after `=` that follows any marker that names what it masked (`[REDACTED-EMAIL] = x`) is masked,
-  an email address whose last label is longer than 63 characters is masked to the end of the run
-  it ends in, and a run that goes on from a masked address into another address is masked with it
-  ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
+  after `=` that follows any marker that names what it masked is masked (`[REDACTED-EMAIL] = x`,
+  so `a@example.com= 535` shows no code either), as is a value after a marker's `=` when the value
+  before took that marker in with it. An email address whose last label is longer than 63
+  characters is masked to the end of the run it ends in, and a run that goes on from a masked
+  address to another `@` is masked with it to the end of that run, so `a@example.com@2026-01-01`
+  shows no date ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
 - **Kometa: a Report Error of several lines is a failed report too:** when the message of a
   `Report Error` just before `kometa_last_run`'s footer ran to several lines, its later lines could
   pose as a summary and be read as the run's counts. The records of that message are now read
