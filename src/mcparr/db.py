@@ -37,6 +37,7 @@ from typing import Final
 DB_FILE: Final = "mcparr.db"
 BUSY_TIMEOUT_MS: Final = 5000
 SCHEMA_VERSION: Final = 2
+MAX_LOG_LABEL: Final = 100
 _DAY: Final = 86400.0
 
 _SCHEMA: Final = """
@@ -164,7 +165,9 @@ class LogRecord:
 def _create_regular(path: Path) -> None:
     """Create the database file if missing (mode 0600); refuse a path that is not a regular file.
 
-    The open never blocks, so a FIFO in its place cannot hang startup.
+    The open never blocks, so a FIFO in its place cannot hang startup. A dangling symlink at the
+    path is followed, so its target is created. Planting a link takes write access to the data
+    directory, which already allows replacing ``mcparr.db``.
     """
     flags = os.O_CREAT | os.O_WRONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
     fd = os.open(path, flags, 0o600)
@@ -206,8 +209,12 @@ class Database:
                     )
             finally:
                 conn.close()
-        except (OSError, sqlite3.Error) as error:
+        except (OSError, ValueError) as error:
+            # A path with a NUL byte raises ValueError before any file is touched.
             raise DatabaseError(f"database cannot be opened: {type(error).__name__}") from None
+        except sqlite3.Error as error:
+            name = getattr(error, "sqlite_errorname", "") or type(error).__name__
+            raise DatabaseError(f"database cannot be opened: {name}") from None
         with self._connect() as conn:
             for statement in _SCHEMA.split(";"):
                 if statement.strip():
@@ -322,6 +329,7 @@ class Database:
     # --- application log ------------------------------------------------------------------------
 
     def add_log(self, *, time: float, level: str, logger: str, process: str, message: str) -> None:
+        logger, process = logger[:MAX_LOG_LABEL], process[:MAX_LOG_LABEL]
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO app_log (time, level, logger, process, message)"

@@ -56,6 +56,8 @@ The Instances page edits `config.yaml` and the credential file for you.
   under the result and give your password. MCParr forgets that credential's rejection and sends
   one login, also if the retry is sent twice. If the app rejects it again, MCParr stops again. A
   new credential needs no retry.
+- Some apps have options below their credentials, such as a folder to read or the time zone of
+  Tdarr's server clock. [Services](services.md) says what each one is for.
 - **Show advanced** (remembered in the browser) lets you choose where each credential comes from:
   stored by MCParr, an environment variable, a file, or not set. The basic form shows one field per
   credential. Either way, `config.yaml` accepts every source.

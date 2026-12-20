@@ -10,6 +10,11 @@ heading to the next, as the notes of that version's GitHub Release.
   login again** under the instance's Test result clears the rejection, with your password, and
   sends one login, even if you send it twice. If it's rejected again, MCParr stops again
   ([#46](https://github.com/dadcoachengineer/mcparr/issues/46)).
+- **Clearer database errors, and a call that fails is no longer logged as cancelled:** a file
+  that is not a database is named by its SQLite code, a path with a NUL byte is a database error,
+  and a tool call that fails outside its run is recorded as an error, not cancelled
+  ([#7](https://github.com/dadcoachengineer/mcparr/issues/7),
+  [#9](https://github.com/dadcoachengineer/mcparr/issues/9)).
 - **Screenshots in the README:** the Instances, Tools and Activity pages of the web interface, on
   example data.
 - **A link-preview card for mcparr.com:** a shared link to the site now shows "Ask your AI
@@ -27,6 +32,12 @@ heading to the next, as the notes of that version's GitHub Release.
 - **`tdarr_failed` answers when Tdarr is slow:** instead of timing out, it returns the files it
   read, and counts those whose job reports it had no time to read in `reports_unavailable`
   ([#65](https://github.com/dadcoachengineer/mcparr/issues/65)).
+- **Tdarr schedules explain an idle queue:** `tdarr_queue` gives each library's Process Library
+  setting and the hours its schedule is off, and `tdarr_nodes` whether each node's schedule is on
+  and its worker limits by hour. Set the new `time_zone` option on a Tdarr instance (an IANA name
+  such as `America/Chicago`, the zone of Tdarr's server clock) and both also say what applies now
+  and when it next changes, by the server's clock and in UTC. Without it, which hour is now is
+  reported as unknown ([#268](https://github.com/dadcoachengineer/mcparr/issues/268)).
 - **Calibre-Web: `calibreweb_recent` counts what the feed shows:** `total` now counts the feed's
   first page, and `truncated` comes from the feed alone, so a user who may see only part of the
   library is no longer told books were left out when every book they may see came back. The
