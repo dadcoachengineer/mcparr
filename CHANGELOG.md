@@ -82,6 +82,15 @@ heading to the next, as the notes of that version's GitHub Release.
   keys, which a single-file mount exposes just the same; MCParr reads only allowlisted records
   and never returns those values. This was observed on one install, not documented by
   OpenAudible ([#297](https://github.com/dadcoachengineer/mcparr/issues/297)).
+- **autobrr masks overlapping network values the same way in every run:** when two of a
+  network's values of the same length overlapped in a connection error, they were taken out in the
+  order of a Python set, which changes with the hash seed from one process to the next. So which
+  part of one value showed changed between runs, and with it whether a password before an `@` was
+  masked. Values of the same length are now taken out in a fixed order, and every occurrence of
+  every value, overlapping ones and a held value glued to one included, is masked as one run.
+  Where the check against 0.4.1 gives 0.4.1's error, that error is now the one 0.4.1 gave with the
+  same fixed order, which is one of the errors 0.4.1 itself gave for that text
+  ([#311](https://github.com/dadcoachengineer/mcparr/issues/311)).
 
 ## 0.4.2
 

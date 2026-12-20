@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 import time
 from typing import Any
 
@@ -1190,3 +1193,81 @@ def test_a_value_that_is_part_of_the_mark_leaves_no_mark_letters() -> None:
     [found] = ab._errors("network.error", ["server irc.example.net"], ["irc.example.net", "held"])
     assert "zqmc" not in found
     assert "server [REDACTED]" in found
+
+
+# #311: network values of the same length that overlap in an error text, each with a held value
+# glued to the run; the first is the case where 0.4.1 showed the password under most seeds.
+_OVERLAPPING_IN_ANY_SEED = (
+    "import json; from mcparr.kinds import autobrr as ab;"
+    "from mcparr.safety.redact import HeldSecrets, holding\n"
+    "cases = [(['dm4b'], 'dial user:hunter2x@ppqvsdm4b@[2001:db8::1]; retry in 5s', "
+    "['qvsd', 'ppqv']), (['jstrm'], 'user:hunter2x@ppqhdjstrm@irc.example.net; retry in 5s', "
+    "['qhdj', 'ppqh'])]\n"
+    "found = []\n"
+    "for held, text, secrets in cases:\n"
+    "    with holding(HeldSecrets(held)):\n"
+    "        found.append(ab._errors('network.error', [text], secrets))\n"
+    "print(json.dumps(found))"
+)
+
+
+def test_overlapping_values_of_the_same_length_are_masked_alike_under_any_hash_seed() -> None:
+    # #311: the values were tried in the order of a set, so which part of one showed (and with it
+    # the password before the "@") changed with PYTHONHASHSEED from one process to the next.
+    expected = [
+        [
+            "<<untrusted:autobrr.network.error>>dial user:[REDACTED]@[REDACTED]@[[REDACTED-IP]];"
+            " retry in 5s<</>>"
+        ],
+        ["<<untrusted:autobrr.network.error>>user:[REDACTED]@[REDACTED-EMAIL]; retry in 5s<</>>"],
+    ]
+    for seed in ("0", "1", "2", "3", "4", "5", "6", "7"):
+        env = {**os.environ, "PYTHONHASHSEED": seed}
+        done = subprocess.run(
+            [sys.executable, "-c", _OVERLAPPING_IN_ANY_SEED],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=120,
+        )
+        assert json.loads(done.stdout) == expected, f"PYTHONHASHSEED={seed}"
+
+
+@pytest.mark.parametrize(
+    ("secrets", "run"),
+    [
+        (["wxyz", "yzab"], "wxyzab"),
+        (["yzab", "wxyz"], "wxyzab"),
+        (["yzab", "abcd"], "yzabcd"),
+        (["abcd", "cdef", "efgh"], "abcdefgh"),
+        (["kqmv", "mvtr"], "KQMVTR"),
+        (["kqmvt", "qmvtr"], "kqmvtr"),
+        (["kqmvt", "vtrsx"], "kqmvtrsx"),
+        (["abab"], "ababab"),
+    ],
+)
+def test_overlapping_network_values_are_masked_as_one_run(secrets: list[str], run: str) -> None:
+    # #311: in whichever fixed order the values are tried, one masked first left the part of the
+    # other outside it showing (or a value overlapping itself, its own last part).
+    found = ab._errors("network.error", [f"auth failed for {run} now"], secrets)
+    assert found == ["<<untrusted:autobrr.network.error>>auth failed for [REDACTED] now<</>>"]
+
+
+def test_a_held_value_overlapping_a_network_value_is_masked_with_it() -> None:
+    # #311: a held value shorter than 8 characters is found only as a word, which it is not when
+    # glued to a network value; overlapping one, it is masked with it.
+    with holding(HeldSecrets(["gq7v"])):
+        found = ab._errors("network.error", ["auth failed for kqmvgq7v now"], ["kqmvg"])
+    assert found == ["<<untrusted:autobrr.network.error>>auth failed for [REDACTED] now<</>>"]
+
+
+def test_a_short_value_right_after_a_masked_one_is_still_found() -> None:
+    # #311: the values are still removed one after another once the overlapping runs are masked,
+    # so a short one found only beside the marker is not shown, and the error is not one that falls
+    # back to what 0.4.1 gave for showing it.
+    text = "auth failed for netpw0101bob2 now"
+    found = ab._error_read_whole("network.error", text, ["netpw0101", "bob"])
+    assert (
+        found == "<<untrusted:autobrr.network.error>>auth failed for [REDACTED][REDACTED]2 now<</>>"
+    )

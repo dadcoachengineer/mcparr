@@ -29,7 +29,8 @@ port number.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from bisect import bisect_left
+from collections.abc import Iterable, Iterator, Mapping
 from enum import StrEnum
 from typing import Any, Final
 from urllib.parse import unquote
@@ -215,15 +216,59 @@ def _scrub(value: str, secrets: Iterable[str]) -> str:
     # letters-only mark, so the redactor reads the run around it whole (a token, a "Bearer" value)
     # and masks it all (#212); redact() turns the mark into the marker last.
     value = value.replace(HELD_MARK, REDACTED)
-    for secret in secrets:
-        secret = secret.replace(HELD_MARK, REDACTED)
-        pattern = re.escape(secret)
-        if len(secret) < 4:
-            suffix = "" if secret.isdigit() else _NICK_SUFFIX
-            pattern = rf"(?<![A-Za-z0-9]){pattern}(?={suffix}(?![A-Za-z0-9]))"
+    patterns = [_secret_pattern(secret.replace(HELD_MARK, REDACTED)) for secret in secrets]
+    value = _masked_as_one(value, patterns)
+    for pattern in patterns:
         value = re.sub(pattern, REDACTED, value, flags=re.IGNORECASE)
     value = _TOKEN_AFTER_VALUE.sub(REDACTED, scrub_held(value))
     return value.replace(REDACTED, HELD_MARK)
+
+
+def _secret_pattern(secret: str) -> str:
+    pattern = re.escape(secret)
+    if len(secret) < 4:
+        suffix = "" if secret.isdigit() else _NICK_SUFFIX
+        pattern = rf"(?<![A-Za-z0-9]){pattern}(?={suffix}(?![A-Za-z0-9]))"
+    return pattern
+
+
+def _masked_as_one(value: str, patterns: Iterable[str]) -> str:
+    # Every occurrence of every secret, overlapping ones too, and a held value that overlaps one,
+    # masked as one span. Replaced one secret after another, a secret overlapping one masked before
+    # it is no longer found whole, and its other part shows: which part depended on which of two
+    # values of the same length came first, and so on the hash seed (#311). The secrets are then
+    # still removed one after another, for one found only once another is masked (a short value
+    # right after it).
+    def found(pattern: str) -> Iterator[tuple[int, int]]:
+        for match in re.finditer(rf"(?=({pattern}))", value, flags=re.IGNORECASE):
+            yield match.start(), match.end(1)
+
+    spans = _merged(span for pattern in patterns for span in found(pattern))
+    starts = [start for start, _ in spans]
+
+    def overlaps(start: int, end: int) -> bool:
+        before = bisect_left(starts, end) - 1
+        return before >= 0 and spans[before][1] > start
+
+    forms = {form for held in held_values() for form in value_forms(held) if form}
+    glued = [span for form in forms for span in found(re.escape(form)) if overlaps(*span)]
+    pieces = []
+    shown = 0
+    for start, end in _merged([*spans, *glued]):
+        pieces += [value[shown:start], REDACTED]
+        shown = end
+    return "".join(pieces) + value[shown:]
+
+
+def _merged(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    """``spans`` in order, each that overlaps the one before joined to it."""
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if merged and start < merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
 
 
 def _scrub_as_before(value: str, secrets: Iterable[str]) -> str:
@@ -249,7 +294,8 @@ def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]
     # not one that is only marks, which the held values already cover and a host name may hold.
     as_marked = (scrub_held(s) for s in secrets)
     found_as = {*secrets, *(m for m in as_marked if m.replace(HELD_MARK, "").strip())}
-    secrets = sorted(found_as, key=len, reverse=True)
+    # Longest first, and of the same length in a fixed order, not the set's (#311).
+    secrets = sorted(found_as, key=lambda s: (-len(s), s))
     texts = (v for v in (value if isinstance(value, list) else []) if isinstance(v, str))
     found = (_error(field, v, secrets) for v in texts)
     return [error for error in found if error is not None][:MAX_ERRORS]
