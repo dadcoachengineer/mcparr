@@ -46,6 +46,18 @@ heading to the next, as the notes of that version's GitHub Release.
   have written it into a log that a later `docker_logs` call reads. It is kept in the server
   process's memory only, never written down, the last 32 at most, so a restart ends its hold and a
   `--stdio` process doesn't hold it ([#281](https://github.com/dadcoachengineer/mcparr/issues/281)).
+- **qBittorrent logins: no lost rejection, one login at a time across processes:** a login that
+  was cancelled, or whose call ran out of time, while its answer was on the way stored nothing, so
+  a rejection qBittorrent had counted could be followed by another login. A login once sent now
+  runs to its answer, up to one request timeout past its call's time limit, and a rejection is
+  stored. No answer by then still stores nothing. And the server and a `--stdio` process sharing a
+  data directory could each send a login with the same credential at the same instant, before
+  either stored a rejection. A process now takes a short lease on the credential in the database
+  before it logs in, and the other waits for its outcome. A lease left by a process that ended
+  expires after 70 seconds. MCParr adds the table of leases when it opens the database, with no
+  new schema version, so 0.4.1 still opens it and ignores the table. A process of 0.4.1 or earlier
+  takes no lease, so upgrade the server and any `--stdio` process together
+  ([#286](https://github.com/dadcoachengineer/mcparr/issues/286)).
 
 ## 0.4.1
 

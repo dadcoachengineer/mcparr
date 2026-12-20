@@ -749,6 +749,51 @@ async def test_another_process_sends_no_login_while_a_retry_is_in_flight(tmp_pat
     assert not stack.db.is_login_rejected(stack.digest())
 
 
+async def test_another_process_waits_for_a_login_in_flight_and_sends_none_once_rejected(
+    tmp_path: Path,
+) -> None:
+    # #286: a tool call in a second process (its own database handle and locks) starts while the
+    # first process's login is unanswered. It waits for that login's outcome rather than send
+    # its own, so the rejection stored meanwhile withholds it: one login in all.
+    net = AsyncNet()
+    stack = Stack(tmp_path, net)
+    arrived, release = anyio.Event(), anyio.Event()
+
+    async def held(request: httpx.Request) -> httpx.Response:
+        if not arrived.is_set():
+            arrived.set()
+            await release.wait()
+        return httpx.Response(401)
+
+    net.slow_login = held
+    other = McpService(
+        runtime=stack.load(),
+        kinds=KINDS,
+        db=Database(tmp_path / "mcparr.db"),
+        health=Health(),
+        transport=httpx.MockTransport(net),
+    )
+    results: dict[str, types.CallToolResult] = {}
+
+    async def first() -> None:
+        results["first"] = await stack.call("qbittorrent_transfer")
+
+    async def second() -> None:
+        async with Client(other.server, mode="legacy") as mcp:
+            results["second"] = await mcp.call_tool("qbittorrent_transfer", {})
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(first)
+        await arrived.wait()
+        tg.start_soon(second)
+        await anyio.sleep(0.3)
+        assert net.paths == [LOGIN]
+        release.set()
+    assert net.paths == [LOGIN]
+    assert "login rejected" in text(results["first"])
+    assert "change the credential" in text(results["second"])
+
+
 async def test_a_retry_cancelled_after_its_claim_leaves_the_credential_withheld(
     tmp_path: Path,
 ) -> None:
@@ -757,8 +802,9 @@ async def test_a_retry_cancelled_after_its_claim_leaves_the_credential_withheld(
     assert (await stack.call("qbittorrent_transfer")).is_error
 
     async def hung(_: httpx.Request) -> httpx.Response:
-        await anyio.sleep(60)
-        return httpx.Response(401)
+        # A cancel waits for a login in flight (#286): this one ends with no answer after it.
+        await anyio.sleep(0.6)
+        raise httpx.ReadTimeout("timed out")
 
     net.slow_login = hung
     plan = inst.TestPlan(stack.runtime.config.instances[0], QBITTORRENT, {}, ())
