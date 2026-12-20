@@ -445,6 +445,14 @@ async def test_a_missing_meta_log_with_an_unreadable_previous_log(tmp_path: Path
         await last_run(logs)
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+async def test_a_meta_1_log_that_cannot_be_opened_is_an_error(tmp_path: Path) -> None:
+    logs = folder(tmp_path, under_way(), previous=run_log())
+    (logs / "meta-1.log").chmod(0)
+    with pytest.raises(ToolError, match="PermissionError"):
+        await last_run(logs)
+
+
 async def test_an_unreadable_meta_1_log_is_an_error(tmp_path: Path) -> None:
     logs = folder(tmp_path, under_way())
     (logs / "meta-1.log").mkdir()
@@ -592,6 +600,59 @@ async def test_a_report_error_after_the_summaries_keeps_the_counts(tmp_path: Pat
     assert output.last_run is not None
     assert (output.last_run.warnings, output.last_run.errors) == (5, 3)
     assert output.last_run.finished == "2026-12-16T05:31:07"
+    assert output.last_run.report_failed is True
+    assert "report failed after these summaries" in output.text()
+
+
+async def test_a_blank_record_in_the_stacktrace_keeps_the_counts(tmp_path: Path) -> None:
+    t = "2026-12-16 05:30:00"
+    lines = [
+        *starting("2026-12-16 05:00:01"),
+        *summary(t, {"Warning": [(5, "w one")], "Error": [(3, "Plex Error: real")]}),
+        info(t, "Traceback (most recent call last):", level="DEBUG"),
+        info(t, "", level="DEBUG"),
+        info(t, "KeyError: 'bob'", level="DEBUG"),
+        info(t, "Report Error: Failed to build the summaries", level="CRITICAL"),
+        *finished(t),
+    ]
+    run = (await last_run(folder(tmp_path, "\n".join(lines)))).last_run
+    assert run is not None
+    assert (run.warnings, run.errors, run.report_failed) == (5, 3, True)
+
+
+async def test_a_report_error_after_only_some_sections_is_marked_partial(tmp_path: Path) -> None:
+    t = "2026-12-16 05:30:00"
+    lines = [
+        *starting("2026-12-16 05:00:01"),
+        *summary(t, {"Warning": [(5, "w one")]}),
+        info(t, "KeyError: 'bob'", level="DEBUG"),
+        info(t, "Report Error: Failed to build the summaries", level="CRITICAL"),
+        *finished(t),
+    ]
+    output = await last_run(folder(tmp_path, "\n".join(lines)))
+    run = output.last_run
+    assert run is not None
+    assert (run.warnings, run.errors, run.critical, run.report_failed) == (5, 0, 0, True)
+    assert "counts may be partial" in output.text()
+
+
+async def test_a_report_error_with_no_summaries(tmp_path: Path) -> None:
+    t = "2026-12-16 05:30:00"
+    lines = [
+        *starting("2026-12-16 05:00:01"),
+        info(t, "Report Error: Failed to build the summaries", level="CRITICAL"),
+        *finished(t),
+    ]
+    run = (await last_run(folder(tmp_path, "\n".join(lines)))).last_run
+    assert run is not None
+    assert (run.warnings, run.errors, run.report_failed) == (0, 0, True)
+
+
+async def test_a_complete_report_is_not_marked_failed(tmp_path: Path) -> None:
+    output = await last_run(folder(tmp_path, run_log(sections=PROBLEMS)))
+    assert output.last_run is not None
+    assert output.last_run.report_failed is False
+    assert "counts may be partial" not in output.text()
 
 
 def old_summary(time: str) -> list[str]:

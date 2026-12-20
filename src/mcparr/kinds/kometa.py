@@ -157,6 +157,11 @@ class Run(ToolItem):
         description="The most frequent messages, most severe first, as Kometa summarised them"
     )
     more_problems: bool = Field(description="True if the summary held more messages than these")
+    report_failed: bool = Field(
+        default=False,
+        description="True if Kometa failed while writing its summaries (a Report Error): the "
+        "counts and messages are only those written before it, and may be partial",
+    )
 
 
 class LastRun(ToolOutput):
@@ -183,6 +188,10 @@ class LastRun(ToolOutput):
                 f"{run.critical} critical"
             ]
             lines_.extend(f"{p.severity} x{p.count}: {p.message}" for p in run.problems)
+            if run.report_failed:
+                lines_.append(
+                    "Kometa's report failed after these summaries, so the counts may be partial"
+                )
         if self.log_missing:
             lines_.append("meta.log does not exist yet: no run is known to be under way")
         if self.running:
@@ -205,21 +214,28 @@ def _in_summary(message: str) -> bool:
     )
 
 
-def _without_report_error(records: list[Record]) -> list[Record]:
-    """``records`` without a trailing ``Report Error`` and the stacktrace before it.
+def _without_report_error(records: list[Record]) -> tuple[list[Record], bool]:
+    """``records`` without a trailing ``Report Error`` and the stacktrace before it, and whether
+    there was one.
 
     The footer's top border is the last record before it, so borders are passed over first. Only a
-    ``Report Error`` as the last other record is removed: nothing else is dropped.
+    ``Report Error`` as the last other record is removed. The cut falls after the last row or
+    header: a stacktrace can hold blank records, so it is not walked back record by record.
     """
     end = len(records)
     while end > 0 and _BORDER.fullmatch(records[end - 1].message) is not None:
         end -= 1
     if end == 0 or _REPORT_ERROR.match(records[end - 1].message) is None:
-        return records
+        return records, False
     end -= 1
-    while end > 0 and not _in_summary(records[end - 1].message):
+    while end > 0 and not _is_content(records[end - 1].message):
         end -= 1
-    return records[:end]
+    return records[:end], True
+
+
+def _is_content(message: str) -> bool:
+    """Whether a record is a summary's header or one of its rows."""
+    return _ROW.fullmatch(message) is not None or _HEADER.fullmatch(message) is not None
 
 
 def _summary_block(records: list[Record]) -> list[Record]:
@@ -227,10 +243,7 @@ def _summary_block(records: list[Record]) -> list[Record]:
 
     It begins after the first record of any other kind: from v2.5.0 the introduction Kometa writes
     before its summaries; before that, a convert summary's last line or a library's table.
-    A run that ends in a ``Report Error`` record (Kometa failed while building its summaries) has
-    the stacktrace and that record after its summaries: they are not part of the block.
     """
-    records = _without_report_error(records)
     first = len(records)
     while first > 0 and _in_summary(records[first - 1].message):
         first -= 1
@@ -278,7 +291,8 @@ def parse(content: bytes, cut: bool) -> Run | None:
         return None  # a run's footer is its last record: this one is not a run's end
     version = _VERSION.fullmatch(after[0].message) if after else None
     times = _TIMES.fullmatch(after[1].message) if len(after) > 1 else None
-    totals, problems = _problems(_summary_block(records[:at]))
+    body, report_failed = _without_report_error(records[:at])
+    totals, problems = _problems(_summary_block(body))
     return Run(
         type=_run_type(finished),
         started=f"{times.group(2)}T{times.group(1)}" if times else None,
@@ -291,6 +305,7 @@ def parse(content: bytes, cut: bool) -> Run | None:
         critical=totals["critical"],
         problems=problems[:MAX_PROBLEMS],
         more_problems=len(problems) > MAX_PROBLEMS,
+        report_failed=report_failed,
     )
 
 
@@ -372,8 +387,10 @@ TOOLS: Final = (
         description=(
             "Kometa's last finished run, from its log: its type, when it started and finished "
             "(Kometa's local time), how long it took, its version, and how many warnings, errors "
-            "and critical messages it logged, with the most frequent; and whether a run is under "
-            "way."
+            "and critical messages it logged, with the most frequent (report_failed is true when "
+            "Kometa failed while writing its summaries, so they may be partial); and whether a run "
+            "is under way. log_missing is true when meta.log does not exist (between runs, or at "
+            "a run's very start): no run is then claimed to be under way."
         ),
         service=KIND,
         input_model=InstanceInput,
