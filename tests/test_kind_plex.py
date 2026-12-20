@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import anyio
 import httpx
 import pytest
 from kind_harness import FAKE_KEY, call, dumped
@@ -204,32 +205,32 @@ def fenced(field: str, value: str) -> str:
 
 
 def test_the_request_list_is_exactly_these_reads() -> None:
-    assert {(r.method, r.path, tuple(sorted(r.fixed_query.items()))) for r in REQUESTS.rules} == {
-        ("GET", "/identity", ()),
-        ("GET", "/library/sections", ()),
-        ("GET", "/library/recentlyAdded", (("X-Plex-Container-Start", "0"),)),
+    page = (("X-Plex-Container-Start", "0"),)
+    size = ("X-Plex-Container-Size",)
+    both = ("X-Plex-Container-Size", "title")
+    assert {
+        (r.method, r.path, tuple(sorted(r.fixed_query.items())), tuple(sorted(r.free_query)))
+        for r in REQUESTS.rules
+    } == {
+        ("GET", "/identity", (), ()),
+        ("GET", "/library/sections", (), ()),
+        ("GET", "/library/recentlyAdded", page, size),
+        ("GET", "/library/sections/{section:int}/recentlyAdded", page, size),
         (
             "GET",
-            "/library/sections/{section:int}/recentlyAdded",
-            (("X-Plex-Container-Start", "0"),),
+            "/library/metadata/{item:int}",
+            (("includeGuids", "1"), ("skipRefresh", "1")),
+            (),
         ),
-        ("GET", "/library/metadata/{item:int}", (("includeGuids", "1"), ("skipRefresh", "1"))),
-        ("GET", "/status/sessions", ()),
-        (
-            "GET",
-            "/library/sections/{section:int}/collections",
-            (("X-Plex-Container-Start", "0"),),
-        ),
-        (
-            "GET",
-            "/library/collections/{collection:int}/items",
-            (("X-Plex-Container-Start", "0"),),
-        ),
-        ("GET", "/library/sections/{section:int}/all", (("X-Plex-Container-Start", "0"),)),
+        ("GET", "/status/sessions", (), ()),
+        ("GET", "/library/sections/{section:int}/collections", page, size),
+        ("GET", "/library/collections/{collection:int}/items", page, size),
+        ("GET", "/library/sections/{section:int}/all", page, both),
         (
             "GET",
             "/library/sections/{section:int}/all",
             (("X-Plex-Container-Start", "0"), ("type", "9")),
+            both,
         ),
     }
     titles = {r.name: r.free_query for r in REQUESTS.rules if r.path.endswith("/all")}
@@ -944,3 +945,58 @@ async def test_media_out_of_shape_is_an_error(media: object) -> None:
         await call(
             PLEX, "plex_item", answers(**{"/library/metadata/4348": answer}), {"rating_key": 4348}
         )
+
+
+# --- find_titles closes its client ---------------------------------------------------------------
+
+
+class _Closing:
+    """A stand-in client that records how its close went."""
+
+    instance = "plex"
+
+    def __init__(self, hang_on_close: bool = False) -> None:
+        self.hang_on_close = hang_on_close
+        self.closed = False
+
+    async def aclose(self) -> None:
+        if self.hang_on_close:
+            await anyio.sleep_forever()
+        # A real close awaits, which is where a cancellation would land without the shield.
+        await anyio.sleep(0)
+        self.closed = True
+
+
+class _Context:
+    def __init__(self, client: _Closing) -> None:
+        self._client = client
+
+    def client(self, instance: str) -> _Closing:
+        return self._client
+
+
+async def _hang(*args: object, **kwargs: object) -> None:
+    await anyio.sleep_forever()
+
+
+async def test_a_cancelled_title_search_still_closes_its_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _Closing()
+    monkeypatch.setattr(px, "get_json", _hang)
+    with anyio.move_on_after(0.05) as scope:
+        await px.find_titles(_Context(client), "plex", "x", 5)  # type: ignore[arg-type]
+    assert scope.cancelled_caught
+    assert client.closed
+
+
+async def test_a_hung_close_cannot_hold_a_cancelled_search_forever(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _Closing(hang_on_close=True)
+    monkeypatch.setattr(px, "get_json", _hang)
+    monkeypatch.setattr(px, "CLOSE_SECONDS", 0.05)
+    with anyio.fail_after(5), anyio.move_on_after(0.05) as scope:
+        await px.find_titles(_Context(client), "plex", "x", 5)  # type: ignore[arg-type]
+    assert scope.cancelled_caught
+    assert not client.closed

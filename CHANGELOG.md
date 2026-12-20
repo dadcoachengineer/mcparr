@@ -23,6 +23,14 @@ heading to the next, as the notes of that version's GitHub Release.
   the 62 ([#259](https://github.com/dadcoachengineer/mcparr/issues/259)).
 - **The README links MCParr's listings:** its page on Glama, with a score badge, and its entry in
   the official MCP Registry, where 0.4.0 is published as `io.github.dadcoachengineer/mcparr`.
+- **Tdarr: a library name several libraries share is refused:** `library=<name>` on
+  `tdarr_queue` and `tdarr_stats` read the first of them without saying so. It now lists their ids,
+  so you can give an id instead, and an exact id is matched before any name. In `tdarr_nodes`'
+  text, a worker limit that Tdarr doesn't give shows as `?`, not `None`
+  ([#63](https://github.com/dadcoachengineer/mcparr/issues/63)).
+- **`tdarr_failed` answers when Tdarr is slow:** instead of timing out, it returns the files it
+  read, and counts those whose job reports it had no time to read in `reports_unavailable`
+  ([#65](https://github.com/dadcoachengineer/mcparr/issues/65)).
 
 ## 0.4.0
 
