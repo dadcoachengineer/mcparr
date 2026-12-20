@@ -149,6 +149,7 @@ class FakeContext(ToolContext):
             BASE_URL,
             self._kind.narrowed(self._tool.requests),
             headers=self._kind.headers(credentials),
+            max_response_bytes=self._kind.max_response_bytes,
             transport=httpx.MockTransport(self._handle),
             login=login,
         )
@@ -169,6 +170,7 @@ class FakeContext(ToolContext):
             BASE_URL,
             kind.narrowed(names),
             headers=kind.headers({part: FAKE_KEY for part in kind.schema.credential_parts}),
+            max_response_bytes=kind.max_response_bytes,
             transport=httpx.MockTransport(handle),
         )
 

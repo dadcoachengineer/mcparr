@@ -10,7 +10,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field
 
 from mcparr.config import KindSchema
-from mcparr.kinds.base import Probe, ServiceKind
+from mcparr.kinds.base import Folder, Probe, ServiceKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.fence import fence
@@ -147,7 +147,7 @@ FAKEARR = ServiceKind(
 
 def fakefile_paths(options: BaseModel) -> list[Path]:
     folder = getattr(options, "folder", "")
-    return [Path(folder)] if folder else []
+    return [Folder(folder)] if folder else []
 
 
 FAKEFILE = ServiceKind(

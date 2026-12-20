@@ -41,7 +41,8 @@ The Instances page edits `config.yaml` and the credential file for you.
   that one is set. A credential can also come from an environment variable or a file.
 - **Test** sends the app's read-only probe (listed in [Services](services.md)), never the app's
   own connection test. For an
-  app read from files, it checks the files are there and readable where MCParr runs. Since Test
+  app read from files, it checks the files are there and readable where MCParr runs, and that a
+  folder option names a folder. Since Test
   sends a request to whatever address the form names, it's rate-limited: 60 per client address in
   ten minutes, and 4 at a time.
 - **A credential only goes to an address you've confirmed.** Saving a new instance, URL, name or
