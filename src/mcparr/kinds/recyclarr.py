@@ -367,8 +367,9 @@ class LastRun(ToolOutput):
         default=None,
         description="Why the last sync is not known, or null if it is. bound: a log was searched "
         "back as far as MCParr searches (32 MiB of logs, 20 seconds) with no sync found, and it "
-        "goes back further. changed: a log shrank while it was read. unreadable: a sync's last "
-        "record was found back but the records around it could not be read as a sync",
+        "goes back further. changed: a log shrank while it was read. unreadable: the record found "
+        "back (a job's end, or a run's last Processing record) was found, but the records "
+        "around it could not be read as a sync",
     )
     files_read: int
     searched_bytes: int = Field(description="How much of the logs read was searched for a sync")
@@ -802,8 +803,9 @@ def _log(
     """The last sync in a log, how much of it was searched, and why the last sync is not known,
     if it is not: ``bound`` when no sync was found before ``budget`` bytes or ``stop`` and the log
     goes back further, so an earlier one, which could be the last sync, was not read (#298, #305);
-    ``changed`` when the log shrank while it was read (#303); ``unreadable`` when a sync's last
-    record was found back but the records read around it are not a sync (#303).
+    ``changed`` when the log shrank while it was read (#303), with none of the end read counted as
+    searched if it shrank then; ``unreadable`` when the line found back (a job's end, or a run's
+    last ``Processing`` record) was found but the records read around it are not a sync (#303).
 
     The end (:data:`TAIL_BYTES`) is read first. If it holds no sync, the log is searched back, and
     every record that starts in the :data:`TAIL_BYTES` before the line found, and
@@ -823,7 +825,7 @@ def _log(
         start = max(floor, size - TAIL_BYTES)
         tail = read_at(fd, start, size - start)
         if len(tail) < size - start:  # the log shrank since its size was read
-            return None, len(tail), "changed"
+            return None, 0, "changed"  # none of it was searched
         sync = parse_server(tail, start > 0) if server else parse_cli(tail, start > 0, began)
         if sync is not None or start == 0:
             return sync, size - start, None
@@ -918,12 +920,12 @@ TOOLS: Final = (
             "status, and for each Sonarr or Radarr instance what it synced (custom formats "
             "created, updated and deleted; quality profiles; quality sizes; media naming and "
             "management) and whether it completed; with its warnings and errors. A v9 job that "
-            "timed out, was canceled or faulted is reported as such. If a log holds no sync in "
-            "the 32 MiB of logs searched, the last sync is reported unknown, not an older log's "
-            "(unknown_reason says why); "
-            "when a server log's is unknown, no run log's sync is reported either, since the "
-            "server's could be later. Recyclarr's logs do not say whether a run was a preview: "
-            "one is reported as a sync."
+            "timed out, was canceled or faulted is reported as such. If a log goes back further "
+            "than the part searched (32 MiB of logs in all) with no sync in that part, the last "
+            "sync is reported unknown, not an older log's (unknown_reason says why it is "
+            "unknown); when a server log's is unknown, no run log's sync is reported either, "
+            "since the server's could be later. Recyclarr's logs do not say whether a run was "
+            "a preview: one is reported as a sync."
         ),
         service=KIND,
         input_model=InstanceInput,

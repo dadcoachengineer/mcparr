@@ -1537,17 +1537,38 @@ async def test_a_run_found_back_that_cannot_be_read_is_not_known(tmp_path: Path)
     assert output.text() == unknown_text(searched, "a log could not be read back to its last sync")
 
 
-@pytest.mark.parametrize(("shrunk_at", "searched"), [(1, 0), (2, rc.TAIL_BYTES), (3, None)])
+TAIL = rc.TAIL_BYTES
+
+
+@pytest.mark.parametrize(
+    ("shrunk_at", "between", "cut", "searched"),
+    [
+        (1, TAIL + 1000, None, 0),
+        (1, TAIL + 1000, 100, 0),
+        (2, TAIL + 1000, None, TAIL),
+        (3, TAIL + 1000, None, None),
+        (3, 2 * TAIL + 1000, None, 2 * TAIL - 1),
+    ],
+)
 async def test_a_log_that_shrinks_while_it_is_read_is_not_known(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shrunk_at: int, searched: int | None
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    shrunk_at: int,
+    between: int,
+    cut: int | None,
+    searched: int | None,
 ) -> None:
-    # #303: emptied before its end read (1), its first part searched back (2), or the read around
-    # the job's end (3): it is not read as searched to its start, nor its sync as found.
-    newest = [*job(), *between_jobs(rc.TAIL_BYTES + 1000)]
+    # #303: shrunk before its end read (1), as it searches back (2, and 3 with two parts to
+    # search), or before the read around the job's end (3): it is not read as searched to its
+    # start, nor its sync as found. Cut to the job's end line, or by ``cut`` bytes; what is read
+    # of an end read cut short is not counted as searched, as it is not searched.
+    newest = [*job(), *between_jobs(between)]
     folder = logs(tmp_path, server={SERVER_FILE: newest, OLDER_SERVER_FILE: job(OTHER, hour="01")})
     real, calls = file_reads.read_at, [0]
+    size = size_of(folder, SERVER_FILE)  # (3, one part): the part read back is the whole log
     # Left with the job's end line, so what is left of the read around it still parses.
-    left = len("\n".join(newest[: newest.index(JOB_LINE) + 1]).encode()) + 1
+    job_end = len("\n".join(newest[: newest.index(JOB_LINE) + 1]).encode()) + 1
+    left = job_end if cut is None else size - cut
 
     def shrinking(fd: int, start: int, length: int) -> bytes:
         calls[0] += 1
@@ -1555,13 +1576,38 @@ async def test_a_log_that_shrinks_while_it_is_read_is_not_known(
             os.truncate(folder / "server" / SERVER_FILE, left)
         return real(fd, start, length)
 
-    size = size_of(folder, SERVER_FILE)  # (3): the part read back is the whole log
     monkeypatch.setattr(rc, "read_at", shrinking)
     output = await last_run(folder)
     assert (output.last_sync, output.last_sync_known, output.files_read) == (None, False, 1)
-    assert calls[0] == shrunk_at
+    assert (output.unknown_reason, calls[0]) == ("changed", shrunk_at)
     why = "a log changed while it was read"
     assert output.text() == unknown_text(size if searched is None else searched, why)
+
+
+async def test_a_log_cut_where_its_end_read_begins_is_not_known(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #303: the job's end line begins the end read, which cuts it, so the log is searched back;
+    # the log is cut there as the first part is read. That part lacks only the line feed before
+    # the end read, and that is enough to tell the log shrank: no older log's sync is reported.
+    records = job()
+    ends_at = records.index(JOB_LINE)
+    head = ending_at(records[:ends_at], 3 * TAIL)
+    newest = ending_at([*head, *records[ends_at:]], 4 * TAIL)
+    folder = logs(tmp_path, server={SERVER_FILE: newest, OLDER_SERVER_FILE: job(OTHER, hour="01")})
+    assert size_of(folder, SERVER_FILE) - TAIL == 3 * TAIL  # where the end read begins
+    real, calls = file_reads.read_at, [0]
+
+    def shrinking(fd: int, start: int, length: int) -> bytes:
+        calls[0] += 1
+        if calls[0] == 2:
+            os.truncate(folder / "server" / SERVER_FILE, 3 * TAIL)
+        return real(fd, start, length)
+
+    monkeypatch.setattr(rc, "read_at", shrinking)
+    output = await last_run(folder)
+    assert (output.last_sync, output.unknown_reason, output.files_read) == (None, "changed", 1)
+    assert output.searched_bytes == TAIL
 
 
 @pytest.mark.parametrize(("offset", "kept"), [(0, True), (-1, False)])

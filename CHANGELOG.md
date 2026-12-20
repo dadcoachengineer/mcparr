@@ -76,10 +76,10 @@ heading to the next, as the notes of that version's GitHub Release.
   more than 2 MiB before the end of its log. When a server log's end holds no sync, it is now
   searched back for the last one, at most 32 MiB of logs in all and for at most 20 seconds (a
   log's end read is shorter than 2 MiB when less of that is left). If none is found within that
-  bound and the log goes back further, or the log shrinks while it is read, or a sync found back
-  can't be read, the last sync is reported unknown (`last_sync_known` false, `unknown_reason` says
-  which) instead of an older log's, and the v7 and v8 run logs are not read, since the server's
-  sync could be later. An older server log is read only when the newer ones were searched to their
+  bound and the log goes back further, or the log shrinks while it is read, or the records around
+  the line found back can't be read as a sync, the last sync is reported unknown
+  (`last_sync_known` false, `unknown_reason` says which) instead of an older log's, and the v7 and
+  v8 run logs are not read, since the server's sync could be later. An older server log is read only when the newer ones were searched to their
   start and hold no sync
   ([#298](https://github.com/dadcoachengineer/mcparr/issues/298)). A v7 or v8 run's log longer
   than 2 MiB whose end holds no `Processing` record is searched back the same way, within the same
