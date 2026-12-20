@@ -133,7 +133,11 @@ _HEADER_KEYED: Final = re.compile(
     rf"""(?i)((["'])(?:{_HEADER_NAMES})\2\s{{0,8}}:\s{{0,8}}){_QUOTED_VALUE}"""
 )
 _HEADER_PLAIN: Final = re.compile(
-    # Also right after a held value's mark, which is an edge as the marker it becomes is (#212).
+    rf"(?i)(?<![{_NAME_CHARS}])((?:{_HEADER_NAMES})\s{{0,8}}:)[^\r\n]{{1,8192}}"
+)
+# On text that holds a held value's mark (see redact): also right after the mark, which is an edge
+# as the marker it becomes is (#212).
+_HEADER_PLAIN_MARKED: Final = re.compile(
     rf"(?i)(?:(?<![{_NAME_CHARS}])|(?<={HELD_MARK}))"
     rf"((?:{_HEADER_NAMES})\s{{0,8}}:)[^\r\n]{{1,8192}}"
 )
@@ -234,12 +238,15 @@ def _close_nested(text: str, *, mask: bool = True) -> str:
     return text.translate({ord(open_): "]" for open_ in _NESTS + _OPEN_VALUE})
 
 
-# A JSON Web Token's shape, also for a kind that finds one where this pass would not.
+_JWT: Final = re.compile(
+    r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,4096}\.[A-Za-z0-9_-]{8,4096}"
+    r"\.[A-Za-z0-9_-]{0,4096}"
+)
+# The same shape, for a kind that finds one where _JWT would not (#212).
 JWT_SHAPE: Final = (
     r"eyJ[A-Za-z0-9_-]{8,4096}\.[A-Za-z0-9_-]{8,4096}"
     r"\.[A-Za-z0-9_-]{0,4096}"
 )
-_JWT: Final = re.compile(rf"(?<![A-Za-z0-9_-]){JWT_SHAPE}")
 # Names that end like a credential but hold an identifier (Plex's ratingKey, Tautulli's
 # session_key) or nothing secret at all.
 _NOT_SECRET: Final = re.compile(
@@ -256,6 +263,19 @@ _SECRET_PARAM: Final = re.compile(
 # A bearer credential anywhere in text, keyed or not. Unkeyed, the word "bearer" is also plain
 # English ("Bearer authentication failed"), so the value must look like a credential: a digit, a
 # symbol between letters, base64 padding, or 24 or more letters.
+_BEARER: Final = re.compile(
+    r"(?i)(?<![A-Za-z0-9_-])(bearer[ \t]{1,64})"
+    r"(?=[A-Za-z._~+/=-]{0,4096}[0-9]"
+    r"|[A-Za-z0-9]{1,4096}[._~+/]{1,64}[A-Za-z0-9]"
+    r"|[A-Za-z0-9+/]{7,4096}={1,3}(?![A-Za-z0-9_~+/=-])"
+    r"|[A-Za-z]{24}"
+    # A held value's mark: the value it stands in for was taken as a credential already; not in
+    # a value that runs into an "@", an email address the email pattern masks whole.
+    rf"|(?![A-Za-z0-9._~+/=-]{{0,4096}}+@)[A-Za-z0-9._~+/=-]{{0,4096}}{HELD_MARK})"
+    r"[A-Za-z0-9._~+/=-]{8,4096}"
+)
+# The passes from here to the after-marker ones that end in _MARKED or _AT_MARK run only on text
+# that holds a held value's mark (see redact), in place of the one of the same name, or after it.
 _BEARER_AFTER_MARK: Final = r"[._~+/=-]{0,64}bearer[ \t]{1,64}+(?!=)"
 # The start of an address the email pass masks, local part and all.
 _INTO_ADDRESS: Final = r"[A-Za-z0-9._%+-]{1,64}+@[A-Za-z0-9-]{1,63}+\.[A-Za-z0-9-]"
@@ -273,10 +293,11 @@ _BEARER_VALUE: Final = (
     # masks whole (#212).
     rf"(?:(?!(?<={HELD_MARK})(?:{_BEARER_AFTER_MARK}|{_INTO_ADDRESS}))[A-Za-z0-9._~+/=-]){{8,4096}}"
 )
-_BEARER: Final = re.compile(rf"(?i)(?<![A-Za-z0-9_-])(bearer[ \t]{{1,64}}){_BEARER_VALUE}")
-# Run after _BEARER, on what it left: a "Bearer" right after a held value's mark, which is an edge
-# as the marker it becomes is (#212). So it can only remove more. Not one whose value runs into an
-# address the email pattern masks whole, which runs after it and would otherwise read the marker.
+_BEARER_MARKED: Final = re.compile(rf"(?i)(?<![A-Za-z0-9_-])(bearer[ \t]{{1,64}}){_BEARER_VALUE}")
+# Run after _BEARER_MARKED, on what it left: a "Bearer" right after a held value's mark, which is
+# an edge as the marker it becomes is (#212). So it can only remove more. Not one whose value runs
+# into an address the email pattern masks whole, which runs after it and would otherwise read the
+# marker.
 _BEARER_AT_MARK: Final = re.compile(
     rf"(?i)(?<={HELD_MARK})"
     r"(?!bearer[ \t]{1,64}[A-Za-z0-9._~+/=-]{0,4096}+@[A-Za-z0-9-]++\.[A-Za-z0-9-])"
@@ -292,6 +313,16 @@ _AFTER_MARKER: Final = re.compile(
     rf"({re.escape(REDACTED[:-1])}[\]{_KEYS}][ \t]{{0,8}}=[ \t]{{0,8}})"
     rf"(?:{_QUOTED_VALUE}|{_PLAIN_VALUE})"
 )
+# The same on text that held a mark, with a plain value that stops before a tracker URL's open
+# marker, which _close_nested then masks whole, so no value here can take it in (#212).
+_PLAIN_VALUE_TO_OPEN: Final = (
+    rf"(?:(?!{_MARKER_START}[{_NESTS}{_OPEN_VALUE}])"
+    rf"""(?:[^\s&;,"'#%]|%(?!26|3[Bb])[0-9A-Fa-f]{{2}})){{1,4096}}"""
+)
+_AFTER_MARKER_MARKED: Final = re.compile(
+    rf"({re.escape(REDACTED[:-1])}[\]{_KEYS}][ \t]{{0,8}}=[ \t]{{0,8}})"
+    rf"(?:{_QUOTED_VALUE}|{_PLAIN_VALUE_TO_OPEN})"
+)
 # Then after a marker that names what it masked ("[REDACTED-EMAIL] = ..."), on what the pass
 # above left, so it cannot take a marker that pass reads as its own value first (#212). A marker
 # with an "=" after it is a value alone, so that pass, run again, still reads the "=" and the
@@ -299,17 +330,20 @@ _AFTER_MARKER: Final = re.compile(
 _AFTER_NAMED_MARKER: Final = re.compile(
     rf"({re.escape(REDACTED[:-1])}-[A-Z]{{1,8}}[\]{_KEYS}][ \t]{{0,8}}=[ \t]{{0,8}})"
     rf"(?:{re.escape(REDACTED[:-1])}(?:-[A-Z]{{1,8}})?\](?=[ \t]{{0,8}}=)"
-    rf"|{_QUOTED_VALUE}|{_PLAIN_VALUE})"
+    rf"|{_QUOTED_VALUE}|{_PLAIN_VALUE_TO_OPEN})"
 )
 # Last, a value after any marker's "=" that a pass above took as part of an earlier value: the
 # marker is read in the text as it was, so a value taken before it does not hide it (#212).
 _AFTER_TAKEN_MARKER: Final = re.compile(
     rf"(?<=\])([ \t]{{0,8}}=[ \t]{{0,8}})(?!{re.escape(REDACTED[:-1])})"
-    rf"(?:{_QUOTED_VALUE}|{_PLAIN_VALUE})"
+    rf"(?:{_QUOTED_VALUE}|{_PLAIN_VALUE_TO_OPEN})"
 )
-_MARKER_BEFORE: Final = re.compile(rf"{re.escape(REDACTED[:-1])}(?:-[A-Z]{{1,8}})?\]\Z")
 
 _EMAIL: Final = re.compile(
+    rf"(?<![A-Za-z0-9._%+-]){mark_room('A-Za-z0-9._%+-', 1, 64)}@"
+    rf"{mark_room('A-Za-z0-9-', 1, 63)}(?:\.{mark_room('A-Za-z0-9-', 1, 63)}){{1,8}}"
+)
+_EMAIL_MARKED: Final = re.compile(
     rf"(?<![A-Za-z0-9._%+-]){mark_room('A-Za-z0-9._%+-', 1, 64)}@"
     rf"{mark_room('A-Za-z0-9-', 1, 63)}(?:\.{mark_room('A-Za-z0-9-', 1, 63)}){{1,8}}"
     # A last label longer than its limit is masked to its end, with the run it ends in, so no
@@ -322,12 +356,15 @@ _EMAIL: Final = re.compile(
 _AFTER_EMAIL: Final = re.compile(
     rf"(?<={re.escape(REDACTED_EMAIL)})(?=[A-Za-z0-9._%+-]*+@)[A-Za-z0-9_.:%+@-]++"
 )
+_IPV6: Final = re.compile(
+    r"(?<![0-9A-Za-z:.])("
+    r"(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}"
+    r"|(?:[0-9A-Fa-f]{0,4}:){2,6}\d{1,3}(?:\.\d{1,3}){3}"
+    r")(?:%[0-9A-Za-z]{1,16})?(?![0-9A-Za-z:]|\.\d)"
+)
 _IPV6_CORE: Final = (
     r"(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}"
     r"|(?:[0-9A-Fa-f]{0,4}:){2,6}\d{1,3}(?:\.\d{1,3}){3}"
-)
-_IPV6: Final = re.compile(
-    rf"(?<![0-9A-Za-z:.])({_IPV6_CORE})(?:%[0-9A-Za-z]{{1,16}})?(?![0-9A-Za-z:]|\.\d)"
 )
 # Run after the token-like pass, on what it left: an address beside a held value's mark, which is
 # an edge as the marker it becomes is (#212). The runs around the mark were judged whole first,
@@ -353,7 +390,7 @@ def _after_marker(match: re.Match[str]) -> str:
 
 
 def _after_taken_marker(match: re.Match[str]) -> str:
-    if _MARKER_BEFORE.search(match.string, max(0, match.start() - 24), match.start()) is None:
+    if not match.string.endswith(REDACTED, 0, match.start()):
         return match.group(0)
     return _after_marker(match)
 
@@ -407,8 +444,17 @@ def _looks_random(run: str) -> bool:
 def _token_like(match: re.Match[str]) -> str:
     # A held value's mark is letters, which would make a run look less random than the text it
     # stands in for: the run is judged without the marks, and each part beside a mark on its own,
-    # without the "-" or "_" that joined it to the value. A part holding a long hex run is taken
-    # as random too, so the whole run is masked, not just the hex beside the mark (#212).
+    # without the "-" or "_" that joined it to the value.
+    run = match.group(0)
+    if HELD_MARK not in run:
+        return REDACTED if _looks_random(run) else run
+    parts = [run.replace(HELD_MARK, ""), *run.split(HELD_MARK)]
+    return REDACTED if any(_looks_random(part.strip("_-")) for part in parts) else run
+
+
+def _token_like_marked(match: re.Match[str]) -> str:
+    # As _token_like, and a part beside a mark holding a long hex run is taken as random too, so
+    # the whole run is masked, not just the hex beside the mark (#212).
     run = match.group(0)
     if HELD_MARK not in run:
         return REDACTED if _looks_random(run) else run
@@ -629,6 +675,21 @@ def holding(held: HeldSecrets) -> Iterator[None]:
         _HELD.reset(token)
 
 
+_MARKED: ContextVar[bool] = ContextVar("mcparr_marked", default=False)
+
+
+@contextmanager
+def marked() -> Iterator[None]:
+    """Within this block, :func:`redact` takes its passes for a held value's mark even on text
+    with none left: for text a kind redacted with ``keep_marks`` while it held a mark, which that
+    pass may have masked with the run around it (#212)."""
+    token = _MARKED.set(True)
+    try:
+        yield
+    finally:
+        _MARKED.reset(token)
+
+
 # The values the running configuration holds, for text this process writes outside a tool call:
 # its own log (#134). The service sets it at start and on every reload.
 _PROCESS_HELD: HeldSecrets | None = None
@@ -713,6 +774,40 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     text = strip_invisible(text)
     if len(text) > max_length:
         text = _clear_of_marks(text, max_length) + TRUNCATED
+    # Text with no held value's mark, here or from a kind's step before, takes the passes of
+    # f2c9936 as they were; the ones added for the mark run only where there is one, or was one
+    # (see marked) (#212).
+    if HELD_MARK not in text and not _MARKED.get():
+        return _redact_unmarked(text, keep_marks=keep_marks)
+    text = _HEADER_KEYED.sub(rf"\1{REDACTED}", text)
+    text = _HEADER_PLAIN_MARKED.sub(rf"\1 {REDACTED}", text)
+    text = _URL_USERINFO.sub(rf"\1{REDACTED}@", text)
+    text = _TRACKER_URL.sub(_tracker_url, text)
+    text = _TRACKER_URL_ENCODED.sub(_tracker_url, text)
+    text = _JWT.sub(REDACTED, text)
+    text = _SECRET_KEYED.sub(_secret, text)
+    text = _SECRET_PARAM.sub(_secret, text)
+    text = _BEARER_MARKED.sub(rf"\1{REDACTED}", text)
+    text = _BEARER_AT_MARK.sub(rf"\1{REDACTED}", text)
+    text = _EMAIL_MARKED.sub(REDACTED_EMAIL, text)
+    text = _AFTER_EMAIL.sub("", text)
+    text = _IPV6.sub(_ipv6, text)
+    text = _IPV4.sub(_ipv4, text)
+    text = _LONG_HEX.sub(REDACTED, text)
+    text = _TOKEN_LIKE.sub(_token_like_marked, text)
+    text = _IPV6_AT_MARK.sub(_ipv6_at_mark, text)
+    if keep_marks:
+        return _close_nested(text, mask=False)
+    # Every held value's mark, here or from a kind's own step before (see HELD_MARK), and only now.
+    text = text.replace(HELD_MARK, REDACTED)
+    text = _AFTER_MARKER_MARKED.sub(_after_marker, text)
+    text = _AFTER_NAMED_MARKER.sub(_after_marker, text)
+    text = _AFTER_MARKER_MARKED.sub(_after_marker, text)
+    return _close_nested(_AFTER_TAKEN_MARKER.sub(_after_taken_marker, text))
+
+
+def _redact_unmarked(text: str, *, keep_marks: bool) -> str:
+    """:func:`redact`'s passes on text with no held value's mark, as they were at f2c9936."""
     text = _HEADER_KEYED.sub(rf"\1{REDACTED}", text)
     text = _HEADER_PLAIN.sub(rf"\1 {REDACTED}", text)
     text = _URL_USERINFO.sub(rf"\1{REDACTED}@", text)
@@ -722,19 +817,11 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     text = _SECRET_KEYED.sub(_secret, text)
     text = _SECRET_PARAM.sub(_secret, text)
     text = _BEARER.sub(rf"\1{REDACTED}", text)
-    text = _BEARER_AT_MARK.sub(rf"\1{REDACTED}", text)
     text = _EMAIL.sub(REDACTED_EMAIL, text)
-    text = _AFTER_EMAIL.sub("", text)
     text = _IPV6.sub(_ipv6, text)
     text = _IPV4.sub(_ipv4, text)
     text = _LONG_HEX.sub(REDACTED, text)
     text = _TOKEN_LIKE.sub(_token_like, text)
-    text = _IPV6_AT_MARK.sub(_ipv6_at_mark, text)
     if keep_marks:
         return _close_nested(text, mask=False)
-    # Every held value's mark, here or from a kind's own step before (see HELD_MARK), and only now.
-    text = text.replace(HELD_MARK, REDACTED)
-    text = _AFTER_MARKER.sub(_after_marker, text)
-    text = _AFTER_NAMED_MARKER.sub(_after_marker, text)
-    text = _AFTER_MARKER.sub(_after_marker, text)
-    return _close_nested(_AFTER_TAKEN_MARKER.sub(_after_taken_marker, text))
+    return _close_nested(_AFTER_MARKER.sub(_after_marker, text))

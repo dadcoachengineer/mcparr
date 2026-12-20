@@ -507,6 +507,12 @@ def test_a_run_with_no_held_value_in_it_is_judged_as_it_stands() -> None:
 _HEX40 = "e135ecade5677cfabef16571bcea3946d3b7abcf"
 
 
+_NESTED_TRACKER = (
+    "peer 198.51.100.1 = https://t.example/announce?next=https://cdn.example/dl?id=7"
+    "&u=jsmith&p=Summer2026 end"
+)
+
+
 @pytest.mark.parametrize(
     ("text", "held", "gone"),
     [
@@ -523,7 +529,7 @@ _HEX40 = "e135ecade5677cfabef16571bcea3946d3b7abcf"
         # Not into an "@": the address is masked whole.
         ("x hunter22Bearer abcdefg1@example.com y", ["hunter22"], "example.com"),
         # A value after "=" that follows a masked address.
-        ("a@b.example.org = s3cretvalue", [], "s3cretvalue"),
+        ("hunter22 a@b.example.org = s3cretvalue", ["hunter22"], "s3cretvalue"),
         # A mark is no edge for a run around an IPv6 address either: the run is judged whole.
         ("pass hunter22::abcd-Xk9Qw8Rt2Lp5Mn3ZQ failed", ["hunter22"], "Xk9Qw8Rt2Lp5Mn3ZQ"),
         ("pass hunter22::1%eth0Xk9Qw8Rt2Lp5_Mn3ZQ8 failed", ["hunter22"], "Mn3ZQ8"),
@@ -551,6 +557,16 @@ _HEX40 = "e135ecade5677cfabef16571bcea3946d3b7abcf"
             "mail hunter223a0b4e671398d19e361c4769904c76a4b09pass=!x[REDACTED] = deadbeef",
             ["hunter22"],
             "deadbeef",
+        ),
+        # A value after a marker's "=" stops before a tracker URL nested in it, which is then
+        # masked whole (#212 review, round 6).
+        (f"hunter22{_NESTED_TRACKER}", ["hunter22"], "jsmith"),
+        (_NESTED_TRACKER.replace("peer ", "peer hunter22"), ["hunter22"], "jsmith"),
+        (_NESTED_TRACKER.replace(" end", "hunter22 end"), ["hunter22"], "Summer2026"),
+        (
+            "hunter22 apikey=k = https://t.example/announce?u=https://inner.example/a&u=jsmith",
+            ["hunter22"],
+            "jsmith",
         ),
     ],
 )

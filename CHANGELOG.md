@@ -12,24 +12,29 @@ heading to the next, as the notes of that version's GitHub Release.
   after one is masked to the end of the line, and a JSON Web Token right after one is masked whole.
   The local part of an address is masked too when its host starts with the value (also with a
   percent-encoded `@`), when it runs into another address, or when it starts right after the value,
-  and a short held value right after one is still found. Some text that was masked before can
-  still show: in 97 of about 113,500 generated errors, a short run or word glued to a removed value
-  (84 of them 8 characters or less, or letters only; about half next to an address). None of them
-  is a network's value or a held value
+  a host name the value ran into is still masked, and a short held value right after one is still
+  found. Some text that was masked before can still show. In 76 of about 113,500 generated errors
+  it is a short run or word glued to a removed value (65 of them 8 characters or less, or letters
+  only; 44 next to an address). In 280 of 40,000 errors built around JSON Web Tokens, it is mostly
+  such a run too (241), or part of a token glued to other text (30); one shows the last three
+  parts of an IPv4 address. None shows a network's value or a held value that was hidden before
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
-- **Held values leave less of their neighbors showing:** anywhere MCParr redacts text, a hex run
-  of 32 or more characters right beside one of the values MCParr holds is masked with the token run
-  it is part of, and an IPv6 address right beside one, a `Bearer` credential right after one and a
-  credential header right after one are masked too. Part of an IPv6 address can still show when a
-  `Bearer` value right after a held value runs into it, and so can the part of such a value after a
-  `!` or `$` in it ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
-- **More is masked around email addresses and markers:** in any text, held value or not, a value
-  after `=` that follows any marker that names what it masked is masked (`[REDACTED-EMAIL] = x`,
-  so `a@example.com= 535` shows no code either), as is a value after a marker's `=` when the value
-  before took that marker in with it. An email address whose last label is longer than 63
-  characters is masked to the end of the run it ends in, and a run that goes on from a masked
-  address to another `@` is masked with it to the end of that run, so `a@example.com@2026-01-01`
-  shows no date ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
+- **Held values leave less of their neighbors showing:** in text that holds one of the values
+  MCParr holds, a hex run of 32 or more characters right beside the value is masked with the token
+  run it is part of, and an IPv6 address right beside it, a `Bearer` credential right after it and
+  a credential header right after it are masked too. In such text, a value after `=` that follows
+  any marker that names what it masked is masked (`[REDACTED-EMAIL] = x`), as is a value after a
+  marker's `=` when the value before took that marker in with it, and a value after a marker stops
+  before a tracker URL nested in it, which is then masked whole. An email address whose last label
+  is longer than 63 characters is masked to the end of the run it ends in, and a run that goes on
+  from a masked address to another `@` is masked with it to the end of that run. Part of an IPv6
+  address can still show when a `Bearer` value right after a held value runs into it, and so can
+  the part of such a value after a `!` or `$` in it
+  ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
+- **Text that holds none of MCParr's values is redacted as before:** the passes above run only on
+  text that holds a held value, now or before a kind's own step. Text with none is redacted exactly
+  as in 0.4.1, so these maskings do not apply to it
+  ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
 
 ## 0.4.1
 

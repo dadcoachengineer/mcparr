@@ -14,6 +14,7 @@ from mcparr.safety.redact import (
     REDACTED_URL,
     HeldSecrets,
     holding,
+    marked,
     redact,
 )
 
@@ -74,6 +75,18 @@ def test_email_addresses_are_removed() -> None:
     assert redact("requested by person@example.com today") == f"requested by {REDACTED_EMAIL} today"
 
 
+# A held value before the text, so it holds a mark and takes the passes added for one (#212). Text
+# with no mark takes the passes of f2c9936 as they were (see test_redact_unmarked).
+_HELD = "hunter22"
+
+
+def _redact_marked(text: str) -> str:
+    with holding(HeldSecrets([_HELD])):
+        found = redact(f"{_HELD} {text}")
+    assert found.startswith(f"{REDACTED} ")
+    return found.removeprefix(f"{REDACTED} ")
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -84,7 +97,7 @@ def test_email_addresses_are_removed() -> None:
     ],
 )
 def test_an_address_within_its_limits_ends_where_it_did(text: str, expected: str) -> None:
-    assert redact(text) == expected
+    assert _redact_marked(text) == expected
 
 
 @pytest.mark.parametrize(
@@ -97,7 +110,7 @@ def test_an_address_within_its_limits_ends_where_it_did(text: str, expected: str
 )
 def test_a_run_from_a_masked_address_into_another_is_masked_with_it(text: str) -> None:
     # #212 review: no part of the second address is left beside the marker.
-    assert redact(text) == f"mail {REDACTED_EMAIL} now"
+    assert _redact_marked(text) == f"mail {REDACTED_EMAIL} now"
 
 
 @pytest.mark.parametrize(
@@ -132,7 +145,7 @@ def test_a_value_after_a_named_marker_leaves_the_chain_after_it_masked(
 ) -> None:
     # #212 review: the pass after a named marker runs on what the plain one left, so it cannot
     # take a marker that pass reads as its own value first.
-    assert redact(text) == expected
+    assert _redact_marked(text) == expected
 
 
 def test_a_named_marker_taken_as_a_value_leaves_no_token_after_its_equals_sign() -> None:
@@ -141,14 +154,33 @@ def test_a_named_marker_taken_as_a_value_leaves_no_token_after_its_equals_sign()
         "a@example.com= u@c." + "a" * 63 + "Xk9mQ2vZp4R8sT1wY6uB3nC7= "
         "192.0.2.1:8080eyJnus1CRqjtG3d.RWoLCsUNJU4e.Yb4CXc end"
     )
-    found = redact(text)
+    found = _redact_marked(text)
     assert "eyJnus1CRqjtG3d" not in found
     assert "RWoLCsUNJU4e" not in found
 
 
-def test_a_value_after_a_bracket_that_is_no_marker_is_left() -> None:
-    # #212 review, round 5: only a marker's "=" is read again after the passes above.
-    assert redact("items[0] = ready, [b] =go") == "items[0] = ready, [b] =go"
+def test_text_that_held_a_mark_takes_its_passes_with_none_left() -> None:
+    # #212 review, round 6: a kind's second redaction of text that held a mark.
+    text = f"{REDACTED_EMAIL}= s3cretvalue"
+    assert redact(text) == text
+    with marked():
+        assert redact(text) == f"{REDACTED_EMAIL}= {REDACTED}"
+    assert redact(text) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("items[0] = ready, [b] =go", "items[0] = ready, [b] =go"),
+        ("198.51.100.7 items[0] = ready", f"{REDACTED_IP} items[0] = ready"),
+        (f"{REDACTED_IP} items[0] = ready", f"{REDACTED_IP} items[0] = ready"),
+        (f"{REDACTED} items[0] = ready", f"{REDACTED} items[0] = ready"),
+    ],
+)
+def test_a_value_after_a_bracket_that_is_no_marker_is_left(text: str, expected: str) -> None:
+    # #212 review, rounds 5 and 6: only a marker's own "=" is read again after the passes above,
+    # not one after a bracket a little way past a marker.
+    assert _redact_marked(text) == expected
 
 
 _LONG_LABEL = "org-" + "0123456789abcdef" * 4 + "V7EKgtdvuMD6"
@@ -159,7 +191,7 @@ _LONG_LABEL = "org-" + "0123456789abcdef" * 4 + "V7EKgtdvuMD6"
 )
 def test_a_last_label_past_its_limit_is_masked_with_the_run_it_ends_in(rest: str) -> None:
     # #212 review: no tail of the label is left too short for the token-like pass to read.
-    assert redact(f"to ops@mail.example.{_LONG_LABEL}{rest} failed") == (
+    assert _redact_marked(f"to ops@mail.example.{_LONG_LABEL}{rest} failed") == (
         f"to {REDACTED_EMAIL} failed"
     )
 
