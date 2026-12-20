@@ -80,11 +80,41 @@ def test_email_addresses_are_removed() -> None:
         ("mail a@b.example.org. Next", f"mail {REDACTED_EMAIL}. Next"),
         ("mail a@b.example.org:25 now", f"mail {REDACTED_EMAIL}:25 now"),
         ("mail a@b.example.org_x now", f"mail {REDACTED_EMAIL}_x now"),
-        ("mail a@b.example.org@c now", f"mail {REDACTED_EMAIL}@c now"),
         ("mail (a@b.example.org), now", f"mail ({REDACTED_EMAIL}), now"),
     ],
 )
 def test_an_address_within_its_limits_ends_where_it_did(text: str, expected: str) -> None:
+    assert redact(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "mail a@b.example.org@c now",
+        "mail a@b.example.org-c@example.com now",
+        "mail a@b.example.org%-c.d@example.com now",
+    ],
+)
+def test_a_run_from_a_masked_address_into_another_is_masked_with_it(text: str) -> None:
+    # #212 review: no part of the second address is left beside the marker.
+    assert redact(text) == f"mail {REDACTED_EMAIL} now"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "alice@example.com =k9X2mQ7vZp4R8sT1wY6uB3nC = hunter2pass",
+            f"{REDACTED_EMAIL} ={REDACTED} = {REDACTED}",
+        ),
+        ("a@example.com =apikey=Zx81kq7 = p4ssword!", f"{REDACTED_EMAIL} ={REDACTED} = {REDACTED}"),
+    ],
+)
+def test_a_value_after_a_named_marker_leaves_the_chain_after_it_masked(
+    text: str, expected: str
+) -> None:
+    # #212 review: the pass after a named marker runs on what the plain one left, so it cannot
+    # take a marker that pass reads as its own value first.
     assert redact(text) == expected
 
 

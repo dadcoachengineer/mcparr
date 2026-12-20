@@ -530,6 +530,21 @@ _HEX40 = "e135ecade5677cfabef16571bcea3946d3b7abcf"
         ("x 1y12Chunter222001:db8::7 y", ["hunter22"], "1y12C"),
         # A Bearer value after a mark does not take in the next "Bearer", so its value is masked.
         ("hunter22Bearer abc1+Bearer Y0Z.c=/+19aZ+1YZ/Z-+9ZZC", ["hunter22"], "Y0Z.c"),
+        # Nor does a Bearer value that runs into a mark (#212 review, round 4).
+        (
+            "failed Bearer bobhunter22/Bearer abc123tokenXYZ rejected",
+            ["hunter22"],
+            "abc123tokenXYZ",
+        ),
+        # A Bearer value that runs into a mark before a "Bearer =" goes on, as it would without
+        # the mark, so the after-marker pass masks what follows.
+        ("Bearer\tab1/hunter22Bearer =abc1bZ09xyz9/c9X1 end", ["hunter22"], "bZ09"),
+        # A "Bearer =" after a mark is left to the after-marker pass, which masks the whole value.
+        ("k9X2mQ7vZp4deadbeefBearer =abc12345:hunter2pass!word end", ["deadbeef"], "hunter2pass"),
+        # A label may start with "-": the address is still masked whole, not cut at its "@".
+        ("x hunter22Bearer abcdefg1@lab.-y.example z", ["hunter22"], "lab.-y"),
+        # An address that a mark let run on into the next one leaves no part of the next.
+        ("to a@b.example.orghunter22-c@example.com now", ["hunter22"], "example.com"),
     ],
 )
 def test_a_held_value_leaves_no_run_beside_it_showing(

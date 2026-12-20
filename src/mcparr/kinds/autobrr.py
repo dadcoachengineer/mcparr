@@ -59,6 +59,7 @@ from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.fence import clean_text
 from mcparr.safety.redact import (
     HELD_MARK,
+    JWT_SHAPE,
     REDACTED,
     REDACTED_EMAIL,
     mark_room,
@@ -119,6 +120,9 @@ _LOCAL_PART_ENCODED: Final = re.compile(
     rf"(?:(?<![A-Za-z0-9._%+-])(?:(?!%40)[A-Za-z0-9._%+-])++"
     rf"|(?<={HELD_MARK})(?:(?!%40){_NOT_MARK}[A-Za-z0-9._%+-])++)%40{_AT_SECRET}"
 )
+# A token right after a value taken out, which the redactor would not find once the marker is a
+# mark: masked with the value, as it was beside the marker (#212).
+_TOKEN_AFTER_VALUE: Final = re.compile(rf"(?<={re.escape(REDACTED)}){JWT_SHAPE}")
 # The local part and any labels before the secret are masked; the "@" and the marker stay, so
 # message() redacts a value after it ("[REDACTED] = ...") again.
 _LOCAL_PART_MASK: Final = REDACTED + "@"
@@ -191,7 +195,8 @@ def _scrub(value: str, secrets: Iterable[str]) -> str:
             suffix = "" if secret.isdigit() else _NICK_SUFFIX
             pattern = rf"(?<![A-Za-z0-9]){pattern}(?={suffix}(?![A-Za-z0-9]))"
         value = re.sub(pattern, REDACTED, value, flags=re.IGNORECASE)
-    return scrub_held(value).replace(REDACTED, HELD_MARK)
+    value = _TOKEN_AFTER_VALUE.sub(REDACTED, scrub_held(value))
+    return value.replace(REDACTED, HELD_MARK)
 
 
 def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]:

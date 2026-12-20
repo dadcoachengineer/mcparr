@@ -837,6 +837,28 @@ _HEX64 = "19e67263f05fe4de8a8634fc9be63f02c63818c9a88aae99fccd92f71ce69f68"
         # The local part of an address that starts right after a removed value.
         ("ops@xirc.example.net0b37ec5f-u_1@irc.example.net-[", ["irc.example.net"], [], "u_1"),
         ("ops%40xirc.example.net0b37ec5f-u_1%40irc.example.net-[", ["irc.example.net"], [], "u_1"),
+        # A header right after a removed value is masked to the end of the line (round 4).
+        ("dial failed aliceCookie: sid=abc; remember=Zx81kq7Lm now", ["alice"], [], "Zx81kq7Lm"),
+        ("dial failed aliceX-Api-Key: k9X2mQ7v Zp4R8sT1 now", ["alice"], [], "Zp4R8sT1"),
+        (
+            "dial failed aliceAuthorization: Digest username=bob, response=6629fae49393a053 now",
+            ["alice"],
+            [],
+            "6629fae49393a053",
+        ),
+        # A Bearer value that ends at a removed value does not take in the next "Bearer".
+        ("failed Bearer bob/Bearer abc123tokenXYZ rejected", ["bob"], [], "abc123tokenXYZ"),
+        # Nor an address after it, which is masked whole.
+        (
+            "Bearer ab12cd34s3cretpwx-user@example.com-DAn93ybbxpYDFVEEPFrR-via now",
+            ["s3cretpw"],
+            [],
+            "DAn93ybbxpYDFVEEPFrR",
+        ),
+        # A token right after a removed value.
+        ("auth aliceeyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.c2lnbmF0dXJl x", ["alice"], [], "c2lnbmF0"),
+        # The rest of an address chain after a masked address.
+        ("SASL ops@lab.example.org.s3cretpw%-alice@example.com failed", ["s3cretpw"], [], "alice"),
     ],
 )
 def test_a_removed_value_still_ends_the_values_beside_it(

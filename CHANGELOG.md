@@ -5,17 +5,26 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
-- **autobrr error text keeps less around a removed value:** when a network's own values (its
-  server, nick, password, account, proxy or invite words) are taken out of a connection error,
-  less of a token or `Bearer` value right beside one is left showing beside the marker. The local
-  part of an address is masked too when its host starts with the value (also with a
-  percent-encoded `@`), when it runs into another address, or when it starts right after the value
+- **autobrr error text masks more around a removed value:** when a network's own values (its
+  server, nick, password, account, proxy or invite words) are taken out of a connection error, the
+  text around one is read as one run, as it was before the value was taken out of it: a token or
+  `Bearer` value right beside one is masked with it, a credential header such as `Cookie:` right
+  after one is masked to the end of the line, and a JSON Web Token right after one is masked whole.
+  The local part of an address is masked too when its host starts with the value (also with a
+  percent-encoded `@`), when it runs into another address, or when it starts right after the value.
+  Some text that was masked before can still show beside a removed value, most often the end of a
+  chain of addresses written together with no space between them
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
 - **Held values leave less of their neighbors showing:** anywhere MCParr redacts text, a hex run
-  right beside one of the values MCParr holds is masked with the token run it is part of, and an
-  IPv6 address right beside one or a `Bearer` credential right after one is masked too. A value
-  after `=` that follows a masked email address is masked, and an email address whose last label
-  is longer than 63 characters is masked to the end of the run it ends in, held value or not
+  of 32 or more characters right beside one of the values MCParr holds is masked with the token run
+  it is part of, and an IPv6 address right beside one, a `Bearer` credential right after one and a
+  credential header right after one are masked too. Part of an IPv6 address can still show when a
+  `Bearer` value right after a held value runs into it
+  ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
+- **More is masked around email addresses and markers:** in any text, held value or not, a value
+  after `=` that follows any marker that names what it masked (`[REDACTED-EMAIL] = x`) is masked,
+  an email address whose last label is longer than 63 characters is masked to the end of the run
+  it ends in, and a run that goes on from a masked address into another address is masked with it
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
 - **Screenshots in the README:** the Instances, Tools and Activity pages of the web interface, on
   example data.
