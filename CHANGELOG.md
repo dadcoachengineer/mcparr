@@ -10,6 +10,17 @@ heading to the next, as the notes of that version's GitHub Release.
   pose as a summary and be read as the run's counts. Every line of that message is now read as
   part of it, so the run sets `report_failed` and reads no counts
   ([#271](https://github.com/dadcoachengineer/mcparr/issues/271)).
+- **OpenAudible: an unreadable `books.json` no longer fails `openaudible_status`:** `library_saved`
+  is null and the new `library_error` names the error's type, never the path
+  ([#250](https://github.com/dadcoachengineer/mcparr/issues/250)).
+- **Recyclarr: a v9 job's problems are counted more exactly:** a failed job's results (`stopped
+  with`, `Planning outcome`, `completed with fault`) now count, and so does every unscoped
+  `Unexpected sync fault` record of the job, including one logged before an instance's
+  `Processing` record, and one in a job that timed out or was canceled. An instance that faulted
+  before its `Processing` record is listed when its result names that fault. An unscoped server
+  record such as a request log no longer counts as the job's, and each fault counts once.
+  `warnings` and `errors` can differ from before
+  ([#52](https://github.com/dadcoachengineer/mcparr/issues/52)).
 - **Clearer database errors, and a call that fails is no longer logged as cancelled:** a file
   that is not a database is named by its SQLite code, a path with a NUL byte is a database error,
   and a tool call that fails outside its run is recorded as an error, not cancelled
