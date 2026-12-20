@@ -21,7 +21,7 @@ title, so it is optional, and only read if the administrator names it. Then
 A file that cannot be read does not fail that call: ``library_saved`` is null and
 ``library_error`` names the error's type. And ``stack_find`` reads it (at most 32 MiB, one book
 at a time) to find a title, keeping only each book's title, author, narrator, series and its
-number, release date and length (:data:`BOOK_FIELDS`): every other field is dropped as each book
+number, release year and length (:data:`BOOK_FIELDS`): every other field is dropped as each book
 is read, and never returned. On one install OpenAudible rewrote ``books.json`` in place (the
 same file across a save), so a single-file mount saw each save; this is observed, not
 documented by OpenAudible.
@@ -37,6 +37,7 @@ record was seen, so no message of one is known to be safe.
 
 from __future__ import annotations
 
+import contextlib
 import html
 import json
 import os
@@ -73,9 +74,9 @@ DEFAULT_EVENTS: Final = 20
 MAX_EVENTS: Final = 100
 # books.json, for stack_find: one install's library of about 500 books took 3.5 MB.
 LIBRARY_BYTES: Final = 32 * 1024 * 1024
-# The most books a search looks at, and the most of a title it matches.
+# The most books a search looks at, and the most of a title it matches: as much as is shown.
 MAX_BOOKS: Final = 50_000
-MAX_TITLE: Final = 1000
+MAX_TITLE: Final = 300
 # A message longer than this is none of the kinds MCParr reads: those are a line or two.
 _MAX_MESSAGE: Final = 16 * 1024
 
@@ -181,7 +182,7 @@ class Options(BaseModel):
                 "The absolute path of OpenAudible's books.json on a read-only mount, in its "
                 "library folder. openaudible_status reads only its modified time. stack_find "
                 "searches it by title, keeping only each book's title, author, narrator, series, "
-                "release date and length. Leave it out and stack_find does not search OpenAudible"
+                "release year and length. Leave it out and stack_find does not search OpenAudible"
             ),
         ),
     ] = None
@@ -237,7 +238,9 @@ class Event(ToolItem):
     new_books: int | None = Field(default=None, description="library_scanned: books added")
     updated_books: int | None = Field(default=None, description="library_scanned: books changed")
     not_in_library: int | None = Field(
-        default=None, description="library_scanned: books no longer in the Audible library"
+        default=None,
+        description="library_scanned: its count of books not in library; what it counts is not "
+        "confirmed",
     )
     metadata_errors: int | None = Field(default=None, description="library_scanned")
     queue: Queue | None = Field(default=None, description="finished and queue_drained: which queue")
@@ -295,14 +298,23 @@ def _shown(value: object) -> str:
     return "?" if value is None else str(value)
 
 
+def _scanned(event: Event) -> str:
+    """A scan's counts: a half of it that was not logged is left out, not shown as unknown."""
+    parts = []
+    if event.new_books is not None or event.updated_books is not None:
+        parts.append(f"{_shown(event.new_books)} new, {_shown(event.updated_books)} updated")
+    if event.not_in_library is not None or event.metadata_errors is not None:
+        parts.append(
+            f"{_shown(event.not_in_library)} not in library, "
+            f"{_shown(event.metadata_errors)} metadata errors"
+        )
+    return "library scanned" + (": " + ", ".join(parts) if parts else "")
+
+
 def _event_line(event: Event) -> str:
     detail = {
         "started": f"started, version {_shown(event.version)}",
-        "library_scanned": (
-            f"library scanned: {_shown(event.new_books)} new, {_shown(event.updated_books)} "
-            f"updated, {_shown(event.not_in_library)} not in library, "
-            f"{_shown(event.metadata_errors)} metadata errors"
-        ),
+        "library_scanned": _scanned(event),
         "library_saved": "library saved",
         "finished": f"{event.queue} finished: {event.title}",
         "queue_drained": f"{event.queue} queue drained",
@@ -417,27 +429,54 @@ def _event(time: str, cls: str, method: str, message: str) -> Event | None:
     return None
 
 
+def _half(event: Event) -> Literal["changes", "totals"] | None:
+    """Which record of a scan ``event`` came from, or None if it is not one scan record."""
+    if event.kind != "library_scanned":
+        return None
+    if event.new_books is not None and event.not_in_library is None:
+        return "changes"
+    if event.not_in_library is not None and event.new_books is None:
+        return "totals"
+    return None
+
+
+def _partner(merged: list[Event], event: Event) -> int | None:
+    """Where in ``merged`` the other record of ``event``'s scan is, or None: the nearest scan
+    record logged at the same time (to the second), with only other events of that time between,
+    or else, in the order the install showed, the changes right before the totals."""
+    half = _half(event)
+    if half is None:
+        return None
+    at = len(merged) - 1
+    while at >= 0 and merged[at].time == event.time and merged[at].kind != "library_scanned":
+        at -= 1
+    if at < 0 or merged[at].time != event.time:
+        at = len(merged) - 1 if half == "totals" else -1
+    if at < 0:
+        return None
+    other = _half(merged[at])
+    return at if other is not None and other != half else None
+
+
 def _merge_scans(events: list[Event]) -> list[Event]:
-    """A scan's two records (its changes, then its totals) as one event."""
+    """A scan's two records, its changes and its totals, as one event at the later one's time.
+    A scan record with no other half (see :func:`_partner`) stays an event of its own."""
     merged: list[Event] = []
     for event in events:
-        previous = merged[-1] if merged else None
-        if (
-            event.kind == "library_scanned"
-            and previous is not None
-            and previous.kind == "library_scanned"
-            and previous.not_in_library is None
-            and event.new_books is None
-        ):
-            merged[-1] = previous.model_copy(
-                update={
-                    "time": event.time,
-                    "not_in_library": event.not_in_library,
-                    "metadata_errors": event.metadata_errors,
-                }
-            )
-        else:
+        into = _partner(merged, event)
+        if into is None:
             merged.append(event)
+            continue
+        changes, totals = (
+            (merged[into], event) if _half(event) == "totals" else (event, merged[into])
+        )
+        merged[into] = changes.model_copy(
+            update={
+                "time": event.time,
+                "not_in_library": totals.not_in_library,
+                "metadata_errors": totals.metadata_errors,
+            }
+        )
     return merged
 
 
@@ -671,9 +710,13 @@ def _book(fields: dict[str, Any]) -> Book:
     )
 
 
+class _Stop(Exception):
+    """Raised by :class:`_Search` past :data:`MAX_BOOKS`, so the rest of the file is not read."""
+
+
 class _Search:
     """Each book as it is read: up to ``limit`` whose title holds ``wanted``, and whether there
-    may be more (a further match, or books past :data:`MAX_BOOKS`, which are not looked at)."""
+    may be more (a further match, or books past :data:`MAX_BOOKS`, which are not read)."""
 
     def __init__(self, wanted: str, limit: int) -> None:
         self.folded = fold(wanted)
@@ -686,7 +729,7 @@ class _Search:
         self.seen += 1
         if self.seen > MAX_BOOKS:
             self.more = True
-            return
+            raise _Stop
         fields = kept_fields(element)
         if fields is None or (self.more and len(self.found) == self.limit):
             return
@@ -701,12 +744,14 @@ class _Search:
 def _search(path: Path, wanted: str, limit: int) -> tuple[list[Book], bool]:
     """The books in the books.json at ``path`` whose title holds ``wanted`` (case and accents
     aside), and whether there may be more. The file is read a piece at a time and parsed one book
-    at a time, so only the book being read is held whole. Raises OSError, FileTooLargeError or
-    ValueError (a JSON list in UTF-8 it is not)."""
+    at a time, so only the book being read is held whole, and no further than the book after
+    :data:`MAX_BOOKS`. Raises OSError, FileTooLargeError or ValueError (a JSON list in UTF-8 it
+    is not)."""
     search = _Search(wanted, limit)
     reader = ArrayReader(search)
-    feed_regular(path, LIBRARY_BYTES, reader.feed, chunk_bytes=_CHUNK_BYTES)
-    reader.close()
+    with contextlib.suppress(_Stop):
+        feed_regular(path, LIBRARY_BYTES, reader.feed, chunk_bytes=_CHUNK_BYTES)
+        reader.close()
     return search.found, search.more
 
 
@@ -744,7 +789,8 @@ async def find_titles(
         ) from None
     except (ValueError, RecursionError):
         raise ToolError(
-            f"{KIND} instance {instance!r}: its library file is not OpenAudible's"
+            f"{KIND} instance {instance!r}: its library file could not be read as OpenAudible's "
+            "library (it may have been saving); try again"
         ) from None
 
 

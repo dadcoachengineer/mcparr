@@ -575,7 +575,11 @@ async def test_an_openaudible_instance_with_no_library_file_is_not_searched(
 @pytest.mark.parametrize(
     ("content", "detail"),
     [
-        (b'{"not": "a list"}', "openaudible instance 'oa': its library file is not OpenAudible's"),
+        (
+            b'{"not": "a list"}',
+            "openaudible instance 'oa': its library file could not be read as OpenAudible's "
+            "library (it may have been saving); try again",
+        ),
         (None, "openaudible instance 'oa': its library file cannot be read (FileNotFoundError)"),
     ],
 )
@@ -592,6 +596,18 @@ async def test_an_openaudible_library_that_fails_is_reported_beside_the_others(
     assert states["openaudible"] == ("error", detail)
     assert {state for service, (state, _) in states.items() if service != "openaudible"} == {"ok"}
     assert "secret-dir" not in dumped(output) + output.text()
+
+
+async def test_openaudible_options_that_fail_to_load_fail_that_source_alone(
+    tmp_path: Path,
+) -> None:
+    # Options a check cannot load (here, ones that fail validation) do not fail the whole call.
+    options = {"oa": {"status_file": "not absolute", "log_file": "/oa/log.txt"}}
+    output, _ = await run({"title": "expanse"}, options, oa=(OPENAUDIBLE, {}))
+    states = {s.service: s.state for s in output.sources}
+    assert states.pop("openaudible") == "error"
+    assert set(states.values()) == {"ok"}
+    assert len(states) == 5
 
 
 async def test_the_server_lets_stack_find_read_openaudibles_library_only(tmp_path: Path) -> None:

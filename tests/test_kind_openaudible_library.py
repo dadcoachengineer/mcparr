@@ -347,12 +347,37 @@ async def test_books_past_the_cap_are_not_looked_at(
     assert await search(write(tmp_path, [book(title="Other")] * 3), "example") == ([], False)
 
 
-async def test_a_title_is_matched_in_its_first_thousand_characters(tmp_path: Path) -> None:
+async def test_a_title_is_matched_in_as_much_of_it_as_is_shown(tmp_path: Path) -> None:
     library = write(
-        tmp_path, [book(title="a" * 994 + "Example"), book(title="b" * 993 + "Example")]
+        tmp_path, [book(title="a" * 294 + "Example"), book(title="b" * 293 + "Example")]
     )
     found, _ = await search(library, "example")
-    assert [b.title for b in found] == [fenced("book.title", "b" * 300 + "…[truncated]")]
+    assert [b.title for b in found] == [fenced("book.title", "b" * 293 + "Example")]
+
+
+async def test_the_file_is_not_read_past_the_book_after_the_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(oa, "MAX_BOOKS", 3)
+    monkeypatch.setattr(oa, "_CHUNK_BYTES", 64)
+    chunks: list[bytes] = []
+    real = files.feed_regular
+
+    def counted(path: Path, max_bytes: int, feed: Any, *, chunk_bytes: int) -> None:
+        def kept(chunk: bytes) -> None:
+            chunks.append(chunk)
+            feed(chunk)
+
+        real(path, max_bytes, kept, chunk_bytes=chunk_bytes)
+
+    monkeypatch.setattr(oa, "feed_regular", counted)
+    books = json.dumps([{"title": "Example"}] * 4)
+    # What follows the fourth book is never read: it would not parse.
+    path = tmp_path / "books.json"
+    path.write_text(books[:-1] + ", " + "0, " * 1000 + "not json", encoding="utf-8")
+    found, more = await search(path, "example")
+    assert ([b.title for b in found], more) == ([fenced("book.title", "Example")] * 3, True)
+    assert sum(map(len, chunks)) < len(books) + 64
 
 
 async def test_the_search_stops_once_it_knows_there_are_more(
@@ -423,7 +448,11 @@ async def test_a_file_that_is_not_openaudibles_library_is_an_error(
 ) -> None:
     path = tmp_path / "books.json"
     path.write_bytes(content)
-    with pytest.raises(ToolError, match="its library file is not OpenAudible's"):
+    with pytest.raises(
+        ToolError,
+        match=r"its library file could not be read as OpenAudible's library \(it may have been "
+        r"saving\); try again$",
+    ):
         await search(path, "example")
 
 
@@ -507,6 +536,9 @@ def test_the_library_option_says_what_is_read() -> None:
     assert field.description is not None
     assert "never its contents" not in field.description
     assert "stack_find" in field.description
+    # It keeps a book's release year, not its date.
+    assert "release year" in field.description
+    assert "release date" not in field.description
 
 
 # --- performance --------------------------------------------------------------------------------

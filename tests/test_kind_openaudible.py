@@ -593,6 +593,74 @@ async def test_a_scans_changes_and_totals_merge_only_in_that_order(tmp_path: Pat
     assert [(e.new_books, e.not_in_library) for e in output.events] == [(None, 2), (None, 1)]
 
 
+def at(second: int, nanos: int) -> str:
+    """A log date in the same second for each ``nanos``: MCParr keeps only the second."""
+    return f"2026-12-16T13:00:{second:02d}.{nanos:09d}Z"
+
+
+SAVE = ("BookLibrary", "save", "Saved books /x")
+CHANGES = ("LibraryScanner", "library", "New books: 2 updated: 1 (any change: 3)")
+TOTALS = (
+    "LibraryScanner",
+    "library",
+    "Scan of library complete. Books not in library:495 meta errors:0",
+)
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
+        # Its totals logged before its changes, in the same second (#309).
+        [(TOTALS, at(5, 1)), (CHANGES, at(5, 2))],
+        # Another event of that second between the two.
+        [(CHANGES, at(5, 1)), (SAVE, at(5, 2)), (TOTALS, at(5, 3))],
+        [(TOTALS, at(5, 1)), (SAVE, at(5, 2)), (CHANGES, at(5, 3))],
+    ],
+)
+async def test_a_scans_two_records_logged_together_are_one_event(
+    tmp_path: Path, records: list[tuple[tuple[str, str, str], str]]
+) -> None:
+    log = HEADER + "".join(record(i, 0, *r, date=when) for i, (r, when) in enumerate(records))
+    output = await run(*install(tmp_path, log=log))
+    [scanned] = [e for e in output.events if e.kind == "library_scanned"]
+    assert (scanned.time, scanned.new_books, scanned.updated_books) == (
+        "2026-12-16T13:00:05Z",
+        2,
+        1,
+    )
+    assert (scanned.not_in_library, scanned.metadata_errors) == (495, 0)
+    assert len(output.events) == len(records) - 1
+    assert "library scanned: 2 new, 1 updated, 495 not in library, 0 metadata errors" in (
+        output.text()
+    )
+
+
+@pytest.mark.parametrize(
+    ("records", "scans"),
+    [
+        # Another event between them, logged in another second.
+        ([(CHANGES, at(5, 0)), (SAVE, at(6, 0)), (TOTALS, at(6, 1))], [(None, 495), (2, None)]),
+        # Or logged in another second, even with the two halves in the same one.
+        ([(CHANGES, at(6, 0)), (SAVE, at(5, 0)), (TOTALS, at(6, 1))], [(None, 495), (2, None)]),
+        # Totals before changes are paired only in the same second.
+        ([(TOTALS, at(5, 0)), (CHANGES, at(6, 0))], [(2, None), (None, 495)]),
+        # Two records of the same half are not one scan.
+        ([(CHANGES, at(5, 0)), (CHANGES, at(5, 1))], [(2, None), (2, None)]),
+        # A scan already paired takes no third record.
+        ([(CHANGES, at(5, 0)), (TOTALS, at(5, 1)), (CHANGES, at(5, 2))], [(2, None), (2, 495)]),
+    ],
+)
+async def test_scan_records_not_logged_together_stay_apart(
+    tmp_path: Path,
+    records: list[tuple[tuple[str, str, str], str]],
+    scans: list[tuple[int | None, int | None]],
+) -> None:
+    log = HEADER + "".join(record(i, 0, *r, date=when) for i, (r, when) in enumerate(records))
+    output = await run(*install(tmp_path, log=log))
+    found = [(e.new_books, e.not_in_library) for e in output.events if e.kind == "library_scanned"]
+    assert found == scans
+
+
 async def test_an_unfinished_last_record_and_a_cut_first_one_are_skipped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -826,16 +894,25 @@ async def test_fields_inside_an_exception_are_never_the_records_own(tmp_path: Pa
 
 
 async def test_the_text_form_shows_missing_event_values_as_unknown(tmp_path: Path) -> None:
-    log = HEADER + "".join(
-        [
-            record(0, 0, "LibraryScanner", "library", "New books: 2 updated: 1 (any change: 3)"),
-            record(1, 1, "API", "bad method!", "x", level="WARNING"),
-        ]
-    )
+    log = HEADER + record(0, 0, "API", "bad method!", "x", level="WARNING")
     text = (await run(*install(tmp_path, log=log))).text()
     assert "None" not in text
-    assert "2 new, 1 updated, ? not in library, ? metadata errors" in text
     assert "warning from ?" in text
+
+
+async def test_the_text_form_leaves_out_a_scan_half_not_logged(tmp_path: Path) -> None:
+    # Two scans, each with only one of its records.
+    log = HEADER + record(0, 0, *CHANGES) + record(1, 1, *SAVE) + record(2, 2, *TOTALS)
+    output = await run(*install(tmp_path, log=log))
+    totals, _saved, changes = output.events
+    assert (changes.new_books, changes.updated_books) == (2, 1)
+    assert (changes.not_in_library, changes.metadata_errors) == (None, None)
+    assert (totals.new_books, totals.updated_books) == (None, None)
+    assert (totals.not_in_library, totals.metadata_errors) == (495, 0)
+    lines = output.text().splitlines()
+    assert "2026-12-16T13:00:00Z library scanned: 2 new, 1 updated" in lines
+    assert "2026-12-16T13:00:02Z library scanned: 495 not in library, 0 metadata errors" in lines
+    assert "?" not in output.text()
 
 
 # Each kind of record MCParr reads: class, method and a message it matches whole.

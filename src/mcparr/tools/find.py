@@ -287,6 +287,18 @@ async def _one(
     return matches, source
 
 
+def _searched(context: ToolContext, service: str, instance: str) -> bool:
+    """Whether ``instance`` is searched. A check that fails counts as yes, so the instance's own
+    search reports the error beside the others instead of failing the whole call."""
+    if service not in SEARCHED:
+        return True
+    try:
+        return SEARCHED[service](context, instance)
+    except Exception:  # noqa: BLE001 - one odd instance must not hide the others
+        _log.exception("stack_find could not tell whether to search %s", instance)
+        return True
+
+
 async def find(context: ToolContext, arguments: FindInput) -> StackFind:
     wanted = arguments.title.strip()
     # A title of combining marks alone folds to nothing, and nothing is in every title.
@@ -296,7 +308,7 @@ async def find(context: ToolContext, arguments: FindInput) -> StackFind:
         (service, finder, instance)
         for service, finder in FINDERS
         for instance in context.instances(service)
-        if service not in SEARCHED or SEARCHED[service](context, instance)
+        if _searched(context, service, instance)
     ]
     results: list[tuple[list[Match], Source] | None] = [None] * len(jobs)
 
@@ -321,9 +333,9 @@ STACK_FIND: Final = ToolSpec(
         "show and music libraries (a music library's albums), Calibre-Web's own catalogue "
         "(whose search also matches authors, tags and series), ReadMeABook's newest 100 "
         "requests, and OpenAudible's library file where one is named (only each book's "
-        "title, author, narrator, series, year and length). Never an app's search that asks an "
-        "external provider. Each Calibre-Web instance gets one OPDS request, which counts "
-        "toward its limit of three a minute."
+        "title, author, narrator, series and its number, year and length). Never an app's "
+        "search that asks an external provider. Each Calibre-Web instance gets one OPDS "
+        "request, which counts toward its limit of three a minute."
     ),
     service="stack",
     input_model=FindInput,
