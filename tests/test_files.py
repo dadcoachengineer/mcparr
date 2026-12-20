@@ -71,6 +71,17 @@ def test_only_the_end_of_a_large_file_is_read(tmp_path: Path) -> None:
     assert read_tail(path, 4) == (b"6789", True)
 
 
+def test_a_tail_is_read_whole_when_the_system_returns_it_in_parts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "log"
+    path.write_bytes(b"0123456789")
+    real = os.read
+    monkeypatch.setattr(os, "read", lambda fd, n: real(fd, min(n, 3)))
+    assert read_tail(path, 8) == (b"23456789", True)
+    assert read_head(path, 8) == (b"01234567", True)
+
+
 def test_a_tail_is_read_only_from_a_regular_file(tmp_path: Path) -> None:
     with pytest.raises(NotRegularFileError):
         read_tail(tmp_path, 10)

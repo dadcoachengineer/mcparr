@@ -867,3 +867,29 @@ def test_an_origin_padded_with_other_space_is_not_one(origin: str) -> None:
     # #12: only the spaces and tabs HTTP allows around a value are trimmed.
     assert normalized_origin(origin) is None
     assert normalized_origin(" http://localhost:9797\t") == "http://localhost:9797"
+
+
+async def test_startup_logs_the_unreachable_warning_for_an_open_bind(tmp_path: Path) -> None:
+    port = _free_port()
+    write_config(tmp_path, {"port": port, "bind": "0.0.0.0"})  # noqa: S104 - the case under test
+    open_credential_file(tmp_path, create=True)
+    stop = anyio.Event()
+    async with anyio.create_task_group() as group:
+        group.start_soon(lambda: serve_http(tmp_path, kinds=KINDS, env={}, stop=stop))
+        with anyio.fail_after(30):
+            while True:
+                try:
+                    async with httpx.AsyncClient() as probe:
+                        await probe.get(f"http://127.0.0.1:{port}/api/v1/auth/state")
+                    break
+                except httpx.ConnectError:
+                    await anyio.sleep(0.05)
+        stop.set()
+    warnings = [
+        r for r in Database(tmp_path / "mcparr.db").logs_after(0) if "bound to" in r.message
+    ]
+    assert [r.message for r in warnings] == [
+        "bound to every IPv4 address, but the Host allowlist holds only localhost: set "
+        "server.allowed_hosts or MCPARR_ALLOWED_HOSTS to reach MCParr by another name"
+    ]
+    assert [r.level for r in warnings] == ["warning"]
