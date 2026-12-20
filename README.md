@@ -54,7 +54,14 @@ services:
       - "127.0.0.1:9797:9797"
     volumes:
       - ./mcparr:/config
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
 ```
+
+The last two lines are optional hardening; the
+[install notes](https://github.com/dadcoachengineer/mcparr/blob/main/docs/install.md) say what
+they do.
 
 **2. Sign in.** Open `http://localhost:9797`. The first start writes a one-time setup token:
 

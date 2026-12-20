@@ -365,7 +365,8 @@ async def test_a_feed_over_the_kind_cap_is_refused() -> None:
     with pytest.raises(ToolError) as found:
         await call(CALIBREWEB, "calibreweb_find", answers(**{SEARCH: big}), {"words": "x"})
     assert str(found.value) == (
-        "calibreweb instance 'main': too many books match; use more specific words"
+        "calibreweb instance 'main': its answer is larger than MCParr reads (4 MiB); "
+        "use more specific words"
     )
     with pytest.raises(ToolError) as recent:
         await call(CALIBREWEB, "calibreweb_recent", answers(**{RECENT: big}))
