@@ -63,6 +63,7 @@ from mcparr.safety.redact import (
     REDACTED,
     REDACTED_EMAIL,
     mark_room,
+    marked,
     redact,
     scrub_held,
 )
@@ -77,6 +78,18 @@ _HOST: Final = re.compile(
     rf"(?<![A-Za-z0-9.-])(?:(?!-){mark_room('A-Za-z0-9-', 1, 63)}(?<!-)\.)+"
     r"[A-Za-z]{2,63}"
     r"(?![A-Za-z0-9-])"
+)
+# The same, on text that held a held value's mark (#212): also right after a marker and a ".",
+# where the redactor masked a run the mark let it read whole, and with a last label that ends at a
+# mark, which would otherwise be read with the mark's letters as one label too long.
+_HOST_LABEL: Final = rf"(?!-){mark_room('A-Za-z0-9-', 1, 63)}(?<!-)\."
+_HOST_MARKED: Final = re.compile(
+    rf"(?:(?<![A-Za-z0-9.-])|(?<={re.escape(REDACTED)}\.))"
+    rf"(?:(?:{_HOST_LABEL})+"
+    rf"(?:[A-Za-z]{{2,63}}(?![A-Za-z0-9-])|[A-Za-z]{{2,63}}?(?={HELD_MARK}))"
+    # Or two labels or more up to a marker, which masked a last label the mark let a pass read
+    # with the run after it.
+    rf"|(?:{_HOST_LABEL}){{2,}}(?={re.escape(REDACTED[:-1])}))"
 )
 # The fields of an IRC network (``domain.IrcNetworkWithHealth``) that identify it or its account.
 _NETWORK_SECRETS: Final = (
@@ -213,6 +226,11 @@ def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]
     found_as = {*secrets, *(m for m in marked if m.replace(HELD_MARK, "").strip())}
     secrets = sorted(found_as, key=len, reverse=True)
     texts = (v for v in (value if isinstance(value, list) else []) if isinstance(v, str))
+    found = (_error(field, v, secrets) for v in texts)
+    return [error for error in found if error is not None][:MAX_ERRORS]
+
+
+def _error(field: str, value: str, secrets: list[str]) -> str | None:
     # In this order: the credentials MCParr holds, before anything changes the text; invisible
     # characters out, so none can split a secret; each secret out of the raw text, whole,
     # whatever its shape (a proxy URL); then the redactor (held values again, as cleaned), so an
@@ -220,27 +238,16 @@ def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]
     # address at a secret, on text the redactor has cut to its limit, with the "@" and the marker
     # left for message() to read again (a value after "="); then what still looks like a host
     # name.
-    found = (
-        message(
-            KIND,
-            field,
-            # message() redacts again, which turns the held values' marks into the marker.
-            _held_beside_marks(
-                _HOST.sub(
-                    REDACTED_HOST,
-                    _LOCAL_PART_ENCODED.sub(
-                        _LOCAL_PART_MASK,
-                        _LOCAL_PART.sub(
-                            _LOCAL_PART_MASK,
-                            redact(_scrub(clean_text(scrub_held(v)), secrets), keep_marks=True),
-                        ),
-                    ),
-                )
-            ),
-        )
-        for v in texts
-    )
-    return [error for error in found if error is not None][:MAX_ERRORS]
+    scrubbed = _scrub(clean_text(scrub_held(value)), secrets)
+    had_mark = HELD_MARK in scrubbed
+    text = redact(scrubbed, keep_marks=True)
+    text = _LOCAL_PART_ENCODED.sub(_LOCAL_PART_MASK, _LOCAL_PART.sub(_LOCAL_PART_MASK, text))
+    if not had_mark:
+        return message(KIND, field, _HOST.sub(REDACTED_HOST, text))
+    # message() redacts again, which turns the held values' marks into the marker, with the passes
+    # for a mark even where the pass above masked every one with the run around it (#212).
+    with marked():
+        return message(KIND, field, _held_beside_marks(_HOST_MARKED.sub(REDACTED_HOST, text)))
 
 
 # --- autobrr_irc ----------------------------------------------------------------------------------

@@ -863,6 +863,32 @@ _HEX64 = "19e67263f05fe4de8a8634fc9be63f02c63818c9a88aae99fccd92f71ce69f68"
             ["rnqV7&!"],
             "RNQV7",
         ),
+        # A host name that a removed value ran into, or that ends at a held value's mark, is
+        # still masked (#212 review, round 6).
+        (
+            "FGLR8ICHMAGCQQSXZD8KBOfgLR8iChMagcqqSXzd8KBozA1y1eyJ7wQFFPiyd2.jbSiEvPmxa.rahFwZxPvUG",
+            ["fgLR8iChMagcqqSXzd8KBo", "kv"],
+            ["ZxPvUG", "khmjQ"],
+            "ZxPvUG",
+        ),
+        (
+            "https://caaa.example.com/announce?u=https://abc.example/abc&h2wlu.bdubzB"
+            "Xe2eNKLsDUqVz6M0FnJYHgpXe2eNKLsDUqVz6M0FnJYHgpwyslrtm.yttsr.kfja"
+            "Xe2eNKLsDUqVz6M0FnJYHgppassword = ",
+            ["Xe2eNKLsDUqVz6M0FnJYHgp", "wyslrtm.yttsr.kfj"],
+            ["wlu.bdu"],
+            "wlu.bdu",
+        ),
+        (
+            "dial tcp A-eyJW99pnrg79V.VzVVa0pdzg.eRxrdVLBROLHF.ESEKXC3y2BBOB1c2y0ycAC end",
+            ["vlbrolhf.esekx"],
+            [],
+            "VzVVa0pdzg",
+        ),
+        # The second redaction takes the passes for a mark even where the first masked every
+        # mark with the run around it (#212 review, round 6).
+        ("usenick.007= user", ["007"], [], "user"),
+        ("%40 ops@i.i=u_1%40ia.b@xi", ["i"], [], "1%40ia"),
         # Also an address whose second label starts with "-".
         (
             "Bearer ab12cd34s3cretpwx-user@lab.-y.example-DAn93ybbxpYDFVEEPFrR-via now",
