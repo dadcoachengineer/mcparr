@@ -532,7 +532,7 @@ async def test_openaudibles_library_is_searched_by_title(tmp_path: Path) -> None
         + fenced("openaudible", "book.series", "The Example Saga")
         + " book "
         + fenced("openaudible", "book.series_sequence", "2")
-        + ", 11 h 7 min, OpenAudible lists a file for it",
+        + ", 11 h 7 min",
     )
     [source] = [s for s in output.sources if s.service == "openaudible"]
     assert (source.instance, source.state, source.matches, source.more) == ("oa", "ok", 1, True)

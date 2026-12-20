@@ -18,9 +18,10 @@ import pytest
 from kind_harness import FakeContext
 
 from mcparr import files
+from mcparr.kinds import common
 from mcparr.kinds import openaudible as oa
 from mcparr.kinds.kuma import KUMA
-from mcparr.kinds.openaudible import BOOK_FIELDS, OPENAUDIBLE, Book, find_books, find_titles
+from mcparr.kinds.openaudible import BOOK_FIELDS, OPENAUDIBLE, Book, find_titles
 from mcparr.tools.find import STACK_FIND
 from mcparr.tools.registry import ToolError
 
@@ -126,16 +127,12 @@ def test_only_these_fields_are_read() -> None:
         "series_sequence",
         "release_date",
         "seconds",
-        "files",
     }
     assert allowed == BOOK_FIELDS
 
 
-def test_every_other_field_is_dropped_as_the_file_is_parsed() -> None:
-    nested = book(extra={"user_id": "amzn1.account.FAKENESTED", "title": "Nested"})
-    content = json.dumps([book(), nested, book(files=[]), book(files="x"), "not a book"])
-    rows = oa.library(content.encode())
-    assert rows[0] == {
+def test_every_other_field_is_dropped_as_each_book_is_read() -> None:
+    kept = {
         "title": "The Example Voyage",
         "seconds": 40_000,
         "release_date": "2021-03-04",
@@ -143,12 +140,28 @@ def test_every_other_field_is_dropped_as_the_file_is_parsed() -> None:
         "narrated_by": "Bob Example",
         "series_name": "The Example Saga",
         "series_sequence": "2",
-        # Only whether it lists any: never the list, which holds paths.
-        "files": True,
     }
-    assert rows[1] == rows[0]
-    assert [rows[2]["files"], rows[3]["files"], rows[4]] == [False, False, "not a book"]
-    assert "FAKENESTED" not in repr(rows)
+    assert oa.kept_fields(book()) == kept
+    nested = book(extra={"user_id": "amzn1.account.FAKENESTED", "title": "Nested"})
+    assert oa.kept_fields(nested) == kept
+    assert oa.kept_fields({"files": ["/fake/secret-folder/x.m4b"]}) == {}
+    assert [oa.kept_fields(v) for v in ("not a book", ["x"], None, 3)] == [None] * 4
+
+
+async def test_every_book_read_is_cut_to_the_allowlist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[dict[str, Any]] = []
+    real = oa._book
+
+    def watched(fields: dict[str, Any]) -> Book:
+        seen.append(fields)
+        return real(fields)
+
+    monkeypatch.setattr(oa, "_book", watched)
+    await search(write(tmp_path, [book(), book(title="Another Example Voyage")]), "voyage")
+    assert len(seen) == 2
+    assert all(set(fields) <= BOOK_FIELDS for fields in seen)
 
 
 async def test_no_field_off_the_list_ever_comes_back(tmp_path: Path) -> None:
@@ -181,7 +194,6 @@ async def test_a_book_comes_back_with_what_it_may_show(tmp_path: Path) -> None:
         sequence=fenced("book.series_sequence", "2"),
         year=2021,
         length="11 h 7 min",
-        lists_file=True,
     )
 
 
@@ -195,7 +207,6 @@ async def test_a_book_with_only_a_title_has_nothing_else(tmp_path: Path) -> None
         sequence=None,
         year=None,
         length=None,
-        lists_file=False,
     )
 
 
@@ -292,6 +303,8 @@ async def test_a_release_date_gives_a_year_only_if_it_is_a_date(
         (True, None),
         ("40000", None),
         (10**12, None),
+        # Too large for a float: dropped, not an error.
+        pytest.param(10**400, None, id="too-large-for-a-float"),
         (None, None),
     ],
 )
@@ -342,18 +355,39 @@ async def test_a_title_is_matched_in_its_first_thousand_characters(tmp_path: Pat
     assert [b.title for b in found] == [fenced("book.title", "b" * 300 + "…[truncated]")]
 
 
-def test_the_search_stops_once_it_knows_there_are_more(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_the_search_stops_once_it_knows_there_are_more(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     made: list[dict[str, Any]] = []
     real = oa._book
+    folded: list[str] = []
 
     def counted(fields: dict[str, Any]) -> Book:
         made.append(fields)
         return real(fields)
 
+    def folding(value: str) -> str:
+        folded.append(value)
+        return common.fold(value)
+
     monkeypatch.setattr(oa, "_book", counted)
-    content = json.dumps([book(title=f"Example {n}") for n in range(50)]).encode()
-    found, more = find_books(content, "example", 2)
-    assert (len(found), more, len(made)) == (2, True, 2)
+    monkeypatch.setattr(oa, "fold", folding)
+    library = write(tmp_path, [book(title=f"Example {n}") for n in range(50)])
+    found, more = await search(library, "example", limit=2)
+    # The wanted text, then three titles: the third says there are more, and no other is read.
+    assert (len(found), more, len(made), len(folded)) == (2, True, 2, 4)
+
+
+async def test_a_bad_number_in_one_book_does_not_stop_the_search(tmp_path: Path) -> None:
+    path = tmp_path / "books.json"
+    path.write_text(
+        '[{"title": "Example One", "seconds": ' + "9" * 400 + '}, {"title": "Example Two"}]'
+    )
+    found, _ = await search(path, "example")
+    assert [(b.title, b.length) for b in found] == [
+        (fenced("book.title", "Example One"), None),
+        (fenced("book.title", "Example Two"), None),
+    ]
 
 
 async def test_a_file_over_the_cap_is_not_searched(tmp_path: Path) -> None:
@@ -378,6 +412,10 @@ async def test_a_file_over_the_cap_is_not_searched(tmp_path: Path) -> None:
         '[{"title": "Caf\u00e9 Example"}]'.encode("latin-1"),
         json.dumps([{"title": "Example"}]).encode("utf-16"),
         b"[" * 100_000 + b"]" * 100_000,
+        b'[{"title": "Example"}] []',
+        b'[{"title": "Example", "seconds": ' + b"9" * 5000 + b"}]",
+        # One book longer than any real one (1 MiB of text): the file is not read further.
+        json.dumps([{"title": "Example", "description": "x" * 2**20}]).encode(),
     ],
 )
 async def test_a_file_that_is_not_openaudibles_library_is_an_error(
@@ -387,6 +425,12 @@ async def test_a_file_that_is_not_openaudibles_library_is_an_error(
     path.write_bytes(content)
     with pytest.raises(ToolError, match="its library file is not OpenAudible's"):
         await search(path, "example")
+
+
+async def test_a_byte_order_mark_is_allowed(tmp_path: Path) -> None:
+    path = tmp_path / "books.json"
+    path.write_bytes(b"\xef\xbb\xbf" + json.dumps([{"title": "Example"}]).encode())
+    assert len((await search(path, "example"))[0]) == 1
 
 
 async def test_rows_that_are_not_books_are_skipped(tmp_path: Path) -> None:
@@ -430,11 +474,10 @@ async def test_a_hung_read_is_left_behind_at_the_deadline(
     timer = threading.Timer(5, release.set)
     timer.start()
 
-    def hung(path: Path, max_bytes: int) -> bytes:
+    def hung(path: Path, max_bytes: int, feed: Any, *, chunk_bytes: int) -> None:
         release.wait()
-        return b"[]"
 
-    monkeypatch.setattr(oa, "read_regular", hung)
+    monkeypatch.setattr(oa, "feed_regular", hung)
     started = time.monotonic()
     try:
         with anyio.move_on_after(0.05) as scope:
@@ -470,7 +513,7 @@ def test_the_library_option_says_what_is_read() -> None:
 
 
 async def test_a_large_library_is_searched_quickly(tmp_path: Path) -> None:
-    # Ten times the books of the install read (496), each with every field, made up here.
+    # Ten times the books of the install read (about 500), each with every field, made up here.
     rows = [
         book(
             title=f"Example Title {n}",

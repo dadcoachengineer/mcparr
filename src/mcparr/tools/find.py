@@ -234,7 +234,6 @@ async def _openaudible(context: ToolContext, instance: str, wanted: str, limit: 
             f"narrated by {b.narrator}" if b.narrator else None,
             series if b.series else None,
             b.length,
-            "OpenAudible lists a file for it" if b.lists_file else None,
         )
         matches.append(
             Match(
@@ -322,8 +321,7 @@ STACK_FIND: Final = ToolSpec(
         "show and music libraries (a music library's albums), Calibre-Web's own catalogue "
         "(whose search also matches authors, tags and series), ReadMeABook's newest 100 "
         "requests, and OpenAudible's library file where one is named (only each book's "
-        "title, author, narrator, series, year, length and whether OpenAudible lists a file "
-        "for it). Never an app's search that asks an "
+        "title, author, narrator, series, year and length). Never an app's search that asks an "
         "external provider. Each Calibre-Web instance gets one OPDS request, which counts "
         "toward its limit of three a minute."
     ),

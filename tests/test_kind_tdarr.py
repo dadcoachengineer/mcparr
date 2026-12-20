@@ -65,7 +65,8 @@ def node(**fields: Any) -> dict[str, Any]:
     return {
         "_id": "node-busy-1",
         "nodeName": "BusyNode",
-        "nodeVersion": "2.87.01",
+        "nodeEngine": "rust",
+        "protocolVersion": "rust-bootstrap-0001",
         "remoteAddress": "192.0.2.11",
         "config": {
             "serverIP": "192.0.2.10",
@@ -564,7 +565,9 @@ async def test_nodes_are_projected_without_addresses_config_or_folders() -> None
     busy, idle = output.nodes
     assert busy.node_id == "node-busy-1"
     assert busy.name == fenced("node.name", "BusyNode")
-    assert busy.version == "2.87.01"
+    assert busy.version is None  # Tdarr 3.11 sends no node version
+    assert busy.engine == "rust"
+    assert "rust-bootstrap" not in dumped(output)
     assert busy.paused is False
     assert [(w.type, w.limit, w.active) for w in busy.workers] == [
         ("transcodecpu", 2, 1),
@@ -672,6 +675,35 @@ async def test_worker_values_out_of_shape_are_unknown(fields: dict[str, Any], ch
     output, _ = await call(TDARR, "tdarr_nodes", answers(**answer))
     assert isinstance(output, td.Nodes)
     assert check(output.nodes[0].jobs[0])
+
+
+async def test_node_version_is_read_from_node_version_when_an_older_tdarr_sends_it() -> None:
+    answer = {NODES: {"n": node(nodeVersion="2.87.01")}}
+    output, _ = await call(TDARR, "tdarr_nodes", answers(**answer))
+    assert isinstance(output, td.Nodes)
+    [found] = output.nodes
+    assert found.version == "2.87.01"
+    assert found.engine == "rust"
+
+
+@pytest.mark.parametrize(
+    "engine", ["Rust", "rust bootstrap", "a" * 33, "", "<<untrusted>>", 7, None, ["rust"]]
+)
+async def test_node_engine_outside_its_pattern_is_null(engine: object) -> None:
+    answer = {NODES: {"n": node(nodeEngine=engine)}}
+    output, _ = await call(TDARR, "tdarr_nodes", answers(**answer))
+    assert isinstance(output, td.Nodes)
+    [found] = output.nodes
+    assert found.engine is None
+
+
+@pytest.mark.parametrize("engine", ["rust", "a", "node-2", "a" * 32])
+async def test_node_engine_inside_its_pattern_is_kept(engine: str) -> None:
+    answer = {NODES: {"n": node(nodeEngine=engine)}}
+    output, _ = await call(TDARR, "tdarr_nodes", answers(**answer))
+    assert isinstance(output, td.Nodes)
+    [found] = output.nodes
+    assert found.engine == engine
 
 
 @pytest.mark.parametrize(
