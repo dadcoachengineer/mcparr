@@ -219,7 +219,7 @@ export interface Kind {
   url_required: boolean;
   credential_parts: CredentialPart[];
   // The ways the credential can be given, each a set of parts; an instance gives exactly one.
-  alternatives: string[][];
+  alternatives?: string[][];
   options: JsonSchema;
   testable: boolean;
 }
