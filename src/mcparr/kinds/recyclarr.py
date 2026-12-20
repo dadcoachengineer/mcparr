@@ -57,24 +57,25 @@ A v9 server keeps writing to its log between jobs: framework records for each he
 image's ``Dockerfile`` sets a ``HEALTHCHECK``, which Docker runs every 30 seconds by default; the
 debug log takes the framework's DBG records, ``ServerLoggingRegistration.cs`` and
 ``ServerLogger.cs``) and, at DBG, each request to Sonarr or Radarr and its response
-(``HttpLoggingHandler.cs``). So a job's records can lie far before the end. When a server log's
-end holds no job's end, the log is searched back for the last line that ends a job, up to
-:data:`SCAN_BYTES` of server logs in all and for :data:`SCAN_SECONDS`, and :data:`TAIL_BYTES`
-before that line and from it are read as the end would be. If none is found within that bound and
-the log goes back further, the last sync is unknown: no older log's sync is reported as the last
-one (#298). An older server log is read only when the newer ones were searched to their start and
-hold no job's end. When a server log's last sync is unknown, the run logs are not read either: the
-server's sync could be later than any of them.
+(``HttpLoggingHandler.cs``). So a job's records can lie far before the end. When a server log's end
+holds no job's end, the log is searched back for the last line that ends a job, up to
+:data:`SCAN_BYTES` of logs in all and for :data:`SCAN_SECONDS`, and every record that starts in the
+:data:`TAIL_BYTES` before that line, and :data:`TAIL_BYTES` from it, are read as the end would be.
+If none is found within that bound and the log goes back further, or the log shrinks while it is
+read, the last sync is unknown: no older log's sync is reported as the last one (#298, #303). An
+older server log is read only when the newer ones were searched to their start and hold no job's
+end. When a server log's last sync is unknown, the run logs are not read either: the server's sync
+could be later than any of them.
 
 A v7 or v8 run's log is searched back the same way, within the same bound, for its last
 ``Processing`` record (``CompositeSyncPipeline.cs`` at v7.4.0, unscoped at DBG;
 ``InstanceSyncProcessor.cs`` at v8.8.1, scoped at INF), when its end holds none: a long run logs
 each request to Sonarr or Radarr and its response at DBG (``FlurlLoggingEventHandlers.cs`` at
-v7.4.0, ``HttpLoggingHandler.cs`` at v8.8.1). :data:`TAIL_BYTES` before that record and from it
-are read with the end; the records between those and the end, if any, are not read, and their
-length is reported (``skipped_bytes``). If no ``Processing`` record is found within the bound and
-the log goes back further, the last sync is unknown; an older run's log is read only when the newer
-ones were searched to their start and hold none (#305).
+v7.4.0, ``HttpLoggingHandler.cs`` at v8.8.1). The records around that record are read the same way,
+with the end; the records between those and the end, if any, are not read, and their length is
+reported (``skipped_bytes``, with the end read's first line, which it cuts). If no ``Processing``
+record is found within the bound and the log goes back further, the last sync is unknown; an older
+run's log is read only when the newer ones were searched to their start and hold none (#305).
 
 A v9 job's problems are the WRN, ERR and FTL records scoped with its instances' names; every
 unscoped ``Unexpected sync fault <ref>`` and ``Unexpected sync runner fault <ref>`` record from the
@@ -128,10 +129,12 @@ from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, 
 
 KIND: Final = "recyclarr"
 TAIL_BYTES: Final = 2 * 1024 * 1024
-# How much of the server logs is searched for a job's end, from their ends, in all: about ten days
-# of a v9 server's health-check and request records (#298).
+# How much of the logs, server and run logs together, is searched for a sync from their ends, end
+# reads included, in all: about ten days of a v9 server's health-check and request records (#298,
+# #305).
 SCAN_BYTES: Final = 32 * 1024 * 1024
-# How long server logs are searched back past their end reads before the last sync is unknown.
+# How long the logs, server and run logs together, are searched back past their end reads in all
+# before the last sync is unknown.
 SCAN_SECONDS: Final = 20.0
 MAX_ENTRIES: Final = 1000
 MAX_FILES: Final = 10  # fixed: half of LogJanitorSettings.MaxFiles' default of 20 (see above)
@@ -334,17 +337,18 @@ class Sync(ToolItem):
     skipped_bytes: int = Field(
         default=0,
         description="cli: bytes of a long run's log that were not read, between the part read "
-        "around its last Processing record and the end of its log: counts and problems there are "
-        "not counted. 0 if none",
+        "around its last Processing record and the first whole line of the end read: counts and "
+        "problems there are not counted. 0 if none",
     )
 
 
 class LastRun(ToolOutput):
     instance: str
     last_sync: Sync | None = Field(
-        description="The sync that finished last, or null: none found, or unknown (complete false)"
+        description="The sync that finished last, or null: none found, or not known "
+        "(last_sync_known false)"
     )
-    complete: bool = Field(
+    last_sync_known: bool = Field(
         description="False if a log was searched back as far as MCParr searches (32 MiB of "
         "logs, 20 seconds) with no sync found: a sync before that, which could be the last one, "
         "was not read, so last_sync is null and no older log's sync is reported"
@@ -353,10 +357,11 @@ class LastRun(ToolOutput):
     searched_bytes: int = Field(description="How much of the logs read was searched for a sync")
 
     def text(self) -> str:
-        if not self.complete:
+        if not self.last_sync_known:
             return (
-                f"{KIND} {self.instance}: last sync unknown: none in the last "
-                f"{self.searched_bytes} bytes of its logs, which go back further"
+                f"{KIND} {self.instance}: last sync unknown: a log goes back further than the "
+                f"part of it searched, with no sync in that part ({self.searched_bytes} bytes of "
+                "logs searched in all)"
             )
         if (sync := self.last_sync) is None:
             return f"{KIND} {self.instance}: no sync found in its newest logs"
@@ -732,7 +737,8 @@ def _last_line(
     """Where the last line before a log's end read that ``wanted`` matches (and ``accept`` takes,
     if given) starts, and how far back the log was searched: from ``start``, where the end read
     began (cutting the line there), down to ``floor``, in parts of :data:`TAIL_BYTES`, until the
-    monotonic time ``stop``.
+    monotonic time ``stop``. A part read short means the log shrank while it was searched (#303):
+    the search stops before that part, so the log is not searched to its start.
 
     One part and the start of the line after it are held at a time, and each line is matched once,
     so the time is linear in the bytes searched (#52).
@@ -747,6 +753,8 @@ def _last_line(
             if low > 0
             else b"\n" + read_at(fd, 0, high + _END_LINE)
         )
+        if len(data) < high - low + 1:
+            return None, high
         starts: list[int] = []
         for matched in wanted.finditer(data):
             if matched.start() >= high - low:  # a line of the part searched before
@@ -777,15 +785,17 @@ def _log(
 ) -> tuple[Sync | None, int, bool]:
     """The last sync in a log, how much of it was searched, and whether that is known: False when
     no sync was found before ``budget`` bytes or ``stop`` and the log goes back further, so an
-    earlier one, which could be the last sync, was not read (#298, #305).
+    earlier one, which could be the last sync, was not read (#298, #305), or when the log shrank
+    while it was read (#303).
 
-    The end (:data:`TAIL_BYTES`) is read first. If it holds no sync, the log is searched back:
+    The end (:data:`TAIL_BYTES`) is read first. If it holds no sync, the log is searched back, and
+    every record that starts in the :data:`TAIL_BYTES` before the line found, and
+    :data:`TAIL_BYTES` from it, are read:
 
-    - a v9 server log for the last line that ends a job; :data:`TAIL_BYTES` before that line and
-      from it are read as the end would be.
-    - a v7 or v8 run's log, one run, for its last ``Processing`` record; :data:`TAIL_BYTES` before
-      it and from it are read with the end, and the bytes between those and the end, if any, are
-      not read (``skipped_bytes``).
+    - a v9 server log for the last line that ends a job; those are read as the end would be.
+    - a v7 or v8 run's log, one run, for its last ``Processing`` record; those are read with the
+      end, and the bytes between those and the end's first whole line, if any, are not read
+      (``skipped_bytes``).
 
     Raises OSError.
     """
@@ -795,6 +805,8 @@ def _log(
         floor = max(0, size - budget)
         start = max(floor, size - TAIL_BYTES)
         tail = read_at(fd, start, size - start)
+        if len(tail) < size - start:  # the log shrank since its size was read
+            return None, len(tail), False
         sync = parse_server(tail, start > 0) if server else parse_cli(tail, start > 0, began)
         if sync is not None or start == floor:
             return sync, size - start, sync is not None or start == 0
@@ -805,15 +817,24 @@ def _log(
         )
         if at is None:
             return None, size - low, low == 0
-        before = max(0, at - TAIL_BYTES)
+        # Every record that starts in the TAIL_BYTES before the line: one byte more is read, the
+        # line feed that tells whether a record starts there.
+        before = max(0, at - TAIL_BYTES - 1)
+        # A run's part ends where its end read begins, if it reaches that far.
+        joined = not server and at + TAIL_BYTES >= start
+        end = start if joined else min(at + TAIL_BYTES, size)
+        raw = read_at(fd, before, end - before)
+        if len(raw) < end - before:  # the log shrank
+            return None, size - low, False
         if server:
-            part = _whole_lines(read_at(fd, before, at - before + TAIL_BYTES), at - before)
-            sync = parse_server(part, before > 0)
-        elif at + TAIL_BYTES >= start:
-            sync = parse_cli(read_at(fd, before, start - before) + tail, before > 0, began)
+            sync = parse_server(_whole_lines(raw, at - before), before > 0)
+        elif joined:
+            sync = parse_cli(raw + tail, before > 0, began)
         else:
-            part = _whole_lines(read_at(fd, before, at - before + TAIL_BYTES), at - before)
-            skipped = start - before - len(part)
+            part = _whole_lines(raw, at - before)
+            # Up to where the end read's records begin: its first line is cut, and left out.
+            first = tail.find(b"\n") + 1 or len(tail)
+            skipped = start + first - before - len(part)
             sync = _cli_sync(lines(part, before > 0) + lines(tail, True), began, skipped)
         return sync, size - low, sync is not None
 
@@ -860,7 +881,7 @@ async def last_run(context: ToolContext, arguments: InstanceInput) -> LastRun:
     return LastRun(
         instance=instance,
         last_sync=sync,
-        complete=known,
+        last_sync_known=known,
         files_read=read,
         searched_bytes=searched,
     )

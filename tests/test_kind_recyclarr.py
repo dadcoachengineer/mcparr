@@ -1109,6 +1109,13 @@ async def test_too_many_stuck_reads_is_an_error(
 OLDER_SERVER_FILE = "recyclarr-server_2026-12-15_02-59-00.debug.log"
 
 
+def unknown_text(searched: int) -> str:
+    return (
+        "recyclarr main: last sync unknown: a log goes back further than the part of it searched, "
+        f"with no sync in that part ({searched} bytes of logs searched in all)"
+    )
+
+
 def between_jobs(size: int, first_day: int = 17) -> list[str]:
     """At least ``size`` bytes of what a v9 server logs between jobs: a framework record for each
     health check (Docker runs the image's HEALTHCHECK every 30 seconds by default; the text is
@@ -1142,7 +1149,7 @@ async def test_the_last_sync_far_before_the_end_of_a_server_log_is_found(tmp_pat
     files = {SERVER_FILE: newest, OLDER_SERVER_FILE: job(OTHER, hour="01")}
     folder = logs(tmp_path, server=files)
     output = await last_run(folder)
-    assert (output.complete, output.files_read) == (True, 1)
+    assert (output.last_sync_known, output.files_read) == (True, 1)
     assert rc.TAIL_BYTES < output.searched_bytes <= size_of(folder, SERVER_FILE)
     # The last job is read as it would be at the end of the log.
     (tmp_path / "alone").mkdir()
@@ -1156,12 +1163,9 @@ async def test_the_last_sync_far_before_the_end_of_a_server_log_is_found(tmp_pat
 async def test_past_the_bound_the_last_sync_is_unknown_not_an_older_logs(tmp_path: Path) -> None:
     files = {SERVER_FILE: [*job(), *between_jobs(rc.SCAN_BYTES)], OLDER_SERVER_FILE: job(OTHER)}
     output = await last_run(logs(tmp_path, server=files))
-    assert (output.last_sync, output.complete) == (None, False)
+    assert (output.last_sync, output.last_sync_known) == (None, False)
     assert (output.searched_bytes, output.files_read) == (rc.SCAN_BYTES, 1)
-    assert output.text() == (
-        f"recyclarr main: last sync unknown: none in the last {rc.SCAN_BYTES} bytes of its logs, "
-        "which go back further"
-    )
+    assert output.text() == unknown_text(rc.SCAN_BYTES)
 
 
 async def test_an_older_log_is_read_when_the_newest_holds_no_sync_at_all(tmp_path: Path) -> None:
@@ -1170,7 +1174,7 @@ async def test_an_older_log_is_read_when_the_newest_holds_no_sync_at_all(tmp_pat
     output = await last_run(folder)
     assert output.last_sync is not None
     assert output.last_sync.finished == "2026-12-16T03:00:12"
-    assert (output.complete, output.files_read) == (True, 2)
+    assert (output.last_sync_known, output.files_read) == (True, 2)
     whole = size_of(folder, SERVER_FILE) + size_of(folder, OLDER_SERVER_FILE)
     assert output.searched_bytes == whole
 
@@ -1184,7 +1188,7 @@ async def test_the_bound_counts_every_server_log_searched(
         OLDER_SERVER_FILE: [*job(OTHER), *between_jobs(rc.TAIL_BYTES)],
     }
     output = await last_run(logs(tmp_path, server=files))
-    assert (output.last_sync, output.complete) == (None, False)
+    assert (output.last_sync, output.last_sync_known) == (None, False)
     assert (output.searched_bytes, output.files_read) == (2 * rc.TAIL_BYTES, 2)
 
 
@@ -1194,7 +1198,7 @@ async def test_the_search_back_stops_at_its_time(
     monkeypatch.setattr(rc, "SCAN_SECONDS", 0.0, raising=False)
     files = {SERVER_FILE: [*job(), *between_jobs(rc.TAIL_BYTES)], OLDER_SERVER_FILE: job(OTHER)}
     output = await last_run(logs(tmp_path, server=files))
-    assert (output.last_sync, output.complete) == (None, False)
+    assert (output.last_sync, output.last_sync_known) == (None, False)
     assert output.searched_bytes == rc.TAIL_BYTES
 
 
@@ -1298,7 +1302,7 @@ async def test_a_job_end_whose_message_runs_past_the_read_is_found(tmp_path: Pat
     first = srv("04:00:30", "ERR", f"Unexpected sync job fault {FAKE_HEX}: " + "x" * 3_000_000)
     output = await last_run(logs(tmp_path, server={SERVER_FILE: [first]}))
     assert output.last_sync is not None
-    assert (output.last_sync.ended, output.complete) == ("faulted", True)
+    assert (output.last_sync.ended, output.last_sync_known) == ("faulted", True)
 
 
 async def test_a_line_cut_at_the_end_of_the_read_after_a_job_is_not_a_job_end(
@@ -1362,7 +1366,7 @@ def cli_size(folder: Path, name: str) -> int:
 async def test_a_run_far_longer_than_the_end_read_is_found(tmp_path: Path) -> None:
     files = {LONG_RUN_FILE: v8_run(requests(3_000_000)), OLDER_CLI_FILE: v7_run()}
     output = await last_run(logs(tmp_path, cli_=files))
-    assert (output.complete, output.files_read) == (True, 1)
+    assert (output.last_sync_known, output.files_read) == (True, 1)
     sync = output.last_sync
     assert sync is not None
     assert (sync.started, sync.finished) == ("2026-12-16T11:07:50", "2026-12-16T11:09:02")
@@ -1374,7 +1378,7 @@ async def test_a_run_far_longer_than_the_end_read_is_found(tmp_path: Path) -> No
 async def test_a_run_past_the_bound_is_unknown_not_an_older_runs(tmp_path: Path) -> None:
     files = {LONG_RUN_FILE: v8_run(requests(rc.SCAN_BYTES)), OLDER_CLI_FILE: v7_run()}
     output = await last_run(logs(tmp_path, cli_=files))
-    assert (output.last_sync, output.complete) == (None, False)
+    assert (output.last_sync, output.last_sync_known) == (None, False)
     assert (output.searched_bytes, output.files_read) == (rc.SCAN_BYTES, 1)
 
 
@@ -1385,7 +1389,7 @@ async def test_a_long_log_of_no_run_leads_to_the_run_before(tmp_path: Path) -> N
     output = await last_run(folder)
     assert output.last_sync is not None
     assert output.last_sync.started == "2026-12-15T23:58:44"
-    assert (output.complete, output.files_read) == (True, 2)
+    assert (output.last_sync_known, output.files_read) == (True, 2)
     whole = cli_size(folder, LONG_RUN_FILE) + cli_size(folder, OLDER_CLI_FILE)
     assert output.searched_bytes == whole
 
@@ -1472,7 +1476,7 @@ async def test_the_read_before_a_run_found_back_drops_the_line_it_cuts(tmp_path:
     ghost = cli("11:07:40", "INF", "ghost: Processing Sonarr server ghost")
     line = cli("11:07:40", "INF", "Reason: " + ghost)
     processing = cli("11:07:51", "INF", "sonarr_main: Processing Sonarr server sonarr_main")
-    head = ending_at([line], line.index(ghost) + rc.TAIL_BYTES)
+    head = ending_at([line], line.index(ghost) + rc.TAIL_BYTES + 1)
     run = [*head, processing, *requests(3 * rc.TAIL_BYTES // 2)]
     sync = (await last_run(logs(tmp_path, cli_={LONG_RUN_FILE: run}))).last_sync
     assert sync is not None
@@ -1487,7 +1491,90 @@ async def test_an_unknown_server_sync_hides_the_cli_runs(
     monkeypatch.setattr(rc, "SCAN_SECONDS", 0.0, raising=False)
     server = {SERVER_FILE: [*job(), *between_jobs(rc.TAIL_BYTES)]}
     output = await last_run(logs(tmp_path, server=server, cli_={CLI_FILE: v7_run()}))
-    assert (output.last_sync, output.complete, output.files_read) == (None, False, 1)
+    assert (output.last_sync, output.last_sync_known, output.files_read) == (None, False, 1)
+
+
+async def test_a_server_sync_is_not_the_last_when_a_run_log_is_not_known(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #303: the server's sync was found, but a run log, which could hold a later run, was not
+    # searched to its start.
+    monkeypatch.setattr(rc, "SCAN_SECONDS", 0.0)
+    run = {LONG_RUN_FILE: v8_run(requests(3_000_000))}
+    folder = logs(tmp_path, server={SERVER_FILE: job()}, cli_=run)
+    output = await last_run(folder)
+    assert (output.last_sync, output.last_sync_known, output.files_read) == (None, False, 2)
+    searched = size_of(folder, SERVER_FILE) + rc.TAIL_BYTES
+    assert output.searched_bytes == searched
+    assert output.text() == unknown_text(searched)
+
+
+async def test_a_run_found_back_that_cannot_be_read_is_not_known(tmp_path: Path) -> None:
+    # #179: a log named for the last second a date can hold, whose records are past it: its
+    # Processing record is found back, and no record can be dated.
+    run = [cli("00:00:01", "INF", "a: Processing Sonarr server a"), *requests(3_000_000, "a: ")]
+    files = {"recyclarr_9999-12-31_23-59-59.debug.log": run, OLDER_CLI_FILE: v7_run()}
+    output = await last_run(logs(tmp_path, cli_=files))
+    assert (output.last_sync, output.last_sync_known, output.files_read) == (None, False, 1)
+
+
+@pytest.mark.parametrize("shrunk_at", [1, 2, 3])
+async def test_a_log_that_shrinks_while_it_is_read_is_not_known(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shrunk_at: int
+) -> None:
+    # #303: emptied before its end read (1), its first part searched back (2), or the read around
+    # the job's end (3): it is not read as searched to its start, nor its sync as found.
+    newest = [*job(), *between_jobs(rc.TAIL_BYTES + 1000)]
+    folder = logs(tmp_path, server={SERVER_FILE: newest, OLDER_SERVER_FILE: job(OTHER, hour="01")})
+    real, calls = file_reads.read_at, [0]
+    # Left with the job's end line, so what is left of the read around it still parses.
+    left = len("\n".join(newest[: newest.index(JOB_LINE) + 1]).encode()) + 1
+
+    def shrinking(fd: int, start: int, length: int) -> bytes:
+        calls[0] += 1
+        if calls[0] == shrunk_at:
+            os.truncate(folder / "server" / SERVER_FILE, left)
+        return real(fd, start, length)
+
+    monkeypatch.setattr(rc, "read_at", shrinking)
+    output = await last_run(folder)
+    assert (output.last_sync, output.last_sync_known, output.files_read) == (None, False, 1)
+    assert calls[0] == shrunk_at
+
+
+@pytest.mark.parametrize(("offset", "kept"), [(0, True), (-1, False)])
+async def test_the_read_before_a_line_found_back_holds_every_record_that_starts_in_it(
+    tmp_path: Path, offset: int, kept: bool
+) -> None:
+    # A record that starts TAIL_BYTES before the job's end line is read; one a byte earlier is cut.
+    early = srv("02:59:00", "INF", "early: Processing Sonarr server early")
+    content = job()
+    into = len("\n".join(content[: content.index(JOB_LINE)]).encode()) + 1
+    head = ending_at([srv("02:58:00", "DBG", "x")], 2000 + offset)
+    at = 2000 + rc.TAIL_BYTES - into  # where the job begins
+    lines = [*ending_at([*head, early], at), *content, *between_jobs(rc.TAIL_BYTES)]
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: lines}))).last_sync
+    assert sync is not None
+    assert (sync.started == "2026-12-16T02:59:00") is kept
+
+
+@pytest.mark.parametrize("apart", [rc.TAIL_BYTES, rc.TAIL_BYTES + 1])
+async def test_a_runs_part_read_back_joins_its_end_read_exactly(tmp_path: Path, apart: int) -> None:
+    # The part read from the Processing record reaches the end read (apart == TAIL_BYTES), and
+    # the record that starts the end read is counted; a byte short, it is not, and is skipped.
+    processing = cli("11:07:51", "INF", "sonarr_main: Processing Sonarr server sonarr_main")
+    error = cli("11:09:00", "ERR", "sonarr_main: Reason: Sonarr refused")
+    at = 5000
+    first = ending_at([cli("11:07:50", "DBG", "Recyclarr Version: 8.8.1")], at)
+    second = ending_at([*first, processing], at + apart)
+    lines = ending_at([*second, error], at + apart + rc.TAIL_BYTES)
+    sync = (await last_run(logs(tmp_path, cli_={LONG_RUN_FILE: lines}))).last_sync
+    assert sync is not None
+    if apart == rc.TAIL_BYTES:
+        assert (sync.errors, sync.skipped_bytes) == (1, 0)
+    else:
+        # The last line of the part (cut by its end) and the end read's first line (the error).
+        assert (sync.errors, sync.skipped_bytes) == (0, len(second[-1]) + 1 + len(error) + 1)
 
 
 def server_near_misses() -> tuple[bytes, bytes]:

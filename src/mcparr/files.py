@@ -111,11 +111,12 @@ def read_head(path: Path, max_bytes: int) -> tuple[bytes, bool]:
 @contextmanager
 def regular_file(path: Path) -> Iterator[int]:
     """An open descriptor of the regular file at ``path``, for reads at given places
-    (:func:`read_at`): a log searched back from its end in parts is opened once.
+    (:func:`read_at`): a log searched back from its end in parts is opened once. ``path`` itself
+    is never followed if it is a link, even one swapped in after its folder was listed.
 
-    Raises OSError (FileNotFoundError, NotRegularFileError, ...).
+    Raises OSError (FileNotFoundError, NotRegularFileError, a link's ELOOP, ...).
     """
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0))
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise NotRegularFileError(f"{path.name} is not a regular file")

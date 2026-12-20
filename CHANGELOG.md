@@ -60,14 +60,14 @@ heading to the next, as the notes of that version's GitHub Release.
   more than 2 MiB before the end of its log. When a server log's end holds no sync, it is now
   searched back for the last one, at most 32 MiB of logs in all and for at most 20 seconds. If none
   is found within that bound and the log goes back further, the last sync is reported unknown
-  (`complete` false) instead of an older log's, and the v7 and v8 run logs are not read, since the
+  (`last_sync_known` false) instead of an older log's, and the v7 and v8 run logs are not read, since the
   server's sync could be later. An older server log is read only when the newer ones were searched
   to their start and hold no sync
   ([#298](https://github.com/dadcoachengineer/mcparr/issues/298)). A v7 or v8 run's log longer
   than 2 MiB whose end holds no `Processing` record is searched back the same way, within the same
   bound, for its last one, instead of the run before being reported; the records between the part
   read around it and the end, if any, are not read, and `skipped_bytes` gives their length
-  ([#305](https://github.com/dadcoachengineer/mcparr/issues/305)). New fields: `complete`,
+  ([#305](https://github.com/dadcoachengineer/mcparr/issues/305)). New fields: `last_sync_known`,
   `searched_bytes` and `skipped_bytes`.
 
 ## 0.4.2
