@@ -893,3 +893,23 @@ async def test_startup_logs_the_unreachable_warning_for_an_open_bind(tmp_path: P
         "server.allowed_hosts or MCPARR_ALLOWED_HOSTS to reach MCParr by another name"
     ]
     assert [r.level for r in warnings] == ["warning"]
+
+
+def test_a_scoped_ipv6_bind_is_accepted_and_described(tmp_path: Path) -> None:
+    write_config(tmp_path, {"bind": "2001:db8::1%eth0"})
+    runtime = load(tmp_path, create=True)
+    assert runtime.bind == Bind("2001:db8::1%eth0", "config")
+    assert bind_described(runtime.bind) == "one IPv6 address, from server.bind"
+    assert unreachable_warning(runtime) is None
+    from_env = load(tmp_path, env={"MCPARR_BIND": "2001:db8::1%eth0"}, create=True)
+    assert from_env.bind == Bind("2001:db8::1%eth0", "environment")
+    assert bind_described(from_env.bind) == "one IPv6 address, from MCPARR_BIND"
+
+
+def test_a_bracketed_scoped_bind_is_refused_with_a_clear_message(tmp_path: Path) -> None:
+    write_config(tmp_path, {"bind": "[2001:db8::1%eth0]"})
+    with pytest.raises(ConfigError, match="bind must be an IP address"):
+        load(tmp_path, create=True)
+    write_config(tmp_path, {})
+    with pytest.raises(ConfigError, match="MCPARR_BIND"):
+        load(tmp_path, env={"MCPARR_BIND": "[2001:db8::1%eth0]"}, create=True)
