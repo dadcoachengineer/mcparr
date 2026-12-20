@@ -283,6 +283,19 @@ test("a kind given one of two credentials says so in its form", async ({ page })
   await expect(dialog.getByText("Give one credential: API key, or User name.")).toBeVisible();
 });
 
+test("a kind that sends no alternatives still opens its form", async ({ page }) => {
+  const fake = new FakeInstances();
+  const bare: Record<string, unknown> = { ...KIND };
+  delete bare["alternatives"];
+  fake.kind = bare;
+  await open(page, fake);
+  await page.getByRole("button", { name: "Add instance" }).click();
+  await page.getByRole("button", { name: "fakearr" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add fakearr" });
+  await expect(dialog.getByLabel("Name")).toBeVisible();
+  await expect(dialog.getByText("Give one credential")).toHaveCount(0);
+});
+
 test("a kind with one credential shows no choice", async ({ page }) => {
   const fake = new FakeInstances();
   await open(page, fake);
