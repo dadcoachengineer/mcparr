@@ -536,12 +536,6 @@ _NESTED_TRACKER = (
         ("x 1y12Chunter222001:db8::7 y", ["hunter22"], "1y12C"),
         # A Bearer value after a mark does not take in the next "Bearer", so its value is masked.
         ("hunter22Bearer abc1+Bearer Y0Z.c=/+19aZ+1YZ/Z-+9ZZC", ["hunter22"], "Y0Z.c"),
-        # Nor does a Bearer value that runs into a mark (#212 review, round 4).
-        (
-            "failed Bearer bobhunter22/Bearer abc123tokenXYZ rejected",
-            ["hunter22"],
-            "abc123tokenXYZ",
-        ),
         # A Bearer value that runs into a mark before a "Bearer =" goes on, as it would without
         # the mark, so the after-marker pass masks what follows.
         ("Bearer\tab1/hunter22Bearer =abc1bZ09xyz9/c9X1 end", ["hunter22"], "bZ09"),

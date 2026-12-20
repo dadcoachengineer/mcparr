@@ -58,7 +58,7 @@ from mcparr.kinds.common import (
 from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
-from mcparr.safety.fence import clean_text, fence, one_line
+from mcparr.safety.fence import FENCE_CLOSE, clean_text, fence, one_line
 from mcparr.safety.redact import (
     HELD_MARK,
     JWT_SHAPE,
@@ -150,8 +150,9 @@ _LOCAL_PART_AS_BEFORE: Final = re.compile(
 # The local part and any labels before the secret are masked; the "@" and the marker stay, so
 # message() redacts a value after it ("[REDACTED] = ...") again.
 _LOCAL_PART_MASK: Final = REDACTED + "@"
-# A percent-encoded "@" stays encoded, so a URL's user information still ends where it did.
-_LOCAL_PART_ENCODED_MASK: Final = REDACTED + "%40"
+# A percent-encoded "@" is masked with the local part, not written as "@", so a URL's user
+# information still ends where it did, and no "%40" is left to show as a word of its own.
+_LOCAL_PART_ENCODED_MASK: Final = REDACTED
 
 SCHEMA: Final = KindSchema(
     name=KIND,
@@ -259,13 +260,21 @@ def _error(field: str, value: str, secrets: list[str]) -> str | None:
     # Then what f2c9936 gave for the same text is the bound. The mark lets the passes read a run
     # whole, which masks more, but a run can carry a key or a value past the limit of a pattern
     # that masked it then, and a short held value glued in one was hidden by a pass the run no
-    # longer meets: where this error shows a run, or any form of a held or network value, that
-    # one did not, that one is given, so no error shows what f2c9936 hid (#212).
+    # longer meets: where this error shows a word more often than that one (see shows_more), or
+    # any form of a held or network value that one did not, that one is given (#212).
     before = _error_as_before(field, value, secrets)
     values = [*held_values(), *secrets]
-    if shows_more(found or "", before or "") or _shown(found, values) - _shown(before, values):
+    words = shows_more(_unfenced(found, field), _unfenced(before, field))
+    if words or _shown(found, values) - _shown(before, values):
         return before
     return found
+
+
+def _unfenced(error: str | None, field: str) -> str:
+    # The text inside the fence, whose markup is MCParr's own and the same in both errors.
+    if error is None:
+        return ""
+    return error.removeprefix(f"<<untrusted:{KIND}.{field}>>").removesuffix(FENCE_CLOSE)
 
 
 def _error_read_whole(field: str, value: str, secrets: list[str]) -> str | None:

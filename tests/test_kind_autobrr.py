@@ -16,7 +16,7 @@ from mcparr.kinds import autobrr as ab
 from mcparr.kinds.autobrr import AUTOBRR, MAX_NESTED, REQUESTS
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestNotAllowed
-from mcparr.safety.redact import REDACTED, HeldSecrets, holding
+from mcparr.safety.redact import REDACTED, HeldSecrets, holding, shows_more
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -769,7 +769,7 @@ def test_an_address_at_a_held_value_is_masked_whole() -> None:
         ("bobby_Xk9Qw8Rt2Lp5Mn3Zz rejected", "bobby", "[REDACTED] rejected", "Xk9Qw8"),
         # A value that starts partway into a label, and a percent-encoded "@".
         ("mail ops@xirc.example.net failed", "irc.example.net", "[REDACTED]@[REDACTED]", "ops"),
-        ("mail ops%40irc.example.net failed", "irc.example.net", "[REDACTED]%40[REDACTED]", "ops"),
+        ("mail ops%40irc.example.net failed", "irc.example.net", "[REDACTED][REDACTED]", "ops"),
     ],
 )
 def test_a_removed_value_leaves_no_fragment_of_the_run_around_it(
@@ -783,7 +783,7 @@ def test_a_removed_value_leaves_no_fragment_of_the_run_around_it(
 
 @pytest.mark.parametrize(
     ("text", "at"),
-    [("mail ops@xirc.example.net failed", "@"), ("mail ops%40irc.example.net failed", "%40")],
+    [("mail ops@xirc.example.net failed", "@"), ("mail ops%40irc.example.net failed", "")],
 )
 def test_an_address_partway_into_a_held_value_is_masked_whole(text: str, at: str) -> None:
     # #212: the same for a held value, which is marked before the address step reads the text.
@@ -996,6 +996,76 @@ def test_an_error_shows_no_run_that_0_4_1_masked(
     assert found == before
 
 
+_GLUED_KEY = "opsbot_irc_example_net_registered_with_sasl_mechanism_plain_password"
+_LONG_RUN = "bob1" + "a" * 55
+
+
+@pytest.mark.parametrize(
+    ("text", "secrets", "held", "gone"),
+    [
+        # #212 review, round 9: the mark is longer than the marker f2c9936 wrote, so a glued key
+        # passes the limit on a key's name and its value would show, at any length and with
+        # spaces in it.
+        (f"{_GLUED_KEY} = Zq7 rejected", ["opsbot"], [], "Zq7"),
+        (f"{_GLUED_KEY} = 'a b c'", ["opsbot"], [], "a b c"),
+        (f"{_GLUED_KEY} = x9 x8 x7", ["opsbot"], [], "x9"),
+        (f"{_GLUED_KEY}: admin; administrator", ["opsbot"], [], "admin;"),
+        (
+            "irc.example.net_sasl_plain_mechanism_configured_for_account_bouncer_api_key = k9 x",
+            ["irc.example.net"],
+            [],
+            "k9",
+        ),
+        (f"{_LONG_RUN}password: abc", ["bob1"], [], "abc"),
+        (f"{_LONG_RUN}Cookie: abc", ["bob1"], [], "abc"),
+        (f"{_LONG_RUN}password: admin (administrator)", ["bob1"], [], "admin "),
+        # User information after a glued network value.
+        (
+            "PASS eyJnvuYWCHS3D.rYYywtqgnn.JQviFz406341f8082b3a27f8f68a389fe20470db4"
+            "irc://XD:0@h.example.com[REDACTED-EMAIL]",
+            ["406341f8082b3a27f8f68a389fe20470db4"],
+            [],
+            "XD",
+        ),
+        # And from the same lists, which the passes mask as f2c9936 did or more.
+        (
+            "login failed for xirc.example.net_0123456789abcdef0123456789abcdef0123456789"
+            "_api_token: k9z",
+            ["xirc.example.net"],
+            [],
+            "k9z",
+        ),
+        (f"{_LONG_RUN}password = abc", ["bob1"], [], "abc"),
+        (f"hunter22{'a' * 51}password = abc", [], ["hunter22"], "abc"),
+        ("dial failed: opsbot0irc://op:x!hunter2@irc.example.net:6697", ["opsbot0"], [], "hunter2"),
+        ("dial failed: opsbot0socks5://u:k$9@198.51.100.7:1080", ["opsbot0"], [], "k$9"),
+    ],
+)
+def test_an_error_shows_no_word_more_often_than_0_4_1(
+    text: str, secrets: list[str], held: list[str], gone: str
+) -> None:
+    with holding(HeldSecrets(held)):
+        [found] = ab._errors("network.error", [text], secrets)
+        before = ab._error_as_before("network.error", text, sorted(secrets, key=len, reverse=True))
+    assert gone not in found
+    field = "network.error"
+    assert not shows_more(ab._unfenced(found, field), ab._unfenced(before, field))
+
+
+def test_an_empty_error_is_none_with_the_word_check() -> None:
+    assert ab._error("network.error", "", ["alice"]) is None
+
+
+def test_a_lone_surrogate_in_a_network_value_raises_nothing() -> None:
+    # #212 review, round 9: the value check builds a value's forms; one with a lone surrogate,
+    # which no encoding writes, is read as the fence cleans it.
+    for secrets in (["\ud800abc"], ["ab\udcffcd"], ["n1ck", "\udfff"]):
+        for text in ("dial \ud800abc failed", "x ab\udcffcd y", "plain text"):
+            [found] = ab._errors("network.error", [text], secrets)
+            assert "\ud800" not in found
+            assert "\udcff" not in found
+
+
 def test_a_network_value_that_0_4_1_hid_is_not_shown() -> None:
     # #212 review, round 8: two network values glued in a percent-encoded run.
     text = "[REDACTED]=%2BmoNisFokwHgCcyc%AFN32%2BrUrKxm"
@@ -1024,9 +1094,9 @@ def test_a_value_shorter_than_4_characters_is_shown_only_as_a_word() -> None:
     assert ab._shown("<<untrusted:autobrr.network.error>>xbobox<</>>", ["bobo"]) == {"bobo"}
 
 
-def test_a_percent_encoded_at_in_a_proxy_url_stays_encoded() -> None:
-    # #212 review, round 8: the local part's "@" stays "%40", so the URL's user information
-    # still ends at the "@" after it and is masked as f2c9936 masked it.
+def test_a_percent_encoded_at_in_a_proxy_url_is_not_written_as_an_at() -> None:
+    # #212 review, round 8: the local part's "%40" is masked with it, not written as "@", so the
+    # URL's user information still ends at the "@" after it and is masked as f2c9936 masked it.
     text = "dWznvr.198.51.100.71b12C0xcsocks5://+%40b.jfss9uF9BHoBr3kwExj7.WPwhU2F9jbnuWJHX@"
     expected = (
         "<<untrusted:autobrr.network.error>>dWznvr.[REDACTED-IP]b12C0xcsocks5://[REDACTED]@<</>>"

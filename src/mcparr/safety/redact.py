@@ -64,6 +64,7 @@ import itertools
 import json
 import re
 import string
+from collections import Counter
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -342,15 +343,11 @@ _AFTER_TAKEN_MARKER: Final = re.compile(
     rf"(?:{_QUOTED_VALUE}|{_PLAIN_VALUE_TO_OPEN})"
 )
 
-# A run that shows_more compares: characters with no space between them, less the punctuation at
-# its ends, which only joins it to the text around it ("/Bearer" is "Bearer"); not "_" or "%",
-# which can be part of a value or its encoding.
-_SHOWN_RUN: Final = re.compile(r"\S{4,}")
-_RUN_EDGE: Final = "".join(sorted(set(string.punctuation) - set("_%")))
-_RUN_LENGTH: Final = 4
-_SHOWN_GAP: Final = re.compile(rf"\[REDACTED(?:-[A-Z]{{1,8}})?\]|{HELD_MARK}")
-# The most runs shows_more looks for inside the runs of the other text before it answers yes.
-_RUN_SEARCHES: Final = 64
+# What shows_more reads as a gap between words: a marker, and a held value's mark.
+_WORD_GAP: Final = re.compile(rf"\[REDACTED(?:-[A-Z]{{1,8}})?\]|{HELD_MARK}")
+# ASCII punctuation at a word's ends, which only joins it to the text around it ("/Bearer" is
+# "Bearer"); not "_" or "%", which can be part of a value or its encoding. Never a letter or digit.
+_WORD_EDGE: Final = "".join(sorted(set(string.punctuation) - set("_%")))
 
 _EMAIL: Final = re.compile(
     rf"(?<![A-Za-z0-9._%+-]){mark_room('A-Za-z0-9._%+-', 1, 64)}@"
@@ -753,8 +750,14 @@ def held_values() -> tuple[str, ...]:
 
 
 def value_forms(value: str) -> frozenset[str]:
-    """``value`` as an app, MCParr or a fence may write it (see HeldSecrets), in lower case."""
-    return frozenset(form.lower() for form in _forms(value))
+    """``value`` as an app, MCParr or a fence may write it (see HeldSecrets), in lower case. A
+    value with a lone surrogate, which no encoding writes, is also taken as a fence cleans it
+    (without the surrogate), so this never raises."""
+    try:
+        forms = _forms(value)
+    except UnicodeEncodeError:
+        forms = {value, *_forms(clean_text(value))}
+    return frozenset(form.lower() for form in forms)
 
 
 def scrub_held(text: str) -> str:
@@ -797,28 +800,26 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
         return before
     # Then f2c9936's output for the same text is the bound. The mark lets the passes read a run
     # whole, which masks more, but it can also carry a key or a value past the limit of a pattern
-    # that masked it then: where this output shows a run that one did not, that one is given, so
-    # nothing shows here that f2c9936 hid (#212).
+    # that masked it then: where this output shows a word more often than that one (see
+    # shows_more), that one is given (#212).
     found = _redact_marked(text, keep_marks=keep_marks)
     return before if shows_more(found, before) else found
 
 
 def shows_more(text: str, before: str) -> bool:
-    """Whether ``text`` shows a run that ``before`` does not show anywhere: 4 or more characters
-    with no space between them, read between markers (a held value's mark is one) and without the
-    punctuation other than ``_`` and ``%`` at its ends. Past a bound on the searches for a run
-    inside a longer one, the answer is yes, so the check fails closed."""
-    runs = _SHOWN_RUN.findall(_SHOWN_GAP.sub(" ", before))
-    shown = {run.strip(_RUN_EDGE) for run in runs}
-    every = "\n".join(runs)
-    searches = _RUN_SEARCHES
-    for run in {run.strip(_RUN_EDGE) for run in _SHOWN_RUN.findall(_SHOWN_GAP.sub(" ", text))}:
-        if len(run) < _RUN_LENGTH or run in shown:
-            continue
-        searches -= 1
-        if searches < 0 or run not in every:
-            return True
-    return False
+    """Whether ``text`` shows a word more times than ``before`` does. A word is a run of
+    characters with no whitespace in it (as ``str.split`` reads whitespace, Unicode's included),
+    with each marker and each held value's mark read as whitespace, less the ASCII punctuation
+    other than ``_`` and ``%`` at its ends, and it counts only if it holds a letter or a digit.
+    Words are compared whole, so ``False`` means every word ``text`` shows is shown at least as
+    many times in ``before``."""
+    shown = _words(before)
+    return any(count > shown[word] for word, count in _words(text).items())
+
+
+def _words(text: str) -> Counter[str]:
+    words = (word.strip(_WORD_EDGE) for word in _WORD_GAP.sub(" ", text).split())
+    return Counter(word for word in words if any(char.isalnum() for char in word))
 
 
 def _redact_marked(text: str, *, keep_marks: bool) -> str:

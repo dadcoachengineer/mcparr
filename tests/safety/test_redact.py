@@ -186,26 +186,42 @@ def test_text_with_a_held_value_shows_no_run_that_the_redactor_before_masked() -
     ("text", "before", "more"),
     [
         ("a [REDACTED] b", "a [REDACTED]x[REDACTED] b", False),
-        ("abcd", "xabcdx", False),
+        # Words are compared whole: one inside a longer word was not shown on its own.
+        ("abcd", "xabcdx", True),
         ("abcdef", f"abcd{REDACTED}", True),
+        # At any length, if it holds a letter or a digit.
+        ("Zq7", "", True),
+        ("k9", "x", True),
+        ("x9 x8 x7", "x9 x8", True),
+        ("-- ;", "", False),
+        # Punctuation at a word's ends is not part of it.
         ("/Bearer", "Bearer x", False),
+        ("(administrator)", "administrator", False),
         ("ab.cd", "ab cd", True),
         ("ab@cd:x", "ab cd x", True),
-        ("(ab@cd),", "x ab@cd y", False),
+        ("XD:", "[REDACTED]", True),
+        # Markers, a held value's mark and any Unicode whitespace separate words.
         (f"abcd{HELD_MARK}efgh", "abcd [REDACTED-EMAIL] efgh", False),
-        ("abc def", "", False),
+        ("abc\u3000def\u00a0ghi", "ghi def abc", False),
+        # A word shown more times than before.
+        ("Bearer x Bearer", "Bearer x", True),
+        ("Bearer x Bearer", "Bearer x Bearer y", False),
     ],
 )
-def test_shows_more_compares_runs_of_4_between_markers(text: str, before: str, more: bool) -> None:
+def test_shows_more_compares_every_word_and_how_often_it_shows(
+    text: str, before: str, more: bool
+) -> None:
     assert shows_more(text, before) is more
 
 
-def test_shows_more_fails_closed_past_its_bound_on_searches() -> None:
-    before = " ".join(f"x{i:04d}x" for i in range(100))
-    within = " ".join(f"{i:04d}" for i in range(64))
-    past = " ".join(f"{i:04d}" for i in range(65))
-    assert not shows_more(within, before)
-    assert shows_more(past, before)
+def test_a_word_shown_more_often_than_before_gives_the_output_before() -> None:
+    # #212 review, round 9: the mark lets "Bearer" mask the run up to the second "Bearer", which
+    # then shows twice where f2c9936 showed it once (and took it in with the value before), so
+    # f2c9936's output is given, with the token it showed.
+    text = "failed Bearer bobhunter22/Bearer abc123tokenXYZ rejected"
+    with holding(HeldSecrets(["hunter22"])):
+        assert redact(text) == redact_as_before(text)
+        assert redact(text) == f"failed Bearer {REDACTED} abc123tokenXYZ rejected"
 
 
 def test_a_taken_value_that_starts_with_a_marker_is_masked_whole() -> None:
