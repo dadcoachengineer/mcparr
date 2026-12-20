@@ -362,18 +362,26 @@ def _file_name(value: object) -> str | None:
     return text(KIND, "worker.file", re.split(r"[/\\]", scrub_held(value))[-1])
 
 
-# --- schedules (#268)
+# --- schedules (#268, #293)
 #
-# A library's schedule is 168 hour slots, each named "<Day>:<HH>-<HH+1>" (from "Sun:00-01") and on
-# when "checked"; a node's is 24, each named "<HH>-<HH+1>" with a worker limit per type, used while
-# the node's "scheduleEnabled" is on (one installation's field read, #268). A slot is found by its
-# name, never by its place in the list, and a schedule not in exactly this shape is not reported.
-# Tdarr reads the hours by its server's clock, whose time zone no read-only answer gives: it is
-# the instance's time_zone option, and without it which hour is now is unknown.
+# A library's schedule is 168 hour slots, each named "<Day>:<HH>-<HH+1>" and on when "checked",
+# listed from "Sun:00-01" to "Sat:23-00"; a node's is 24, each named "<HH>-<HH+1>" with a worker
+# limit per type, used while the node's "scheduleEnabled" is on. The library's slot names were read
+# from a Tdarr 3.11.00 install (#293): Thursday is "Thur", and a day's last slot ends at "00", as
+# in "Sun:23-00", not "24". A node's last slot is taken to be "23-00" the same way, which is
+# inferred, not seen: that install had no node schedule on. "Thu" and an end of "24", the names
+# first assumed (#268), are taken too, as each still names one slot. A slot is found by its name,
+# never by its place in the list, and a schedule not in exactly this shape is not reported, with a
+# note saying which check failed. Tdarr reads the hours by its server's clock, whose time zone no
+# read-only answer gives: it is the instance's time_zone option, and without it which hour is now
+# is unknown. DAYS are the day names MCParr reports, not Tdarr's.
 
 DAYS: Final = ("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
-_LIBRARY_SLOT: Final = re.compile(r"(Sun|Mon|Tue|Wed|Thu|Fri|Sat):([01][0-9]|2[0-3])-([0-9]{2})")
+_SLOT_DAYS: Final = {day: index for index, day in enumerate(DAYS)} | {"Thur": 4}
+_LIBRARY_SLOT: Final = re.compile(rf"({'|'.join(_SLOT_DAYS)}):([01][0-9]|2[0-3])-([0-9]{{2}})")
 _NODE_SLOT: Final = re.compile(r"([01][0-9]|2[0-3])-([0-9]{2})")
+# A slot's name in a note: a valid one is at most 10 characters ("Thur:23-00").
+_SLOT_NAME_LENGTH: Final = 20
 WEEK_HOURS: Final = 7 * 24
 # Every zone's offset from UTC is a whole number of quarter hours, so an hour of the server's
 # clock always starts at a quarter hour in UTC. A schedule that changes at all changes within a
@@ -447,21 +455,57 @@ def _day_time(local: datetime) -> str:
     return f"{DAYS[(local.weekday() + 1) % 7]} {local:%H:%M}"
 
 
-def _library_slots(value: object) -> tuple[bool, ...] | None:
-    """A library's 168 slots, on or off, from Sunday 00:00; None unless every slot is named once."""
-    if not isinstance(value, list) or len(value) != WEEK_HOURS:
-        return None
+def _slot_hour(start: str, end: str) -> int | None:
+    """A slot's hour, when it ends the hour after it starts: hour 23 ends at 00 or 24."""
+    hour = int(start)
+    return hour if int(end) == hour + 1 or (hour == 23 and end == "00") else None
+
+
+def _slot_name(field: str, name: str) -> str:
+    """A slot's name from Tdarr, for a note: untrusted, so short, redacted and fenced (R4, R5)."""
+    return fence(KIND, field, redact(one_line(name)), max_length=_SLOT_NAME_LENGTH)
+
+
+def _unreadable(lead: str, why: str) -> str:
+    return f"{lead}: {why}"
+
+
+def _slot_list(value: object, count: int) -> list[object] | str:
+    """A schedule's list of slots, or which check it failed."""
+    if value is None:
+        return "it is missing"
+    if not isinstance(value, list):
+        return "it is not a list"
+    if len(value) != count:
+        return f"it has {len(value)} slots, not {count}"
+    return value
+
+
+def _library_slots(value: object) -> tuple[bool, ...] | str:
+    """A library's 168 slots, on or off, from Sunday 00:00; unless every slot is named once,
+    which check failed, holding no value from the schedule but fenced slot names."""
+    entries = _slot_list(value, WEEK_HOURS)
+    if isinstance(entries, str):
+        return entries
     slots: dict[int, bool] = {}
-    for entry in value:
-        name = entry.get("_id") if isinstance(entry, dict) else None
-        found = _LIBRARY_SLOT.fullmatch(name) if isinstance(name, str) else None
-        checked = entry.get("checked") if isinstance(entry, dict) else None
-        if found is None or not isinstance(checked, bool):
-            return None
-        hour = int(found[2])
-        index = DAYS.index(found[1]) * 24 + hour
-        if int(found[3]) != hour + 1 or index in slots:
-            return None
+    for entry in entries:
+        if not isinstance(entry, dict):
+            return "a slot is not an object"
+        name = entry.get("_id")
+        if not isinstance(name, str) or name == "":
+            return "a slot's name is missing or not text"
+        found = _LIBRARY_SLOT.fullmatch(name)
+        hour = None if found is None else _slot_hour(found[2], found[3])
+        if found is None or hour is None:
+            return (
+                f"a slot is named {_slot_name('library.slot', name)}, which is not a day and hour"
+            )
+        index = _SLOT_DAYS[found[1]] * 24 + hour
+        if index in slots:
+            return f"slot {_slot_name('library.slot', name)} appears twice"
+        checked = entry.get("checked")
+        if not isinstance(checked, bool):
+            return f"the checked of slot {_slot_name('library.slot', name)} is not true or false"
         slots[index] = checked
     return tuple(slots[index] for index in range(WEEK_HOURS))
 
@@ -595,23 +639,32 @@ class NodeSchedule(ToolItem):
 type _Limits = tuple[int, ...]
 
 
-def _node_slots(value: object) -> tuple[_Limits, ...] | None:
+def _node_slots(value: object) -> tuple[_Limits, ...] | str:
     """A node's 24 slots, each its limit per worker type (in WORKER_TYPES' order), from 00:00;
-    None unless every slot is named once with a limit for every type."""
-    if not isinstance(value, list) or len(value) != 24:
-        return None
+    unless every slot is named once with a limit for every type, which check failed, holding no
+    value from the schedule but fenced slot names."""
+    entries = _slot_list(value, 24)
+    if isinstance(entries, str):
+        return entries
     slots: dict[int, _Limits] = {}
-    for entry in value:
+    for entry in entries:
         if not isinstance(entry, dict):
-            return None
+            return "a slot is not an object"
         name = entry.get("_id")
-        found = _NODE_SLOT.fullmatch(name) if isinstance(name, str) else None
+        if not isinstance(name, str) or name == "":
+            return "a slot's name is missing or not text"
+        found = _NODE_SLOT.fullmatch(name)
+        hour = None if found is None else _slot_hour(found[1], found[2])
+        if found is None or hour is None:
+            return f"a slot is named {_slot_name('node.slot', name)}, which is not an hour"
+        if hour in slots:
+            return f"slot {_slot_name('node.slot', name)} appears twice"
         limits = tuple(_count(entry.get(kind)) for kind in WORKER_TYPES)
-        if found is None or None in limits:
-            return None
-        hour = int(found[1])
-        if int(found[2]) != hour + 1 or hour in slots:
-            return None
+        if None in limits:
+            return (
+                f"a worker limit of slot {_slot_name('node.slot', name)} is missing or not a "
+                "whole number"
+            )
         slots[hour] = tuple(limit for limit in limits if limit is not None)
     return tuple(slots[hour] for hour in range(24))
 
@@ -784,6 +837,7 @@ def _node(node: dict[str, Any], clock: Clock) -> Node:
     limits = _obj(node.get("workerLimits"))
     enabled = flag(node.get("scheduleEnabled"))
     slots = _node_slots(node.get("schedule")) if enabled else None
+    unreadable = _unreadable(NODE_SCHEDULE_UNREADABLE, slots) if isinstance(slots, str) else None
     return Node(
         node_id=_id(node.get("_id")),
         name=text(KIND, "node.name", node.get("nodeName"), max_length=100),
@@ -800,14 +854,8 @@ def _node(node: dict[str, Any], clock: Clock) -> Node:
         jobs=[_job(w) for w in busy[:MAX_JOBS]],
         jobs_truncated=len(busy) > MAX_JOBS,
         schedule_enabled=enabled,
-        schedule=None if slots is None else _node_schedule(slots, clock),
-        schedule_note=(
-            NODE_SCHEDULE_UNKNOWN
-            if enabled is None
-            else NODE_SCHEDULE_UNREADABLE
-            if enabled and slots is None
-            else None
-        ),
+        schedule=_node_schedule(slots, clock) if isinstance(slots, tuple) else None,
+        schedule_note=NODE_SCHEDULE_UNKNOWN if enabled is None else unreadable,
     )
 
 
@@ -852,15 +900,20 @@ class Library(ToolItem):
     name: str | None
     process_library: bool | None = None
     slots: tuple[bool, ...] | None = None
+    schedule_note: str | None = None
 
 
 def _library(library_id: str, entry: dict[str, Any]) -> Library:
     """A library's id, name, Process Library setting and schedule, of all its settings."""
+    slots = _library_slots(entry.get("schedule"))
     return Library(
         library_id=library_id,
         name=text(KIND, "library.name", entry.get("name")),
         process_library=flag(entry.get("processLibrary")),
-        slots=_library_slots(entry.get("schedule")),
+        slots=slots if isinstance(slots, tuple) else None,
+        schedule_note=(
+            _unreadable(LIBRARY_SCHEDULE_UNREADABLE, slots) if isinstance(slots, str) else None
+        ),
     )
 
 
@@ -1080,7 +1133,7 @@ async def queue(context: ToolContext, arguments: LibraryInput) -> Queue:
                     PROCESS_LIBRARY_UNKNOWN if library.process_library is None else None
                 ),
                 schedule=None if library.slots is None else _library_schedule(library.slots, clock),
-                schedule_note=LIBRARY_SCHEDULE_UNREADABLE if library.slots is None else None,
+                schedule_note=library.schedule_note,
             )
             for library, pies in found.stats
         ],
