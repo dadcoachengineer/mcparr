@@ -200,8 +200,9 @@ Each must be proven by a test.
   ends), is removed as itself, whatever its shape: as is, in Unicode's composed and decomposed
   forms, JSON-escaped (as Python, Go and .NET write JSON), percent-encoded (as Python, Go,
   JavaScript and .NET do, in either case of hex, and twice) and markup-escaped (as the fence,
-  Python, Go and .NET do), and the base64 credentials of an `Authorization: Basic` header MCParr
-  sends, from every result, error and Activity entry and from each record of MCParr's own
+  Python, Go and .NET do), and the base64 credentials of the `Authorization: Basic` header MCParr
+  sends each instance of the running configuration (not yet a Test's unsaved values or an old
+  value; #134), from every result, error and Activity entry and from each record of MCParr's own
   log, written in a tool call or not (#134): its message and its exception and stack text, while the
   time, level and logger name, set by the code that logs and never text from a service, are written
   as they are (#195);

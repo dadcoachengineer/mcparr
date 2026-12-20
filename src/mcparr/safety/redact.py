@@ -798,11 +798,15 @@ class HeldSecrets:
             return text[:limit]
         # With none of those characters, only a value that starts less than its length before
         # the cut can cross it, so only that much of the text is searched.
+        # What is found here is not noted (see seen): the redactor finds what is kept again.
         views = _views(text)
-        removed = [_span(at, s, e) for view, at in views[1:] for s, e in self._found(view)]
+        removed = [
+            _span(at, s, e) for view, at in views[1:] for s, e in self._found(view, note=False)
+        ]
         cut = limit
         while True:
-            near = self._found(text, max(0, cut - self.longest + 1), cut + self.longest)
+            start, end = max(0, cut - self.longest + 1), cut + self.longest
+            near = self._found(text, start, end, note=False)
             crossing = [s for s, e in near + removed if s < cut < e]
             if not crossing:
                 break
@@ -866,6 +870,21 @@ class HeldSecrets:
             if (start := self._tail(view, least)) < len(view):
                 spans.append((_span(at, start, len(view))[0], len(text)))
         return _masked(text, spans, marker)
+
+    def watches(self, text: str) -> bool:
+        """Whether a watched value may be in ``text``, as written or with the characters a fence
+        removes taken out: a quick check before :meth:`note`."""
+        return any(f in view for view, _ in _views(text) for f in self._watched)
+
+    def note(self, text: str) -> None:
+        """Note each watched value in ``text`` (see :attr:`seen`), hiding nothing: for text a
+        kind keeps from what it scrubbed whole, without noting (#300)."""
+        if self._watched:
+            self._spans(text)
+
+    def spans(self, text: str) -> list[tuple[int, int]]:
+        """Where each held value in ``text`` is, as :meth:`scrub` finds it, without noting it."""
+        return self._spans(text, note=False) if self else []
 
     def appears_in(self, dumped: str) -> bool:
         """Whether a held value may appear in ``dumped``, a JSON text: a quick check before a
@@ -974,6 +993,26 @@ def value_forms(value: str) -> frozenset[str]:
     except UnicodeEncodeError:
         forms = {value, *_forms(clean_text(value))}
     return frozenset(form.lower() for form in forms)
+
+
+def note_held(text: str) -> None:
+    """During a tool call, note each watched held value in ``text`` (see
+    :meth:`HeldSecrets.note`), when one may be there."""
+    held = _HELD.get()
+    if held is not None and held.watches(text):
+        held.note(text)
+
+
+def watches_held(text: str) -> bool:
+    """During a tool call, whether a watched held value may be in ``text``."""
+    held = _HELD.get()
+    return held is not None and held.watches(text)
+
+
+def held_spans(text: str) -> list[tuple[int, int]]:
+    """During a tool call, where each held value in ``text`` is (see :meth:`HeldSecrets.spans`)."""
+    held = _HELD.get()
+    return held.spans(text) if held is not None else []
 
 
 def scrub_held(text: str, *, also: Iterable[re.Pattern[str]] = (), note: bool = True) -> str:

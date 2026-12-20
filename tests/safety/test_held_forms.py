@@ -14,7 +14,7 @@ from urllib.parse import quote, quote_plus
 
 import pytest
 
-from mcparr.kinds.autobrr import _error_as_before, _errors, _unfenced
+from mcparr.kinds.autobrr import _error_as_before, _errors, _looser, _unfenced
 from mcparr.safety.fence import MARKUP_ESCAPES, clean_text, strip_invisible
 from mcparr.safety.redact import (
     HELD_MARK,
@@ -257,3 +257,26 @@ def test_an_edge_shorter_than_the_least_part_is_left() -> None:
     assert held.trim_end("s3", least=3) == "s3"
     assert HeldSecrets([]).trim_start("s3cretValue99", least=1) == "s3cretValue99"
     assert HeldSecrets([]).trim_end("s3cretValue99", least=1) == "s3cretValue99"
+
+
+GLUED = "opsbot_irc_example_net_registered_with_sasl_mechanism_plain_password"
+
+
+def test_an_error_whose_bounds_both_show_more_is_masked_whole() -> None:
+    # The new error shows more than 0.4.1's (the glued key), and 0.4.1's passes with the overlap
+    # masked show the password 0.4.1's own error hid: neither is given.
+    text = f"{GLUED} = Zq7 rejected; user:hunter2x@fakeuser01_bot@example.org quit"
+    with holding(HeldSecrets(["fakeuser01"])):
+        errors = _errors("network.error", [text], ["opsbot", "fakeuser01_bot"])
+    assert errors == [f"<<untrusted:autobrr.network.error>>{REDACTED}<</>>"]
+    assert "hunter2x" not in errors[0]
+
+
+def test_an_error_is_looser_when_it_shows_a_value_its_bound_does_not() -> None:
+    # The same words and characters, so only the value check tells them apart.
+    field = "network.error"
+    error = f"<<untrusted:autobrr.{field}>>fake user rejected<</>>"
+    bound = f"<<untrusted:autobrr.{field}>>user fake rejected<</>>"
+    assert not shows_more(_unfenced(error, field), _unfenced(bound, field))
+    assert _looser(error, bound, field, ["fake user"])
+    assert not _looser(bound, error, field, ["fake user"])

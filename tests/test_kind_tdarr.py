@@ -18,7 +18,7 @@ from mcparr.kinds import tdarr as td
 from mcparr.kinds.tdarr import REQUESTS, TDARR
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed, build_request
-from mcparr.safety.redact import REDACTED, HeldSecrets, holding, redact
+from mcparr.safety.redact import HELD_MARK, REDACTED, HeldSecrets, holding, redact
 from mcparr.service import MAX_RESULT_BYTES, allowed_for
 from mcparr.tools.registry import ToolError, ToolOutput
 
@@ -1818,6 +1818,39 @@ def test_a_held_value_split_by_a_hidden_character_is_not_kept_in_part_of_a_path(
     assert "Key0000wxyz" not in stored
     assert kept is None
     assert "Key0000wxyz" not in line
+
+
+def test_a_user_name_only_in_a_left_out_part_is_not_noted() -> None:
+    # #300: a watched user name is noted from what is kept, not from a folder, a kept path or
+    # a node's configuration left out.
+    held = HeldSecrets(["mediafake"], watch=["mediafake"])
+    with holding(held):
+        assert td._file_name("/mnt/mediafake/Movies/x.mkv") is not None
+        assert td._stored_name("/mnt/mediafake/Movies/x.mkv") == "x.mkv"
+        assert td._stored_path("/mnt/mediafake/x.mkv") is None
+        assert "mediafake" not in td._reduced('copy "/mnt/mediafake/Movies/x.mkv" done')
+    assert held.seen == set()
+    with holding(held):
+        assert td._stored_name("/mnt/Movies/mediafake.mkv") == HELD_MARK + ".mkv"
+    assert held.seen == {"mediafake"}
+    held.seen.clear()
+    with holding(held):
+        name = td._file_name("/mnt/x/mediafake-x.mkv")
+    assert name is not None
+    assert "mediafake" not in name
+    assert held.seen == {"mediafake"}
+    held.seen.clear()
+    with holding(held):
+        assert "mediafake" not in redact(td._reduced("user mediafake signed in"))
+    assert held.seen == {"mediafake"}
+
+
+def test_a_kept_path_is_checked_without_noting_a_user_name() -> None:
+    held = HeldSecrets(["fakeuser01"], watch=["fakeuser01"])
+    with holding(held):
+        assert td._stored_path("/mnt/fakeuser01/x.mkv") is None
+        assert td._stored_path("/mnt/other/x.mkv") == "/mnt/other/x.mkv"
+    assert held.seen == set()
 
 
 async def test_an_error_line_is_reduced_as_report_lines_are() -> None:

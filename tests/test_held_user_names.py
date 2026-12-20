@@ -163,3 +163,28 @@ async def test_a_short_user_name_keeps_its_own_warning_only(tmp_path: Path) -> N
     await app_name(service)
     assert warnings(health) == {}
     assert "short-credential:main" in {m.key for m in health.messages()}
+
+
+async def test_a_user_name_in_refused_arguments_is_named_at_once(tmp_path: Path) -> None:
+    # The call fails validation, so no result is cleaned: the arguments, scrubbed for the
+    # Activity entry, are where the name was found.
+    service, health, _ = serve(tmp_path)
+    async with Client(
+        service.server,
+        mode="legacy",
+        client_info=types.Implementation(name="test", version="1"),
+    ) as client:
+        result = await client.call_tool("fakearr_status", {"instance": USER, "bogus": 1})
+    assert result.is_error
+    assert warnings(health) == {"user-name-found:main": WARNING}
+
+
+async def test_a_call_that_spans_a_reload_does_not_warn_from_the_old_values(
+    tmp_path: Path,
+) -> None:
+    service, health, _ = serve(tmp_path)
+    old = service._held
+    old.scrub(f"container {USER}-plex")
+    service.use(dataclasses.replace(service.runtime))
+    service._note_user_names(old)
+    assert warnings(health) == {}

@@ -67,7 +67,8 @@ heading to the next, as the notes of that version's GitHub Release.
   `HttpUtility.UrlEncode`), Go's `url.PathEscape`, `encodeURIComponent` and .NET's `UrlEncode`,
   percent-encoded twice, the quote entities of Python, Go and .NET (`&quot;`, `&#34;`, `&#39;`),
   .NET's `&#233;` for a character from 160 to 255, and Unicode's composed and decomposed forms.
-  The `Authorization: Basic` credentials MCParr sends Calibre-Web and Uptime Kuma are held too
+  The `Authorization: Basic` credentials MCParr sends each Calibre-Web and Uptime Kuma instance of
+  the running configuration are held too, not yet a Test's unsaved values or an old value
   ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)).
 - **Held values are found faster:** a text is searched only for the values whose longest run of
   letters and digits it holds, so 180 held values cost little more than the one a line holds (a

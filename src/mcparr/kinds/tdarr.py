@@ -90,7 +90,15 @@ from mcparr.kinds.common import (
 from mcparr.outbound.client import ResponseTooLarge, ServiceClient, ServiceError
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety.fence import fence, one_line
-from mcparr.safety.redact import cut_held, mark_room, redact, scrub_held
+from mcparr.safety.redact import (
+    cut_held,
+    held_spans,
+    mark_room,
+    note_held,
+    redact,
+    scrub_held,
+    watches_held,
+)
 from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_MEMORY_VALUE,
@@ -363,7 +371,26 @@ def _file_name(value: object) -> str | None:
     """The last part of a worker's file path: its folders are never reported."""
     if not isinstance(value, str):
         return None
-    return text(KIND, "worker.file", re.split(r"[/\\]", scrub_held(value))[-1])
+    return text(KIND, "worker.file", _last_part_held(value))
+
+
+# A path's separators, as a worker's file path is split for its last part.
+_SEPARATOR: Final = re.compile(r"[/\\]")
+
+
+def _last_part_held(value: str) -> str:
+    """``value``'s last part, after every held value in the whole path is removed, so none a
+    separator splits is left in it. A watched user name is noted only from the part kept, not
+    from a folder left out (#300)."""
+    if watches_held(value):
+        spans = held_spans(value)
+        outside = [
+            at.start()
+            for at in _SEPARATOR.finditer(value)
+            if not any(s <= at.start() < e for s, e in spans)
+        ]
+        note_held(value[outside[-1] + 1 if outside else 0 :])
+    return _SEPARATOR.split(scrub_held(value, note=False))[-1]
 
 
 # --- schedules (#268, #293)
@@ -1287,7 +1314,16 @@ def _reduced(line: str) -> str:
     remain."""
     # A held credential the cut would split goes whole, and every held one goes before a path is
     # shortened, which could break one up (GHSA-g586-q6f4-wwfc).
-    line = scrub_held(cut_held(line, MAX_LINE_CHARS))
+    line = cut_held(line, MAX_LINE_CHARS)
+    # A watched user name is noted from what the line keeps, as written, not from a part left
+    # out (#300).
+    if watches_held(line):
+        note_held(_left(line))
+    return _left(scrub_held(line, note=False))
+
+
+def _left(line: str) -> str:
+    """What :func:`_reduced` keeps of ``line``, once held values are removed."""
     line = _FILE_RECORD.sub("[Tdarr's file record left out]", line)
     line = _WRITER.sub("", line)
     line = _NAMED.sub(r"\1[]", line)
@@ -1944,7 +1980,7 @@ def _stored_name(value: object) -> str | None:
     """A file's name to keep: its last part, held values removed, never a folder."""
     if not isinstance(value, str):
         return None
-    name = re.split(r"[/\\]", scrub_held(value))[-1][:MAX_STORED_NAME]
+    name = _last_part_held(value)[:MAX_STORED_NAME]
     return name or None
 
 

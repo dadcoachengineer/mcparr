@@ -588,7 +588,10 @@ class McpService:
         MCParr returned or logged (a tool's result or arguments, a line of its own log), until
         the next reload (#300): a user name that is also an ordinary word, or part of a
         container's or an image's name, is masked there too. It names the instance, never the
-        value; a short one has its own warning already."""
+        value; a short one has its own warning already. Not from a ``held`` a reload has since
+        replaced: its warnings were cleared with it."""
+        if held is not self._held:
+            return
         for value in tuple(held.seen):
             if _short(value):
                 continue
@@ -720,6 +723,8 @@ class McpService:
                 duration_ms=round((time.monotonic() - started) * 1000),
                 result_bytes=result_bytes,
             )
+            # The arguments, a validation error and log lines are noted too (#300).
+            self._note_user_names(self._held)
             with anyio.CancelScope(shield=True):
                 await self._record(entry)
 
