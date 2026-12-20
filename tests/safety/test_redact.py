@@ -17,6 +17,8 @@ from mcparr.safety.redact import (
     holding,
     marked,
     redact,
+    redact_as_before,
+    shows_more,
 )
 
 FAKE_HEX_KEY = "0123456789abcdef" * 2
@@ -167,6 +169,43 @@ def test_text_that_held_a_mark_takes_its_passes_with_none_left() -> None:
     with marked():
         assert redact(text) == f"{REDACTED_EMAIL}= {REDACTED}"
     assert redact(text) == text
+
+
+def test_text_with_a_held_value_shows_no_run_that_the_redactor_before_masked() -> None:
+    # #212 review, round 8: the mark lets "Bearer" take the run up to "pass", whose value
+    # f2c9936 masked; where the passes for the mark would show such a run, f2c9936's output is
+    # given.
+    text = "hunter22Bearer ~-bYccYbX~0/hunter22c0ffee12yxBpass=$9c!b1XX"
+    with holding(HeldSecrets(["hunter22"])):
+        found = redact(text)
+        assert found == redact_as_before(text)
+    assert found == f"{REDACTED}Bearer ~-bYccYbX~0/{REDACTED}={REDACTED}"
+
+
+@pytest.mark.parametrize(
+    ("text", "before", "more"),
+    [
+        ("a [REDACTED] b", "a [REDACTED]x[REDACTED] b", False),
+        ("abcd", "xabcdx", False),
+        ("abcdef", f"abcd{REDACTED}", True),
+        ("/Bearer", "Bearer x", False),
+        ("ab.cd", "ab cd", True),
+        ("ab@cd:x", "ab cd x", True),
+        ("(ab@cd),", "x ab@cd y", False),
+        (f"abcd{HELD_MARK}efgh", "abcd [REDACTED-EMAIL] efgh", False),
+        ("abc def", "", False),
+    ],
+)
+def test_shows_more_compares_runs_of_4_between_markers(text: str, before: str, more: bool) -> None:
+    assert shows_more(text, before) is more
+
+
+def test_shows_more_fails_closed_past_its_bound_on_searches() -> None:
+    before = " ".join(f"x{i:04d}x" for i in range(100))
+    within = " ".join(f"{i:04d}" for i in range(64))
+    past = " ".join(f"{i:04d}" for i in range(65))
+    assert not shows_more(within, before)
+    assert shows_more(past, before)
 
 
 def test_a_taken_value_that_starts_with_a_marker_is_masked_whole() -> None:

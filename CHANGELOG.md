@@ -11,15 +11,10 @@ heading to the next, as the notes of that version's GitHub Release.
   `Bearer` value right beside one is masked with it, a credential header such as `Cookie:` right
   after one is masked to the end of the line, and a JSON Web Token right after one is masked whole.
   The local part of an address is masked too when its host starts with the value (also with a
-  percent-encoded `@`), when it runs into another address, or when it starts right after the value,
-  a host name the value ran into is still masked, and a short held value right after one is still
-  found. Some text that was masked before can still show. In 76 of about 113,500 generated errors
-  it is a short run or word glued to a removed value (65 of them 8 characters or less, or letters
-  only; 44 next to an address). In 277 of 40,000 errors built around JSON Web Tokens, it is mostly
-  such a run too (238), or a longer run, often part of a token, glued to other text (39). No error
-  shows a network's value or a held value that 0.4.1 hid: each is checked against the error 0.4.1
-  gives for the same text, and where it would show one, that error is given instead (11 of about
-  413,500 generated errors) ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
+  percent-encoded `@`, which stays encoded), when it runs into another address, or when it starts
+  right after the value, a host name the value ran into is still masked, and a short held value
+  right after one is still found
+  ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
 - **Held values leave less of their neighbors showing:** in text that holds one of the values
   MCParr holds, a hex run of 32 or more characters right beside the value is masked with the token
   run it is part of, and an IPv6 address right beside it, a `Bearer` credential right after it and
@@ -28,9 +23,16 @@ heading to the next, as the notes of that version's GitHub Release.
   marker's `=` when the value before took that marker in with it, and a value after a marker stops
   before a tracker URL nested in it, which is then masked whole. An email address whose last label
   is longer than 63 characters is masked to the end of the run it ends in, and a run that goes on
-  from a masked address to another `@` is masked with it to the end of that run. Part of an IPv6
-  address can still show when a `Bearer` value right after a held value runs into it, and so can
-  the part of such a value after a `!` or `$` in it
+  from a masked address to another `@` is masked with it to the end of that run
+  ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
+- **Nothing shows that 0.4.1 hid:** each text the redactor reads with a held value in it, and each
+  autobrr error, is checked against what 0.4.1 gives for the same text. Where the new output would
+  show a run that 0.4.1's does not, 0.4.1's output is given instead. A run is 4 or more characters
+  with no space between them, read between markers and without the punctuation at its ends other
+  than `_` and `%`. autobrr also gives 0.4.1's error where the new one shows any form of a network
+  or held value that 0.4.1's does not, as written or percent-decoded (a value under 4 characters
+  counts only as a word). In generated text this gives 0.4.1's output for 0.1% to 1.6% of autobrr
+  errors, by how they were built, and under 0.01% of other texts with a held value
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
 - **Text that holds none of MCParr's values is redacted as before:** the redactor every kind
   shares runs the passes above only on text that holds a held value, now or before a kind's own

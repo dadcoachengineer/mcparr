@@ -32,6 +32,7 @@ import re
 from collections.abc import Iterable, Mapping
 from enum import StrEnum
 from typing import Any, Final
+from urllib.parse import unquote
 
 from pydantic import Field
 
@@ -69,6 +70,7 @@ from mcparr.safety.redact import (
     redact,
     redact_as_before,
     scrub_held,
+    shows_more,
     value_forms,
 )
 from mcparr.tools.registry import ToolContext, ToolItem, ToolSpec
@@ -148,6 +150,8 @@ _LOCAL_PART_AS_BEFORE: Final = re.compile(
 # The local part and any labels before the secret are masked; the "@" and the marker stay, so
 # message() redacts a value after it ("[REDACTED] = ...") again.
 _LOCAL_PART_MASK: Final = REDACTED + "@"
+# A percent-encoded "@" stays encoded, so a URL's user information still ends where it did.
+_LOCAL_PART_ENCODED_MASK: Final = REDACTED + "%40"
 
 SCHEMA: Final = KindSchema(
     name=KIND,
@@ -251,6 +255,20 @@ def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]
 
 
 def _error(field: str, value: str, secrets: list[str]) -> str | None:
+    found = _error_read_whole(field, value, secrets)
+    # Then what f2c9936 gave for the same text is the bound. The mark lets the passes read a run
+    # whole, which masks more, but a run can carry a key or a value past the limit of a pattern
+    # that masked it then, and a short held value glued in one was hidden by a pass the run no
+    # longer meets: where this error shows a run, or any form of a held or network value, that
+    # one did not, that one is given, so no error shows what f2c9936 hid (#212).
+    before = _error_as_before(field, value, secrets)
+    values = [*held_values(), *secrets]
+    if shows_more(found or "", before or "") or _shown(found, values) - _shown(before, values):
+        return before
+    return found
+
+
+def _error_read_whole(field: str, value: str, secrets: list[str]) -> str | None:
     # In this order: the credentials MCParr holds, before anything changes the text; invisible
     # characters out, so none can split a secret; each secret out of the raw text, whole,
     # whatever its shape (a proxy URL); then the redactor (held values again, as cleaned), so an
@@ -261,21 +279,14 @@ def _error(field: str, value: str, secrets: list[str]) -> str | None:
     scrubbed = _scrub(clean_text(scrub_held(value)), secrets)
     had_mark = HELD_MARK in scrubbed
     text = redact(scrubbed, keep_marks=True)
-    text = _LOCAL_PART_ENCODED.sub(_LOCAL_PART_MASK, _LOCAL_PART.sub(_LOCAL_PART_MASK, text))
+    text = _LOCAL_PART.sub(_LOCAL_PART_MASK, text)
+    text = _LOCAL_PART_ENCODED.sub(_LOCAL_PART_ENCODED_MASK, text)
     if not had_mark:
         return message(KIND, field, _HOST.sub(REDACTED_HOST, text))
     # message() redacts again, which turns the held values' marks into the marker, with the passes
     # for a mark even where the pass above masked every one with the run around it (#212).
     with marked():
-        found = message(KIND, field, _held_beside_marks(_HOST_MARKED.sub(REDACTED_HOST, text)))
-    # Then what f2c9936 gave for the same text. The mark lets the passes read a run whole, which
-    # masks more, but a short held value glued in a run was hidden then by a pass the run no longer
-    # meets: where this output shows a held or network value that one did not, that one is given.
-    before = _error_as_before(field, value, secrets)
-    values = [*held_values(), *(s for s in secrets if HELD_MARK not in s)]
-    if _shown(found, values) - _shown(before, values):
-        return before
-    return found
+        return message(KIND, field, _held_beside_marks(_HOST_MARKED.sub(REDACTED_HOST, text)))
 
 
 def _error_as_before(field: str, value: str, secrets: list[str]) -> str | None:
@@ -290,9 +301,9 @@ def _error_as_before(field: str, value: str, secrets: list[str]) -> str | None:
 
 
 def _shown(error: str | None, values: Iterable[str]) -> set[str]:
-    """The values any form of which ``error`` shows, in any case: as a word for a form shorter
-    than 4 characters, anywhere for any other."""
-    low = (error or "").lower()
+    """The values any form of which ``error`` shows, in any case, as written or percent-decoded:
+    as a word for a form shorter than 4 characters, anywhere for any other."""
+    low = f"{error}\n{unquote(error)}".lower() if error is not None else ""
     return {
         value
         for value in values

@@ -63,6 +63,7 @@ import ipaddress
 import itertools
 import json
 import re
+import string
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -340,6 +341,16 @@ _AFTER_TAKEN_MARKER: Final = re.compile(
     rf"""(?!{re.escape(REDACTED[:-1])}(?:-[A-Z]{{1,8}})?\](?![^\s&;,"'#%=]))"""
     rf"(?:{_QUOTED_VALUE}|{_PLAIN_VALUE_TO_OPEN})"
 )
+
+# A run that shows_more compares: characters with no space between them, less the punctuation at
+# its ends, which only joins it to the text around it ("/Bearer" is "Bearer"); not "_" or "%",
+# which can be part of a value or its encoding.
+_SHOWN_RUN: Final = re.compile(r"\S{4,}")
+_RUN_EDGE: Final = "".join(sorted(set(string.punctuation) - set("_%")))
+_RUN_LENGTH: Final = 4
+_SHOWN_GAP: Final = re.compile(rf"\[REDACTED(?:-[A-Z]{{1,8}})?\]|{HELD_MARK}")
+# The most runs shows_more looks for inside the runs of the other text before it answers yes.
+_RUN_SEARCHES: Final = 64
 
 _EMAIL: Final = re.compile(
     rf"(?<![A-Za-z0-9._%+-]){mark_room('A-Za-z0-9._%+-', 1, 64)}@"
@@ -781,8 +792,37 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     # Text with no held value's mark, here or from a kind's step before, takes the passes of
     # f2c9936 as they were; the ones added for the mark run only where there is one, or was one
     # (see marked) (#212).
+    before = _redact_unmarked(text, keep_marks=keep_marks)
     if HELD_MARK not in text and not _MARKED.get():
-        return _redact_unmarked(text, keep_marks=keep_marks)
+        return before
+    # Then f2c9936's output for the same text is the bound. The mark lets the passes read a run
+    # whole, which masks more, but it can also carry a key or a value past the limit of a pattern
+    # that masked it then: where this output shows a run that one did not, that one is given, so
+    # nothing shows here that f2c9936 hid (#212).
+    found = _redact_marked(text, keep_marks=keep_marks)
+    return before if shows_more(found, before) else found
+
+
+def shows_more(text: str, before: str) -> bool:
+    """Whether ``text`` shows a run that ``before`` does not show anywhere: 4 or more characters
+    with no space between them, read between markers (a held value's mark is one) and without the
+    punctuation other than ``_`` and ``%`` at its ends. Past a bound on the searches for a run
+    inside a longer one, the answer is yes, so the check fails closed."""
+    runs = _SHOWN_RUN.findall(_SHOWN_GAP.sub(" ", before))
+    shown = {run.strip(_RUN_EDGE) for run in runs}
+    every = "\n".join(runs)
+    searches = _RUN_SEARCHES
+    for run in {run.strip(_RUN_EDGE) for run in _SHOWN_RUN.findall(_SHOWN_GAP.sub(" ", text))}:
+        if len(run) < _RUN_LENGTH or run in shown:
+            continue
+        searches -= 1
+        if searches < 0 or run not in every:
+            return True
+    return False
+
+
+def _redact_marked(text: str, *, keep_marks: bool) -> str:
+    # The passes for text that holds a held value's mark, or held one (see marked) (#212).
     text = _HEADER_KEYED.sub(rf"\1{REDACTED}", text)
     text = _HEADER_PLAIN_MARKED.sub(rf"\1 {REDACTED}", text)
     text = _URL_USERINFO.sub(rf"\1{REDACTED}@", text)
