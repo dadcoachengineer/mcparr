@@ -26,6 +26,17 @@ heading to the next, as the notes of that version's GitHub Release.
   an email address whose last label is longer than 63 characters is masked to the end of the run
   it ends in, and a run that goes on from a masked address into another address is masked with it
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
+- **OpenAudible: an unreadable `books.json` no longer fails `openaudible_status`:** `library_saved`
+  is null and the new `library_error` names the error's type, never the path
+  ([#250](https://github.com/dadcoachengineer/mcparr/issues/250)).
+- **Recyclarr: a v9 job's problems are counted more exactly:** a failed job's results (`stopped
+  with`, `Planning outcome`, `completed with fault`) now count, and so does every unscoped
+  `Unexpected sync fault` record of the job, including one logged before an instance's
+  `Processing` record, and one in a job that timed out or was canceled. An instance that faulted
+  before its `Processing` record is listed when its result names that fault. An unscoped server
+  record such as a request log no longer counts as the job's, and each fault counts once.
+  `warnings` and `errors` can differ from before
+  ([#52](https://github.com/dadcoachengineer/mcparr/issues/52)).
 - **Clearer database errors, and a call that fails is no longer logged as cancelled:** a file
   that is not a database is named by its SQLite code, a path with a NUL byte is a database error,
   and a tool call that fails outside its run is recorded as an error, not cancelled
