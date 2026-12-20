@@ -26,8 +26,9 @@ image's software (Debian and Python) and MCParr's Python dependencies, each unde
 None of the dependencies is GPL or AGPL.
 
 **Hardening.** MCParr never needs to gain privileges, and it writes only under `/config`: the
-database, the setup token and their temporary files live there, and the image sets
-`PYTHONDONTWRITEBYTECODE=1`. So I'd add two options to the compose file's `mcparr` service:
+database, the setup token, the stored credentials and their temporary files live there, and the
+image sets `PYTHONDONTWRITEBYTECODE=1`. So you can add two options to the compose file's `mcparr`
+service:
 
 ```yaml
     security_opt:
@@ -35,10 +36,21 @@ database, the setup token and their temporary files live there, and the image se
     read_only: true
 ```
 
+or, with `docker run`:
+
+```sh
+docker run -d --name mcparr -p 127.0.0.1:9797:9797 -v ./mcparr:/config \
+  --security-opt no-new-privileges:true --read-only \
+  ghcr.io/dadcoachengineer/mcparr:0.4
+```
+
 `no-new-privileges` stops a process in the container from gaining privileges through a setuid
 binary. `read_only: true` makes the rest of the container's filesystem read-only, and the
-`./mcparr:/config` mount stays writable. The container smoke test doesn't run with these options,
-so CI doesn't test them.
+`./mcparr:/config` mount stays writable. No `tmpfs` is needed, not even for `/tmp`: with both
+options, the interface starts, answers an allowed Host and refuses any other, and writes
+`credentials.json`, the database and the setup token under `/config`. CI runs that check on every
+pull request (`scripts/smoke_container.sh IMAGE hardened`). If you add something that writes
+elsewhere, give it a `tmpfs` for that path.
 
 **The data directory's owner.** A host directory mounted at `/config` must be writable by user
 `10001`, or start the container with `--user` set to the directory's owner. On Docker Desktop for
@@ -53,7 +65,9 @@ docker build -t mcparr .
 ```
 
 `scripts/smoke_container.sh IMAGE` checks a built image: it runs as a user that is not root, starts
-on an empty volume, and serves only an allowed Host. CI runs it on every pull request.
+on an empty volume, and serves only an allowed Host. CI runs it on every pull request. With
+`hardened` as a second argument, it runs the image read-only, with `no-new-privileges` and a named
+volume at `/config`.
 
 ## Reaching MCParr from another machine
 

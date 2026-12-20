@@ -1,17 +1,31 @@
 #!/usr/bin/env bash
 # Smoke-test a built MCParr image: it runs as a user that is not root, starts with an empty data
 # volume, serves the interface to an allowed Host and refuses any other. It talks only to the
-# container it starts, published on loopback. Usage: scripts/smoke_container.sh IMAGE
+# container it starts, published on loopback. With "hardened" it runs the service with a read-only
+# root filesystem and no-new-privileges, and a named volume at /config, as the docs advise.
+# Usage: scripts/smoke_container.sh IMAGE [hardened]
 set -euo pipefail
 
-image="${1:?usage: smoke_container.sh IMAGE}"
+image="${1:?usage: smoke_container.sh IMAGE [hardened]}"
+opts=()
+cleanup_volume=""
+case "${2:-}" in
+    "") ;;
+    hardened)
+        volume="mcparr-smoke-$$"
+        opts=(--read-only --security-opt no-new-privileges:true -v "$volume:/config")
+        cleanup_volume="$volume"
+        ;;
+    *) echo "unknown mode '$2'" >&2; exit 2 ;;
+esac
 
 uid="$(docker run --rm --entrypoint id "$image" -u)"
 [ "$uid" != 0 ] || { echo "the image runs as root" >&2; exit 1; }
-docker run --rm "$image" --version
+docker run --rm "${opts[@]}" "$image" --version
 
-cid="$(docker run -d -p 127.0.0.1::9797 "$image")"
-trap 'docker logs "$cid" >&2 || true; docker rm -f "$cid" >/dev/null' EXIT
+cid="$(docker run -d -p 127.0.0.1::9797 "${opts[@]}" "$image")"
+trap 'docker logs "$cid" >&2 || true; docker rm -f "$cid" >/dev/null
+      [ -z "$cleanup_volume" ] || docker volume rm "$cleanup_volume" >/dev/null' EXIT
 port="$(docker port "$cid" 9797/tcp | head -n 1 | sed 's/.*://')"
 url="http://127.0.0.1:${port}/"
 
