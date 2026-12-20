@@ -38,18 +38,47 @@ def login_gate(
     db: Database,
     credential_file: CredentialFile,
     locks: LoginLocks,
+    *,
+    retry: bool = False,
 ) -> LoginGate | None:
     """The gate a client of ``instance`` logs in through, or None if ``kind`` has no login or the
     credential is not one it logs in with. A rejection is recorded under ``instance`` but found
     by the credential alone, whatever an instance is called now or wherever it points, so neither
-    a rename nor another spelling of its address frees it (#166)."""
+    a rename nor another spelling of its address frees it (#166).
+
+    With ``retry``, the administrator has confirmed one more try with their password (#46): the
+    credential's rejections are cleared under the gate's lock, just before its one login, and any
+    rejection stored after that withholds the credential again."""
     if kind.login is None or not kind.login.applies_to(credentials):
         return None
     digest = credential_hmac(credential_file, credentials)
+    cleared = not retry
+
+    def is_rejected() -> bool:
+        nonlocal cleared
+        if not cleared:
+            cleared = True
+            db.clear_login_rejection(digest)
+            return False
+        return db.is_login_rejected(digest)
+
     return LoginGate(
         form=kind.login,
         credentials=dict(credentials),
-        is_rejected=lambda: db.is_login_rejected(digest),
+        is_rejected=is_rejected,
         record_rejection=lambda: db.record_login_rejection(instance, digest),
         lock=locks(digest),
     )
+
+
+def is_login_withheld(
+    kind: ServiceKind,
+    credentials: Mapping[str, str],
+    db: Database,
+    credential_file: CredentialFile,
+) -> bool:
+    """True if a client of ``kind`` holding ``credentials`` would send no login, because a login
+    with this credential was rejected before (R1)."""
+    if kind.login is None or not kind.login.applies_to(credentials):
+        return False
+    return db.is_login_rejected(credential_hmac(credential_file, credentials))

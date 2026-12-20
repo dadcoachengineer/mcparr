@@ -57,6 +57,10 @@ interface SourceForm {
 }
 
 const UNCONFIRMED = "Nothing is sent to it until you confirm its address with your password";
+const RETRY_LOGIN =
+  "The app rejected a login with this credential, so MCParr sends it no more. Fix the cause " +
+  "(a wrong password, or a proxy or host check that refused it), then try once more: if it is " +
+  "rejected again, MCParr stops again.";
 
 const SOURCE_LABELS: Record<Source, string> = {
   none: "Not set",
@@ -345,7 +349,7 @@ function InstanceEditor({
   const [password, setPassword] = useState("");
   const [passwordPrompt, setPasswordPrompt] = useState<string | null>(null);
   // The action the password prompt is for, so Enter in it repeats that action and no other.
-  const [pending, setPending] = useState<"save" | "test">("save");
+  const [pending, setPending] = useState<"save" | "test" | "retry">("save");
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<TestResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -372,7 +376,7 @@ function InstanceEditor({
   }
 
   async function run(
-    which: "save" | "test" | "delete",
+    which: "save" | "test" | "retry" | "delete",
     action: (password: string | null) => Promise<void>,
   ): Promise<void> {
     const asked = passwordPrompt !== null && which !== "delete";
@@ -407,9 +411,13 @@ function InstanceEditor({
   // Enter in the password prompt repeats the action that asked for it; the Save button always
   // saves.
   function repeat(event: KeyboardEvent<HTMLInputElement>): void {
-    if (event.key === "Enter" && pending === "test") {
+    if (event.key === "Enter" && pending !== "save") {
       event.preventDefault();
-      test();
+      if (pending === "retry") {
+        retryLogin();
+      } else {
+        test();
+      }
     }
   }
 
@@ -424,6 +432,14 @@ function InstanceEditor({
   function test(): void {
     setResult(null);
     void run("test", async (given) => setResult(await testInstance(draft(), original, given)));
+  }
+
+  // Clears the credential's stored rejection and sends its login once more (#46): always asks
+  // for the password. The result stays until the answer, so its button can send the password.
+  function retryLogin(): void {
+    void run("retry", async (given) =>
+      setResult(await testInstance(draft(), original, given, true)),
+    );
   }
 
   function remove(): void {
@@ -655,6 +671,14 @@ function InstanceEditor({
           {result.version !== null && `, version ${result.version}`}
           {result.detail !== null && `: ${result.detail}`}
         </p>
+      )}
+      {result?.login_withheld === true && (
+        <div className="login-retry">
+          <p className="hint">{RETRY_LOGIN}</p>
+          <button type="button" disabled={busy} onClick={retryLogin}>
+            Try the login again
+          </button>
+        </div>
       )}
     </Modal>
   );

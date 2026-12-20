@@ -119,7 +119,9 @@ Each must be proven by a test.
   section 8), not by the instance's name or address, so neither a rename nor another way of writing
   the address frees it (#166). Every process reads it before logging in, until the credential
   changes, because qBittorrent bans an address after repeated failed logins. It errs towards not
-  logging in: another instance given the same credential is not logged in with it either.
+  logging in: another instance given the same credential is not logged in with it either. Only
+  the administrator clears a rejection, from an instance's Test with their password (#46): that
+  sends one login, and a rejection of it is stored again.
 - R2. **No writes to the services.** No change to a torrent, a queue, a blocklist, a library, a request, a setting or a
   container. The MVP has no write tool, and a test proves the tool registry has none. MCParr starts no
   process and runs no command, in its own container or another (no `exec`, also not through the Docker

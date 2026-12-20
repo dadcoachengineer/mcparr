@@ -232,6 +232,33 @@ test("a new URL needs the password; a rate limit and a stale page are explained"
   expect(fake.instances).toEqual([SAVED]);
 });
 
+test("a withheld login is tried again only with the password, and once", async ({ page }) => {
+  const fake = new FakeInstances();
+  fake.instances = [SAVED];
+  fake.loginWithheld = true;
+  fake.testDetail = "a login with this credential was rejected";
+  await open(page, fake);
+  const dialog = await edit(page);
+  const retry = dialog.getByRole("button", { name: "Try the login again" });
+  await expect(retry).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Test" }).click();
+  await expect(dialog.getByText("MCParr sends it no more")).toBeVisible();
+  await retry.click();
+  await expect(dialog.getByText("trying a rejected login again needs your password")).toBeVisible();
+  await dialog.getByLabel("Your password").fill(PASSWORD);
+  // Enter repeats the retry, not a plain Test.
+  await dialog.getByLabel("Your password").press("Enter");
+  await expect(dialog.getByRole("status")).toHaveText("Test: ok, version 1.0");
+  await expect(retry).toHaveCount(0);
+  expect(
+    fake.writes().map((call) => [call.body?.["retry_login"], call.body?.["password"]]),
+  ).toEqual([
+    [undefined, undefined],
+    [true, undefined],
+    [true, PASSWORD],
+  ]);
+});
+
 test("Enter in the password prompt repeats Test, and never saves", async ({ page }) => {
   const fake = new FakeInstances();
   fake.instances = [{ ...SAVED, confirmed: false }];

@@ -81,6 +81,16 @@ def test_login_rejection_is_keyed_by_its_hmac_whatever_the_instance_is_called(
     assert db.is_login_rejected("hmac-a")
 
 
+def test_clearing_a_rejection_frees_that_credential_under_every_name(db: Database) -> None:
+    db.record_login_rejection("qbt", "hmac-a")
+    db.record_login_rejection("renamed", "hmac-a")
+    db.record_login_rejection("qbt", "hmac-b")
+    db.clear_login_rejection("hmac-a")
+    assert not db.is_login_rejected("hmac-a")
+    # Only that credential: another rejected one stays withheld (R1).
+    assert db.is_login_rejected("hmac-b")
+
+
 def test_a_schema_1_database_keeps_its_rejections(tmp_path: Path) -> None:
     path = tmp_path / "mcparr.db"
     conn = sqlite3.connect(path)

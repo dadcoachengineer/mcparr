@@ -377,6 +377,14 @@ class Database:
                 (instance, credential_hmac, time.time()),
             )
 
+    def clear_login_rejection(self, credential_hmac: str) -> None:
+        """Forget every rejection of this credential, under any instance (#46). Only an action
+        the administrator confirmed with their password calls this, just before one new login."""
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM login_rejections WHERE credential_hmac = ?", (credential_hmac,)
+            )
+
     # --- origin bindings (section 7) ------------------------------------------------------------
 
     def is_bound(self, credential: str, origin: str) -> bool:

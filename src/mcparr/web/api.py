@@ -972,19 +972,32 @@ async def _delete_instance(request: Request, state: WebState) -> Response:
     return JSONResponse({"revision": revision})
 
 
+_RETRY_LOGIN_REASON: Final = "trying a rejected login again needs your password"
+
+
 async def _test_instance(request: Request, state: WebState) -> Response:
-    body = await _json_object(request, frozenset({"instance"}), frozenset({"original", "password"}))
+    body = await _json_object(
+        request, frozenset({"instance"}), frozenset({"original", "password", "retry_login"})
+    )
     original = body.get("original")
     if original is not None and not isinstance(original, str):
         raise _Refused(400, "original must be an instance name")
+    retry_login = body.get("retry_login", False)
+    if not isinstance(retry_login, bool):
+        raise _Refused(400, "retry_login must be true or false")
     try:
         ws = _workspace(state)
         plan = inst.plan_test(ws, inst.parse_draft(body["instance"]), original)
+        if retry_login:
+            # Clearing a rejection sends a credential the app refused once already, so it always
+            # needs the password, even for a confirmed address (R1, #46).
+            _confirm_with_password(request, state, body.get("password"), _RETRY_LOGIN_REASON)
         if plan.unbound:
             # Test sends the credential too, so it needs the same confirmation. It records no
             # binding, but a Save of the same values from this session soon after needs no second
             # password (see TestConfirmations).
-            _confirm_with_password(request, state, body.get("password"))
+            if not retry_login:
+                _confirm_with_password(request, state, body.get("password"))
             state.test_confirmations.record(
                 _session_key(request), inst.confirmation_digest(plan.unbound, plan.stored)
             )
@@ -996,8 +1009,16 @@ async def _test_instance(request: Request, state: WebState) -> Response:
     try:
         # The values sent are held for the Test's own log lines, saved or not (#134).
         with holding_also(values.values()):
+            if retry_login:
+                _log.info("instance %s: a rejected login is tried once more", plan.instance.name)
             result = await inst.run_test(
-                plan, values, state.transport, ws.db, ws.credentials, state.login_locks
+                plan,
+                values,
+                state.transport,
+                ws.db,
+                ws.credentials,
+                state.login_locks,
+                retry_login=retry_login,
             )
             # The same short reason the interface shows (a status or a cause), never a URL or
             # credential.
@@ -1005,7 +1026,14 @@ async def _test_instance(request: Request, state: WebState) -> Response:
             _log.info("instance %s tested: %s%s", plan.instance.name, result.state, reason)
     finally:
         state.test_slots.release()
-    return JSONResponse({"state": result.state, "version": result.version, "detail": result.detail})
+    return JSONResponse(
+        {
+            "state": result.state,
+            "version": result.version,
+            "detail": result.detail,
+            "login_withheld": inst.login_withheld(ws, plan, values),
+        }
+    )
 
 
 def build_api(state: WebState, static_dir: Path = STATIC_DIR) -> ASGIApp:

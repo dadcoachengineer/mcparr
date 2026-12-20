@@ -462,6 +462,70 @@ async def test_testing_another_password_does_not_free_the_saved_one(tmp_path: Pa
     assert sent == ["fake-password-0000", "fake-password-0002"]
 
 
+async def retry_login(c: httpx.AsyncClient, password: str | None = None) -> httpx.Response:
+    body: dict[str, Any] = {"instance": draft(), "original": "qbt", "retry_login": True}
+    if password is not None:
+        body["password"] = password
+    return await c.post("/api/v1/instances/test", json=body)
+
+
+async def test_a_retry_the_password_confirms_clears_the_rejection_and_logs_in_once(
+    tmp_path: Path,
+) -> None:
+    # #46: a rejection (here a 401 from a proxy, say) is cleared only by a retry the
+    # administrator's password confirms, and that retry sends one login.
+    stack = Stack(tmp_path, Net(lambda _: httpx.Response(401)))
+    assert (await stack.call("qbittorrent_transfer")).is_error
+    async with interface(stack) as c:
+        withheld = await press_test(c)
+        assert "change the credential" in withheld["detail"]
+        assert withheld["login_withheld"] is True
+        # The address is confirmed, but a retry still needs the password, and a wrong one
+        # clears nothing.
+        unasked = await retry_login(c)
+        assert unasked.status_code == 403
+        assert unasked.json() == {
+            "error": "trying a rejected login again needs your password",
+            "password_required": True,
+        }
+        wrong = await retry_login(c, "fake-wrong-password-0000")
+        assert wrong.status_code == 403
+        assert stack.db.is_login_rejected(stack.digest())
+        assert stack.net.paths == [LOGIN]
+        stack.net.login = ok  # the cause is fixed
+        retried = await retry_login(c, ADMIN_PASSWORD)
+        assert retried.status_code == 200, retried.text
+        assert (retried.json()["state"], retried.json()["login_withheld"]) == ("ok", False)
+    assert not stack.db.is_login_rejected(stack.digest())
+    assert not (await stack.call("qbittorrent_transfer")).is_error
+    assert stack.net.paths == [
+        LOGIN,
+        LOGIN,
+        "/api/v2/app/version",
+        LOGIN,
+        "/api/v2/transfer/info",
+    ]
+
+
+async def test_a_retry_rejected_again_withholds_the_credential_again(tmp_path: Path) -> None:
+    stack = Stack(tmp_path, Net(lambda _: httpx.Response(401)))
+    assert (await stack.call("qbittorrent_transfer")).is_error
+    async with interface(stack) as c:
+        retried = await retry_login(c, ADMIN_PASSWORD)
+        assert retried.status_code == 200, retried.text
+        assert "login rejected" in retried.json()["detail"]
+        assert retried.json()["login_withheld"] is True
+        again = await press_test(c)
+        assert "change the credential" in again["detail"]
+        refused = await c.post(
+            "/api/v1/instances/test",
+            json={"instance": draft(), "original": "qbt", "retry_login": "yes"},
+        )
+        assert refused.status_code == 400
+    assert "change the credential" in text(await stack.call("qbittorrent_transfer"))
+    assert stack.net.paths == [LOGIN, LOGIN]
+
+
 async def test_the_test_endpoint_and_a_tool_call_at_once_log_in_once(tmp_path: Path) -> None:
     stack = Stack(tmp_path, HeldNet())
     async with interface(stack) as c:
@@ -610,9 +674,9 @@ async def test_an_interface_test_holds_the_values_it_sends(
     stack = Stack(tmp_path, Net())
     run_test = inst.run_test
 
-    async def logging_run_test(plan: Any, values: Any, *args: Any) -> Any:
+    async def logging_run_test(plan: Any, values: Any, *args: Any, **kwargs: Any) -> Any:
         logging.getLogger("mcparr.test").warning("the app said: %s", values["password"])
-        result = await run_test(plan, values, *args)
+        result = await run_test(plan, values, *args, **kwargs)
         # A detail that carries the value, as the Test's own line shows it.
         return dataclasses.replace(result, detail=f"rejected {values['password']}")
 
