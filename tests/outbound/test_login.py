@@ -5,7 +5,10 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import json
-from collections.abc import Callable
+import logging
+import sqlite3
+import time
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 import anyio
@@ -13,10 +16,10 @@ import httpx
 import pytest
 
 from mcparr.credentials import open_credential_file
-from mcparr.db import Database
+from mcparr.db import Database, DatabaseError
 from mcparr.kinds.base import Probe, ServiceKind
 from mcparr.logins import LoginLocks, credential_hmac, is_login_withheld, login_gate
-from mcparr.outbound.client import Response, ServiceClient, ServiceError
+from mcparr.outbound.client import LoginWithheld, Response, ServiceClient, ServiceError
 from mcparr.outbound.login import LoginForm, LoginGate, LoginRejected
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 
@@ -269,6 +272,124 @@ async def test_the_login_shares_the_deadline_of_the_read() -> None:
     assert raised.value.reason == "timed out"
 
 
+class SlowClose(httpx.AsyncByteStream):
+    """An answer whose connection takes ``seconds`` to close, as a real one can: a cancel can land
+    there, after the status has arrived."""
+
+    def __init__(self, seconds: float) -> None:
+        self.seconds = seconds
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield b""
+
+    async def aclose(self) -> None:
+        await anyio.sleep(self.seconds)
+
+
+async def test_a_login_cancelled_before_its_answer_waits_for_it_and_stores_a_rejection() -> None:
+    # #286: qBittorrent counts a failed login whether or not MCParr waits for the answer. A cancel
+    # that lands once the login is sent waits for it, so the rejection is stored, not lost.
+    arrived, release = anyio.Event(), anyio.Event()
+
+    async def held(_: httpx.Request) -> httpx.Response:
+        arrived.set()
+        await release.wait()
+        return httpx.Response(401)
+
+    store = Store()
+    c = ServiceClient(
+        "main", BASE, REQUESTS, transport=httpx.MockTransport(held), login=gate(store)
+    )
+    scope = anyio.CancelScope()
+
+    async def call() -> None:
+        with scope, contextlib.suppress(ServiceError):
+            await c.send("status")
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(call)
+        await arrived.wait()
+        scope.cancel()
+        await anyio.sleep(0.05)
+        release.set()
+    await c.aclose()
+    assert store.recorded == 1
+    net = Net()
+    again = client(net, gate(store))
+    with pytest.raises(LoginWithheld):
+        await again.send("status")
+    await again.aclose()
+    assert net.requests == []
+
+
+async def test_a_rejection_that_arrives_as_the_deadline_fires_is_stored() -> None:
+    # #286: the 401 has arrived, but the deadline fires while its connection closes. The login
+    # gets one more timeout past the call's deadline to finish its answer, so it is stored.
+    async def late(_: httpx.Request) -> httpx.Response:
+        await anyio.sleep(0.3)
+        return httpx.Response(401, stream=SlowClose(0.3))
+
+    store = Store()
+    c = ServiceClient(
+        "main",
+        BASE,
+        REQUESTS,
+        transport=httpx.MockTransport(late),
+        timeout=0.4,
+        deadline=0.4,
+        login=gate(store),
+    )
+    with pytest.raises(ServiceError) as raised:
+        await c.send("status")
+    await c.aclose()
+    assert raised.value.reason == "login rejected"
+    assert store.recorded == 1
+
+
+async def test_a_cancelled_login_with_no_answer_stores_nothing_and_ends_in_time() -> None:
+    # #286: as for a login that times out, no answer says nothing about the credential: nothing
+    # is stored and the next call logs in again. A cancel waits for the login only until the
+    # call's deadline and one more timeout have passed.
+    async def late(request: httpx.Request) -> httpx.Response:
+        await anyio.sleep(3)
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    store = Store()
+    c = ServiceClient(
+        "main",
+        BASE,
+        REQUESTS,
+        transport=httpx.MockTransport(late),
+        timeout=0.1,
+        deadline=0.2,
+        login=gate(store),
+    )
+    scope = anyio.CancelScope()
+    raised: list[ServiceError] = []
+
+    async def call() -> None:
+        with scope:
+            try:
+                await c.send("status")
+            except ServiceError as error:
+                raised.append(error)
+
+    start = anyio.current_time()
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(call)
+        await anyio.sleep(0.05)
+        scope.cancel()
+    assert anyio.current_time() - start < 1.5
+    await c.aclose()
+    assert [e.reason for e in raised] == ["timed out"]
+    assert store.recorded == 0
+    net = Net()
+    again = client(net, gate(store))
+    await again.send("status")
+    await again.aclose()
+    assert net.paths == ["/login", "/status"]
+
+
 # --- the stored rejections --------------------------------------------------------------------
 
 
@@ -462,3 +583,149 @@ def test_logins_with_one_credential_share_a_lock_whatever_the_instance_is_called
 
     assert lock("main", CREDENTIALS) is lock("renamed", dict(CREDENTIALS))
     assert lock("main", CREDENTIALS) is not lock("main", {**CREDENTIALS, "password": "x"})
+
+
+# --- one login at a time across processes (#286) ----------------------------------------------
+
+
+def a_process(
+    tmp_path: Path, transport: httpx.AsyncBaseTransport, *, deadline: float = 30.0
+) -> ServiceClient:
+    """A client as another MCParr process on the same data directory makes it: its own database
+    handle and its own locks, sharing only the database."""
+    credential_file = open_credential_file(tmp_path, create=True)
+    gate = login_gate(
+        kind(),
+        "main",
+        CREDENTIALS,
+        Database(tmp_path / "mcparr.db"),
+        credential_file,
+        LoginLocks(),
+    )
+    return ServiceClient(
+        "main",
+        BASE,
+        REQUESTS,
+        transport=transport,
+        timeout=min(deadline, 10.0),
+        deadline=deadline,
+        login=gate,
+    )
+
+
+def leases(tmp_path: Path) -> int:
+    with contextlib.closing(sqlite3.connect(tmp_path / "mcparr.db")) as conn:
+        (count,) = conn.execute("SELECT COUNT(*) FROM login_leases").fetchone()
+    return int(count)
+
+
+async def test_two_processes_send_one_login_at_a_time_with_one_credential(
+    tmp_path: Path,
+) -> None:
+    # #286: the server and a --stdio process each have their own locks. The lease in the shared
+    # database makes the second wait for the first's outcome, so it finds the rejection stored
+    # and sends no login of its own.
+    arrived, release = anyio.Event(), anyio.Event()
+    sent: list[str] = []
+
+    async def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.path)
+        if not arrived.is_set():
+            arrived.set()
+            await release.wait()
+        return httpx.Response(401)
+
+    transport = httpx.MockTransport(answer)
+    first, second = a_process(tmp_path, transport), a_process(tmp_path, transport)
+    errors: dict[str, ServiceError] = {}
+
+    async def call(name: str, c: ServiceClient) -> None:
+        try:
+            await c.send("status")
+        except ServiceError as error:
+            errors[name] = error
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(call, "first", first)
+        await arrived.wait()
+        tg.start_soon(call, "second", second)
+        await anyio.sleep(0.3)
+        assert sent == ["/login"]
+        release.set()
+    await first.aclose()
+    await second.aclose()
+    assert sent == ["/login"]
+    assert errors["first"].reason == "login rejected"
+    assert isinstance(errors["second"], LoginWithheld)
+    assert leases(tmp_path) == 0
+
+
+async def test_a_lease_left_by_a_crashed_process_ends_on_its_own(tmp_path: Path) -> None:
+    db = Database(tmp_path / "mcparr.db")
+    digest = credential_hmac(open_credential_file(tmp_path, create=True), CREDENTIALS)
+    assert db.take_login_lease(digest, "crashed", now=time.time(), seconds=0.3)
+    net = Net()
+    c = a_process(tmp_path, httpx.MockTransport(net))
+    await c.send("status")
+    await c.aclose()
+    assert net.paths == ["/login", "/status"]
+    assert leases(tmp_path) == 0
+
+
+async def test_a_call_waits_for_another_process_login_no_longer_than_its_deadline(
+    tmp_path: Path,
+) -> None:
+    db = Database(tmp_path / "mcparr.db")
+    digest = credential_hmac(open_credential_file(tmp_path, create=True), CREDENTIALS)
+    assert db.take_login_lease(digest, "other", now=time.time(), seconds=60)
+    net = Net()
+    c = a_process(tmp_path, httpx.MockTransport(net), deadline=0.2)
+    with pytest.raises(ServiceError) as raised:
+        await c.send("status")
+    await c.aclose()
+    assert raised.value.reason == "timed out"
+    assert net.requests == []
+    assert leases(tmp_path) == 1
+
+
+async def test_a_lease_that_cannot_be_released_keeps_the_login_outcome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # The lease then ends on its own; the caller still learns the login was rejected.
+    def broken(*_: object) -> None:
+        raise DatabaseError("database error: OperationalError SQLITE_BUSY")
+
+    monkeypatch.setattr(Database, "release_login_lease", broken)
+    c = a_process(tmp_path, httpx.MockTransport(Net(lambda _: httpx.Response(401))))
+    with (
+        caplog.at_level(logging.WARNING, logger="mcparr.logins"),
+        pytest.raises(ServiceError) as raised,
+    ):
+        await c.send("status")
+    await c.aclose()
+    assert raised.value.reason == "login rejected"
+    assert [r.getMessage() for r in caplog.records if r.name == "mcparr.logins"] == [
+        "instance main: the login lease could not be released; it ends on its own"
+    ]
+    assert leases(tmp_path) == 1
+
+
+async def test_a_retry_waits_for_another_process_login_rather_than_be_withheld(
+    tmp_path: Path,
+) -> None:
+    # The rejection a retry was confirmed to claim must not withhold it while it waits for the
+    # lease: once it holds it, it claims the rejection and sends its one login (#46, #286).
+    db = Database(tmp_path / "mcparr.db")
+    credential_file = open_credential_file(tmp_path, create=True)
+    digest = credential_hmac(credential_file, CREDENTIALS)
+    db.record_login_rejection("main", digest)
+    mark = db.login_rejection_mark()
+    assert db.take_login_lease(digest, "other", now=time.time(), seconds=0.3)
+    net = Net()
+    gate = login_gate(kind(), "main", CREDENTIALS, db, credential_file, LoginLocks(), retry=mark)
+    c = client(net, gate)
+    await c.send("status")
+    await c.aclose()
+    assert net.paths == ["/login", "/status"]
+    assert not db.is_login_rejected(digest)
+    assert leases(tmp_path) == 0

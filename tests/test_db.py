@@ -194,6 +194,38 @@ def test_several_processes_write_at_once(db: Database) -> None:
     assert len(db.logs_after(limit=10_000)) == 300
 
 
+def test_a_login_lease_has_one_holder_per_credential_until_released_or_expired(
+    db: Database,
+) -> None:
+    # #286: one login with a credential in flight at a time, across processes.
+    assert db.take_login_lease("hmac-a", "p1", now=100.0, seconds=60)
+    assert not db.take_login_lease("hmac-a", "p2", now=159.0, seconds=60)
+    assert db.take_login_lease("hmac-b", "p2", now=100.0, seconds=60)
+    # Its own holder renews it.
+    assert db.take_login_lease("hmac-a", "p1", now=110.0, seconds=60)
+    assert not db.take_login_lease("hmac-a", "p2", now=169.0, seconds=60)
+    # Only its holder releases it.
+    db.release_login_lease("hmac-a", "p2")
+    assert not db.take_login_lease("hmac-a", "p2", now=120.0, seconds=60)
+    db.release_login_lease("hmac-a", "p1")
+    assert db.take_login_lease("hmac-a", "p2", now=120.0, seconds=60)
+    # A holder that never releases it (a crash) holds it only until it expires.
+    assert not db.take_login_lease("hmac-a", "p3", now=179.9, seconds=60)
+    assert db.take_login_lease("hmac-a", "p3", now=180.0, seconds=60)
+
+
+def test_a_database_from_an_earlier_release_gains_the_login_leases(tmp_path: Path) -> None:
+    Database(tmp_path / "mcparr.db")
+    with sqlite3.connect(tmp_path / "mcparr.db") as conn:
+        conn.execute("DROP TABLE login_leases")
+    db = Database(tmp_path / "mcparr.db")
+    assert db.take_login_lease("hmac-a", "p1", now=100.0, seconds=60)
+    with sqlite3.connect(tmp_path / "mcparr.db") as conn:
+        version = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+    # No new schema version: a release before this one still opens the database.
+    assert version == ("2",)
+
+
 def test_bindings(db: Database) -> None:
     assert not db.is_bound("stored:main.api_key", "http://192.0.2.10:8989")
     db.confirm_binding("stored:main.api_key", "http://192.0.2.10:8989")

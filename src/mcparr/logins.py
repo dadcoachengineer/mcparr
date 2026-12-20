@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import logging
+import secrets
+import time
 from collections.abc import Mapping
 
 import anyio
 
 from mcparr.credentials import CredentialFile
-from mcparr.db import Database, LoginRetryClaim
+from mcparr.db import Database, DatabaseError, LoginRetryClaim
 from mcparr.kinds.base import ServiceKind
 from mcparr.outbound.login import LoginGate
 
@@ -54,10 +56,15 @@ def login_gate(
     login, the retry claims it (:meth:`Database.claim_login_retry`), once: a rejection stored
     since the mark, or another retry's claim made since, withholds it. The claimed rejections stay
     in place, and withhold the credential from every other caller, until the login succeeds; only
-    then are they cleared. A ban, an error, a cancel or a crash leaves them."""
+    then are they cleared. A ban, an error, a cancel or a crash leaves them.
+
+    The gate's lease, in the database and keyed by the credential like the lock, is held by one
+    process at a time (#286), so the server and a ``--stdio`` process never both send a login
+    with one credential before either has stored its outcome."""
     if kind.login is None or not kind.login.applies_to(credentials):
         return None
     digest = credential_hmac(credential_file, credentials)
+    holder = secrets.token_hex(16)
     mark = retry
     claimed: LoginRetryClaim | None = None
 
@@ -78,6 +85,18 @@ def login_gate(
             db.clear_login_rejection(digest, claimed.seq)
             _log.info("instance %s: the login was accepted; its rejection is cleared", instance)
 
+    def take_lease(seconds: float) -> bool:
+        return db.take_login_lease(digest, holder, now=time.time(), seconds=seconds)
+
+    def release_lease() -> None:
+        try:
+            db.release_login_lease(digest, holder)
+        except DatabaseError:
+            # The login's own outcome matters more to the caller: the lease ends on its own.
+            _log.warning(
+                "instance %s: the login lease could not be released; it ends on its own", instance
+            )
+
     return LoginGate(
         form=kind.login,
         credentials=dict(credentials),
@@ -85,6 +104,9 @@ def login_gate(
         record_rejection=lambda: db.record_login_rejection(instance, digest),
         lock=locks(digest),
         on_success=on_success,
+        take_lease=take_lease,
+        release_lease=release_lease,
+        rejected_meanwhile=lambda: retry is None and db.is_login_rejected(digest),
     )
 
 
