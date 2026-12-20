@@ -1387,3 +1387,15 @@ async def test_a_failure_after_the_config_is_written_keeps_both_values(
     runtime = site.runtime()
     assert runtime.credentials_for("renamed", site.db) == {"api_key": "fake-new-key-0005"}
     assert SECRET in runtime.held_values()
+
+
+async def test_a_test_refused_as_over_the_limit_frees_its_slot(site: Site) -> None:
+    site.state.tests = auth.RateLimiter(per_client=1, overall=100, window_seconds=600)
+    site.state.test_slots = InstanceTestSlots(1)
+    body = {"instance": arr(), "password": PASSWORD}
+    async with site.client() as c:
+        ok = await c.post("/api/v1/instances/test", json=body)
+        refused = [await c.post("/api/v1/instances/test", json=body) for _ in range(3)]
+    assert ok.json()["state"] == "ok"
+    assert {r.json()["error"] for r in refused} == {"too many tests; try again later"}
+    assert site.state.test_slots.take()
