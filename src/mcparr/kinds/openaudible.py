@@ -18,10 +18,9 @@ download links. MCParr never reads it. If the administrator names it, only its m
 read: the last time OpenAudible saved its library. A file that cannot be read does not fail the
 call: ``library_saved`` is null and ``library_error`` names the error's type.
 
-The log's messages hold the Audible account name, a device id, a sync token and decryption keys,
-and titles and paths, beside what MCParr wants. So MCParr reads only records of the kinds below,
-each by its class, method and a pattern for the whole message, and returns their fields, never a
-message:
+The log's messages hold the Audible account name, a device id and a sync token, and titles and
+paths, beside what MCParr wants. So MCParr reads only records of the kinds below, each by its
+class, method and a pattern for the whole message, and returns their fields, never a message:
 OpenAudible's start (its version), a library scan's results, a library save, a download or
 conversion finished (its title, redacted and fenced, and the queue's counts), and a queue
 drained. A record at WARNING or above is returned by its level, class and method only: no such
