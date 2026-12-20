@@ -7,12 +7,12 @@ MCParr from another machine, and the command line.
 ## The container image
 
 Each release is published as `ghcr.io/dadcoachengineer/mcparr`, for `linux/amd64` and
-`linux/arm64`. It's tagged with its version (`0.4.1`), its minor version (`0.4`, which moves to that
+`linux/arm64`. It's tagged with its version (`0.4.2`), its minor version (`0.4`, which moves to that
 minor version's newest release) and `latest`. Each image carries a signed build provenance
 attestation, which the GitHub CLI checks:
 
 ```sh
-gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.4.1 --owner dadcoachengineer
+gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.4.2 --owner dadcoachengineer
 ```
 
 **Upgrading.** A minor-version tag never moves to the next minor version: to go from 0.3 to 0.4,
@@ -20,9 +20,12 @@ change the tag. Release 0.4.0 uses the data directory of 0.3.0 as it is. Release
 0.4.0 and adds a `seq` column to its table of rejected logins in place, keeping the schema version.
 0.4.0 can still use the database afterwards: it names the columns it writes and never reads the new
 one. It refuses a `config.yaml` in which a Tdarr instance sets `time_zone`, new in 0.4.1, so remove
-that option before going back. Upgrade every MCParr process that shares a data directory, the server
-and any `--stdio` process, together: an older one stores rejected logins that a newer one's retry
-can't tell apart from earlier ones.
+that option before going back. Release 0.4.2 opens the data directory of 0.4.1 and adds a table of
+login leases when it opens the database, keeping the schema version. 0.4.1 can still use the
+database afterwards and ignores that table, and 0.4.2 adds no configuration options. Upgrade every
+MCParr process that shares a data directory, the server and any `--stdio` process, together: an
+older one stores rejected logins that a newer one's retry can't tell apart from earlier ones, and it
+takes no lease before a login, so it can log in at the same instant as a newer one.
 
 **What's in it.** The image runs `mcparr` as user `10001`, not root, on the official
 `python:3.13-slim` base. It keeps its data in the volume `/config`, listens on every IPv4 address of
