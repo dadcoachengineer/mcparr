@@ -535,10 +535,10 @@ function InstanceEditor({
           />
           Enabled
         </label>
-        {kind.alternatives.length > 0 && (
+        {(kind.alternatives ?? []).length > 0 && (
           <p className="hint">
             Give one credential:{" "}
-            {kind.alternatives
+            {(kind.alternatives ?? [])
               .map((parts) => parts.map((name) => partLabel(kind, name)).join(" and "))
               .join(", or ")}
             .
