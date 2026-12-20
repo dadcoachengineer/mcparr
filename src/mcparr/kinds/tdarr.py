@@ -14,11 +14,13 @@ can call every endpoint, so only the request list keeps MCParr to reads (R1, R2)
 - ``GET /api/v2/status``: the server's version. It needs no key, so the probe then sends
   ``GET /api/v2/get-nodes``, which does, to check the key.
 - ``GET /api/v2/get-nodes``: the connected nodes, keyed by node id, each with its worker limits
-  and its workers. Tdarr lists only connected nodes: a node that is not listed is offline.
-  Node addresses, the node's ``config`` and process ids are never read into a result, and of a
-  worker's file only its name is kept.
+  and its workers, and its schedule (worker limits by hour) and whether that is on. Tdarr lists
+  only connected nodes: a node that is not listed is offline. Node addresses, the node's
+  ``config`` and process ids are never read into a result, and of a worker's file only its name
+  is kept.
 - ``POST /api/v2/cruddb`` with ``data.collection`` pinned to ``LibrarySettingsJSONDB`` and
-  ``data.mode`` to ``getAll``: the libraries, of which only the id and the name are kept; or with
+  ``data.mode`` to ``getAll``: the libraries, of which only the id, the name, the Process Library
+  setting and the schedule (the hours in which workers take its files) are kept; or with
   ``data.collection`` pinned to ``FileJSONDB``, ``data.mode`` to ``getById`` and only
   ``data.docID`` free: one file's record, by its path (``tdarr_file``, and the check that a
   suspect's file is still there). No other collection or mode can be sent: ``cruddb`` also
@@ -58,14 +60,15 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Any, Final
+from typing import Annotated, Any, Final
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import anyio
-from pydantic import Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
@@ -81,7 +84,6 @@ from mcparr.kinds.common import (
     text,
     word,
 )
-from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ResponseTooLarge, ServiceClient, ServiceError
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety.fence import fence, one_line
@@ -99,11 +101,44 @@ from mcparr.tools.registry import (
 
 KIND: Final = "tdarr"
 
+
+def _zone_name(value: str | None) -> str | None:
+    """An IANA time zone this system knows, such as ``America/Chicago`` (#268)."""
+    if value is None:
+        return None
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        raise ValueError(
+            "not a time zone this system knows: give an IANA name such as America/Chicago"
+        ) from None
+    return value
+
+
+class Options(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    time_zone: Annotated[
+        str | None,
+        Field(
+            min_length=1,
+            max_length=64,
+            pattern=r"^[A-Za-z0-9_+-]{1,32}(?:/[A-Za-z0-9_+-]{1,32}){0,2}$",
+            title="Time zone",
+            description=(
+                "IANA name such as America/Chicago; the zone Tdarr's server clock uses. Without "
+                "it, tdarr_queue and tdarr_nodes cannot tell which hour of a schedule is now"
+            ),
+        ),
+        AfterValidator(_zone_name),
+    ] = None
+
+
 SCHEMA: Final = KindSchema(
     name=KIND,
     credential_parts=frozenset({"api_key"}),
     required_parts=frozenset(),
-    options=NoOptions,
+    options=Options,
 )
 
 REQUESTS: Final = RequestList(
@@ -315,6 +350,308 @@ def _file_name(value: object) -> str | None:
     return text(KIND, "worker.file", re.split(r"[/\\]", scrub_held(value))[-1])
 
 
+# --- schedules (#268)
+#
+# A library's schedule is 168 hour slots, each named "<Day>:<HH>-<HH+1>" (from "Sun:00-01") and on
+# when "checked"; a node's is 24, each named "<HH>-<HH+1>" with a worker limit per type, used while
+# the node's "scheduleEnabled" is on (one installation's field read, #268). A slot is found by its
+# name, never by its place in the list, and a schedule not in exactly this shape is not reported.
+# Tdarr reads the hours by its server's clock, whose time zone no read-only answer gives: it is
+# the instance's time_zone option, and without it which hour is now is unknown.
+
+DAYS: Final = ("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+_LIBRARY_SLOT: Final = re.compile(r"(Sun|Mon|Tue|Wed|Thu|Fri|Sat):([01][0-9]|2[0-3])-([0-9]{2})")
+_NODE_SLOT: Final = re.compile(r"([01][0-9]|2[0-3])-([0-9]{2})")
+WEEK_HOURS: Final = 7 * 24
+# Every zone's offset from UTC is a whole number of quarter hours, so an hour of the server's
+# clock always starts at a quarter hour in UTC; a week and a day of them covers any change.
+_STEP: Final = timedelta(minutes=15)
+_STEPS: Final = 8 * 24 * 4
+LIBRARY_SCHEDULE_UNREADABLE: Final = (
+    "Tdarr's schedule for this library is missing or not in the expected shape, so it is not "
+    "reported"
+)
+NODE_SCHEDULE_UNREADABLE: Final = (
+    "Tdarr's schedule for this node is missing or not in the expected shape, so it is not reported"
+)
+NODE_ZONE_UNKNOWN: Final = (
+    "which of its hours is now is unknown until the instance's time_zone is set"
+)
+ZONE_UNKNOWN: Final = "whether this hour is on is unknown until the instance's time_zone is set"
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+@dataclass(frozen=True)
+class Clock:
+    """Now, and the zone of Tdarr's server clock when the instance's options give one."""
+
+    now: datetime
+    zone: ZoneInfo | None
+
+    @property
+    def zone_name(self) -> str | None:
+        return None if self.zone is None else self.zone.key
+
+    def next_change[T](self, key: Callable[[datetime], T]) -> tuple[datetime, T] | None:
+        """The first time, by the server's clock, when ``key`` of that time differs from now's,
+        and its ``key`` then; None when it does not within the next week, or the zone is unknown.
+        """
+        if self.zone is None:
+            return None
+        current = key(self.now.astimezone(self.zone))
+        moment = self.now.replace(minute=self.now.minute // 15 * 15, second=0, microsecond=0)
+        for _ in range(_STEPS):
+            moment += _STEP
+            local = moment.astimezone(self.zone)
+            if (found := key(local)) != current:
+                return local, found
+        return None
+
+
+def _clock(context: ToolContext, instance: str) -> Clock:
+    options = context.options(instance)
+    zone = options.time_zone if isinstance(options, Options) else None
+    return Clock(now=_now(), zone=None if zone is None else ZoneInfo(zone))
+
+
+def _week_slot(local: datetime) -> int:
+    """A time's slot in a library's schedule: 0 is Sunday 00:00-01:00, as Tdarr's list starts."""
+    return (local.weekday() + 1) % 7 * 24 + local.hour
+
+
+def _hours(start: int, end: int) -> str:
+    return f"{start:02d}:00-{end:02d}:00"
+
+
+def _day_time(local: datetime) -> str:
+    return f"{DAYS[(local.weekday() + 1) % 7]} {local:%H:%M}"
+
+
+def _library_slots(value: object) -> tuple[bool, ...] | None:
+    """A library's 168 slots, on or off, from Sunday 00:00; None unless every slot is named once."""
+    if not isinstance(value, list) or len(value) != WEEK_HOURS:
+        return None
+    slots: dict[int, bool] = {}
+    for entry in value:
+        name = entry.get("_id") if isinstance(entry, dict) else None
+        found = _LIBRARY_SLOT.fullmatch(name) if isinstance(name, str) else None
+        checked = entry.get("checked") if isinstance(entry, dict) else None
+        if found is None or not isinstance(checked, bool):
+            return None
+        hour = int(found[2])
+        index = DAYS.index(found[1]) * 24 + hour
+        if int(found[3]) != hour + 1 or index in slots:
+            return None
+        slots[index] = checked
+    return tuple(slots[index] for index in range(WEEK_HOURS))
+
+
+def _off_ranges(day: tuple[bool, ...]) -> list[str]:
+    """One day's hours that are off, as ranges such as 17:00-23:00."""
+    ranges: list[str] = []
+    hour = 0
+    while hour < 24:
+        if day[hour]:
+            hour += 1
+            continue
+        end = hour
+        while end < 24 and not day[end]:
+            end += 1
+        ranges.append(_hours(hour, end))
+        hour = end
+    return ranges
+
+
+class LibrarySchedule(ToolItem):
+    time_zone: str | None = Field(
+        description="The instance's time_zone option, the zone of Tdarr's server clock; null "
+        "when it is not set, and then which hour is now is unknown"
+    )
+    off_slots: int = Field(
+        description="How many of the week's 168 hours are outside this library's schedule: in "
+        "them Tdarr's workers take none of its files"
+    )
+    off_hours: list[str] = Field(
+        description="Those hours by Tdarr's server clock, as each day's ranges, such as "
+        "Mon 17:00-23:00"
+    )
+    every_day: list[str] | None = Field(
+        description="The off ranges, such as 17:00-23:00, when every day has the same ones; "
+        "otherwise null"
+    )
+    on_now: bool | None = Field(
+        description="Whether this hour is in the schedule; null when the time zone is unknown"
+    )
+    slot_now: str | None = Field(
+        description="This hour by Tdarr's server clock, such as Mon 17:00-18:00"
+    )
+    next_change: str | None = Field(
+        description="When on_now next flips, by Tdarr's server clock (ISO 8601 with its offset); "
+        "null when it never does or the time zone is unknown"
+    )
+    next_change_utc: str | None = Field(description="The same time in UTC")
+
+
+def _library_schedule(slots: tuple[bool, ...], clock: Clock) -> LibrarySchedule:
+    days = [_off_ranges(slots[day * 24 : day * 24 + 24]) for day in range(7)]
+    on_now = slot_now = None
+    change = None
+    if clock.zone is not None:
+        local = clock.now.astimezone(clock.zone)
+        on_now = slots[_week_slot(local)]
+        slot_now = f"{DAYS[_week_slot(local) // 24]} {_hours(local.hour, local.hour + 1)}"
+        change = clock.next_change(lambda moment: slots[_week_slot(moment)])
+    return LibrarySchedule(
+        time_zone=clock.zone_name,
+        off_slots=slots.count(False),
+        off_hours=[f"{DAYS[day]} {hours}" for day in range(7) for hours in days[day]],
+        every_day=days[0] if all(day == days[0] for day in days) else None,
+        on_now=on_now,
+        slot_now=slot_now,
+        next_change=None if change is None else change[0].isoformat(),
+        next_change_utc=None if change is None else _iso(change[0].timestamp()),
+    )
+
+
+def _schedule_text(schedule: LibrarySchedule | None, note: str | None) -> str:
+    """A library's schedule, for its line in the queue's text: nothing when it is always on."""
+    if schedule is None:
+        return "; schedule not readable" if note else ""
+    if schedule.off_slots == 0:
+        return ""
+    if schedule.off_slots == WEEK_HOURS:
+        return "; outside its schedule all week"
+    if schedule.every_day is not None:
+        off = f"{', '.join(schedule.every_day)} every day"
+    else:
+        off = ", ".join(schedule.off_hours)
+    if schedule.on_now is None:
+        return f"; schedule off {off}"
+    state = "in its schedule now" if schedule.on_now else "outside its schedule now"
+    if schedule.next_change is not None and schedule.next_change_utc is not None:
+        local = datetime.fromisoformat(schedule.next_change)
+        utc = datetime.fromisoformat(schedule.next_change_utc)
+        state += f" until {_day_time(local)} ({_day_time(utc)} UTC)"
+    return f"; {state}; schedule off {off}"
+
+
+class WorkerLimit(ToolItem):
+    type: str = Field(description="transcodecpu, transcodegpu, healthcheckcpu or healthcheckgpu")
+    limit: int
+
+
+class ScheduleBlock(ToolItem):
+    hours: str = Field(description="Hours by Tdarr's server clock, such as 17:00-23:00")
+    limits: list[WorkerLimit]
+
+
+class NodeSchedule(ToolItem):
+    time_zone: str | None = Field(
+        description="The instance's time_zone option, the zone of Tdarr's server clock; null "
+        "when it is not set, and then which hour is now is unknown"
+    )
+    blocks: list[ScheduleBlock] = Field(
+        description="The schedule's worker limits through the day, hours with the same limits "
+        "together"
+    )
+    slot_now: str | None = Field(
+        description="This hour by Tdarr's server clock, such as 17:00-18:00"
+    )
+    limits_now: list[WorkerLimit] | None = Field(
+        description="The schedule's limits for this hour; null when the time zone is unknown. "
+        "Tdarr's current worker limits are in workers"
+    )
+    next_change: str | None = Field(
+        description="When the schedule's limits next change, by Tdarr's server clock (ISO 8601 "
+        "with its offset); null when they never do or the time zone is unknown"
+    )
+    next_change_utc: str | None = Field(description="The same time in UTC")
+    limits_next: list[WorkerLimit] | None = Field(description="The limits from then")
+
+
+type _Limits = tuple[int, ...]
+
+
+def _node_slots(value: object) -> tuple[_Limits, ...] | None:
+    """A node's 24 slots, each its limit per worker type (in WORKER_TYPES' order), from 00:00;
+    None unless every slot is named once with a limit for every type."""
+    if not isinstance(value, list) or len(value) != 24:
+        return None
+    slots: dict[int, _Limits] = {}
+    for entry in value:
+        if not isinstance(entry, dict):
+            return None
+        name = entry.get("_id")
+        found = _NODE_SLOT.fullmatch(name) if isinstance(name, str) else None
+        limits = tuple(_count(entry.get(kind)) for kind in WORKER_TYPES)
+        if found is None or None in limits:
+            return None
+        hour = int(found[1])
+        if int(found[2]) != hour + 1 or hour in slots:
+            return None
+        slots[hour] = tuple(limit for limit in limits if limit is not None)
+    return tuple(slots[hour] for hour in range(24))
+
+
+def _limits(limits: _Limits) -> list[WorkerLimit]:
+    return [
+        WorkerLimit(type=kind, limit=limit)
+        for kind, limit in zip(WORKER_TYPES, limits, strict=True)
+    ]
+
+
+def _node_schedule(slots: tuple[_Limits, ...], clock: Clock) -> NodeSchedule:
+    blocks: list[ScheduleBlock] = []
+    start = 0
+    for hour in range(1, 25):
+        if hour == 24 or slots[hour] != slots[start]:
+            blocks.append(ScheduleBlock(hours=_hours(start, hour), limits=_limits(slots[start])))
+            start = hour
+    slot_now = limits_now = None
+    change = None
+    if clock.zone is not None:
+        hour = clock.now.astimezone(clock.zone).hour
+        slot_now = _hours(hour, hour + 1)
+        limits_now = _limits(slots[hour])
+        change = clock.next_change(lambda moment: slots[moment.hour])
+    return NodeSchedule(
+        time_zone=clock.zone_name,
+        blocks=blocks,
+        slot_now=slot_now,
+        limits_now=limits_now,
+        next_change=None if change is None else change[0].isoformat(),
+        next_change_utc=None if change is None else _iso(change[0].timestamp()),
+        limits_next=None if change is None else _limits(change[1]),
+    )
+
+
+def _limits_text(limits: list[WorkerLimit]) -> str:
+    return ", ".join(f"{limit.type} {limit.limit}" for limit in limits)
+
+
+def _node_schedule_text(
+    enabled: bool | None, schedule: NodeSchedule | None, note: str | None
+) -> list[str]:
+    """A node's schedule, as a line under the node in the text: none when it is off."""
+    if enabled is not True:
+        return []
+    if schedule is None:
+        return ["  schedule on, not readable"] if note else []
+    if schedule.limits_now is None:
+        return [f"  schedule on: {NODE_ZONE_UNKNOWN}"]
+    line = (
+        f"  schedule on: now ({schedule.slot_now} server time) {_limits_text(schedule.limits_now)}"
+    )
+    if schedule.next_change is not None and schedule.next_change_utc is not None:
+        local = datetime.fromisoformat(schedule.next_change)
+        utc = datetime.fromisoformat(schedule.next_change_utc)
+        line += f", until {local:%H:%M} ({utc:%H:%M} UTC)"
+    return [line]
+
+
 # --- nodes
 
 
@@ -345,6 +682,13 @@ class Node(ToolItem):
     workers: list[WorkerCount]
     jobs: list[Job]
     jobs_truncated: bool
+    schedule_enabled: bool | None = Field(
+        description="Whether the node's schedule (its worker limits by hour) is on"
+    )
+    schedule: NodeSchedule | None = Field(
+        description="The node's schedule, while it is on; null when it is off or not readable"
+    )
+    schedule_note: str | None = Field(description="Why a schedule that is on is not reported")
 
 
 class Nodes(ToolOutput):
@@ -361,6 +705,9 @@ class Nodes(ToolOutput):
             busy = ", ".join(f"{w.type} {w.active}/{w.limit}" for w in node.workers)
             state = " (paused)" if node.paused else ""
             lines.append(f"{node.name or node.node_id or 'node'}{state}: {busy}")
+            lines.extend(
+                _node_schedule_text(node.schedule_enabled, node.schedule, node.schedule_note)
+            )
             lines.extend(
                 f"  {j.job_type or 'job'} {j.percentage}% {j.file or ''}" for j in node.jobs
             )
@@ -394,9 +741,11 @@ def _job(worker: dict[str, Any]) -> Job:
     )
 
 
-def _node(node: dict[str, Any]) -> Node:
+def _node(node: dict[str, Any], clock: Clock) -> Node:
     busy = _busy_workers(node)
     limits = _obj(node.get("workerLimits"))
+    enabled = flag(node.get("scheduleEnabled"))
+    slots = _node_slots(node.get("schedule")) if enabled else None
     return Node(
         node_id=_id(node.get("_id")),
         name=text(KIND, "node.name", node.get("nodeName"), max_length=100),
@@ -412,6 +761,9 @@ def _node(node: dict[str, Any]) -> Node:
         ],
         jobs=[_job(w) for w in busy[:MAX_JOBS]],
         jobs_truncated=len(busy) > MAX_JOBS,
+        schedule_enabled=enabled,
+        schedule=None if slots is None else _node_schedule(slots, clock),
+        schedule_note=NODE_SCHEDULE_UNREADABLE if enabled and slots is None else None,
     )
 
 
@@ -427,9 +779,10 @@ async def nodes(context: ToolContext, arguments: InstanceInput) -> Nodes:
         found = await _read_nodes(client)
     finally:
         await client.aclose()
+    clock = _clock(context, instance)
     return Nodes(
         instance=instance,
-        nodes=[_node(node) for node in found[:MAX_NODES]],
+        nodes=[_node(node, clock) for node in found[:MAX_NODES]],
         total=len(found),
         truncated=len(found) > MAX_NODES,
     )
@@ -451,6 +804,18 @@ class LibraryInput(InstanceInput):
 class Library(ToolItem):
     library_id: str
     name: str | None
+    process_library: bool | None = None
+    slots: tuple[bool, ...] | None = None
+
+
+def _library(library_id: str, entry: dict[str, Any]) -> Library:
+    """A library's id, name, Process Library setting and schedule, of all its settings."""
+    return Library(
+        library_id=library_id,
+        name=text(KIND, "library.name", entry.get("name")),
+        process_library=flag(entry.get("processLibrary")),
+        slots=_library_slots(entry.get("schedule")),
+    )
 
 
 async def _libraries(client: ServiceClient, wanted: str | None) -> list[Library]:
@@ -460,7 +825,7 @@ async def _libraries(client: ServiceClient, wanted: str | None) -> list[Library]
     for entry in answer:
         if isinstance(entry, dict) and (library_id := _id(entry.get("_id"))) is not None:
             raw = entry.get("name")
-            library = Library(library_id=library_id, name=text(KIND, "library.name", raw))
+            library = _library(library_id, entry)
             found.append((library, raw))
     if wanted is None:
         return [library for library, _ in found]
@@ -554,6 +919,14 @@ class LibraryQueue(ToolItem):
     files: int | None
     transcode: Statuses
     health_check: Statuses
+    process_library: bool | None = Field(
+        description="Tdarr's Process Library setting: while it is off, Tdarr's workers take "
+        "none of this library's files"
+    )
+    schedule: LibrarySchedule | None = Field(
+        description="The library's schedule: the hours in which Tdarr's workers take its files"
+    )
+    schedule_note: str | None = Field(description="Why the schedule is not reported")
 
 
 class Processing(ToolItem):
@@ -580,8 +953,18 @@ class Queue(ToolOutput):
             f"{q.name or q.library_id}: transcode {q.transcode.queued} queued, "
             f"{q.transcode.error} failed; health check {q.health_check.queued} queued, "
             f"{q.health_check.error} failed"
+            + ("; Process Library off" if q.process_library is False else "")
+            + _schedule_text(q.schedule, q.schedule_note)
             for q in self.libraries
         )
+        timed = [q.schedule for q in self.libraries if q.schedule and q.schedule.off_slots > 0]
+        if timed:
+            zone = timed[0].time_zone
+            lines.append(
+                f"Schedule times are Tdarr's server clock ({zone})"
+                if zone
+                else f"Schedule times are Tdarr's server clock: {ZONE_UNKNOWN}"
+            )
         return "\n".join(lines)
 
 
@@ -622,6 +1005,7 @@ def _processing(found: list[dict[str, Any]]) -> Processing:
 
 async def queue(context: ToolContext, arguments: LibraryInput) -> Queue:
     found = await _read(context, arguments, with_nodes=True)
+    clock = _clock(context, found.instance)
     return Queue(
         instance=found.instance,
         libraries=[
@@ -631,6 +1015,9 @@ async def queue(context: ToolContext, arguments: LibraryInput) -> Queue:
                 files=_count(pies.get("totalFiles")),
                 transcode=_statuses(_section(pies.get("status"), "transcode"), _TRANSCODE_NAMES),
                 health_check=_statuses(_section(pies.get("status"), "healthcheck"), _HEALTH_NAMES),
+                process_library=library.process_library,
+                schedule=None if library.slots is None else _library_schedule(library.slots, clock),
+                schedule_note=LIBRARY_SCHEDULE_UNREADABLE if library.slots is None else None,
             )
             for library, pies in found.stats
         ],
@@ -1932,7 +2319,9 @@ TOOLS: Final = (
         title="Tdarr nodes",
         description="Tdarr's connected nodes (a node not listed is offline): each one's name, "
         "version, whether it is paused, its workers by type (limit and active), and the jobs "
-        "running now, with the file's name, progress and time left.",
+        "running now, with the file's name, progress and time left; and whether its schedule "
+        "(worker limits by hour) is on, with the schedule's limits now and when they next "
+        "change, by Tdarr's server clock and in UTC, when the instance's time_zone is set.",
         service=KIND,
         input_model=InstanceInput,
         output_model=Nodes,
@@ -1943,8 +2332,10 @@ TOOLS: Final = (
         name="tdarr_queue",
         title="Tdarr queue",
         description="Per Tdarr library, the files queued, held, failed and cancelled, for "
-        "transcode and for health check; and how many files the connected nodes are working on "
-        "now.",
+        "transcode and for health check, whether Process Library is on, and its schedule's off "
+        "hours (when it is on now and when that next changes, by Tdarr's server clock and in "
+        "UTC, when the instance's time_zone is set); and how many files the connected nodes are "
+        "working on now.",
         service=KIND,
         input_model=LibraryInput,
         output_model=Queue,

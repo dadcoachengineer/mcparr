@@ -49,6 +49,8 @@ The Instances page edits `config.yaml` and the credential file for you.
   confirmed yet. The password you give for a Test also covers a Save of the same addresses and
   credentials, from the same browser, within five minutes.
   Wrong passwords count as failed logins.
+- Some apps have options below their credentials, such as a folder to read or the time zone of
+  Tdarr's server clock. [Services](services.md) says what each one is for.
 - **Show advanced** (remembered in the browser) lets you choose where each credential comes from:
   stored by MCParr, an environment variable, a file, or not set. The basic form shows one field per
   credential. Either way, `config.yaml` accepts every source.
