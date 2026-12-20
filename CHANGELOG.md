@@ -30,41 +30,52 @@ heading to the next, as the notes of that version's GitHub Release.
   characters is masked to the end of the run it ends in, and a run that goes on from a masked
   address to another `@` is masked with it to the end of that run, so `a@example.com@2026-01-01`
   shows no date ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
-- **A rejected qBittorrent login can be tried again:** a 401 from a reverse proxy or a failed
-  host check withheld the credential until you changed it. Once you've fixed the cause, **Send one
-  login again** under the instance's Test result sends one login, with your password. The
-  rejection is cleared only if that login succeeds: a rejection, a ban, an error or a cut-off
-  retry leaves the credential withheld. Two retries sent at once send one login, unless the
-  first succeeds: then the second logs in too, with the password that just worked. A retry sent
-  while another's login is still unanswered is withheld if that login is rejected, sends its own
-  if that login ends with a ban, an error or no answer, and logs in too if it succeeds.
-  Upgrade every MCParr process that shares a data directory (the server and any `--stdio`
-  processes) together: an older one stores rejections that a retry can't tell apart from earlier
-  ones
+
+## 0.4.1
+
+A patch release. A qBittorrent login that was rejected can be tried again from Test, Tdarr's
+schedules explain an idle queue, and a credential value shorter than 5 characters gets a health
+warning. The rest are fixes, for Kometa, Recyclarr, Tdarr, Seerr, Calibre-Web, OpenAudible and
+the web interface among others, and clearer notes. Release 0.4.1 opens the data directory of 0.4.0
+and adds a column to its table of rejected logins in place. 0.4.0 can still use the database
+afterwards, but not a configuration in which a Tdarr instance sets the new `time_zone` option.
+Upgrade every MCParr process that shares a data directory, the server and any `--stdio` process,
+together. The image's minor-version tag stays `0.4`.
+
+- **A rejected qBittorrent login can be tried again:** a 401 from a reverse proxy or a failed host
+  check withheld the credential until you changed it. Once you've fixed the cause, **Send one login
+  again** under the instance's Test result sends one login, once you confirm with your MCParr
+  password. The rejection is cleared only if that login succeeds: a rejection, a ban, an error or a
+  cut-off retry leaves the credential withheld. Two retries sent at once send one login, unless the
+  first succeeds: then the second logs in too, with the credential that just worked. A retry sent
+  while another's login is still unanswered is withheld if that login is rejected, sends its own if
+  that login ends with a ban, an error or no answer, and logs in too if it succeeds
   ([#46](https://github.com/dadcoachengineer/mcparr/issues/46)).
-- **Kometa: a Report Error of several lines is a failed report too:** when the message of a
-  `Report Error` just before `kometa_last_run`'s footer ran to several lines, its later lines could
-  pose as a summary and be read as the run's counts. The records of that message are now read
-  together, so the run sets `report_failed` and reads no counts. A message that runs past the
-  start of the 2 MiB read is reported the same way
-  ([#271](https://github.com/dadcoachengineer/mcparr/issues/271)).
-- **The container docs show the hardening options:** the README's compose example and the install
-  notes add `no-new-privileges` and a read-only root filesystem, with a `docker run` form. MCParr writes
-  nothing outside `/config`. `scripts/smoke_container.sh IMAGE hardened`
-  checks this in CI ([#84](https://github.com/dadcoachengineer/mcparr/issues/84)).
-- **OpenAudible: an unreadable `books.json` no longer fails `openaudible_status`:** `library_saved`
-  is null and the new `library_error` names the error's type, never the path
-  ([#250](https://github.com/dadcoachengineer/mcparr/issues/250)).
+- **Tdarr schedules explain an idle queue:** `tdarr_queue` gives each library's Process Library
+  setting and the hours its schedule is off, and `tdarr_nodes` whether each node's schedule is on
+  and its worker limits by hour. Set the new `time_zone` option on a Tdarr instance (an IANA name
+  such as `America/Chicago`, the zone of Tdarr's server clock) and both also say what applies now
+  and when it next changes, by the server's clock and in UTC. Without it, which hour is now is
+  reported as unknown ([#268](https://github.com/dadcoachengineer/mcparr/issues/268)).
 - **A health warning for a short credential value:** an instance that holds a value shorter than
   5 characters, such as a 4-digit PIN, now gets a warning on System, Status and in `stack_health`
   naming the instance, never the value. Such a value is masked wherever it stands on its own,
   which can blank out ordinary words in tool results, a year for one. An old value still held
   after a change gets its own warning, with the date it is held until
   ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)).
-- **Tdarr request bodies are checked as strict UTF-8:** a JSON body with a byte order mark, in
-  UTF-16 or UTF-32, or not valid UTF-8 is refused before it is sent, as any other malformed body
-  is. The bodies MCParr builds are plain ASCII, so no request changes
-  ([#4](https://github.com/dadcoachengineer/mcparr/issues/4)).
+- **Kometa: a failed report no longer reads as a clean run:** when the last record before
+  `kometa_last_run`'s footer is a `Report Error`, Kometa failed while writing its summaries, and
+  text in an error message can pose as a summary. The run now sets `report_failed`, reads no
+  counts and says so, where it used to show 0 warnings and 0 errors. When `meta.log` is missing,
+  as between a run's rollover and its first record, the call reads the previous log and sets
+  `log_missing` instead of failing; a missing logs folder is still an error
+  ([#50](https://github.com/dadcoachengineer/mcparr/issues/50)).
+- **Kometa: a Report Error of several lines is a failed report too:** when the message of a
+  `Report Error` just before `kometa_last_run`'s footer ran to several lines, its later lines could
+  pose as a summary and be read as the run's counts. The records of that message are now read
+  together, so the run sets `report_failed` and reads no counts. A message that runs past the
+  start of the 2 MiB read is reported the same way
+  ([#271](https://github.com/dadcoachengineer/mcparr/issues/271)).
 - **Recyclarr: a v9 job's problems are counted more exactly:** a failed job's results (`stopped
   with`, `Planning outcome`, `completed with fault`) now count, and so does every unscoped
   `Unexpected sync fault` record of the job, including one logged before an instance's
@@ -73,20 +84,6 @@ heading to the next, as the notes of that version's GitHub Release.
   record such as a request log no longer counts as the job's, and each fault counts once.
   `warnings` and `errors` can differ from before
   ([#52](https://github.com/dadcoachengineer/mcparr/issues/52)).
-- **Clearer database errors, and a call that fails is no longer logged as cancelled:** a file
-  that is not a database is named by its SQLite code, a path with a NUL byte is a database error,
-  and a tool call that fails outside its run is recorded as an error, not cancelled
-  ([#7](https://github.com/dadcoachengineer/mcparr/issues/7),
-  [#9](https://github.com/dadcoachengineer/mcparr/issues/9)).
-- **Screenshots in the README:** the Instances, Tools and Activity pages of the web interface, on
-  example data.
-- **A link-preview card for mcparr.com:** a shared link to the site now shows "Ask your AI
-  assistant why a show never made it to Plex" instead of a screenshot too small to read.
-- **The README explains the tool count:** your assistant sees an app's tools once you add an
-  enabled instance of it, so a server with no apps connected, as a directory scans it, lists 2 of
-  the 62 ([#259](https://github.com/dadcoachengineer/mcparr/issues/259)).
-- **The README links MCParr's listings:** its page on Glama, with a score badge, and its entry in
-  the official MCP Registry, where 0.4.0 is published as `io.github.dadcoachengineer/mcparr`.
 - **Tdarr: a library name several libraries share is refused:** `library=<name>` on
   `tdarr_queue` and `tdarr_stats` read the first of them without saying so. It now lists their ids,
   so you can give an id instead, and an exact id is matched before any name. In `tdarr_nodes`'
@@ -95,12 +92,28 @@ heading to the next, as the notes of that version's GitHub Release.
 - **`tdarr_failed` answers when Tdarr is slow:** instead of timing out, it returns the files it
   read, and counts those whose job reports it had no time to read in `reports_unavailable`
   ([#65](https://github.com/dadcoachengineer/mcparr/issues/65)).
-- **Tdarr schedules explain an idle queue:** `tdarr_queue` gives each library's Process Library
-  setting and the hours its schedule is off, and `tdarr_nodes` whether each node's schedule is on
-  and its worker limits by hour. Set the new `time_zone` option on a Tdarr instance (an IANA name
-  such as `America/Chicago`, the zone of Tdarr's server clock) and both also say what applies now
-  and when it next changes, by the server's clock and in UTC. Without it, which hour is now is
-  reported as unknown ([#268](https://github.com/dadcoachengineer/mcparr/issues/268)).
+- **Tdarr request bodies are checked as strict UTF-8:** a JSON body with a byte order mark, in
+  UTF-16 or UTF-32, or not valid UTF-8 is refused before it is sent, as any other malformed body
+  is. The bodies MCParr builds are plain ASCII, so no request changes
+  ([#4](https://github.com/dadcoachengineer/mcparr/issues/4)).
+- **Seerr: a slow Sonarr or Radarr library costs only its titles:** `seerr_requests` reads the
+  libraries it takes titles from within 30 seconds in all. Past that, it returns the requests with
+  the titles it found and names the instances it did not get to in `titles_unavailable`, instead of
+  timing out and returning nothing. A library entry with no title no longer hides a later entry
+  with the same id. That Seerr never lists a request whose media is blocklisted is now stated for
+  Seerr v3.5.2 only, since Jellyseerr's source was not checked
+  ([#61](https://github.com/dadcoachengineer/mcparr/issues/61)).
+- **qBittorrent: a malformed API key is logged once:** the warning that an `api_key` not in the
+  shape qBittorrent issues is not sent is logged once per key, not each time MCParr builds a client
+  for the instance ([#88](https://github.com/dadcoachengineer/mcparr/issues/88)).
+- **Uptime Kuma: what a new monitor shows, and a parse off the event loop:** `kuma_status` said a
+  monitor not yet checked is left out. A monitor with no status yet may in fact be listed with
+  only its certificate figures, its status unknown, and the tool and `docs/services.md` now say
+  so. Kuma's metrics are parsed on a worker thread, so a large metrics page doesn't hold up the
+  server's other work ([#74](https://github.com/dadcoachengineer/mcparr/issues/74)).
+- **Plex: `stack_find` can't hang closing its connection:** when its deadline cuts off a search
+  of Plex, the connection is still closed, but for at most 5 seconds, so a close that never ends
+  can't hold the call open ([#81](https://github.com/dadcoachengineer/mcparr/issues/81)).
 - **Calibre-Web: `calibreweb_recent` counts what the feed shows:** `total` now counts the feed's
   first page, and `truncated` comes from the feed alone, so a user who may see only part of the
   library is no longer told books were left out when every book they may see came back. The
@@ -114,13 +127,47 @@ heading to the next, as the notes of that version's GitHub Release.
   subfolder swapped for a link after it was listed, and an entry it cannot look at marks the
   listing incomplete instead of failing it or being left out unsaid
   ([#72](https://github.com/dadcoachengineer/mcparr/issues/72)).
-- **Kometa: a failed report no longer reads as a clean run:** when the last record before
-  `kometa_last_run`'s footer is a `Report Error`, Kometa failed while writing its summaries, and
-  text in an error message can pose as a summary. The run now sets `report_failed`, reads no
-  counts and says so, where it used to show 0 warnings and 0 errors. When `meta.log` is missing,
-  as between a run's rollover and its first record, the call reads the previous log and sets
-  `log_missing` instead of failing; a missing logs folder is still an error
-  ([#50](https://github.com/dadcoachengineer/mcparr/issues/50)).
+- **OpenAudible: an unreadable `books.json` no longer fails `openaudible_status`:** `library_saved`
+  is null and the new `library_error` names the error's type, never the path
+  ([#250](https://github.com/dadcoachengineer/mcparr/issues/250)).
+- **Clearer database errors, and a call that fails is no longer logged as `cancelled`:** a file
+  that is not a database is named by its SQLite code, a path with a NUL byte is a database error,
+  and a tool call that fails outside its run is recorded as `error`, not `cancelled`
+  ([#7](https://github.com/dadcoachengineer/mcparr/issues/7),
+  [#9](https://github.com/dadcoachengineer/mcparr/issues/9)).
+- **A Test refused as busy no longer counts against your limit:** in the web interface, an
+  instance's or a log destination's Test that is refused because other Tests are running no
+  longer uses up one of your Test attempts
+  ([#90](https://github.com/dadcoachengineer/mcparr/issues/90)).
+- **A release must pass CI first, and its image is checked as pushed:** the Release workflow
+  refuses a tag whose commit has no successful CI run on `main`. After it pushes the image, it
+  smoke-tests the pushed image by its digest and checks the version it reports before attesting
+  it; if that fails, nothing is attested and neither PyPI nor the GitHub Release is published.
+  The image job runs in the `release` environment
+  ([#97](https://github.com/dadcoachengineer/mcparr/issues/97)).
+- **The container docs show the hardening options:** the README's compose example and the install
+  notes add `no-new-privileges` and a read-only root filesystem, with a `docker run` form. MCParr
+  writes nothing outside `/config`. `scripts/smoke_container.sh IMAGE hardened` checks this in CI
+  ([#84](https://github.com/dadcoachengineer/mcparr/issues/84)).
+- **Notes made more exact:** `docs/web-interface.md` says why the redaction of free text hides
+  more than it must, such as a CDN image's file name, a job id or an IP address, loopback
+  included, and why it stays that way
+  ([#114](https://github.com/dadcoachengineer/mcparr/issues/114)). In `docs/services.md`,
+  Shelfmark's read-only key reaches `/api/stats` alone of the endpoints that need a credential
+  ([#69](https://github.com/dadcoachengineer/mcparr/issues/69)); with a push-status filter,
+  autobrr's `total` can count a release once per matching push
+  ([#43](https://github.com/dadcoachengineer/mcparr/issues/43)); and a Bazarr health issue's text
+  can hold a path, which is redacted and fenced
+  ([#41](https://github.com/dadcoachengineer/mcparr/issues/41)).
+- **The README explains the tool count:** your assistant sees an app's tools once you add an
+  enabled instance of it, so a server with no apps connected, as a directory scans it, lists 2 of
+  the 62 ([#259](https://github.com/dadcoachengineer/mcparr/issues/259)).
+- **Screenshots in the README:** the Instances, Tools and Activity pages of the web interface, on
+  example data.
+- **The README links MCParr's listings:** its page on Glama, with a score badge, and its entry in
+  the official MCP Registry, where 0.4.0 is published as `io.github.dadcoachengineer/mcparr`.
+- **A link-preview card for mcparr.com:** a shared link to the site now shows "Ask your AI
+  assistant why a show never made it to Plex" instead of a screenshot too small to read.
 
 ## 0.4.0
 
