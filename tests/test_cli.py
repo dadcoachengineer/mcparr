@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import socket
 import sqlite3
 import stat
 import sys
@@ -300,3 +301,34 @@ async def test_a_stdio_start_goes_on_when_its_memory_cannot_be_pruned(
     logged = [r.message for r in Database(tmp_path / "mcparr.db").logs_after(0)]
     assert any("tool memory not pruned" in message for message in logged)
     assert any("serving MCP over stdio" in message for message in logged)
+
+
+class _Opened(Exception):
+    pass
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("entry", ["serve_http", "serve_stdio", "admin"])
+async def test_every_entry_point_creates_the_credential_file_before_the_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: str
+) -> None:
+    # #7: a second process that finds mcparr.db must find credentials.json beside it.
+    seen: list[bool] = []
+
+    def opened(path: Path) -> Database:
+        seen.append((tmp_path / CREDENTIAL_FILE).exists())
+        raise _Opened
+
+    monkeypatch.setattr(cli, "Database", opened)
+    # Nothing is bound: serve_http gets an unbound socket in place of its port.
+    monkeypatch.setattr(cli, "listen", lambda bind, port: socket.socket())
+
+    async def start() -> None:
+        if entry == "admin":
+            cli.create_admin_command(tmp_path, FAKE_SERVICE_KINDS, {}, "alice", lambda _: "x")
+        else:
+            await getattr(cli, entry)(tmp_path, kinds=FAKE_SERVICE_KINDS, env={})
+
+    with pytest.raises(_Opened):
+        await start()
+    assert seen == [True]

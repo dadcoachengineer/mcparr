@@ -10,6 +10,7 @@ from kind_harness import FAKE_PASSWORD, FAKE_SESSION, FAKE_USER, FakeContext, ca
 from pydantic import ValidationError
 
 from mcparr.kinds import KINDS
+from mcparr.kinds import qbittorrent as qb
 from mcparr.kinds.common import InstanceInput
 from mcparr.kinds.qbittorrent import QBITTORRENT, REQUESTS, TorrentFilter, Torrents, probe, transfer
 from mcparr.outbound.client import ServiceClient, ServiceError
@@ -17,6 +18,12 @@ from mcparr.outbound.rules import RequestNotAllowed, build_request
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture(autouse=True)
+def _warnings_not_yet_given() -> None:
+    qb._warn_malformed.cache_clear()
+
 
 BASE = "http://192.0.2.10:8080"
 LOGIN = "/api/v2/auth/login"
@@ -242,6 +249,26 @@ async def test_a_key_not_shaped_as_qbittorrent_issues_is_not_sent(
     assert "authorization" not in context.sent[0].headers
     assert "api_key is not sent" in caplog.text
     assert key not in caplog.text
+
+
+async def test_a_malformed_key_is_warned_of_once_however_often_a_client_is_built(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level("WARNING"):
+        for _ in range(3):
+            await call(
+                QBITTORRENT,
+                "qbittorrent_transfer",
+                {"/api/v2/transfer/info": TRANSFER},
+                credentials={"api_key": "fake-api-key-once"},
+            )
+        await call(
+            QBITTORRENT,
+            "qbittorrent_transfer",
+            {"/api/v2/transfer/info": TRANSFER},
+            credentials={"api_key": "fake-api-key-other"},
+        )
+    assert caplog.text.count("api_key is not sent") == 2
 
 
 @pytest.mark.parametrize(
