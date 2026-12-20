@@ -641,6 +641,16 @@ def test_any_other_time_zone_is_refused(options: dict[str, object]) -> None:
         td.Options.model_validate(options)
 
 
+def test_a_name_the_zone_list_leaves_out_is_refused_even_if_it_loads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A file system that ignores case loads ``america/chicago``; only the zone list refuses it."""
+    monkeypatch.setattr(td, "_known_zones", lambda: frozenset({"UTC"}))
+    assert td.Options.model_validate({"time_zone": "UTC"}).time_zone == "UTC"
+    with pytest.raises(ValidationError):
+        td.Options.model_validate({"time_zone": "America/Chicago"})
+
+
 def test_the_time_zone_has_a_label_and_hint_for_the_instance_form() -> None:
     field = td.SCHEMA.options.model_json_schema()["properties"]["time_zone"]
     assert field["title"] == "Time zone"
