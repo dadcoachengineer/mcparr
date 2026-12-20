@@ -16,7 +16,7 @@ from typing import Final
 from pydantic import BaseModel
 
 from mcparr.config import KindSchema
-from mcparr.outbound.client import ServiceClient
+from mcparr.outbound.client import DEFAULT_MAX_RESPONSE_BYTES, ServiceClient
 from mcparr.outbound.login import LoginForm
 from mcparr.outbound.rules import RequestList
 from mcparr.tools.registry import ToolSpec
@@ -43,6 +43,10 @@ type HeaderFunction = Callable[[Mapping[str, str]], Mapping[str, str]]
 type PathFunction = Callable[[BaseModel], Sequence[Path]]
 
 
+class Folder(Path):
+    """A path a kind reads as a folder, which the Test button checks is one (#72)."""
+
+
 def no_headers(_: Mapping[str, str]) -> Mapping[str, str]:
     return {}
 
@@ -62,11 +66,14 @@ class ServiceKind:
     tools: tuple[ToolSpec, ...] = field(default=())
     probe_requests: tuple[str, ...] = ()
     # For a kind read from files: the paths, from an instance's options, that must be readable.
-    # The interface's Test button checks them.
+    # The interface's Test button checks them, and that each :class:`Folder` is a folder.
     paths: PathFunction | None = None
     # For a kind that logs in before it reads (qBittorrent): its login, on its request list. Every
     # client of an instance of the kind holds the login rule as well as its own (R1).
     login: LoginForm | None = None
+    # The largest answer a client of the kind reads whole: lower for a kind whose answers cost
+    # many times their size to parse.
+    max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES
 
     def __post_init__(self) -> None:
         if self.request_list is not None and self.request_list.kind != self.schema.name:
