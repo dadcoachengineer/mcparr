@@ -1,6 +1,6 @@
 [project]
 name = "mcparr"
-version = "0.4.0"
+version = "0.4.1"
 description = "A read-only MCP server for a self-hosted media stack: it reads only state the apps have stored."
 readme = "README.md"
 license = "MIT"
