@@ -5,6 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **`tdarr_nodes` reports each node's engine, and says it has no version on Tdarr 3.11:** Tdarr
+  3.11.00's `get-nodes` sends no node version (the key structure of a node was read with keys and
+  types only), so `version` was null for every node. Each node now has `engine` (`nodeEngine`, a
+  short tag such as `rust`, null if it is not one), `version` still reads `nodeVersion` when an
+  older Tdarr sends it, and the tool's description points to `stack_health` for the server's
+  version. `protocolVersion` is not read (#299).
 - **autobrr error text masks more around a removed value:** when a network's own values (its
   server, nick, password, account, proxy or invite words) are taken out of a connection error, the
   text around one is read as one run, as it was before the value was taken out of it: a token or
