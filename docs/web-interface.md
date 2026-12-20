@@ -84,6 +84,14 @@ The **Activity** page lists every tool call, with its arguments redacted, and fi
 instance and outcome. Results aren't kept. A Test from the Instances page is logged too, with its
 outcome and the short reason the page showed (such as `request failed (HTTP 401)`).
 
+**What the redaction hides.** Free text, such as log lines and error bodies, passes through a
+value-shape redactor. It is a backstop, and it over-redacts on purpose. A long hexadecimal run or
+a random-looking token is hidden even when it is public, such as the file name of a CDN image or
+a session or job id, and so is an IP address, loopback included. That is why the startup line
+says in words which addresses the server listens on. Over-redacting never leaks anything, it only
+hides, and an allowance for one format would loosen a safety pass for a cosmetic gain, so I keep
+it as it is.
+
 ## Settings
 
 **General** edits the `server` section of `config.yaml`, makes the HTTP transport's bearer token,
