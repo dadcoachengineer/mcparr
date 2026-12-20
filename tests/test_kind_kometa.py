@@ -648,6 +648,23 @@ async def test_a_report_error_with_an_empty_message(tmp_path: Path) -> None:
     await report_failed_run(tmp_path, [info(T, "Report Error: ", level="CRITICAL")])
 
 
+@pytest.mark.parametrize("line", ["|", "="])
+async def test_a_report_error_whose_later_lines_fill_the_read_is_a_failed_report(
+    tmp_path: Path, line: str
+) -> None:
+    # #292: its first line comes before the 2 MiB read, and its later lines, each a blank or a
+    # border, are all that is left before the footer.
+    message = "Report Error: boom\n|\n" + (line + "\n") * 22000
+    await report_failed_run(
+        tmp_path,
+        [
+            *summary(T, SUMMARIES),
+            *logged(T, STACKTRACE, "DEBUG", "kometa.py:748"),
+            *logged(T, message, "ERROR", "kometa.py:749"),
+        ],
+    )
+
+
 async def test_a_report_error_ending_in_summary_reads_no_counts(tmp_path: Path) -> None:
     await report_failed_run(
         tmp_path,

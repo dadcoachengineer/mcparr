@@ -34,8 +34,11 @@ hash, paths, comment and creator, and a category's save path.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 import re
+import secrets
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -133,9 +136,15 @@ LOGIN: Final = LoginForm(
 )
 
 
+# This process's own key, so that the warning's cache holds an HMAC of a malformed key, never the
+# key, which is a credential.
+_WARNED_KEY: Final = secrets.token_bytes(32)
+
+
 @lru_cache(maxsize=32)
-def _warn_malformed(key: str) -> None:
-    """Say once per distinct key, not on every client build, that it is not sent."""
+def _warn_malformed(digest: bytes) -> None:
+    """Say once per distinct key (``digest`` is its HMAC), not on every client build, that it is
+    not sent."""
     _log.warning(
         "qbittorrent api_key is not sent: it is not qbt_ and 28 letters or digits, the shape "
         "qBittorrent issues"
@@ -149,7 +158,9 @@ def headers(credentials: Mapping[str, str]) -> Mapping[str, str]:
     if key is None:
         return {}
     if not _API_KEY.fullmatch(key):
-        _warn_malformed(key)
+        _warn_malformed(
+            hmac.new(_WARNED_KEY, key.encode("utf-8", "surrogatepass"), hashlib.sha256).digest()
+        )
         return {}
     return {"Authorization": f"Bearer {key}"}
 
