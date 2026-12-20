@@ -23,10 +23,11 @@ so a browser that cached an older copy fetches the new one. When you change `sty
 that link: `tests/test_site_assets.py` fails until it matches, and says what to write.
 
 The layout follows the conventions of the arr projects' sites: a black top bar with uppercase
-links, a grey hero with a demo video and a screenshot carousel, and feature rows on white. It is MCParr's own code,
-with no code, CSS, icons or artwork from those projects (Radarr and Sonarr are GPL-3.0). The
-carousel is links and CSS scroll snapping, so the page still runs no script. Its icons are Lucide's
-(ISC), inline in an SVG sprite at the top of `index.html`, and listed in `THIRD_PARTY_NOTICES`.
+links, a grey hero with a demo video and a screenshot carousel, and feature rows on white. It is
+MCParr's own code, with no code, CSS, icons or artwork from those projects (Radarr and Sonarr are
+GPL-3.0). The carousel is links and CSS scroll snapping, so the page still runs no script. Its
+icons are Lucide's (ISC), inline in an SVG sprite at the top of `index.html`, and listed in
+`THIRD_PARTY_NOTICES`.
 
 The demo video in `assets/demo/` is a screen recording of a real Claude Desktop session, with
 MCParr connected to a stand-in stack that serves made-up example data. Only the waits are sped

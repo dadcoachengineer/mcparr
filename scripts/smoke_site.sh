@@ -48,7 +48,9 @@ grep -q '^HTTP/[0-9.]* 206' <<<"$video" || { echo "the demo video does not answe
 grep -qi '^content-type: video/mp4' <<<"$video" || { echo "the demo video is not served as MP4" >&2; exit 1; }
 
 # The page links its stylesheet by a versioned URL, so a cached copy never outlives a change (#253).
-css="$(curl -s "$base/" | grep -o 'href="style\.css?v=[0-9a-f]*"' | head -n 1 | sed 's/^href="//; s/"$//')"
+page="$(curl -s "$base/")"
+css="$({ grep -oE '<link [^>]*>' <<<"$page" | grep -E 'rel="stylesheet"' |
+    grep -oE 'href="style\.css\?v=[0-9a-f]{12}"' || true; } | head -n 1 | sed 's/^href="//; s/"$//')"
 [ -n "$css" ] || { echo "the page does not link a versioned stylesheet" >&2; exit 1; }
 [ "$(status "/$css")" = 200 ] || { echo "the versioned stylesheet did not answer" >&2; exit 1; }
 
