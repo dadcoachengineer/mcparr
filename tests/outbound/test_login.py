@@ -660,6 +660,35 @@ async def test_two_processes_send_one_login_at_a_time_with_one_credential(
     assert leases(tmp_path) == 0
 
 
+async def test_the_lease_outlasts_a_login_answered_in_its_grace(tmp_path: Path) -> None:
+    # A login runs up to one timeout past its call's deadline (#286), so its lease must last
+    # that long too: else a second process sends the credential the first is about to find
+    # rejected.
+    sent: list[str] = []
+
+    async def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.path)
+        if len(sent) == 1:
+            await anyio.sleep(0.7)
+        return httpx.Response(401)
+
+    transport = httpx.MockTransport(answer)
+    first = a_process(tmp_path, transport, deadline=0.4)
+    second = a_process(tmp_path, transport, deadline=2.0)
+
+    async def call(c: ServiceClient) -> None:
+        with contextlib.suppress(ServiceError):
+            await c.send("status")
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(call, first)
+        await anyio.sleep(0.5)  # past the first's deadline, inside its grace
+        tg.start_soon(call, second)
+    await first.aclose()
+    await second.aclose()
+    assert sent == ["/login"]
+
+
 async def test_a_lease_left_by_a_crashed_process_ends_on_its_own(tmp_path: Path) -> None:
     db = Database(tmp_path / "mcparr.db")
     digest = credential_hmac(open_credential_file(tmp_path, create=True), CREDENTIALS)

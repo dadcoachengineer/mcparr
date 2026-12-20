@@ -128,7 +128,12 @@ Each must be proven by a test.
   outcome is stored. Another process waits for it, or is withheld at once if the credential is
   already rejected (`test_two_processes_send_one_login_at_a_time_with_one_credential`). A lease
   whose process ended expires on its own, after the call's time limit, one request timeout and 30
-  seconds. Once sent, a login is not cut off by a cancel or by the call's time limit: it runs until
+  seconds. That expiry is read from the wall clock, so a forward step of the clock larger than what
+  is left of a lease (an NTP step, a resumed virtual machine, `docker pause`) ends it early, and
+  another process can then log in before the first has stored its answer. A waiting process polls
+  the lease every 0.1 seconds and holds no place in a queue: behind a steady run of logins by
+  another process it can wait out its own time limit and fail with a timeout, sending no login.
+  Once sent, a login is not cut off by a cancel or by the call's time limit: it runs until
   it is answered, or until one request timeout past that limit, so a rejection that arrives is
   stored (`test_a_login_cancelled_before_its_answer_waits_for_it_and_stores_a_rejection`,
   `test_a_rejection_that_arrives_as_the_deadline_fires_is_stored`). A login with no answer by then
