@@ -90,8 +90,11 @@ class FakeContext(ToolContext):
         options: Mapping[str, Any] | None = None,
         credentials: Mapping[str, str] | None = None,
         memory: ToolMemory | None = None,
+        other_options: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> None:
+        """``other_options`` holds the options of instances in ``others``, by instance."""
         self._kind = kind
+        self._other_options = dict(other_options or {})
         self._memory = memory if memory is not None else DictMemory()
         self._credentials = dict(credentials) if credentials is not None else None
         self._options = dict(options or {})
@@ -117,6 +120,12 @@ class FakeContext(ToolContext):
         return list(self._files)
 
     def options(self, instance: str) -> BaseModel:
+        if instance in self._others:
+            # As the server does: another kind's options only for a tool that reads that kind.
+            kind, _ = self._others[instance]
+            if kind.name not in dict(self._tool.reads):
+                raise ToolError(f"this tool does not read {kind.name} instances")
+            return kind.schema.options.model_validate(self._other_options.get(instance, {}))
         if instance not in self._instances:
             raise ToolError(f"no enabled instance named {instance!r}")
         return self._kind.schema.options.model_validate(self._options)

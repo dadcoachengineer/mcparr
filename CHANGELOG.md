@@ -5,6 +5,14 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **`stack_find` searches OpenAudible's library:** where an OpenAudible instance names its
+  `library_file` (`books.json`, at most 32 MiB), `stack_find` matches book titles in it, ignoring
+  case and accents. Only each book's title, author, narrator, series and its number, release year,
+  length and whether OpenAudible lists a file for it are kept, the text redacted and fenced; every
+  other field, such as the Audible account id, download links, file names and paths, is dropped as
+  the file is parsed. A larger file is reported, not searched. The fields were confirmed from one
+  install's `books.json`, read as keys and types only. Without `library_file`, OpenAudible is not
+  searched ([#249](https://github.com/dadcoachengineer/mcparr/issues/249)).
 - **autobrr error text masks more around a removed value:** when a network's own values (its
   server, nick, password, account, proxy or invite words) are taken out of a connection error, the
   text around one is read as one run, as it was before the value was taken out of it: a token or

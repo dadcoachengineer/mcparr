@@ -13,10 +13,16 @@ no API that MCParr uses. In its ``OpenAudible`` folder it writes:
   UTC, ``<level>``, ``<class>``, ``<method>`` and ``<message>``), with no closing ``</log>`` while
   OpenAudible runs. It starts afresh when OpenAudible starts.
 
-And in its library folder, ``books.json``: the library, which holds the Audible account id and
-download links. MCParr never reads it. If the administrator names it, only its modified time is
-read: the last time OpenAudible saved its library. A file that cannot be read does not fail the
-call: ``library_saved`` is null and ``library_error`` names the error's type.
+And in its library folder, ``books.json``: the library, a JSON list with an object per book. Its
+keys and their types were read on one install (496 books, 3.5 MB), never its values (#249). It
+holds the Audible account id, download links, file names and paths beside each book's title, so
+it is optional, and only read if the administrator names it. Then ``openaudible_status`` reads
+only its modified time: the last time OpenAudible saved its library. A file that cannot be read
+does not fail that call: ``library_saved`` is null and ``library_error`` names the error's type.
+And ``stack_find`` reads it (at most 32 MiB) to find a title, keeping only each book's title,
+author, narrator, series and its number, release date and length, and whether ``files`` lists any
+(:data:`BOOK_FIELDS`): every other field is dropped as the file is parsed, and never returned.
+OpenAudible rewrites the file in place, so a single-file mount sees each save.
 
 The log's messages hold the Audible account name, a device id and a sync token, and titles and
 paths, beside what MCParr wants. So MCParr reads only records of the kinds below, each by its
@@ -35,9 +41,10 @@ import os
 import re
 import stat
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Annotated, Final, Literal
+from typing import Annotated, Any, Final, Literal
 
 import anyio
 from pydantic import BaseModel, ConfigDict, Field
@@ -51,7 +58,7 @@ from mcparr.files import (
     read_tail,
 )
 from mcparr.kinds.base import ServiceKind, clean_version
-from mcparr.kinds.common import InstanceInput, choose_instance, text, word
+from mcparr.kinds.common import InstanceInput, choose_instance, fold, number, text, word
 from mcparr.safety.redact import redact
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
 
@@ -60,6 +67,11 @@ STATUS_BYTES: Final = 64 * 1024
 TAIL_BYTES: Final = 2 * 1024 * 1024
 DEFAULT_EVENTS: Final = 20
 MAX_EVENTS: Final = 100
+# books.json, for stack_find: one install's 496 books took 3.5 MB.
+LIBRARY_BYTES: Final = 32 * 1024 * 1024
+# The most books a search looks at, and the most of a title it matches.
+MAX_BOOKS: Final = 50_000
+MAX_TITLE: Final = 1000
 # A message longer than this is none of the kinds MCParr reads: those are a line or two.
 _MAX_MESSAGE: Final = 16 * 1024
 
@@ -157,7 +169,10 @@ class Options(BaseModel):
             title="Library file (optional)",
             description=(
                 "The absolute path of OpenAudible's books.json on a read-only mount, in its "
-                "library folder. Only its modified time is read, never its contents"
+                "library folder. openaudible_status reads only its modified time. stack_find "
+                "searches it by title, keeping only each book's title, author, narrator, series, "
+                "release date, length and whether it lists a file. Leave it out and stack_find "
+                "does not search OpenAudible"
             ),
         ),
     ] = None
@@ -564,6 +579,155 @@ async def openaudible_status(context: ToolContext, arguments: StatusInput) -> Op
         records_read=total,
         searched_bytes=len(tail),
     )
+
+
+# --- the library, for stack_find -----------------------------------------------------------------
+
+# The only fields of a book in books.json that are kept as it is parsed: every other one (the
+# account id, download link, file name, files' paths, ids, links, description, chapters, ...) is
+# dropped there. ``files`` is kept only as whether it is a list that is not empty.
+BOOK_FIELDS: Final = frozenset(
+    {
+        "title",
+        "author",
+        "narrated_by",
+        "series_name",
+        "series_sequence",
+        "release_date",
+        "seconds",
+        "files",
+    }
+)
+_RELEASE: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+# Longer than any audiobook: a length past it is not one.
+_MAX_SECONDS: Final = 1000 * 3600
+
+
+@dataclass(frozen=True)
+class Book:
+    """A book found in the library: its untrusted text redacted and fenced."""
+
+    title: str | None
+    author: str | None
+    narrator: str | None
+    series: str | None
+    sequence: str | None
+    year: int | None
+    length: str | None
+    lists_file: bool
+
+
+def _kept(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """A JSON object of books.json with only :data:`BOOK_FIELDS`, ``files`` as a boolean."""
+    kept: dict[str, Any] = {}
+    for key, value in pairs:
+        if key == "files":
+            kept[key] = isinstance(value, list) and len(value) > 0
+        elif key in BOOK_FIELDS:
+            kept[key] = value
+    return kept
+
+
+def library(content: bytes) -> list[Any]:
+    """The books in ``books.json``, each with only :data:`BOOK_FIELDS`; raises ValueError (a
+    UnicodeDecodeError too) or RecursionError if it is not a JSON list in UTF-8."""
+    books = json.loads(content.decode("utf-8"), object_pairs_hook=_kept)
+    if not isinstance(books, list):
+        raise ValueError("not OpenAudible's library file")
+    return books
+
+
+def _release_year(value: object) -> int | None:
+    """The year of a release date written as YYYY-MM-DD; any other form is dropped."""
+    if not isinstance(value, str) or _RELEASE.fullmatch(value) is None:
+        return None
+    try:
+        return date.fromisoformat(value).year
+    except ValueError:
+        return None
+
+
+def _length(value: object) -> str | None:
+    seconds = number(value)
+    if seconds is None or not 0 < seconds < _MAX_SECONDS:
+        return None
+    hours, minutes = divmod(round(seconds / 60), 60)
+    return f"{hours} h {minutes} min" if hours else f"{minutes} min"
+
+
+def _book(fields: dict[str, Any]) -> Book:
+    series = text(KIND, "book.series", fields.get("series_name"), max_length=200)
+    return Book(
+        title=text(KIND, "book.title", fields.get("title")),
+        author=text(KIND, "book.author", fields.get("author"), max_length=200),
+        narrator=text(KIND, "book.narrator", fields.get("narrated_by"), max_length=200),
+        series=series,
+        sequence=(
+            text(KIND, "book.series_sequence", fields.get("series_sequence"), max_length=20)
+            if series is not None
+            else None
+        ),
+        year=_release_year(fields.get("release_date")),
+        length=_length(fields.get("seconds")),
+        lists_file=fields.get("files") is True,
+    )
+
+
+def find_books(content: bytes, wanted: str, limit: int) -> tuple[list[Book], bool]:
+    """Up to ``limit`` books whose title holds ``wanted`` (case and accents aside), and whether
+    there may be more: a further match, or books past :data:`MAX_BOOKS` left unread."""
+    books = library(content)
+    folded = fold(wanted)
+    found: list[Book] = []
+    for fields in books[:MAX_BOOKS]:
+        title = fields.get("title") if isinstance(fields, dict) else None
+        if isinstance(title, str) and folded in fold(title[:MAX_TITLE]):
+            if len(found) == limit:
+                return found, True
+            found.append(_book(fields))
+    return found, len(books) > MAX_BOOKS
+
+
+def _search(path: Path, wanted: str, limit: int) -> tuple[list[Book], bool]:
+    return find_books(read_regular(path, LIBRARY_BYTES), wanted, limit)
+
+
+def has_library(context: ToolContext, instance: str) -> bool:
+    """Whether ``stack_find`` searches ``instance``: only if its library file is named. Options
+    that cannot be read count as named, so the search reports why."""
+    try:
+        options = context.options(instance)
+    except ToolError:
+        return True
+    return not isinstance(options, Options) or options.library_file is not None
+
+
+async def find_titles(
+    context: ToolContext, instance: str, wanted: str, limit: int
+) -> tuple[list[Book], bool]:
+    """Books in the instance's ``books.json`` whose title holds ``wanted``, and whether there may
+    be more. The file is read and parsed off the event loop, abandoned at the call's deadline."""
+    options = context.options(instance)
+    if not isinstance(options, Options):
+        raise ToolError(f"{KIND} instance {instance!r}: its options cannot be used")
+    if options.library_file is None:
+        raise ToolError(f"{KIND} instance {instance!r}: no library file is named")
+    try:
+        return await read_in_thread(_search, Path(options.library_file), wanted, limit)
+    except OSError as error:
+        name = type(error).__name__
+        raise ToolError(
+            f"{KIND} instance {instance!r}: its library file cannot be read ({name})"
+        ) from None
+    except FileTooLargeError:
+        raise ToolError(
+            f"{KIND} instance {instance!r}: its library file is larger than "
+            f"{LIBRARY_BYTES // 2**20} MiB, so it was not searched"
+        ) from None
+    except (ValueError, RecursionError):
+        raise ToolError(
+            f"{KIND} instance {instance!r}: its library file is not OpenAudible's"
+        ) from None
 
 
 TOOLS: Final = (
