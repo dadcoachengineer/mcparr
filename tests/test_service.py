@@ -257,6 +257,19 @@ async def test_an_unexpected_failure_shows_no_exception_text(
     assert setup.db.recent_activity()[0].outcome == "error"
 
 
+async def test_a_failure_outside_the_run_is_recorded_as_an_error_not_cancelled(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("fake failure")
+
+    monkeypatch.setattr(setup.service, "_run", broken)
+    async with client(setup) as c:
+        with pytest.raises(Exception):  # noqa: B017, PT011 - the SDK's wrapper is not the point
+            await c.call_tool("fakearr_status", {"instance": "main"})
+    assert setup.db.recent_activity()[0].outcome == "error"
+
+
 async def test_an_unknown_instance_is_a_tool_error(setup: Setup) -> None:
     async with client(setup) as c:
         result = await c.call_tool("fakearr_status", {"instance": "other"})

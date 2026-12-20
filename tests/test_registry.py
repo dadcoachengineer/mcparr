@@ -285,6 +285,20 @@ def test_exclusive_integer_bounds_count() -> None:
     Registry.build([spec("fakearr_status", Exclusive)], RULES)
 
 
+class WideBound(ToolInput):
+    n: Annotated[int, Field(ge=0, le=2**31)]
+
+
+class WideLowerBound(ToolInput):
+    n: Annotated[int, Field(gt=-(2**40), lt=10)]
+
+
+@pytest.mark.parametrize("model", [WideBound, WideLowerBound])
+def test_an_integer_bound_beyond_32_bits_is_refused(model: type[ToolInput]) -> None:
+    with pytest.raises(RegistryError, match="integer bound"):
+        Registry.build([spec("fakearr_status", model)], RULES)
+
+
 # --- reading another kind's stored data ----------------------------------------------------------
 
 READ_RULES = {**RULES, "otherarr": frozenset({"library", "command"})}
