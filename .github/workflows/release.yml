@@ -1,12 +1,12 @@
 name: Release
 
 # A tag vMAJOR.MINOR.PATCH on main publishes a release, in this order:
-# 1. the container image to GitHub Container Registry (linux/amd64 and linux/arm64), with a signed
-#    build provenance attestation;
+# 1. the container image to GitHub Container Registry (linux/amd64 and linux/arm64), smoke-tested
+#    again as pushed, for the runner's platform, with a signed build provenance attestation;
 # 2. the sdist and wheel to PyPI by trusted publishing, attested the same way;
 # 3. a GitHub Release with the version's notes from CHANGELOG.md and the two files.
-# A pull request that changes how a release is built, or a manual run, builds all of it and publishes
-# nothing, with read-only permissions.
+# A tag is refused unless CI succeeded on its commit. A pull request that changes how a release is
+# built, or a manual run, builds all of it and publishes nothing, with read-only permissions.
 
 on:
   push:
@@ -33,6 +33,9 @@ jobs:
     name: Release target
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       version: ${{ steps.target.outputs.version }}
       publish: ${{ steps.target.outputs.publish }}
@@ -44,6 +47,8 @@ jobs:
       - id: target
         env:
           EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           declared="$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml)"
           if [ "$EVENT" = push ]; then
@@ -51,6 +56,7 @@ jobs:
             [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$tag is not vMAJOR.MINOR.PATCH"; exit 1; }
             git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$tag is not on main"; exit 1; }
             [ "$declared" = "${tag#v}" ] || { echo "::error::pyproject.toml says $declared, the tag ${tag#v}"; exit 1; }
+            scripts/release_ci_check.sh "$GITHUB_SHA"
             echo "publish=true" >> "$GITHUB_OUTPUT"
           else
             echo "publish=false" >> "$GITHUB_OUTPUT"
@@ -85,6 +91,7 @@ jobs:
     if: needs.target.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    environment: release
     permissions:
       contents: read
       packages: write
