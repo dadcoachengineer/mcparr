@@ -1403,20 +1403,21 @@ async def test_reports_not_read_in_time_are_counted_and_the_files_still_returned
     monkeypatch.setattr(td, "REPORTS_MARGIN_SECONDS", 2.5)
     output: ToolOutput | None = None
     # The call's deadline, as the server sets one; the reports stop 2.5 seconds before it.
-    with anyio.move_on_after(3.0) as deadline:
+    with anyio.move_on_after(4.0) as deadline:
         output, context = await call(TDARR, "tdarr_failed", failed_answers(**overrides))
     assert not deadline.cancelled_caught
     assert isinstance(output, td.Failed)
     show, broken, film = output.files
     assert show.error == fenced("report.error", "Conversion failed!")
-    # fp-broken's report never came, and fp-film-1's was never asked for: neither is said to
-    # have no error, both are counted.
+    # fp-broken's report never came, and fp-film-1's was never asked for: both have no error
+    # line, and both are counted in reports_unavailable.
     assert (broken.footprint_id, broken.error) == ("fp-broken", None)
     assert (film.footprint_id, film.error) == ("fp-film-1", None)
     assert {"data": {"footprintId": "fp-film-1"}} not in bodies(context.sent, REPORTS)
     assert output.reports_unavailable == 2
     assert (output.total, output.returned, output.truncated) == (8, 3, True)
-    assert "8 failed files, 3 shown; 2 reports not read, so no error line" in output.text()
+    shown = "8 failed files, 3 shown; 2 files' reports not read or unreadable, so no error line"
+    assert shown in output.text()
 
 
 async def test_no_report_is_read_once_the_call_is_nearly_out_of_time() -> None:

@@ -448,8 +448,9 @@ class LibraryInput(InstanceInput):
         default=None,
         max_length=MAX_STRING_LENGTH,
         description="One library to read, by its id or its name (case ignored), matched against "
-        "Tdarr's stored libraries; every library when left out. A name more than one library "
-        "has is refused with their ids, so that one id can be given instead",
+        "Tdarr's stored libraries; every library when left out. An exact id is matched before "
+        "any name. A name more than one library has is refused with their ids, so that one id "
+        "can be given instead",
         json_schema_extra={FREE_TEXT: True},
     )
 
@@ -906,7 +907,9 @@ class FailedFile(ToolItem):
         description="The last line that names an error or a failure in the file's latest job "
         "report of the check that failed, or in its latest report when no report's name gives a "
         "check: Tdarr stores no error message. Null when that job's outcome says it succeeded "
-        "or is Not required, or when the file has no report of that check"
+        "or is Not required, or when the file has no report of that check, or when its report "
+        "could not be read, or was not read before the call ran out of time (counted in "
+        "reports_unavailable)"
     )
 
 
@@ -926,7 +929,10 @@ class Failed(ToolOutput):
     def text(self) -> str:
         lines = [f"{self.instance}: {self.total} failed files, {self.returned} shown"]
         if self.reports_unavailable:
-            lines[0] += f"; {self.reports_unavailable} reports not read, so no error line"
+            lines[0] += (
+                f"; {self.reports_unavailable} files' reports not read or unreadable, "
+                "so no error line"
+            )
         lines.extend(
             f"{f.check.value} {f.status or 'failed'}: {f.file or 'file'}: {f.error or ''}"
             for f in self.files
@@ -1996,7 +2002,9 @@ TOOLS: Final = (
         "the first ones Tdarr lists of each, newest first. Each file's name, library, status, "
         "time, footprint id, and the last line that names an error in its latest job report of "
         "the check that failed, or in its latest report when no report's name gives a check "
-        "(Tdarr stores no error message).",
+        "(Tdarr stores no error message). A slow Tdarr can give a partial answer: the files "
+        "whose reports were not read in time have no error line and are counted in "
+        "reports_unavailable.",
         service=KIND,
         input_model=FailedInput,
         output_model=Failed,
