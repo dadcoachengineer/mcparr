@@ -3,17 +3,21 @@ and an install it can't read never fails it or warns (#315)."""
 
 from __future__ import annotations
 
+import os
+import threading
 from collections.abc import Callable
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from typing import cast
 
+import anyio
 import pytest
 
 import mcparr
 from mcparr import installed
 from mcparr.health import HealthMessage, Severity
 from mcparr.installed import INSTALL_FOLDER, installed_version
+from mcparr.tools import stack
 from mcparr.tools.registry import ToolContext
 from mcparr.tools.stack import NoArguments, StackHealth, StackSources, stack_health_tool
 
@@ -54,6 +58,19 @@ def test_reads_again_on_each_call(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "metadata",
     [
+        "Metadata-Version: 2.4\nName: mcparr\nversion: 1.2.3\n",
+        "Metadata-Version: 2.4\nSummary: a\n Version: 9.9.9\n\tVersion: 9.9.8\nVersion: 1.2.3\n",
+    ],
+    ids=["lowercase", "after-continuations"],
+)
+def test_reads_the_version_header(tmp_path: Path, metadata: str) -> None:
+    dist_info(tmp_path, "1.2.3", metadata)
+    assert installed_version(tmp_path) == "1.2.3"
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
         "Metadata-Version: 2.4\nName: mcparr\n",
         "Metadata-Version: 2.4\nName: mcparr\n\nVersion: 1.2.3\n",
         "",
@@ -77,6 +94,26 @@ def test_an_unreadable_install_reads_as_none(tmp_path: Path) -> None:
     (tmp_path / "mcparr-1.0.dist-info" / "METADATA").mkdir()
     assert installed_version(tmp_path) is None
     assert installed_version(tmp_path / "missing") is None
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes here")
+def test_a_pipe_in_place_of_metadata_reads_as_none_without_blocking(tmp_path: Path) -> None:
+    folder = tmp_path / "mcparr-1.0.dist-info"
+    folder.mkdir()
+    os.mkfifo(folder / "METADATA")
+    results: list[str | None] = []
+    reader = threading.Thread(target=lambda: results.append(installed_version(tmp_path)))
+    reader.daemon = True  # a read that blocks must not hold the test run open
+    reader.start()
+    reader.join(5)
+    assert results == [None]
+    # A pipe that holds a version is refused all the same: only a regular file is read.
+    held = os.open(folder / "METADATA", os.O_RDWR | os.O_NONBLOCK)
+    try:
+        os.write(held, b"Version: 9.9.9\n")
+        assert installed_version(tmp_path) is None
+    finally:
+        os.close(held)
 
 
 def test_no_install_folder_reads_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -125,6 +162,23 @@ async def test_the_warning_comes_before_other_messages() -> None:
     result = await health(lambda: NEWER, lambda: [other])
     assert [m.severity for m in result.messages] == ["warning", "error"]
     assert result.messages[0].message.startswith(f"MCParr {RUNNING} is running")
+
+
+async def test_a_read_that_hangs_is_given_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(stack, "INSTALL_READ_SECONDS", 0.1)
+    release = threading.Event()
+
+    def hangs() -> str | None:
+        release.wait(10)
+        return NEWER
+
+    try:
+        with anyio.fail_after(5):
+            result = await health(hangs)
+    finally:
+        release.set()
+    assert result.installed_version is None
+    assert result.messages == []
 
 
 async def test_the_same_version_gives_no_warning() -> None:

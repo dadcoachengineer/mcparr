@@ -9,9 +9,13 @@ searches every folder on the import path, so this reads MCParr's own ``dist-info
 
 from __future__ import annotations
 
+import os
+import stat
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 from typing import Final
+
+from mcparr.files import NotRegularFileError
 
 NAME: Final = "mcparr"
 # The headers of METADATA, where Version is, end at its first blank line, near the top.
@@ -30,12 +34,25 @@ def _install_folder() -> Path | None:
 INSTALL_FOLDER: Final = _install_folder()
 
 
+def _read_start(path: Path) -> bytes:
+    """At most ``MAX_HEADER_BYTES`` from the start of the regular file at ``path``. Opened without
+    blocking and checked to be a regular file, so a pipe or device in its place is refused."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise NotRegularFileError(f"{path.name} is not a regular file")
+        return os.read(fd, MAX_HEADER_BYTES)
+    finally:
+        os.close(fd)
+
+
 def installed_version(folder: Path | None = INSTALL_FOLDER) -> str | None:
     """The version of the one MCParr installed in ``folder``, read from its METADATA now, or None
     when there is no single MCParr there (during an upgrade, say) or its version can't be read.
 
-    Lists only the names of ``folder``'s ``mcparr-*.dist-info`` entries and reads the start of one
-    file. The caller checks the value's form.
+    Lists the names in ``folder``, to find MCParr's own ``mcparr-*.dist-info`` folder, reads the
+    start of that folder's METADATA, and keeps or returns nothing else. It blocks on a slow disk, so
+    ``stack_health`` runs it in a worker thread with a deadline. The caller checks the value's form.
     """
     if folder is None:
         return None
@@ -43,13 +60,14 @@ def installed_version(folder: Path | None = INSTALL_FOLDER) -> str | None:
         found = list(folder.glob(f"{NAME}-*.dist-info"))
         if len(found) != 1:
             return None
-        with (found[0] / "METADATA").open("rb") as file:
-            head = file.read(MAX_HEADER_BYTES)
+        head = _read_start(found[0] / "METADATA")
     except OSError:
         return None
     for line in head.decode("utf-8", errors="replace").splitlines():
         if not line.strip():
             break
+        if line[0] in " \t":  # a folded continuation of the header before
+            continue
         name, colon, value = line.partition(":")
         if colon and name.strip().lower() == "version":
             return value.strip()
