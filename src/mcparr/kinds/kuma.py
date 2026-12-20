@@ -16,8 +16,11 @@ the monitor's ``monitor_name``, ``monitor_type``, ``monitor_url``, ``monitor_hos
 Apache-2.0) adds ``app_version``, the version in Kuma's ``package.json``, which is the probe's.
 
 Kuma sets a monitor's metrics at its heartbeats and removes them when the monitor stops, so a paused
-monitor, and one with no heartbeat yet, is not in ``/metrics``. Before 2.0 the labels carry no id:
-two monitors with the same name, type, URL, host and port share one series.
+monitor is not in ``/metrics``. A monitor with no status yet may show only certificate figures, as
+unknown: a monitor that checks a certificate gets those gauges in its first check, before its
+first heartbeat sets the status. Before 2.0 the labels carry no id: two monitors with the same
+name, type, URL, host and port share one series. Which Kuma release first served ``app_version``
+is unconfirmed; a Kuma without it fails the probe closed, as not Uptime Kuma's metrics.
 
 MCParr returns each monitor's id, name, type, status, response time and certificate figures. The
 URL, host name and port labels are never returned: a monitor's URL can hold a credential. No
@@ -33,6 +36,7 @@ from collections.abc import Mapping
 from enum import StrEnum
 from typing import Final, Literal
 
+import anyio.to_thread
 from pydantic import Field
 
 from mcparr.config import KindSchema
@@ -137,7 +141,7 @@ def _samples(content: bytes) -> list[Sample]:
 
 async def _fetch(client: ServiceClient) -> list[Sample]:
     response = await client.send("metrics")
-    return _samples(response.content)
+    return await anyio.to_thread.run_sync(_samples, response.content)
 
 
 async def probe(client: ServiceClient) -> Probe:
@@ -276,8 +280,9 @@ TOOLS: Final = (
         title="Uptime Kuma status",
         description="Uptime Kuma's monitors, from its Prometheus metrics: each monitor's name, "
         "type, status (up, down, pending or maintenance), last response time and certificate "
-        "days left, down first, and how many are in each status. A paused monitor, and one not "
-        "yet checked, is not in Kuma's metrics, so it is not listed. Never a monitor's URL or "
+        "days left, down first, and how many are in each status. A paused monitor is not "
+        "in Kuma's metrics, so it is not listed; one with no status yet may show only certificate "
+        "figures, as unknown. Never a monitor's URL or "
         "host.",
         service=KIND,
         input_model=MonitorsInput,
