@@ -55,6 +55,14 @@ heading to the next, as the notes of that version's GitHub Release.
   is the exception: it masks a little more in any error, with a held value or not (`u_1@` in
   `SASL u_1@ops@example.com failed`, which 0.4.1 showed)
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
+- **OpenAudible: mount its `tmp` folder for the log, not `log.txt` alone:** on one install,
+  OpenAudible rewrites `status.json` in place, so mounting that one file works, but it creates
+  `tmp/log.txt` anew each time it starts, so a single-file mount of the log goes stale after an
+  OpenAudible restart. The docs and the `log_file` option now recommend mounting the
+  `OpenAudible/tmp` folder read-only, with `log_file` pointing inside it. It holds `log.txt`,
+  `log.txt.lck` and temporary audio during conversions, and no credentials, which stay in
+  `OpenAudible/`. This was observed on one install, not documented by OpenAudible
+  ([#297](https://github.com/dadcoachengineer/mcparr/issues/297)).
 
 ## 0.4.2
 
