@@ -27,6 +27,10 @@ pytestmark = pytest.mark.anyio
 GUID = "0f8e6c2a-1b3d-4e5f-8a9b-0c1d2e3f4a5b"
 OTHER = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 FAKE_HEX = "0123456789abcdef0123456789abcdef"
+TIMEOUT = (
+    f"Sync job {GUID} exceeded the 60-minute limit (server.sync_timeout) and was canceled "
+    f"({FAKE_HEX}): A task was canceled."
+)
 
 
 # --- Recyclarr's file formats (LogSetup.cs at v9.1.0; FileLogSinkConfigurator.cs at v7.4.0) -----
@@ -620,7 +624,8 @@ async def test_a_failed_jobs_results_after_its_job_line_are_its_problems(tmp_pat
 
 
 def faulted_job() -> list[str]:
-    """A job whose second instance faulted before its first Processing record (v9.1.0 shapes)."""
+    """A job whose first instance faulted before its Processing record (v9.1.0 shapes): two others
+    ran after it."""
     return [
         srv("03:00:01", "ERR", f"Unexpected sync fault {REF}: scope creation failed"),
         *job(),
@@ -648,6 +653,165 @@ async def test_an_instance_that_faulted_before_its_first_processing_record_is_li
     assert fenced(
         "problem.message", f"Unexpected sync fault {REDACTED}: scope creation failed"
     ) in [p.message for p in sync.problems]
+
+
+def text_of(sync: Any) -> list[str]:
+    return [p.message for p in sync.problems]
+
+
+def fault(ref: str, text: str = "boom", t: str = "03:00:11") -> str:
+    return srv(t, "ERR", f"Unexpected sync fault {ref}: {text}")
+
+
+def result_lines(*extra: str, status: str = "Failed") -> list[str]:
+    return [
+        srv("03:00:20", "ERR", f"Sync job {GUID} completed with status {status}"),
+        *extra,
+    ]
+
+
+def instance_status(name: str, service: str, status: str, level: str) -> str:
+    return srv(
+        "03:00:20",
+        level,
+        f"Sync instance {name} ({service}) completed with status {status} for job {GUID}",
+    )
+
+
+def instance_fault(name: str, ref: str) -> str:
+    return srv("03:00:20", "ERR", f"Sync instance {name} completed with fault {ref} for job {GUID}")
+
+
+def ran(name: str, service: str = "Sonarr") -> list[str]:
+    return [
+        srv("03:00:06", "INF", f"{name}: Processing {service} server {name}"),
+        srv("03:00:09", "INF", f"{name}: Created 2 New Custom Formats"),
+        srv("03:00:10", "INF", f"{name}: Completed at 12/16/2026 03:00:10"),
+    ]
+
+
+async def parsed(tmp_path: Path, content: list[str]) -> Any:
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    return sync
+
+
+async def test_a_middle_instance_that_faulted_before_its_processing_record_is_listed(
+    tmp_path: Path,
+) -> None:
+    content = [
+        *ran("main"),
+        fault(REF, "scope creation failed"),
+        *ran("4k", "Radarr"),
+        *result_lines(
+            instance_status("main", "Sonarr", "Succeeded", "INF"),
+            instance_status("lost", "Sonarr", "Failed", "ERR"),
+            instance_fault("lost", REF),
+            instance_status("4k", "Radarr", "Succeeded", "INF"),
+        ),
+    ]
+    sync = await parsed(tmp_path, content)
+    lost = next(i for i in sync.instances if i.name == fenced("instance.name", "lost"))
+    assert (lost.status, lost.completed, lost.errors) == ("Failed", False, 1)
+    assert sync.errors == 1
+
+
+async def test_an_instance_cut_off_with_a_fault_in_the_tail_is_not_listed(tmp_path: Path) -> None:
+    # The tail begins after main's Processing record: its counts, its Completed record and the
+    # fault of its cleanup are all that is left of it.
+    content = [
+        srv("03:00:09", "INF", "main: Created 2 New Custom Formats"),
+        srv("03:00:10", "INF", "main: Completed at 12/16/2026 03:00:10"),
+        fault(REF, "dispose failed"),
+        *ran("4k", "Radarr"),
+        *result_lines(
+            instance_status("main", "Sonarr", "Failed", "ERR"),
+            instance_fault("main", REF),
+            instance_status("4k", "Radarr", "Succeeded", "INF"),
+        ),
+    ]
+    sync = await parsed(tmp_path, content)
+    assert [i.name for i in sync.instances] == [fenced("instance.name", "4k")]
+    assert (sync.errors, text_of(sync)) == (
+        1,
+        [fenced("problem.message", f"Unexpected sync fault {REDACTED}: dispose failed")],
+    )
+
+
+@pytest.mark.parametrize(
+    ("end", "ended", "errors"),
+    [
+        (
+            srv("03:30:01", "INF", f"Sync job {GUID} was canceled ({REF2}): A task was canceled."),
+            "canceled",
+            1,
+        ),
+        (srv("03:30:01", "ERR", TIMEOUT), "timed_out", 2),
+    ],
+)
+async def test_a_job_with_no_job_line_keeps_a_fault_before_its_first_processing_record(
+    tmp_path: Path, end: str, ended: str, errors: int
+) -> None:
+    content = [
+        srv("02:00:00", "INF", f"Sync job {OTHER} completed with status Succeeded"),
+        fault(REF, "scope creation failed", "03:00:01"),
+        *([srv("03:00:06", "INF", "4k: Processing Radarr server 4k")] if errors == 2 else []),
+        end,
+    ]
+    sync = await parsed(tmp_path, content)
+    assert (sync.ended, sync.errors) == (ended, errors)
+    assert fenced(
+        "problem.message", f"Unexpected sync fault {REDACTED}: scope creation failed"
+    ) in (text_of(sync))
+
+
+async def test_a_runner_fault_and_the_jobs_fault_result_count_once(tmp_path: Path) -> None:
+    content = [
+        *ran("main"),
+        srv("03:00:12", "ERR", f"Unexpected sync runner fault {REF}: finalizer threw"),
+        *result_lines(
+            srv("03:00:20", "ERR", f"Sync job {GUID} completed with fault {REF}"),
+            srv("03:00:20", "ERR", f"Sync job {GUID} completed with fault {REF2}"),
+            status="Failed",
+        ),
+    ]
+    sync = await parsed(tmp_path, content)
+    messages = text_of(sync)
+    assert sync.errors == 2
+    assert fenced(
+        "problem.message", f"Unexpected sync runner fault {REDACTED}: finalizer threw"
+    ) in (messages)
+    assert fenced("problem.message", f"Sync job {GUID} completed with fault {REDACTED}") in messages
+
+
+async def test_a_pipeline_outcome_counts_toward_its_instance(tmp_path: Path) -> None:
+    content = [
+        *ran("main"),
+        *result_lines(
+            instance_status("main", "Sonarr", "Partial", "WRN"),
+            srv(
+                "03:00:20", "WRN", f"Pipeline outcome for main/CustomFormat: Foo {{}} (job {GUID})"
+            ),
+            status="Partial",
+        ),
+    ]
+    sync = await parsed(tmp_path, content)
+    assert (sync.instances[0].warnings, sync.instances[0].errors) == (1, 0)
+    assert sync.warnings == 1
+
+
+async def test_a_result_credits_the_longest_instance_name_it_starts_with(tmp_path: Path) -> None:
+    content = [
+        *ran("x"),
+        *ran("x/y"),
+        *result_lines(
+            srv("03:00:20", "WRN", f"Pipeline outcome for x/y/CustomFormat: Foo {{}} (job {GUID})"),
+            status="Partial",
+        ),
+    ]
+    sync = await parsed(tmp_path, content)
+    short, long = sync.instances
+    assert (short.warnings, long.warnings) == (0, 1)
 
 
 async def test_a_result_with_a_fault_reference_nobody_logged_lists_no_instance(
@@ -742,11 +906,6 @@ async def test_reading_stops_at_the_newest_file_with_a_sync(tmp_path: Path) -> N
 
 
 # --- what lies between v9 jobs, and jobs that end with no job line (SyncJobExecution.cs) -------
-
-TIMEOUT = (
-    f"Sync job {GUID} exceeded the 60-minute limit (server.sync_timeout) and was canceled "
-    f"({FAKE_HEX}): A task was canceled."
-)
 
 
 async def test_records_after_a_jobs_results_are_not_the_next_jobs(tmp_path: Path) -> None:

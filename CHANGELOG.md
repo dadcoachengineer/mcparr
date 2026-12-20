@@ -9,9 +9,12 @@ heading to the next, as the notes of that version's GitHub Release.
   is null and the new `library_error` names the error's type, never the path
   ([#250](https://github.com/dadcoachengineer/mcparr/issues/250)).
 - **Recyclarr: a v9 job's problems are counted more exactly:** a failed job's results (`stopped
-  with`, `Planning outcome`, `completed with fault`) now count, an instance that faulted before its
-  first `Processing` record is listed, and an unscoped server record such as a request log no longer
-  counts as the job's. Each fault counts once. `warnings` and `errors` can differ from before
+  with`, `Planning outcome`, `completed with fault`) now count, and so does every unscoped
+  `Unexpected sync fault` record of the job, including one logged before an instance's
+  `Processing` record, and one in a job that timed out or was canceled. An instance that faulted
+  before its `Processing` record is listed when its result names that fault. An unscoped server
+  record such as a request log no longer counts as the job's, and each fault counts once.
+  `warnings` and `errors` can differ from before
   ([#52](https://github.com/dadcoachengineer/mcparr/issues/52)).
 - **Screenshots in the README:** the Instances, Tools and Activity pages of the web interface, on
   example data.
