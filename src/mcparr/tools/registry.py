@@ -40,6 +40,7 @@ FREE_TEXT: Final = "x-mcparr-free-text"
 """JSON-schema marker for a string argument matched only against stored data (R3)."""
 
 MAX_STRING_LENGTH: Final = 200
+MAX_INTEGER_BOUND: Final = 2**31 - 1
 
 _NAME = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+")
 
@@ -272,6 +273,18 @@ def _check_property(tool: str, name: str, schema: Mapping[str, Any]) -> None:
             {"maximum", "exclusiveMaximum"} & set(schema)
         ):
             raise RegistryError(f"{where}: an integer argument needs a minimum and a maximum")
+        for bound in ("minimum", "exclusiveMinimum", "maximum", "exclusiveMaximum"):
+            if bound not in schema:
+                continue
+            value = schema[bound]
+            if (
+                not isinstance(value, int)
+                or isinstance(value, bool)
+                or abs(value) > MAX_INTEGER_BOUND
+            ):
+                raise RegistryError(
+                    f"{where}: an integer bound must stay within +/-{MAX_INTEGER_BOUND}"
+                )
         return
     if kind == "string":
         max_length = schema.get("maxLength")
