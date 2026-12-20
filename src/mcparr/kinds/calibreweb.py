@@ -237,9 +237,9 @@ async def _feed(
         response = await client.send(rule, query=query)
     except ResponseTooLarge:
         # Nothing of the feed is returned: it is not read past MAX_FEED_BYTES (#70).
-        why = "too many books match; use more specific words"
+        cap = MAX_FEED_BYTES // 2**20
+        why = f"its answer is larger than MCParr reads ({cap} MiB); use more specific words"
         if rule != "search":
-            cap = MAX_FEED_BYTES // 2**20
             why = f"its newest books' feed is larger than MCParr reads ({cap} MiB)"
         raise ToolError(f"{KIND} instance {instance!r}: {why}") from None
     finally:
@@ -389,7 +389,7 @@ class Ingest(Paged):
     manifests: int = Field(description="How many of all the files are manifests")
     complete: bool = Field(
         description="False if part of the folder was not listed: too many entries, subfolders "
-        "too deep, or a subfolder that could not be read"
+        "too deep, a subfolder that could not be read, or an entry that could not be looked at"
     )
 
     def text(self) -> str:

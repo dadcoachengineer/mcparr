@@ -11,6 +11,10 @@ heading to the next, as the notes of that version's GitHub Release.
   together, so the run sets `report_failed` and reads no counts. A message that runs past the
   start of the 2 MiB read is reported the same way
   ([#271](https://github.com/dadcoachengineer/mcparr/issues/271)).
+- **The container docs show the hardening options:** the README's compose example and the install
+  notes add `no-new-privileges` and a read-only root filesystem, with a `docker run` form. MCParr writes
+  nothing outside `/config`. `scripts/smoke_container.sh IMAGE hardened`
+  checks this in CI ([#84](https://github.com/dadcoachengineer/mcparr/issues/84)).
 - **OpenAudible: an unreadable `books.json` no longer fails `openaudible_status`:** `library_saved`
   is null and the new `library_error` names the error's type, never the path
   ([#250](https://github.com/dadcoachengineer/mcparr/issues/250)).

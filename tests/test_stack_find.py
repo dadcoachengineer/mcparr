@@ -343,6 +343,18 @@ async def test_a_failing_source_is_reported_beside_the_others() -> None:
     assert {m.service for m in output.matches} == {"plex", "calibreweb", "readmeabook"}
 
 
+async def test_a_calibreweb_feed_over_the_cap_fails_that_source_alone() -> None:
+    padding = f"<padding>{'x' * (4 * 2**20)}</padding>"
+    output, _ = await run(
+        {"title": "expanse"}, cw=(CALIBREWEB, {"/opds/search": feed(entry(extra=padding))})
+    )
+    states = {s.service: s.state for s in output.sources}
+    assert states["calibreweb"] == "error"
+    assert {state for service, state in states.items() if service != "calibreweb"} == {"ok"}
+    assert "calibreweb" not in {m.service for m in output.matches}
+    assert {"sonarr", "radarr", "plex", "readmeabook"} <= {m.service for m in output.matches}
+
+
 async def test_a_slow_source_times_out_alone(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(fd, "DEADLINE_SECONDS", 0.05)
 
