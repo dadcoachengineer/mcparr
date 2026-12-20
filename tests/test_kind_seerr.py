@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import anyio
 import httpx
 import pytest
 from kind_harness import FAKE_KEY, FakeContext, call, dumped, tool
@@ -12,6 +13,7 @@ from pydantic import ValidationError
 
 from mcparr.kinds import KINDS
 from mcparr.kinds import seerr as se
+from mcparr.kinds.common import read_each as read_each_of_common
 from mcparr.kinds.radarr import RADARR
 from mcparr.kinds.seerr import REQUESTS, SEERR
 from mcparr.kinds.sonarr import SONARR
@@ -548,6 +550,65 @@ async def test_a_movie_never_takes_a_series_title_or_the_reverse() -> None:
     output, _ = await call(SEERR, "seerr_requests", answers(), others=libraries(series, movies))
     assert isinstance(output, se.Requests)
     assert [r.title for r in output.requests] == [None, None, None]
+
+
+async def test_a_library_entry_without_a_title_does_not_hide_a_later_one_for_its_id() -> None:
+    movies = [
+        {"title": None, "tmdbId": 603},
+        {"title": "", "tmdbId": 603},
+        {"title": "Later", "tmdbId": 603},
+    ]
+    output, _ = await call(SEERR, "seerr_requests", answers(), others=libraries(movies=movies))
+    assert isinstance(output, se.Requests)
+    assert output.requests[0].title == fenced("radarr", "title", "Later")
+
+
+async def test_a_slow_library_costs_its_titles_and_not_the_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real = read_each_of_common
+
+    async def read_each(context: Any, instance: str, rule: str, on_element: Any, **kw: Any) -> None:
+        if instance == "tv-slow":
+            await anyio.sleep(30)
+        await real(context, instance, rule, on_element, **kw)
+
+    monkeypatch.setattr("mcparr.kinds.seerr.read_each", read_each)
+    monkeypatch.setattr(se, "TITLES_DEADLINE_SECONDS", 0.05)
+    others = {
+        "tv-slow": (SONARR, {"/api/v3/series": SERIES}),
+        "tv-after": (SONARR, {"/api/v3/series": SERIES}),
+        "films": (RADARR, {"/api/v3/movie": MOVIES}),
+    }
+    with anyio.fail_after(10):
+        output, _ = await call(SEERR, "seerr_requests", answers(), others=others)
+    assert isinstance(output, se.Requests)
+    assert output.titles_unavailable == ["tv-slow", "tv-after", "films"]
+    assert len(output.requests) == 3
+    assert [r.title for r in output.requests] == [None, None, None]
+
+
+async def test_a_library_read_in_time_keeps_its_titles_when_a_later_one_is_slow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real = read_each_of_common
+
+    async def read_each(context: Any, instance: str, rule: str, on_element: Any, **kw: Any) -> None:
+        if instance == "tv-slow":
+            await anyio.sleep(30)
+        await real(context, instance, rule, on_element, **kw)
+
+    monkeypatch.setattr("mcparr.kinds.seerr.read_each", read_each)
+    monkeypatch.setattr(se, "TITLES_DEADLINE_SECONDS", 2.0)
+    others = {
+        "tv": (SONARR, {"/api/v3/series": SERIES}),
+        "tv-slow": (SONARR, {"/api/v3/series": SERIES}),
+    }
+    with anyio.fail_after(10):
+        output, _ = await call(SEERR, "seerr_requests", answers(), others=others)
+    assert isinstance(output, se.Requests)
+    assert output.titles_unavailable == ["tv-slow"]
+    assert output.requests[1].title_from == "tv"
 
 
 async def test_a_library_holding_an_id_twice_gives_its_first_title() -> None:

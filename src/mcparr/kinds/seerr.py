@@ -26,6 +26,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any, Final
 
+import anyio
 from pydantic import Field
 
 from mcparr.kinds.base import Probe, ServiceKind
@@ -68,12 +69,17 @@ REQUESTS: Final = RequestList(
 
 
 MAX_SEASONS: Final = 100
+# How long the title lookups, all of them together, may take: a slow library costs its titles, and
+# the requests are still returned.
+TITLES_DEADLINE_SECONDS: Final = 30.0
 
 # ``MediaRequestStatus`` and ``MediaStatus`` (``server/constants/media.ts``), by value.
 _REQUEST_STATUS: Final = {1: "pending", 2: "approved", 3: "declined", 4: "failed", 5: "completed"}
 # 6 is ``DELETED`` in Overseerr and ``BLOCKLISTED`` in Seerr and Jellyseerr, where 7 is ``DELETED``.
-# ``GET /request`` never lists a request whose media is blocklisted (``request.ts`` filters on the
-# media statuses, and ``BLOCKLISTED`` is in none of its lists), so a 6 there is Overseerr's deleted.
+# In Seerr v3.5.2 ``GET /request`` does not list a request whose media is blocklisted
+# (``request.ts`` filters on the media statuses, and ``BLOCKLISTED`` is in none of its lists), so a
+# 6 there is Overseerr's deleted. Jellyseerr's source was not read for this: a 6 is reported as
+# deleted anyway.
 _MEDIA_STATUS: Final = {
     1: "unknown",
     2: "pending",
@@ -156,7 +162,7 @@ class RequestsInput(PagedInput):
         description="Which requests: pending; approved (or processing: approved, not yet "
         "available); available; unavailable (pending or approved, not yet available); failed; "
         "completed or deleted. Left out, all of them, declined ones included, except that "
-        "Seerr and Jellyseerr never list a request whose media is blocklisted",
+        "Seerr (as of v3.5.2) does not list a request whose media is blocklisted",
     )
     media_type: MediaType | None = Field(
         default=None,
@@ -269,29 +275,43 @@ _LIBRARIES: Final = (("sonarr", "tv", ("tvdbId", "tmdbId")), ("radarr", "movie",
 
 async def _titles(context: ToolContext, found: list[Request]) -> tuple[list[Request], list[str]]:
     """Each request with the title Sonarr's or Radarr's stored library holds for its id, and the
-    instances whose library could not be read. A library is read only when a request needs it."""
+    instances whose library could not be read, in time or at all. A library is read only when a
+    request needs it, and all of them within TITLES_DEADLINE_SECONDS: past that, the libraries not
+    yet read are named and the requests keep the titles found."""
     titled = list(found)
     unavailable: list[str] = []
+    deadline = anyio.current_time() + TITLES_DEADLINE_SECONDS
     for kind, media, keys in _LIBRARIES:
         if not any(r.type == media for r in titled):
             continue
         libraries: list[tuple[str, list[Any]]] = []
-        for instance in context.instances(kind):
-            # Of each entry, only its ids and title are kept: a library can be tens of megabytes.
-            library: list[Any] = []
+        names = context.instances(kind)
+        done: set[str] = set()
+        remaining = deadline - anyio.current_time()
+        if remaining <= 0:
+            unavailable.extend(names)
+            continue
+        with anyio.move_on_after(remaining) as scope:
+            for instance in names:
+                # Of each entry, only its ids and title are kept: a library can be tens of
+                # megabytes.
+                library: list[Any] = []
 
-            def take(
-                entry: Any, library: list[Any] = library, keys: tuple[str, ...] = keys
-            ) -> None:
-                if isinstance(entry, dict):
-                    library.append({k: entry.get(k) for k in (*keys, "title")})
+                def take(
+                    entry: Any, library: list[Any] = library, keys: tuple[str, ...] = keys
+                ) -> None:
+                    if isinstance(entry, dict):
+                        library.append({k: entry.get(k) for k in (*keys, "title")})
 
-            try:
-                await read_each(context, instance, "library", take)
-            except (ToolError, ServiceError):
-                unavailable.append(instance)
-            else:
-                libraries.append((instance, library))
+                try:
+                    await read_each(context, instance, "library", take)
+                except (ToolError, ServiceError):
+                    unavailable.append(instance)
+                else:
+                    libraries.append((instance, library))
+                done.add(instance)
+        if scope.cancelled_caught:
+            unavailable.extend(n for n in names if n not in done)
         # Each id in turn across every instance: a TVDB match anywhere beats a TMDB one.
         for key in keys:
             for instance, library in libraries:
@@ -304,7 +324,9 @@ def _by_id(library: list[Any], key: str) -> dict[int, object]:
     titles: dict[int, object] = {}
     for entry in library:
         if isinstance(entry, dict) and (found := _id(entry.get(key))) is not None:
-            titles.setdefault(found, entry.get("title"))
+            title = entry.get("title")
+            if found not in titles and isinstance(title, str) and title.strip():
+                titles[found] = title
     return titles
 
 

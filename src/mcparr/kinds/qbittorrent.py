@@ -38,6 +38,7 @@ import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from enum import StrEnum
+from functools import lru_cache
 from typing import Any, Final
 from urllib.parse import urlsplit
 
@@ -131,6 +132,15 @@ LOGIN: Final = LoginForm(
 )
 
 
+@lru_cache(maxsize=32)
+def _warn_malformed(key: str) -> None:
+    """Say once per distinct key, not on every client build, that it is not sent."""
+    _log.warning(
+        "qbittorrent api_key is not sent: it is not qbt_ and 28 letters or digits, the shape "
+        "qBittorrent issues"
+    )
+
+
 def headers(credentials: Mapping[str, str]) -> Mapping[str, str]:
     """An API key, as a bearer token; a username and password log in instead. A key that is not
     the shape qBittorrent issues is not sent: the read is refused (403), and the log says why."""
@@ -138,10 +148,7 @@ def headers(credentials: Mapping[str, str]) -> Mapping[str, str]:
     if key is None:
         return {}
     if not _API_KEY.fullmatch(key):
-        _log.warning(
-            "qbittorrent api_key is not sent: it is not qbt_ and 28 letters or digits, the shape "
-            "qBittorrent issues"
-        )
+        _warn_malformed(key)
         return {}
     return {"Authorization": f"Bearer {key}"}
 
