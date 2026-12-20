@@ -293,10 +293,13 @@ _AFTER_MARKER: Final = re.compile(
     rf"(?:{_QUOTED_VALUE}|{_PLAIN_VALUE})"
 )
 # Then after a marker that names what it masked ("[REDACTED-EMAIL] = ..."), on what the pass
-# above left, so it cannot take a marker that pass reads as its own value first (#212).
+# above left, so it cannot take a marker that pass reads as its own value first (#212). A marker
+# with an "=" after it is a value alone, so that pass, run again, still reads the "=" and the
+# value after it.
 _AFTER_NAMED_MARKER: Final = re.compile(
     rf"({re.escape(REDACTED[:-1])}-[A-Z]{{1,8}}[\]{_KEYS}][ \t]{{0,8}}=[ \t]{{0,8}})"
-    rf"(?:{_QUOTED_VALUE}|{_PLAIN_VALUE})"
+    rf"(?:{re.escape(REDACTED[:-1])}(?:-[A-Z]{{1,8}})?\](?=[ \t]{{0,8}}=)"
+    rf"|{_QUOTED_VALUE}|{_PLAIN_VALUE})"
 )
 
 _EMAIL: Final = re.compile(
@@ -719,4 +722,5 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     # Every held value's mark, here or from a kind's own step before (see HELD_MARK), and only now.
     text = text.replace(HELD_MARK, REDACTED)
     text = _AFTER_MARKER.sub(_after_marker, text)
-    return _close_nested(_AFTER_NAMED_MARKER.sub(_after_marker, text))
+    text = _AFTER_NAMED_MARKER.sub(_after_marker, text)
+    return _close_nested(_AFTER_MARKER.sub(_after_marker, text))

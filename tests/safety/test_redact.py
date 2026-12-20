@@ -108,6 +108,23 @@ def test_a_run_from_a_masked_address_into_another_is_masked_with_it(text: str) -
             f"{REDACTED_EMAIL} ={REDACTED} = {REDACTED}",
         ),
         ("a@example.com =apikey=Zx81kq7 = p4ssword!", f"{REDACTED_EMAIL} ={REDACTED} = {REDACTED}"),
+        # Round 5: the plain pass runs first, so the named one finds its value already masked.
+        (
+            "a@example.com =k9X2mQ7vZp4R8sT1wY6uB3nC= hunter2pass",
+            f"{REDACTED_EMAIL} ={REDACTED}= {REDACTED}",
+        ),
+        # The plain pass runs first: run after the named one, it would find "x.[REDACTED]" taken
+        # as the named marker's value, and nothing before "= hunter2pass" to start from.
+        (
+            "a@example.com =x.k9X2mQ7vZp4R8sT1wY6uB3nC= hunter2pass",
+            f"{REDACTED_EMAIL} ={REDACTED} {REDACTED}",
+        ),
+        # A value that is itself a named marker, with an "=" after it: the value after that "="
+        # is masked too.
+        (
+            "admin@example.com =u@c." + "a" * 63 + "Xk9mQ2vZp4R8sT1wY6uB3nC7 = hunter2pass",
+            f"{REDACTED_EMAIL} ={REDACTED} = {REDACTED}",
+        ),
     ],
 )
 def test_a_value_after_a_named_marker_leaves_the_chain_after_it_masked(
@@ -116,6 +133,17 @@ def test_a_value_after_a_named_marker_leaves_the_chain_after_it_masked(
     # #212 review: the pass after a named marker runs on what the plain one left, so it cannot
     # take a marker that pass reads as its own value first.
     assert redact(text) == expected
+
+
+def test_a_named_marker_taken_as_a_value_leaves_no_token_after_its_equals_sign() -> None:
+    # #212 review, round 5: the token-shaped text after the second address is masked.
+    text = (
+        "a@example.com= u@c." + "a" * 63 + "Xk9mQ2vZp4R8sT1wY6uB3nC7= "
+        "192.0.2.1:8080eyJnus1CRqjtG3d.RWoLCsUNJU4e.Yb4CXc end"
+    )
+    found = redact(text)
+    assert "eyJnus1CRqjtG3d" not in found
+    assert "RWoLCsUNJU4e" not in found
 
 
 _LONG_LABEL = "org-" + "0123456789abcdef" * 4 + "V7EKgtdvuMD6"

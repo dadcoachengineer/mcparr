@@ -855,6 +855,13 @@ _HEX64 = "19e67263f05fe4de8a8634fc9be63f02c63818c9a88aae99fccd92f71ce69f68"
             [],
             "DAn93ybbxpYDFVEEPFrR",
         ),
+        # Also an address whose second label starts with "-".
+        (
+            "Bearer ab12cd34s3cretpwx-user@lab.-y.example-DAn93ybbxpYDFVEEPFrR-via now",
+            ["s3cretpw"],
+            [],
+            "DAn93",
+        ),
         # A token right after a removed value.
         ("auth aliceeyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.c2lnbmF0dXJl x", ["alice"], [], "c2lnbmF0"),
         # The rest of an address chain after a masked address.
