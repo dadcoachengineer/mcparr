@@ -8,6 +8,7 @@ import io
 import json
 import logging
 import sqlite3
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -28,7 +29,7 @@ from mcparr.health import Health
 from mcparr.http import HttpApp
 from mcparr.kinds.qbittorrent import QBITTORRENT
 from mcparr.logins import credential_hmac
-from mcparr.runtime import Runtime, load_runtime
+from mcparr.runtime import Runtime, carry_changed, load_runtime
 from mcparr.safety.redact import HeldSecrets, hold_for_process
 from mcparr.service import McpService
 from mcparr.web import auth
@@ -1077,3 +1078,91 @@ async def test_an_interface_test_holds_the_values_it_sends(
         assert "fake-password-0003" not in stream.getvalue()
         assert "the app said: [REDACTED]" in stream.getvalue()
         assert "(rejected [REDACTED])" in stream.getvalue()
+
+
+class EchoNet(Net):
+    """Lists one torrent whose name is ``echo``: an app that wrote a value it was sent back."""
+
+    def __init__(self, echo: str) -> None:
+        super().__init__()
+        self.echo = echo
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v2/torrents/info":
+            self.requests.append(request)
+            return httpx.Response(200, json=[{"name": f"login failed for {self.echo}"}])
+        return super().__call__(request)
+
+
+async def torrent_names(stack: Stack) -> str:
+    result = await stack.call("qbittorrent_torrents", {"filter": "downloading"})
+    assert not result.is_error, text(result)
+    return json.dumps(result.structured_content)
+
+
+async def test_a_value_an_interface_test_sent_stays_held_after_the_test(tmp_path: Path) -> None:
+    # #281: an app can write a password that Test sent, never saved, into what a later tool call
+    # reads; the value stays held in this process, in answers and in MCParr's own log.
+    stack = Stack(tmp_path, EchoNet("fake-password-0004"))
+    async with interface(stack) as c:
+        await press_test(c, "fake-password-0004")
+    with own_log(stack) as stream:
+        logging.getLogger("mcparr.test").warning("the app said: %s", "fake-password-0004")
+        assert "the app said: [REDACTED]" in stream.getvalue()
+    names = await torrent_names(stack)
+    assert "fake-password-0004" not in names
+    assert "login failed for [REDACTED]" in names
+
+
+async def test_a_reload_keeps_a_value_a_test_sent_until_old_values_are_not_held(
+    tmp_path: Path,
+) -> None:
+    # #281: the value is held by this process, not by the configuration it loaded, so a reload
+    # keeps it; one that turns old values off drops it, as it drops every changed value.
+    stack = Stack(tmp_path, EchoNet("fake-password-0005"))
+    async with interface(stack) as c:
+        await press_test(c, "fake-password-0005")
+    stack.service.use(stack.load())
+    assert "fake-password-0005" not in await torrent_names(stack)
+    config = yaml.safe_load((tmp_path / "config.yaml").read_text(encoding="utf-8"))
+    config["server"] = {"changed_credentials_held_days": 0}
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    stack.service.use(stack.load())
+    assert "fake-password-0005" in await torrent_names(stack)
+
+
+async def test_a_test_of_the_saved_values_holds_nothing_more(tmp_path: Path) -> None:
+    stack = Stack(tmp_path, Net())
+    async with interface(stack) as c:
+        await press_test(c)
+    assert stack.service.unsaved.held(now=time.time()) == {}
+    assert stack.service.unsaved.revision == 0
+
+
+async def test_a_value_a_test_used_is_no_longer_held_once_its_time_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #281: it ends as a changed value's hold does, without waiting for a reload or a Test.
+    stack = Stack(tmp_path, EchoNet("fake-password-0006"))
+    async with interface(stack) as c:
+        await press_test(c, "fake-password-0006")
+    assert "fake-password-0006" not in await torrent_names(stack)
+    later = time.time() + 30 * 86_400 + 60
+    monkeypatch.setattr(time, "time", lambda: later)
+    assert "fake-password-0006" in await torrent_names(stack)
+    # MCParr's own log stops removing it from that tool call on.
+    with own_log(stack) as stream:
+        logging.getLogger("mcparr.test").warning("the app said: %s", "fake-password-0006")
+        assert "the app said: fake-password-0006" in stream.getvalue()
+
+
+async def test_a_test_of_an_old_value_holds_it_from_the_test_on(tmp_path: Path) -> None:
+    # #281: a value held only as the old value of a changed credential is held for the days
+    # from this Test, as an unsaved one is, and not only until its old hold ends.
+    stack = Stack(tmp_path, Net())
+    stack.env = {**ENV, "QBT_PASS": "fake-password-0007"}
+    stack.service.use(carry_changed(stack.runtime, stack.load()))
+    assert "fake-password-0000" in stack.service.runtime.held_values()
+    async with interface(stack) as c:
+        await press_test(c, "fake-password-0000")
+    assert "fake-password-0000" in stack.service.unsaved.held(now=time.time())["qbt"]

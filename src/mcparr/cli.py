@@ -363,13 +363,15 @@ def web_state(
     kinds: Mapping[str, ServiceKind],
     env: Mapping[str, str],
 ) -> WebState:
-    """The interface's state, sharing the MCP service's login locks (R1) and proxies."""
+    """The interface's state, sharing the MCP service's login locks (R1), proxies and the values
+    a Test sends, held after it (#281)."""
     return WebState(
         db=db,
         data_dir=data_dir,
         health=health,
         trusted_proxies=lambda: service.runtime.config.server.trusted_proxies,
         login_locks=service.login_locks,
+        hold_tested=service.hold_tested,
         kinds=kinds,
         tools=tool_names(kinds),
         env=env,

@@ -207,3 +207,49 @@ def test_an_old_value_held_past_any_date_is_named_without_one(tmp_path: Path, un
         "short-credential:main": f"instance main: an old credential value, still held, is short, "
         f"{MASKED}"
     }
+
+
+def unsaved_warnings(health: Health) -> dict[str, str]:
+    return {
+        m.key: m.message
+        for m in health.messages()
+        if m.key.startswith("short-unsaved-credential:") and m.severity is Severity.WARNING
+    }
+
+
+def test_a_short_value_a_test_sent_and_still_held_is_named(tmp_path: Path) -> None:
+    # #281: held after the Test, it masks words as a saved one does, so it is named as one is;
+    # by the instance tested, which may not be saved, never by the value.
+    service, health = serve(tmp_path, load(tmp_path, [arr("long", "LONG_KEY")], ENV))
+    service.hold_tested("draft", ["alice-fake", "p1n4"])
+    [(key, message)] = unsaved_warnings(health).items()
+    assert key == "short-unsaved-credential:draft"
+    assert message.startswith("instance draft: a credential value used by Test and not saved, ")
+    assert message.endswith(f", is short, {MASKED}")
+    assert ", held until " in message
+    assert "p1n4" not in message
+    assert short_warnings(health) == {}
+    # A reload that turns old values off drops it, and its warning.
+    service.use(
+        load(tmp_path, [arr("long", "LONG_KEY")], ENV, {"changed_credentials_held_days": 0})
+    )
+    assert unsaved_warnings(health) == {}
+
+
+def test_the_warning_for_a_short_value_a_test_sent_ends_with_its_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #281: it never shows a date that has passed.
+    service, health = serve(tmp_path, load(tmp_path, [arr("long", "LONG_KEY")], ENV))
+    monkeypatch.setattr(time, "time", lambda: NOW)
+    service.hold_tested("draft", ["p1n4"])
+    [message] = unsaved_warnings(health).values()
+    assert f"held until {day(NOW + 30 * 86_400)} (UTC)" in message
+    monkeypatch.setattr(time, "time", lambda: NOW + 30 * 86_400)
+    assert unsaved_warnings(health) == {}
+
+
+def test_a_long_value_a_test_sent_is_not_named(tmp_path: Path) -> None:
+    service, health = serve(tmp_path, load(tmp_path, [arr("long", "LONG_KEY")], ENV))
+    service.hold_tested("draft", ["fake-api-key-0001"])
+    assert unsaved_warnings(health) == {}

@@ -12,9 +12,10 @@ from __future__ import annotations
 
 import dataclasses
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Final
 
 import httpx
 
@@ -194,6 +195,73 @@ def carry_changed(old: Runtime, new: Runtime, *, now: float | None = None) -> Ru
             if kept:
                 changed[name] = dict(kept)
     return dataclasses.replace(new, changed=changed)
+
+
+# The most values Test used, unsaved, held at once (#281): the last few Tests' worth, so Tests
+# sent one after another cannot grow what every answer is searched for.
+MAX_UNSAVED_HELD: Final = 32
+
+
+class UnsavedValues:
+    """Credential values the interface's Test used that the running configuration did not have,
+    still held after the Test (#281): an app can write one into its log, and a later tool call
+    read it back. Held, as a changed value is, for ``server.changed_credentials_held_days`` from
+    the Test (0 holds none), and only in this process's memory: an unsaved value is never
+    written down, so a restart drops them and another process on the same data directory never
+    held them. At most :data:`MAX_UNSAVED_HELD`, those sent last. Never shown in repr."""
+
+    def __init__(self) -> None:
+        self._entries: dict[str, tuple[str, float]] = {}
+        # Changes whenever the values held do, so a cache of them knows to rebuild.
+        self.revision = 0
+
+    def add(
+        self,
+        instance: str,
+        values: Iterable[str],
+        *,
+        held: Collection[str],
+        days: int,
+        now: float,
+    ) -> bool:
+        """Hold each of ``values`` not in ``held``, the values instances have now, for ``days``
+        from ``now``, under the name of the instance tested. One held already starts its time
+        again and counts as sent last. True if anything changed."""
+        if days <= 0:
+            return False
+        fresh = [v for v in dict.fromkeys(values) if v and v not in held]
+        if not fresh:
+            return False
+        until = now + days * 86_400
+        for value in fresh:
+            self._entries.pop(value, None)
+            self._entries[value] = (instance, until)
+        self._drop(lambda _value, entry_until: entry_until <= now)
+        for value in list(self._entries)[: max(0, len(self._entries) - MAX_UNSAVED_HELD)]:
+            del self._entries[value]
+        self.revision += 1
+        return True
+
+    def prune(self, *, held: Collection[str], days: int, now: float) -> None:
+        """On a reload: drop values past their time, those an instance now has (``held``), and
+        all of them when ``days`` is 0."""
+        self._drop(lambda value, until: days <= 0 or until <= now or value in held)
+
+    def held(self, *, now: float) -> dict[str, dict[str, float]]:
+        """The values held at ``now``, by the name of the instance tested, each with its end
+        time: one past its time is left out even before it is dropped."""
+        by_instance: dict[str, dict[str, float]] = {}
+        for value, (instance, until) in self._entries.items():
+            if until > now:
+                by_instance.setdefault(instance, {})[value] = until
+        return by_instance
+
+    def _drop(self, gone: Callable[[str, float], bool]) -> None:
+        dropped = [value for value, (_, until) in self._entries.items() if gone(value, until)]
+        for value in dropped:
+            del self._entries[value]
+        if dropped:
+            self.revision += 1
 
 
 def origin_string(url: str) -> str:
