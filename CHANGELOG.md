@@ -60,8 +60,11 @@ heading to the next, as the notes of that version's GitHub Release.
   `tmp/log.txt` anew each time it starts, so a single-file mount of the log goes stale after an
   OpenAudible restart. The docs and the `log_file` option now recommend mounting the
   `OpenAudible/tmp` folder read-only, with `log_file` pointing inside it. It holds `log.txt`,
-  `log.txt.lck` and temporary audio during conversions, and no credentials, which stay in
-  `OpenAudible/`. This was observed on one install, not documented by OpenAudible
+  `log.txt.lck` and temporary audio during conversions, and none of the sign-in, license or
+  web-password files, which stay in `OpenAudible/`. `log.txt` itself holds the Audible account
+  name, a device id and a sync token, which a single-file mount exposes just the same; MCParr
+  reads only allowlisted records and never returns those values. This was observed on one
+  install, not documented by OpenAudible
   ([#297](https://github.com/dadcoachengineer/mcparr/issues/297)).
 
 ## 0.4.2
