@@ -149,6 +149,11 @@ def file_names(folder: Path, max_entries: int) -> list[str]:
     return names
 
 
+_FOLDER: Final = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0)
+# A subfolder is never a link: one swapped in after the folder was listed is refused, not followed.
+_SUBFOLDER: Final = _FOLDER | os.O_NOFOLLOW
+
+
 @dataclass(frozen=True)
 class FoundFile:
     """A regular file found under a folder: its path from that folder, size and modified time."""
@@ -162,36 +167,64 @@ def walk_files(folder: Path, max_depth: int, max_entries: int) -> tuple[list[Fou
     """The regular files under ``folder`` and up to ``max_depth`` subfolders down, and whether
     every entry was seen.
 
-    No link is followed, to a file or a folder. The walk stops after ``max_entries`` entries of
-    any kind. A subfolder deeper than ``max_depth``, or one that cannot be read, is left out, and
-    so is a file that goes before it is looked at; the first two make the listing incomplete.
-    Raises OSError if ``folder`` itself cannot be listed.
+    No link is followed, to a file or a folder: each subfolder is opened from its parent's open
+    descriptor and refused if it is a link, even one swapped in after it was listed. The walk stops
+    after ``max_entries`` entries of any kind. A subfolder deeper than ``max_depth`` or one that
+    cannot be read is left out, and so is an entry whose type cannot be told; each makes the
+    listing incomplete. An entry that goes before it is looked at is left out too. Raises OSError
+    if ``folder`` itself cannot be listed.
     """
     found: list[FoundFile] = []
     complete = True
     seen = 0
-    pending: list[tuple[tuple[str, ...], str]] = [((), os.fspath(folder))]
-    while pending:
-        where, path = pending.pop()
-        try:
-            with os.scandir(path) as entries:
-                for entry in entries:
-                    seen += 1
-                    if seen > max_entries:
-                        return found, False
-                    if entry.is_dir(follow_symlinks=False):
-                        if len(where) < max_depth:
-                            pending.append(((*where, entry.name), entry.path))
-                        else:
-                            complete = False
-                    elif entry.is_file(follow_symlinks=False):
-                        try:
-                            info = entry.stat(follow_symlinks=False)
-                        except OSError:
-                            continue
-                        found.append(FoundFile((*where, entry.name), info.st_size, info.st_mtime))
-        except OSError:
-            if not where:
-                raise
-            complete = False
+
+    def scan(fd: int, where: tuple[str, ...]) -> bool:
+        """Adds the files under the open folder ``fd``; False once the entry cap is passed."""
+        nonlocal complete, seen
+        folders: list[str] = []
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                seen += 1
+                if seen > max_entries:
+                    return False
+                try:
+                    is_folder = entry.is_dir(follow_symlinks=False)
+                    is_file = not is_folder and entry.is_file(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    complete = False
+                    continue
+                if is_folder:
+                    if len(where) < max_depth:
+                        folders.append(entry.name)
+                    else:
+                        complete = False
+                elif is_file:
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    found.append(FoundFile((*where, entry.name), info.st_size, info.st_mtime))
+        for name in folders:
+            try:
+                child = os.open(name, _SUBFOLDER, dir_fd=fd)
+            except OSError:
+                complete = False
+                continue
+            try:
+                if not scan(child, (*where, name)):
+                    return False
+            except OSError:
+                complete = False
+            finally:
+                os.close(child)
+        return True
+
+    top = os.open(folder, _FOLDER)
+    try:
+        if not scan(top, ()):
+            return found, False
+    finally:
+        os.close(top)
     return found, complete
