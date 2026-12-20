@@ -5,6 +5,16 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **`stack_find` searches OpenAudible's library:** where an OpenAudible instance names its
+  `library_file` (`books.json`, at most 32 MiB), `stack_find` matches book titles in it, ignoring
+  case and accents. Only each book's title, author, narrator, series and its number, release year
+  and length are kept, the text redacted and fenced; every other field, such as the Audible account
+  id, download links, file names and paths, is dropped as the file is read. A larger file is
+  reported, not searched. The fields were confirmed from one install's `books.json` (about 500
+  books, 3.5 MB), read as keys and types only. Without `library_file`, OpenAudible is not
+  searched. On one install OpenAudible rewrote `books.json` in place (the same file across a
+  save), so a single-file mount saw each save; this is observed, not documented by OpenAudible
+  ([#249](https://github.com/dadcoachengineer/mcparr/issues/249)).
 - **`tdarr_nodes` reports each node's engine, and says it has no version on Tdarr 3.11:** Tdarr
   3.11.00's `get-nodes` sends no node version (the key structure of a node was read with keys and
   types only), so `version` was null for every node. Each node now has `engine` (`nodeEngine`, a
