@@ -3,7 +3,9 @@
 Grounded in Shelfmark ``v1.8.0`` (``calibrain/shelfmark``, MIT; read for facts, no code taken).
 Shelfmark has two static keys (``docs/api-access.md``, ``shelfmark/core/auth_middleware.py``): an
 admin key, which can do anything, and a read-only key (``SHELFMARK_API_KEY_READONLY``), which
-Shelfmark itself lets reach one endpoint, ``GET /api/stats``, and nothing else. MCParr is given
+Shelfmark itself lets reach one endpoint, ``GET /api/stats``, and nothing else of those that
+need a credential (its middleware checks no key at ``/api/health`` or under ``/api/auth/``:
+``auth_middleware.py`` lines 50-52 and 84-111 at ``v1.8.0``). MCParr is given
 the read-only key, sent in the ``X-Api-Key`` header, or no key when Shelfmark's authentication is
 off (it then checks none).
 
