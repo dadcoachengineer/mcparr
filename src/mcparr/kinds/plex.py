@@ -68,6 +68,7 @@ MAX_LIBRARIES: Final = 200
 MAX_SESSIONS: Final = 100
 MAX_EXTERNAL_IDS: Final = 10
 MAX_MEDIA: Final = 5
+CLOSE_SECONDS: Final = 5.0
 
 _PAGE: Final = {"X-Plex-Container-Start": "0"}
 _SIZE: Final = frozenset({"X-Plex-Container-Size"})
@@ -361,8 +362,9 @@ async def find_titles(
                 if _holds(m, folded)
             )
     finally:
-        # A deadline may cancel the search; the connection is closed all the same.
-        with anyio.CancelScope(shield=True):
+        # A deadline may cancel the search; the connection is closed all the same, but not for
+        # longer than CLOSE_SECONDS.
+        with anyio.move_on_after(CLOSE_SECONDS, shield=True):
             await client.aclose()
     return found[:limit], more or len(found) > limit
 

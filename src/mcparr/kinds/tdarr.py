@@ -215,6 +215,9 @@ MAX_SCANNED_LINES: Final = 5000
 # 256 KiB, and the rest of it (ten jobs, each with an error line of at most 500 characters) fits
 # in what is left.
 LINES_BUDGET: Final = 160 * 1024
+# tdarr_failed stops reading job reports this long before its call's deadline, so a slow Tdarr
+# still returns the files it listed, with the reports not read counted as unavailable (#65).
+REPORTS_MARGIN_SECONDS: Final = 10.0
 
 WORKER_TYPES: Final = ("transcodecpu", "transcodegpu", "healthcheckcpu", "healthcheckgpu")
 
@@ -702,7 +705,9 @@ class Nodes(ToolOutput):
     def text(self) -> str:
         lines = [f"{self.instance}: {self.total} connected nodes"]
         for node in self.nodes:
-            busy = ", ".join(f"{w.type} {w.active}/{w.limit}" for w in node.workers)
+            busy = ", ".join(
+                f"{w.type} {w.active}/{'?' if w.limit is None else w.limit}" for w in node.workers
+            )
             state = " (paused)" if node.paused else ""
             lines.append(f"{node.name or node.node_id or 'node'}{state}: {busy}")
             lines.extend(
@@ -796,7 +801,9 @@ class LibraryInput(InstanceInput):
         default=None,
         max_length=MAX_STRING_LENGTH,
         description="One library to read, by its id or its name (case ignored), matched against "
-        "Tdarr's stored libraries; every library when left out",
+        "Tdarr's stored libraries; every library when left out. An exact id is matched before "
+        "any name. A name more than one library has is refused with their ids, so that one id "
+        "can be given instead",
         json_schema_extra={FREE_TEXT: True},
     )
 
@@ -829,15 +836,24 @@ async def _libraries(client: ServiceClient, wanted: str | None) -> list[Library]
             found.append((library, raw))
     if wanted is None:
         return [library for library, _ in found]
+    by_id = [library for library, _ in found if library.library_id == wanted]
+    if by_id:
+        return by_id[:1]
     chosen = [
         library
         for library, raw in found
-        if library.library_id == wanted
-        or (isinstance(raw, str) and raw.casefold() == wanted.casefold())
+        if isinstance(raw, str) and raw.casefold() == wanted.casefold()
     ]
     if not chosen:
         raise ToolError(f"{KIND} instance {client.instance!r} has no library with that id or name")
-    return chosen[:1]
+    if len(chosen) > 1:
+        ids = ", ".join(library.library_id for library in chosen[:MAX_LIBRARIES])
+        more = ", ..." if len(chosen) > MAX_LIBRARIES else ""
+        raise ToolError(
+            f"{KIND} instance {client.instance!r} has {len(chosen)} libraries with that name "
+            f"(case ignored): give one of their ids instead: {ids}{more}"
+        )
+    return chosen
 
 
 async def _pies(client: ServiceClient, library: Library) -> dict[str, Any]:
@@ -1278,7 +1294,9 @@ class FailedFile(ToolItem):
         description="The last line that names an error or a failure in the file's latest job "
         "report of the check that failed, or in its latest report when no report's name gives a "
         "check: Tdarr stores no error message. Null when that job's outcome says it succeeded "
-        "or is Not required, or when the file has no report of that check"
+        "or is Not required, or when the file has no report of that check, or when its report "
+        "could not be read, or was not read before the call ran out of time (counted in "
+        "reports_unavailable)"
     )
 
 
@@ -1291,11 +1309,17 @@ class Failed(ToolOutput):
     returned: int
     truncated: bool
     reports_unavailable: int = Field(
-        description="Files whose job report could not be read, and so have no error line"
+        description="Files whose job report could not be read, or was not read before the call "
+        "ran out of time, and so have no error line"
     )
 
     def text(self) -> str:
         lines = [f"{self.instance}: {self.total} failed files, {self.returned} shown"]
+        if self.reports_unavailable:
+            lines[0] += (
+                f"; {self.reports_unavailable} files' reports not read or unreadable, "
+                "so no error line"
+            )
         lines.extend(
             f"{f.check.value} {f.status or 'failed'}: {f.file or 'file'}: {f.error or ''}"
             for f in self.files
@@ -1366,16 +1390,25 @@ async def failed(context: ToolContext, arguments: FailedInput) -> Failed:
             rows.extend(_failed_file(check, row, names) for row in items)
         # Newest first; a file with no readable time last.
         rows.sort(key=lambda row: (row[0] is not None, row[0] or 0.0), reverse=True)
+        chosen = [found for _, found in rows[: arguments.limit]]
         files: list[FailedFile] = []
-        for _, found in rows[: arguments.limit]:
-            if found.footprint_id is not None:
-                try:
-                    found = found.model_copy(
-                        update={"error": await _error_of(client, found.footprint_id, found.check)}
-                    )
-                except (ToolError, ServiceError):
-                    unavailable += 1
-            files.append(found)
+        # The reports are read one file at a time, until shortly before the call's deadline; the
+        # files whose report was not read by then are returned without an error line (#65).
+        stop = anyio.current_effective_deadline() - REPORTS_MARGIN_SECONDS
+        with anyio.move_on_at(stop):
+            for found in chosen:
+                if anyio.current_time() >= stop:
+                    break
+                if found.footprint_id is not None:
+                    try:
+                        error = await _error_of(client, found.footprint_id, found.check)
+                        found = found.model_copy(update={"error": error})
+                    except (ToolError, ServiceError):
+                        unavailable += 1
+                files.append(found)
+        late = chosen[len(files) :]
+        unavailable += sum(1 for found in late if found.footprint_id is not None)
+        files.extend(late)
     finally:
         await client.aclose()
     return Failed(
@@ -2360,7 +2393,9 @@ TOOLS: Final = (
         "the first ones Tdarr lists of each, newest first. Each file's name, library, status, "
         "time, footprint id, and the last line that names an error in its latest job report of "
         "the check that failed, or in its latest report when no report's name gives a check "
-        "(Tdarr stores no error message).",
+        "(Tdarr stores no error message). A slow Tdarr can give a partial answer: the files "
+        "whose reports were not read in time have no error line and are counted in "
+        "reports_unavailable.",
         service=KIND,
         input_model=FailedInput,
         output_model=Failed,
