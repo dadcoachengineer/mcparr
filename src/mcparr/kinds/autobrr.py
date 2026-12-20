@@ -199,6 +199,13 @@ def _scrub(value: str, secrets: Iterable[str]) -> str:
     return value.replace(REDACTED, HELD_MARK)
 
 
+def _held_beside_marks(value: str) -> str:
+    # A short held value is found only as a whole word, and a mark's letters join it to the value
+    # removed before it, where the marker it becomes would not: so it is looked for again between
+    # the marks, once the redactor has masked what followed it (#212).
+    return HELD_MARK.join(scrub_held(part) for part in value.split(HELD_MARK))
+
+
 def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]:
     # Each secret also as it reads once a held value in it is marked, so it is still found whole;
     # not one that is only marks, which the held values already cover and a host name may hold.
@@ -218,15 +225,17 @@ def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]
             KIND,
             field,
             # message() redacts again, which turns the held values' marks into the marker.
-            _HOST.sub(
-                REDACTED_HOST,
-                _LOCAL_PART_ENCODED.sub(
-                    _LOCAL_PART_MASK,
-                    _LOCAL_PART.sub(
+            _held_beside_marks(
+                _HOST.sub(
+                    REDACTED_HOST,
+                    _LOCAL_PART_ENCODED.sub(
                         _LOCAL_PART_MASK,
-                        redact(_scrub(clean_text(scrub_held(v)), secrets), keep_marks=True),
+                        _LOCAL_PART.sub(
+                            _LOCAL_PART_MASK,
+                            redact(_scrub(clean_text(scrub_held(v)), secrets), keep_marks=True),
+                        ),
                     ),
-                ),
+                )
             ),
         )
         for v in texts

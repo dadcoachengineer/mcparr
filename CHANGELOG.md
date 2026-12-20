@@ -11,10 +11,11 @@ heading to the next, as the notes of that version's GitHub Release.
   `Bearer` value right beside one is masked with it, a credential header such as `Cookie:` right
   after one is masked to the end of the line, and a JSON Web Token right after one is masked whole.
   The local part of an address is masked too when its host starts with the value (also with a
-  percent-encoded `@`), when it runs into another address, or when it starts right after the value.
-  Some text that was masked before can still show: in 98 of about 113,500 generated errors, a
-  short run or word glued to a removed value (85 of them 8 characters or less, or letters only;
-  about half next to an address). None of them is a network's value or a held value
+  percent-encoded `@`), when it runs into another address, or when it starts right after the value,
+  and a short held value right after one is still found. Some text that was masked before can
+  still show: in 97 of about 113,500 generated errors, a short run or word glued to a removed value
+  (84 of them 8 characters or less, or letters only; about half next to an address). None of them
+  is a network's value or a held value
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
 - **Held values leave less of their neighbors showing:** anywhere MCParr redacts text, a hex run
   of 32 or more characters right beside one of the values MCParr holds is masked with the token run

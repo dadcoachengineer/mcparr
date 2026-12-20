@@ -855,6 +855,14 @@ _HEX64 = "19e67263f05fe4de8a8634fc9be63f02c63818c9a88aae99fccd92f71ce69f68"
             [],
             "DAn93ybbxpYDFVEEPFrR",
         ),
+        # A short held value right after a removed value is still a whole word (#212 review,
+        # round 5).
+        (
+            "auth bobpw77RNQV7&!f6130ef3ops@lab.example.com failed",
+            ["bobpw77"],
+            ["rnqV7&!"],
+            "RNQV7",
+        ),
         # Also an address whose second label starts with "-".
         (
             "Bearer ab12cd34s3cretpwx-user@lab.-y.example-DAn93ybbxpYDFVEEPFrR-via now",
