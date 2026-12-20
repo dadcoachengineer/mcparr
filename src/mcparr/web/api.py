@@ -854,6 +854,17 @@ def _logging_confirmed_by_test(
     return True
 
 
+def _take_test_slot(request: Request, state: WebState) -> None:
+    """Take a Test slot, then reserve the client's attempt, so a Test refused as busy does not
+    use one up. Raises 429 if refused; the slot is held on return and the caller releases it."""
+    if not state.test_slots.take():
+        raise _Refused(429, "other tests are running; try again shortly", {"Retry-After": "5"})
+    wait = state.tests.reserve(_client(request, state.trusted_proxies()))
+    if wait:
+        state.test_slots.release()
+        raise _Refused(429, "too many tests; try again later", {"Retry-After": str(wait)})
+
+
 async def _test_logging(request: Request, state: WebState) -> Response:
     """Send one test record to a destination, saved or not (PRD section 7)."""
     body = await _json_object(
@@ -872,11 +883,7 @@ async def _test_logging(request: Request, state: WebState) -> Response:
     except inst.InstanceError as error:
         return _instance_error(error)
     # Counted with the instances' Tests (#38).
-    wait = state.tests.reserve(_client(request, state.trusted_proxies()))
-    if wait:
-        raise _Refused(429, "too many tests; try again later", {"Retry-After": str(wait)})
-    if not state.test_slots.take():
-        raise _Refused(429, "other tests are running; try again shortly", {"Retry-After": "5"})
+    _take_test_slot(request, state)
     try:
         problem = logging_page.ca_file_problem(destination)
         if problem is not None:
@@ -985,11 +992,7 @@ async def _test_instance(request: Request, state: WebState) -> Response:
     except inst.InstanceError as error:
         return _instance_error(error)
     # No await from here to take(), so Tests sent in parallel are counted one by one.
-    wait = state.tests.reserve(_client(request, state.trusted_proxies()))
-    if wait:
-        raise _Refused(429, "too many tests; try again later", {"Retry-After": str(wait)})
-    if not state.test_slots.take():
-        raise _Refused(429, "other tests are running; try again shortly", {"Retry-After": "5"})
+    _take_test_slot(request, state)
     try:
         # The values sent are held for the Test's own log lines, saved or not (#134).
         with holding_also(values.values()):
