@@ -62,11 +62,10 @@ heading to the next, as the notes of that version's GitHub Release.
   `OpenAudible/tmp` folder read-only, with `log_file` pointing inside it. On that
   install it held `log.txt`, `log.txt.lck` and temporary audio during conversions, and none of
   the sign-in, license or web-password files, which were in `OpenAudible/`. `log.txt` itself
-  holds, among other values, the Audible account name, a device id, a sync token and decryption
+  held, among other values, the Audible account name, a device id, a sync token and decryption
   keys, which a single-file mount exposes just the same; MCParr reads only allowlisted records
   and never returns those values. This was observed on one install, not documented by
-  OpenAudible
-  ([#297](https://github.com/dadcoachengineer/mcparr/issues/297)).
+  OpenAudible ([#297](https://github.com/dadcoachengineer/mcparr/issues/297)).
 
 ## 0.4.2
 

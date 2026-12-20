@@ -148,7 +148,7 @@ class Options(BaseModel):
                 "its container). Mount the OpenAudible/tmp folder, not the file: OpenAudible "
                 "creates log.txt anew each time it starts (observed on one install), so a "
                 "single-file mount goes stale after a restart. On that install the folder held "
-                "none of its sign-in, license or web-password files. log.txt holds, among other "
+                "none of its sign-in, license or web-password files, and log.txt held, among other "
                 "values, the account name, a device id, a sync token and decryption keys, as a "
                 "single-file mount would: MCParr reads only allowlisted records and never "
                 "returns them"
