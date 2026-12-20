@@ -48,8 +48,32 @@ trustworthy as those.
 
 MCParr lists the ``server`` and ``cli`` folders of the ``logs`` folder the administrator names in
 the instance's options (on a read-only mount), reads the end (:data:`TAIL_BYTES`) of the newest
-debug logs there, at most :data:`MAX_FILES` in each (as many as Recyclarr keeps), and reports the
-sync that finished last.
+debug logs there, at most :data:`MAX_FILES` in each, and reports the sync that finished last. That
+limit is fixed. Recyclarr's own ``LogJanitorSettings.MaxFiles`` defaults to 20, counting
+``.debug.log`` and ``.verbose.log`` files together, so ten debug logs (``LogJanitorSettings.cs``
+at v9.1.0); with a larger setting, the older syncs are not read.
+
+A v9 job's problems are the WRN, ERR and FTL records scoped with its instances' names; every
+unscoped ``Unexpected sync fault <ref>`` and ``Unexpected sync runner fault <ref>`` record from the
+end of the job before to its end (``ServerSyncFaultReporter.cs``, ``SyncJobRunner.cs`` and
+``SyncOrchestrator.cs``: an instance's fault is logged unscoped, before its ``Processing`` record
+or after its last scoped record); and the records that follow its job line and end with
+``for job <guid>`` or ``(job <guid>)`` (``SyncResultLogger.cs``), but not its status lines, which
+are reported as statuses. Any other unscoped server record in its window is not the job's. A fault
+is logged where it happens and again, by its reference, in the results: it counts once. An
+instance with no ``Processing`` record in the window is listed only when its ``Sync instance
+<name> completed with fault <ref>`` result names the reference of such a fault record and no
+record from the end of the job before to its end is scoped with its name (the scope is pushed just
+before ``Processing``, so a scoped record means ``Processing`` was cut off). A job that ends with
+no job line has no results, so no such instance is listed for it, but its faults count. A job
+that "could not be queued" (``SyncJobLauncher``) is not read as ending a job.
+
+The end read is :data:`TAIL_BYTES` long, so it can begin in the middle of a job. Then the records
+before it are missing: an instance whose ``Processing`` record was cut is not reported, its
+scoped records in the tail are not attributed to it, and ``started`` is the time of the first
+``Processing`` record the tail holds. One case can't be told apart: when the tail begins after
+such an instance's last scoped record and just before its fault record, it is listed as faulted
+and not completed, with no counts.
 """
 
 from __future__ import annotations
@@ -72,7 +96,7 @@ from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, 
 KIND: Final = "recyclarr"
 TAIL_BYTES: Final = 2 * 1024 * 1024
 MAX_ENTRIES: Final = 1000
-MAX_FILES: Final = 10  # as many as Recyclarr keeps of each (its janitor's default)
+MAX_FILES: Final = 10  # fixed: half of LogJanitorSettings.MaxFiles' default of 20 (see above)
 MAX_INSTANCES: Final = 20
 MAX_PROBLEMS: Final = 10
 
@@ -96,6 +120,10 @@ _JOB: Final = re.compile(rf"Sync job ({_GUID}) completed with status ([A-Za-z]{{
 # A record logged with an exception ends with ": <its message>" (LogSetup's template).
 _EXCEPTION: Final = r"(?:: .*)?"
 _REFERENCE: Final = r"[0-9a-f]{32}"
+# An unexpected fault, logged where it happens, unscoped and with its reference
+# (ServerSyncFaultReporter.cs and SyncJobRunner.cs at v9.1.0).
+_FAULT: Final = re.compile(rf"Unexpected sync (?:runner )?fault ({_REFERENCE}){_EXCEPTION}")
+_FAULT_REFERENCE: Final = re.compile(rf"completed with fault ({_REFERENCE})")
 # A job that ends without a job line (SyncJobExecution.RunWithTimeLimitAsync).
 _UNFINISHED: Final[tuple[tuple[re.Pattern[str], Ended], ...]] = (
     (
@@ -226,7 +254,10 @@ class Problem(ToolItem):
 
 class Sync(ToolItem):
     source: Source = Field(description="server: a v9 server log; cli: a v7 or v8 run's log")
-    started: str | None = Field(description="Recyclarr's local time, if known")
+    started: str | None = Field(
+        description="Recyclarr's local time of the job's first Processing record, if known; if the "
+        "end of the log read begins in the middle of a job, of the first one in that part"
+    )
     finished: str
     status: str | None = Field(
         description="The job's status (v9 only): Succeeded, Partial, Failed or Blocked"
@@ -404,14 +435,23 @@ def parse_server(content: bytes, cut: bool) -> Sync | None:
     last = at if job is not None else at + 1
     live = records[first:last]
     instances = _instances(live)
+    # A job's own problems are those scoped with an instance's name, every unscoped fault record
+    # from the end of the job before to its end (ServerSyncFaultReporter.cs, SyncJobRunner.cs and
+    # SyncOrchestrator.cs at v9.1.0: an instance's fault can come before its Processing record or
+    # after its Completed record), and the error that ended a job with no job line. Any other
+    # unscoped record in its window is the server's (a request log, say).
+    picked = [
+        (i, records[i])
+        for i in range(since, last)
+        if (first <= i and _owner(records[i].message, instances, None)[0] is not None)
+        or _FAULT.fullmatch(records[i].message)
+    ]
+    if job is None and all(i != at for i, _ in picked):
+        picked.append((at, records[at]))
+    own = [r for _, r in picked]
+    after: list[_Line] = []
     if job is not None:
-        status = re.compile(
-            rf"Sync instance (.{{1,100}}) \((?:Sonarr|Radarr)\) completed with status "
-            rf"([A-Za-z]{{1,20}}) for job {job.group(1)}"
-        )
-        for record in records[at + 1 :]:
-            if (m := status.fullmatch(record.message)) is not None and m.group(1) in instances:
-                instances[m.group(1)].status = word(m.group(2), max_length=20)
+        after = _results(records, since, at, job.group(1), own, instances)
     return _sync(
         "server",
         records[first].time if first < at else None,
@@ -419,8 +459,96 @@ def parse_server(content: bytes, cut: bool) -> Sync | None:
         None if job is None else word(job.group(2), max_length=20),
         ended,
         instances,
-        live,
+        own + after,
     )
+
+
+def _credit(instances: dict[str, _Instance], record: _Line) -> None:
+    """Count a result record that names an instance (SyncResultLogger.cs) as that instance's."""
+    for name in sorted(instances, key=len, reverse=True):
+        if record.message.startswith(
+            (
+                f"Sync instance {name} stopped with ",
+                f"Sync instance {name} completed with fault ",
+                f"Planning outcome for {name}: ",
+                f"Pipeline outcome for {name}/",
+            )
+        ):
+            if record.level == "WRN":
+                instances[name].warnings += 1
+            else:
+                instances[name].errors += 1
+            return
+
+
+def _results(
+    records: list[_Line],
+    since: int,
+    at: int,
+    guid: str,
+    own: list[_Line],
+    instances: dict[str, _Instance],
+) -> list[_Line]:
+    """What a job's result records add: instance statuses and the WRN and ERR records that
+    follow its job line and name its job id, with the shapes SyncResultLogger.cs writes (v9.1.0).
+
+    A fault is logged once unscoped, with a reference, when it happens (``own`` holds it), and
+    again with the same reference in the results: it counts once. An instance with no
+    ``Processing`` record in the window is listed only when its own ``Sync instance <name>
+    completed with fault <ref>`` result names the reference of an unscoped fault record in the
+    job's span, and no record in the span is scoped with its name: the scope is pushed just
+    before ``Processing``, so a scoped record means that record was cut off.
+    """
+    status = re.compile(
+        rf"Sync instance (.{{1,100}}) \((Sonarr|Radarr)\) completed with status "
+        rf"([A-Za-z]{{1,20}}) for job {guid}"
+    )
+    faulted = re.compile(
+        rf"Sync instance (.{{1,100}}) completed with fault ({_REFERENCE}) for job {guid}"
+    )
+    # A status line is the job's or an instance's or a pipeline's status, reported elsewhere.
+    reported = re.compile(rf".* completed with status [A-Za-z]{{1,20}} for job {guid}")
+    result = re.compile(
+        rf".* for job {guid}|.*\(job {guid}\)|Sync job {guid} completed with fault {_REFERENCE}"
+    )
+    seen = {m.group(1) for r in own if (m := _FAULT.fullmatch(r.message)) is not None}
+    results = records[at + 1 :]
+    services: dict[str, Literal["sonarr", "radarr"]] = {}
+    for record in results:
+        if (m := status.fullmatch(record.message)) is not None:
+            services[m.group(1)] = "sonarr" if m.group(2) == "Sonarr" else "radarr"
+    for record in results:
+        if (m := faulted.fullmatch(record.message)) is None:
+            continue
+        name, ref = m.group(1), m.group(2)
+        if (
+            name not in instances
+            and name in services
+            and ref in seen
+            and not any(r.message.startswith(f"{name}: ") for r in records[since:at])
+        ):
+            instances[name] = _Instance(name, services[name])
+    after: list[_Line] = []
+    for record in results:
+        if (m := status.fullmatch(record.message)) is not None:
+            if m.group(1) in instances:
+                instances[m.group(1)].status = word(m.group(3), max_length=20)
+        elif (
+            record.level in _LEVELS
+            and result.fullmatch(record.message) is not None
+            and reported.fullmatch(record.message) is None
+        ):
+            found = _FAULT_REFERENCE.search(record.message)
+            ref = found.group(1) if found is not None else None
+            if ref is not None and ref in seen:
+                # Its record is counted already: only the instance it names is credited.
+                _credit(instances, record)
+                continue
+            if ref is not None:
+                seen.add(ref)
+            _credit(instances, record)
+            after.append(record)
+    return after
 
 
 def parse_cli(content: bytes, cut: bool, began: dt.datetime) -> Sync | None:
