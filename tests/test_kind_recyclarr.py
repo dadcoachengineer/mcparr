@@ -581,61 +581,112 @@ async def test_a_result_for_an_instance_that_did_not_run_adds_none(tmp_path: Pat
     assert len(sync.instances) == 2
 
 
+REF = "0123456789abcdef0123456789abcdef"
+REF2 = "fedcba9876543210fedcba9876543210"
+
+
 async def test_a_failed_jobs_results_after_its_job_line_are_its_problems(tmp_path: Path) -> None:
+    # The shapes of SyncResultLogger.cs at v9.1.0.
     content = [
         srv("03:00:06", "INF", "main: Processing Sonarr server main"),
         srv("03:00:08", "INF", "main: Sonarr Version: 4.0.16.2944"),
-        srv("03:00:09", "WRN", f"Sync job {GUID} completed with status Failed"),
-        srv(
-            "03:00:09",
-            "INF",
-            f"Sync instance main (Sonarr) completed with status Failed for job {GUID}",
-        ),
+        srv("03:00:09", "ERR", f"Sync job {GUID} completed with status Failed"),
         srv(
             "03:00:09",
             "ERR",
-            f"Sync instance main (Sonarr) stopped with Unreachable for job {GUID}",
+            f"Sync instance main (Sonarr) completed with status Failed for job {GUID}",
         ),
-        srv("03:00:09", "ERR", f"Planning outcome: unreachable (job {GUID})"),
-        srv("03:00:09", "ERR", f"Planning outcome: unreachable (job {OTHER})"),
+        srv("03:00:09", "ERR", f"Sync instance main stopped with ConnectionFailure for job {GUID}"),
+        srv("03:00:09", "ERR", f"Planning outcome for main: InvalidCustomFormat {{}} (job {GUID})"),
+        srv("03:00:09", "WRN", f"Planning outcome for main: Ignored {{}} (job {GUID})"),
+        srv("03:00:09", "ERR", f"Planning outcome for main: Other {{}} (job {OTHER})"),
+        srv("03:00:09", "ERR", f"Request to /api failed with status 500 for job {GUID} x"),
         srv("03:00:10", "WRN", "Failed to send notification: Response status code 500"),
     ]
     sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
     assert sync is not None
-    assert (sync.status, sync.warnings, sync.errors) == ("Failed", 0, 2)
+    assert (sync.status, sync.warnings, sync.errors) == ("Failed", 1, 2)
     assert [p.message for p in sync.problems] == [
         fenced(
-            "problem.message",
-            f"Sync instance main (Sonarr) stopped with Unreachable for job {GUID}",
+            "problem.message", f"Sync instance main stopped with ConnectionFailure for job {GUID}"
         ),
-        fenced("problem.message", f"Planning outcome: unreachable (job {GUID})"),
+        fenced(
+            "problem.message", f"Planning outcome for main: InvalidCustomFormat {{}} (job {GUID})"
+        ),
+        fenced("problem.message", f"Planning outcome for main: Ignored {{}} (job {GUID})"),
     ]
-    assert sync.instances[0].status == "Failed"
+    main = sync.instances[0]
+    assert (main.status, main.warnings, main.errors) == ("Failed", 1, 2)
 
 
-async def test_a_fault_before_an_instances_first_processing_record_is_its_own(
-    tmp_path: Path,
-) -> None:
-    content = [
-        srv("03:00:01", "ERR", "lost: Unexpected sync fault: scope creation failed"),
-        srv("03:00:02", "WRN", "other: a scoped record of an instance that never ran"),
+def faulted_job() -> list[str]:
+    """A job whose second instance faulted before its first Processing record (v9.1.0 shapes)."""
+    return [
+        srv("03:00:01", "ERR", f"Unexpected sync fault {REF}: scope creation failed"),
         *job(),
-        srv("03:00:12", "ERR", f"Sync instance lost (Sonarr) stopped with Fault for job {GUID}"),
+        srv("03:00:12", "ERR", f"Sync instance lost completed with fault {REF} for job {GUID}"),
         srv(
             "03:00:12",
-            "WRN",
+            "ERR",
             f"Sync instance lost (Sonarr) completed with status Failed for job {GUID}",
         ),
     ]
-    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+
+
+async def test_an_instance_that_faulted_before_its_first_processing_record_is_listed(
+    tmp_path: Path,
+) -> None:
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: faulted_job()}))).last_sync
     assert sync is not None
     names = [i.name for i in sync.instances]
     assert names == [fenced("instance.name", n) for n in ("main", "4k", "lost")]
     lost = sync.instances[2]
     assert (lost.service, lost.status, lost.completed) == ("sonarr", "Failed", False)
     assert (lost.warnings, lost.errors) == (0, 1)
+    # The fault counts once, though it is logged twice: the job's 1 error and 1 warning, and it.
+    assert (sync.warnings, sync.errors) == (1, 2)
+    assert fenced(
+        "problem.message", f"Unexpected sync fault {REDACTED}: scope creation failed"
+    ) in [p.message for p in sync.problems]
+
+
+async def test_a_result_with_a_fault_reference_nobody_logged_lists_no_instance(
+    tmp_path: Path,
+) -> None:
+    content = faulted_job()[1:]
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert len(sync.instances) == 2
+    # The result record itself is a problem of the job.
+    assert (sync.warnings, sync.errors) == (1, 2)
+
+
+async def test_a_fault_in_a_jobs_window_is_its_problem_and_counts_once(tmp_path: Path) -> None:
+    content = job()
+    content.insert(5, srv("03:00:08", "ERR", f"main: Unexpected sync fault {REF2}: nope"))
+    content.insert(5, srv("03:00:08", "ERR", f"Unexpected sync fault {REF}: boom"))
+    content.append(
+        srv("03:00:12", "ERR", f"Sync instance main completed with fault {REF} for job {GUID}")
+    )
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    messages = [p.message for p in sync.problems]
+    assert messages.count(fenced("problem.message", f"Unexpected sync fault {REDACTED}: boom")) == 1
+    assert not any("completed with fault" in m for m in messages)
     assert (sync.warnings, sync.errors) == (1, 3)
-    assert fenced("problem.message", "lost: Unexpected sync fault: scope creation failed") in [
+    assert (sync.instances[0].warnings, sync.instances[0].errors) == (0, 2)
+
+
+async def test_a_timed_out_job_keeps_the_fault_of_its_instance(tmp_path: Path) -> None:
+    content = [
+        srv("04:00:06", "INF", "main: Processing Sonarr server main"),
+        srv("04:00:08", "ERR", f"Unexpected sync fault {REF}: boom"),
+        srv("04:00:30", "ERR", TIMEOUT),
+    ]
+    sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
+    assert sync is not None
+    assert (sync.ended, sync.errors) == ("timed_out", 2)
+    assert fenced("problem.message", f"Unexpected sync fault {REDACTED}: boom") in [
         p.message for p in sync.problems
     ]
 
@@ -652,13 +703,14 @@ async def test_unscoped_server_records_in_a_jobs_window_are_not_its_problems(
     assert all("503" not in p.message and "Quartz" not in p.message for p in sync.problems)
 
 
-async def test_a_tail_that_begins_in_the_middle_of_a_job_starts_at_its_first_instance_record(
+async def test_a_tail_cut_after_an_instances_processing_record_does_not_list_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     content = job()
     text = "\n".join(content) + "\n"
-    # Cut after the first instance's records: the tail holds the second instance only.
-    cut = text.index("[2026-12-16 03:00:11 INF] 4k: Processing")
+    # Cut after the first instance's Processing record: the tail holds its counts and the second
+    # instance, and the job's results name both.
+    cut = text.index("[2026-12-16 03:00:07 DBG] main: Sonarr Version")
     monkeypatch.setattr(rc, "TAIL_BYTES", len(text) - cut + 5)
     sync = (await last_run(logs(tmp_path, server={SERVER_FILE: content}))).last_sync
     assert sync is not None
