@@ -7,6 +7,7 @@ import json
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Literal
 
 import anyio
@@ -16,6 +17,7 @@ import pytest
 import yaml
 from fake_kinds import FAKE_SERVICE_KINDS, InstanceName, Status
 from mcp import Client
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, Field
 
 from mcparr.cli import tool_names
@@ -255,6 +257,52 @@ async def test_an_unexpected_failure_shows_no_exception_text(
     assert result.is_error
     assert text == "fakearr_queue: internal error; see MCParr's log"
     assert setup.db.recent_activity()[0].outcome == "error"
+
+
+async def test_a_failure_outside_the_run_is_recorded_as_an_error_not_cancelled(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("fake failure")
+
+    monkeypatch.setattr(setup.service, "_run", broken)
+    async with client(setup) as c:
+        with pytest.raises(Exception):  # noqa: B017, PT011 - the SDK's wrapper is not the point
+            await c.call_tool("fakearr_status", {"instance": "main"})
+    assert setup.db.recent_activity()[0].outcome == "error"
+
+
+async def test_a_cancel_is_recorded_as_cancelled_and_reraised(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = anyio.Event()
+    reached: list[str] = []
+
+    async def waiting(*args: Any, **kwargs: Any) -> Any:
+        started.set()
+        await anyio.sleep(60)
+
+    monkeypatch.setattr(setup.service, "_run", waiting)
+    ctx = SimpleNamespace(
+        protocol_version=next(iter(MODERN_PROTOCOL_VERSIONS)),
+        session=SimpleNamespace(client_params=None),
+    )
+    params = types.CallToolRequestParams(name="fakearr_status", arguments={"instance": "main"})
+
+    async def call() -> None:
+        try:
+            await setup.service._call_tool(ctx, params)  # type: ignore[arg-type]
+        except anyio.get_cancelled_exc_class():
+            reached.append("reraised")
+            raise
+
+    with anyio.fail_after(10):
+        async with anyio.create_task_group() as group:
+            group.start_soon(call)
+            await started.wait()
+            group.cancel_scope.cancel()
+    assert reached == ["reraised"]
+    assert setup.db.recent_activity()[0].outcome == "cancelled"
 
 
 async def test_an_unknown_instance_is_a_tool_error(setup: Setup) -> None:

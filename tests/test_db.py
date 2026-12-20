@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from mcparr.db import ActivityEntry, Database, DatabaseError
+from mcparr.db import MAX_LOG_LABEL, ActivityEntry, Database, DatabaseError
 
 
 @pytest.fixture
@@ -312,3 +312,29 @@ def test_a_database_from_an_earlier_release_gains_the_indexes(tmp_path: Path) ->
     assert {"activity_tool", "activity_instance", "activity_outcome"} <= names
     # No new schema version: a release before this one still opens the database.
     assert version == ("2",)
+
+
+def test_a_file_that_is_not_a_database_is_named_by_its_sqlite_code(tmp_path: Path) -> None:
+    path = tmp_path / "mcparr.db"
+    path.write_bytes(b"this is not a sqlite database " * 20)
+    with pytest.raises(DatabaseError, match="cannot be opened: SQLITE_NOTADB"):
+        Database(path)
+
+
+def test_a_path_with_a_nul_byte_is_a_database_error(tmp_path: Path) -> None:
+    with pytest.raises(DatabaseError, match="cannot be opened: ValueError"):
+        Database(Path(f"{tmp_path}/data\0dir/mcparr.db"))
+
+
+def test_a_dangling_symlink_at_the_path_has_its_target_created(tmp_path: Path) -> None:
+    target = tmp_path / "elsewhere.db"
+    os.symlink(target, tmp_path / "mcparr.db")
+    Database(tmp_path / "mcparr.db")
+    assert target.is_file()
+
+
+def test_log_logger_and_process_are_length_capped(db: Database) -> None:
+    db.add_log(time=1.0, level="info", logger="l" * 5000, process="p" * 5000, message="hello")
+    (record,) = db.recent_logs()
+    assert len(record.logger) == MAX_LOG_LABEL
+    assert len(record.process) == MAX_LOG_LABEL
