@@ -30,11 +30,12 @@ heading to the next, as the notes of that version's GitHub Release.
   0.14 s. On crafted 32 MiB files with no real book, on one fast machine, a search that took 10.3 s
   (`[0,0,...]`), 5.4 s (`[{},{},...]`), 8.7 s (titles of 300 U+FDFA, which never match), 4.1 s
   (titles of 300 combining marks out of order), 8.8 s (titles of U+0344 and U+0F73, each two marks
-  out of order) or 3.6 s (titles of 300 U+0F73) now stops in 0.03 s, 0.04 s, 0.14 s, 0.09 s, 0.46 s
-  and 1.1 s. A file that does not parse now says it "could not be read as OpenAudible's library (it
-  may have been saving); try again", as a read during OpenAudible's in-place save can end that way,
-  not that it "is not OpenAudible's". OpenAudible options that cannot be used no longer fail the
-  whole `stack_find` call: that instance's source says its options cannot be used
+  out of order), 3.6 s (titles of 300 U+0F73) or 5.4 s (titles of 120 U+0F75, 120 U+0F73 and 60
+  U+FF9E, the slowest measured) now stops in 0.03 s, 0.04 s, 0.14 s, 0.09 s, 0.46 s, 1.1 s and 1.6
+  s. A file that does not parse now says it "could not be read as OpenAudible's library (it may have
+  been saving); try again", as a read during OpenAudible's in-place save can end that way, not that
+  it "is not OpenAudible's". OpenAudible options that cannot be used no longer fail the whole
+  `stack_find` call: that instance's source says its options cannot be used
   ([#312](https://github.com/dadcoachengineer/mcparr/issues/312)).
 - **`tdarr_queue` says when a library's schedule is always on:** a library whose schedule is on in
   every hour of the week had a correct schedule (`off_slots: 0`, `on_now: true`) but nothing about

@@ -79,9 +79,9 @@ MAX_TITLE: Final = 300
 # The most title text a search folds, counted as the characters each title has before and after
 # folding. A library of real books that fits in LIBRARY_BYTES folds less (one install's books took
 # about 7 KB each, so 32 MiB holds about 4,800, or 2.9 million even if every title is 300 ASCII
-# characters long). The slowest title text measured folds at about 350 ns a character: U+0F73,
-# which decomposes into two combining marks that must be reordered. 32 MiB of it stops at this
-# budget after 1.1 s on one fast machine.
+# characters long). The slowest title text measured is 120 U+0F75, 120 U+0F73 and 60 U+FF9E a
+# title: each decomposes into combining marks that must be reordered. 32 MiB of it stops at this
+# budget after 1.6 s on one fast machine.
 MAX_FOLDED: Final = 3_000_000
 # A message longer than this is none of the kinds MCParr reads: those are a line or two.
 _MAX_MESSAGE: Final = 16 * 1024
@@ -380,7 +380,9 @@ def _time(value: str) -> str | None:
         return None
     try:
         parsed = datetime.fromisoformat(matched.group(1) + matched.group(2).replace("Z", "+00:00"))
-        return parsed.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        utc = parsed.astimezone(UTC)
+        # The year padded here, not by strftime: glibc writes year 5 as "5", not "0005".
+        return f"{utc.year:04d}-{utc:%m-%dT%H:%M:%SZ}"
     except (OverflowError, ValueError):
         return None
 
@@ -446,8 +448,12 @@ def _half(event: Event) -> Literal["changes", "totals"] | None:
     return None
 
 
-def _seconds(time: str) -> float:
-    return datetime.strptime(time, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
+def _seconds(time: str) -> float | None:
+    """An event's time as seconds, or None if it cannot be read: then it pairs with nothing."""
+    try:
+        return datetime.strptime(time, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
+    except (OverflowError, ValueError):
+        return None
 
 
 def _same_second(merged: list[Event], event: Event) -> int | None:
@@ -502,7 +508,9 @@ def _merge_scans(events: list[Event]) -> list[Event]:
             previous is not None
             and _half(previous) == "changes"
             and _half(event) == "totals"
-            and 0 <= _seconds(event.time) - _seconds(previous.time) <= 1
+            and (later := _seconds(event.time)) is not None
+            and (earlier := _seconds(previous.time)) is not None
+            and 0 <= later - earlier <= 1
         ):
             paired[-1] = _paired(previous, event, event.time)
         else:

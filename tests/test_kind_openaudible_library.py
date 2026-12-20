@@ -404,7 +404,7 @@ async def test_a_file_with_more_title_text_than_a_search_folds_is_not_searched(
     assert len((await search(write(tmp_path, [book(title="E" * 5000)]), "e"))[0]) == 1
 
 
-async def test_a_large_library_of_real_books_is_far_inside_the_budget(tmp_path: Path) -> None:
+async def test_a_large_library_of_real_books_is_inside_the_budget(tmp_path: Path) -> None:
     # As many books as 32 MiB holds at one install's size (about 7 KB each), every title 300
     # characters long, with a few accents.
     titles = [f"Caf\u00e9 {n:05d} " + "x" * 289 for n in range(4800)]

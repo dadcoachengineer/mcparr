@@ -741,6 +741,44 @@ async def test_a_scan_paired_across_midnight_has_its_totals_time(tmp_path: Path)
     assert event.time == "2026-12-15T00:00:00Z"
 
 
+class GlibcDatetime(datetime):
+    """A datetime whose strftime writes a year as glibc does: year 5 as "5", not "0005"."""
+
+    def strftime(self, format: str) -> str:
+        return super().strftime(format.replace("%Y", str(self.year)))
+
+
+@pytest.mark.parametrize("glibc", [False, True])
+async def test_a_scan_logged_before_the_year_1000_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, glibc: bool
+) -> None:
+    if glibc:
+        # As on Linux, whatever this platform's strftime does.
+        monkeypatch.setattr(oa, "datetime", GlibcDatetime)
+    log = HEADER + "".join(
+        [
+            record(0, 0, *CHANGES, date="0005-01-01T00:00:00.1Z"),
+            record(1, 0, *TOTALS, date="0005-01-01T00:00:01.1Z"),
+        ]
+    )
+    output = await run(*install(tmp_path, log=log))
+    [event] = output.events
+    assert (event.time, event.new_books, event.not_in_library) == ("0005-01-01T00:00:01Z", 2, 495)
+    assert "0005-01-01T00:00:01Z library scanned: 2 new, 1 updated, 495 not in library" in (
+        output.text()
+    )
+
+
+def test_scan_records_whose_time_cannot_be_read_are_not_paired() -> None:
+    changes = oa.Event(time="5-01-01T00:00:00Z", kind="library_scanned", new_books=2)
+    totals = oa.Event(time="5-01-01T00:00:01Z", kind="library_scanned", not_in_library=495)
+    assert oa._merge_scans([changes, totals]) == [changes, totals]
+    later = totals.model_copy(update={"time": "2026-12-16T13:00:00Z"})
+    assert oa._merge_scans([changes, later]) == [changes, later]
+    earlier = changes.model_copy(update={"time": "2026-12-16T13:00:00Z"})
+    assert oa._merge_scans([earlier, totals]) == [earlier, totals]
+
+
 async def test_an_unfinished_last_record_and_a_cut_first_one_are_skipped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
