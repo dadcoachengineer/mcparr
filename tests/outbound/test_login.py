@@ -8,6 +8,7 @@ import json
 import logging
 import sqlite3
 import time
+import types
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
@@ -15,6 +16,7 @@ import anyio
 import httpx
 import pytest
 
+from mcparr import logins
 from mcparr.credentials import open_credential_file
 from mcparr.db import Database, DatabaseError
 from mcparr.kinds.base import Probe, ServiceKind
@@ -688,6 +690,36 @@ async def test_the_lease_outlasts_a_login_answered_in_its_grace(tmp_path: Path) 
     await first.aclose()
     await second.aclose()
     assert sent == ["/login"]
+
+
+async def test_the_lease_outlasts_the_longest_login_by_thirty_seconds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #286: a login can run one timeout past its call's deadline, and its outcome is then written
+    # to the database: the lease keeps 30 s past both, for those writes. A fake clock fixes
+    # the moment it is taken, so its end is read exactly and nothing sleeps.
+    start = 1000.0
+    monkeypatch.setattr(logins, "time", types.SimpleNamespace(time=lambda: start))
+    db = Database(tmp_path / "mcparr.db")
+    digest = credential_hmac(open_credential_file(tmp_path, create=True), CREDENTIALS)
+    ends = start + 20.0 + 10.0 + 30.0  # deadline, timeout and the margin
+    taken: list[tuple[bool, bool]] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        # While the login is out, the lease is held until `ends`: not a moment sooner.
+        if request.url.path == "/login":
+            taken.append(
+                (
+                    db.take_login_lease(digest, "other", now=ends - 0.001, seconds=1),
+                    db.take_login_lease(digest, "other", now=ends, seconds=1),
+                )
+            )
+        return ok(request)
+
+    c = a_process(tmp_path, httpx.MockTransport(answer), deadline=20.0)
+    await c.send("status")
+    await c.aclose()
+    assert taken == [(False, True)]
 
 
 async def test_a_lease_left_by_a_crashed_process_ends_on_its_own(tmp_path: Path) -> None:

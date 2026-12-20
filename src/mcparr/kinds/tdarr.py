@@ -14,7 +14,9 @@ can call every endpoint, so only the request list keeps MCParr to reads (R1, R2)
 - ``GET /api/v2/status``: the server's version. It needs no key, so the probe then sends
   ``GET /api/v2/get-nodes``, which does, to check the key.
 - ``GET /api/v2/get-nodes``: the connected nodes, keyed by node id, each with its worker limits
-  and its workers, and its schedule (worker limits by hour) and whether that is on. Tdarr lists
+  and its workers, its engine (``nodeEngine``; Tdarr 3.11.00 sends no node version, so ``version``
+  is read from ``nodeVersion`` only if an older Tdarr sends it), and its schedule (worker limits
+  by hour) and whether that is on. Tdarr lists
   only connected nodes: a node that is not listed is offline. Node addresses, the node's
   ``config`` and process ids are never read into a result, and of a worker's file only its name
   is kept.
@@ -231,6 +233,8 @@ REPORTS_MARGIN_SECONDS: Final = 10.0
 WORKER_TYPES: Final = ("transcodecpu", "transcodegpu", "healthcheckcpu", "healthcheckgpu")
 
 _ID: Final = re.compile(r"[A-Za-z0-9_-]{1,64}")
+# A node's engine, a short tag such as "rust" (Tdarr 3.11.00): anything else is not reported.
+_ENGINE: Final = re.compile(r"[a-z0-9-]{1,32}")
 MAX_PATH: Final = 1024
 MAX_PATH_ARGUMENT: Final = 200
 # A file's path as Tdarr keys its record: from a root (/, a drive such as C:\ or C:/, or a network
@@ -754,7 +758,13 @@ class Job(ToolItem):
 class Node(ToolItem):
     node_id: str | None
     name: str | None
-    version: str | None
+    version: str | None = Field(
+        description="The node's version, only when Tdarr sends one: Tdarr 3.11 does not (see "
+        "engine); the server's version is in stack_health"
+    )
+    engine: str | None = Field(
+        description="The node's engine as Tdarr 3.11 reports it, such as rust; null when absent"
+    )
     paused: bool | None
     workers: list[WorkerCount]
     jobs: list[Job]
@@ -833,6 +843,10 @@ def _job(worker: dict[str, Any]) -> Job:
     )
 
 
+def _engine(value: object) -> str | None:
+    return value if isinstance(value, str) and _ENGINE.fullmatch(value) else None
+
+
 def _node(node: dict[str, Any], clock: Clock) -> Node:
     busy = _busy_workers(node)
     limits = _obj(node.get("workerLimits"))
@@ -842,7 +856,9 @@ def _node(node: dict[str, Any], clock: Clock) -> Node:
     return Node(
         node_id=_id(node.get("_id")),
         name=text(KIND, "node.name", node.get("nodeName"), max_length=100),
+        # Older Tdarr may send "nodeVersion"; its source is not confirmed. Tdarr 3.11.00 sends none.
         version=clean_version(node.get("nodeVersion")),
+        engine=_engine(node.get("nodeEngine")),
         paused=flag(node.get("nodePaused")),
         workers=[
             WorkerCount(
@@ -2452,7 +2468,9 @@ TOOLS: Final = (
         name="tdarr_nodes",
         title="Tdarr nodes",
         description="Tdarr's connected nodes (a node not listed is offline): each one's name, "
-        "version, whether it is paused, its workers by type (limit and active), and the jobs "
+        "engine (Tdarr 3.11 reports no node version, only the engine, and the version is null "
+        "unless Tdarr sends one; the server's version is in stack_health), whether it is "
+        "paused, its workers by type (limit and active), and the jobs "
         "running now, with the file's name, progress and time left; and whether its schedule "
         "(worker limits by hour) is on, with the schedule's limits now and when they next "
         "change, by Tdarr's server clock and in UTC, when the instance's time_zone is set.",

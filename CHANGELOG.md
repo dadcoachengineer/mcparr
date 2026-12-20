@@ -5,6 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **`tdarr_nodes` reports each node's engine, and says it has no version on Tdarr 3.11:** Tdarr
+  3.11.00's `get-nodes` sends no node version (the key structure of a node was read with keys and
+  types only), so `version` was null for every node. Each node now has `engine` (`nodeEngine`, a
+  short tag such as `rust`, null if it is not one), `version` still reads `nodeVersion` when an
+  older Tdarr sends it, and the tool's description points to `stack_health` for the server's
+  version. `protocolVersion` is not read (#299).
 - **autobrr error text masks more around a removed value:** when a network's own values (its
   server, nick, password, account, proxy or invite words) are taken out of a connection error, the
   text around one is read as one run, as it was before the value was taken out of it: a token or
@@ -83,6 +89,17 @@ heading to the next, as the notes of that version's GitHub Release.
   the instance gets a health warning that names it, never the value, until the next reload. A user
   name used for nothing else keeps that text readable; see docs/services.md
   ([#300](https://github.com/dadcoachengineer/mcparr/issues/300)).
+- **OpenAudible: mount its `tmp` folder for the log, not `log.txt` alone:** on one install,
+  OpenAudible rewrites `status.json` in place, so mounting that one file works, but it creates
+  `tmp/log.txt` anew each time it starts, so a single-file mount of the log goes stale after an
+  OpenAudible restart. The docs and the `log_file` option now recommend mounting the
+  `OpenAudible/tmp` folder read-only, with `log_file` pointing inside it. On that
+  install it held `log.txt`, `log.txt.lck` and temporary audio during conversions, and none of
+  the sign-in, license or web-password files, which were in `OpenAudible/`. `log.txt` itself
+  held, among other values, the Audible account name, a device id, a sync token and decryption
+  keys, which a single-file mount exposes just the same; MCParr reads only allowlisted records
+  and never returns those values. This was observed on one install, not documented by
+  OpenAudible ([#297](https://github.com/dadcoachengineer/mcparr/issues/297)).
 
 ## 0.4.2
 
