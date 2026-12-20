@@ -25,27 +25,32 @@ heading to the next, as the notes of that version's GitHub Release.
   is longer than 63 characters is masked to the end of the run it ends in, and a run that goes on
   from a masked address to another `@` is masked with it to the end of that run
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
-- **No word shows more often than in 0.4.1:** each text the redactor reads with a held value in
-  it, and each autobrr error, is checked against what 0.4.1 gives for the same text, and where the
-  new output shows any word more times than 0.4.1's output does, 0.4.1's output is given instead.
-  So every word MCParr shows appears at least as many times in what 0.4.1 showed for the same
-  text. A word is a run of characters between whitespace (any Unicode whitespace), where each
+- **No word shows more often than in 0.4.1:** each text the redactor reads with a held value's
+  mark in it, and each autobrr error, is checked against what 0.4.1 gives for the same text, and
+  where the new output shows any word more times than 0.4.1's output does, 0.4.1's output is
+  given instead. So every word in the redactor's output, and in an autobrr error, appears at least
+  as many times in what 0.4.1 gave for the same text, before any length cut a kind makes after
+  redacting. A word is a run of characters between whitespace (any Unicode whitespace), where each
   marker (`[REDACTED]`, `[REDACTED-EMAIL]` and the like) and each held value's mark is read as
-  whitespace, less the ASCII punctuation at its ends other than `_` and `%`, and it counts if it
-  holds a letter or a digit, at any length. Words are compared whole, never as part of a longer
-  word. For autobrr the text inside the fence is compared, and 0.4.1's error is also given where
-  the new one shows any form of a network or held value that 0.4.1's does not, as written or
-  percent-decoded (a value under 4 characters counts only as a word). Giving 0.4.1's output costs
-  only the extra masking, never what 0.4.1 hid. In generated text it is given for 4.3% of autobrr
-  errors built like real ones, 5% to 13% of fuzzed, token-built and adversarial ones, and 2.6% of
-  other texts on the held-value path, mostly where the new masking splits a word that 0.4.1
-  showed glued to its neighbors ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
-- **Text that holds none of MCParr's values is redacted as before:** the redactor every kind
-  shares runs the passes above only on text that holds a held value, now or before a kind's own
-  step. Text with none is redacted by it exactly as in 0.4.1, so these maskings do not apply to it.
-  autobrr's own step for the local part of an address is the exception: it masks a little more in
-  any error, with a held value or not (`u_1@` in `SASL u_1@ops@example.com failed`, which 0.4.1
-  showed) ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
+  whitespace, less any of `` /:@.,;()[]<>"'=-?`{} `` at its ends, and every word left with any
+  character counts, at any length (`$$!!*~` and `+` too). Words are compared whole, never as part
+  of a longer word, and by count, not by where they appear. For autobrr the text inside the fence
+  is compared, and 0.4.1's error is also given where the new one shows any form of a network or
+  held value that 0.4.1's does not, as written or percent-decoded (a value under 4 characters
+  counts only as a word). Giving 0.4.1's output costs only the extra masking, never what 0.4.1
+  hid. A kind that cuts the redacted text to a length can keep words that 0.4.1's cut dropped,
+  since the new text can be shorter; each is a word 0.4.1's redactor showed. In generated text
+  0.4.1's output is given for 5.2% of autobrr errors built like real ones, 5.7% to 17% of fuzzed,
+  token-built and adversarial ones, and 2.6% of other texts on the mark path, mostly where the new
+  masking splits a word that 0.4.1 showed glued to its neighbors
+  ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
+- **Text with no held value's mark is redacted as before:** the redactor every kind shares runs
+  the passes above only on text that holds a held value's mark, which it writes where it removes
+  a held value, now or before a kind's own step. Text with none is redacted by it exactly as in
+  0.4.1, so these maskings do not apply to it. autobrr's own step for the local part of an address
+  is the exception: it masks a little more in any error, with a held value or not (`u_1@` in
+  `SASL u_1@ops@example.com failed`, which 0.4.1 showed)
+  ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
 - **A tested credential stays held:** a password or key that Test used and no instance has now, one
   typed in and never saved, say, is now removed from every answer and from MCParr's own log for
   `server.changed_credentials_held_days` after the Test, as a changed value is, since the app may

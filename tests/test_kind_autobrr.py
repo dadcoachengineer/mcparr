@@ -1052,6 +1052,38 @@ def test_an_error_shows_no_word_more_often_than_0_4_1(
     assert not shows_more(ab._unfenced(found, field), ab._unfenced(before, field))
 
 
+@pytest.mark.parametrize(
+    ("text", "secrets", "held", "gone"),
+    [
+        # #212 review, round 10: a scheme right after a removed value starts no URL for f2c9936's
+        # pass, so its user information, punctuation only, would show; the word check reads such
+        # punctuation as a word, not as an edge.
+        ("dial 1netsecret99http://:$$!!*~@h.example.com failed", ["netsecret99"], [], "$$!!*~"),
+        ("dial 1netsecret99http://$$:!!@h.example.com failed", ["netsecret99"], [], "$$:!!"),
+        (
+            "dial tcp 7netsecret99socks5://~~:!$Pw9@h.example.com:1080 failed",
+            ["netsecret99"],
+            [],
+            "~~:!$",
+        ),
+        (
+            "\t-a%408XEj!huc8j0Qj*E&qyhttp://$$-Jsd%3Ae@h.example.com:6697bearer\t3n9,"
+            "F6RYXjPE2DhF6RYXjPE2Dh",
+            ["F6RYXjPE2Dh", "n9Tcc@8uUi", "8XEj!huc8j0Qj*E&qy"],
+            ["TATAHAM%gV3j"],
+            "$$-Jsd",
+        ),
+    ],
+)
+def test_user_information_of_punctuation_after_a_removed_value_is_masked(
+    text: str, secrets: list[str], held: list[str], gone: str
+) -> None:
+    with holding(HeldSecrets(held)):
+        [found] = ab._errors("network.error", [text], secrets)
+    assert gone not in found
+    assert "://[REDACTED]@" in found
+
+
 def test_an_empty_error_is_none_with_the_word_check() -> None:
     assert ab._error("network.error", "", ["alice"]) is None
 
@@ -1092,6 +1124,10 @@ def test_a_value_shorter_than_4_characters_is_shown_only_as_a_word() -> None:
     assert ab._shown("<<untrusted:autobrr.network.error>>xbobx end<</>>", ["bob"]) == set()
     assert ab._shown("<<untrusted:autobrr.network.error>>x bob end<</>>", ["bob"]) == {"bob"}
     assert ab._shown("<<untrusted:autobrr.network.error>>xbobox<</>>", ["bobo"]) == {"bobo"}
+
+
+def test_a_percent_encoded_value_is_shown_as_decoded() -> None:
+    assert ab._shown("<<untrusted:autobrr.network.error>>x %50V y<</>>", ["PV"]) == {"PV"}
 
 
 def test_a_percent_encoded_at_in_a_proxy_url_is_not_written_as_an_at() -> None:

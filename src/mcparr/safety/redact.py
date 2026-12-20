@@ -63,7 +63,6 @@ import ipaddress
 import itertools
 import json
 import re
-import string
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -145,6 +144,12 @@ _HEADER_PLAIN_MARKED: Final = re.compile(
 )
 _URL_USERINFO: Final = re.compile(
     rf"(?i)(?<![a-z0-9+.-])([a-z][a-z0-9+.-]{{0,31}}://){mark_room(r'^/\s@', 1, 256)}@"
+)
+# On text that holds a held value's mark: also a scheme right after the mark, which is an edge as
+# the marker it becomes is (#212).
+_URL_USERINFO_MARKED: Final = re.compile(
+    rf"(?i)(?:(?<![a-z0-9+.-])|(?<={HELD_MARK}))"
+    rf"([a-z][a-z0-9+.-]{{0,31}}://){mark_room(r'^/\s@', 1, 256)}@"
 )
 # A tracker URL's span ends before the next URL's scheme, so in a joined list (``,``, ``;``, ``|``,
 # a magnet's ``&tr=``) each URL is matched on its own and none is swallowed by the one before.
@@ -345,9 +350,11 @@ _AFTER_TAKEN_MARKER: Final = re.compile(
 
 # What shows_more reads as a gap between words: a marker, and a held value's mark.
 _WORD_GAP: Final = re.compile(rf"\[REDACTED(?:-[A-Z]{{1,8}})?\]|{HELD_MARK}")
-# ASCII punctuation at a word's ends, which only joins it to the text around it ("/Bearer" is
-# "Bearer"); not "_" or "%", which can be part of a value or its encoding. Never a letter or digit.
-_WORD_EDGE: Final = "".join(sorted(set(string.punctuation) - set("_%")))
+# The punctuation at a word's ends that only joins it to the text around it ("/Bearer" is
+# "Bearer"): what separates a URL's, an address's, a key's or a list's parts, and brackets and
+# quotes. Never a letter or digit, nor a character a value may be made of ("$", "!", "*", "~",
+# "^", "#", "&", "+", "|", "_", "%" and the rest).
+_WORD_EDGE: Final = "/:@.,;()[]<>\"'=-?`{}"
 
 _EMAIL: Final = re.compile(
     rf"(?<![A-Za-z0-9._%+-]){mark_room('A-Za-z0-9._%+-', 1, 64)}@"
@@ -809,24 +816,24 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
 def shows_more(text: str, before: str) -> bool:
     """Whether ``text`` shows a word more times than ``before`` does. A word is a run of
     characters with no whitespace in it (as ``str.split`` reads whitespace, Unicode's included),
-    with each marker and each held value's mark read as whitespace, less the ASCII punctuation
-    other than ``_`` and ``%`` at its ends, and it counts only if it holds a letter or a digit.
-    Words are compared whole, so ``False`` means every word ``text`` shows is shown at least as
-    many times in ``before``."""
+    with each marker and each held value's mark read as whitespace, less the characters of
+    ``/:@.,;()[]<>"'=-?`{}`` at its ends. Every word left with any character counts, at any
+    length (``$$!!*~`` too). Words are compared whole, so ``False`` means every word ``text``
+    shows is shown at least as many times in ``before``."""
     shown = _words(before)
     return any(count > shown[word] for word, count in _words(text).items())
 
 
 def _words(text: str) -> Counter[str]:
     words = (word.strip(_WORD_EDGE) for word in _WORD_GAP.sub(" ", text).split())
-    return Counter(word for word in words if any(char.isalnum() for char in word))
+    return Counter(word for word in words if word)
 
 
 def _redact_marked(text: str, *, keep_marks: bool) -> str:
     # The passes for text that holds a held value's mark, or held one (see marked) (#212).
     text = _HEADER_KEYED.sub(rf"\1{REDACTED}", text)
     text = _HEADER_PLAIN_MARKED.sub(rf"\1 {REDACTED}", text)
-    text = _URL_USERINFO.sub(rf"\1{REDACTED}@", text)
+    text = _URL_USERINFO_MARKED.sub(rf"\1{REDACTED}@", text)
     text = _TRACKER_URL.sub(_tracker_url, text)
     text = _TRACKER_URL_ENCODED.sub(_tracker_url, text)
     text = _JWT.sub(REDACTED, text)

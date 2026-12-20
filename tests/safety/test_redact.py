@@ -7,6 +7,7 @@ import time
 import pytest
 
 from mcparr.kinds import autobrr
+from mcparr.safety import redact as redact_module
 from mcparr.safety.redact import (
     HELD_MARK,
     REDACTED,
@@ -200,6 +201,13 @@ def test_text_with_a_held_value_shows_no_run_that_the_redactor_before_masked() -
         ("ab.cd", "ab cd", True),
         ("ab@cd:x", "ab cd x", True),
         ("XD:", "[REDACTED]", True),
+        # Punctuation a value may be made of is part of a word, and makes one on its own.
+        ("http://:$$!!*~@", "http", True),
+        ("$$!!*~", "", True),
+        ("x+@", "x", True),
+        ("+@", "", True),
+        ("u_1%", "u_1", True),
+        ("_u1", "u1", True),
         # Markers, a held value's mark and any Unicode whitespace separate words.
         (f"abcd{HELD_MARK}efgh", "abcd [REDACTED-EMAIL] efgh", False),
         ("abc\u3000def\u00a0ghi", "ghi def abc", False),
@@ -212,6 +220,14 @@ def test_shows_more_compares_every_word_and_how_often_it_shows(
     text: str, before: str, more: bool
 ) -> None:
     assert shows_more(text, before) is more
+
+
+def test_a_scheme_right_after_a_mark_starts_a_url_with_user_information() -> None:
+    # #212 review, round 10: the mark is letters, so a scheme glued to it was read as part of a
+    # longer word, and the user information after it was not masked.
+    text = f"dial 1{HELD_MARK}http://$$:!!pw7@h.example.com failed"
+    found = redact_module._redact_marked(text, keep_marks=True)
+    assert found == f"dial 1{HELD_MARK}http://{REDACTED}@h.example.com failed"
 
 
 def test_a_word_shown_more_often_than_before_gives_the_output_before() -> None:
