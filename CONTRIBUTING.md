@@ -83,11 +83,13 @@ proves it; a change that weakens one is a change to the PRD, made on purpose.
 
 A release is a pull request that sets `version` in `pyproject.toml` (then `uv lock`) and adds the
 version's notes to `CHANGELOG.md`, and, once it is merged, a tag `vMAJOR.MINOR.PATCH` on that commit
-of `main`. The Release workflow refuses a tag that is not on `main`, does not match the version or
-has no notes. It then publishes, in order:
+of `main`. The Release workflow refuses a tag that is not on `main`, does not match the version,
+has no notes or whose commit has no successful CI run (`scripts/release_ci_check.sh`). It then
+publishes, in order:
 
 1. **The image.** It builds and smoke-tests the image and checks the version it reports, then builds
-   both platforms, pushes them and attests them (`scripts/release_image.sh`).
+   both platforms, pushes them, smoke-tests the pushed image again by its digest and attests it
+   (`scripts/release_image.sh`). The job runs in the `release` environment.
 2. **PyPI.** It builds the sdist and the wheel (`scripts/release_dists.sh`), installs each, checks
    that each serves the interface, then attests them and uploads them to PyPI by trusted publishing,
    from the `pypi` environment.
