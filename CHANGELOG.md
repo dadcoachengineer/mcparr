@@ -7,8 +7,11 @@ heading to the next, as the notes of that version's GitHub Release.
 
 - **A rejected qBittorrent login can be tried again:** a 401 from a reverse proxy or a failed
   host check withheld the credential until you changed it. Once you've fixed the cause, **Send one
-  login again** under the instance's Test result clears the rejection, with your password, and
-  sends one login, even if you send it twice. If it's rejected again, MCParr stops again
+  login again** under the instance's Test result sends one login, with your password, even if you
+  send it twice. The rejection is cleared only if that login succeeds: a rejection, a ban, an
+  error or a cut-off retry leaves the credential withheld. Upgrade every MCParr process that
+  shares a data directory (the server and any `--stdio` processes) together: an older one stores
+  rejections that a retry can't tell apart from earlier ones
   ([#46](https://github.com/dadcoachengineer/mcparr/issues/46)).
 - **Clearer database errors, and a call that fails is no longer logged as cancelled:** a file
   that is not a database is named by its SQLite code, a path with a NUL byte is a database error,

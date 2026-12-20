@@ -441,8 +441,9 @@ function InstanceEditor({
     void run("test", async (given) => setResult(await testInstance(draft(), original, given)));
   }
 
-  // Clears the credential's stored rejection and sends its login once more (#46): always asks
-  // for the password. The result stays until the answer, so its button can send the password.
+  // Sends the credential's login once more, clearing its rejection only if it succeeds (#46):
+  // always asks for the password. The result stays until the answer, so its button can send the
+  // password.
   function retryLogin(): void {
     void run("retry", async (given) =>
       setResult(await testInstance(draft(), original, given, true)),

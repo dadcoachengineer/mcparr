@@ -110,6 +110,17 @@ def test_a_clear_spares_rejections_stored_after_its_mark(db: Database) -> None:
     assert db.is_login_rejected("hmac-a")
 
 
+def test_a_rejection_counter_that_is_not_a_number_is_a_database_error(db: Database) -> None:
+    db.record_login_rejection("qbt", "hmac-a")
+    conn = sqlite3.connect(db.path)
+    conn.execute("UPDATE meta SET value = 'x' WHERE key = 'login_rejection_seq'")
+    conn.commit()
+    conn.close()
+    with pytest.raises(DatabaseError, match="counter is not a number"):
+        db.record_login_rejection("qbt", "hmac-b")
+    assert not db.is_login_rejected("hmac-b")
+
+
 def test_a_schema_2_database_gains_the_rejection_mark(tmp_path: Path) -> None:
     path = tmp_path / "mcparr.db"
     conn = sqlite3.connect(path)

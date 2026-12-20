@@ -319,6 +319,9 @@ class ServiceClient:
                 if not _HEADER_VALUE.fullmatch(cookie):
                     raise ServiceError(self.kind, self.instance, "unexpected login answer")
                 self._headers["Cookie"] = cookie
+            # The login worked: a retry's claimed rejections are cleared whatever happens next.
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(gate.on_success)
             self._logged_in = True
 
     async def _exchange(

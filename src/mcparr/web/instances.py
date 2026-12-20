@@ -723,7 +723,8 @@ async def run_test(
     """Send the kind's status request (never the app's own connection test), or check files.
 
     ``retry_login`` is the rejection mark taken when the administrator's password confirmed a
-    retry: the credential's rejections up to it are cleared before its login (#46)."""
+    retry: the credential's rejections up to it are claimed for one login, and cleared only if
+    that login succeeds (#46)."""
     kind, instance = plan.kind, plan.instance
     if kind.request_list is not None and kind.probe is not None and instance.url is not None:
         client = ServiceClient(

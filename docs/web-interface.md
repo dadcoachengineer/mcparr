@@ -53,9 +53,10 @@ The Instances page edits `config.yaml` and the credential file for you.
 - **A rejected login is not sent again** (qBittorrent bans an address after repeated failed
   logins). If Test says a login with this credential was rejected, fix the cause first: a wrong
   password, or a reverse proxy or a host check that refused it. Then click **Send one login again**
-  under the result and give your password. MCParr forgets that credential's rejection and sends
-  one login, also if the retry is sent twice. If the app rejects it again, MCParr stops again. A
-  new credential needs no retry.
+  under the result and give your password. MCParr sends one login, also if the retry is sent
+  twice, and forgets the rejection only if that login succeeds. If the app rejects it, bans the
+  address or doesn't answer, or the retry is cut off, the credential stays withheld. A new
+  credential needs no retry.
 - Some apps have options below their credentials, such as a folder to read or the time zone of
   Tdarr's server clock. [Services](services.md) says what each one is for.
 - **Show advanced** (remembered in the browser) lets you choose where each credential comes from:

@@ -57,8 +57,10 @@ class LoginGate:
     """One instance's login with one credential, bound to the rejection store.
 
     ``is_rejected`` reads whether this credential was ever rejected, under any instance;
-    ``record_rejection`` stores a rejection under this instance. ``lock`` serializes the logins of
-    one process with one credential, so a rejection is stored before the next login is tried.
+    ``record_rejection`` stores a rejection under this instance. ``on_success`` runs once a login
+    is accepted, before any read: a retry clears the rejections it claimed there (#46), so only a
+    login that worked frees the credential. ``lock`` serializes the logins of one process with one
+    credential, so a rejection is stored before the next login is tried.
     """
 
     form: LoginForm
@@ -66,3 +68,4 @@ class LoginGate:
     is_rejected: Callable[[], bool]
     record_rejection: Callable[[], None]
     lock: anyio.Lock = field(default_factory=anyio.Lock)
+    on_success: Callable[[], None] = lambda: None

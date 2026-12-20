@@ -990,10 +990,10 @@ async def _test_instance(request: Request, state: WebState) -> Response:
         plan = inst.plan_test(ws, inst.parse_draft(body["instance"]), original)
         retry_mark: int | None = None
         if retry_login:
-            # Clearing a rejection sends a credential the app refused once already, so it always
-            # needs the password, even for a confirmed address (R1, #46). The mark is taken once
-            # it is checked: this retry clears no rejection stored after it, so two retries sent
-            # at once send one login.
+            # A retry sends a credential the app refused once already, so it always needs the
+            # password, even for a confirmed address (R1, #46). The mark is taken once it is
+            # checked: this retry may claim no rejection stored after it, so two retries sent at
+            # once send one login.
             _confirm_with_password(request, state, body.get("password"), _RETRY_LOGIN_REASON)
             retry_mark = state.db.login_rejection_mark()
         if plan.unbound:

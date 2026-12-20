@@ -7,10 +7,10 @@ processes can write to it at once. It holds:
 - ``app_log``: application-log records, already passed through the R4 redactor;
 - ``login_rejections``: rejected logins, each recorded under the instance that saw it and found by
   an HMAC of the credential alone, so no process retries a login the service already rejected
-  until the credential changes or the administrator confirms one retry with their password,
+  until the credential changes or a retry the administrator confirmed with their password logs in,
   whatever the instance is called or wherever it points (R1, #166, #46). Each row's ``seq`` comes
-  from a counter in ``meta`` that only grows, so a retry clears only rejections stored before it
-  was confirmed;
+  from a counter in ``meta`` that only grows, so a retry claims, and after its login succeeds
+  clears, only rejections stored before it was confirmed;
 - ``bindings``: the origins the administrator has confirmed for each credential source (section 7);
 - ``admin``: the one administrator of the web interface, with an Argon2id password hash;
 - ``sessions``: web interface sessions, keyed by a SHA-256 hash of the session cookie, never the
@@ -121,6 +121,15 @@ class _TooManyRows(Exception):
 
 class DatabaseError(Exception):
     """The database cannot be opened or has an unknown schema."""
+
+
+@dataclass(frozen=True)
+class LoginRetryClaim:
+    """A retry's claim on one login (#46): ``seq`` stamps the rejections it may clear once that
+    login succeeds; ``rejected`` says whether there were any."""
+
+    seq: int
+    rejected: bool
 
 
 @dataclass(frozen=True)
@@ -386,12 +395,7 @@ class Database:
         """Store a rejection with the next ``seq``, also over an older row of the same instance
         and credential, so no retry confirmed before it can clear it (#46)."""
         with self._connect() as conn:
-            seq = _login_rejection_seq(conn) + 1
-            conn.execute(
-                "INSERT INTO meta (key, value) VALUES (?, ?)"
-                " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                (_REJECTION_SEQ_KEY, str(seq)),
-            )
+            seq = _next_rejection_seq(conn)
             conn.execute(
                 "INSERT INTO login_rejections (instance, credential_hmac, time, seq)"
                 " VALUES (?, ?, ?, ?) ON CONFLICT (instance, credential_hmac)"
@@ -405,10 +409,34 @@ class Database:
         with self._connect() as conn:
             return _login_rejection_seq(conn)
 
+    def claim_login_retry(self, credential_hmac: str, up_to: int) -> LoginRetryClaim | None:
+        """Claim the one login of a retry confirmed at the mark ``up_to`` (#46), or None if this
+        credential was rejected again since, by another retry say: that rejection withholds it.
+
+        The credential's rejections are not cleared: they are stamped with a new ``seq``, so they
+        still withhold it from every process, and from any other retry confirmed at ``up_to``,
+        until :meth:`clear_login_rejection` runs after the login succeeds. A ban, an error, a
+        cancel or a crash leaves them in place. A row stored before ``seq`` was added counts as 0.
+        """
+        with self._connect() as conn:
+            newer = conn.execute(
+                "SELECT 1 FROM login_rejections WHERE credential_hmac = ?"
+                " AND COALESCE(seq, 0) > ? LIMIT 1",
+                (credential_hmac, up_to),
+            ).fetchone()
+            if newer is not None:
+                return None
+            seq = _next_rejection_seq(conn)
+            cursor = conn.execute(
+                "UPDATE login_rejections SET seq = ? WHERE credential_hmac = ?",
+                (seq, credential_hmac),
+            )
+            return LoginRetryClaim(seq, rejected=cursor.rowcount > 0)
+
     def clear_login_rejection(self, credential_hmac: str, up_to: int) -> bool:
-        """Forget this credential's rejections stored up to the mark ``up_to``, under any instance
-        (#46), and say whether any was. Only a retry the administrator confirmed with their
-        password calls this, just before its one login. A row stored before ``seq`` was added
+        """Forget this credential's rejections stored up to ``up_to``, under any instance (#46),
+        and say whether any was. Only a retry's login that succeeded calls this, with the ``seq``
+        it claimed: a rejection stored since is kept. A row stored before ``seq`` was added
         counts as 0."""
         with self._connect() as conn:
             cursor = conn.execute(
@@ -631,7 +659,23 @@ _REJECTION_SEQ_KEY: Final = "login_rejection_seq"
 
 def _login_rejection_seq(conn: sqlite3.Connection) -> int:
     row = conn.execute("SELECT value FROM meta WHERE key = ?", (_REJECTION_SEQ_KEY,)).fetchone()
-    return int(row[0]) if row is not None else 0
+    if row is None:
+        return 0
+    try:
+        return int(row[0])
+    except ValueError:
+        raise DatabaseError("the login rejection counter is not a number") from None
+
+
+def _next_rejection_seq(conn: sqlite3.Connection) -> int:
+    """Bump the counter, in the caller's transaction, and return its new value."""
+    seq = _login_rejection_seq(conn) + 1
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?, ?)"
+        " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        (_REJECTION_SEQ_KEY, str(seq)),
+    )
+    return seq
 
 
 def _add_rejection_seq(conn: sqlite3.Connection) -> None:
