@@ -8,8 +8,9 @@ clears the count on each successful login, so a real user (not the anonymous Gue
 never cleared) is needed.
 
 - ``GET /opds/stats`` (``cps/opds.py``) counts books, authors, tags and series in Calibre's
-  database: the probe, ``calibreweb_stats``, and the total of ``calibreweb_recent``. No OPDS route
-  reports Calibre-Web's version, and its ``/stats`` page needs a browser login.
+  database, not applying a user's visibility limits: the probe, ``calibreweb_stats``, and the
+  ``library_total`` of ``calibreweb_recent``. No OPDS route reports Calibre-Web's version, and its
+  ``/stats`` page needs a browser login.
 - ``GET /opds/new`` with no parameter is the first page of the most recently added books (as many
   as Calibre-Web's books-per-page setting, 60 by default): ``calibreweb_recent``.
 - ``GET /opds/search`` with only ``query`` matches the books in Calibre's own database that the
@@ -31,11 +32,13 @@ subfolders, and after processing a file it usually removes it: it keeps, for exa
 format its settings ignore, and one it timed out waiting on. A name ending in one of its temporary
 suffixes (``.crdownload``, ``.download``, ``.part``, ``.uploading``, ``.temp``) is reported as
 partial, and its ``.cwa.json`` and ``.cwa.failed.json`` manifests as manifests. Its processing
-state is in its config folder, which MCParr does not read, so a file being imported is not told
+state is in its own state files, which MCParr does not read, so a file being imported is not told
 from one waiting. Paths are redacted and fenced like any text from a service.
 
-A feed is parsed with ``defusedxml``, refusing any DTD, entity or external reference. A book's
-comment text, tags, series, ratings, custom columns and links are never returned.
+A feed is parsed with ``defusedxml``, refusing any DTD, entity or external reference. Parsing
+takes many times a feed's size in memory, so an answer is read only up to
+:data:`MAX_FEED_BYTES`. A book's comment text, tags, series, ratings, custom columns and links are
+never returned.
 """
 
 from __future__ import annotations
@@ -55,7 +58,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from mcparr.config import KindSchema
 from mcparr.files import FoundFile, read_in_thread, walk_files
-from mcparr.kinds.base import Probe, ServiceKind
+from mcparr.kinds.base import Folder, Probe, ServiceKind
 from mcparr.kinds.common import (
     InstanceInput,
     Paged,
@@ -68,7 +71,7 @@ from mcparr.kinds.common import (
     when,
     whole,
 )
-from mcparr.outbound.client import ServiceClient
+from mcparr.outbound.client import ResponseTooLarge, ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.tools.registry import (
     FREE_TEXT,
@@ -90,6 +93,9 @@ INGEST_BUDGET: Final = 192 * 1024
 # TEMP_SUFFIXES, and "temp" in its ingest processor), and its own manifests.
 _PARTIAL: Final = tuple(f".{s}" for s in ("crdownload", "download", "part", "uploading", "temp"))
 _MANIFEST: Final = (".cwa.json", ".cwa.failed.json")
+# The largest answer read: a quarter of the usual cap, since a parsed feed takes up to about 45
+# times its size in memory (#70). A page of 60 books is a small part of it.
+MAX_FEED_BYTES: Final = 4 * 1024 * 1024
 
 
 class Options(BaseModel):
@@ -121,7 +127,7 @@ SCHEMA: Final = KindSchema(
 def paths(options: BaseModel) -> list[Path]:
     if not isinstance(options, Options):
         raise TypeError("not Calibre-Web's options")
-    return [Path(options.ingest_folder)] if options.ingest_folder is not None else []
+    return [Folder(options.ingest_folder)] if options.ingest_folder is not None else []
 
 
 REQUESTS: Final = RequestList(
@@ -210,8 +216,11 @@ class Books(Paged):
 
     books: list[Book]
 
+    def _head(self) -> str:
+        return f"{KIND} {self.instance}: {self.returned} of {self.total} books"
+
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} books"]
+        lines = [self._head()]
         for b in self.books:
             by = ", ".join(b.authors) or "?"
             lines.append(
@@ -226,6 +235,13 @@ async def _feed(
     client = context.client(instance)
     try:
         response = await client.send(rule, query=query)
+    except ResponseTooLarge:
+        # Nothing of the feed is returned: it is not read past MAX_FEED_BYTES (#70).
+        why = "too many books match; use more specific words"
+        if rule != "search":
+            cap = MAX_FEED_BYTES // 2**20
+            why = f"its newest books' feed is larger than MCParr reads ({cap} MiB)"
+        raise ToolError(f"{KIND} instance {instance!r}: {why}") from None
     finally:
         await client.aclose()
     try:
@@ -283,20 +299,42 @@ def _has_next(root: Element) -> bool:
 # --- calibreweb_recent
 
 
-async def recent(context: ToolContext, arguments: PagedInput) -> Books:
+class Recent(Books):
+    total: int = Field(description="How many books the first page of the feed holds")
+    truncated: bool = Field(
+        description="True if books of the first page were left out, or the feed has more pages"
+    )
+    library_total: int | None = Field(
+        description="How many books Calibre-Web's library holds, from its stats, which do not "
+        "apply the user's visibility limits: a restricted user may see fewer"
+    )
+
+    def _head(self) -> str:
+        head = f"{KIND} {self.instance}: {self.returned} of {self.total} books"
+        head += " on the feed's first page"
+        if self.library_total is not None:
+            head += f", {self.library_total} in the library"
+        # Every book of the first page was returned, so only a next page can have left some out.
+        if self.truncated and self.returned == self.total:
+            head += "; the feed has more"
+        return head
+
+
+async def recent(context: ToolContext, arguments: PagedInput) -> Recent:
     instance = choose_instance(context, KIND, arguments.instance)
     counted = await _stats(context, instance)
     root = await _feed(context, instance, "recent")
     entries = root.findall(f"{_ATOM}entry")
     found = [_book(entry) for entry in entries[: arguments.limit]]
-    more = len(entries) > len(found) or _has_next(root)
-    total = max(counted.books or 0, len(found) + (1 if more else 0))
-    return Books(
+    # Only the feed says whether the user may see more: the library's count may hold books the
+    # user is not shown (#70).
+    return Recent(
         instance=instance,
-        total=total,
+        total=len(entries),
         returned=len(found),
-        truncated=total > len(found),
+        truncated=len(entries) > len(found) or _has_next(root),
         books=found,
+        library_total=counted.books,
     )
 
 
@@ -452,7 +490,7 @@ TOOLS: Final = (
         "through OPDS: at most one page of Calibre-Web's feed (60 books by default).",
         service=KIND,
         input_model=PagedInput,
-        output_model=Books,
+        output_model=Recent,
         run=recent,
         requests=("stats", "recent"),
     ),
@@ -488,4 +526,5 @@ CALIBREWEB: Final = ServiceKind(
     headers=headers,
     tools=TOOLS,
     paths=paths,
+    max_response_bytes=MAX_FEED_BYTES,
 )

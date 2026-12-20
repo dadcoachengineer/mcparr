@@ -69,7 +69,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from mcparr.config import KindSchema
 from mcparr.files import FileReadsStuckError, file_names, read_in_thread, read_tail
-from mcparr.kinds.base import ServiceKind
+from mcparr.kinds.base import Folder, ServiceKind
 from mcparr.kinds.common import InstanceInput, choose_instance, text, word
 from mcparr.kinds.logtext import lines
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
@@ -170,7 +170,7 @@ SCHEMA: Final = KindSchema(
 def paths(options: BaseModel) -> list[Path]:
     if not isinstance(options, Options):
         raise TypeError("not Recyclarr's options")
-    return [Path(options.logs_folder)]
+    return [Folder(options.logs_folder)]
 
 
 @dataclass(frozen=True)
