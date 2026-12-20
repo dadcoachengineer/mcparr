@@ -164,9 +164,10 @@ Each must be proven by a test.
   a form shorter than 8 characters, of a value shorter than 8, only where it stands as a whole
   word, `_` and `-` counting as boundaries, so a short user name that is also an ordinary word in
   the stack (an app's or a container's name) masks that word wherever it stands alone.
-  An instance that holds a value shorter than 4 characters (a PIN, say) gets a health warning that
-  names it, never the value (#134). Where MCParr cuts service text before
-  the redactor runs, a held value the cut would split is removed whole; where it rewrites service
+  An instance that holds a value shorter than 5 characters (a 4-digit PIN, say), now or as an old
+  value still held, gets a health warning that names it, never the value (#134).
+  Where MCParr cuts service text before the redactor runs, a held value the cut would split is
+  removed whole; where it rewrites service
   text first (a path shortened to its last part, invisible characters removed), held values are
   removed before it. Where a service cut it first (a log line Docker split into partial messages, a
   health check's output Docker kept 4096 bytes of), MCParr joins the parts again, or removes the

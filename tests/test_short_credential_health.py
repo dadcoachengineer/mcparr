@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -11,12 +14,18 @@ import yaml
 from fake_kinds import FAKE_KINDS, FAKE_SERVICE_KINDS
 
 from mcparr.cli import tool_names
+from mcparr.credentials import open_credential_file, save_credential_file, with_retired
 from mcparr.db import Database
 from mcparr.health import Health, Severity
 from mcparr.runtime import Runtime, carry_changed, load_runtime
 from mcparr.service import McpService
 
 URL = "http://192.0.2.10:8989"
+NOW = 1_800_000_000.0
+MASKED = (
+    "so wherever it stands on its own (upper or lower case, or encoded) it is masked in what "
+    "MCParr returns"
+)
 
 
 def arr(name: str, env: str, *, enabled: bool = True) -> dict[str, Any]:
@@ -38,9 +47,15 @@ def login(name: str) -> dict[str, Any]:
     }
 
 
-def load(tmp_path: Path, instances: list[dict[str, Any]], env: dict[str, str]) -> Runtime:
+def load(
+    tmp_path: Path,
+    instances: list[dict[str, Any]],
+    env: dict[str, str],
+    server: dict[str, Any] | None = None,
+) -> Runtime:
+    config: dict[str, Any] = {"instances": instances, **({"server": server} if server else {})}
     (tmp_path / "config.yaml").write_text(
-        yaml.safe_dump(json.loads(json.dumps({"instances": instances}))), encoding="utf-8"
+        yaml.safe_dump(json.loads(json.dumps(config))), encoding="utf-8"
     )
     return load_runtime(
         tmp_path,
@@ -51,6 +66,14 @@ def load(tmp_path: Path, instances: list[dict[str, Any]], env: dict[str, str]) -
     )
 
 
+def serve(tmp_path: Path, runtime: Runtime) -> tuple[McpService, Health]:
+    health = Health()
+    service = McpService(
+        runtime=runtime, kinds=FAKE_SERVICE_KINDS, db=Database(tmp_path / "m.db"), health=health
+    )
+    return service, health
+
+
 def short_warnings(health: Health) -> dict[str, str]:
     return {
         m.key: m.message
@@ -59,9 +82,14 @@ def short_warnings(health: Health) -> dict[str, str]:
     }
 
 
+def day(until: float) -> str:
+    return datetime.fromtimestamp(until, UTC).date().isoformat()
+
+
 ENV = {
     "SHORT_KEY": "k9x",
-    "FOUR_KEY": "k9x4",
+    "PIN_KEY": "2024",
+    "FIVE_KEY": "k9x45",
     "LONG_KEY": "fake-api-key-0000",
     "LOGIN_USER": "alice-fake",
     "LOGIN_PASS": "p1n",
@@ -69,25 +97,22 @@ ENV = {
 
 
 def test_an_instance_with_a_short_api_key_or_password_is_named(tmp_path: Path) -> None:
-    runtime = load(
-        tmp_path,
-        [arr("short", "SHORT_KEY"), arr("four", "FOUR_KEY"), arr("long", "LONG_KEY"), login("pin")],
-        ENV,
-    )
-    health = Health()
-    McpService(
-        runtime=runtime, kinds=FAKE_SERVICE_KINDS, db=Database(tmp_path / "m.db"), health=health
-    )
+    instances = [
+        arr("short", "SHORT_KEY"),
+        arr("pin", "PIN_KEY"),
+        arr("five", "FIVE_KEY"),
+        arr("long", "LONG_KEY"),
+        login("login"),
+    ]
+    _, health = serve(tmp_path, load(tmp_path, instances, ENV))
     warnings = short_warnings(health)
     assert warnings == {
-        "short-credential:pin": "instance pin: a credential value is short, so each whole word "
-        "equal to it is masked in what MCParr returns",
-        "short-credential:short": "instance short: a credential value is short, so each whole "
-        "word equal to it is masked in what MCParr returns",
+        f"short-credential:{name}": f"instance {name}: a credential value is short, {MASKED}"
+        for name in ("short", "pin", "login")
     }
     text = json.dumps(warnings)
-    assert "k9x" not in text
-    assert "p1n" not in text
+    for value in ("k9x", "2024", "p1n"):
+        assert value not in text
 
 
 @pytest.mark.parametrize("enabled", [True, False])
@@ -95,28 +120,65 @@ def test_only_the_short_key_s_instance_is_named_enabled_or_not(
     tmp_path: Path, enabled: bool
 ) -> None:
     # A disabled instance's values are held too, so they mask words just the same.
-    runtime = load(
-        tmp_path, [arr("long", "LONG_KEY"), arr("off", "SHORT_KEY", enabled=enabled)], ENV
-    )
-    health = Health()
-    McpService(
-        runtime=runtime, kinds=FAKE_SERVICE_KINDS, db=Database(tmp_path / "m.db"), health=health
-    )
+    instances = [arr("long", "LONG_KEY"), arr("off", "PIN_KEY", enabled=enabled)]
+    _, health = serve(tmp_path, load(tmp_path, instances, ENV))
     assert list(short_warnings(health)) == ["short-credential:off"]
 
 
-def test_the_warning_stays_while_an_old_short_value_is_held_and_clears_after(
+def test_an_old_short_value_still_held_after_a_change_has_its_own_warning(
     tmp_path: Path,
 ) -> None:
-    health = Health()
-    first = load(tmp_path, [arr("main", "SHORT_KEY")], ENV)
-    service = McpService(
-        runtime=first, kinds=FAKE_SERVICE_KINDS, db=Database(tmp_path / "m.db"), health=health
-    )
-    assert list(short_warnings(health)) == ["short-credential:main"]
+    first = load(tmp_path, [arr("main", "PIN_KEY")], ENV)
+    service, health = serve(tmp_path, first)
+    assert short_warnings(health) == {
+        "short-credential:main": f"instance main: a credential value is short, {MASKED}"
+    }
     lengthened = load(tmp_path, [arr("main", "LONG_KEY")], ENV)
     # A reload still holds the old value for a while (#148), so it still masks words.
-    service.use(carry_changed(first, lengthened))
-    assert list(short_warnings(health)) == ["short-credential:main"]
+    service.use(carry_changed(first, lengthened, now=NOW))
+    until = day(NOW + 30 * 86_400)
+    assert short_warnings(health) == {
+        "short-credential:main": (
+            f"instance main: an old credential value, held until {until} (UTC), is short, {MASKED}"
+        )
+    }
     service.use(lengthened)
+    assert short_warnings(health) == {}
+
+
+def stored_with_retired(tmp_path: Path, days: int) -> tuple[Runtime, float]:
+    """A stored API key whose old value, retired in the credential file, is short; as loaded at
+    a restart, which no longer knows of the change in memory."""
+    instance = {
+        "kind": "fakearr",
+        "name": "main",
+        "url": URL,
+        "credential": {"api_key": {"stored": True}},
+    }
+    server = {"changed_credentials_held_days": days}
+    load(tmp_path, [arr("main", "LONG_KEY")], ENV, server)
+    now = time.time()
+    credentials = dataclasses.replace(
+        open_credential_file(tmp_path, create=False), stored={"main": {"api_key": ENV["LONG_KEY"]}}
+    )
+    save_credential_file(tmp_path, with_retired(credentials, "main", ["2024"], now=now, days=30))
+    return load(tmp_path, [instance], ENV, server), int(now) + 30 * 86_400
+
+
+def test_an_old_stored_value_is_named_after_a_restart(tmp_path: Path) -> None:
+    runtime, until = stored_with_retired(tmp_path, days=30)
+    assert "2024" in runtime.held_values()
+    _, health = serve(tmp_path, runtime)
+    assert short_warnings(health) == {
+        "short-credential:main": (
+            f"instance main: an old credential value, held until {day(until)} (UTC), is short, "
+            f"{MASKED}"
+        )
+    }
+
+
+def test_an_old_stored_value_is_not_named_when_old_values_are_not_held(tmp_path: Path) -> None:
+    runtime, _ = stored_with_retired(tmp_path, days=0)
+    assert "2024" not in runtime.held_values()
+    _, health = serve(tmp_path, runtime)
     assert short_warnings(health) == {}

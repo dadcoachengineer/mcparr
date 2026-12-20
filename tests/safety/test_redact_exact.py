@@ -37,7 +37,7 @@ from mcparr.safety.redact import redact
         ("Authorization: Bearer fake-SECRETtok0123", "Authorization: [REDACTED]"),
         ("token=Bearer\tfake-abc123", "token=[REDACTED]"),
         ("password=Basic ZmFrZTpmYWtlcGFzcw==", "password=[REDACTED]"),
-        ("rejected: Bearer YnfOLePIcBJusBbFCVtYUDs=.", "rejected: Bearer [REDACTED]"),
+        ("rejected: Bearer YnfOLePIcBJusBbFCVtYUDs= now", "rejected: Bearer [REDACTED] now"),
         (
             'authorization=Token token="fake-SECRETtok0123"',
             "authorization=[REDACTED] token=[REDACTED]",
