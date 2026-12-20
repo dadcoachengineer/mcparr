@@ -701,9 +701,11 @@ async def test_an_address_at_a_secret_host_is_masked_whole() -> None:
     }
     output, _ = await call(AUTOBRR, "autobrr_irc", {"/api/irc": [network]})
     [result] = output.model_dump()["networks"]
+    # The last one still reads as an address once the host is marked, so the redactor masks it
+    # as one (#212).
     assert result["errors"] == [
         "<<untrusted:autobrr.network.error>>mail [REDACTED]@[REDACTED], [REDACTED]@[REDACTED] or "
-        "[REDACTED]@[REDACTED]<</>>"
+        "[REDACTED-EMAIL]<</>>"
     ]
 
 
@@ -756,3 +758,51 @@ def test_an_address_at_a_held_value_is_masked_whole() -> None:
         [found] = ab._errors("network.error", ["mail ops@irc.example.net now"], [])
     assert "ops" not in found
     assert "[REDACTED]@[REDACTED] now" in found
+
+
+@pytest.mark.parametrize(
+    ("text", "secret", "kept", "gone"),
+    [
+        # #212: a removed value no longer splits a run the redactor masks whole.
+        ("bob1_Xk9Qw8Rt2Lp5Mn3Zz rejected", "bob", "[REDACTED] rejected", "Xk9Qw8"),
+        ("Bearer alice+bob12 rejected", "bob", "Bearer [REDACTED] rejected", "alice"),
+        ("bobby_Xk9Qw8Rt2Lp5Mn3Zz rejected", "bobby", "[REDACTED] rejected", "Xk9Qw8"),
+        # A value that starts partway into a label, and a percent-encoded "@".
+        ("mail ops@xirc.example.net failed", "irc.example.net", "[REDACTED]@[REDACTED]", "ops"),
+        ("mail ops%40irc.example.net failed", "irc.example.net", "[REDACTED]@[REDACTED]", "ops"),
+    ],
+)
+def test_a_removed_value_leaves_no_fragment_of_the_run_around_it(
+    text: str, secret: str, kept: str, gone: str
+) -> None:
+    [found] = ab._errors("network.error", [text], [secret])
+    assert kept in found
+    assert gone not in found
+    assert "zqmcparrheldzq" not in found
+
+
+@pytest.mark.parametrize(
+    "text", ["mail ops@xirc.example.net failed", "mail ops%40irc.example.net failed"]
+)
+def test_an_address_partway_into_a_held_value_is_masked_whole(text: str) -> None:
+    # #212: the same for a held value, which is marked before the address step reads the text.
+    with holding(HeldSecrets(["irc.example.net"])):
+        [found] = ab._errors("network.error", [text], [])
+    assert "ops" not in found
+    assert "[REDACTED]@[REDACTED] failed" in found
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "o" * 400_000 + "%40irc.example.net",
+        "o@" + "x" * 400_000 + "irc.example.net",
+        "o@" + "x." * 200_000 + "irc.example.net",
+        "%40" * 130_000 + "x",
+    ],
+)
+def test_long_address_runs_cost_time_linear_in_their_length(text: str) -> None:
+    # #43 and #212: the address step reads each run once, whatever the "@" or the label.
+    started = time.perf_counter()
+    ab._errors("network.error", [text], ["irc.example.net"])
+    assert time.perf_counter() - started < 1.0

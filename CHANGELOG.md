@@ -5,6 +5,11 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **autobrr error text is masked whole around a removed value:** removing a network's nick or
+  server from a connection error no longer splits the run around it, so a token, a `Bearer` value
+  or an address that starts partway into a host name, or with a percent-encoded `@`, is masked in
+  full rather than leaving a fragment
+  ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
 - **Screenshots in the README:** the Instances, Tools and Activity pages of the web interface, on
   example data.
 - **A link-preview card for mcparr.com:** a shared link to the site now shows "Ask your AI

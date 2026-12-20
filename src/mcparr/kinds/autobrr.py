@@ -98,8 +98,12 @@ _NICK_SUFFIX: Final = r"[0-9]*+"
 # The local part of an e-mail address at a secret, or at a host under it: masked with it, as the
 # redactor would have masked the whole address. The run starts at a boundary, so a long run of
 # such characters is read once, not from each of its characters (#43).
+# The "@" may be percent-encoded ("%40"), and the secret may start partway into a label
+# ("ops@xirc..."): the labels and the part of one before it are masked too, up to the mark (#212).
+_NOT_MARK: Final = rf"(?!{HELD_MARK})"
 _LOCAL_PART: Final = re.compile(
-    r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]++@(?:[A-Za-z0-9-]++\.)*+"
+    r"(?<![A-Za-z0-9._%+-])(?:(?!%40)[A-Za-z0-9._%+-])++(?:@|%40)"
+    rf"(?:(?:{_NOT_MARK}[A-Za-z0-9-])++\.)*+(?:{_NOT_MARK}[A-Za-z0-9-])*+"
     rf"(?={re.escape(REDACTED)}|{HELD_MARK})"
 )
 # The local part and any labels before the secret are masked; the "@" and the marker stay, so
@@ -161,12 +165,15 @@ def _secrets(network: Mapping[str, Any]) -> list[str]:
 
 
 def _scrub(value: str, secrets: Iterable[str]) -> str:
+    # Each secret becomes the held values' letters-only mark, not the bracketed marker, so the
+    # redactor still reads the run around it whole (a token, a "Bearer" value) and masks it all
+    # (#212); redact() turns the mark into the marker last.
     for secret in secrets:
         pattern = re.escape(secret)
         if len(secret) < 4:
             suffix = "" if secret.isdigit() else _NICK_SUFFIX
             pattern = rf"(?<![A-Za-z0-9]){pattern}(?={suffix}(?![A-Za-z0-9]))"
-        value = re.sub(pattern, REDACTED, value, flags=re.IGNORECASE)
+        value = re.sub(pattern, HELD_MARK, value, flags=re.IGNORECASE)
     return value
 
 
