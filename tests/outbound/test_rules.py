@@ -898,3 +898,41 @@ def test_a_json_body_nested_past_the_recursion_limit_is_refused() -> None:
     )
     with pytest.raises(RequestNotAllowed):
         TDARR.match(request)
+
+
+_TDARR_BODY = '{"data": {"collection": "FileJSONDB", "mode": "getById", "docID": "x"}}'
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"\xef\xbb\xbf" + _TDARR_BODY.encode(),
+        _TDARR_BODY.encode("utf-16"),
+        _TDARR_BODY.encode("utf-16-le"),
+        _TDARR_BODY.encode("utf-32"),
+        _TDARR_BODY.replace('"x"', '"\ud800"').encode("utf-8", "surrogatepass"),
+        _TDARR_BODY.replace('"x"', '"x\xff"').encode("latin-1"),
+    ],
+    ids=["utf-8-bom", "utf-16", "utf-16-le", "utf-32", "encoded-surrogate", "invalid-byte"],
+)
+def test_a_json_body_that_is_not_strict_utf_8_is_refused(content: bytes) -> None:
+    # json.loads on bytes guesses UTF-16 or UTF-32 and takes a BOM (#4).
+    request = _req(
+        "POST",
+        f"{BASE}/api/v2/cruddb",
+        content=content,
+        headers={"content-type": "application/json"},
+    )
+    with pytest.raises(RequestNotAllowed):
+        TDARR.match(request)
+
+
+def test_a_strict_utf_8_json_body_still_matches() -> None:
+    content = _TDARR_BODY.replace('"x"', '"caf\u00e9"').encode()
+    request = _req(
+        "POST",
+        f"{BASE}/api/v2/cruddb",
+        content=content,
+        headers={"content-type": "application/json"},
+    )
+    assert TDARR.match(request).name == "file"

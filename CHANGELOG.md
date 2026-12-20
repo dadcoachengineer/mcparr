@@ -55,6 +55,16 @@ heading to the next, as the notes of that version's GitHub Release.
 - **OpenAudible: an unreadable `books.json` no longer fails `openaudible_status`:** `library_saved`
   is null and the new `library_error` names the error's type, never the path
   ([#250](https://github.com/dadcoachengineer/mcparr/issues/250)).
+- **A health warning for a short credential value:** an instance that holds a value shorter than
+  5 characters, such as a 4-digit PIN, now gets a warning on System, Status and in `stack_health`
+  naming the instance, never the value. Such a value is masked wherever it stands on its own,
+  which can blank out ordinary words in tool results, a year for one. An old value still held
+  after a change gets its own warning, with the date it is held until
+  ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)).
+- **Tdarr request bodies are checked as strict UTF-8:** a JSON body with a byte order mark, in
+  UTF-16 or UTF-32, or not valid UTF-8 is refused before it is sent, as any other malformed body
+  is. The bodies MCParr builds are plain ASCII, so no request changes
+  ([#4](https://github.com/dadcoachengineer/mcparr/issues/4)).
 - **Recyclarr: a v9 job's problems are counted more exactly:** a failed job's results (`stopped
   with`, `Planning outcome`, `completed with fault`) now count, and so does every unscoped
   `Unexpected sync fault` record of the job, including one logged before an instance's

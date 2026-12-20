@@ -21,6 +21,7 @@ import time
 import unicodedata
 import weakref
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
@@ -63,6 +64,14 @@ MAX_LABEL_LENGTH: Final = 64
 MAX_RESULT_BYTES: Final = 256 * 1024
 BINDING_HEALTH_PREFIX: Final = "binding:"
 TOOL_HEALTH_PREFIX: Final = "tool:"
+SHORT_CREDENTIAL_HEALTH_PREFIX: Final = "short-credential:"
+# A held value shorter than this, such as a 4-digit PIN, masks every whole word equal to it, a
+# year say (#134).
+SHORT_CREDENTIAL_BELOW: Final = 5
+_MASKED_ON_ITS_OWN: Final = (
+    "so wherever it stands on its own (upper or lower case, or encoded) it is masked in what "
+    "MCParr returns"
+)
 
 _log = logging.getLogger("mcparr.service")
 
@@ -77,6 +86,10 @@ INSTRUCTIONS: Final = (
 def _serialization_schema(model: type[BaseModel]) -> dict[str, Any]:
     """``model``'s schema as its results are dumped: cached and shared, so read, never changed."""
     return model.model_json_schema(by_alias=False, mode="serialization")
+
+
+def _short(value: str) -> bool:
+    return 0 < len(value) < SHORT_CREDENTIAL_BELOW
 
 
 def may_hide(dumped: str) -> bool:
@@ -429,6 +442,13 @@ class McpService:
                 f"instance {name}: its credential is not confirmed for its URL, so nothing is "
                 "sent to it",
             )
+        self._health.clear_prefix(SHORT_CREDENTIAL_HEALTH_PREFIX)
+        for instance in self.runtime.config.instances:
+            warning = self._short_credential_warning(instance.name)
+            if warning is not None:
+                self._health.set(
+                    f"{SHORT_CREDENTIAL_HEALTH_PREFIX}{instance.name}", Severity.WARNING, warning
+                )
         self._health.clear_prefix(TOOL_HEALTH_PREFIX)
         offered = {spec.name for spec in self.offered()}
         for tool, setting in self.runtime.config.tools.overrides.items():
@@ -438,6 +458,29 @@ class McpService:
                     Severity.WARNING,
                     f"tool {tool} is switched on but no enabled instance serves it",
                 )
+
+    def _short_credential_warning(self, name: str) -> str | None:
+        """The warning for an instance that holds a short value, now or as an old one, or None."""
+        if any(_short(v) for v in self.runtime.held_by_instance.get(name, ())):
+            return f"instance {name}: a credential value is short, {_MASKED_ON_ITS_OWN}"
+        # Old values: changed while MCParr ran, or old stored ones the credential file keeps.
+        old = dict(self.runtime.changed.get(name, {}))
+        if self.runtime.config.server.changed_credentials_held_days > 0:
+            now = time.time()
+            # Checked now, not at load as for masking: one that ends in between masks unnamed
+            # until the next reload.
+            for value, until in self.runtime.credentials.retired.get(name, {}).items():
+                if until > now:
+                    old[value] = max(until, old.get(value, 0.0))
+        ends = [until for value, until in old.items() if _short(value)]
+        if not ends:
+            return None
+        try:
+            held = f"held until {datetime.fromtimestamp(max(ends), UTC).date().isoformat()} (UTC)"
+        except (OverflowError, ValueError, OSError):
+            # A time past what a date can show, from a hand-edited credential file.
+            held = "still held"
+        return f"instance {name}: an old credential value, {held}, is short, {_MASKED_ON_ITS_OWN}"
 
     @property
     def _held(self) -> HeldSecrets:
