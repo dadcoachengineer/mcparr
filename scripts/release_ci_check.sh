@@ -8,7 +8,8 @@ sha="${1:?usage: release_ci_check.sh SHA}"
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "'$sha' is not a full commit SHA" >&2; exit 1; }
 : "${GH_REPO:?GH_REPO is not set}"
 
-passed="$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$sha&event=push&status=completed" \
+query="head_sha=$sha&event=push&branch=main&status=completed"
+passed="$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?$query" \
     --jq '[.workflow_runs[] | select(.conclusion == "success")] | length')"
 [[ "$passed" =~ ^[0-9]+$ ]] || { echo "could not read the CI runs for $sha" >&2; exit 1; }
 [ "$passed" -gt 0 ] || { echo "CI has no successful push run on $sha" >&2; exit 1; }

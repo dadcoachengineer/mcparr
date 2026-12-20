@@ -84,12 +84,18 @@ proves it; a change that weakens one is a change to the PRD, made on purpose.
 A release is a pull request that sets `version` in `pyproject.toml` (then `uv lock`) and adds the
 version's notes to `CHANGELOG.md`, and, once it is merged, a tag `vMAJOR.MINOR.PATCH` on that commit
 of `main`. The Release workflow refuses a tag that is not on `main`, does not match the version,
-has no notes or whose commit has no successful CI run (`scripts/release_ci_check.sh`). It then
-publishes, in order:
+has no notes or whose commit has no successful CI run on `main` (`scripts/release_ci_check.sh`).
+Wait for CI on `main` to succeed before you tag, and tag the commit that CI actually ran on. If the
+workflow refuses a tag for lack of CI, re-run CI if it was cancelled, then re-run the failed Release
+run. A tag cannot be moved once a tag ruleset protects `v*`. The workflow then publishes, in order:
 
 1. **The image.** It builds and smoke-tests the image and checks the version it reports, then builds
    both platforms, pushes them, smoke-tests the pushed image again by its digest and attests it
-   (`scripts/release_image.sh`). The job runs in the `release` environment.
+   (`scripts/release_image.sh`). The job runs in the `release` environment. The smoke test of the
+   pushed image covers the runner's platform. If it fails, the tags are already pushed but nothing
+   is attested, and PyPI and the GitHub Release do not run. Point `:latest` and `:MAJOR.MINOR` back
+   at the previous release's digest with `docker buildx imagetools create -t IMAGE:latest
+   IMAGE@sha256:PREVIOUS` (and the same for `:MAJOR.MINOR`).
 2. **PyPI.** It builds the sdist and the wheel (`scripts/release_dists.sh`), installs each, checks
    that each serves the interface, then attests them and uploads them to PyPI by trusted publishing,
    from the `pypi` environment.

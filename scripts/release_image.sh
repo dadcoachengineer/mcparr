@@ -5,6 +5,11 @@
 # IMAGE:latest; the pushed index is then pulled by its digest and smoke-tested the same way, and
 # the digest is written as `digest=...` to $GITHUB_OUTPUT (or to standard output). VERSION must be
 # the version in pyproject.toml.
+# The pushed image is smoke-tested for the runner's platform only. If that test fails, the tags are
+# already pushed: the run stops before the attestation, PyPI and the GitHub Release. To recover, point
+# :latest and :MAJOR.MINOR back at the previous release's digest:
+#   docker buildx imagetools create -t IMAGE:latest IMAGE@sha256:PREVIOUS
+#   docker buildx imagetools create -t IMAGE:MAJOR.MINOR IMAGE@sha256:PREVIOUS
 # Usage: scripts/release_image.sh VERSION [IMAGE]
 set -euo pipefail
 

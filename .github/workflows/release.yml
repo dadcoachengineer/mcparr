@@ -2,7 +2,7 @@ name: Release
 
 # A tag vMAJOR.MINOR.PATCH on main publishes a release, in this order:
 # 1. the container image to GitHub Container Registry (linux/amd64 and linux/arm64), smoke-tested
-#    again as pushed, with a signed build provenance attestation;
+#    again as pushed, for the runner's platform, with a signed build provenance attestation;
 # 2. the sdist and wheel to PyPI by trusted publishing, attested the same way;
 # 3. a GitHub Release with the version's notes from CHANGELOG.md and the two files.
 # A tag is refused unless CI succeeded on its commit. A pull request that changes how a release is
