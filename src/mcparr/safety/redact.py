@@ -814,14 +814,22 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
 
 
 def shows_more(text: str, before: str) -> bool:
-    """Whether ``text`` shows a word more times than ``before`` does. A word is a run of
-    characters with no whitespace in it (as ``str.split`` reads whitespace, Unicode's included),
-    with each marker and each held value's mark read as whitespace, less the characters of
-    ``/:@.,;()[]<>"'=-?`{}`` at its ends. Every word left with any character counts, at any
-    length (``$$!!*~`` too). Words are compared whole, so ``False`` means every word ``text``
-    shows is shown at least as many times in ``before``."""
+    """Whether ``text`` shows a word, or a character, more times than ``before`` does. Each
+    marker and each held value's mark is read as whitespace (as ``str.split`` reads whitespace,
+    Unicode's included). A word is a run of characters with no whitespace in it, less the
+    characters of ``/:@.,;()[]<>"'=-?`{}`` at its ends, and every word left with any character
+    counts, at any length (``$$!!*~`` too). A character is any one that is not whitespace, so
+    punctuation that makes no word is counted too. Words are compared whole, so ``False`` means
+    every word and every character ``text`` shows is shown at least as many times in
+    ``before``."""
     shown = _words(before)
-    return any(count > shown[word] for word, count in _words(text).items())
+    if any(count > shown[word] for word, count in _words(text).items()):
+        return True
+    return bool(_characters(text) - _characters(before))
+
+
+def _characters(text: str) -> Counter[str]:
+    return Counter(char for char in _WORD_GAP.sub(" ", text) if not char.isspace())
 
 
 def _words(text: str) -> Counter[str]:

@@ -1084,6 +1084,30 @@ def test_user_information_of_punctuation_after_a_removed_value_is_masked(
     assert "://[REDACTED]@" in found
 
 
+_HEX_AFTER_HELD = "hunter2pass0123456789abcdef0123456789abcdef\u00a9 "
+
+
+@pytest.mark.parametrize(
+    ("text", "gone"),
+    [
+        # #212 review, round 11: a value made only of punctuation makes no word, so only the
+        # count of characters sees it shown where f2c9936 masked it.
+        (f"{_HEX_AFTER_HELD}1netsecret99Cookie: ;;==;;", ";;==;;"),
+        (f"{_HEX_AFTER_HELD}1netsecret99http://-:(=)@h.example.com/", "-:(=)@"),
+        (f"{_HEX_AFTER_HELD}1netsecret99Bearer ////////==", "////////=="),
+        ("dial 1netsecret99http://:=-=:-.-@h.example.com failed", ":=-=:"),
+    ],
+)
+def test_a_credential_of_punctuation_only_that_0_4_1_masked_is_not_shown(
+    text: str, gone: str
+) -> None:
+    with holding(HeldSecrets(["hunter2pass"])):
+        [found] = ab._errors("network.error", [text], ["netsecret99"])
+        before = ab._error_as_before("network.error", text, ["netsecret99"])
+    assert gone not in found
+    assert found == before
+
+
 def test_an_empty_error_is_none_with_the_word_check() -> None:
     assert ab._error("network.error", "", ["alice"]) is None
 

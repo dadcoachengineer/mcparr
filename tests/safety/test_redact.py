@@ -194,10 +194,10 @@ def test_text_with_a_held_value_shows_no_run_that_the_redactor_before_masked() -
         ("Zq7", "", True),
         ("k9", "x", True),
         ("x9 x8 x7", "x9 x8", True),
-        ("-- ;", "", False),
-        # Punctuation at a word's ends is not part of it.
-        ("/Bearer", "Bearer x", False),
-        ("(administrator)", "administrator", False),
+        ("-- ;", "", True),
+        # Punctuation at a word's ends is not part of it (but is counted as characters).
+        ("/Bearer", "Bearer x/", False),
+        ("(administrator)", "administrator ()", False),
         ("ab.cd", "ab cd", True),
         ("ab@cd:x", "ab cd x", True),
         ("XD:", "[REDACTED]", True),
@@ -208,6 +208,14 @@ def test_text_with_a_held_value_shows_no_run_that_the_redactor_before_masked() -
         ("+@", "", True),
         ("u_1%", "u_1", True),
         ("_u1", "u1", True),
+        # Punctuation that makes no word is counted as characters.
+        ("Cookie: ;;==;;", "Cookie: ", True),
+        ("Cookie: ;;==;;", "Cookie: ;=;=;=;", False),
+        ("x;; y", "x; y", True),
+        ("http://::@h", "http://[REDACTED]@h", True),
+        ("x.@h", f"x{REDACTED}@h", True),
+        ("x..@h", "x.[REDACTED]@h", True),
+        ("[REDACTED]-[REDACTED]", "-", False),
         # Markers, a held value's mark and any Unicode whitespace separate words.
         (f"abcd{HELD_MARK}efgh", "abcd [REDACTED-EMAIL] efgh", False),
         ("abc\u3000def\u00a0ghi", "ghi def abc", False),
@@ -216,7 +224,7 @@ def test_text_with_a_held_value_shows_no_run_that_the_redactor_before_masked() -
         ("Bearer x Bearer", "Bearer x Bearer y", False),
     ],
 )
-def test_shows_more_compares_every_word_and_how_often_it_shows(
+def test_shows_more_compares_every_word_and_character_and_how_often_each_shows(
     text: str, before: str, more: bool
 ) -> None:
     assert shows_more(text, before) is more

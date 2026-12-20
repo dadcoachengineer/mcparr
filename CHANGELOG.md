@@ -9,7 +9,8 @@ heading to the next, as the notes of that version's GitHub Release.
   server, nick, password, account, proxy or invite words) are taken out of a connection error, the
   text around one is read as one run, as it was before the value was taken out of it: a token or
   `Bearer` value right beside one is masked with it, a credential header such as `Cookie:` right
-  after one is masked to the end of the line, and a JSON Web Token right after one is masked whole.
+  after one is masked to the end of the line (in each of 20,000 generated errors, with the check
+  below giving 0.4.1's error for some), and a JSON Web Token right after one is masked whole.
   The local part of an address is masked too when its host starts with the value (also with a
   percent-encoded `@`, which is masked with it), when it runs into another address, or when it
   starts right after the value, a host name the value ran into is still masked, and a short held
@@ -25,24 +26,27 @@ heading to the next, as the notes of that version's GitHub Release.
   is longer than 63 characters is masked to the end of the run it ends in, and a run that goes on
   from a masked address to another `@` is masked with it to the end of that run
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
-- **No word shows more often than in 0.4.1:** each text the redactor reads with a held value's
-  mark in it, and each autobrr error, is checked against what 0.4.1 gives for the same text, and
-  where the new output shows any word more times than 0.4.1's output does, 0.4.1's output is
-  given instead. So every word in the redactor's output, and in an autobrr error, appears at least
-  as many times in what 0.4.1 gave for the same text, before any length cut a kind makes after
-  redacting. A word is a run of characters between whitespace (any Unicode whitespace), where each
-  marker (`[REDACTED]`, `[REDACTED-EMAIL]` and the like) and each held value's mark is read as
+- **No word or character shows more often than in 0.4.1:** each text the redactor reads with a
+  held value's mark in it, and each autobrr error, is checked against what 0.4.1 gives for the
+  same text, and where the new output shows any word, or any character, more times than 0.4.1's
+  output does, 0.4.1's output is given instead. So every word, and every character outside
+  markers and whitespace, in the redactor's output and in an autobrr error appears at least as
+  many times in what 0.4.1 gave for the same text, before any length cut a kind makes after
+  redacting. Each marker (`[REDACTED]`, `[REDACTED-EMAIL]` and the like) and each held value's
+  mark is read as whitespace (any Unicode whitespace). A word is a run of characters between
   whitespace, less any of `` /:@.,;()[]<>"'=-?`{} `` at its ends, and every word left with any
-  character counts, at any length (`$$!!*~` and `+` too). Words are compared whole, never as part
-  of a longer word, and by count, not by where they appear. For autobrr the text inside the fence
-  is compared, and 0.4.1's error is also given where the new one shows any form of a network or
-  held value that 0.4.1's does not, as written or percent-decoded (a value under 4 characters
-  counts only as a word). Giving 0.4.1's output costs only the extra masking, never what 0.4.1
-  hid. A kind that cuts the redacted text to a length can keep words that 0.4.1's cut dropped,
-  since the new text can be shorter; each is a word 0.4.1's redactor showed. In generated text
-  0.4.1's output is given for 5.2% of autobrr errors built like real ones, 5.7% to 17% of fuzzed,
-  token-built and adversarial ones, and 2.6% of other texts on the mark path, mostly where the new
-  masking splits a word that 0.4.1 showed glued to its neighbors
+  character counts, at any length (`$$!!*~` and `+` too). A character is any one that is not
+  whitespace, so punctuation that makes no word (`;;==;;`) is counted too. Words are compared
+  whole, never as part of a longer word, and words and characters by count, not by where they
+  appear. For autobrr the text inside the fence is compared, and 0.4.1's error is also given
+  where the new one shows any form of a network or held value that 0.4.1's does not, as written
+  or percent-decoded (a value under 4 characters counts only as a word). Giving 0.4.1's output
+  costs only the extra masking, never what 0.4.1 hid. A kind that cuts the redacted text to a
+  length can keep words and characters that 0.4.1's cut dropped, since the new text can be
+  shorter; each is one 0.4.1's redactor showed. In generated text 0.4.1's output is given for
+  5.3% of autobrr errors built like real ones, 5.8% to 18% of fuzzed, token-built and adversarial
+  ones, and 2.5% of other texts on the mark path, mostly where the new masking splits a word that
+  0.4.1 showed glued to its neighbors
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
 - **Text with no held value's mark is redacted as before:** the redactor every kind shares runs
   the passes above only on text that holds a held value's mark, which it writes where it removes
