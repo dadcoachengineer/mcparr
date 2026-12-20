@@ -245,10 +245,13 @@ def _report_failed(records: list[Record], cut: bool) -> bool:
     reported as failed too, as its first line cannot be seen.
     """
     end = len(records)
+    # Borders and blank records (both match _BORDER) hold no message, so they are passed over.
+    # When nothing else is left of a part that began inside the log, they can be the later lines
+    # of a Report Error whose first line came before the read: that is reported as failed (#292).
     while end > 0 and _BORDER.fullmatch(records[end - 1].message) is not None:
         end -= 1
     if end == 0:
-        return False
+        return cut
     first = end - 1
     while first > 0 and records[first - 1].source == records[end - 1].source:
         first -= 1

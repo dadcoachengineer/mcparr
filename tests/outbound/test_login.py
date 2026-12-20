@@ -669,11 +669,12 @@ async def test_the_lease_outlasts_a_login_answered_in_its_grace(tmp_path: Path) 
     async def answer(request: httpx.Request) -> httpx.Response:
         sent.append(request.url.path)
         if len(sent) == 1:
-            await anyio.sleep(0.7)
+            await anyio.sleep(1.0)  # past the first's deadline, inside its grace
         return httpx.Response(401)
 
     transport = httpx.MockTransport(answer)
-    first = a_process(tmp_path, transport, deadline=0.4)
+    # Its deadline and timeout are 0.6 s: its login may run until 1.2 s.
+    first = a_process(tmp_path, transport, deadline=0.6)
     second = a_process(tmp_path, transport, deadline=2.0)
 
     async def call(c: ServiceClient) -> None:
@@ -682,7 +683,7 @@ async def test_the_lease_outlasts_a_login_answered_in_its_grace(tmp_path: Path) 
 
     async with anyio.create_task_group() as tg:
         tg.start_soon(call, first)
-        await anyio.sleep(0.5)  # past the first's deadline, inside its grace
+        await anyio.sleep(0.8)  # past the first's deadline, before its login is answered
         tg.start_soon(call, second)
     await first.aclose()
     await second.aclose()

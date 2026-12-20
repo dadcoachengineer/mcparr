@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -812,6 +814,67 @@ async def test_a_result_credits_the_longest_instance_name_it_starts_with(tmp_pat
     sync = await parsed(tmp_path, content)
     short, long = sync.instances
     assert (short.warnings, long.warnings) == (0, 1)
+
+
+JOB_LINE = srv("03:00:12", "WRN", f"Sync job {GUID} completed with status Partial")
+
+
+def crafted(head: list[str], tail: Callable[[int], str], end: list[str]) -> bytes:
+    """``head``, then as many of ``tail``'s lines as fit before ``end`` in the end read of a log."""
+    room = rc.TAIL_BYTES - len("\n".join(head + end).encode()) - 1
+    lines: list[str] = []
+    while room > len(line := tail(len(lines))) + 1:
+        lines.append(line)
+        room -= len(line) + 1
+    return "\n".join(head + lines + end).encode()
+
+
+def processed(count: int) -> list[str]:
+    return [
+        srv("03:00:06", "INF", f"n{i:05}x: Processing Sonarr server n{i:05}x") for i in range(count)
+    ]
+
+
+def results_of_the_shortest_name() -> bytes:
+    # Each result names the shortest instance, the last of 2,000 tried, longest first.
+    result = srv("03:00:13", "WRN", f"Pipeline outcome for a/CustomFormat: Foo (job {GUID})")
+    return crafted([*processed(2000), *ran("a"), JOB_LINE], lambda _: result, [])
+
+
+def faults_of_unprocessed_names() -> bytes:
+    # A long span, then a fault result for each of many names that no record is scoped with.
+    span = [srv("03:00:07", "INF", f"a: Updated {i} Existing Custom Formats") for i in range(5000)]
+
+    def result(i: int) -> str:
+        name = f"m{i // 2}x"
+        if i % 2 == 0:
+            return instance_status(name, "Sonarr", "Failed", "ERR")
+        return instance_fault(name, REF)
+
+    return crafted([*ran("a"), *span, fault(REF), JOB_LINE], result, [])
+
+
+def unscoped_records_among_many_names() -> bytes:
+    # Each unscoped record in the job's window is tried against every instance's name.
+    record = srv("03:00:07", "INF", "Request finished HTTP/1.1 GET /health - 200")
+    return crafted(processed(2000), lambda _: record, [JOB_LINE])
+
+
+@pytest.mark.parametrize(
+    "content",
+    [results_of_the_shortest_name, faults_of_unprocessed_names, unscoped_records_among_many_names],
+)
+def test_a_crafted_log_parses_in_time_linear_in_its_length(content: Callable[[], bytes]) -> None:
+    # #275: the names were sorted for each record, and the span scanned for each fault result's
+    # name: 6 to 12 s (longer under coverage) for such a log of 2 MiB, against well under a
+    # second.
+    log = content()
+    assert len(log) > rc.TAIL_BYTES - 200
+    started = time.perf_counter()
+    sync = rc.parse_server(log, False)
+    assert time.perf_counter() - started < 2.0
+    assert sync is not None
+    assert sync.more_instances
 
 
 async def test_a_result_with_a_fault_reference_nobody_logged_lists_no_instance(
