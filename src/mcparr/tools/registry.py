@@ -219,13 +219,21 @@ class RegistryError(ValueError):
     """A tool breaks one of the registry's rules."""
 
 
-def check_reads(spec: ToolSpec, request_rules: Mapping[str, frozenset[str]]) -> None:
-    """A tool reads another kind only through named rules on that kind's own R1 list."""
+def check_reads(
+    spec: ToolSpec,
+    request_rules: Mapping[str, frozenset[str]],
+    file_kinds: frozenset[str] = frozenset(),
+) -> None:
+    """A tool reads another kind only through named rules on that kind's own R1 list, or, for a
+    kind in ``file_kinds`` named with no rules, through that kind's files alone: its client then
+    holds no rule at all."""
     seen: set[str] = set()
     for kind, names in spec.reads:
         if kind == spec.service or kind in seen:
             raise RegistryError(f"{spec.name}: reads {kind} twice, or as its own service")
         seen.add(kind)
+        if not names and kind in file_kinds:
+            continue
         rules = request_rules.get(kind, frozenset())
         if not names or not rules:
             raise RegistryError(f"{spec.name}: reads {kind} through no rule on an R1 list")
@@ -371,7 +379,7 @@ class Registry:
             unknown = set(spec.requests) - rules
             if unknown:
                 raise RegistryError(f"{spec.name}: requests not on the R1 list: {sorted(unknown)}")
-            check_reads(spec, request_rules)
+            check_reads(spec, request_rules, file_kinds)
             tools[spec.name] = spec
         return cls(tools)
 

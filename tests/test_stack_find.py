@@ -4,22 +4,29 @@ reported beside the others."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
+import yaml
 from kind_harness import FakeContext, call, dumped
 from pydantic import ValidationError
 from test_kind_calibreweb import SECOND, entry, feed
+from test_kind_openaudible_library import SENTINELS, book
 
+from mcparr.cli import tool_names
 from mcparr.kinds import KINDS
 from mcparr.kinds.calibreweb import CALIBREWEB
 from mcparr.kinds.kuma import KUMA
+from mcparr.kinds.openaudible import OPENAUDIBLE
 from mcparr.kinds.plex import PLEX
 from mcparr.kinds.radarr import RADARR
 from mcparr.kinds.readmeabook import READMEABOOK
 from mcparr.kinds.sonarr import SONARR
-from mcparr.service import allowed_for, build_registry
+from mcparr.logins import LoginLocks
+from mcparr.runtime import load_runtime
+from mcparr.service import _Context, allowed_for, build_registry
 from mcparr.tools import find as fd
 from mcparr.tools.find import STACK_FIND, FindInput, StackFind
 from mcparr.tools.registry import ToolError
@@ -121,8 +128,15 @@ def others(**override: Any) -> dict[str, Any]:
     return found
 
 
-async def run(arguments: dict[str, Any], **override: Any) -> tuple[StackFind, FakeContext]:
-    context = FakeContext(KUMA, STACK_FIND, {}, instances=(), others=others(**override))
+async def run(
+    arguments: dict[str, Any],
+    options: dict[str, dict[str, Any]] | None = None,
+    **override: Any,
+) -> tuple[StackFind, FakeContext]:
+    """``options`` holds the options of file-read instances, by instance."""
+    context = FakeContext(
+        KUMA, STACK_FIND, {}, instances=(), others=others(**override), other_options=options
+    )
     output = await STACK_FIND.run(context, FindInput.model_validate(arguments))
     assert isinstance(output, StackFind)
     return output, context
@@ -142,7 +156,10 @@ def test_it_reads_only_named_rules_of_these_kinds() -> None:
         "plex": ("sections", "titles", "albums"),
         "calibreweb": ("search",),
         "readmeabook": ("requests",),
+        "openaudible": (),
     }
+    # OpenAudible's options and files only: its client would hold no rule at all.
+    assert allowed_for(STACK_FIND, KINDS)["openaudible"] == frozenset()
     assert allowed_for(STACK_FIND, KINDS) == {
         kind: frozenset(names) for kind, names in STACK_FIND.reads
     }
@@ -478,3 +495,145 @@ async def test_a_full_page_of_requests_may_hide_older_matches() -> None:
     output, _ = await run({"title": "expanse"}, rmab=(READMEABOOK, {"/api/requests": almost}))
     [rmab] = [s for s in output.sources if s.service == "readmeabook"]
     assert (rmab.matches, rmab.more) == (0, False)
+
+
+# --- OpenAudible's library file ------------------------------------------------------------------
+
+
+def openaudible(tmp_path: Path, books: object, *, named: bool = True) -> dict[str, Any]:
+    """An OpenAudible instance's options, its library file holding ``books`` if ``named``."""
+    library = tmp_path / "books.json"
+    library.write_text(json.dumps(books), encoding="utf-8")
+    options: dict[str, Any] = {"status_file": "/oa/status.json", "log_file": "/oa/log.txt"}
+    if named:
+        options["library_file"] = str(library)
+    return options
+
+
+async def test_openaudibles_library_is_searched_by_title(tmp_path: Path) -> None:
+    books = [book(title="Expanse Example"), book(title="Unrelated"), book(title="Expanse Two")]
+    output, context = await run(
+        {"title": "EXPANSE", "limit": 1},
+        {"oa": openaudible(tmp_path, books)},
+        oa=(OPENAUDIBLE, {}),
+    )
+    [found] = [m for m in output.matches if m.service == "openaudible"]
+    assert (found.instance, found.type, found.id, found.title, found.year, found.detail) == (
+        "oa",
+        "audiobook",
+        None,
+        fenced("openaudible", "book.title", "Expanse Example"),
+        2021,
+        "by "
+        + fenced("openaudible", "book.author", "Alice Example")
+        + ", narrated by "
+        + fenced("openaudible", "book.narrator", "Bob Example")
+        + ", series "
+        + fenced("openaudible", "book.series", "The Example Saga")
+        + " book "
+        + fenced("openaudible", "book.series_sequence", "2")
+        + ", 11 h 7 min",
+    )
+    [source] = [s for s in output.sources if s.service == "openaudible"]
+    assert (source.instance, source.state, source.matches, source.more) == ("oa", "ok", 1, True)
+    # It sends no request: only the other services' stored-data reads.
+    assert "oa" not in {instance for instance, _ in context.read_from}
+    assert f"openaudible oa: audiobook {found.title} (2021), by " in output.text()
+
+
+async def test_a_book_with_little_known_has_a_short_detail(tmp_path: Path) -> None:
+    books = [{"title": "Expanse Bare"}, {"title": "Expanse Series", "series_sequence": "3"}]
+    output, _ = await run(
+        {"title": "expanse"}, {"oa": openaudible(tmp_path, books)}, oa=(OPENAUDIBLE, {})
+    )
+    found = [(m.year, m.detail) for m in output.matches if m.service == "openaudible"]
+    assert found == [(None, None), (None, None)]
+
+
+async def test_no_openaudible_field_off_the_list_comes_back(tmp_path: Path) -> None:
+    output, _ = await run(
+        {"title": "voyage"}, {"oa": openaudible(tmp_path, [book()])}, oa=(OPENAUDIBLE, {})
+    )
+    assert [m.service for m in output.matches].count("openaudible") == 1
+    shown = dumped(output) + output.text()
+    for value in SENTINELS:
+        assert value not in shown, value
+
+
+async def test_an_openaudible_instance_with_no_library_file_is_not_searched(
+    tmp_path: Path,
+) -> None:
+    output, _ = await run(
+        {"title": "voyage"},
+        {"oa": openaudible(tmp_path, [book()], named=False)},
+        oa=(OPENAUDIBLE, {}),
+    )
+    assert "openaudible" not in {s.service for s in output.sources}
+    assert "openaudible" not in {m.service for m in output.matches}
+
+
+@pytest.mark.parametrize(
+    ("content", "detail"),
+    [
+        (b'{"not": "a list"}', "openaudible instance 'oa': its library file is not OpenAudible's"),
+        (None, "openaudible instance 'oa': its library file cannot be read (FileNotFoundError)"),
+    ],
+)
+async def test_an_openaudible_library_that_fails_is_reported_beside_the_others(
+    tmp_path: Path, content: bytes | None, detail: str
+) -> None:
+    options = openaudible(tmp_path, [])
+    if content is None:
+        options["library_file"] = str(tmp_path / "secret-dir" / "books.json")
+    else:
+        (tmp_path / "books.json").write_bytes(content)
+    output, _ = await run({"title": "expanse"}, {"oa": options}, oa=(OPENAUDIBLE, {}))
+    states = {s.service: (s.state, s.detail) for s in output.sources}
+    assert states["openaudible"] == ("error", detail)
+    assert {state for service, (state, _) in states.items() if service != "openaudible"} == {"ok"}
+    assert "secret-dir" not in dumped(output) + output.text()
+
+
+async def test_the_server_lets_stack_find_read_openaudibles_library_only(tmp_path: Path) -> None:
+    library = tmp_path / "books.json"
+    library.write_text(json.dumps([book(title="Expanse Example")]), encoding="utf-8")
+    config = {
+        "instances": [
+            {
+                "kind": "openaudible",
+                "name": "oa",
+                "options": {
+                    "status_file": "/oa/status.json",
+                    "log_file": "/oa/log.txt",
+                    "library_file": str(library),
+                },
+            },
+            {
+                "kind": "openaudible",
+                "name": "unnamed",
+                "options": {"status_file": "/oa/status.json", "log_file": "/oa/log.txt"},
+            },
+        ]
+    }
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    runtime = load_runtime(
+        tmp_path,
+        kinds={name: kind.schema for name, kind in KINDS.items()},
+        tools=tool_names(KINDS),
+        env={},
+        create_credentials=True,
+    )
+    context = _Context(
+        runtime,
+        None,  # type: ignore[arg-type]
+        KINDS,
+        None,
+        allowed_for(STACK_FIND, KINDS),
+        LoginLocks(),
+    )
+    output = await STACK_FIND.run(context, FindInput(title="expanse"))
+    assert isinstance(output, StackFind)
+    assert [(m.service, m.instance) for m in output.matches] == [("openaudible", "oa")]
+    assert [(s.instance, s.state) for s in output.sources] == [("oa", "ok")]
+    with pytest.raises(ToolError, match="read from files"):
+        context.client("oa")

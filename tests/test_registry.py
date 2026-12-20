@@ -353,6 +353,22 @@ def test_a_read_of_another_kind_off_its_list_stops_the_registry(
         Registry.build([reading(*reads)], READ_RULES)
 
 
+def test_a_tool_may_read_a_file_kind_through_its_files_alone() -> None:
+    files_only = reading(("filearr", ()))
+    registry = Registry.build([files_only], READ_RULES, frozenset({"filearr"}))
+    assert registry.tools["fakearr_status"].reads == (("filearr", ()),)
+    # Not a kind that is not read from files, and not a rule off a file kind's own list.
+    with pytest.raises(RegistryError, match="reads filearr through no rule"):
+        Registry.build([files_only], READ_RULES)
+    with pytest.raises(RegistryError, match="reads filearr through no rule"):
+        Registry.build([reading(("filearr", ("library",)))], READ_RULES, frozenset({"filearr"}))
+    with pytest.raises(RegistryError, match="reads otherarr through no rule"):
+        Registry.build([reading(("otherarr", ()))], READ_RULES, frozenset({"filearr"}))
+    both = {**READ_RULES, "filearr": frozenset({"library"})}
+    with pytest.raises(RegistryError, match=r"filearr requests not on its R1 list: \['log'\]"):
+        Registry.build([reading(("filearr", ("log",)))], both, frozenset({"filearr"}))
+
+
 def test_a_call_may_send_its_own_rules_and_those_it_reads() -> None:
     allowed = allowed_for(reading(("otherarr", ("library",))), FAKE_SERVICE_KINDS)
     assert allowed == {"fakearr": frozenset({"status"}), "otherarr": frozenset({"library"})}

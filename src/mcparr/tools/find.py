@@ -7,6 +7,9 @@ Each enabled instance of these kinds is read at once, through requests on its ow
 - Plex: each movie, show and music section, filtered by title (a music section's albums).
 - Calibre-Web: its OPDS search of Calibre's own database, as ``calibreweb_find`` reads it.
 - ReadMeABook: the newest requests it returns (at most 100), matched here by book title.
+- OpenAudible: its ``books.json`` (at most 32 MiB), from the read-only mount its administrator
+  named, matched here by book title. It sends no request, and an instance whose library file is
+  not named is not searched.
 
 One instance that fails, or takes too long, is reported with the others, not raised.
 """
@@ -14,13 +17,13 @@ One instance that fails, or takes too long, is reported with the others, not rai
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Annotated, Final, Literal
 
 import anyio
 from pydantic import Field
 
-from mcparr.kinds import calibreweb, plex, radarr, readmeabook, sonarr
+from mcparr.kinds import calibreweb, openaudible, plex, radarr, readmeabook, sonarr
 from mcparr.kinds.common import fold
 from mcparr.outbound.client import ServiceError
 from mcparr.safety.redact import redact
@@ -46,6 +49,8 @@ READS: Final = (
     ("plex", ("sections", "titles", "albums")),
     ("calibreweb", ("search",)),
     ("readmeabook", ("requests",)),
+    # Its library file only: it has no request list.
+    ("openaudible", ()),
 )
 
 
@@ -72,7 +77,7 @@ class FindInput(ToolInput):
 class Match(ToolItem):
     service: str
     instance: str
-    type: str | None = Field(description="series, movie, show, album, book or request")
+    type: str | None = Field(description="series, movie, show, album, book, audiobook or request")
     id: str | None = Field(description="The service's own id, as its item tool takes it")
     title: str | None
     year: int | None
@@ -219,13 +224,44 @@ async def _readmeabook(context: ToolContext, instance: str, wanted: str, limit: 
     return matches, more
 
 
+async def _openaudible(context: ToolContext, instance: str, wanted: str, limit: int) -> Found:
+    books, more = await openaudible.find_titles(context, instance, wanted, limit)
+    matches = []
+    for b in books:
+        series = f"series {b.series}" + (f" book {b.sequence}" if b.sequence else "")
+        parts = (
+            f"by {b.author}" if b.author else None,
+            f"narrated by {b.narrator}" if b.narrator else None,
+            series if b.series else None,
+            b.length,
+        )
+        matches.append(
+            Match(
+                service="openaudible",
+                instance=instance,
+                type="audiobook",
+                id=None,
+                title=b.title,
+                year=b.year,
+                detail=", ".join(part for part in parts if part) or None,
+            )
+        )
+    return matches, more
+
+
 FINDERS: Final[Sequence[tuple[str, Finder]]] = (
     ("sonarr", _sonarr),
     ("radarr", _radarr),
     ("plex", _plex),
     ("calibreweb", _calibreweb),
     ("readmeabook", _readmeabook),
+    ("openaudible", _openaudible),
 )
+# Services whose instances are searched only if this says so: an OpenAudible instance only if
+# its library file is named.
+SEARCHED: Final[Mapping[str, Callable[[ToolContext, str], bool]]] = {
+    "openaudible": openaudible.has_library,
+}
 
 
 async def _one(
@@ -260,6 +296,7 @@ async def find(context: ToolContext, arguments: FindInput) -> StackFind:
         (service, finder, instance)
         for service, finder in FINDERS
         for instance in context.instances(service)
+        if service not in SEARCHED or SEARCHED[service](context, instance)
     ]
     results: list[tuple[list[Match], Source] | None] = [None] * len(jobs)
 
@@ -282,9 +319,11 @@ STACK_FIND: Final = ToolSpec(
     description=(
         "A title across the stack's stored data: Sonarr's and Radarr's libraries, Plex's movie, "
         "show and music libraries (a music library's albums), Calibre-Web's own catalogue "
-        "(whose search also matches authors, tags and series) and ReadMeABook's newest 100 "
-        "requests. Never an app's search that asks an external provider. Each Calibre-Web "
-        "instance gets one OPDS request, which counts toward its limit of three a minute."
+        "(whose search also matches authors, tags and series), ReadMeABook's newest 100 "
+        "requests, and OpenAudible's library file where one is named (only each book's "
+        "title, author, narrator, series, year and length). Never an app's search that asks an "
+        "external provider. Each Calibre-Web instance gets one OPDS request, which counts "
+        "toward its limit of three a minute."
     ),
     service="stack",
     input_model=FindInput,
