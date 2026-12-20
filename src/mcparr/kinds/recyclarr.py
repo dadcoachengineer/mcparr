@@ -57,7 +57,7 @@ A v9 job's problems are the WRN, ERR and FTL records scoped with its instances' 
 unscoped ``Unexpected sync fault <ref>`` and ``Unexpected sync runner fault <ref>`` record from the
 end of the job before to its end (``ServerSyncFaultReporter.cs``, ``SyncJobRunner.cs`` and
 ``SyncOrchestrator.cs``: an instance's fault is logged unscoped, before its ``Processing`` record
-or after its ``Completed at``); and the records that follow its job line and end with
+or after its last scoped record); and the records that follow its job line and end with
 ``for job <guid>`` or ``(job <guid>)`` (``SyncResultLogger.cs``), but not its status lines, which
 are reported as statuses. Any other unscoped server record in its window is not the job's. A fault
 is logged where it happens and again, by its reference, in the results: it counts once. An
@@ -71,7 +71,9 @@ that "could not be queued" (``SyncJobLauncher``) is not read as ending a job.
 The end read is :data:`TAIL_BYTES` long, so it can begin in the middle of a job. Then the records
 before it are missing: an instance whose ``Processing`` record was cut is not reported, its
 scoped records in the tail are not attributed to it, and ``started`` is the time of the first
-``Processing`` record the tail holds.
+``Processing`` record the tail holds. One case can't be told apart: when the tail begins after
+such an instance's last scoped record and just before its fault record, it is listed as faulted
+and not completed, with no counts.
 """
 
 from __future__ import annotations
