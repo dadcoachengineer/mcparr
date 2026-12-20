@@ -1,9 +1,10 @@
 """Kometa (PRD sections 4 and 5): its last finished run, read from its log.
 
 Kometa (MIT; ``kometa.py``, ``modules/logs.py`` and ``modules/log_summary.py``, read 2026-12-16 at
-v2.5.5 and v2.2.0) has no API: what it did is in ``logs/meta.log`` in its config directory, in the
-text format of :mod:`mcparr.kinds.logtext`. Each run starts a fresh ``meta.log`` and renames the
-last one to ``meta-1.log`` (up to ``meta-9.log``), so ``meta.log`` holds the latest run only.
+v2.5.5 and v2.2.0; the Report Error path also at v2.0.0 and master) has no API: what it did is in
+``logs/meta.log`` in its config directory, in the text format of :mod:`mcparr.kinds.logtext`. Each
+run starts a fresh ``meta.log`` and renames the last one to ``meta-1.log`` (up to ``meta-9.log``),
+so ``meta.log`` holds the latest run only.
 
 A run is a ``Starting [<HH:MM> |Test |Collections |Libraries ]Run`` separator at its start, and at
 its end one separator of four records::
@@ -162,8 +163,9 @@ class Run(ToolItem):
     more_problems: bool = Field(description="True if the summary held more messages than these")
     report_failed: bool = Field(
         default=False,
-        description="True if Kometa failed while writing its summaries (a Report Error): the "
-        "counts and messages are not read, and read as 0",
+        description="True when the last record before the run's footer is a Report Error (Kometa "
+        "failed while writing its summaries): the counts and messages are then not read, and "
+        "show as 0",
     )
 
 
@@ -178,17 +180,22 @@ class LastRun(ToolOutput):
     log_missing: bool = Field(
         default=False,
         description="True if meta.log did not exist: a run's rollover has not written its first "
-        "record yet, or Kometa has not run. No run is claimed to be under way",
+        "record yet, Kometa has not run, or the folder is not Kometa's logs folder. No run is "
+        "claimed to be under way",
     )
 
     def text(self) -> str:
         if (run := self.last_run) is None:
             lines_ = [f"{KIND} {self.instance}: no finished run in its log"]
         else:
+            counts = (
+                "counts not read"
+                if run.report_failed
+                else f"{run.warnings} warnings, {run.errors} errors, {run.critical} critical"
+            )
             lines_ = [
                 f"{KIND} {self.instance}: last {run.type} run finished {run.finished}, "
-                f"took {run.run_time}; {run.warnings} warnings, {run.errors} errors, "
-                f"{run.critical} critical"
+                f"took {run.run_time}; {counts}"
             ]
             lines_.extend(f"{p.severity} x{p.count}: {p.message}" for p in run.problems)
             if run.report_failed:
@@ -389,9 +396,10 @@ TOOLS: Final = (
             "Kometa's last finished run, from its log: its type, when it started and finished "
             "(Kometa's local time), how long it took, its version, and how many warnings, errors "
             "and critical messages it logged, with the most frequent (report_failed is true "
-            "when Kometa failed while writing its summaries: its counts are then not read); and "
-            "whether a run is under way. log_missing is true when meta.log does not exist (a "
-            "run's rollover has not written its first record yet, or Kometa has not run): no "
+            "when its last record before the footer is a Report Error: its counts are then not "
+            "read); and whether a run is under way. log_missing is true when meta.log does not "
+            "exist (a run's rollover has not written its first record yet, Kometa has not run, "
+            "or the folder is not Kometa's logs folder): no "
             "run is then claimed to be under way."
         ),
         service=KIND,

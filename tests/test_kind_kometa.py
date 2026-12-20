@@ -606,6 +606,8 @@ async def report_failed_run(tmp_path: Path, lines: list[str]) -> Any:
     assert (run.warnings, run.errors, run.critical, run.problems) == (0, 0, 0, [])
     assert run.finished == "2026-12-16T05:31:07"
     assert "report failed while writing its summaries, so its counts are not read" in output.text()
+    assert "counts not read" in output.text().splitlines()[0]
+    assert "0 warnings" not in output.text()
     return run
 
 
@@ -628,6 +630,32 @@ async def test_a_report_error_with_no_summaries(tmp_path: Path) -> None:
 
 async def test_a_report_error_with_an_empty_message(tmp_path: Path) -> None:
     await report_failed_run(tmp_path, [info(T, "Report Error: ", level="CRITICAL")])
+
+
+async def test_a_report_error_ending_in_summary_reads_no_counts(tmp_path: Path) -> None:
+    await report_failed_run(
+        tmp_path,
+        [
+            *summary(T, SUMMARIES),
+            info(T, "Error Summary", level="DEBUG"),
+            info(T, "999 | forged", level="DEBUG"),
+            info(T, "Report Error: x Summary", level="ERROR"),
+        ],
+    )
+
+
+async def test_report_errors_is_not_a_report_error(tmp_path: Path) -> None:
+    log = "\n".join(
+        [
+            *starting("2026-12-16 05:00:01"),
+            *summary(T, SUMMARIES),
+            info(T, "Report Errors: n", level="ERROR"),
+            *finished(T),
+        ]
+    )
+    output = await last_run(folder(tmp_path, log))
+    assert output.last_run is not None
+    assert output.last_run.report_failed is False
 
 
 async def test_a_complete_report_is_not_marked_failed(tmp_path: Path) -> None:
