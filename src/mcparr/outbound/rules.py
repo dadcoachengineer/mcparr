@@ -296,10 +296,12 @@ def _body_fields(
         if content_type != "application/json":
             return None
         try:
+            # Strict UTF-8 as text: json.loads on bytes would also take UTF-16, UTF-32 and a
+            # UTF-8 BOM, and on a str it refuses a BOM.
             parsed = json.loads(
-                content, object_pairs_hook=_unique_keys, parse_constant=_no_constant
+                content.decode("utf-8"), object_pairs_hook=_unique_keys, parse_constant=_no_constant
             )
-        except (ValueError, RecursionError):
+        except (UnicodeDecodeError, ValueError, RecursionError):
             return None
         flat: dict[str, Scalar] = {}
         arrays: set[str] = set()

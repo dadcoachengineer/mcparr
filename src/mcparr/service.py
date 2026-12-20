@@ -63,6 +63,9 @@ MAX_LABEL_LENGTH: Final = 64
 MAX_RESULT_BYTES: Final = 256 * 1024
 BINDING_HEALTH_PREFIX: Final = "binding:"
 TOOL_HEALTH_PREFIX: Final = "tool:"
+SHORT_CREDENTIAL_HEALTH_PREFIX: Final = "short-credential:"
+# A held value shorter than this, such as a PIN, masks every whole word equal to it (#134).
+SHORT_CREDENTIAL_BELOW: Final = 4
 
 _log = logging.getLogger("mcparr.service")
 
@@ -429,6 +432,19 @@ class McpService:
                 f"instance {name}: its credential is not confirmed for its URL, so nothing is "
                 "sent to it",
             )
+        self._health.clear_prefix(SHORT_CREDENTIAL_HEALTH_PREFIX)
+        for instance in self.runtime.config.instances:
+            held = [
+                *self.runtime.held_by_instance.get(instance.name, ()),
+                *self.runtime.changed.get(instance.name, {}),
+            ]
+            if any(0 < len(value) < SHORT_CREDENTIAL_BELOW for value in held):
+                self._health.set(
+                    f"{SHORT_CREDENTIAL_HEALTH_PREFIX}{instance.name}",
+                    Severity.WARNING,
+                    f"instance {instance.name}: a credential value is short, so each whole word "
+                    "equal to it is masked in what MCParr returns",
+                )
         self._health.clear_prefix(TOOL_HEALTH_PREFIX)
         offered = {spec.name for spec in self.offered()}
         for tool, setting in self.runtime.config.tools.overrides.items():
