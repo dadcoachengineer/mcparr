@@ -4,6 +4,7 @@ Basic authentication, safe XML parsing, and the book projection (R4, R5)."""
 from __future__ import annotations
 
 import base64
+import dataclasses
 import json
 import os
 import threading
@@ -22,9 +23,14 @@ from mcparr.credentials import open_credential_file
 from mcparr.db import Database
 from mcparr.kinds import KINDS
 from mcparr.kinds import calibreweb as cw
+from mcparr.kinds.base import Folder
 from mcparr.kinds.calibreweb import CALIBREWEB, REQUESTS
 from mcparr.logins import LoginLocks
-from mcparr.outbound.client import ServiceClient, ServiceError
+from mcparr.outbound.client import (
+    DEFAULT_MAX_RESPONSE_BYTES,
+    ServiceClient,
+    ServiceError,
+)
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.service import MAX_RESULT_BYTES, allowed_for
 from mcparr.tools.registry import ToolError
@@ -263,7 +269,7 @@ async def test_odd_stats_are_unknown() -> None:
 
 async def test_recent_books_are_projected_without_comments_tags_or_links() -> None:
     output, context = await call(CALIBREWEB, "calibreweb_recent", answers())
-    assert isinstance(output, cw.Books)
+    assert isinstance(output, cw.Recent)
     assert [r.url.path for r in context.sent] == [STATS, RECENT]
     assert context.sent[1].url.query == b""
     first, second = output.books
@@ -282,7 +288,8 @@ async def test_recent_books_are_projected_without_comments_tags_or_links() -> No
         fenced("book.author", "Third Author"),
     ]
     assert second.published is None  # Calibre's unknown date
-    assert (output.total, output.returned, output.truncated) == (120, 2, True)
+    assert (output.total, output.returned, output.truncated) == (2, 2, False)
+    assert output.library_total == 120
     out = dumped(output)
     for secret in (
         "user@example.com",
@@ -298,37 +305,73 @@ async def test_recent_books_are_projected_without_comments_tags_or_links() -> No
         "eng",
     ):
         assert secret not in out, secret
-    assert output.text().splitlines()[0] == "calibreweb main: 2 of 120 books"
+    assert (
+        output.text().splitlines()[0]
+        == "calibreweb main: 2 of 2 books on the feed's first page, 120 in the library"
+    )
 
 
 async def test_recent_is_cut_to_the_limit_and_marks_a_next_page() -> None:
     page = feed(*(entry(uuid=UUID1) for _ in range(5)), next_page=True)
     output, _ = await call(CALIBREWEB, "calibreweb_recent", answers(**{RECENT: page}), {"limit": 3})
-    assert isinstance(output, cw.Books)
-    assert (output.total, output.returned, output.truncated) == (120, 3, True)
+    assert isinstance(output, cw.Recent)
+    assert (output.total, output.returned, output.truncated) == (5, 3, True)
+    head = "calibreweb main: 3 of 5 books on the feed's first page, 120 in the library"
+    assert output.text().splitlines()[0] == head
+
+
+FIRST_PAGE = "calibreweb main: 2 of 2 books on the feed's first page"
 
 
 @pytest.mark.parametrize(
-    ("page", "books", "total", "truncated"),
+    ("page", "books", "truncated", "head"),
     [
-        (feed(FIRST, SECOND), 2, 2, False),  # the whole library
-        (feed(FIRST, SECOND, next_page=True), 2, 3, True),  # a count below what Calibre-Web has
-        (feed(FIRST, SECOND), None, 2, False),  # no count
+        (feed(FIRST, SECOND), 2, False, f"{FIRST_PAGE}, 2 in the library"),  # the whole library
+        # A count below what Calibre-Web has: the next page says so.
+        (
+            feed(FIRST, SECOND, next_page=True),
+            2,
+            True,
+            f"{FIRST_PAGE}, 2 in the library; the feed has more",
+        ),
+        (feed(FIRST, SECOND, next_page=True), None, True, f"{FIRST_PAGE}; the feed has more"),
+        (feed(FIRST, SECOND), None, False, FIRST_PAGE),  # no count
+        # #70: a restricted user sees every book the feed holds for them, of a larger library.
+        (feed(FIRST, SECOND), 120, False, f"{FIRST_PAGE}, 120 in the library"),
     ],
 )
-async def test_the_total_is_never_below_what_was_seen(
-    page: bytes, books: int | None, total: int, truncated: bool
+async def test_only_the_feed_says_whether_books_were_left_out(
+    page: bytes, books: int | None, truncated: bool, head: str
 ) -> None:
     output, _ = await call(
         CALIBREWEB,
         "calibreweb_recent",
         answers(**{RECENT: page, STATS: {**COUNTED, "books": books}}),
     )
-    assert isinstance(output, cw.Books)
-    assert (output.total, output.returned, output.truncated) == (total, 2, truncated)
+    assert isinstance(output, cw.Recent)
+    assert (output.total, output.returned, output.truncated) == (2, 2, truncated)
+    assert output.library_total == books
+    assert output.text().splitlines()[0] == head
 
 
 # --- calibreweb_find ---------------------------------------------------------------------------
+
+
+async def test_a_feed_over_the_kind_cap_is_refused() -> None:
+    # #70: parsing takes many times a feed's size, so a feed is read only up to a lower cap.
+    assert CALIBREWEB.max_response_bytes == cw.MAX_FEED_BYTES < DEFAULT_MAX_RESPONSE_BYTES
+    big = feed(entry(extra=f"<padding>{'x' * cw.MAX_FEED_BYTES}</padding>"))
+    assert len(big) < DEFAULT_MAX_RESPONSE_BYTES
+    with pytest.raises(ToolError) as found:
+        await call(CALIBREWEB, "calibreweb_find", answers(**{SEARCH: big}), {"words": "x"})
+    assert str(found.value) == (
+        "calibreweb instance 'main': too many books match; use more specific words"
+    )
+    with pytest.raises(ToolError) as recent:
+        await call(CALIBREWEB, "calibreweb_recent", answers(**{RECENT: big}))
+    assert str(recent.value) == (
+        "calibreweb instance 'main': its newest books' feed is larger than MCParr reads (4 MiB)"
+    )
 
 
 async def test_search_sends_only_the_query() -> None:
@@ -535,15 +578,16 @@ async def test_a_download_link_with_a_query_or_fragment_before_it_is_ignored(pre
 async def test_a_time_with_no_offset_is_utc_whatever_the_local_zone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("TZ", "America/New_York")
-    time.tzset()
     try:
-        naive = entry(updated="2026-12-10T08:00:00")
-        output, _ = await call(
-            CALIBREWEB, "calibreweb_find", answers(**{SEARCH: feed(naive)}), {"words": "x"}
-        )
+        with monkeypatch.context() as zone:
+            zone.setenv("TZ", "America/New_York")
+            time.tzset()
+            naive = entry(updated="2026-12-10T08:00:00")
+            output, _ = await call(
+                CALIBREWEB, "calibreweb_find", answers(**{SEARCH: feed(naive)}), {"words": "x"}
+            )
     finally:
-        monkeypatch.undo()
+        # Once the context has put TZ back.
         time.tzset()
     assert isinstance(output, cw.Books)
     assert output.books[0].updated == "2026-12-10T08:00:00Z"
@@ -688,7 +732,8 @@ def test_a_time_out_of_range_is_unknown() -> None:
 
 def test_the_ingest_folder_is_an_optional_absolute_path() -> None:
     assert cw.paths(cw.Options()) == []
-    assert cw.paths(cw.Options(ingest_folder="/books/ingest")) == [Path("/books/ingest")]
+    [folder] = cw.paths(cw.Options(ingest_folder="/books/ingest"))
+    assert (folder, type(folder)) == (Path("/books/ingest"), Folder)
     for bad in ("relative/path", "/", "/a\nb"):
         with pytest.raises(ValidationError):
             cw.Options(ingest_folder=bad)
@@ -735,6 +780,21 @@ async def test_the_test_button_checks_the_ingest_folder_after_the_probe(tmp_path
     state, detail = await run_test(tmp_path, plan_for(folder), 401)
     assert state == "error"
     assert "is not there" not in (detail or "")
+
+
+async def test_the_test_button_reads_no_more_than_the_kind_allows(tmp_path: Path) -> None:
+    # #70: COUNTED as JSON is longer than 10 bytes.
+    plan = plan_for(None)
+    small = dataclasses.replace(CALIBREWEB, max_response_bytes=10)
+    state, detail = await run_test(tmp_path, dataclasses.replace(plan, kind=small), 200)
+    assert (state, detail) == ("unreachable", "response too large")
+
+
+async def test_the_test_button_refuses_a_file_as_the_ingest_folder(tmp_path: Path) -> None:
+    # #72: the tool would fail with NotADirectoryError.
+    (tmp_path / "ingest").write_bytes(b"")
+    state, detail = await run_test(tmp_path, plan_for(tmp_path / "ingest"), 200)
+    assert (state, detail) == ("error", f"{tmp_path / 'ingest'} is not a folder")
 
 
 async def test_too_many_stuck_reads_is_an_error(
