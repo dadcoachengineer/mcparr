@@ -19,13 +19,15 @@ case "${2:-}" in
     *) echo "unknown mode '$2'" >&2; exit 2 ;;
 esac
 
+cid=""
+trap '[ -z "$cid" ] || { docker logs "$cid" >&2 || true; docker rm -f "$cid" >/dev/null 2>&1 || true; }
+      [ -z "$cleanup_volume" ] || docker volume rm "$cleanup_volume" >/dev/null 2>&1 || true' EXIT
+
 uid="$(docker run --rm --entrypoint id "$image" -u)"
 [ "$uid" != 0 ] || { echo "the image runs as root" >&2; exit 1; }
-docker run --rm "${opts[@]}" "$image" --version
+docker run --rm ${opts[@]+"${opts[@]}"} "$image" --version
 
-cid="$(docker run -d -p 127.0.0.1::9797 "${opts[@]}" "$image")"
-trap 'docker logs "$cid" >&2 || true; docker rm -f "$cid" >/dev/null
-      [ -z "$cleanup_volume" ] || docker volume rm "$cleanup_volume" >/dev/null' EXIT
+cid="$(docker run -d -p 127.0.0.1::9797 ${opts[@]+"${opts[@]}"} "$image")"
 port="$(docker port "$cid" 9797/tcp | head -n 1 | sed 's/.*://')"
 url="http://127.0.0.1:${port}/"
 

@@ -507,7 +507,7 @@ class McpService:
         arguments = dict(params.arguments or {})
         tool = _label(self._held.scrub(params.name))
         spec = next((s for s in self.offered() if s.name == params.name), None)
-        outcome = "cancelled"
+        outcome = "error"
         result_bytes = 0
         used: set[tuple[str, str]] = set()
         try:
@@ -517,6 +517,9 @@ class McpService:
             else:
                 result, outcome, result_bytes = await self._run(spec, arguments, used)
             return result
+        except anyio.get_cancelled_exc_class():
+            outcome = "cancelled"
+            raise
         finally:
             # Every call is recorded, also one the client cancels or abandons.
             instance = arguments.get("instance")

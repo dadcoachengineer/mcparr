@@ -46,11 +46,12 @@ docker run -d --name mcparr -p 127.0.0.1:9797:9797 -v ./mcparr:/config \
 
 `no-new-privileges` stops a process in the container from gaining privileges through a setuid
 binary. `read_only: true` makes the rest of the container's filesystem read-only, and the
-`./mcparr:/config` mount stays writable. No `tmpfs` is needed, not even for `/tmp`: with both
+`./mcparr:/config` mount stays writable. MCParr writes nothing outside `/config`, and in our test it needed no `tmpfs`: with both
 options, the interface starts, answers an allowed Host and refuses any other, and writes
 `credentials.json`, the database and the setup token under `/config`. CI runs that check on every
-pull request (`scripts/smoke_container.sh IMAGE hardened`). If you add something that writes
-elsewhere, give it a `tmpfs` for that path.
+pull request (`scripts/smoke_container.sh IMAGE hardened`). SQLite may use a temporary file for a
+very large sort; if anything needs scratch space, add `tmpfs: /tmp` (`--tmpfs /tmp` with
+`docker run`).
 
 **The data directory's owner.** A host directory mounted at `/config` must be writable by user
 `10001`, or start the container with `--user` set to the directory's owner. On Docker Desktop for

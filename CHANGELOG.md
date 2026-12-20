@@ -6,9 +6,14 @@ heading to the next, as the notes of that version's GitHub Release.
 ## Unreleased
 
 - **The container docs show the hardening options:** the README's compose example and the install
-  notes add `no-new-privileges` and a read-only root filesystem, with a `docker run` form. They
-  need no `tmpfs`: MCParr writes only under `/config`. `scripts/smoke_container.sh IMAGE hardened`
+  notes add `no-new-privileges` and a read-only root filesystem, with a `docker run` form. MCParr writes
+  nothing outside `/config`. `scripts/smoke_container.sh IMAGE hardened`
   checks this in CI ([#84](https://github.com/dadcoachengineer/mcparr/issues/84)).
+- **Clearer database errors, and a call that fails is no longer logged as cancelled:** a file
+  that is not a database is named by its SQLite code, a path with a NUL byte is a database error,
+  and a tool call that fails outside its run is recorded as an error, not cancelled
+  ([#7](https://github.com/dadcoachengineer/mcparr/issues/7),
+  [#9](https://github.com/dadcoachengineer/mcparr/issues/9)).
 - **Screenshots in the README:** the Instances, Tools and Activity pages of the web interface, on
   example data.
 - **A link-preview card for mcparr.com:** a shared link to the site now shows "Ask your AI
