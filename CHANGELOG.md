@@ -5,6 +5,11 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Kometa: a Report Error of several lines is a failed report too:** when the message of a
+  `Report Error` just before `kometa_last_run`'s footer ran to several lines, its later lines could
+  pose as a summary and be read as the run's counts. Every line of that message is now read as
+  part of it, so the run sets `report_failed` and reads no counts
+  ([#271](https://github.com/dadcoachengineer/mcparr/issues/271)).
 - **Clearer database errors, and a call that fails is no longer logged as cancelled:** a file
   that is not a database is named by its SQLite code, a path with a NUL byte is a database error,
   and a tool call that fails outside its run is recorded as an error, not cancelled

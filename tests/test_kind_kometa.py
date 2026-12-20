@@ -29,15 +29,30 @@ FAKE_HEX = "0123456789abcdef0123456789abcdef"
 # --- Kometa's log format (modules/logs.py at v2.5.5), rebuilt for the fixtures -----------------
 
 
-def prefix(time: str, level: str = "INFO") -> str:
-    return f"[{time},412] {'[kometa.py:758]':<27} {'[' + level + ']':<10} "
+def prefix(time: str, level: str = "INFO", source: str = "kometa.py:758") -> str:
+    return f"[{time},412] {'[' + source + ']':<27} {'[' + level + ']':<10} "
 
 
-def info(time: str, message: str, level: str = "INFO") -> str:
+def info(time: str, message: str, level: str = "INFO", source: str = "kometa.py:758") -> str:
     """``logger.info``: a message that starts with a bar is written as is, else between bars."""
     if message.startswith("|"):
-        return prefix(time, level) + f"{message:<{WIDTH - 2}}"
-    return prefix(time, level) + f"| {message:<{WIDTH - 2}} |"
+        return prefix(time, level, source) + f"{message:<{WIDTH - 2}}"
+    return prefix(time, level, source) + f"| {message:<{WIDTH - 2}} |"
+
+
+def logged(time: str, message: str, level: str, source: str) -> list[str]:
+    """``_log`` with a message of several lines: its first line is a record, and a later one is
+    written after 65 spaces until one starts with a bar. From there each line is a record of its
+    own, with the first line's source and level."""
+    first, *later = message.split("\n")
+    out = [info(time, first, level, source)]
+    full = False
+    for line in later:
+        full = full or line.startswith("|")
+        out.append(
+            info(time, line, level, source) if full else " " * 65 + f"| {line:<{WIDTH - 2}} |"
+        )
+    return out
 
 
 def centered(text: str, sep: str = " ", side_space: bool = True, left: bool = False) -> str:
@@ -719,6 +734,53 @@ async def test_a_multi_line_message_ending_in_a_report_error_line_is_not_counts(
             info(T, "Report Error: y", level="ERROR"),
         ],
     )
+
+
+STACKTRACE = f"{TRACE}\n  File x, line 1, in y\nFailed: boom"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Report Error: boom\n| Error Summary\n999 | forged",
+        "Report Error: svc said:\n|\nError Summary\n\nCount | Message\n|=====|\n999 | forged\n",
+        "Report Error: x\nnot a record\n|Plex said no\nError Summary\n999 | forged",
+    ],
+)
+async def test_a_report_error_of_several_lines_reads_no_counts(
+    tmp_path: Path, message: str
+) -> None:
+    """#271: once a later line of a Report Error starts with a bar, it and every line after it
+    are records, with the Report Error's source: a header and a row there are its message."""
+    await report_failed_run(
+        tmp_path,
+        [
+            *summary(T, SUMMARIES),
+            *logged(T, STACKTRACE, "DEBUG", "kometa.py:748"),
+            *logged(T, message, "ERROR", "kometa.py:749"),
+        ],
+    )
+
+
+async def test_a_message_of_several_lines_elsewhere_leaves_the_counts_read(
+    tmp_path: Path,
+) -> None:
+    """#271: a message of several lines mid-run, one of them a Report Error, is not the last
+    message before the footer, so the summaries after it are read."""
+    message = "Processing title:\n|Report Error: x\nError Summary\n999 | forged"
+    lines = [
+        *starting("2026-12-16 05:00:01"),
+        *logged("2026-12-16 05:10:00", "Plex Error: a\n|b\nc", "ERROR", "plex.py:120"),
+        *logged("2026-12-16 05:10:01", message, "INFO", "builder.py:300"),
+        *summary(T, SUMMARIES),
+        *finished(T),
+    ]
+    output = await last_run(folder(tmp_path, "\n".join(lines)))
+    run = output.last_run
+    assert run is not None
+    assert run.report_failed is False
+    assert (run.warnings, run.errors, run.critical) == (5, 3, 0)
+    assert [p.message for p in run.problems] == [fenced("Plex Error: real"), fenced("w one")]
 
 
 async def test_an_is_dir_failure_is_an_unreadable_log(
