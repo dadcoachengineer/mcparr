@@ -7,8 +7,9 @@ heading to the next, as the notes of that version's GitHub Release.
 
 - **Kometa: a Report Error of several lines is a failed report too:** when the message of a
   `Report Error` just before `kometa_last_run`'s footer ran to several lines, its later lines could
-  pose as a summary and be read as the run's counts. Every line of that message is now read as
-  part of it, so the run sets `report_failed` and reads no counts
+  pose as a summary and be read as the run's counts. The records of that message are now read
+  together, so the run sets `report_failed` and reads no counts. A message that runs past the
+  start of the 2 MiB read is reported the same way
   ([#271](https://github.com/dadcoachengineer/mcparr/issues/271)).
 - **OpenAudible: an unreadable `books.json` no longer fails `openaudible_status`:** `library_saved`
   is null and the new `library_error` names the error's type, never the path
