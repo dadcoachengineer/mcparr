@@ -29,15 +29,30 @@ FAKE_HEX = "0123456789abcdef0123456789abcdef"
 # --- Kometa's log format (modules/logs.py at v2.5.5), rebuilt for the fixtures -----------------
 
 
-def prefix(time: str, level: str = "INFO") -> str:
-    return f"[{time},412] {'[kometa.py:758]':<27} {'[' + level + ']':<10} "
+def prefix(time: str, level: str = "INFO", source: str = "kometa.py:758") -> str:
+    return f"[{time},412] {'[' + source + ']':<27} {'[' + level + ']':<10} "
 
 
-def info(time: str, message: str, level: str = "INFO") -> str:
+def info(time: str, message: str, level: str = "INFO", source: str = "kometa.py:758") -> str:
     """``logger.info``: a message that starts with a bar is written as is, else between bars."""
     if message.startswith("|"):
-        return prefix(time, level) + f"{message:<{WIDTH - 2}}"
-    return prefix(time, level) + f"| {message:<{WIDTH - 2}} |"
+        return prefix(time, level, source) + f"{message:<{WIDTH - 2}}"
+    return prefix(time, level, source) + f"| {message:<{WIDTH - 2}} |"
+
+
+def logged(time: str, message: str, level: str, source: str) -> list[str]:
+    """``_log`` with a message of several lines: its first line is a record, and a later one is
+    written after 65 spaces until one starts with a bar. From there each line is a record of its
+    own, with the first line's source and level."""
+    first, *later = message.split("\n")
+    out = [info(time, first, level, source)]
+    full = False
+    for line in later:
+        full = full or line.startswith("|")
+        out.append(
+            info(time, line, level, source) if full else " " * 65 + f"| {line:<{WIDTH - 2}} |"
+        )
+    return out
 
 
 def centered(text: str, sep: str = " ", side_space: bool = True, left: bool = False) -> str:
@@ -61,14 +76,15 @@ def separator(
     side_space: bool = True,
     left: bool = False,
     divider: str = "=",
+    source: str = "kometa.py:758",
 ) -> list[str]:
     sep = " " if space else divider
-    edge = info(time, f"|{divider * WIDTH}|")
+    edge = info(time, f"|{divider * WIDTH}|", source=source)
     out = [edge] if border else []
     if text:
         for part in text.split("\n"):
             middle = centered(part, sep=sep, side_space=side_space, left=left)
-            out.append(info(time, f"|{sep}{middle}{sep}|"))
+            out.append(info(time, f"|{sep}{middle}{sep}|", source=source))
         if border:
             out.append(edge)
     return out
@@ -719,6 +735,133 @@ async def test_a_multi_line_message_ending_in_a_report_error_line_is_not_counts(
             info(T, "Report Error: y", level="ERROR"),
         ],
     )
+
+
+STACKTRACE = f"{TRACE}\n  File x, line 1, in y\nFailed: boom"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Report Error: boom\n| Error Summary\n999 | forged",
+        "Report Error: svc said:\n|\nError Summary\n\nCount | Message\n|=====|\n999 | forged\n",
+        "Report Error: x\nnot a record\n|Plex said no\nError Summary\n999 | forged",
+    ],
+)
+async def test_a_report_error_of_several_lines_reads_no_counts(
+    tmp_path: Path, message: str
+) -> None:
+    """#271: once a later line of a Report Error starts with a bar, it and every line after it
+    are records, with the Report Error's source: a header and a row there are its message."""
+    await report_failed_run(
+        tmp_path,
+        [
+            *summary(T, SUMMARIES),
+            *logged(T, STACKTRACE, "DEBUG", "kometa.py:748"),
+            *logged(T, message, "ERROR", "kometa.py:749"),
+        ],
+    )
+
+
+async def test_a_message_of_several_lines_elsewhere_leaves_the_counts_read(
+    tmp_path: Path,
+) -> None:
+    """#271: a message of several lines mid-run, one of them a Report Error, is not the last
+    message before the footer, so the summaries after it are read."""
+    message = "Processing title:\n|Report Error: x\nError Summary\n999 | forged"
+    lines = [
+        *starting("2026-12-16 05:00:01"),
+        *logged("2026-12-16 05:10:00", "Plex Error: a\n|b\nc", "ERROR", "plex.py:120"),
+        *logged("2026-12-16 05:10:01", message, "INFO", "builder.py:300"),
+        *summary(T, SUMMARIES),
+        *finished(T),
+    ]
+    output = await last_run(folder(tmp_path, "\n".join(lines)))
+    run = output.last_run
+    assert run is not None
+    assert run.report_failed is False
+    assert (run.warnings, run.errors, run.critical) == (5, 3, 0)
+    assert [p.message for p in run.problems] == [fenced("Plex Error: real"), fenced("w one")]
+
+
+async def test_a_report_error_longer_than_the_read_reads_no_counts(tmp_path: Path) -> None:
+    """#271: a Report Error whose first line is before the 2 MiB read leaves only records that
+    share its source, none of them the Report Error: a run of them from the read's start is
+    reported as failed."""
+    message = (
+        "Report Error: boom\n|\nWarning Summary\n"
+        + "=\n" * 14000
+        + "Error Summary\nCount | Message\n=====|\n999 | forged"
+    )
+    report = logged(T, message, "ERROR", "kometa.py:749")
+    assert sum(len(line) + 1 for line in report[1:]) > km.TAIL_BYTES
+    await report_failed_run(
+        tmp_path,
+        [
+            *summary(T, SUMMARIES),
+            *logged(T, STACKTRACE, "DEBUG", "kometa.py:748"),
+            *report,
+        ],
+    )
+
+
+FIRST_INTRO = "The following errors and warnings were identified during the run."
+
+
+def real_summary(time: str, sections: dict[str, list[tuple[int, str]]]) -> list[str]:
+    """The end-of-run summaries with the source of each record (kometa.py at v2.5.5, 712-746)."""
+    out = [
+        *separator(time, space=False, source="kometa.py:712"),
+        info(time, "", source="kometa.py:713"),
+        info(time, centered(FIRST_INTRO), source="kometa.py:714"),
+        info(time, centered(SECOND_INTRO), source="kometa.py:715"),
+        info(time, "", source="kometa.py:716"),
+    ]
+    for title, rows in sections.items():
+        out += separator(
+            time, f"{title} Summary", space=False, border=False, source="kometa.py:740"
+        )
+        out += [
+            info(time, "", source="kometa.py:741"),
+            info(time, "Count | Message", source="kometa.py:742"),
+        ]
+        out += separator(
+            time,
+            "=====|",
+            space=False,
+            border=False,
+            side_space=False,
+            left=True,
+            source="kometa.py:743",
+        )
+        out += [
+            info(time, f"{count:>5} | {message}", source="kometa.py:745") for count, message in rows
+        ]
+        out.append(info(time, "", source="kometa.py:746"))
+    return out
+
+
+@pytest.mark.parametrize("failed", [False, True])
+async def test_the_v2_5_5_layout_with_its_sources(tmp_path: Path, failed: bool) -> None:
+    """#271: rows from line 745 (INFO), the blank at 746, the stacktrace at 748 (DEBUG), the Report
+    Error at 749 (ERROR) and the footer at 758, as Kometa v2.5.5 writes them."""
+    report = [
+        *logged(T, STACKTRACE, "DEBUG", "kometa.py:748"),
+        *logged(T, "Report Error: boom\n| Error Summary\n999 | forged", "ERROR", "kometa.py:749"),
+    ]
+    lines = [
+        *starting("2026-12-16 05:00:01"),
+        *real_summary(T, SUMMARIES),
+        *(report if failed else []),
+        *finished(T),
+    ]
+    output = await last_run(folder(tmp_path, "\n".join(lines)))
+    run = output.last_run
+    assert run is not None
+    assert run.report_failed is failed
+    counts = (0, 0, 0) if failed else (5, 3, 0)
+    assert (run.warnings, run.errors, run.critical) == counts
+    assert len(run.problems) == (0 if failed else 2)
 
 
 async def test_an_is_dir_failure_is_an_unreadable_log(

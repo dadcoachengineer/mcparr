@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Build MCParr's release image for linux/amd64 and linux/arm64 with docker buildx. The image for this
-# machine is built first and must pass scripts/smoke_container.sh and report VERSION; then both
-# platforms are built. Only with IMAGE given are they pushed, as IMAGE:VERSION, IMAGE:MAJOR.MINOR and
-# IMAGE:latest; the pushed index is then pulled by its digest and smoke-tested the same way, and
-# the digest is written as `digest=...` to $GITHUB_OUTPUT (or to standard output). VERSION must be
-# the version in pyproject.toml.
+# Build MCParr's release image for linux/amd64 and linux/arm64 with docker buildx. The image for
+# this machine is built first and must pass scripts/smoke_container.sh and report VERSION; then
+# both platforms are built. Only with IMAGE given are they pushed, as IMAGE:VERSION,
+# IMAGE:MAJOR.MINOR and IMAGE:latest; the pushed index is then pulled by its digest and
+# smoke-tested the same way, and the digest is written as `digest=...` to $GITHUB_OUTPUT (or to
+# standard output). VERSION must be the version in pyproject.toml.
 # The pushed image is smoke-tested for the runner's platform only. If that test fails, the tags are
 # already pushed: the run stops before the attestation, PyPI and the GitHub Release. To recover,
 # point :latest and :MAJOR.MINOR back at the previous release's digest (:VERSION stays on the
