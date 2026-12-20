@@ -502,3 +502,34 @@ def test_a_run_with_no_held_value_in_it_is_judged_as_it_stands() -> None:
     run = "_" * 35 + "Ab1_"
     with holding(HeldSecrets(["fakeuser01"])):
         assert redact(f"x {run} y") == f"x {run} y"
+
+
+_HEX40 = "e135ecade5677cfabef16571bcea3946d3b7abcf"
+
+
+@pytest.mark.parametrize(
+    ("text", "held", "gone"),
+    [
+        # A held value's mark is no edge for a hex run, which would split a longer run around
+        # the mark and leave its tail too short to read as a token (#212 review).
+        (f"id hunter22{_HEX40}-Xk9Qw8Rt2Lp5Mn3Z failed", ["hunter22"], "Xk9Qw8Rt2Lp5Mn3Z"),
+        (f"sig {_HEX40}hunter22adminpw", ["hunter22", "adminpw"], "adminpw"),
+        # A hex run beside a held value is masked, with the value.
+        ("key hunter22" + "deadbeef0123" * 4 + " end", ["hunter22"], "deadbeef"),
+        # An IPv6 address beside a held value is masked.
+        ("addr hunter22fe80::1 end", ["hunter22"], "fe80"),
+        # A Bearer value after a held value is masked.
+        ("x hunter22Bearer abc.def1-ghi2 y", ["hunter22"], "abc.def1"),
+        # Not into an "@": the address is masked whole.
+        ("x hunter22Bearer abcdefg1@example.com y", ["hunter22"], "example.com"),
+        # A value after "=" that follows a masked address.
+        ("a@b.example.org = s3cretvalue", [], "s3cretvalue"),
+    ],
+)
+def test_a_held_value_leaves_no_run_beside_it_showing(
+    text: str, held: list[str], gone: str
+) -> None:
+    with holding(HeldSecrets(held)):
+        found = redact(text)
+    assert gone not in found
+    assert "zqmcparr" not in found

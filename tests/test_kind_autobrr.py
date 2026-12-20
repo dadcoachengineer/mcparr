@@ -822,6 +822,9 @@ def test_long_address_runs_cost_time_linear_in_their_length(text: str) -> None:
         ("addr hunter22fe80::1 end", ["hunter22"], [], "fe80"),
         # A "%40" in a local part before a plain "@".
         ("mail x%40y@irc.example.net failed", ["irc.example.net"], [], "x%40y"),
+        # The local part of an address that runs into another the redactor masked whole.
+        ("SASL ops@irc.example.net-alice@example.org", ["irc.example.net"], [], "ops@"),
+        ("xirc@007-user@example.com", ["007"], [], "xirc"),
         # A value after "=" that follows a masked address.
         ("a.b@lab.alice.example.com=ALICE-xirc", ["alice"], [], "xirc"),
     ],

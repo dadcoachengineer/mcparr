@@ -60,6 +60,7 @@ from mcparr.safety.fence import clean_text
 from mcparr.safety.redact import (
     HELD_MARK,
     REDACTED,
+    REDACTED_EMAIL,
     mark_room,
     redact,
     scrub_held,
@@ -104,7 +105,8 @@ _NICK_SUFFIX: Final = r"[0-9]*+"
 _NOT_MARK: Final = rf"(?!{HELD_MARK})"
 _AT_SECRET: Final = (
     rf"(?:(?:{_NOT_MARK}[A-Za-z0-9-])++\.)*+(?:{_NOT_MARK}[A-Za-z0-9-])*+"
-    rf"(?={re.escape(REDACTED)}|{HELD_MARK})"
+    # Or an address the redactor masked whole, which the value ran into ("ops@MARK-a@example.org").
+    rf"(?={re.escape(REDACTED)}|{re.escape(REDACTED_EMAIL)}|{HELD_MARK})"
 )
 _LOCAL_PART: Final = re.compile(rf"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]++@{_AT_SECRET}")
 _LOCAL_PART_ENCODED: Final = re.compile(
