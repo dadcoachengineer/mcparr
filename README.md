@@ -126,6 +126,7 @@ and check every call your assistant made. These show example data.
 <img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/site/assets/screenshots/activity-dark.png" alt="The Activity page: a table of example tool calls with time, tool, instance, client, arguments, outcome, duration and result size, such as sonarr_queue, qbittorrent_torrents and stack_find." width="720">
 
 *Activity: every call your assistant made.*
+
 ## Services
 
 | Area | Apps |
@@ -143,6 +144,12 @@ You can run more than one of an app, like a second Radarr for 4K. Exactly what e
 least-privileged key it needs, and what it never returns are in
 [`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md). The
 Tools page shows each tool's requests.
+
+MCParr has 62 tools across these 22 apps, and your assistant only sees the ones it can use. A fresh
+server with no apps connected offers just `stack_health` and `stack_find`, and each app's tools
+appear when you add an instance of it. So a directory that scans an unconfigured server, like
+Glama, lists 2 tools. The full list is in
+[`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md).
 
 ## What's next
 
