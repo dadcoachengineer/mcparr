@@ -79,6 +79,12 @@ or 0 to turn this off. That holds for a credential MCParr stores. An old value f
 variable or a file is held in memory only, so a restart (an upgrade, say) ends its hold. Old values
 are never sent to an app. Deleting an instance drops its old values at once.
 
+**Tested credentials.** A credential that **Test** sends is removed from every answer for the
+same number of days, even if you never save it, because the app may have logged it (#281). It is
+held in the memory of the server process only and never written down, so a restart ends its hold,
+and a `mcparr --stdio` process on the same data directory doesn't hold it. MCParr holds the last
+32 values tested this way.
+
 ## Tools and Activity
 
 The **Tools** page lists every tool with the exact requests it may send: method, path, query and

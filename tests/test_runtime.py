@@ -19,7 +19,9 @@ from mcparr.credentials import (
 )
 from mcparr.db import Database
 from mcparr.runtime import (
+    MAX_UNSAVED_HELD,
     Runtime,
+    UnsavedValues,
     carry_changed,
     is_new_data_dir,
     load_runtime,
@@ -558,3 +560,67 @@ def test_memory_keeps_at_most_the_latest_old_values_per_instance(
     assert kept["fake-a1"] == 30 * 86_400
     assert "fake-old-19" in kept
     assert "fake-old-04" not in kept
+
+
+DAY = 86_400.0
+
+
+def test_values_a_test_sent_are_held_for_the_days_from_the_test() -> None:
+    # #281: as long as a changed value is, and only those the configuration does not hold.
+    unsaved = UnsavedValues()
+    added = unsaved.add(
+        "a", ["fake-new-0000", "fake-saved-0000"], held={"fake-saved-0000"}, days=30, now=0.0
+    )
+    assert added
+    assert unsaved.held() == {"a": {"fake-new-0000": 30 * DAY}}
+    # Sent again, it starts its time again.
+    assert unsaved.add("b", ["fake-new-0000"], held=(), days=30, now=5.0)
+    assert unsaved.held() == {"b": {"fake-new-0000": 5.0 + 30 * DAY}}
+    assert "fake-new-0000" not in repr(unsaved)
+
+
+def test_values_a_test_sent_are_not_held_after_it_when_old_values_are_not() -> None:
+    unsaved = UnsavedValues()
+    assert not unsaved.add("a", ["fake-new-0000"], held=(), days=0, now=0.0)
+    assert unsaved.held() == {}
+
+
+def test_a_test_of_saved_values_holds_nothing_new() -> None:
+    unsaved = UnsavedValues()
+    assert not unsaved.add("a", ["fake-saved-0000", ""], held={"fake-saved-0000"}, days=30, now=0.0)
+    assert (unsaved.held(), unsaved.revision) == ({}, 0)
+
+
+def test_at_most_the_latest_values_a_test_sent_are_held() -> None:
+    unsaved = UnsavedValues()
+    for i in range(MAX_UNSAVED_HELD + 8):
+        unsaved.add("a", [f"fake-sent-{i:02d}"], held=(), days=30, now=float(i))
+    kept = unsaved.held()["a"]
+    assert len(kept) == MAX_UNSAVED_HELD
+    assert "fake-sent-39" in kept
+    assert "fake-sent-08" in kept
+    assert "fake-sent-07" not in kept
+
+
+def test_values_a_test_sent_are_dropped_when_their_time_ends() -> None:
+    unsaved = UnsavedValues()
+    unsaved.add("a", ["fake-early-0000"], held=(), days=1, now=0.0)
+    unsaved.add("a", ["fake-late-0000"], held=(), days=1, now=DAY)
+    assert unsaved.held() == {"a": {"fake-late-0000": 2 * DAY}}
+
+
+def test_a_reload_keeps_values_a_test_sent_unless_saved_or_no_longer_held() -> None:
+    unsaved = UnsavedValues()
+    unsaved.add("a", ["fake-one-0000", "fake-two-0000"], held=(), days=30, now=0.0)
+    before = unsaved.revision
+    unsaved.prune(held={"fake-other-0000"}, days=30, now=1.0)
+    assert (len(unsaved.held()["a"]), unsaved.revision) == (2, before)
+    # A Save of one: the configuration holds it from then on, as long as it is configured.
+    unsaved.prune(held={"fake-one-0000"}, days=30, now=1.0)
+    assert unsaved.held() == {"a": {"fake-two-0000": 30 * DAY}}
+    assert unsaved.revision > before
+    unsaved.prune(held=(), days=30, now=30 * DAY)
+    assert unsaved.held() == {}
+    unsaved.add("a", ["fake-three-0000"], held=(), days=30, now=0.0)
+    unsaved.prune(held=(), days=0, now=0.0)
+    assert unsaved.held() == {}
