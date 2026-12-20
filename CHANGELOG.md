@@ -5,6 +5,13 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Tdarr 3.11.00's library schedules are read:** `tdarr_queue` reported every library's schedule
+  as not readable on Tdarr 3.11.00, which names Thursday's slots `Thur` and ends each day's last
+  slot at `00` (`Sun:23-00`), not `Thu` and `24` as MCParr assumed. Both spellings are now read,
+  and so is a node schedule whose last slot is `23-00`, inferred from the library's since no node
+  had its schedule on. A schedule that is still not read now has a note saying which check it
+  failed, such as `it has 167 slots, not 168`
+  ([#293](https://github.com/dadcoachengineer/mcparr/issues/293)).
 - **A tested credential stays held:** a password or key that Test used and no instance has now, one
   typed in and never saved, say, is now removed from every answer and from MCParr's own log for
   `server.changed_credentials_held_days` after the Test, as a changed value is, since the app may
