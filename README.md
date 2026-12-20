@@ -110,6 +110,22 @@ Then ask: *"Is anything in my media stack unhealthy?"*
 Reaching MCParr from another machine, reverse proxies, PyPI, upgrades and every setting are in
 [Installing and running MCParr](https://github.com/dadcoachengineer/mcparr/blob/main/docs/install.md).
 
+## The web interface
+
+MCParr's web interface is where you connect your apps, see exactly what each tool may request,
+and check every call your assistant made. These show example data.
+
+<img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/site/assets/screenshots/instances-dark.png" alt="The Instances page in the dark theme: cards for sixteen example instances, among them two Sonarr, two Radarr (one disabled), Prowlarr, qBittorrent, Plex, Tdarr and Uptime Kuma, with made-up example addresses." width="720">
+
+*Instances: every app you've connected.*
+
+<img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/site/assets/screenshots/tools-dark.png" alt="The Tools page: autobrr's and Bazarr's tools with their on switches and descriptions; autobrr_filters is open, listing its two GET requests, /api/filters and /api/filters/{id:int}." width="720">
+
+*Tools: what each one is allowed to request.*
+
+<img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/site/assets/screenshots/activity-dark.png" alt="The Activity page: a table of example tool calls with time, tool, instance, client, arguments, outcome, duration and result size, such as sonarr_queue, qbittorrent_torrents and stack_find." width="720">
+
+*Activity: every call your assistant made.*
 ## Services
 
 | Area | Apps |
