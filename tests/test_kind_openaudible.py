@@ -317,7 +317,15 @@ async def test_a_count_that_is_not_digits_is_null(tmp_path: Path, value: object)
 
 
 @pytest.mark.parametrize(
-    "value", ["Yes; rm", "x" * 41, 1, "ABCD-1234-EFGH-5678", "Ab3dEfhIjkLmnOpqRstUvwXyzAbcDef"]
+    "value",
+    [
+        "Yes; rm",
+        "x" * 41,
+        1,
+        "ABCD-1234-EFGH-5678",
+        "Ab3dEfhIjkLmnOpqRstUvwXyzAbcDef",
+        "abcdef" * 6,
+    ],
 )
 async def test_a_state_that_is_not_a_word_is_null(tmp_path: Path, value: object) -> None:
     output = await run(*install(tmp_path, status=status_json(Connected=value)))
@@ -335,6 +343,14 @@ async def test_a_status_file_that_is_not_openaudibles_is_an_error(
 async def test_a_status_file_that_is_not_json_is_an_error(tmp_path: Path) -> None:
     status_path, log_path = install(tmp_path)
     status_path.write_bytes(b"\xff{not json")
+    with pytest.raises(ToolError, match="is not OpenAudible's"):
+        await run(status_path, log_path)
+
+
+async def test_a_deeply_nested_status_file_is_an_error(tmp_path: Path) -> None:
+    status_path, log_path = install(tmp_path)
+    depth = oa.STATUS_BYTES // 2 - 1
+    status_path.write_text("[" * depth + "]" * depth)
     with pytest.raises(ToolError, match="is not OpenAudible's"):
         await run(status_path, log_path)
 
@@ -378,13 +394,38 @@ async def test_with_no_library_file_its_save_is_null(tmp_path: Path) -> None:
     assert output.library_saved is None
 
 
-async def test_a_missing_library_file_is_an_error_without_its_path(tmp_path: Path) -> None:
-    with pytest.raises(ToolError) as raised:
-        await run(*install(tmp_path), library=str(tmp_path / "secret-dir" / "books.json"))
-    assert "FileNotFoundError" in str(raised.value)
-    assert "secret-dir" not in str(raised.value)
-    with pytest.raises(ToolError, match="NotRegularFileError"):
-        await run(*install(tmp_path), library=str(tmp_path))
+async def test_a_library_file_that_cannot_be_read_leaves_the_save_null_with_a_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    missing = tmp_path / "secret-dir" / "books.json"
+    output = await run(*install(tmp_path), library=str(missing))
+    assert output.library_saved is None
+    assert output.library_error == "FileNotFoundError"
+    assert output.status.books == 496
+    assert "secret-dir" not in dumped(output)
+    assert "library file cannot be read (FileNotFoundError)" in output.text()
+    output = await run(*install(tmp_path), library=str(tmp_path))
+    assert (output.library_saved, output.library_error) == (None, "NotRegularFileError")
+
+    modified = oa._modified
+
+    def refused(path: Path) -> float:
+        if path.name == "books.json":
+            raise PermissionError(f"{path}: denied")
+        return modified(path)
+
+    monkeypatch.setattr(oa, "_modified", refused)
+    output = await run(*install(tmp_path), library=str(tmp_path / "books.json"))
+    assert (output.library_saved, output.library_error) == (None, "PermissionError")
+    assert str(tmp_path) not in dumped(output)
+
+
+async def test_a_library_file_that_is_read_has_no_error(tmp_path: Path) -> None:
+    library = tmp_path / "books.json"
+    library.write_text("[]")
+    output = await run(*install(tmp_path), library=str(library))
+    assert output.library_error is None
+    assert "cannot be read" not in output.text()
 
 
 # --- the log ------------------------------------------------------------------------------------
@@ -506,6 +547,50 @@ async def test_markup_in_a_title_stays_text(tmp_path: Path) -> None:
     assert event.title is not None
     assert "SEVERE" in event.title
     assert output.severe == 0
+
+
+async def test_a_title_is_unescaped_and_a_message_is_stripped(tmp_path: Path) -> None:
+    log = HEADER + record(
+        0,
+        0,
+        "Audible",
+        "jobCompleted",
+        f"\n  DownloadQueue completed:Fish & Chips DownloadQueue {stats(1, 0, 1, 0)}\n",
+    )
+    [event] = (await run(*install(tmp_path, log=log))).events
+    assert event.kind == "finished"
+    # The log holds "&amp;"; unescaped once, then the fence escapes the "&" as it does any text.
+    assert event.title == fenced("event.title", "Fish &amp; Chips")
+
+
+def scan_changes(sequence: int, new: int) -> str:
+    return record(
+        sequence,
+        sequence,
+        "LibraryScanner",
+        "library",
+        f"New books: {new} updated: 0 (any change: {new})",
+    )
+
+
+def scan_totals(sequence: int, missing: int) -> str:
+    return record(
+        sequence,
+        sequence,
+        "LibraryScanner",
+        "library",
+        f"Scan of library complete. Books not in library:{missing} meta errors:0",
+    )
+
+
+async def test_a_scans_changes_and_totals_merge_only_in_that_order(tmp_path: Path) -> None:
+    log = HEADER + scan_changes(0, 1) + scan_changes(1, 2) + scan_totals(2, 3)
+    output = await run(*install(tmp_path, log=log))
+    # Newest first: the second changes record took the totals; the first stays as it was.
+    assert [(e.new_books, e.not_in_library) for e in output.events] == [(2, 3), (1, None)]
+    log = HEADER + scan_totals(0, 1) + scan_totals(1, 2)
+    output = await run(*install(tmp_path, log=log))
+    assert [(e.new_books, e.not_in_library) for e in output.events] == [(None, 2), (None, 1)]
 
 
 async def test_an_unfinished_last_record_and_a_cut_first_one_are_skipped(
