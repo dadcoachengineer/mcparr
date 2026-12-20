@@ -99,5 +99,6 @@ jobs:
           persist-credentials: false
       - run: docker build -t mcparr:ci .
       - run: scripts/smoke_container.sh mcparr:ci
+      - run: scripts/smoke_container.sh mcparr:ci hardened
       - run: docker build -t mcparr-site:ci site
       - run: scripts/smoke_site.sh mcparr-site:ci
