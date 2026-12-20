@@ -41,6 +41,13 @@ heading to the next, as the notes of that version's GitHub Release.
   subfolder swapped for a link after it was listed, and an entry it cannot look at marks the
   listing incomplete instead of failing it or being left out unsaid
   ([#72](https://github.com/dadcoachengineer/mcparr/issues/72)).
+- **Kometa: a failed report no longer reads as a clean run:** when the last record before
+  `kometa_last_run`'s footer is a `Report Error`, Kometa failed while writing its summaries, and
+  text in an error message can pose as a summary. The run now sets `report_failed`, reads no
+  counts and says so, where it used to show 0 warnings and 0 errors. When `meta.log` is missing,
+  as between a run's rollover and its first record, the call reads the previous log and sets
+  `log_missing` instead of failing; a missing logs folder is still an error
+  ([#50](https://github.com/dadcoachengineer/mcparr/issues/50)).
 
 ## 0.4.0
 
