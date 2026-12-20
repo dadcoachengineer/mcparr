@@ -29,7 +29,7 @@ port number.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from enum import StrEnum
 from typing import Any, Final
 from urllib.parse import unquote
@@ -216,14 +216,19 @@ def _scrub(value: str, secrets: Iterable[str]) -> str:
     # and masks it all (#212); redact() turns the mark into the marker last.
     value = value.replace(HELD_MARK, REDACTED)
     for secret in secrets:
-        secret = secret.replace(HELD_MARK, REDACTED)
-        pattern = re.escape(secret)
-        if len(secret) < 4:
-            suffix = "" if secret.isdigit() else _NICK_SUFFIX
-            pattern = rf"(?<![A-Za-z0-9]){pattern}(?={suffix}(?![A-Za-z0-9]))"
-        value = re.sub(pattern, REDACTED, value, flags=re.IGNORECASE)
+        value = _secret_pattern(secret.replace(HELD_MARK, REDACTED)).sub(REDACTED, value)
     value = _TOKEN_AFTER_VALUE.sub(REDACTED, scrub_held(value))
     return value.replace(REDACTED, HELD_MARK)
+
+
+def _secret_pattern(secret: str) -> re.Pattern[str]:
+    # A network secret in any case; one shorter than 4 characters only as a word (a nick with
+    # IRC's suffixes after it).
+    pattern = re.escape(secret)
+    if len(secret) < 4:
+        suffix = "" if secret.isdigit() else _NICK_SUFFIX
+        pattern = rf"(?<![A-Za-z0-9]){pattern}(?={suffix}(?![A-Za-z0-9]))"
+    return re.compile(pattern, re.IGNORECASE)
 
 
 def _scrub_as_before(value: str, secrets: Iterable[str]) -> str:
@@ -250,13 +255,18 @@ def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]
     as_marked = (scrub_held(s) for s in secrets)
     found_as = {*secrets, *(m for m in as_marked if m.replace(HELD_MARK, "").strip())}
     secrets = sorted(found_as, key=len, reverse=True)
+    # A secret that overlaps a held value is removed with it, in one piece, as the held values
+    # are removed first and would otherwise leave the secret's other part (#134).
+    overlapping = [_secret_pattern(s) for s in secrets if HELD_MARK not in s]
     texts = (v for v in (value if isinstance(value, list) else []) if isinstance(v, str))
-    found = (_error(field, v, secrets) for v in texts)
+    found = (_error(field, v, secrets, overlapping) for v in texts)
     return [error for error in found if error is not None][:MAX_ERRORS]
 
 
-def _error(field: str, value: str, secrets: list[str]) -> str | None:
-    found = _error_read_whole(field, value, secrets)
+def _error(
+    field: str, value: str, secrets: list[str], overlapping: Sequence[re.Pattern[str]] = ()
+) -> str | None:
+    found = _error_read_whole(field, value, secrets, overlapping)
     # Then what f2c9936 gave for the same text is the bound. The mark lets the passes read a run
     # whole, which masks more, but a run can carry a key or a value past the limit of a pattern
     # that masked it then, and a short held value glued in one was hidden by a pass the run no
@@ -277,15 +287,17 @@ def _unfenced(error: str | None, field: str) -> str:
     return error.removeprefix(f"<<untrusted:{KIND}.{field}>>").removesuffix(FENCE_CLOSE)
 
 
-def _error_read_whole(field: str, value: str, secrets: list[str]) -> str | None:
-    # In this order: the credentials MCParr holds, before anything changes the text; invisible
-    # characters out, so none can split a secret; each secret out of the raw text, whole,
-    # whatever its shape (a proxy URL); then the redactor (held values again, as cleaned), so an
-    # address or a URL is masked whole before a host name in it is; then the local part of an
-    # address at a secret, on text the redactor has cut to its limit, with the "@" and the marker
-    # left for message() to read again (a value after "="); then what still looks like a host
-    # name.
-    scrubbed = _scrub(clean_text(scrub_held(value)), secrets)
+def _error_read_whole(
+    field: str, value: str, secrets: list[str], overlapping: Sequence[re.Pattern[str]] = ()
+) -> str | None:
+    # In this order: the credentials MCParr holds, with any secret that overlaps one, before
+    # anything changes the text; invisible characters out, so none can split a secret; each
+    # secret out of the raw text, whole, whatever its shape (a proxy URL); then the redactor (held
+    # values again, as cleaned), so an address or a URL is masked whole before a host name in it
+    # is; then the local part of an address at a secret, on text the redactor has cut to its
+    # limit, with the "@" and the marker left for message() to read again (a value after "=");
+    # then what still looks like a host name.
+    scrubbed = _scrub(clean_text(scrub_held(value, also=overlapping)), secrets)
     had_mark = HELD_MARK in scrubbed
     text = redact(scrubbed, keep_marks=True)
     text = _LOCAL_PART.sub(_LOCAL_PART_MASK, text)

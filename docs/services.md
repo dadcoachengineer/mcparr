@@ -45,6 +45,16 @@ else keeps working. Test in the interface gives up on a path after 15 seconds.
 A stuck read only ends when the mount answers, and MCParr waits for it when it exits. If you mount
 over NFS, mount it `soft`, with a `timeo` and `retrans` you can wait out (#72, #186, #190).
 
+## A user name for a service account
+
+MCParr removes every credential value it holds from what it returns and logs, a user name
+included, wherever that value appears (PRD rule R4). A user name that is also an ordinary word, or
+part of a container's, an image's, a service's or a network's name in your stack, is masked
+there too, which makes `docker_container` results and log lines hard to read. Give each service
+account MCParr signs in with (Calibre-Web, qBittorrent) a user name used for nothing else, such as
+`mcparr-reader`. When MCParr finds an instance's user name in what an app sent, the instance gets
+a health warning that names it, never the value, until the next reload (#300).
+
 ## How a tool answers
 
 Each tool answers with structured content, as its output schema describes, and one text block: a

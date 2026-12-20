@@ -71,6 +71,10 @@ SHORT_UNSAVED_HEALTH_PREFIX: Final = "short-unsaved-credential:"
 # A held value shorter than this, such as a 4-digit PIN, masks every whole word equal to it, a
 # year say (#134).
 SHORT_CREDENTIAL_BELOW: Final = 5
+# An instance whose user name was found in text MCParr returned or logged (#300).
+USER_NAME_HEALTH_PREFIX: Final = "user-name-found:"
+# The credential parts that hold a user name, not a secret.
+_USER_NAME_PARTS: Final = frozenset({"username"})
 _MASKED_ON_ITS_OWN: Final = (
     "so wherever it stands on its own (upper or lower case, or encoded) it is masked in what "
     "MCParr returns"
@@ -99,6 +103,38 @@ def _current_values(runtime: Runtime) -> frozenset[str]:
     """Every value an instance has now: values saved for, or read now by, any instance (enabled
     or disabled), not old values of changed credentials or retired file values (#281)."""
     return frozenset(value for values in runtime.held_by_instance.values() for value in values)
+
+
+def _user_names(runtime: Runtime) -> dict[str, frozenset[str]]:
+    """Each user name an instance has now, saved or read, and the instances it is that of."""
+    names: dict[str, set[str]] = {}
+    for name, parts in runtime.resolved.items():
+        for part, credential in parts.items():
+            if part in _USER_NAME_PARTS:
+                names.setdefault(credential.value, set()).add(name)
+    for name, stored in runtime.credentials.stored.items():
+        for part, value in stored.items():
+            if part in _USER_NAME_PARTS:
+                names.setdefault(value, set()).add(name)
+    return {value: frozenset(found) for value, found in names.items()}
+
+
+def _basic_credentials(runtime: Runtime, kinds: Mapping[str, ServiceKind]) -> list[str]:
+    """The base64 credentials of each HTTP Basic header MCParr sends an instance: an app that
+    logs the header it was sent writes the user name and password so, in no form of either
+    (#134)."""
+    found: list[str] = []
+    for instance in runtime.config.instances:
+        parts = runtime.resolved.get(instance.name)
+        kind = kinds.get(instance.kind)
+        if not parts or kind is None:
+            continue
+        sent = kind.headers({part: credential.value for part, credential in parts.items()})
+        for value in sent.values():
+            scheme, _, credentials = value.partition(" ")
+            if scheme.casefold() == "basic" and credentials:
+                found.append(credentials)
+    return found
 
 
 def _held_until(until: float) -> str:
@@ -418,6 +454,8 @@ class McpService:
         # When the first value a Test used, held in _held_secrets, ends: they are built again then.
         self._held_ends = math.inf
         self._held_secrets = HeldSecrets(())
+        # The user names of the running configuration, by value (#300).
+        self._user_names: dict[str, frozenset[str]] = {}
         # Values the interface's Test sent, unsaved, held after it (#281).
         self.unsaved = UnsavedValues()
         self._kinds = kinds
@@ -464,6 +502,7 @@ class McpService:
                 f"instance {name}: its credential is not confirmed for its URL, so nothing is "
                 "sent to it",
             )
+        self._health.clear_prefix(USER_NAME_HEALTH_PREFIX)
         self._health.clear_prefix(SHORT_CREDENTIAL_HEALTH_PREFIX)
         for instance in self.runtime.config.instances:
             warning = self._short_credential_warning(instance.name)
@@ -530,7 +569,12 @@ class McpService:
         ):
             unsaved = self.unsaved.held(now=now)
             values = [value for held in unsaved.values() for value in held]
-            self._held_secrets = HeldSecrets(dict.fromkeys([*self.runtime.held_values(), *values]))
+            basic = _basic_credentials(self.runtime, self._kinds)
+            self._user_names = _user_names(self.runtime)
+            self._held_secrets = HeldSecrets(
+                dict.fromkeys([*self.runtime.held_values(), *basic, *values]),
+                watch=self._user_names,
+            )
             self._held_from = self.runtime
             self._held_revision = self.unsaved.revision
             self._held_ends = min(
@@ -538,6 +582,23 @@ class McpService:
             )
             hold_for_process(self._held_secrets)
         return self._held_secrets
+
+    def _note_user_names(self, held: HeldSecrets) -> None:
+        """A warning for each instance whose user name ``held`` has found and masked, in a tool's
+        result or a line of MCParr's own log, until the next reload (#300): a user name that is
+        also an ordinary word, or part of a container's or an image's name, is masked there too.
+        It names the instance, never the value; a short one has its own warning already."""
+        for value in tuple(held.seen):
+            if _short(value):
+                continue
+            for name in self._user_names.get(value, ()):
+                self._health.set(
+                    f"{USER_NAME_HEALTH_PREFIX}{name}",
+                    Severity.WARNING,
+                    f"instance {name}: its user name was found in what an app sent, and is masked "
+                    "wherever it stands (a word, or part of a container's or an image's name); "
+                    "a user name used for nothing else keeps such text readable",
+                )
 
     def _hold_for_log(self) -> None:
         """This process's log removes the running configuration's values from now on (#134)."""
@@ -700,6 +761,7 @@ class McpService:
         except Exception:  # noqa: BLE001 - the tool boundary: no exception text reaches a client
             _log.exception("%s failed", spec.name)
             message = f"{spec.name}: internal error; see MCParr's log"
+        self._note_user_names(held)
         if output is None:
             return _error_result(held.scrub(message or f"{spec.name}: failed")), "error", 0
         structured = output.model_dump(mode="json")
@@ -720,6 +782,7 @@ class McpService:
                 return _error_result(f"{spec.name}: the result could not be returned"), "error", 0
             structured = output.model_dump(mode="json")
             dumped = json.dumps(structured)
+            self._note_user_names(held)
         size = len(dumped)
         if size > MAX_RESULT_BYTES:
             fitted = _fit(output)

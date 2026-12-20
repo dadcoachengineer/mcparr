@@ -63,12 +63,13 @@ import ipaddress
 import itertools
 import json
 import re
+import string
+import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Final
-from urllib.parse import quote, quote_plus
 
 from mcparr.safety.fence import (
     MARKUP_ESCAPES,
@@ -484,27 +485,131 @@ def _token_like_marked(match: re.Match[str]) -> str:
 # cut ordinary words apart; a longer one is matched wherever it appears.
 _WHOLE_WORD_BELOW: Final = 8
 
+_ASCII_ALNUM: Final = frozenset(string.ascii_letters + string.digits)
+# The percent-encodings an app may write a value in (#134): the characters besides ASCII letters
+# and digits each leaves as they are, and whether it writes a space as "+". Each is held with
+# upper-case hex and with lower-case hex.
+_PERCENT_STYLES: Final = (
+    # RFC 3986's unreserved characters, as Python's quote(safe="") keeps them.
+    ("-_.~", False),
+    # Python's quote(), which keeps "/" too.
+    ("-_.~/", False),
+    # Python's quote_plus(safe="") and Go's url.QueryEscape (go1.23.0 src/net/url/url.go,
+    # shouldEscape with encodeQueryComponent).
+    ("-_.~", True),
+    # Go's url.PathEscape (the same file, encodePathSegment), which keeps "$&+:=@".
+    ("-_.~$&+:=@", False),
+    # JavaScript's encodeURIComponent (ECMA-262: uriUnreserved, "-_.!~*'()").
+    ("-_.!~*'()", False),
+    # .NET's WebUtility.UrlEncode, in upper-case hex, and HttpUtility.UrlEncode, in lower-case hex
+    # (dotnet/runtime v8.0.0: WebUtility.cs and HttpEncoderUtility.cs, IsUrlSafeChar).
+    ("-_.!*()", True),
+)
+_UPPER_HEX: Final = re.compile(r"%[0-9A-F]{2}")
+# Go's encoding/json writes "<", ">", "&", U+2028 and U+2029 as escapes in lower-case hex, and
+# any other character as Python does with ensure_ascii off (go1.23.0 encode.go, appendString).
+_GO_JSON: Final = str.maketrans(
+    {"<": "\\u003c", ">": "\\u003e", "&": "\\u0026", "\u2028": "\\u2028", "\u2029": "\\u2029"}
+)
+# .NET's System.Text.Json by default (dotnet/runtime v8.0.0: DefaultJavaScriptEncoder.cs, and
+# AllowedBmpCodePointsBitmap.ForbidHtmlCharacters) writes these short escapes, and every other
+# character outside printable ASCII, and each of _DOTNET_ESCAPED, as a \u escape in upper-case hex
+# (HexConverter's default): a character past U+FFFF as its surrogate pair.
+_DOTNET_SHORT: Final = {
+    "\b": "\\b",
+    "\t": "\\t",
+    "\n": "\\n",
+    "\f": "\\f",
+    "\r": "\\r",
+    "\\": "\\\\",
+}
+_DOTNET_ESCAPED: Final = frozenset("<>&'\"+`")
+# Markup escapes: the fence's; Python's html.escape; Go's html.EscapeString (go1.23.0
+# src/html/escape.go); .NET's WebUtility.HtmlEncode (v8.0.0 WebUtility.cs), which also writes the
+# characters from 160 to 255 as decimal entities.
+_MARKUP: Final = {"&": "&amp;", "<": "&lt;", ">": "&gt;"}
+_ENTITIES: Final = (
+    MARKUP_ESCAPES,
+    str.maketrans({**_MARKUP, '"': "&quot;", "'": "&#x27;"}),
+    str.maketrans({**_MARKUP, '"': "&#34;", "'": "&#39;"}),
+    str.maketrans(
+        {**_MARKUP, '"': "&quot;", "'": "&#39;", **{chr(c): f"&#{c};" for c in range(160, 256)}}
+    ),
+)
+
+
+def _percent(text: str, safe: str, plus: bool) -> str:
+    """``text`` percent-encoded as UTF-8, with upper-case hex, keeping ASCII letters, digits and
+    ``safe``, and a space as "+" with ``plus``. A lone surrogate raises UnicodeEncodeError, as
+    :func:`urllib.parse.quote` does."""
+    shown: list[str] = []
+    for byte in text.encode():
+        char = chr(byte)
+        if char in _ASCII_ALNUM or (byte < 128 and char in safe):
+            shown.append(char)
+        elif plus and char == " ":
+            shown.append("+")
+        else:
+            shown.append(f"%{byte:02X}")
+    return "".join(shown)
+
+
+def _lower_hex(text: str) -> str:
+    return _UPPER_HEX.sub(lambda match: match.group(0).lower(), text)
+
+
+def _dotnet_json(text: str) -> str:
+    shown: list[str] = []
+    for char in text:
+        if char in _DOTNET_SHORT:
+            shown.append(_DOTNET_SHORT[char])
+        elif " " <= char <= "~" and char not in _DOTNET_ESCAPED:
+            shown.append(char)
+        else:
+            units = char.encode("utf-16-be")
+            shown.extend(f"\\u{units[i]:02X}{units[i + 1]:02X}" for i in range(0, len(units), 2))
+    return "".join(shown)
+
 
 def _forms(value: str) -> set[str]:
-    """``value`` as an app or MCParr may write it: as is, JSON-escaped, percent-encoded, each with
-    the fence's markup escapes, and each in upper and lower case (a hex key shown in capitals).
-    Each also as it reads once the redactor or a fence has cleaned it, so a value holding a
-    character either removes, or a line break, is still found in text cleaned the same way
-    (#167)."""
-    written = {
-        form
-        for base in {value, strip_invisible(value), clean_text(value)}
-        for form in (
+    """``value`` as an app or MCParr may write it: as is, in Unicode's composed and decomposed
+    forms, JSON-escaped (as Python, Go and .NET write JSON), percent-encoded (as Python, Go,
+    JavaScript and .NET do, with either case of hex, and twice), each with the markup escapes of
+    the fence, Python, Go and .NET, and each in upper and lower case (a hex key shown in
+    capitals). Each also as it reads once the redactor or a fence has cleaned it, so a value
+    holding a character either removes, or a line break, is still found in text cleaned the
+    same way (#167)."""
+    cleaned = {value, strip_invisible(value), clean_text(value)}
+    bases = cleaned | {unicodedata.normalize(f, b) for b in cleaned for f in ("NFC", "NFD")}
+    written: set[str] = set()
+    for base in bases:
+        unescaped = json.dumps(base, ensure_ascii=False)[1:-1]
+        written |= {
             base,
             json.dumps(base)[1:-1],
-            json.dumps(base, ensure_ascii=False)[1:-1],
-            quote(base, safe=""),
-            quote(base),
-            quote_plus(base, safe=""),
-        )
-    }
-    escaped = written | {form.translate(MARKUP_ESCAPES) for form in written}
+            unescaped,
+            unescaped.translate(_GO_JSON),
+            _dotnet_json(base),
+        }
+        for safe, plus in _PERCENT_STYLES:
+            encoded = _percent(base, safe, plus)
+            written |= {encoded, _lower_hex(encoded)}
+        once = _percent(base, "-_.~", False)
+        for twice in (_percent(once, "-_.~", False), _percent(_lower_hex(once), "-_.~", False)):
+            written |= {twice, _lower_hex(twice)}
+    escaped = written | {form.translate(table) for form in written for table in _ENTITIES}
     return {f for form in escaped for f in (form, form.upper(), form.lower()) if f}
+
+
+_ALNUM_RUN: Final = re.compile(r"[A-Za-z0-9]+")
+
+
+def _key(value: str, forms: Iterable[str]) -> str:
+    """The longest run of ASCII letters and digits in ``value`` that every one of ``forms``
+    holds, in any case, case-folded; "" if none does."""
+    folded = [f.casefold() for f in forms]
+    runs = sorted({run.casefold() for run in _ALNUM_RUN.findall(value)}, key=len, reverse=True)
+    return next((run for run in runs if all(run in f for f in folded)), "")
 
 
 # What a decoder writes for bytes it cannot read, as a cut inside a character leaves them.
@@ -526,136 +631,230 @@ def _masked(text: str, spans: Iterable[tuple[int, int]], marker: str = REDACTED)
     return "".join(shown)
 
 
+def _views(text: str) -> list[tuple[str, list[int] | None]]:
+    """``text`` as it is, and with the characters a fence removes taken out, if it holds any,
+    with where each of its characters stands in ``text``."""
+    stripped = strip_invisible_map(text)
+    return [(text, None)] if stripped is None else [(text, None), stripped]
+
+
+def _span(at: list[int] | None, start: int, end: int) -> tuple[int, int]:
+    """A span of a view of a text (see _views) as a span of the text."""
+    return (start, end) if at is None else (at[start], at[end - 1] + 1)
+
+
+def _with_overlapping(
+    spans: list[tuple[int, int]], others: Iterable[tuple[int, int]]
+) -> list[tuple[int, int]]:
+    """``spans``, and each of ``others`` that overlaps one of them, or one taken in so."""
+    taken, left = list(spans), list(others)
+    while True:
+        joined = [o for o in left if any(o[0] < end and start < o[1] for start, end in taken)]
+        if not joined:
+            return taken
+        taken += joined
+        left = [o for o in left if o not in joined]
+
+
+# The most searches a HeldSecrets keeps compiled for the held forms text was found to hold.
+_KEPT_SEARCHES: Final = 256
+
+
 class HeldSecrets:
     """The values of the credentials MCParr holds, removed from everything it sends back
-    (GHSA-g586-q6f4-wwfc). Not their shape: the values themselves, whatever they look like."""
+    (GHSA-g586-q6f4-wwfc). Not their shape: the values themselves, whatever they look like.
 
-    def __init__(self, values: Iterable[str]) -> None:
+    ``watch`` names values to note when found: :attr:`seen` gathers each one found (#300)."""
+
+    def __init__(self, values: Iterable[str], *, watch: Iterable[str] = ()) -> None:
         self.values = tuple(v for v in values if v)
-        # Longest first, so a value that holds another is replaced whole. A form is matched only
-        # as a whole word when it and the value it comes from are both short: a long value
-        # cleaned down to a short form is still matched anywhere.
-        anywhere: dict[str, bool] = {}
+        self.watch = frozenset(watch) & frozenset(self.values)
+        self.seen: set[str] = set()
+        # A form is matched only as a whole word when it and the value it comes from are both
+        # short: a long value cleaned down to a short form is still matched anywhere.
+        self._anywhere: dict[str, bool] = {}
+        self._watched: dict[str, set[str]] = {}
+        # Each value's forms are looked for only in text that holds its key, in any case: the
+        # longest run of ASCII letters and digits every form holds, which no encoding here
+        # changes. A value with none is looked for in every text (#134).
+        by_key: dict[str, set[str]] = {}
+        keyless: set[str] = set()
         for v in self.values:
-            for f in _forms(v):
-                anywhere[f] = anywhere.get(f, False) or len(v) >= _WHOLE_WORD_BELOW
-        forms = sorted(anywhere, key=lambda f: (-len(f), f))
-        self._forms = tuple(forms)
-        self.longest = len(forms[0]) if forms else 0
+            forms = _forms(v)
+            for f in forms:
+                self._anywhere[f] = self._anywhere.get(f, False) or len(v) >= _WHOLE_WORD_BELOW
+                if v in self.watch:
+                    self._watched.setdefault(f, set()).add(v)
+            key = _key(v, forms)
+            (by_key.setdefault(key, set()) if key else keyless).update(forms)
+        ordered = sorted(self._anywhere, key=lambda f: (-len(f), f))
+        self._forms = tuple(ordered)
+
+        def longest_first(forms: Iterable[str]) -> tuple[str, ...]:
+            return tuple(sorted(forms, key=lambda f: (-len(f), f)))
+
+        self._by_key = {key: longest_first(forms) for key, forms in by_key.items()}
+        self._keyless = longest_first(keyless)
+        self.longest = len(ordered[0]) if ordered else 0
         # The same forms as they read inside JSON text, for a quick look at a whole answer.
         self._in_json = tuple(
             dict.fromkeys(
                 json.dumps(f, ensure_ascii=ascii_only)[1:-1]
-                for f in forms
+                for f in ordered
                 for ascii_only in (True, False)
             )
         )
-        alternatives = [
-            re.escape(f)
-            if anywhere[f] or len(f) >= _WHOLE_WORD_BELOW
-            else rf"(?<![^\W_]){re.escape(f)}(?![^\W_])"
-            for f in forms
-        ]
-        self._pattern = re.compile("|".join(alternatives)) if alternatives else None
+        self._searches: dict[tuple[str, ...], re.Pattern[str]] = {}
 
     def __bool__(self) -> bool:
-        return self._pattern is not None
+        return bool(self._forms)
 
-    def scrub(self, text: str, marker: str = REDACTED) -> str:
+    def _present(self, text: str) -> tuple[str, ...]:
+        """The forms ``text`` holds, longest first: a quick look, before any pattern is run, at
+        only the forms of the values whose key ``text`` holds (#134)."""
+        folded = text.casefold()
+        found = {
+            f for key, forms in self._by_key.items() if key in folded for f in forms if f in text
+        }
+        found.update(f for f in self._keyless if f in text)
+        return tuple(sorted(found, key=lambda f: (-len(f), f)))
+
+    def _search(self, forms: tuple[str, ...]) -> re.Pattern[str]:
+        """A pattern that finds ``forms`` at every place one starts, overlapping ones included,
+        the longest at each place."""
+        search = self._searches.get(forms)
+        if search is None:
+            alternatives = "|".join(
+                re.escape(f)
+                if self._anywhere[f] or len(f) >= _WHOLE_WORD_BELOW
+                else rf"(?<![^\W_]){re.escape(f)}(?![^\W_])"
+                for f in forms
+            )
+            search = re.compile(f"(?=({alternatives}))")
+            if len(self._searches) >= _KEPT_SEARCHES:
+                self._searches.clear()
+            self._searches[forms] = search
+        return search
+
+    def _found(self, text: str, start: int = 0, end: int | None = None) -> list[tuple[int, int]]:
+        """Where each held value in ``text[start:end]`` is, overlapping ones included, so a value
+        written over the end of another is found too, and :func:`_masked` hides them together.
+        The search runs in C over the forms ``text`` holds alone, so a run of one character a
+        held value is made of takes one step a character, whatever the number of values (#134);
+        a lookbehind still sees the text before ``start``."""
+        end = len(text) if end is None else end
+        forms = self._present(text[start:end])
+        if not forms:
+            return []
+        spans = [match.span(1) for match in self._search(forms).finditer(text, start, end)]
+        if self._watched:
+            for s, e in spans:
+                self.seen.update(self._watched.get(text[s:e], ()))
+        return spans
+
+    def _spans(self, text: str) -> list[tuple[int, int]]:
+        """Every held value in ``text``, found as it is and with the characters a fence removes
+        taken out (#167)."""
+        return [_span(at, s, e) for view, at in _views(text) for s, e in self._found(view)]
+
+    def scrub(
+        self, text: str, marker: str = REDACTED, *, also: Iterable[re.Pattern[str]] = ()
+    ) -> str:
         """``text`` with every held value replaced by ``marker``: found in ``text`` as it is, and
         in ``text`` with the characters a fence removes taken out, so such a character inside a
         value, or between two values that overlap, hides no part of either (#167). Every value
-        found either way is hidden, with any that overlap it, under one marker."""
-        if self._pattern is None:
+        found either way is hidden, with any that overlap it, under one marker. So is each match
+        of an ``also`` pattern that overlaps a held value, found either way (#134)."""
+        if not self:
             return text
-        stripped = strip_invisible_map(text)
-        spans = self._matches(self._pattern, text) if self._seen_in(text) else []
-        if stripped is not None and self._seen_in(stripped[0]):
-            plain, at = stripped
-            spans += [(at[s], at[e - 1] + 1) for s, e in self._matches(self._pattern, plain)]
+        spans = self._spans(text)
+        patterns = list(also)
+        if spans and patterns:
+            others = [
+                _span(at, *match.span())
+                for view, at in _views(text)
+                for pattern in patterns
+                for match in pattern.finditer(view)
+                if match.end() > match.start()
+            ]
+            spans = _with_overlapping(spans, others)
         return _masked(text, spans, marker) if spans else text
-
-    def _seen_in(self, text: str) -> bool:
-        return any(form in text for form in self._forms)
-
-    @staticmethod
-    def _matches(pattern: re.Pattern[str], text: str) -> list[tuple[int, int]]:
-        """Where each held value in ``text`` is, overlapping ones included: the search goes on
-        one character at a time, not match after match, so a value written over the end of
-        another is found too, and :func:`_masked` hides them together."""
-        found: list[tuple[int, int]] = []
-        at = 0
-        while (match := pattern.search(text, at)) is not None:
-            found.append(match.span())
-            at = match.start() + 1
-        return found
 
     def cut(self, text: str, limit: int, marker: str = REDACTED) -> str:
         """``text`` cut to ``limit`` characters, except that a held value the cut would split is
-        replaced whole by the marker: no first part of it is left at the cut."""
-        if len(text) <= limit or self._pattern is None:
+        replaced whole by the marker: no first part of it is left at the cut. A value is found as
+        written, and with the characters a fence removes taken out (#134)."""
+        if len(text) <= limit or not self:
             return text[:limit]
-        window = text[max(0, limit - self.longest + 1) : limit + self.longest]
-        if not any(form in window for form in self._forms):
-            return text[:limit]
+        # With none of those characters, only a value that starts less than its length before
+        # the cut can cross it, so only that much of the text is searched.
+        views = _views(text)
+        removed = [_span(at, s, e) for view, at in views[1:] for s, e in self._found(view)]
         cut = limit
-        while (crossing := self._crossing(self._pattern, text, cut)) is not None:
-            cut = crossing  # and again, for a value that overlaps the one that crossed
+        while True:
+            near = self._found(text, max(0, cut - self.longest + 1), cut + self.longest)
+            crossing = [s for s, e in near + removed if s < cut < e]
+            if not crossing:
+                break
+            cut = min(crossing)  # and again, for a value that overlaps the one that crossed
         return text[:cut] + marker if cut < limit else text[:limit]
 
-    def _crossing(self, pattern: re.Pattern[str], text: str, cut: int) -> int | None:
-        """Where the first held value that crosses ``cut`` starts, if one does. Only a value that
-        starts less than its length before the cut can cross it. The search goes on one character
-        at a time, not match after match, so two values written overlapping are each seen; a
-        lookbehind still sees the text before ``at``."""
-        at, end = max(0, cut - self.longest + 1), cut + self.longest
-        while (match := pattern.search(text, at, end)) is not None and match.start() < cut:
-            if match.end() > cut:
-                return match.start()
-            at = match.start() + 1
-        return None
+    def _head(self, view: str, least: int) -> int:
+        """How much of ``view``'s start, ``least`` characters or longer after any U+FFFD, is
+        the end of a held value; 0 if none is."""
+        # A cut inside a character of the value leaves its bytes as U+FFFD before the rest.
+        rest = view.lstrip(_UNREADABLE)
+        if len(rest) < least:
+            return 0
+        head, size = rest[:least], 0
+        for form in self._forms:
+            at = form.find(head, 1)
+            while at != -1:
+                if len(form) - at > size and rest.startswith(form[at:]):
+                    size = len(form) - at
+                at = form.find(head, at + 1)
+        return len(view) - len(rest) + size if size else 0
+
+    def _tail(self, view: str, least: int) -> int:
+        """How much of ``view``'s end, before any U+FFFD, is the start of a held value, from
+        where it starts; ``len(view)`` if none is."""
+        # A cut inside a character of the value leaves its bytes as U+FFFD after the start.
+        rest = view.rstrip(_UNREADABLE)
+        if len(rest) < least:
+            return len(view)
+        tail, size = rest[-least:], 0
+        for form in self._forms:
+            at = form.find(tail)
+            while at != -1:
+                if size < at + least < len(form) and rest.endswith(form[: at + least]):
+                    size = at + least
+                at = form.find(tail, at + 1)
+        return len(rest) - size if size else len(view)
 
     def trim_start(self, text: str, *, least: int, marker: str = REDACTED) -> str:
         """``text`` with every held value removed, and a first part, ``least`` characters or
         longer, that is the end of a held value: what is left of a value when text was cut, out
-        of sight, before it began. Both are found in ``text`` as it is, and hidden together, so
-        a value inside another (a user name in a password) hides no part of the outer one."""
-        if self._pattern is None:
+        of sight, before it began. Both are found in ``text`` as it is, and with the characters
+        a fence removes taken out (#134), and hidden together, so a value inside another (a user
+        name in a password) hides no part of the outer one."""
+        if not self:
             return text
-        spans = self._matches(self._pattern, text)
-        # A cut inside a character of the value leaves its bytes as U+FFFD before the rest.
-        rest = text.lstrip(_UNREADABLE)
-        if len(rest) >= least:
-            head, size = rest[:least], 0
-            for form in self._forms:
-                at = form.find(head, 1)
-                while at != -1:
-                    if len(form) - at > size and rest.startswith(form[at:]):
-                        size = len(form) - at
-                    at = form.find(head, at + 1)
-            if size:
-                spans.append((0, len(text) - len(rest) + size))
+        spans = self._spans(text)
+        for view, at in _views(text):
+            if end := self._head(view, least):
+                spans.append((0, _span(at, 0, end)[1]))
         return _masked(text, spans, marker)
 
     def trim_end(self, text: str, *, least: int, marker: str = REDACTED) -> str:
         """``text`` with every held value removed, and a last part, ``least`` characters or
         longer, that is the start of a held value: what is left of a value when text was cut,
         out of sight, after it ended. Found and hidden as :meth:`trim_start` does."""
-        if self._pattern is None:
+        if not self:
             return text
-        spans = self._matches(self._pattern, text)
-        # A cut inside a character of the value leaves its bytes as U+FFFD after the start.
-        rest = text.rstrip(_UNREADABLE)
-        if len(rest) >= least:
-            tail, size = rest[-least:], 0
-            for form in self._forms:
-                at = form.find(tail)
-                while at != -1:
-                    if size < at + least < len(form) and rest.endswith(form[: at + least]):
-                        size = at + least
-                    at = form.find(tail, at + 1)
-            if size:
-                spans.append((len(rest) - size, len(text)))
+        spans = self._spans(text)
+        for view, at in _views(text):
+            if (start := self._tail(view, least)) < len(view):
+                spans.append((_span(at, start, len(view))[0], len(text)))
         return _masked(text, spans, marker)
 
     def appears_in(self, dumped: str) -> bool:
@@ -767,12 +966,13 @@ def value_forms(value: str) -> frozenset[str]:
     return frozenset(form.lower() for form in forms)
 
 
-def scrub_held(text: str) -> str:
+def scrub_held(text: str, *, also: Iterable[re.Pattern[str]] = ()) -> str:
     """During a tool call, ``text`` with every held value replaced by the marker: for service
     text that is rewritten (paths shortened, characters removed) before :func:`redact` sees it,
-    so no rewrite can break up a value first."""
+    so no rewrite can break up a value first. Each match of an ``also`` pattern that overlaps a
+    held value is replaced with it (see :meth:`HeldSecrets.scrub`)."""
     held = _HELD.get()
-    return held.scrub(text, HELD_MARK) if held is not None else text
+    return held.scrub(text, HELD_MARK, also=also) if held is not None else text
 
 
 def trim_held(text: str, *, start: bool = False, end: bool = False, least: int = 1) -> str:

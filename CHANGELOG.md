@@ -55,6 +55,32 @@ heading to the next, as the notes of that version's GitHub Release.
   is the exception: it masks a little more in any error, with a held value or not (`u_1@` in
   `SASL u_1@ops@example.com failed`, which 0.4.1 showed)
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
+- **Held values are found in more encodings:** besides the forms held before, each value MCParr
+  holds is also removed as Go, .NET and JavaScript write it: Go's JSON escapes for `<`, `>` and
+  `&`, .NET's JSON escapes (`\u00E9`, `\u002B`), percent-encoding in lower-case hex (.NET's
+  `HttpUtility.UrlEncode`), Go's `url.PathEscape`, `encodeURIComponent` and .NET's `UrlEncode`,
+  percent-encoded twice, the quote entities of Python, Go and .NET (`&quot;`, `&#34;`, `&#39;`),
+  .NET's `&#233;` for a character from 160 to 255, and Unicode's composed and decomposed forms.
+  The `Authorization: Basic` credentials MCParr sends Calibre-Web and Uptime Kuma are held too
+  ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)).
+- **Held values are found faster:** a text is searched only for the values whose longest run of
+  letters and digits it holds, so 180 held values cost little more than the one a line holds (a
+  set of Tdarr report lines that each hold one value took 25 times as long before), and a long
+  run of the character a value is made of is masked in one pass
+  ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)).
+- **A cut leaves no part of a held value with a hidden character in it:** where MCParr cuts or
+  trims service text before the redactor (Docker log lines, Tdarr report lines), a held value is
+  found with the characters a fence removes taken out too, so a zero-width character inside one no
+  longer leaves its first part at the cut
+  ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)).
+- **An autobrr network value that overlaps a held value is masked whole:** a nick whose end runs
+  into a held value (`irc-nick` before `fakeuser01`), in any case, no longer leaves its first part
+  ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)).
+- **A user name found in other text is named in a health warning:** when MCParr finds and masks an
+  instance's user name in what an app sent (a container's or an image's name, a log line), the
+  instance gets a health warning that names it, never the value, until the next reload. A user
+  name used for nothing else keeps that text readable; see docs/services.md
+  ([#300](https://github.com/dadcoachengineer/mcparr/issues/300)).
 
 ## 0.4.2
 
