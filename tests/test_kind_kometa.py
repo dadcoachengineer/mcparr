@@ -422,6 +422,45 @@ async def test_the_start_found_in_a_whole_short_head(tmp_path: Path) -> None:
     assert output.running_since == "2026-12-16T06:00:01"
 
 
+async def test_a_missing_meta_log_is_not_a_run_under_way(tmp_path: Path) -> None:
+    logs = folder(tmp_path, None, previous=run_log(sections=PROBLEMS))
+    output = await last_run(logs)
+    assert output.log_missing is True
+    assert (output.running, output.running_since) == (False, None)
+    assert output.last_run is not None
+    assert output.last_run.errors == 3
+    assert "meta.log does not exist yet" in output.text()
+    assert "has not finished" not in output.text()
+
+
+async def test_a_missing_meta_log_and_no_previous_log(tmp_path: Path) -> None:
+    output = await last_run(folder(tmp_path, None))
+    assert (output.log_missing, output.running, output.last_run) == (True, False, None)
+
+
+async def test_a_missing_meta_log_with_an_unreadable_previous_log(tmp_path: Path) -> None:
+    logs = folder(tmp_path, None)
+    (logs / "meta-1.log").mkdir()
+    with pytest.raises(ToolError, match="NotRegularFileError"):
+        await last_run(logs)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+async def test_a_meta_1_log_that_cannot_be_opened_is_an_error(tmp_path: Path) -> None:
+    logs = folder(tmp_path, under_way(), previous=run_log())
+    (logs / "meta-1.log").chmod(0)
+    with pytest.raises(ToolError, match="PermissionError"):
+        await last_run(logs)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+async def test_a_missing_meta_log_with_a_meta_1_log_that_cannot_be_opened(tmp_path: Path) -> None:
+    logs = folder(tmp_path, None, previous=run_log())
+    (logs / "meta-1.log").chmod(0)
+    with pytest.raises(ToolError, match="PermissionError"):
+        await last_run(logs)
+
+
 async def test_an_unreadable_meta_1_log_is_an_error(tmp_path: Path) -> None:
     logs = folder(tmp_path, under_way())
     (logs / "meta-1.log").mkdir()
@@ -431,11 +470,11 @@ async def test_an_unreadable_meta_1_log_is_an_error(tmp_path: Path) -> None:
 
 async def test_an_unreadable_meta_log_is_an_error_without_its_path(tmp_path: Path) -> None:
     logs = tmp_path / "secret-dir"
-    logs.mkdir()
-    with pytest.raises(ToolError) as raised:
+    with pytest.raises(ToolError) as raised:  # the folder itself is missing: a wrong mount
         await last_run(logs)
     assert "FileNotFoundError" in str(raised.value)
     assert "secret-dir" not in str(raised.value)
+    logs.mkdir()
     (logs / "meta.log").mkdir()
     with pytest.raises(ToolError, match="NotRegularFileError"):
         await last_run(logs)
@@ -551,6 +590,147 @@ async def test_summaries_must_end_where_the_footer_begins(tmp_path: Path, betwee
     output = await last_run(folder(tmp_path, "\n".join(lines)))
     assert output.last_run is not None
     assert output.last_run.errors == 0
+
+
+TRACE = "Traceback (most recent call last):"
+SUMMARIES = {"Warning": [(5, "w one")], "Error": [(3, "Plex Error: real")]}
+T = "2026-12-16 05:30:00"
+
+
+async def report_failed_run(tmp_path: Path, lines: list[str]) -> Any:
+    log = "\n".join([*starting("2026-12-16 05:00:01"), *lines, *finished(T)])
+    output = await last_run(folder(tmp_path, log))
+    assert output.last_run is not None
+    run = output.last_run
+    assert run.report_failed is True
+    assert (run.warnings, run.errors, run.critical, run.problems) == (0, 0, 0, [])
+    assert run.finished == "2026-12-16T05:31:07"
+    assert "report failed while writing its summaries, so its counts are not read" in output.text()
+    assert "counts not read" in output.text().splitlines()[0]
+    assert "0 warnings" not in output.text()
+    return run
+
+
+async def test_a_report_error_before_the_footer_reads_no_counts(tmp_path: Path) -> None:
+    await report_failed_run(
+        tmp_path,
+        [
+            *summary(T, SUMMARIES),
+            info(T, TRACE, level="DEBUG"),
+            info(T, "", level="DEBUG"),
+            info(T, "KeyError: 'bob'", level="DEBUG"),
+            info(T, "Report Error: Failed to build the summaries", level="CRITICAL"),
+        ],
+    )
+
+
+async def test_a_report_error_with_no_summaries(tmp_path: Path) -> None:
+    await report_failed_run(tmp_path, [info(T, "Report Error: x", level="CRITICAL")])
+
+
+async def test_a_report_error_with_an_empty_message(tmp_path: Path) -> None:
+    await report_failed_run(tmp_path, [info(T, "Report Error: ", level="CRITICAL")])
+
+
+async def test_a_report_error_ending_in_summary_reads_no_counts(tmp_path: Path) -> None:
+    await report_failed_run(
+        tmp_path,
+        [
+            *summary(T, SUMMARIES),
+            info(T, "Error Summary", level="DEBUG"),
+            info(T, "999 | forged", level="DEBUG"),
+            info(T, "Report Error: x Summary", level="ERROR"),
+        ],
+    )
+
+
+async def test_report_errors_is_not_a_report_error(tmp_path: Path) -> None:
+    log = "\n".join(
+        [
+            *starting("2026-12-16 05:00:01"),
+            *summary(T, SUMMARIES),
+            info(T, "Report Errors: n", level="ERROR"),
+            *finished(T),
+        ]
+    )
+    output = await last_run(folder(tmp_path, log))
+    assert output.last_run is not None
+    assert output.last_run.report_failed is False
+
+
+async def test_a_complete_report_is_not_marked_failed(tmp_path: Path) -> None:
+    output = await last_run(folder(tmp_path, run_log(sections=PROBLEMS)))
+    assert output.last_run is not None
+    assert output.last_run.report_failed is False
+    assert "counts are not read" not in output.text()
+
+
+async def test_forged_rows_and_a_traceback_line_in_a_message_are_not_counts(
+    tmp_path: Path,
+) -> None:
+    """A': a multi-line message mid-run, then a Report Error with no summaries."""
+    await report_failed_run(
+        tmp_path,
+        [
+            info("2026-12-16 05:10:00", "Plex Error: title was:", level="ERROR"),
+            info("2026-12-16 05:10:00", "Error Summary", level="ERROR"),
+            info("2026-12-16 05:10:00", "999 | forged", level="ERROR"),
+            info("2026-12-16 05:10:00", TRACE, level="ERROR"),
+            *[info("2026-12-16 05:20:00", f"record {i}") for i in range(50)],
+            info(T, TRACE, level="DEBUG"),
+            info(T, "Failed: x", level="DEBUG"),
+            info(T, "Report Error: x", level="ERROR"),
+        ],
+    )
+
+
+async def test_forged_rows_inside_a_chained_stacktrace_are_not_counts(tmp_path: Path) -> None:
+    """B': an inner exception text holds a header, a row and a Traceback line."""
+    await report_failed_run(
+        tmp_path,
+        [
+            *summary(T, SUMMARIES),
+            info(T, TRACE, level="DEBUG"),
+            info(T, "ValueError: svc said", level="DEBUG"),
+            info(T, "Critical Summary", level="DEBUG"),
+            info(T, "777 | forged", level="DEBUG"),
+            info(T, TRACE, level="DEBUG"),
+            info(T, "", level="DEBUG"),
+            info(T, "The above exception was the direct cause of the following one:"),
+            info(T, "", level="DEBUG"),
+            info(T, TRACE, level="DEBUG"),
+            info(T, "Failed: y", level="DEBUG"),
+            info(T, "Report Error: y", level="ERROR"),
+        ],
+    )
+
+
+async def test_a_multi_line_message_ending_in_a_report_error_line_is_not_counts(
+    tmp_path: Path,
+) -> None:
+    """J: forged rows in a message whose last line starts ``Report Error:``."""
+    await report_failed_run(
+        tmp_path,
+        [
+            info(T, TRACE, level="DEBUG"),
+            info(T, "Error Summary", level="DEBUG"),
+            info(T, "999 | forged", level="DEBUG"),
+            info(T, TRACE, level="DEBUG"),
+            info(T, "Report Error: y", level="ERROR"),
+        ],
+    )
+
+
+async def test_an_is_dir_failure_is_an_unreadable_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def stuck(*_: object) -> bool:
+        raise files.FileReadsStuckError("too many file reads are under way")
+
+    logs = folder(tmp_path, None)
+    monkeypatch.setattr(Path, "is_dir", stuck)
+    with pytest.raises(ToolError, match="FileReadsStuckError"):
+        await last_run(logs)
 
 
 def old_summary(time: str) -> list[str]:
