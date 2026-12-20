@@ -660,6 +660,36 @@ async def test_two_banned_retries_at_once_send_one_login(tmp_path: Path) -> None
     assert net.paths == [LOGIN, LOGIN]
 
 
+async def test_two_retries_at_once_log_in_twice_when_the_first_succeeds(tmp_path: Path) -> None:
+    # Pinned as documented (#46): the first retry's login is accepted and clears the rejection, so
+    # the second, waiting on the lock, finds nothing to claim and logs in too, with a credential
+    # that has just worked. No failed login is added.
+    net = AsyncNet()
+    stack = Stack(tmp_path, net)
+    assert (await stack.call("qbittorrent_transfer")).is_error
+
+    async def accepted(request: httpx.Request) -> httpx.Response:
+        await anyio.sleep(0.2)
+        return ok(request)
+
+    net.slow_login = accepted
+    answers: list[dict[str, Any]] = []
+    async with interface(stack) as c:
+
+        async def retry() -> None:
+            response = await retry_login(c, ADMIN_PASSWORD)
+            assert response.status_code == 200, response.text
+            answers.append(response.json())
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(retry)
+            tg.start_soon(retry)
+    version = "/api/v2/app/version"
+    assert net.paths == [LOGIN, LOGIN, version, LOGIN, version]
+    assert [(a["state"], a["login_withheld"]) for a in answers] == [("ok", False), ("ok", False)]
+    assert not stack.db.is_login_rejected(stack.digest())
+
+
 async def test_another_process_sends_no_login_while_a_retry_is_in_flight(tmp_path: Path) -> None:
     # The claimed rejection stays in the shared store for the retry's whole round trip, so a tool
     # call in a second process (its own database handle and locks) is withheld meanwhile. The

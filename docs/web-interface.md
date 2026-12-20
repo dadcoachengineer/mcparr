@@ -55,9 +55,11 @@ The Instances page edits `config.yaml` and the credential file for you.
   password, or a reverse proxy or a host check that refused it. Then click **Send one login again**
   under the result and give your password. MCParr sends one login, and forgets the rejection
   only if that login succeeds. If the app rejects it, bans the address or doesn't answer, or the
-  retry is cut off, the credential stays withheld. Two retries sent at once send one login. A
-  retry sent while another's login is still unanswered sends its own, once that one ends with a
-  rejection, a ban, an error or no answer. A new credential needs no retry.
+  retry is cut off, the credential stays withheld. Two retries sent at once send one login when
+  the first ends without success (a rejection, a ban, an error or no answer). If the first
+  succeeds, the second logs in too, with a password that has just worked. A retry sent while
+  another's login is still unanswered sends its own, once that one ends without success. A new
+  credential needs no retry.
 - Some apps have options below their credentials, such as a folder to read or the time zone of
   Tdarr's server clock. [Services](services.md) says what each one is for.
 - **Show advanced** (remembered in the browser) lets you choose where each credential comes from:
