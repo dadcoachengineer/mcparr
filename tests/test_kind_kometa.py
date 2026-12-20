@@ -422,6 +422,29 @@ async def test_the_start_found_in_a_whole_short_head(tmp_path: Path) -> None:
     assert output.running_since == "2026-12-16T06:00:01"
 
 
+async def test_a_missing_meta_log_is_not_a_run_under_way(tmp_path: Path) -> None:
+    logs = folder(tmp_path, None, previous=run_log(sections=PROBLEMS))
+    output = await last_run(logs)
+    assert output.log_missing is True
+    assert (output.running, output.running_since) == (False, None)
+    assert output.last_run is not None
+    assert output.last_run.errors == 3
+    assert "meta.log does not exist yet" in output.text()
+    assert "has not finished" not in output.text()
+
+
+async def test_a_missing_meta_log_and_no_previous_log(tmp_path: Path) -> None:
+    output = await last_run(folder(tmp_path, None))
+    assert (output.log_missing, output.running, output.last_run) == (True, False, None)
+
+
+async def test_a_missing_meta_log_with_an_unreadable_previous_log(tmp_path: Path) -> None:
+    logs = folder(tmp_path, None)
+    (logs / "meta-1.log").mkdir()
+    with pytest.raises(ToolError, match="NotRegularFileError"):
+        await last_run(logs)
+
+
 async def test_an_unreadable_meta_1_log_is_an_error(tmp_path: Path) -> None:
     logs = folder(tmp_path, under_way())
     (logs / "meta-1.log").mkdir()
@@ -431,11 +454,11 @@ async def test_an_unreadable_meta_1_log_is_an_error(tmp_path: Path) -> None:
 
 async def test_an_unreadable_meta_log_is_an_error_without_its_path(tmp_path: Path) -> None:
     logs = tmp_path / "secret-dir"
-    logs.mkdir()
-    with pytest.raises(ToolError) as raised:
+    with pytest.raises(ToolError) as raised:  # the folder itself is missing: a wrong mount
         await last_run(logs)
     assert "FileNotFoundError" in str(raised.value)
     assert "secret-dir" not in str(raised.value)
+    logs.mkdir()
     (logs / "meta.log").mkdir()
     with pytest.raises(ToolError, match="NotRegularFileError"):
         await last_run(logs)
@@ -551,6 +574,24 @@ async def test_summaries_must_end_where_the_footer_begins(tmp_path: Path, betwee
     output = await last_run(folder(tmp_path, "\n".join(lines)))
     assert output.last_run is not None
     assert output.last_run.errors == 0
+
+
+async def test_a_report_error_after_the_summaries_keeps_the_counts(tmp_path: Path) -> None:
+    """Kometa failed while building its summaries: a stacktrace and ``Report Error`` come
+    between the last summary and the footer, and the summaries before them still count."""
+    t = "2026-12-16 05:30:00"
+    lines = [
+        *starting("2026-12-16 05:00:01"),
+        *summary(t, {"Warning": [(5, "w one")], "Error": [(3, "Plex Error: real")]}),
+        info(t, "Traceback (most recent call last):", level="DEBUG"),
+        info(t, "KeyError: 'bob'", level="DEBUG"),
+        info(t, "Report Error: Failed to build the summaries", level="CRITICAL"),
+        *finished(t),
+    ]
+    output = await last_run(folder(tmp_path, "\n".join(lines)))
+    assert output.last_run is not None
+    assert (output.last_run.warnings, output.last_run.errors) == (5, 3)
+    assert output.last_run.finished == "2026-12-16T05:31:07"
 
 
 def old_summary(time: str) -> list[str]:

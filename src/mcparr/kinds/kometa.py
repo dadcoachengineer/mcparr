@@ -71,6 +71,7 @@ _HEADER: Final = re.compile(
     r"(?:(?P<d>[^\sA-Za-z0-9])(?P=d)* )?(?P<title>[^\s].{0,199}?) Summary(?: (?P=d)+)?"
 )
 _ROW: Final = re.compile(r"([0-9]{1,9}) \| (.+)")
+_REPORT_ERROR: Final = re.compile(r"Report Error: ")
 _COLUMNS: Final = "Count | Message"
 # A border, or a blank line: nothing, or one character repeated.
 _BORDER: Final = re.compile(r"(?:(\S)\1*)?")
@@ -166,6 +167,11 @@ class LastRun(ToolOutput):
         "stopped without finishing"
     )
     running_since: str | None = Field(description="When that run started, if known")
+    log_missing: bool = Field(
+        default=False,
+        description="True if meta.log did not exist: Kometa may be between runs, or just starting "
+        "one. No run is claimed to be under way",
+    )
 
     def text(self) -> str:
         if (run := self.last_run) is None:
@@ -177,6 +183,8 @@ class LastRun(ToolOutput):
                 f"{run.critical} critical"
             ]
             lines_.extend(f"{p.severity} x{p.count}: {p.message}" for p in run.problems)
+        if self.log_missing:
+            lines_.append("meta.log does not exist yet: no run is known to be under way")
         if self.running:
             lines_.append(f"a run started {self.running_since} and has not finished")
         return "\n".join(lines_)
@@ -197,12 +205,32 @@ def _in_summary(message: str) -> bool:
     )
 
 
+def _without_report_error(records: list[Record]) -> list[Record]:
+    """``records`` without a trailing ``Report Error`` and the stacktrace before it.
+
+    The footer's top border is the last record before it, so borders are passed over first. Only a
+    ``Report Error`` as the last other record is removed: nothing else is dropped.
+    """
+    end = len(records)
+    while end > 0 and _BORDER.fullmatch(records[end - 1].message) is not None:
+        end -= 1
+    if end == 0 or _REPORT_ERROR.match(records[end - 1].message) is None:
+        return records
+    end -= 1
+    while end > 0 and not _in_summary(records[end - 1].message):
+        end -= 1
+    return records[:end]
+
+
 def _summary_block(records: list[Record]) -> list[Record]:
     """The summaries: the unbroken run of summary records at the end of ``records``.
 
     It begins after the first record of any other kind: from v2.5.0 the introduction Kometa writes
     before its summaries; before that, a convert summary's last line or a library's table.
+    A run that ends in a ``Report Error`` record (Kometa failed while building its summaries) has
+    the stacktrace and that record after its summaries: they are not part of the block.
     """
+    records = _without_report_error(records)
     first = len(records)
     while first > 0 and _in_summary(records[first - 1].message):
         first -= 1
@@ -292,11 +320,34 @@ async def _read(
         raise _unreadable(instance, error) from None
 
 
+async def _no_log(instance: str, folder: Path, previous: Path) -> LastRun:
+    """``meta.log`` is missing: a run's rollover has not written its first record yet, or Kometa
+    has not run. Only a missing folder (a wrong mount) is still an error."""
+    if not folder.is_dir():
+        raise _unreadable(instance, FileNotFoundError())
+    try:
+        content, cut = await read_in_thread(read_tail, previous, TAIL_BYTES)
+    except FileNotFoundError:
+        earlier = None
+    except OSError as error:
+        raise _unreadable(instance, error) from None
+    else:
+        earlier = parse(content, cut)
+    return LastRun(
+        instance=instance, last_run=earlier, running=False, running_since=None, log_missing=True
+    )
+
+
 async def last_run(context: ToolContext, arguments: InstanceInput) -> LastRun:
     instance = choose_instance(context, KIND, arguments.instance)
     [current] = context.files(instance)
     previous = current.with_name(PREVIOUS)
-    run = parse(*await _read(instance, read_tail, current, TAIL_BYTES))
+    try:
+        run = parse(*await read_in_thread(read_tail, current, TAIL_BYTES))
+    except FileNotFoundError:
+        return await _no_log(instance, current.parent, previous)
+    except OSError as error:
+        raise _unreadable(instance, error) from None
     if run is not None:
         # A run's meta.log ends with its Finished record; the next run starts a new file.
         return LastRun(instance=instance, last_run=run, running=False, running_since=None)
