@@ -132,6 +132,8 @@ async def test_a_number_that_is_not_finite_is_not_shown() -> None:
         '"min_seeders": 0', '"min_seeders": 2.5'
     )
     assert "NaN" in body
+    assert "Infinity" in body
+    assert "2.5" in body
     output, _ = await call(AUTOBRR, "autobrr_filters", {"/api/filters/5": body.encode()}, {"id": 5})
     [item] = output.model_dump()["items"]
     assert "min_size" not in item["match"]
