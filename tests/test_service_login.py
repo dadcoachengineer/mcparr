@@ -731,6 +731,109 @@ async def test_a_retry_cancelled_after_its_claim_leaves_the_credential_withheld(
     assert net.paths == [LOGIN, LOGIN]
 
 
+async def test_a_retry_accepted_as_its_deadline_fires_still_clears_the_rejection(
+    tmp_path: Path,
+) -> None:
+    # The clear after an accepted login is shielded: a cancel that lands with the answer must not
+    # leave a credential the app has just accepted withheld for no reason.
+    stack = Stack(tmp_path, Net(lambda _: httpx.Response(401)))
+    assert (await stack.call("qbittorrent_transfer")).is_error
+    scope = anyio.CancelScope()
+
+    def accepted_then_cancel(request: httpx.Request) -> httpx.Response:
+        scope.cancel()
+        return ok(request)
+
+    stack.net.login = accepted_then_cancel
+    plan = inst.TestPlan(stack.runtime.config.instances[0], QBITTORRENT, {}, ())
+    values = {"username": ENV["QBT_USER"], "password": ENV["QBT_PASS"]}
+    with scope:
+        await inst.run_test(
+            plan,
+            values,
+            httpx.MockTransport(stack.net),
+            stack.db,
+            open_credential_file(tmp_path, create=False),
+            stack.service.login_locks,
+            retry_login=stack.db.login_rejection_mark(),
+        )
+    assert stack.net.paths.count(LOGIN) == 2
+    assert not stack.db.is_login_rejected(stack.digest())
+
+
+async def test_a_retry_that_succeeds_keeps_a_rejection_stored_after_its_claim(
+    tmp_path: Path,
+) -> None:
+    # Success clears only what the retry claimed: a rejection another process stores while the
+    # retry's login is in flight (under another instance's name, say) still withholds it.
+    net = AsyncNet()
+    stack = Stack(tmp_path, net)
+    assert (await stack.call("qbittorrent_transfer")).is_error
+    arrived, release = anyio.Event(), anyio.Event()
+
+    async def held(request: httpx.Request) -> httpx.Response:
+        arrived.set()
+        await release.wait()
+        return ok(request)
+
+    net.slow_login = held
+    answers: list[dict[str, Any]] = []
+    async with interface(stack) as c, anyio.create_task_group() as tg:
+
+        async def retry() -> None:
+            answers.append((await retry_login(c, ADMIN_PASSWORD)).json())
+
+        tg.start_soon(retry)
+        await arrived.wait()
+        Database(tmp_path / "mcparr.db").record_login_rejection("qbt-other", stack.digest())
+        release.set()
+    assert answers[0]["state"] == "ok"
+    assert answers[0]["login_withheld"] is True
+    assert stack.db.is_login_rejected(stack.digest())
+
+
+async def test_a_retry_sent_while_another_is_unanswered_sends_its_own_login(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Pinned as documented (#46): a retry confirmed while another retry's login is still in flight
+    # takes its mark after that one's claim. When that login ends with a ban, the second retry
+    # claims the same rejection and sends its own login: three in all, not two. Each retry is one
+    # login, and the credential stays withheld after both.
+    net = AsyncNet()
+    stack = Stack(tmp_path, net)
+    assert (await stack.call("qbittorrent_transfer")).is_error
+    arrived, release, marked = anyio.Event(), anyio.Event(), anyio.Event()
+
+    async def banned(_: httpx.Request) -> httpx.Response:
+        if not arrived.is_set():
+            arrived.set()
+            await release.wait()
+        return httpx.Response(403)
+
+    net.slow_login = banned
+    answers: list[dict[str, Any]] = []
+    async with interface(stack) as c, anyio.create_task_group() as tg:
+
+        async def retry() -> None:
+            answers.append((await retry_login(c, ADMIN_PASSWORD)).json())
+
+        tg.start_soon(retry)
+        await arrived.wait()
+        mark = stack.db.login_rejection_mark
+
+        def marking() -> int:
+            marked.set()
+            return mark()
+
+        monkeypatch.setattr(stack.db, "login_rejection_mark", marking)
+        tg.start_soon(retry)
+        await marked.wait()
+        release.set()
+    assert net.paths == [LOGIN, LOGIN, LOGIN]
+    assert [a["login_withheld"] for a in answers] == [True, True]
+    assert stack.db.is_login_rejected(stack.digest())
+
+
 async def test_the_test_endpoint_and_a_tool_call_at_once_log_in_once(tmp_path: Path) -> None:
     stack = Stack(tmp_path, HeldNet())
     async with interface(stack) as c:

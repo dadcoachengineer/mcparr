@@ -125,7 +125,10 @@ Each must be proven by a test.
   rejections stored before its password was checked and sends one login; they stay in the store,
   withholding the credential from every process, until that login succeeds. A ban, an error, a
   cancel or a crash leaves them, and a rejection is stored again. One retry sends at most one
-  login, and two retries sent at once send one.
+  login. Two retries whose passwords are both checked before either login is sent send one. A
+  retry whose password is checked while another retry's login is unanswered takes its mark after
+  that claim, so once that login ends without success it sends its own: each retry is one
+  deliberate login (`test_a_retry_sent_while_another_is_unanswered_sends_its_own_login`).
 - R2. **No writes to the services.** No change to a torrent, a queue, a blocklist, a library, a request, a setting or a
   container. The MVP has no write tool, and a test proves the tool registry has none. MCParr starts no
   process and runs no command, in its own container or another (no `exec`, also not through the Docker

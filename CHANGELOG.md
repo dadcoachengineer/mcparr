@@ -7,11 +7,13 @@ heading to the next, as the notes of that version's GitHub Release.
 
 - **A rejected qBittorrent login can be tried again:** a 401 from a reverse proxy or a failed
   host check withheld the credential until you changed it. Once you've fixed the cause, **Send one
-  login again** under the instance's Test result sends one login, with your password, even if you
-  send it twice. The rejection is cleared only if that login succeeds: a rejection, a ban, an
-  error or a cut-off retry leaves the credential withheld. Upgrade every MCParr process that
-  shares a data directory (the server and any `--stdio` processes) together: an older one stores
-  rejections that a retry can't tell apart from earlier ones
+  login again** under the instance's Test result sends one login, with your password. The
+  rejection is cleared only if that login succeeds: a rejection, a ban, an error or a cut-off
+  retry leaves the credential withheld. Two retries sent at once send one login. A retry sent
+  while another's login is still unanswered sends its own, once that one ends without success.
+  Upgrade every MCParr process that shares a data directory (the server and any `--stdio`
+  processes) together: an older one stores rejections that a retry can't tell apart from earlier
+  ones
   ([#46](https://github.com/dadcoachengineer/mcparr/issues/46)).
 - **OpenAudible: an unreadable `books.json` no longer fails `openaudible_status`:** `library_saved`
   is null and the new `library_error` names the error's type, never the path
