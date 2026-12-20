@@ -274,9 +274,13 @@ def _check_property(tool: str, name: str, schema: Mapping[str, Any]) -> None:
         ):
             raise RegistryError(f"{where}: an integer argument needs a minimum and a maximum")
         for bound in ("minimum", "exclusiveMinimum", "maximum", "exclusiveMaximum"):
-            value = schema.get(bound)
-            if value is not None and not (
-                isinstance(value, int) and abs(value) <= MAX_INTEGER_BOUND
+            if bound not in schema:
+                continue
+            value = schema[bound]
+            if (
+                not isinstance(value, int)
+                or isinstance(value, bool)
+                or abs(value) > MAX_INTEGER_BOUND
             ):
                 raise RegistryError(
                     f"{where}: an integer bound must stay within +/-{MAX_INTEGER_BOUND}"

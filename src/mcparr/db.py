@@ -162,8 +162,8 @@ def _create_regular(path: Path) -> None:
     """Create the database file if missing (mode 0600); refuse a path that is not a regular file.
 
     The open never blocks, so a FIFO in its place cannot hang startup. A dangling symlink at the
-    path is followed, so its target is created: the data directory belongs to the installer, who
-    chose the link.
+    path is followed, so its target is created. Planting a link takes write access to the data
+    directory, which already allows replacing ``mcparr.db``.
     """
     flags = os.O_CREAT | os.O_WRONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
     fd = os.open(path, flags, 0o600)

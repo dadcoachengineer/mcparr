@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import socket
 import sqlite3
 import stat
 import sys
@@ -319,6 +320,8 @@ async def test_every_entry_point_creates_the_credential_file_before_the_database
         raise _Opened
 
     monkeypatch.setattr(cli, "Database", opened)
+    # Nothing is bound: serve_http gets an unbound socket in place of its port.
+    monkeypatch.setattr(cli, "listen", lambda bind, port: socket.socket())
 
     async def start() -> None:
         if entry == "admin":
