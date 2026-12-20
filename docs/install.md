@@ -27,6 +27,12 @@ MCParr process that shares a data directory, the server and any `--stdio` proces
 older one stores rejected logins that a newer one's retry can't tell apart from earlier ones, and it
 takes no lease before a login, so it can log in at the same instant as a newer one.
 
+**After upgrading.** Restart or reconnect every MCP client that runs MCParr over stdio. A client
+starts its `mcparr --stdio` process once and keeps it, so until the client reconnects, that process
+answers as the release it started as: with the configuration it read then, and without any newer
+tools. Nothing in its answers says so except the version. Once the client has reconnected, call
+`stack_health` and check that its `mcparr_version` is the release you installed.
+
 **What's in it.** The image runs `mcparr` as user `10001`, not root, on the official
 `python:3.13-slim` base. It keeps its data in the volume `/config`, listens on every IPv4 address of
 the container (`MCPARR_BIND=0.0.0.0`), and exposes port 9797. Besides MCParr, it holds the base

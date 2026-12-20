@@ -5,6 +5,18 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **`tdarr_queue` says when a library's schedule is always on:** a library whose schedule is on in
+  every hour of the week had a correct schedule (`off_slots: 0`, `on_now: true`) but nothing about
+  it in its line of text, so a reader couldn't tell whether the schedule was read at all. The line
+  now ends `; schedule always on`. A schedule that can't be read still says `; schedule not
+  readable`, and one off all week or part of it reads as before
+  ([#314](https://github.com/dadcoachengineer/mcparr/issues/314)).
+- **Reconnect stdio clients after an upgrade:** the upgrade notes in
+  [docs/install.md](docs/install.md) now say to restart or reconnect every MCP client that runs
+  `mcparr --stdio`, and to check `stack_health`'s `mcparr_version` afterwards. In the 0.4.2 field
+  test, a client kept the stdio process it started before the upgrade and went on answering as
+  0.3.0, with the old configuration's instances and without the Tdarr tools, until it reconnected
+  ([#315](https://github.com/dadcoachengineer/mcparr/issues/315)).
 - **`stack_find` searches OpenAudible's library:** where an OpenAudible instance names its
   `library_file` (`books.json`, at most 32 MiB), `stack_find` matches book titles in it, ignoring
   case and accents. Only each book's title, author, narrator, series and its number, release year
