@@ -107,7 +107,9 @@ Each must be proven by a test.
   take `filters: []` and `sorts: []`), or one pinned to one exact value, compared with each value's
   JSON type and never an argument (Tdarr's healthy table, `table5`, is read with `sorts` pinned to
   `[{"id": "lastHealthCheckDate", "desc": true}]`, newest check first, #118). Any other array, and
-  a pinned one with any other item, is refused (`tests/outbound/test_rules.py`).
+  a pinned one with any other item, is refused (`tests/outbound/test_rules.py`). A JSON body is
+  read as strict UTF-8: one with a byte order mark, in UTF-16 or UTF-32, or not valid UTF-8 is
+  refused too (#4).
   One exception is accepted, because `tautulli_activity` (section 5) has no other source: Tautulli's
   `get_activity` asks Plex for its sessions as it answers, and when a session's user is not yet in
   Tautulli's database, Tautulli first refreshes its own user list from plex.tv. That changes no media,
@@ -179,10 +181,13 @@ Each must be proven by a test.
   and never text from a service, are written as they are (#195);
   a form shorter than 8 characters, of a value shorter than 8, only where it stands as a whole
   word, `_` and `-` counting as boundaries, so a short user name that is also an ordinary word in
-  the stack (an app's or a container's name) masks that word wherever it stands alone. Where MCParr cuts service text before
-  the redactor runs, a held value the cut would split is removed whole; where it rewrites service
-  text first (a path shortened to its last part, invisible characters removed), held values are
-  removed before it. Where a service cut it first (a log line Docker split into partial messages, a
+  the stack (an app's or a container's name) masks that word wherever it stands alone.
+  An instance that holds a value shorter than 5 characters (a 4-digit PIN, say), now or as an old
+  value still held, gets a health warning that names it, never the value (#134).
+  Where MCParr cuts service text before the redactor runs, a held value the cut would split is
+  removed whole; where it rewrites service text first (a path shortened to its last part,
+  invisible characters removed), held values are removed before it.
+  Where a service cut it first (a log line Docker split into partial messages, a
   health check's output Docker kept 4096 bytes of), MCParr joins the parts again, or removes the
   part of a held value left at the cut: any length at a cut it knows of, 3 characters or more at the
   start of the first log line of each stream in an answer, which may or may not go on from a line
@@ -242,7 +247,7 @@ Pages:
 | Settings, General | Bind address, port and URL base (these three apply at the next restart), the allowed Host names and Origins (section 8), the login, the HTTP transport (on or off) and its bearer token, log level, retention of activity (default 30 days) and of application-log records (default 14 days), and how long a changed credential's old value is still removed from answers (default 30 days). |
 | Settings, Logging | Log export destinations (section 8): add, edit, switch off, and a Test button that sends one test message. |
 | Settings, UI | Theme (dark, light, follow the system), date and time formats. |
-| System, Status | Version, runtime, data directory, and health messages (an unreachable instance, a credential the app rejects, a tool switched on whose instance is missing). |
+| System, Status | Version, runtime, data directory, and health messages (an unreachable instance, a credential the app rejects, a tool switched on whose instance is missing, a credential value short enough to mask ordinary words). |
 | System, Logs | MCParr's own log in a table with a level filter, and its rotated log files to view or download. |
 
 Rules for the interface (each proven by a test):
