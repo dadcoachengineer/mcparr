@@ -853,6 +853,9 @@ button.danger {
 .test-result {
   margin: 12px 0 0;
 }
+.login-retry .hint {
+  margin: 8px 0;
+}
 .test-ok {
   color: var(--ok);
 }

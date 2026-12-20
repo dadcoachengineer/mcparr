@@ -1,9 +1,10 @@
-"""A login before a service's reads, never retried once rejected (PRD rule R1).
+"""A login before a service's reads, never retried on MCParr's own once rejected (PRD rule R1).
 
 qBittorrent bans an address after repeated failed logins, so a rejected login is stored in the
 shared database, found by an HMAC of the credential alone (section 8, #166), and every process
-reads it before logging in: no login with that credential is sent again until it changes, whatever
-the instance is called or however its address is written.
+reads it before logging in: no login with that credential is sent again until it changes or the
+administrator confirms one retry with their password (#46), whatever the instance is called or
+however its address is written.
 
 A kind with a login describes it with :class:`LoginForm`; the server binds it to one instance's
 credential and to the rejection store as a :class:`LoginGate`, which a
@@ -56,8 +57,10 @@ class LoginGate:
     """One instance's login with one credential, bound to the rejection store.
 
     ``is_rejected`` reads whether this credential was ever rejected, under any instance;
-    ``record_rejection`` stores a rejection under this instance. ``lock`` serializes the logins of
-    one process with one credential, so a rejection is stored before the next login is tried.
+    ``record_rejection`` stores a rejection under this instance. ``on_success`` runs once a login
+    is accepted, before any read: a retry clears the rejections it claimed there (#46), so only a
+    login that worked frees the credential. ``lock`` serializes the logins of one process with one
+    credential, so a rejection is stored before the next login is tried.
     """
 
     form: LoginForm
@@ -65,3 +68,4 @@ class LoginGate:
     is_rejected: Callable[[], bool]
     record_rejection: Callable[[], None]
     lock: anyio.Lock = field(default_factory=anyio.Lock)
+    on_success: Callable[[], None] = lambda: None

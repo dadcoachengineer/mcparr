@@ -267,6 +267,9 @@ export interface TestResult {
   state: "ok" | "error" | "unexpected";
   version: string | null;
   detail: string | null;
+  // The credential's login was rejected before, so MCParr sends it no more (R1) unless the
+  // administrator asks for one more try with their password.
+  login_withheld?: boolean;
 }
 
 export async function kinds(): Promise<Kind[]> {
@@ -301,10 +304,14 @@ export function testInstance(
   instance: InstanceDraft,
   original: string | null,
   password: string | null,
+  retryLogin = false,
 ): Promise<TestResult> {
   const body: Record<string, unknown> = { instance };
   if (original !== null) {
     body["original"] = original;
+  }
+  if (retryLogin) {
+    body["retry_login"] = true;
   }
   return request("POST", "instances/test", withPassword(body, password));
 }
