@@ -61,7 +61,7 @@ from mcparr.credentials import (
 )
 from mcparr.db import Database
 from mcparr.files import FileReadsStuckError, FileTooLargeError, read_in_thread, read_regular
-from mcparr.kinds.base import ServiceKind
+from mcparr.kinds.base import Folder, ServiceKind
 from mcparr.logins import LoginLocks, login_gate
 from mcparr.outbound.client import ServiceClient
 from mcparr.runtime import origin_string
@@ -720,6 +720,7 @@ async def run_test(
             instance.url,
             kind.narrowed(kind.probe_requests),
             headers=kind.headers(values),
+            max_response_bytes=kind.max_response_bytes,
             transport=transport,
             # The same stored rejections as every tool call (R1): a credential whose login was
             # rejected is not tried again by Test either, until it changes.
@@ -762,6 +763,8 @@ def check_paths(kind: ServiceKind, instance: Instance) -> ProbeResult:
         try:
             if not path.exists():
                 return ProbeResult("error", detail=f"{shown} is not there")
+            if isinstance(path, Folder) and not path.is_dir():
+                return ProbeResult("error", detail=f"{shown} is not a folder")
             if not os.access(path, os.R_OK | (os.X_OK if path.is_dir() else 0)):
                 return ProbeResult("error", detail=f"{shown} cannot be read")
         except (OSError, ValueError) as error:
