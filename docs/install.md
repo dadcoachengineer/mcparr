@@ -25,6 +25,21 @@ the container (`MCPARR_BIND=0.0.0.0`), and exposes port 9797. Besides MCParr, it
 image's software (Debian and Python) and MCParr's Python dependencies, each under its own license.
 None of the dependencies is GPL or AGPL.
 
+**Hardening.** MCParr never needs to gain privileges, and it writes only under `/config`: the
+database, the setup token and their temporary files live there, and the image sets
+`PYTHONDONTWRITEBYTECODE=1`. So I'd add two options to the compose file's `mcparr` service:
+
+```yaml
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+```
+
+`no-new-privileges` stops a process in the container from gaining privileges through a setuid
+binary. `read_only: true` makes the rest of the container's filesystem read-only, and the
+`./mcparr:/config` mount stays writable. The container smoke test doesn't run with these options,
+so CI doesn't test them.
+
 **The data directory's owner.** A host directory mounted at `/config` must be writable by user
 `10001`, or start the container with `--user` set to the directory's owner. On Docker Desktop for
 Mac, in our test, this wasn't needed: its file sharing let the container write the folder as it
