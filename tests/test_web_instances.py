@@ -444,6 +444,22 @@ async def test_test_of_a_file_kind_checks_its_paths(site: Site, tmp_path: Path) 
     assert site.net.requests == []
 
 
+async def test_test_of_a_file_kind_refuses_a_file_where_a_folder_is_needed(
+    site: Site, tmp_path: Path
+) -> None:
+    # #72: the tool would then fail with NotADirectoryError.
+    (tmp_path / "book.epub").write_bytes(b"x")
+    entry = {
+        "kind": "fakefile",
+        "name": "files",
+        "options": {"folder": str(tmp_path / "book.epub")},
+    }
+    async with site.client() as c:
+        result = await c.post("/api/v1/instances/test", json={"instance": entry})
+    assert result.json()["state"] == "error"
+    assert result.json()["detail"] == f"{tmp_path / 'book.epub'} is not a folder"
+
+
 async def test_test_of_a_hung_mount_ends_at_its_deadline(
     site: Site, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

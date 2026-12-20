@@ -635,6 +635,23 @@ async def test_one_odd_probe_does_not_hide_the_others(tmp_path: Path) -> None:
     assert states == ["error", "ok"]
 
 
+async def test_a_client_reads_no_more_than_its_kind_allows(setup: Setup) -> None:
+    # #70: a kind can lower the cap on what one answer may hold.
+    kinds = dict(FAKE_SERVICE_KINDS)
+    kinds["fakearr"] = dataclasses.replace(kinds["fakearr"], max_response_bytes=10)
+    setup.service = McpService(
+        runtime=setup.service.runtime,
+        kinds=kinds,
+        db=setup.db,
+        health=setup.health,
+        transport=httpx.MockTransport(setup.net.handler),
+    )
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {"instance": "main"})
+    assert result.is_error
+    assert "response too large" in result.content[0].text  # type: ignore[union-attr]
+
+
 # --- GHSA-g586-q6f4-wwfc: credential values MCParr holds never go back to a client ----------------
 
 

@@ -181,6 +181,11 @@ def test_the_interface_test_checks_the_logs_folder(tmp_path: Path) -> None:
     assert inst.check_paths(RECYCLARR, instance).state == "ok"
     gone = Instance(kind="recyclarr", name="main", options={"logs_folder": str(tmp_path / "no")})
     assert inst.check_paths(RECYCLARR, gone).state == "error"
+    (tmp_path / "file.log").write_bytes(b"")
+    a_file = Instance(
+        kind="recyclarr", name="main", options={"logs_folder": str(tmp_path / "file.log")}
+    )
+    assert inst.check_paths(RECYCLARR, a_file).detail == f"{tmp_path / 'file.log'} is not a folder"
 
 
 # --- a v9 server log ----------------------------------------------------------------------------

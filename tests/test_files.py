@@ -253,6 +253,161 @@ def test_a_file_removed_during_a_walk_is_left_out(
     assert [f.parts for f in found] == [("kept.epub",)]
 
 
+class _Unstatable:
+    """A regular file whose stat fails, as in a folder that can be read but not searched."""
+
+    name = "odd.epub"
+    path = "/nowhere/odd.epub"
+
+    def __init__(self, error: type[OSError]) -> None:
+        self.error = error
+
+    def is_dir(self, *, follow_symlinks: bool) -> bool:
+        return False
+
+    def is_file(self, *, follow_symlinks: bool) -> bool:
+        return True
+
+    def stat(self, *, follow_symlinks: bool) -> os.stat_result:
+        raise self.error(self.path)
+
+
+@pytest.mark.parametrize(
+    ("error", "complete"),
+    [(PermissionError, False), (FileNotFoundError, True)],  # a file gone is no loss
+)
+def test_a_file_whose_size_cannot_be_told_makes_the_walk_incomplete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[OSError], complete: bool
+) -> None:
+    # R6: a file left out for an error is not reported as a complete listing.
+    (tmp_path / "kept.epub").write_bytes(b"x")
+    real = os.scandir
+
+    @contextlib.contextmanager
+    def scandir(path: str) -> Iterator[list[object]]:
+        with real(path) as entries:
+            yield [_Unstatable(error), *entries]
+
+    monkeypatch.setattr("mcparr.files.os.scandir", scandir)
+    found, seen_all = walk_files(tmp_path, 8, 100)
+    assert seen_all is complete
+    assert [f.parts for f in found] == [("kept.epub",)]
+
+
+def test_a_subfolder_removed_after_it_is_listed_is_left_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As a file that goes before it is looked at: nothing was there to list.
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "kept.epub").write_bytes(b"x")
+    real = os.scandir
+    removed: list[bool] = []
+
+    @contextlib.contextmanager
+    def scandir(path: str) -> Iterator[list[os.DirEntry[str]]]:
+        with real(path) as entries:
+            yield list(entries)
+        if not removed:
+            removed.append(True)
+            (tmp_path / "sub").rmdir()
+
+    monkeypatch.setattr("mcparr.files.os.scandir", scandir)
+    found, complete = walk_files(tmp_path, 8, 100)
+    assert removed
+    assert complete
+    assert [f.parts for f in found] == [("kept.epub",)]
+
+
+def test_a_subfolder_swapped_for_a_link_after_it_is_listed_is_not_followed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #72: the subfolder is listed as a folder, then replaced by a link before it is entered.
+    root = tmp_path / "ingest"
+    (root / "sub").mkdir(parents=True)
+    (root / "sub" / "book.epub").write_bytes(b"x")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.epub").write_bytes(b"x")
+    real = os.scandir
+    swapped: list[bool] = []
+
+    @contextlib.contextmanager
+    def scandir(path: str) -> Iterator[list[os.DirEntry[str]]]:
+        with real(path) as entries:
+            yield list(entries)
+        if not swapped:
+            swapped.append(True)
+            (root / "sub").rename(tmp_path / "moved")
+            (root / "sub").symlink_to(outside, target_is_directory=True)
+
+    monkeypatch.setattr("mcparr.files.os.scandir", scandir)
+    found, complete = walk_files(root, 8, 100)
+    assert swapped
+    assert not complete
+    assert found == []
+
+
+class _Unknown:
+    """A directory entry whose type cannot be told (``DT_UNKNOWN``, and the lstat fails)."""
+
+    name = "odd.epub"
+    path = "/nowhere/odd.epub"
+
+    def __init__(self, error: type[OSError]) -> None:
+        self.error = error
+
+    def is_dir(self, *, follow_symlinks: bool) -> bool:
+        raise self.error(self.path)
+
+    def is_file(self, *, follow_symlinks: bool) -> bool:
+        raise self.error(self.path)
+
+
+@pytest.mark.parametrize(
+    ("error", "complete"),
+    [(PermissionError, False), (FileNotFoundError, True)],  # an entry gone is no loss
+)
+def test_an_entry_whose_type_cannot_be_told_is_left_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[OSError], complete: bool
+) -> None:
+    # #72: at the top of the folder, it once failed the whole listing.
+    (tmp_path / "kept.epub").write_bytes(b"x")
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "deep.epub").write_bytes(b"x")
+    real = os.scandir
+
+    @contextlib.contextmanager
+    def scandir(path: str) -> Iterator[list[object]]:
+        with real(path) as entries:
+            yield [_Unknown(error), *entries]
+
+    monkeypatch.setattr("mcparr.files.os.scandir", scandir)
+    found, seen_all = walk_files(tmp_path, 8, 100)
+    assert seen_all is complete
+    assert sorted(f.parts for f in found) == [("a", "deep.epub"), ("kept.epub",)]
+
+
+def test_a_subfolder_that_fails_while_listed_is_left_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree(tmp_path)
+    real = os.scandir
+    calls: list[int] = []
+
+    @contextlib.contextmanager
+    def scandir(fd: int) -> Iterator[list[os.DirEntry[str]]]:
+        calls.append(fd)
+        if len(calls) > 1:
+            raise OSError("the mount went away")
+        with real(fd) as entries:
+            yield list(entries)
+
+    monkeypatch.setattr("mcparr.files.os.scandir", scandir)
+    found, complete = walk_files(tmp_path, 8, 100)
+    assert not complete
+    assert [f.parts for f in found] == [("top.epub",)]
+
+
 # --- reads in a worker thread (#186) -------------------------------------------------------------
 
 
