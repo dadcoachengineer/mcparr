@@ -7,6 +7,7 @@ styles.
 
 import hashlib
 import re
+import struct
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -34,3 +35,25 @@ def test_no_video_is_wider_than_the_page_without_its_styles() -> None:
     widths = [int(w) for w in re.findall(r'<video\b[^>]*\bwidth="(\d+)"', page)]
     assert widths, "the page has a video with a width"
     assert all(w <= 1024 for w in widths)
+
+
+def _meta(page: str, prop: str) -> str:
+    match = re.search(rf'<meta property="{re.escape(prop)}" content="([^"]+)">', page)
+    assert match, f"the page has no {prop}"
+    return match.group(1)
+
+
+def test_the_link_preview_image_is_on_the_site_at_its_stated_size() -> None:
+    page = (SITE / "index.html").read_text(encoding="utf-8")
+    url = _meta(page, "og:image")
+    prefix = "https://mcparr.com/"
+    assert url.startswith(prefix)
+    image = SITE / url.removeprefix(prefix)
+    assert image.is_file(), f"{image} is missing"
+    header = image.read_bytes()[:24]
+    assert header[:8] == b"\x89PNG\r\n\x1a\n", "the preview image is a PNG"
+    width, height = struct.unpack(">II", header[16:24])
+    assert (width, height) == (
+        int(_meta(page, "og:image:width")),
+        int(_meta(page, "og:image:height")),
+    )

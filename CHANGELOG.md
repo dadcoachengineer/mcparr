@@ -5,6 +5,10 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Screenshots in the README:** the Instances, Tools and Activity pages of the web interface, on
+  example data.
+- **A link-preview card for mcparr.com:** a shared link to the site now shows "Ask your AI
+  assistant why a show never made it to Plex" instead of a screenshot too small to read.
 - **The README links MCParr's listings:** its page on Glama, with a score badge, and its entry in
   the official MCP Registry, where 0.4.0 is published as `io.github.dadcoachengineer/mcparr`.
 

@@ -34,6 +34,10 @@ up. The answers are as Claude wrote them. The captions are set in Inter (SIL Ope
 and the music was synthesized for the video. `docs/media/demo.webp` is the same video, silent, for
 the project README.
 
+`assets/social-card.png` is the link preview, the image a shared link to the site shows on Reddit,
+Facebook and the like. `scripts/social_card.py` draws it as an SVG and renders it with
+`rsvg-convert`, in Inter: run `python3 site/scripts/social_card.py` after changing it.
+
 ## Serving it
 
 `Dockerfile` builds an image that serves the page with an unprivileged nginx on port 8080: static

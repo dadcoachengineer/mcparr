@@ -26,6 +26,7 @@ status() { curl -s -o /dev/null -w '%{http_code}' "$base$1" || true; }
 [ "$(status /assets/mark.svg)" = 200 ] || { echo "the mark did not answer" >&2; exit 1; }
 [ "$(status /assets/screenshots/instances-dark.png)" = 200 ] || { echo "a screenshot did not answer" >&2; exit 1; }
 [ "$(status /assets/demo/poster.jpg)" = 200 ] || { echo "the demo poster did not answer" >&2; exit 1; }
+[ "$(status /assets/social-card.png)" = 200 ] || { echo "the link-preview card did not answer" >&2; exit 1; }
 [ "$(status /no-such-page)" = 404 ] || { echo "a missing path did not answer 404" >&2; exit 1; }
 
 # Every response carries the security headers: the page, an asset and a 404 alike.
