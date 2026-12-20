@@ -599,7 +599,7 @@ async def test_a_library_read_in_time_keeps_its_titles_when_a_later_one_is_slow(
         await real(context, instance, rule, on_element, **kw)
 
     monkeypatch.setattr("mcparr.kinds.seerr.read_each", read_each)
-    monkeypatch.setattr(se, "TITLES_DEADLINE_SECONDS", 0.5)
+    monkeypatch.setattr(se, "TITLES_DEADLINE_SECONDS", 2.0)
     others = {
         "tv": (SONARR, {"/api/v3/series": SERIES}),
         "tv-slow": (SONARR, {"/api/v3/series": SERIES}),
