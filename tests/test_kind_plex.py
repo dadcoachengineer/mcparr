@@ -962,6 +962,8 @@ class _Closing:
     async def aclose(self) -> None:
         if self.hang_on_close:
             await anyio.sleep_forever()
+        # A real close awaits, which is where a cancellation would land without the shield.
+        await anyio.sleep(0)
         self.closed = True
 
 
