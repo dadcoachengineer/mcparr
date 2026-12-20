@@ -27,15 +27,18 @@ heading to the next, as the notes of that version's GitHub Release.
   from a masked address to another `@` is masked with it to the end of that run
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
 - **No word or character shows more often than in 0.4.1:** each text the redactor reads with a
-  held value's mark in it, and each autobrr error, is checked against what 0.4.1 gives for the
-  same text, and where the new output shows any word, or any character, more times than 0.4.1's
-  output does, 0.4.1's output is given instead. So every word, and every character outside
+  held value's mark in it or that a fix below can change, and each autobrr error, is checked
+  against what 0.4.1 gives for the same text, and where the new output shows any word, or any
+  character, more times than 0.4.1's output does, an output that shows no more is given instead
+  (the passes for text with no mark, or 0.4.1's own). So every word, and every character outside
   markers and whitespace, in the redactor's output and in an autobrr error appears at least as
   many times in what 0.4.1 gave for the same text, before any length cut a kind makes after
-  redacting. Each marker (`[REDACTED]`, `[REDACTED-EMAIL]` and the like) and each held value's
-  mark is read as whitespace (any Unicode whitespace). A word is a run of characters between
-  whitespace, less any of `` /:@.,;()[]<>"'=-?`{} `` at its ends, and every word left with any
-  character counts, at any length (`$$!!*~` and `+` too). A character is any one that is not
+  redacting. Each of MCParr's own markers (`[REDACTED]`, `[REDACTED-URL]`, `[REDACTED-EMAIL]`,
+  `[REDACTED-IP]` and `[REDACTED-HOST]`) and each held value's mark is read as whitespace (any
+  Unicode whitespace); a marker the app wrote itself is not
+  ([#296](https://github.com/dadcoachengineer/mcparr/issues/296)). A word is a run of characters
+  between whitespace, less any of `` /:@.,;()[]<>"'=-?`{} `` at its ends, and every word left with
+  any character counts, at any length (`$$!!*~` and `+` too). A character is any one that is not
   whitespace, so punctuation that makes no word (`;;==;;`) is counted too. Words are compared
   whole, never as part of a longer word, and words and characters by count, not by where they
   appear. For autobrr the text inside the fence is compared, and 0.4.1's error is also given
@@ -44,17 +47,37 @@ heading to the next, as the notes of that version's GitHub Release.
   costs only the extra masking, never what 0.4.1 hid. A kind that cuts the redacted text to a
   length can keep words and characters that 0.4.1's cut dropped, since the new text can be
   shorter; each is one 0.4.1's redactor showed. In generated text 0.4.1's output is given for
-  5.3% of autobrr errors built like real ones, 5.8% to 18% of fuzzed, token-built and adversarial
-  ones, and 2.5% of other texts on the mark path, mostly where the new masking splits a word that
-  0.4.1 showed glued to its neighbors
+  5.3% of autobrr errors built like real ones and about 5% to 24% of fuzzed, token-built and
+  adversarial ones, and the passes for text with no mark for 3.0% of other texts on the mark path,
+  mostly where the new masking splits a word that 0.4.1 showed glued to its neighbors
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
 - **Text with no held value's mark is redacted as before:** the redactor every kind shares runs
   the passes above only on text that holds a held value's mark, which it writes where it removes
-  a held value, now or before a kind's own step. Text with none is redacted by it exactly as in
-  0.4.1, so these maskings do not apply to it. autobrr's own step for the local part of an address
+  a held value, now or before a kind's own step. Text with none is redacted by it as in 0.4.1,
+  so these maskings do not apply to it, but for the fixes below, each given only where the output
+  shows no word or character more often than 0.4.1's (0.28% of generated texts with no mark change,
+  and for 0.05% the check gives 0.4.1's output). autobrr's own step for the local part of an address
   is the exception: it masks a little more in any error, with a held value or not (`u_1@` in
   `SASL u_1@ops@example.com failed`, which 0.4.1 showed)
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
+- **A JSON Web Token right after a held value is masked whole:** with the run the value ends, as
+  the token pass masked it; the token's payload and signature showed before
+  ([#284](https://github.com/dadcoachengineer/mcparr/issues/284)).
+- **An unkeyed `Bearer` value is masked through `!` and `$`:** `Bearer abc123!rest` left `!rest`
+  showing; a `!` or `$` that starts an address is still left for the email pass
+  ([#285](https://github.com/dadcoachengineer/mcparr/issues/285)).
+- **A tracker URL nested in another after a keyed value and ` = ` is masked whole:** in
+  `apikey=k = https://t.example/announce?u=https://inner.example/a&u=jsmith`, `&u=jsmith` showed
+  ([#288](https://github.com/dadcoachengineer/mcparr/issues/288)).
+- **qBittorrent's session cookie is masked by its 5.2 name:** qBittorrent 5.2 names it for the
+  Web UI's port (`QBT_SID_8080`), a name that no longer ends in `SID`, so only the `Cookie:` header
+  form was masked. Unquoted (`QBT_SID_8080=x`) it is now masked with its name, and as a quoted key
+  (`"QBT_SID_8080": "x"`) its value is.
+- **Keyed and `Bearer` values near 4 KiB are masked whole with a held value in them:** such a
+  value within its 4,096-character limit as written could be longer with a held value's mark in
+  place of the value, and its end was left; a quoted value right after its key's `=`
+  (`password="..."`), which 0.4.1 showed whole at that length, is still given as 0.4.1 gave it
+  ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)).
 
 ## 0.4.2
 
