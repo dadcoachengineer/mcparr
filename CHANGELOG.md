@@ -5,6 +5,22 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **`stack_find` searches OpenAudible's library:** where an OpenAudible instance names its
+  `library_file` (`books.json`, at most 32 MiB), `stack_find` matches book titles in it, ignoring
+  case and accents. Only each book's title, author, narrator, series and its number, release year
+  and length are kept, the text redacted and fenced; every other field, such as the Audible account
+  id, download links, file names and paths, is dropped as the file is read. A larger file is
+  reported, not searched. The fields were confirmed from one install's `books.json` (about 500
+  books, 3.5 MB), read as keys and types only. Without `library_file`, OpenAudible is not
+  searched. On one install OpenAudible rewrote `books.json` in place (the same file across a
+  save), so a single-file mount saw each save; this is observed, not documented by OpenAudible
+  ([#249](https://github.com/dadcoachengineer/mcparr/issues/249)).
+- **`tdarr_nodes` reports each node's engine, and says it has no version on Tdarr 3.11:** Tdarr
+  3.11.00's `get-nodes` sends no node version (the key structure of a node was read with keys and
+  types only), so `version` was null for every node. Each node now has `engine` (`nodeEngine`, a
+  short tag such as `rust`, null if it is not one), `version` still reads `nodeVersion` when an
+  older Tdarr sends it, and the tool's description points to `stack_health` for the server's
+  version. `protocolVersion` is not read (#299).
 - **autobrr error text masks more around a removed value:** when a network's own values (its
   server, nick, password, account, proxy or invite words) are taken out of a connection error, the
   text around one is read as one run, as it was before the value was taken out of it: a token or
@@ -78,6 +94,17 @@ heading to the next, as the notes of that version's GitHub Release.
   place of the value, and its end was left; a quoted value right after its key's `=`
   (`password="..."`), which 0.4.1 showed whole at that length, is still given as 0.4.1 gave it
   ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)).
+- **OpenAudible: mount its `tmp` folder for the log, not `log.txt` alone:** on one install,
+  OpenAudible rewrites `status.json` in place, so mounting that one file works, but it creates
+  `tmp/log.txt` anew each time it starts, so a single-file mount of the log goes stale after an
+  OpenAudible restart. The docs and the `log_file` option now recommend mounting the
+  `OpenAudible/tmp` folder read-only, with `log_file` pointing inside it. On that
+  install it held `log.txt`, `log.txt.lck` and temporary audio during conversions, and none of
+  the sign-in, license or web-password files, which were in `OpenAudible/`. `log.txt` itself
+  held, among other values, the Audible account name, a device id, a sync token and decryption
+  keys, which a single-file mount exposes just the same; MCParr reads only allowlisted records
+  and never returns those values. This was observed on one install, not documented by
+  OpenAudible ([#297](https://github.com/dadcoachengineer/mcparr/issues/297)).
 
 ## 0.4.2
 
