@@ -32,12 +32,14 @@ import re
 from collections.abc import Iterable, Mapping
 from enum import StrEnum
 from typing import Any, Final
+from urllib.parse import unquote
 
 from pydantic import Field
 
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
+    MESSAGE_LENGTH,
     Paged,
     PagedInput,
     as_dict,
@@ -56,13 +58,20 @@ from mcparr.kinds.common import (
 from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
-from mcparr.safety.fence import clean_text
+from mcparr.safety.fence import FENCE_CLOSE, clean_text, fence, one_line
 from mcparr.safety.redact import (
     HELD_MARK,
+    JWT_SHAPE,
     REDACTED,
+    REDACTED_EMAIL,
+    held_values,
     mark_room,
+    marked,
     redact,
+    redact_as_before,
     scrub_held,
+    shows_more,
+    value_forms,
 )
 from mcparr.tools.registry import ToolContext, ToolItem, ToolSpec
 
@@ -75,6 +84,18 @@ _HOST: Final = re.compile(
     rf"(?<![A-Za-z0-9.-])(?:(?!-){mark_room('A-Za-z0-9-', 1, 63)}(?<!-)\.)+"
     r"[A-Za-z]{2,63}"
     r"(?![A-Za-z0-9-])"
+)
+# The same, on text that held a held value's mark (#212): also right after a marker and a ".",
+# where the redactor masked a run the mark let it read whole, and with a last label that ends at a
+# mark, which would otherwise be read with the mark's letters as one label too long.
+_HOST_LABEL: Final = rf"(?!-){mark_room('A-Za-z0-9-', 1, 63)}(?<!-)\."
+_HOST_MARKED: Final = re.compile(
+    rf"(?:(?<![A-Za-z0-9.-])|(?<={re.escape(REDACTED)}\.))"
+    rf"(?:(?:{_HOST_LABEL})+"
+    rf"(?:[A-Za-z]{{2,63}}(?![A-Za-z0-9-])|[A-Za-z]{{2,63}}?(?={HELD_MARK}))"
+    # Or two labels or more up to a marker, which masked a last label the mark let a pass read
+    # with the run after it.
+    rf"|(?:{_HOST_LABEL}){{2,}}(?={re.escape(REDACTED[:-1])}))"
 )
 # The fields of an IRC network (``domain.IrcNetworkWithHealth``) that identify it or its account.
 _NETWORK_SECRETS: Final = (
@@ -98,13 +119,40 @@ _NICK_SUFFIX: Final = r"[0-9]*+"
 # The local part of an e-mail address at a secret, or at a host under it: masked with it, as the
 # redactor would have masked the whole address. The run starts at a boundary, so a long run of
 # such characters is read once, not from each of its characters (#43).
+# The secret may start partway into a label ("ops@xirc..."): the labels and the part of one
+# before it are masked too, up to the mark. The "@" may be percent-encoded ("%40"), which a second
+# pass reads, after the first has masked any address with a plain "@" (#212).
+_NOT_MARK: Final = rf"(?!{HELD_MARK})"
+_AT_SECRET: Final = (
+    rf"(?:(?:{_NOT_MARK}[A-Za-z0-9-])++\.)*+(?:{_NOT_MARK}[A-Za-z0-9-])*+"
+    # Or an address the redactor masked whole, which the value ran into ("ops@MARK-a@example.org").
+    rf"(?={re.escape(REDACTED)}|{re.escape(REDACTED_EMAIL)}|{HELD_MARK})"
+)
+# A local part may also start right after a mark, which is an edge as the marker it becomes is
+# ("xMARK0b37-u_1@MARK"); from there it does not run past the next mark, so each run is still
+# read once.
 _LOCAL_PART: Final = re.compile(
+    rf"(?:(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]++"
+    rf"|(?<={HELD_MARK})(?:{_NOT_MARK}[A-Za-z0-9._%+-])++)@{_AT_SECRET}"
+)
+_LOCAL_PART_ENCODED: Final = re.compile(
+    rf"(?:(?<![A-Za-z0-9._%+-])(?:(?!%40)[A-Za-z0-9._%+-])++"
+    rf"|(?<={HELD_MARK})(?:(?!%40){_NOT_MARK}[A-Za-z0-9._%+-])++)%40{_AT_SECRET}"
+)
+# A token right after a value taken out, which the redactor would not find once the marker is a
+# mark: masked with the value, as it was beside the marker (#212).
+_TOKEN_AFTER_VALUE: Final = re.compile(rf"(?<={re.escape(REDACTED)}){JWT_SHAPE}")
+# f2c9936's local part, for the output that version gives (see _error).
+_LOCAL_PART_AS_BEFORE: Final = re.compile(
     r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]++@(?:[A-Za-z0-9-]++\.)*+"
     rf"(?={re.escape(REDACTED)}|{HELD_MARK})"
 )
 # The local part and any labels before the secret are masked; the "@" and the marker stay, so
 # message() redacts a value after it ("[REDACTED] = ...") again.
 _LOCAL_PART_MASK: Final = REDACTED + "@"
+# A percent-encoded "@" is masked with the local part, not written as "@", so a URL's user
+# information still ends where it did, and no "%40" is left to show as a word of its own.
+_LOCAL_PART_ENCODED_MASK: Final = REDACTED
 
 SCHEMA: Final = KindSchema(
     name=KIND,
@@ -161,6 +209,25 @@ def _secrets(network: Mapping[str, Any]) -> list[str]:
 
 
 def _scrub(value: str, secrets: Iterable[str]) -> str:
+    # Each secret is found with the bracketed marker as the edge of every value removed before it
+    # (a mark's letters would join a short value or a held one to its neighbour), and the held
+    # values are found again with those edges. Only then does every marker become the held values'
+    # letters-only mark, so the redactor reads the run around it whole (a token, a "Bearer" value)
+    # and masks it all (#212); redact() turns the mark into the marker last.
+    value = value.replace(HELD_MARK, REDACTED)
+    for secret in secrets:
+        secret = secret.replace(HELD_MARK, REDACTED)
+        pattern = re.escape(secret)
+        if len(secret) < 4:
+            suffix = "" if secret.isdigit() else _NICK_SUFFIX
+            pattern = rf"(?<![A-Za-z0-9]){pattern}(?={suffix}(?![A-Za-z0-9]))"
+        value = re.sub(pattern, REDACTED, value, flags=re.IGNORECASE)
+    value = _TOKEN_AFTER_VALUE.sub(REDACTED, scrub_held(value))
+    return value.replace(REDACTED, HELD_MARK)
+
+
+def _scrub_as_before(value: str, secrets: Iterable[str]) -> str:
+    # _scrub as it was at f2c9936, for the output that version gives (see _error).
     for secret in secrets:
         pattern = re.escape(secret)
         if len(secret) < 4:
@@ -170,13 +237,47 @@ def _scrub(value: str, secrets: Iterable[str]) -> str:
     return value
 
 
+def _held_beside_marks(value: str) -> str:
+    # A short held value is found only as a whole word, and a mark's letters join it to the value
+    # removed before it, where the marker it becomes would not: so it is looked for again between
+    # the marks, once the redactor has masked what followed it (#212).
+    return HELD_MARK.join(scrub_held(part) for part in value.split(HELD_MARK))
+
+
 def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]:
     # Each secret also as it reads once a held value in it is marked, so it is still found whole;
     # not one that is only marks, which the held values already cover and a host name may hold.
-    marked = (scrub_held(s) for s in secrets)
-    found_as = {*secrets, *(m for m in marked if m.replace(HELD_MARK, "").strip())}
+    as_marked = (scrub_held(s) for s in secrets)
+    found_as = {*secrets, *(m for m in as_marked if m.replace(HELD_MARK, "").strip())}
     secrets = sorted(found_as, key=len, reverse=True)
     texts = (v for v in (value if isinstance(value, list) else []) if isinstance(v, str))
+    found = (_error(field, v, secrets) for v in texts)
+    return [error for error in found if error is not None][:MAX_ERRORS]
+
+
+def _error(field: str, value: str, secrets: list[str]) -> str | None:
+    found = _error_read_whole(field, value, secrets)
+    # Then what f2c9936 gave for the same text is the bound. The mark lets the passes read a run
+    # whole, which masks more, but a run can carry a key or a value past the limit of a pattern
+    # that masked it then, and a short held value glued in one was hidden by a pass the run no
+    # longer meets: where this error shows a word more often than that one (see shows_more), or
+    # any form of a held or network value that one did not, that one is given (#212).
+    before = _error_as_before(field, value, secrets)
+    values = [*held_values(), *secrets]
+    words = shows_more(_unfenced(found, field), _unfenced(before, field))
+    if words or _shown(found, values) - _shown(before, values):
+        return before
+    return found
+
+
+def _unfenced(error: str | None, field: str) -> str:
+    # The text inside the fence, whose markup is MCParr's own and the same in both errors.
+    if error is None:
+        return ""
+    return error.removeprefix(f"<<untrusted:{KIND}.{field}>>").removesuffix(FENCE_CLOSE)
+
+
+def _error_read_whole(field: str, value: str, secrets: list[str]) -> str | None:
     # In this order: the credentials MCParr holds, before anything changes the text; invisible
     # characters out, so none can split a secret; each secret out of the raw text, whole,
     # whatever its shape (a proxy URL); then the redactor (held values again, as cleaned), so an
@@ -184,22 +285,44 @@ def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]
     # address at a secret, on text the redactor has cut to its limit, with the "@" and the marker
     # left for message() to read again (a value after "="); then what still looks like a host
     # name.
-    found = (
-        message(
-            KIND,
-            field,
-            # message() redacts again, which turns the held values' marks into the marker.
-            _HOST.sub(
-                REDACTED_HOST,
-                _LOCAL_PART.sub(
-                    _LOCAL_PART_MASK,
-                    redact(_scrub(clean_text(scrub_held(v)), secrets), keep_marks=True),
-                ),
-            ),
-        )
-        for v in texts
+    scrubbed = _scrub(clean_text(scrub_held(value)), secrets)
+    had_mark = HELD_MARK in scrubbed
+    text = redact(scrubbed, keep_marks=True)
+    text = _LOCAL_PART.sub(_LOCAL_PART_MASK, text)
+    text = _LOCAL_PART_ENCODED.sub(_LOCAL_PART_ENCODED_MASK, text)
+    if not had_mark:
+        return message(KIND, field, _HOST.sub(REDACTED_HOST, text))
+    # message() redacts again, which turns the held values' marks into the marker, with the passes
+    # for a mark even where the pass above masked every one with the run around it (#212).
+    with marked():
+        return message(KIND, field, _held_beside_marks(_HOST_MARKED.sub(REDACTED_HOST, text)))
+
+
+def _error_as_before(field: str, value: str, secrets: list[str]) -> str | None:
+    text = redact_as_before(
+        _scrub_as_before(clean_text(scrub_held(value)), secrets), keep_marks=True
     )
-    return [error for error in found if error is not None][:MAX_ERRORS]
+    text = _HOST.sub(REDACTED_HOST, _LOCAL_PART_AS_BEFORE.sub(_LOCAL_PART_MASK, text))
+    # As message() would, with f2c9936's redactor.
+    if text == "":
+        return None
+    return fence(KIND, field, redact_as_before(one_line(text)), max_length=MESSAGE_LENGTH)
+
+
+def _shown(error: str | None, values: Iterable[str]) -> set[str]:
+    """The values any form of which ``error`` shows, in any case, as written or percent-decoded:
+    as a word for a form shorter than 4 characters, anywhere for any other."""
+    low = f"{error}\n{unquote(error)}".lower() if error is not None else ""
+    return {
+        value
+        for value in values
+        if any(
+            re.search(rf"(?<![a-z0-9]){re.escape(form)}(?![a-z0-9])", low)
+            if len(form) < 4
+            else form in low
+            for form in value_forms(value)
+        )
+    }
 
 
 # --- autobrr_irc ----------------------------------------------------------------------------------

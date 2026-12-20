@@ -3,6 +3,59 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **autobrr error text masks more around a removed value:** when a network's own values (its
+  server, nick, password, account, proxy or invite words) are taken out of a connection error, the
+  text around one is read as one run, as it was before the value was taken out of it: a token or
+  `Bearer` value right beside one is masked with it, a credential header such as `Cookie:` right
+  after one is masked to the end of the line (in each of 20,000 generated errors, with the check
+  below giving 0.4.1's error for some), and a JSON Web Token right after one is masked whole.
+  The local part of an address is masked too when its host starts with the value (also with a
+  percent-encoded `@`, which is masked with it), when it runs into another address, or when it
+  starts right after the value, a host name the value ran into is still masked, and a short held
+  value right after one is still found
+  ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
+- **Held values leave less of their neighbors showing:** in text that holds one of the values
+  MCParr holds, a hex run of 32 or more characters right beside the value is masked with the token
+  run it is part of, and an IPv6 address right beside it, a `Bearer` credential right after it and
+  a credential header right after it are masked too. In such text, a value after `=` that follows
+  any marker that names what it masked is masked (`[REDACTED-EMAIL] = x`), as is a value after a
+  marker's `=` when the value before took that marker in with it, and a value after a marker stops
+  before a tracker URL nested in it, which is then masked whole. An email address whose last label
+  is longer than 63 characters is masked to the end of the run it ends in, and a run that goes on
+  from a masked address to another `@` is masked with it to the end of that run
+  ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
+- **No word or character shows more often than in 0.4.1:** each text the redactor reads with a
+  held value's mark in it, and each autobrr error, is checked against what 0.4.1 gives for the
+  same text, and where the new output shows any word, or any character, more times than 0.4.1's
+  output does, 0.4.1's output is given instead. So every word, and every character outside
+  markers and whitespace, in the redactor's output and in an autobrr error appears at least as
+  many times in what 0.4.1 gave for the same text, before any length cut a kind makes after
+  redacting. Each marker (`[REDACTED]`, `[REDACTED-EMAIL]` and the like) and each held value's
+  mark is read as whitespace (any Unicode whitespace). A word is a run of characters between
+  whitespace, less any of `` /:@.,;()[]<>"'=-?`{} `` at its ends, and every word left with any
+  character counts, at any length (`$$!!*~` and `+` too). A character is any one that is not
+  whitespace, so punctuation that makes no word (`;;==;;`) is counted too. Words are compared
+  whole, never as part of a longer word, and words and characters by count, not by where they
+  appear. For autobrr the text inside the fence is compared, and 0.4.1's error is also given
+  where the new one shows any form of a network or held value that 0.4.1's does not, as written
+  or percent-decoded (a value under 4 characters counts only as a word). Giving 0.4.1's output
+  costs only the extra masking, never what 0.4.1 hid. A kind that cuts the redacted text to a
+  length can keep words and characters that 0.4.1's cut dropped, since the new text can be
+  shorter; each is one 0.4.1's redactor showed. In generated text 0.4.1's output is given for
+  5.3% of autobrr errors built like real ones, 5.8% to 18% of fuzzed, token-built and adversarial
+  ones, and 2.5% of other texts on the mark path, mostly where the new masking splits a word that
+  0.4.1 showed glued to its neighbors
+  ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
+- **Text with no held value's mark is redacted as before:** the redactor every kind shares runs
+  the passes above only on text that holds a held value's mark, which it writes where it removes
+  a held value, now or before a kind's own step. Text with none is redacted by it exactly as in
+  0.4.1, so these maskings do not apply to it. autobrr's own step for the local part of an address
+  is the exception: it masks a little more in any error, with a held value or not (`u_1@` in
+  `SASL u_1@ops@example.com failed`, which 0.4.1 showed)
+  ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
+
 ## 0.4.2
 
 A patch release. Tdarr 3.11.00's library schedules are read, a credential that Test used stays

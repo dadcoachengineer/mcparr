@@ -502,3 +502,72 @@ def test_a_run_with_no_held_value_in_it_is_judged_as_it_stands() -> None:
     run = "_" * 35 + "Ab1_"
     with holding(HeldSecrets(["fakeuser01"])):
         assert redact(f"x {run} y") == f"x {run} y"
+
+
+_HEX40 = "e135ecade5677cfabef16571bcea3946d3b7abcf"
+
+
+_NESTED_TRACKER = (
+    "peer 198.51.100.1 = https://t.example/announce?next=https://cdn.example/dl?id=7"
+    "&u=jsmith&p=Summer2026 end"
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "held", "gone"),
+    [
+        # A held value's mark is no edge for a hex run, which would split a longer run around
+        # the mark and leave its tail too short to read as a token (#212 review).
+        (f"id hunter22{_HEX40}-Xk9Qw8Rt2Lp5Mn3Z failed", ["hunter22"], "Xk9Qw8Rt2Lp5Mn3Z"),
+        (f"sig {_HEX40}hunter22adminpw", ["hunter22", "adminpw"], "adminpw"),
+        # A hex run beside a held value is masked, with the value.
+        ("key hunter22" + "deadbeef0123" * 4 + " end", ["hunter22"], "deadbeef"),
+        # An IPv6 address beside a held value is masked.
+        ("addr hunter22fe80::1 end", ["hunter22"], "fe80"),
+        # A Bearer value after a held value is masked.
+        ("x hunter22Bearer abc.def1-ghi2 y", ["hunter22"], "abc.def1"),
+        # Not into an "@": the address is masked whole.
+        ("x hunter22Bearer abcdefg1@example.com y", ["hunter22"], "example.com"),
+        # A value after "=" that follows a masked address.
+        ("hunter22 a@b.example.org = s3cretvalue", ["hunter22"], "s3cretvalue"),
+        # A mark is no edge for a run around an IPv6 address either: the run is judged whole.
+        ("pass hunter22::abcd-Xk9Qw8Rt2Lp5Mn3ZQ failed", ["hunter22"], "Xk9Qw8Rt2Lp5Mn3ZQ"),
+        ("pass hunter22::1%eth0Xk9Qw8Rt2Lp5_Mn3ZQ8 failed", ["hunter22"], "Mn3ZQ8"),
+        ("x 1y12Chunter222001:db8::7 y", ["hunter22"], "1y12C"),
+        # A Bearer value after a mark does not take in the next "Bearer", so its value is masked.
+        ("hunter22Bearer abc1+Bearer Y0Z.c=/+19aZ+1YZ/Z-+9ZZC", ["hunter22"], "Y0Z.c"),
+        # A Bearer value that runs into a mark before a "Bearer =" goes on, as it would without
+        # the mark, so the after-marker pass masks what follows.
+        ("Bearer\tab1/hunter22Bearer =abc1bZ09xyz9/c9X1 end", ["hunter22"], "bZ09"),
+        # A "Bearer =" after a mark is left to the after-marker pass, which masks the whole value.
+        ("k9X2mQ7vZp4deadbeefBearer =abc12345:hunter2pass!word end", ["deadbeef"], "hunter2pass"),
+        # A label may start with "-": the address is still masked whole, not cut at its "@".
+        ("x hunter22Bearer abcdefg1@lab.-y.example z", ["hunter22"], "lab.-y"),
+        # An address that a mark let run on into the next one leaves no part of the next.
+        ("to a@b.example.orghunter22-c@example.com now", ["hunter22"], "example.com"),
+        # A value after a marker's "=" is masked even when the value before that marker took the
+        # marker in with it (#212 review, round 5).
+        (
+            "mail hunter223a0b4e671398d19e361c4769904c76a4b09pass=!x[REDACTED] = deadbeef",
+            ["hunter22"],
+            "deadbeef",
+        ),
+        # A value after a marker's "=" stops before a tracker URL nested in it, which is then
+        # masked whole (#212 review, round 6).
+        (f"hunter22{_NESTED_TRACKER}", ["hunter22"], "jsmith"),
+        (_NESTED_TRACKER.replace("peer ", "peer hunter22"), ["hunter22"], "jsmith"),
+        (_NESTED_TRACKER.replace(" end", "hunter22 end"), ["hunter22"], "Summer2026"),
+        (
+            "hunter22 apikey=k = https://t.example/announce?u=https://inner.example/a&u=jsmith",
+            ["hunter22"],
+            "jsmith",
+        ),
+    ],
+)
+def test_a_held_value_leaves_no_run_beside_it_showing(
+    text: str, held: list[str], gone: str
+) -> None:
+    with holding(HeldSecrets(held)):
+        found = redact(text)
+    assert gone not in found
+    assert "zqmcparr" not in found

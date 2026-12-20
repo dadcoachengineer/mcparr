@@ -7,14 +7,19 @@ import time
 import pytest
 
 from mcparr.kinds import autobrr
+from mcparr.safety import redact as redact_module
 from mcparr.safety.redact import (
+    HELD_MARK,
     REDACTED,
     REDACTED_EMAIL,
     REDACTED_IP,
     REDACTED_URL,
     HeldSecrets,
     holding,
+    marked,
     redact,
+    redact_as_before,
+    shows_more,
 )
 
 FAKE_HEX_KEY = "0123456789abcdef" * 2
@@ -72,6 +77,212 @@ def test_url_userinfo_is_removed() -> None:
 
 def test_email_addresses_are_removed() -> None:
     assert redact("requested by person@example.com today") == f"requested by {REDACTED_EMAIL} today"
+
+
+# A held value before the text, so it holds a mark and takes the passes added for one (#212). Text
+# with no mark takes the passes of f2c9936 as they were (see test_redact_unmarked).
+_HELD = "hunter22"
+
+
+def _redact_marked(text: str) -> str:
+    with holding(HeldSecrets([_HELD])):
+        found = redact(f"{_HELD} {text}")
+    assert found.startswith(f"{REDACTED} ")
+    return found.removeprefix(f"{REDACTED} ")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("mail a@b.example.org. Next", f"mail {REDACTED_EMAIL}. Next"),
+        ("mail a@b.example.org:25 now", f"mail {REDACTED_EMAIL}:25 now"),
+        ("mail a@b.example.org_x now", f"mail {REDACTED_EMAIL}_x now"),
+        ("mail (a@b.example.org), now", f"mail ({REDACTED_EMAIL}), now"),
+    ],
+)
+def test_an_address_within_its_limits_ends_where_it_did(text: str, expected: str) -> None:
+    assert _redact_marked(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "mail a@b.example.org@c now",
+        "mail a@b.example.org-c@example.com now",
+        "mail a@b.example.org%-c.d@example.com now",
+    ],
+)
+def test_a_run_from_a_masked_address_into_another_is_masked_with_it(text: str) -> None:
+    # #212 review: no part of the second address is left beside the marker.
+    assert _redact_marked(text) == f"mail {REDACTED_EMAIL} now"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "alice@example.com =k9X2mQ7vZp4R8sT1wY6uB3nC = hunter2pass",
+            f"{REDACTED_EMAIL} ={REDACTED} = {REDACTED}",
+        ),
+        ("a@example.com =apikey=Zx81kq7 = p4ssword!", f"{REDACTED_EMAIL} ={REDACTED} = {REDACTED}"),
+        # Round 5: the plain pass runs first, so the named one finds its value already masked.
+        (
+            "a@example.com =k9X2mQ7vZp4R8sT1wY6uB3nC= hunter2pass",
+            f"{REDACTED_EMAIL} ={REDACTED}= {REDACTED}",
+        ),
+        # The plain pass runs first: run after the named one, it would find "x.[REDACTED]" taken
+        # as the named marker's value, and nothing before "= hunter2pass" to start from.
+        (
+            "a@example.com =x.k9X2mQ7vZp4R8sT1wY6uB3nC= hunter2pass",
+            f"{REDACTED_EMAIL} ={REDACTED} {REDACTED}",
+        ),
+        # A value that is itself a named marker, with an "=" after it: the value after that "="
+        # is masked too.
+        (
+            "admin@example.com =u@c." + "a" * 63 + "Xk9mQ2vZp4R8sT1wY6uB3nC7 = hunter2pass",
+            f"{REDACTED_EMAIL} ={REDACTED} = {REDACTED}",
+        ),
+    ],
+)
+def test_a_value_after_a_named_marker_leaves_the_chain_after_it_masked(
+    text: str, expected: str
+) -> None:
+    # #212 review: the pass after a named marker runs on what the plain one left, so it cannot
+    # take a marker that pass reads as its own value first.
+    assert _redact_marked(text) == expected
+
+
+def test_a_named_marker_taken_as_a_value_leaves_no_token_after_its_equals_sign() -> None:
+    # #212 review, round 5: the token-shaped text after the second address is masked.
+    text = (
+        "a@example.com= u@c." + "a" * 63 + "Xk9mQ2vZp4R8sT1wY6uB3nC7= "
+        "192.0.2.1:8080eyJnus1CRqjtG3d.RWoLCsUNJU4e.Yb4CXc end"
+    )
+    found = _redact_marked(text)
+    assert "eyJnus1CRqjtG3d" not in found
+    assert "RWoLCsUNJU4e" not in found
+
+
+def test_text_that_held_a_mark_takes_its_passes_with_none_left() -> None:
+    # #212 review, round 6: a kind's second redaction of text that held a mark.
+    text = f"{REDACTED_EMAIL}= s3cretvalue"
+    assert redact(text) == text
+    with marked():
+        assert redact(text) == f"{REDACTED_EMAIL}= {REDACTED}"
+    assert redact(text) == text
+
+
+def test_text_with_a_held_value_shows_no_run_that_the_redactor_before_masked() -> None:
+    # #212 review, round 8: the mark lets "Bearer" take the run up to "pass", whose value
+    # f2c9936 masked; where the passes for the mark would show such a run, f2c9936's output is
+    # given.
+    text = "hunter22Bearer ~-bYccYbX~0/hunter22c0ffee12yxBpass=$9c!b1XX"
+    with holding(HeldSecrets(["hunter22"])):
+        found = redact(text)
+        assert found == redact_as_before(text)
+    assert found == f"{REDACTED}Bearer ~-bYccYbX~0/{REDACTED}={REDACTED}"
+
+
+@pytest.mark.parametrize(
+    ("text", "before", "more"),
+    [
+        ("a [REDACTED] b", "a [REDACTED]x[REDACTED] b", False),
+        # Words are compared whole: one inside a longer word was not shown on its own.
+        ("abcd", "xabcdx", True),
+        ("abcdef", f"abcd{REDACTED}", True),
+        # At any length, if it holds a letter or a digit.
+        ("Zq7", "", True),
+        ("k9", "x", True),
+        ("x9 x8 x7", "x9 x8", True),
+        ("-- ;", "", True),
+        # Punctuation at a word's ends is not part of it (but is counted as characters).
+        ("/Bearer", "Bearer x/", False),
+        ("(administrator)", "administrator ()", False),
+        ("ab.cd", "ab cd", True),
+        ("ab@cd:x", "ab cd x", True),
+        ("XD:", "[REDACTED]", True),
+        # Punctuation a value may be made of is part of a word, and makes one on its own.
+        ("http://:$$!!*~@", "http", True),
+        ("$$!!*~", "", True),
+        ("x+@", "x", True),
+        ("+@", "", True),
+        ("u_1%", "u_1", True),
+        ("_u1", "u1", True),
+        # Punctuation that makes no word is counted as characters.
+        ("Cookie: ;;==;;", "Cookie: ", True),
+        ("Cookie: ;;==;;", "Cookie: ;=;=;=;", False),
+        ("x;; y", "x; y", True),
+        ("http://::@h", "http://[REDACTED]@h", True),
+        ("x.@h", f"x{REDACTED}@h", True),
+        ("x..@h", "x.[REDACTED]@h", True),
+        ("[REDACTED]-[REDACTED]", "-", False),
+        # Markers, a held value's mark and any Unicode whitespace separate words.
+        (f"abcd{HELD_MARK}efgh", "abcd [REDACTED-EMAIL] efgh", False),
+        ("abc\u3000def\u00a0ghi", "ghi def abc", False),
+        # A word shown more times than before.
+        ("Bearer x Bearer", "Bearer x", True),
+        ("Bearer x Bearer", "Bearer x Bearer y", False),
+    ],
+)
+def test_shows_more_compares_every_word_and_character_and_how_often_each_shows(
+    text: str, before: str, more: bool
+) -> None:
+    assert shows_more(text, before) is more
+
+
+def test_a_scheme_right_after_a_mark_starts_a_url_with_user_information() -> None:
+    # #212 review, round 10: the mark is letters, so a scheme glued to it was read as part of a
+    # longer word, and the user information after it was not masked.
+    text = f"dial 1{HELD_MARK}http://$$:!!pw7@h.example.com failed"
+    found = redact_module._redact_marked(text, keep_marks=True)
+    assert found == f"dial 1{HELD_MARK}http://{REDACTED}@h.example.com failed"
+
+
+def test_a_word_shown_more_often_than_before_gives_the_output_before() -> None:
+    # #212 review, round 9: the mark lets "Bearer" mask the run up to the second "Bearer", which
+    # then shows twice where f2c9936 showed it once (and took it in with the value before), so
+    # f2c9936's output is given, with the token it showed.
+    text = "failed Bearer bobhunter22/Bearer abc123tokenXYZ rejected"
+    with holding(HeldSecrets(["hunter22"])):
+        assert redact(text) == redact_as_before(text)
+        assert redact(text) == f"failed Bearer {REDACTED} abc123tokenXYZ rejected"
+
+
+def test_a_taken_value_that_starts_with_a_marker_is_masked_whole() -> None:
+    # #212 review, round 7: a value after an "=" that a pass took as part of an earlier value,
+    # which starts with a marker, is masked whole; the marker does not hide the rest of it.
+    text = f"8a6ca79fd4e025a1e15249e9b28a4ca272f2cce82b3c873{HELD_MARK}password = x ="
+    assert redact(f"{text}[REDACTED-HOST]secretvalue123") == f"{REDACTED} = {REDACTED} ={REDACTED}"
+    # A marker that is the value alone stays.
+    assert redact(f"{text}{REDACTED_EMAIL} end") == f"{REDACTED} = {REDACTED} ={REDACTED_EMAIL} end"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("items[0] = ready, [b] =go", "items[0] = ready, [b] =go"),
+        ("198.51.100.7 items[0] = ready", f"{REDACTED_IP} items[0] = ready"),
+        (f"{REDACTED_IP} items[0] = ready", f"{REDACTED_IP} items[0] = ready"),
+        (f"{REDACTED} items[0] = ready", f"{REDACTED} items[0] = ready"),
+    ],
+)
+def test_a_value_after_a_bracket_that_is_no_marker_is_left(text: str, expected: str) -> None:
+    # #212 review, rounds 5 and 6: only a marker's own "=" is read again after the passes above,
+    # not one after a bracket a little way past a marker.
+    assert _redact_marked(text) == expected
+
+
+_LONG_LABEL = "org-" + "0123456789abcdef" * 4 + "V7EKgtdvuMD6"
+
+
+@pytest.mark.parametrize(
+    "rest", ["", "_Xk9Qw8Rt2L", ".198.51.100.7", ":fe80::1", "@example.com", "%40y+z"]
+)
+def test_a_last_label_past_its_limit_is_masked_with_the_run_it_ends_in(rest: str) -> None:
+    # #212 review: no tail of the label is left too short for the token-like pass to read.
+    assert _redact_marked(f"to ops@mail.example.{_LONG_LABEL}{rest} failed") == (
+        f"to {REDACTED_EMAIL} failed"
+    )
 
 
 @pytest.mark.parametrize(

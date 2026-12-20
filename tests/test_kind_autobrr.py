@@ -16,7 +16,7 @@ from mcparr.kinds import autobrr as ab
 from mcparr.kinds.autobrr import AUTOBRR, MAX_NESTED, REQUESTS
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestNotAllowed
-from mcparr.safety.redact import REDACTED, HeldSecrets, holding
+from mcparr.safety.redact import REDACTED, HeldSecrets, holding, shows_more
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -701,9 +701,11 @@ async def test_an_address_at_a_secret_host_is_masked_whole() -> None:
     }
     output, _ = await call(AUTOBRR, "autobrr_irc", {"/api/irc": [network]})
     [result] = output.model_dump()["networks"]
+    # The last one still reads as an address once the host is marked, so the redactor masks it
+    # as one (#212).
     assert result["errors"] == [
         "<<untrusted:autobrr.network.error>>mail [REDACTED]@[REDACTED], [REDACTED]@[REDACTED] or "
-        "[REDACTED]@[REDACTED]<</>>"
+        "[REDACTED-EMAIL]<</>>"
     ]
 
 
@@ -756,3 +758,435 @@ def test_an_address_at_a_held_value_is_masked_whole() -> None:
         [found] = ab._errors("network.error", ["mail ops@irc.example.net now"], [])
     assert "ops" not in found
     assert "[REDACTED]@[REDACTED] now" in found
+
+
+@pytest.mark.parametrize(
+    ("text", "secret", "kept", "gone"),
+    [
+        # #212: a removed value no longer splits a run the redactor masks whole.
+        ("bob1_Xk9Qw8Rt2Lp5Mn3Zz rejected", "bob", "[REDACTED] rejected", "Xk9Qw8"),
+        ("Bearer alice+bob12 rejected", "bob", "Bearer [REDACTED] rejected", "alice"),
+        ("bobby_Xk9Qw8Rt2Lp5Mn3Zz rejected", "bobby", "[REDACTED] rejected", "Xk9Qw8"),
+        # A value that starts partway into a label, and a percent-encoded "@".
+        ("mail ops@xirc.example.net failed", "irc.example.net", "[REDACTED]@[REDACTED]", "ops"),
+        ("mail ops%40irc.example.net failed", "irc.example.net", "[REDACTED][REDACTED]", "ops"),
+    ],
+)
+def test_a_removed_value_leaves_no_fragment_of_the_run_around_it(
+    text: str, secret: str, kept: str, gone: str
+) -> None:
+    [found] = ab._errors("network.error", [text], [secret])
+    assert kept in found
+    assert gone not in found
+    assert "zqmcparr" not in found
+
+
+@pytest.mark.parametrize(
+    ("text", "at"),
+    [("mail ops@xirc.example.net failed", "@"), ("mail ops%40irc.example.net failed", "")],
+)
+def test_an_address_partway_into_a_held_value_is_masked_whole(text: str, at: str) -> None:
+    # #212: the same for a held value, which is marked before the address step reads the text.
+    with holding(HeldSecrets(["irc.example.net"])):
+        [found] = ab._errors("network.error", [text], [])
+    assert "ops" not in found
+    assert f"[REDACTED]{at}[REDACTED] failed" in found
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "o" * 400_000 + "%40irc.example.net",
+        "o@" + "x" * 400_000 + "irc.example.net",
+        "o@" + "x." * 200_000 + "irc.example.net",
+        "%40" * 130_000 + "x",
+    ],
+)
+def test_long_address_runs_cost_time_linear_in_their_length(text: str) -> None:
+    # #43 and #212: the address step reads each run once, whatever the "@" or the label.
+    started = time.perf_counter()
+    ab._errors("network.error", [text], ["irc.example.net"])
+    assert time.perf_counter() - started < 1.0
+
+
+_HEX64 = "19e67263f05fe4de8a8634fc9be63f02c63818c9a88aae99fccd92f71ce69f68"
+
+
+@pytest.mark.parametrize(
+    ("text", "secrets", "held", "gone"),
+    [
+        # #212 review: a removed value's edge still ends a short value or a held one beside it.
+        ("auth adminpwirc.example.net refused", ["irc.example.net"], ["adminpw"], "adminpw"),
+        ("join bobirc.example.net refused", ["irc.example.net", "bob"], [], "bob"),
+        ("login bobhunter22 refused", ["hunter22", "bob"], [], "bob"),
+        # A hex run or an IPv6 address beside a removed value is still masked.
+        ("key hunter22" + "deadbeef0123" * 4 + " end", ["hunter22"], [], "deadbeef"),
+        ("key " + "DEADBEEF0123" * 4 + "hunter22 end", ["hunter22"], [], "DEADBEEF"),
+        ("via 2001:db8::7@x refused", ["7"], [], "2001:db8"),
+        ("addr hunter22fe80::1 end", ["hunter22"], [], "fe80"),
+        # A "%40" in a local part before a plain "@".
+        ("mail x%40y@irc.example.net failed", ["irc.example.net"], [], "x%40y"),
+        # The local part of an address that runs into another the redactor masked whole.
+        ("SASL ops@irc.example.net-alice@example.org", ["irc.example.net"], [], "ops@"),
+        ("xirc@007-user@example.com", ["007"], [], "xirc"),
+        # A value after "=" that follows a masked address.
+        ("a.b@lab.alice.example.com=ALICE-xirc", ["alice"], [], "xirc"),
+        # A Bearer value after a removed value, which runs into an "@" but no address.
+        ("auth s3cretpwBearer abc123def456ghi@; failed", ["s3cretpw"], [], "abc123def456ghi"),
+        # An address whose last label is longer than its limit is masked to the end of its run.
+        (f"to ops@s3cretpw.example.org-{_HEX64}V7EKgtdvuMD6 failed", ["s3cretpw"], [], "MD6"),
+        # The local part of an address that starts right after a removed value.
+        ("ops@xirc.example.net0b37ec5f-u_1@irc.example.net-[", ["irc.example.net"], [], "u_1"),
+        ("ops%40xirc.example.net0b37ec5f-u_1%40irc.example.net-[", ["irc.example.net"], [], "u_1"),
+        # A header right after a removed value is masked to the end of the line (round 4).
+        ("dial failed aliceCookie: sid=abc; remember=Zx81kq7Lm now", ["alice"], [], "Zx81kq7Lm"),
+        ("dial failed aliceX-Api-Key: k9X2mQ7v Zp4R8sT1 now", ["alice"], [], "Zp4R8sT1"),
+        (
+            "dial failed aliceAuthorization: Digest username=bob, response=6629fae49393a053 now",
+            ["alice"],
+            [],
+            "6629fae49393a053",
+        ),
+        # A Bearer value that ends at a removed value does not take in the next "Bearer".
+        ("failed Bearer bob/Bearer abc123tokenXYZ rejected", ["bob"], [], "abc123tokenXYZ"),
+        # Nor an address after it, which is masked whole.
+        (
+            "Bearer ab12cd34s3cretpwx-user@example.com-DAn93ybbxpYDFVEEPFrR-via now",
+            ["s3cretpw"],
+            [],
+            "DAn93ybbxpYDFVEEPFrR",
+        ),
+        # A short held value right after a removed value is still a whole word (#212 review,
+        # round 5).
+        (
+            "auth bobpw77RNQV7&!f6130ef3ops@lab.example.com failed",
+            ["bobpw77"],
+            ["rnqV7&!"],
+            "RNQV7",
+        ),
+        # A host name that a removed value ran into, or that ends at a held value's mark, is
+        # still masked (#212 review, round 6).
+        (
+            "FGLR8ICHMAGCQQSXZD8KBOfgLR8iChMagcqqSXzd8KBozA1y1eyJ7wQFFPiyd2.jbSiEvPmxa.rahFwZxPvUG",
+            ["fgLR8iChMagcqqSXzd8KBo", "kv"],
+            ["ZxPvUG", "khmjQ"],
+            "ZxPvUG",
+        ),
+        (
+            "https://caaa.example.com/announce?u=https://abc.example/abc&h2wlu.bdubzB"
+            "Xe2eNKLsDUqVz6M0FnJYHgpXe2eNKLsDUqVz6M0FnJYHgpwyslrtm.yttsr.kfja"
+            "Xe2eNKLsDUqVz6M0FnJYHgppassword = ",
+            ["Xe2eNKLsDUqVz6M0FnJYHgp", "wyslrtm.yttsr.kfj"],
+            ["wlu.bdu"],
+            "wlu.bdu",
+        ),
+        (
+            "dial tcp A-eyJW99pnrg79V.VzVVa0pdzg.eRxrdVLBROLHF.ESEKXC3y2BBOB1c2y0ycAC end",
+            ["vlbrolhf.esekx"],
+            [],
+            "VzVVa0pdzg",
+        ),
+        # The second redaction takes the passes for a mark even where the first masked every
+        # mark with the run around it (#212 review, round 6).
+        ("usenick.007= user", ["007"], [], "user"),
+        ("%40 ops@i.i=u_1%40ia.b@xi", ["i"], [], "1%40ia"),
+        # Also an address whose second label starts with "-".
+        (
+            "Bearer ab12cd34s3cretpwx-user@lab.-y.example-DAn93ybbxpYDFVEEPFrR-via now",
+            ["s3cretpw"],
+            [],
+            "DAn93",
+        ),
+        # A token right after a removed value.
+        ("auth aliceeyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.c2lnbmF0dXJl x", ["alice"], [], "c2lnbmF0"),
+        # The rest of an address chain after a masked address.
+        ("SASL ops@lab.example.org.s3cretpw%-alice@example.com failed", ["s3cretpw"], [], "alice"),
+        # A short held value glued to a domain's last label after a token: the passes for the
+        # mark read the run so that it would show, so the error is what 0.4.1 gave (#212).
+        ("eyJ7UNjgUEu.TdXvS72E.netpw01x@e.msS8h#n", ["netpw01"], ["sS8h#n"], "sS8h"),
+        ("eyJ7UNjgUEu.TdXvS72E.[REDACTED]x@e.msS8h#n", [], ["sS8h#n"], "sS8h"),
+        (
+            "b198.51.100.7c1zaz1bea933f6b9a006f019b994782d4c84fc0b7518b0fe4897bf64c33y@e.m6697",
+            ["1bea933f"],
+            ["6697"],
+            "6697",
+        ),
+    ],
+)
+def test_a_removed_value_still_ends_the_values_beside_it(
+    text: str, secrets: list[str], held: list[str], gone: str
+) -> None:
+    with holding(HeldSecrets(held)):
+        [found] = ab._errors("network.error", [text], secrets)
+    assert gone not in found
+    assert "zqmcparr" not in found
+
+
+def test_an_error_that_would_show_a_value_0_4_1_hid_is_what_0_4_1_gave() -> None:
+    # #212 review: the passes for the mark mask more of nearly every error, but where they would
+    # show a held or a network value that f2c9936 hid, the error is f2c9936's, by construction.
+    text = "eyJ7UNjgUEu.TdXvS72E.netpw01x@e.msS8h#n"
+    with holding(HeldSecrets(["sS8h#n"])):
+        found = ab._errors("network.error", [text], ["netpw01"])
+        before = ab._error_as_before("network.error", text, ["netpw01"])
+    assert found == [before]
+    # As message() gives, no error for empty text.
+    assert ab._error_as_before("network.error", "", []) is None
+    assert found == [
+        "<<untrusted:autobrr.network.error>>[REDACTED][REDACTED][REDACTED-EMAIL]#n<</>>"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "secrets", "held", "gone"),
+    [
+        # #212 review, round 8: the mark carries a glued key past the limit on a key's name.
+        (
+            "irc_network_connection_failed_sasl_plain_for_user_bob_password: hunter2",
+            ["bob"],
+            [],
+            "hunter2",
+        ),
+        # The token pass takes "Authorization" or "Cookie" in with the run before it.
+        (
+            "bbCEcV.jnQCEN%29ca08aeac149ef89277e29a3aaee102347b82e065znS0z3Authorization:znSZNS",
+            ["znS", "EcV.jnQCEN%"],
+            [],
+            "znSZNS",
+        ),
+        (
+            "4S8J4dea1d0d70ced8053158b2369013y3B22BbA4S8jzCookie:xaxyyyAxAy",
+            ["fa0b676", "4S8j"],
+            [],
+            "xaxyyyAxAy",
+        ),
+        (
+            "3K0-alfailed_-ccab3490bdcdd5788c66363d963a158f2a660486Authorization:"
+            "-4ff827a7db28370a9191b6e1773cc84-RLOCCYRUJB",
+            ["3K0"],
+            ["RLocC9yWqyrUjb"],
+            "4ff827a7db28370a9191b6e1773cc84",
+        ),
+        # The address pass takes a "Bearer" in with a domain.
+        (
+            "b@2THQ2.0.2.4Bearer 7f6f4c0b995e16fec026aedca1f2e39",
+            ["kmH6986VLW", "2THQ"],
+            [],
+            "7f6f4c0b9",
+        ),
+        # The host pass takes ".Authorization" in with a host name.
+        (
+            "5c13137166833956ad517d6a6c35d038026c73c258b2e34ae"
+            ".%xT352q6xd@cmR_.Authorization:Bearer",
+            ["%xT352q6xd@cmR_"],
+            ["sQLmaGV1vZzum"],
+            ":Bearer",
+        ),
+    ],
+)
+def test_an_error_shows_no_run_that_0_4_1_masked(
+    text: str, secrets: list[str], held: list[str], gone: str
+) -> None:
+    # Where reading the run around a removed value whole would show a run that f2c9936 masked,
+    # the error is f2c9936's.
+    with holding(HeldSecrets(held)):
+        [found] = ab._errors("network.error", [text], secrets)
+        before = ab._error_as_before("network.error", text, sorted(secrets, key=len, reverse=True))
+    assert gone not in found
+    assert found == before
+
+
+_GLUED_KEY = "opsbot_irc_example_net_registered_with_sasl_mechanism_plain_password"
+_LONG_RUN = "bob1" + "a" * 55
+
+
+@pytest.mark.parametrize(
+    ("text", "secrets", "held", "gone"),
+    [
+        # #212 review, round 9: the mark is longer than the marker f2c9936 wrote, so a glued key
+        # passes the limit on a key's name and its value would show, at any length and with
+        # spaces in it.
+        (f"{_GLUED_KEY} = Zq7 rejected", ["opsbot"], [], "Zq7"),
+        (f"{_GLUED_KEY} = 'a b c'", ["opsbot"], [], "a b c"),
+        (f"{_GLUED_KEY} = x9 x8 x7", ["opsbot"], [], "x9"),
+        (f"{_GLUED_KEY}: admin; administrator", ["opsbot"], [], "admin;"),
+        (
+            "irc.example.net_sasl_plain_mechanism_configured_for_account_bouncer_api_key = k9 x",
+            ["irc.example.net"],
+            [],
+            "k9",
+        ),
+        (f"{_LONG_RUN}password: abc", ["bob1"], [], "abc"),
+        (f"{_LONG_RUN}Cookie: abc", ["bob1"], [], "abc"),
+        (f"{_LONG_RUN}password: admin (administrator)", ["bob1"], [], "admin "),
+        # User information after a glued network value.
+        (
+            "PASS eyJnvuYWCHS3D.rYYywtqgnn.JQviFz406341f8082b3a27f8f68a389fe20470db4"
+            "irc://XD:0@h.example.com[REDACTED-EMAIL]",
+            ["406341f8082b3a27f8f68a389fe20470db4"],
+            [],
+            "XD",
+        ),
+        # And from the same lists, which the passes mask as f2c9936 did or more.
+        (
+            "login failed for xirc.example.net_0123456789abcdef0123456789abcdef0123456789"
+            "_api_token: k9z",
+            ["xirc.example.net"],
+            [],
+            "k9z",
+        ),
+        (f"{_LONG_RUN}password = abc", ["bob1"], [], "abc"),
+        (f"hunter22{'a' * 51}password = abc", [], ["hunter22"], "abc"),
+        ("dial failed: opsbot0irc://op:x!hunter2@irc.example.net:6697", ["opsbot0"], [], "hunter2"),
+        ("dial failed: opsbot0socks5://u:k$9@198.51.100.7:1080", ["opsbot0"], [], "k$9"),
+    ],
+)
+def test_an_error_shows_no_word_more_often_than_0_4_1(
+    text: str, secrets: list[str], held: list[str], gone: str
+) -> None:
+    with holding(HeldSecrets(held)):
+        [found] = ab._errors("network.error", [text], secrets)
+        before = ab._error_as_before("network.error", text, sorted(secrets, key=len, reverse=True))
+    assert gone not in found
+    field = "network.error"
+    assert not shows_more(ab._unfenced(found, field), ab._unfenced(before, field))
+
+
+@pytest.mark.parametrize(
+    ("text", "secrets", "held", "gone"),
+    [
+        # #212 review, round 10: a scheme right after a removed value starts no URL for f2c9936's
+        # pass, so its user information, punctuation only, would show; the word check reads such
+        # punctuation as a word, not as an edge.
+        ("dial 1netsecret99http://:$$!!*~@h.example.com failed", ["netsecret99"], [], "$$!!*~"),
+        ("dial 1netsecret99http://$$:!!@h.example.com failed", ["netsecret99"], [], "$$:!!"),
+        (
+            "dial tcp 7netsecret99socks5://~~:!$Pw9@h.example.com:1080 failed",
+            ["netsecret99"],
+            [],
+            "~~:!$",
+        ),
+        (
+            "\t-a%408XEj!huc8j0Qj*E&qyhttp://$$-Jsd%3Ae@h.example.com:6697bearer\t3n9,"
+            "F6RYXjPE2DhF6RYXjPE2Dh",
+            ["F6RYXjPE2Dh", "n9Tcc@8uUi", "8XEj!huc8j0Qj*E&qy"],
+            ["TATAHAM%gV3j"],
+            "$$-Jsd",
+        ),
+    ],
+)
+def test_user_information_of_punctuation_after_a_removed_value_is_masked(
+    text: str, secrets: list[str], held: list[str], gone: str
+) -> None:
+    with holding(HeldSecrets(held)):
+        [found] = ab._errors("network.error", [text], secrets)
+    assert gone not in found
+    assert "://[REDACTED]@" in found
+
+
+_HEX_AFTER_HELD = "hunter2pass0123456789abcdef0123456789abcdef\u00a9 "
+
+
+@pytest.mark.parametrize(
+    ("text", "gone"),
+    [
+        # #212 review, round 11: a value made only of punctuation makes no word, so only the
+        # count of characters sees it shown where f2c9936 masked it.
+        (f"{_HEX_AFTER_HELD}1netsecret99Cookie: ;;==;;", ";;==;;"),
+        (f"{_HEX_AFTER_HELD}1netsecret99http://-:(=)@h.example.com/", "-:(=)@"),
+        (f"{_HEX_AFTER_HELD}1netsecret99Bearer ////////==", "////////=="),
+        ("dial 1netsecret99http://:=-=:-.-@h.example.com failed", ":=-=:"),
+    ],
+)
+def test_a_credential_of_punctuation_only_that_0_4_1_masked_is_not_shown(
+    text: str, gone: str
+) -> None:
+    with holding(HeldSecrets(["hunter2pass"])):
+        [found] = ab._errors("network.error", [text], ["netsecret99"])
+        before = ab._error_as_before("network.error", text, ["netsecret99"])
+    assert gone not in found
+    assert found == before
+
+
+def test_an_empty_error_is_none_with_the_word_check() -> None:
+    assert ab._error("network.error", "", ["alice"]) is None
+
+
+def test_a_lone_surrogate_in_a_network_value_raises_nothing() -> None:
+    # #212 review, round 9: the value check builds a value's forms; one with a lone surrogate,
+    # which no encoding writes, is read as the fence cleans it.
+    for secrets in (["\ud800abc"], ["ab\udcffcd"], ["n1ck", "\udfff"]):
+        for text in ("dial \ud800abc failed", "x ab\udcffcd y", "plain text"):
+            [found] = ab._errors("network.error", [text], secrets)
+            assert "\ud800" not in found
+            assert "\udcff" not in found
+
+
+def test_a_network_value_that_0_4_1_hid_is_not_shown() -> None:
+    # #212 review, round 8: two network values glued in a percent-encoded run.
+    text = "[REDACTED]=%2BmoNisFokwHgCcyc%AFN32%2BrUrKxm"
+    found = ab._errors("network.error", [text], ["oNisFokwHgC", "FN32+rUrKxm"])
+    assert found == ["<<untrusted:autobrr.network.error>>[REDACTED]=[REDACTED]<</>>"]
+
+
+@pytest.mark.parametrize(
+    ("secrets", "held"), [(["Fy1c7H3SK", "PV", "Grg"], []), (["Fy1c7H3SK"], ["PV"])]
+)
+def test_a_short_value_shown_once_decoded_is_not_shown(secrets: list[str], held: list[str]) -> None:
+    # #212 review, round 8: "%50V" reads "PV", a network or a held value, as a word once the run
+    # before it is masked; f2c9936 left it glued to that run. No run shows that f2c9936 did not,
+    # so only the value check, on the text as written and percent-decoded, finds it.
+    text = "574b5d689c0f8975fb1e74bf562294bbd74d4PV[REDACTED]CbpV%50V+z_c%40lab."
+    with holding(HeldSecrets(held)):
+        found = ab._errors("network.error", [text], secrets)
+    assert found == [
+        "<<untrusted:autobrr.network.error>>[REDACTED][REDACTED]CbpV%50V+z_c%40lab.<</>>"
+    ]
+
+
+def test_a_value_shorter_than_4_characters_is_shown_only_as_a_word() -> None:
+    assert ab._shown("<<untrusted:autobrr.network.error>>xbobx end<</>>", ["bob"]) == set()
+    assert ab._shown("<<untrusted:autobrr.network.error>>x bob end<</>>", ["bob"]) == {"bob"}
+    assert ab._shown("<<untrusted:autobrr.network.error>>xbobox<</>>", ["bobo"]) == {"bobo"}
+
+
+def test_a_percent_encoded_value_is_shown_as_decoded() -> None:
+    assert ab._shown("<<untrusted:autobrr.network.error>>x %50V y<</>>", ["PV"]) == {"PV"}
+
+
+def test_a_percent_encoded_at_in_a_proxy_url_is_not_written_as_an_at() -> None:
+    # #212 review, round 8: the local part's "%40" is masked with it, not written as "@", so the
+    # URL's user information still ends at the "@" after it and is masked as f2c9936 masked it.
+    text = "dWznvr.198.51.100.71b12C0xcsocks5://+%40b.jfss9uF9BHoBr3kwExj7.WPwhU2F9jbnuWJHX@"
+    expected = (
+        "<<untrusted:autobrr.network.error>>dWznvr.[REDACTED-IP]b12C0xcsocks5://[REDACTED]@<</>>"
+    )
+    assert ab._errors("network.error", [text], []) == [expected]
+    assert ab._error_read_whole("network.error", text, []) == expected
+
+
+def test_an_error_the_mark_passes_mask_more_of_is_not_what_0_4_1_gave() -> None:
+    # The check above gives f2c9936's error only where that hides a value this one shows.
+    text = "dial A-eyJW99pnrg79V.VzVVa0pdzg.eRxrdVLBROLHF.ESEKXC3y2BBOB1c2y0ycAC end"
+    [found] = ab._errors("network.error", [text], ["vlbrolhf.esekx"])
+    before = ab._error_as_before("network.error", text, ["vlbrolhf.esekx"])
+    fenced = "<<untrusted:autobrr.network.error>>dial [REDACTED-HOST][REDACTED]{} end<</>>"
+    assert before == fenced.format("C3y2BBOB1c2y0ycAC")
+    assert found == fenced.format("")
+
+
+def test_the_local_part_step_masks_a_run_before_an_address_with_no_held_value() -> None:
+    # #212: the local part before an "@" and a marker is masked from the last "@" before it too,
+    # in any error, so a little more is masked than in 0.4.1 (which showed "u_1@" here).
+    found = ab._errors("network.error", ["SASL u_1@ops@example.com failed"], ["zzz9"])
+    assert found == [
+        "<<untrusted:autobrr.network.error>>SASL [REDACTED]@[REDACTED-EMAIL] failed<</>>"
+    ]
+
+
+def test_a_value_that_is_part_of_the_mark_leaves_no_mark_letters() -> None:
+    # #212 review: a network value matching letters of the held values' mark is removed before
+    # any mark is written, so it cannot cut one.
+    [found] = ab._errors("network.error", ["server irc.example.net"], ["irc.example.net", "held"])
+    assert "zqmc" not in found
+    assert "server [REDACTED]" in found
