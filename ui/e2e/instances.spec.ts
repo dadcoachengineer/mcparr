@@ -239,7 +239,7 @@ test("a withheld login is tried again only with the password, and once", async (
   fake.testDetail = "a login with this credential was rejected";
   await open(page, fake);
   const dialog = await edit(page);
-  const retry = dialog.getByRole("button", { name: "Try the login again" });
+  const retry = dialog.getByRole("button", { name: "Send one login again" });
   await expect(retry).toHaveCount(0);
   await dialog.getByRole("button", { name: "Test" }).click();
   await expect(dialog.getByText("MCParr sends it no more")).toBeVisible();
@@ -257,6 +257,28 @@ test("a withheld login is tried again only with the password, and once", async (
     [true, undefined],
     [true, PASSWORD],
   ]);
+});
+
+test("Enter pressed twice or held sends one retry", async ({ page }) => {
+  const fake = new FakeInstances();
+  fake.instances = [SAVED];
+  fake.loginWithheld = true;
+  fake.retryDelayMs = 500;
+  await open(page, fake);
+  const dialog = await edit(page);
+  await dialog.getByRole("button", { name: "Test" }).click();
+  await dialog.getByRole("button", { name: "Send one login again" }).click();
+  const input = dialog.getByLabel("Your password");
+  await input.fill(PASSWORD);
+  await input.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await expect(dialog.getByRole("status")).toHaveText("Test: ok, version 1.0");
+  const retries = fake.writes().filter((call) => call.body?.["password"] === PASSWORD);
+  expect(retries).toHaveLength(1);
+  expect(retries[0]?.body?.["retry_login"]).toBe(true);
 });
 
 test("Enter in the password prompt repeats Test, and never saves", async ({ page }) => {

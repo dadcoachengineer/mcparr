@@ -988,10 +988,14 @@ async def _test_instance(request: Request, state: WebState) -> Response:
     try:
         ws = _workspace(state)
         plan = inst.plan_test(ws, inst.parse_draft(body["instance"]), original)
+        retry_mark: int | None = None
         if retry_login:
             # Clearing a rejection sends a credential the app refused once already, so it always
-            # needs the password, even for a confirmed address (R1, #46).
+            # needs the password, even for a confirmed address (R1, #46). The mark is taken once
+            # it is checked: this retry clears no rejection stored after it, so two retries sent
+            # at once send one login.
             _confirm_with_password(request, state, body.get("password"), _RETRY_LOGIN_REASON)
+            retry_mark = state.db.login_rejection_mark()
         if plan.unbound:
             # Test sends the credential too, so it needs the same confirmation. It records no
             # binding, but a Save of the same values from this session soon after needs no second
@@ -1009,8 +1013,6 @@ async def _test_instance(request: Request, state: WebState) -> Response:
     try:
         # The values sent are held for the Test's own log lines, saved or not (#134).
         with holding_also(values.values()):
-            if retry_login:
-                _log.info("instance %s: a rejected login is tried once more", plan.instance.name)
             result = await inst.run_test(
                 plan,
                 values,
@@ -1018,7 +1020,7 @@ async def _test_instance(request: Request, state: WebState) -> Response:
                 ws.db,
                 ws.credentials,
                 state.login_locks,
-                retry_login=retry_login,
+                retry_login=retry_mark,
             )
             # The same short reason the interface shows (a status or a cause), never a URL or
             # credential.

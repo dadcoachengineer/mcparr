@@ -718,12 +718,12 @@ async def run_test(
     credential_file: CredentialFile,
     login_locks: LoginLocks,
     *,
-    retry_login: bool = False,
+    retry_login: int | None = None,
 ) -> ProbeResult:
     """Send the kind's status request (never the app's own connection test), or check files.
 
-    ``retry_login`` clears a stored rejection of this credential before its login (#46): pass it
-    only once the administrator's password has confirmed the retry."""
+    ``retry_login`` is the rejection mark taken when the administrator's password confirmed a
+    retry: the credential's rejections up to it are cleared before its login (#46)."""
     kind, instance = plan.kind, plan.instance
     if kind.request_list is not None and kind.probe is not None and instance.url is not None:
         client = ServiceClient(
@@ -734,7 +734,7 @@ async def run_test(
             max_response_bytes=kind.max_response_bytes,
             transport=transport,
             # The same stored rejections as every tool call (R1): a credential whose login was
-            # rejected is not tried again by Test either, until it changes.
+            # rejected is not tried again by Test either, until it changes or a retry is confirmed.
             login=login_gate(
                 kind, instance.name, values, db, credential_file, login_locks, retry=retry_login
             ),

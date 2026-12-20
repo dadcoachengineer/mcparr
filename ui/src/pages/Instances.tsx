@@ -59,8 +59,8 @@ interface SourceForm {
 const UNCONFIRMED = "Nothing is sent to it until you confirm its address with your password";
 const RETRY_LOGIN =
   "The app rejected a login with this credential, so MCParr sends it no more. Fix the cause " +
-  "(a wrong password, or a proxy or host check that refused it), then try once more: if it is " +
-  "rejected again, MCParr stops again.";
+  "(a wrong password, or a proxy or host check that refused it), then MCParr sends one login: " +
+  "if it is rejected again, MCParr stops again.";
 
 const SOURCE_LABELS: Record<Source, string> = {
   none: "Not set",
@@ -411,6 +411,13 @@ function InstanceEditor({
   // Enter in the password prompt repeats the action that asked for it; the Save button always
   // saves.
   function repeat(event: KeyboardEvent<HTMLInputElement>): void {
+    if (busy || event.repeat) {
+      // One press, one request: a held or doubled Enter must not send a second retry (#46).
+      if (event.key === "Enter") {
+        event.preventDefault();
+      }
+      return;
+    }
     if (event.key === "Enter" && pending !== "save") {
       event.preventDefault();
       if (pending === "retry") {
@@ -657,6 +664,7 @@ function InstanceEditor({
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
                 onKeyDown={repeat}
+                disabled={busy}
                 required
                 autoFocus
               />
@@ -676,7 +684,7 @@ function InstanceEditor({
         <div className="login-retry">
           <p className="hint">{RETRY_LOGIN}</p>
           <button type="button" disabled={busy} onClick={retryLogin}>
-            Try the login again
+            Send one login again
           </button>
         </div>
       )}

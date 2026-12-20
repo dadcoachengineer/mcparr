@@ -7,6 +7,7 @@ import dataclasses
 import io
 import json
 import logging
+import sqlite3
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -496,6 +497,10 @@ async def test_a_retry_the_password_confirms_clears_the_rejection_and_logs_in_on
         retried = await retry_login(c, ADMIN_PASSWORD)
         assert retried.status_code == 200, retried.text
         assert (retried.json()["state"], retried.json()["login_withheld"]) == ("ok", False)
+        # Wrong retry passwords count as failed logins: the sixth is refused before any check.
+        for _ in range(4):
+            assert (await retry_login(c, "fake-wrong-password-0000")).status_code == 403
+        assert (await retry_login(c, "fake-wrong-password-0000")).status_code == 429
     assert not stack.db.is_login_rejected(stack.digest())
     assert not (await stack.call("qbittorrent_transfer")).is_error
     assert stack.net.paths == [
@@ -524,6 +529,65 @@ async def test_a_retry_rejected_again_withholds_the_credential_again(tmp_path: P
         assert refused.status_code == 400
     assert "change the credential" in text(await stack.call("qbittorrent_transfer"))
     assert stack.net.paths == [LOGIN, LOGIN]
+
+
+class SlowRejectNet(Net):
+    """Rejects every login, a moment after it arrives."""
+
+    def __init__(self) -> None:
+        super().__init__(lambda _: httpx.Response(401))
+
+    async def __call__(self, request: httpx.Request) -> httpx.Response:  # type: ignore[override]
+        self.requests.append(request)
+        await anyio.sleep(0.2)
+        return httpx.Response(401)
+
+
+async def test_two_retries_at_once_send_one_login(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # #46: a double submit sends two retries, each confirmed by the password. The first clears the
+    # rejection and is rejected again; the second may clear only rejections stored before its
+    # password was checked, so the first one's fresh rejection withholds it.
+    stack = Stack(tmp_path, SlowRejectNet())
+    assert (await stack.call("qbittorrent_transfer")).is_error
+    answers: list[dict[str, Any]] = []
+    async with interface(stack) as c:
+
+        async def retry() -> None:
+            response = await retry_login(c, ADMIN_PASSWORD)
+            assert response.status_code == 200, response.text
+            answers.append(response.json())
+
+        with caplog.at_level(logging.INFO, logger="mcparr.logins"):
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(retry)
+                tg.start_soon(retry)
+    assert stack.net.paths == [LOGIN, LOGIN]
+    assert sorted("login rejected" in a["detail"] for a in answers) == [False, True]
+    assert all(a["login_withheld"] for a in answers)
+    # Only the retry that cleared a rejection says so.
+    assert [r.getMessage() for r in caplog.records if r.name == "mcparr.logins"] == [
+        "instance qbt: a rejected login is tried once more"
+    ]
+
+
+async def test_a_retry_whose_clear_fails_sends_no_login(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stack = Stack(tmp_path, Net(lambda _: httpx.Response(401)))
+    assert (await stack.call("qbittorrent_transfer")).is_error
+
+    def broken(*_: object) -> bool:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(Database, "clear_login_rejection", broken)
+    async with interface(stack) as c:
+        retried = await retry_login(c, ADMIN_PASSWORD)
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["state"] == "error"
+    assert retried.json()["login_withheld"] is True
+    assert stack.net.paths == [LOGIN]
 
 
 async def test_the_test_endpoint_and_a_tool_call_at_once_log_in_once(tmp_path: Path) -> None:

@@ -82,13 +82,53 @@ def test_login_rejection_is_keyed_by_its_hmac_whatever_the_instance_is_called(
 
 
 def test_clearing_a_rejection_frees_that_credential_under_every_name(db: Database) -> None:
+    assert db.login_rejection_mark() == 0
     db.record_login_rejection("qbt", "hmac-a")
     db.record_login_rejection("renamed", "hmac-a")
     db.record_login_rejection("qbt", "hmac-b")
-    db.clear_login_rejection("hmac-a")
+    assert db.clear_login_rejection("hmac-a", db.login_rejection_mark())
     assert not db.is_login_rejected("hmac-a")
+    assert not db.clear_login_rejection("hmac-a", db.login_rejection_mark())
     # Only that credential: another rejected one stays withheld (R1).
     assert db.is_login_rejected("hmac-b")
+
+
+def test_a_clear_spares_rejections_stored_after_its_mark(db: Database) -> None:
+    # #46: a retry clears only what was stored before its password was checked. A rejection
+    # stored again over the same row gets a new mark, and the mark never goes back, also once
+    # every row is cleared.
+    db.record_login_rejection("qbt", "hmac-a")
+    mark = db.login_rejection_mark()
+    db.record_login_rejection("qbt", "hmac-a")
+    assert not db.clear_login_rejection("hmac-a", mark)
+    assert db.is_login_rejected("hmac-a")
+    assert db.clear_login_rejection("hmac-a", db.login_rejection_mark())
+    late = db.login_rejection_mark()
+    db.record_login_rejection("qbt", "hmac-a")
+    assert db.login_rejection_mark() > late
+    assert not db.clear_login_rejection("hmac-a", late)
+    assert db.is_login_rejected("hmac-a")
+
+
+def test_a_schema_2_database_gains_the_rejection_mark(tmp_path: Path) -> None:
+    path = tmp_path / "mcparr.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        "PRAGMA journal_mode=WAL;"
+        "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+        "INSERT INTO meta VALUES ('schema_version', '2');"
+        "CREATE TABLE login_rejections (instance TEXT NOT NULL, credential_hmac TEXT NOT NULL,"
+        " time REAL NOT NULL, PRIMARY KEY (instance, credential_hmac));"
+        "INSERT INTO login_rejections VALUES ('qbt', 'hmac-a', 1.0);"
+    )
+    conn.commit()
+    conn.close()
+    db = Database(path)
+    Database(path)  # opened again: the column is added once
+    assert db.is_login_rejected("hmac-a")
+    # A row from before the mark counts as stored before any retry.
+    assert db.clear_login_rejection("hmac-a", db.login_rejection_mark())
+    assert not db.is_login_rejected("hmac-a")
 
 
 def test_a_schema_1_database_keeps_its_rejections(tmp_path: Path) -> None:

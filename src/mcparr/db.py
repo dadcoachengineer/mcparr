@@ -7,7 +7,10 @@ processes can write to it at once. It holds:
 - ``app_log``: application-log records, already passed through the R4 redactor;
 - ``login_rejections``: rejected logins, each recorded under the instance that saw it and found by
   an HMAC of the credential alone, so no process retries a login the service already rejected
-  until the credential changes, whatever the instance is called or wherever it points (R1, #166);
+  until the credential changes or the administrator confirms one retry with their password,
+  whatever the instance is called or wherever it points (R1, #166, #46). Each row's ``seq`` comes
+  from a counter in ``meta`` that only grows, so a retry clears only rejections stored before it
+  was confirmed;
 - ``bindings``: the origins the administrator has confirmed for each credential source (section 7);
 - ``admin``: the one administrator of the web interface, with an Argon2id password hash;
 - ``sessions``: web interface sessions, keyed by a SHA-256 hash of the session cookie, never the
@@ -68,6 +71,7 @@ CREATE TABLE IF NOT EXISTS login_rejections (
     instance TEXT NOT NULL,
     credential_hmac TEXT NOT NULL,
     time REAL NOT NULL,
+    seq INTEGER,
     PRIMARY KEY (instance, credential_hmac)
 );
 CREATE TABLE IF NOT EXISTS bindings (
@@ -219,6 +223,7 @@ class Database:
                 )
             elif row[0] != str(SCHEMA_VERSION):
                 raise DatabaseError("the database's schema version is not supported")
+            _add_rejection_seq(conn)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -370,20 +375,39 @@ class Database:
         return row is not None
 
     def record_login_rejection(self, instance: str, credential_hmac: str) -> None:
+        """Store a rejection with the next ``seq``, also over an older row of the same instance
+        and credential, so no retry confirmed before it can clear it (#46)."""
         with self._connect() as conn:
+            seq = _login_rejection_seq(conn) + 1
             conn.execute(
-                "INSERT INTO login_rejections (instance, credential_hmac, time) VALUES (?, ?, ?)"
-                " ON CONFLICT (instance, credential_hmac) DO UPDATE SET time = excluded.time",
-                (instance, credential_hmac, time.time()),
+                "INSERT INTO meta (key, value) VALUES (?, ?)"
+                " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                (_REJECTION_SEQ_KEY, str(seq)),
+            )
+            conn.execute(
+                "INSERT INTO login_rejections (instance, credential_hmac, time, seq)"
+                " VALUES (?, ?, ?, ?) ON CONFLICT (instance, credential_hmac)"
+                " DO UPDATE SET time = excluded.time, seq = excluded.seq",
+                (instance, credential_hmac, time.time(), seq),
             )
 
-    def clear_login_rejection(self, credential_hmac: str) -> None:
-        """Forget every rejection of this credential, under any instance (#46). Only an action
-        the administrator confirmed with their password calls this, just before one new login."""
+    def login_rejection_mark(self) -> int:
+        """The ``seq`` of the last rejection stored: a retry confirmed now may clear only the
+        rejections up to it (#46)."""
         with self._connect() as conn:
-            conn.execute(
-                "DELETE FROM login_rejections WHERE credential_hmac = ?", (credential_hmac,)
+            return _login_rejection_seq(conn)
+
+    def clear_login_rejection(self, credential_hmac: str, up_to: int) -> bool:
+        """Forget this credential's rejections stored up to the mark ``up_to``, under any instance
+        (#46), and say whether any was. Only a retry the administrator confirmed with their
+        password calls this, just before its one login. A row stored before ``seq`` was added
+        counts as 0."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "DELETE FROM login_rejections WHERE credential_hmac = ? AND COALESCE(seq, 0) <= ?",
+                (credential_hmac, up_to),
             )
+            return cursor.rowcount > 0
 
     # --- origin bindings (section 7) ------------------------------------------------------------
 
@@ -592,6 +616,22 @@ class Database:
         with self._connect() as conn:
             conn.execute("DELETE FROM activity WHERE time < ?", (current - activity_days * _DAY,))
             conn.execute("DELETE FROM app_log WHERE time < ?", (current - log_days * _DAY,))
+
+
+_REJECTION_SEQ_KEY: Final = "login_rejection_seq"
+
+
+def _login_rejection_seq(conn: sqlite3.Connection) -> int:
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (_REJECTION_SEQ_KEY,)).fetchone()
+    return int(row[0]) if row is not None else 0
+
+
+def _add_rejection_seq(conn: sqlite3.Connection) -> None:
+    """Add ``login_rejections.seq`` to a database made before it (#46). The schema version stays
+    2: an older MCParr names its columns and never reads this one."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(login_rejections)")}
+    if "seq" not in columns:
+        conn.execute("ALTER TABLE login_rejections ADD COLUMN seq INTEGER")
 
 
 def _migrate_from_1(conn: sqlite3.Connection) -> None:

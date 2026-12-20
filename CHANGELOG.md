@@ -6,9 +6,9 @@ heading to the next, as the notes of that version's GitHub Release.
 ## Unreleased
 
 - **A rejected qBittorrent login can be tried again:** a 401 from a reverse proxy or a failed
-  host check withheld the credential until you changed it. Once you've fixed the cause, **Try the
+  host check withheld the credential until you changed it. Once you've fixed the cause, **Send one
   login again** under the instance's Test result clears the rejection, with your password, and
-  sends one login. If it's rejected again, MCParr stops again
+  sends one login, even if you send it twice. If it's rejected again, MCParr stops again
   ([#46](https://github.com/dadcoachengineer/mcparr/issues/46)).
 - **Screenshots in the README:** the Instances, Tools and Activity pages of the web interface, on
   example data.

@@ -1,9 +1,10 @@
-"""A login before a service's reads, never retried once rejected (PRD rule R1).
+"""A login before a service's reads, never retried on MCParr's own once rejected (PRD rule R1).
 
 qBittorrent bans an address after repeated failed logins, so a rejected login is stored in the
 shared database, found by an HMAC of the credential alone (section 8, #166), and every process
-reads it before logging in: no login with that credential is sent again until it changes, whatever
-the instance is called or however its address is written.
+reads it before logging in: no login with that credential is sent again until it changes or the
+administrator confirms one retry with their password (#46), whatever the instance is called or
+however its address is written.
 
 A kind with a login describes it with :class:`LoginForm`; the server binds it to one instance's
 credential and to the rejection store as a :class:`LoginGate`, which a

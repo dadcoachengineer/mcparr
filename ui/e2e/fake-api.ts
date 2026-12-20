@@ -61,6 +61,8 @@ export class FakeInstances {
   testDetail = "unreachable";
   // The credential's login was rejected before; a retry the password confirms clears it (#46).
   loginWithheld = false;
+  // How long a retry's answer takes, so a test can press keys while it is in flight.
+  retryDelayMs = 0;
   rateLimited = false;
   // The draft of the last Test the password confirmed: a Save of the same draft needs no second
   // password, once (TestConfirmations in src/mcparr/web/instances.py).
@@ -72,6 +74,9 @@ export class FakeInstances {
       const path = new URL(request.url()).pathname.replace(/^.*\/api\/v1\//, "");
       const call: Call = { method: request.method(), path, body: parseBody(request) };
       this.calls.push(call);
+      if (call.body?.["retry_login"] === true && this.retryDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, this.retryDelayMs));
+      }
       const [status, body, headers] = this.answer(call);
       await route.fulfill({
         status,

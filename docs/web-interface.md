@@ -52,9 +52,10 @@ The Instances page edits `config.yaml` and the credential file for you.
   Wrong passwords count as failed logins.
 - **A rejected login is not sent again** (qBittorrent bans an address after repeated failed
   logins). If Test says a login with this credential was rejected, fix the cause first: a wrong
-  password, or a reverse proxy or a host check that refused it. Then click **Try the login again**
+  password, or a reverse proxy or a host check that refused it. Then click **Send one login again**
   under the result and give your password. MCParr forgets that credential's rejection and sends
-  one login. If the app rejects it again, MCParr stops again. A new credential needs no retry.
+  one login, also if the retry is sent twice. If the app rejects it again, MCParr stops again. A
+  new credential needs no retry.
 - **Show advanced** (remembered in the browser) lets you choose where each credential comes from:
   stored by MCParr, an environment variable, a file, or not set. The basic form shows one field per
   credential. Either way, `config.yaml` accepts every source.

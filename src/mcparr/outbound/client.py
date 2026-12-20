@@ -147,7 +147,7 @@ class LoginWithheld(ServiceError):
             kind,
             instance,
             "a login with this credential was rejected, by this or another instance; change "
-            "the credential to try again",
+            "the credential, or retry it from the instance's Test in the web interface",
         )
 
 

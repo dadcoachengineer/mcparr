@@ -375,12 +375,17 @@ def test_a_retry_clears_the_rejection_once_and_is_withheld_again_after(tmp_path:
     plain = login_gate(kind(), "main", CREDENTIALS, db, credential_file, LoginLocks())
     assert plain is not None
     assert plain.is_rejected()
-    gate = login_gate(kind(), "main", CREDENTIALS, db, credential_file, LoginLocks(), retry=True)
+    mark = db.login_rejection_mark()
+    gate = login_gate(kind(), "main", CREDENTIALS, db, credential_file, LoginLocks(), retry=mark)
     assert gate is not None
     assert not gate.is_rejected()
     assert not db.is_login_rejected(digest)
     gate.record_rejection()
     assert gate.is_rejected()
+    # Another retry confirmed at the same mark (a second click) clears nothing stored since.
+    late = login_gate(kind(), "main", CREDENTIALS, db, credential_file, LoginLocks(), retry=mark)
+    assert late is not None
+    assert late.is_rejected()
     assert is_login_withheld(kind(), CREDENTIALS, db, credential_file)
     # A kind with no login never withholds one.
     assert not is_login_withheld(kind(login=None), CREDENTIALS, db, credential_file)
