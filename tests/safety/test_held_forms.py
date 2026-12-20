@@ -14,7 +14,7 @@ from urllib.parse import quote, quote_plus
 
 import pytest
 
-from mcparr.kinds.autobrr import _errors
+from mcparr.kinds.autobrr import _error_as_before, _errors, _unfenced
 from mcparr.safety.fence import MARKUP_ESCAPES, clean_text, strip_invisible
 from mcparr.safety.redact import (
     HELD_MARK,
@@ -24,6 +24,7 @@ from mcparr.safety.redact import (
     holding,
     redact,
     scrub_held,
+    shows_more,
     trim_held,
 )
 
@@ -204,6 +205,33 @@ def test_an_autobrr_overlap_is_masked_when_the_0_4_1_bound_is_given() -> None:
     assert len(errors) == 1
     assert "irc-nick" not in errors[0].lower()
     assert errors[0].endswith(f"rejected; {REDACTED} quit<</>>")
+
+
+def test_an_overlap_fallback_never_shows_more_than_0_4_1() -> None:
+    # Masking the overlapping secret first made 0.4.1's passes read "mark@example.org" as an
+    # address, and the user information before it stopped matching: the password showed.
+    text = "user:hunter2x@fakeuser01_bot@example.org refused"
+    with holding(HeldSecrets(["fakeuser01"])):
+        [error] = _errors("network.error", [text], ["fakeuser01_bot"])
+        # 0.4.1's passes on the same secrets as _errors reads them (each also as marked).
+        secrets = sorted({"fakeuser01_bot", scrub_held("fakeuser01_bot")}, key=len, reverse=True)
+        bound = _error_as_before("network.error", text, secrets)
+    assert "hunter2x" not in error
+    assert "_bot" not in error
+    assert not shows_more(_unfenced(error, "network.error"), _unfenced(bound, "network.error"))
+    assert (
+        error == f"<<untrusted:autobrr.network.error>>user:{REDACTED}@[REDACTED-EMAIL] refused<</>>"
+    )
+
+
+def test_a_user_name_in_a_secret_read_and_not_shown_is_not_noted() -> None:
+    held = HeldSecrets(["fakeuser01"], watch=["fakeuser01"])
+    with holding(held):
+        _errors("network.error", ["connection refused"], ["fakeuser01_bot"])
+    assert held.seen == set()
+    with holding(held):
+        _errors("network.error", ["nick fakeuser01 refused"], ["fakeuser01_bot"])
+    assert held.seen == {"fakeuser01"}
 
 
 def test_a_watched_value_is_noted_when_found() -> None:

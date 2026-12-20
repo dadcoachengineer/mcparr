@@ -252,7 +252,8 @@ def _held_beside_marks(value: str) -> str:
 def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]:
     # Each secret also as it reads once a held value in it is marked, so it is still found whole;
     # not one that is only marks, which the held values already cover and a host name may hold.
-    as_marked = (scrub_held(s) for s in secrets)
+    # A secret read, not returned: a user name found in it is not noted as shown (#300).
+    as_marked = (scrub_held(s, note=False) for s in secrets)
     found_as = {*secrets, *(m for m in as_marked if m.replace(HELD_MARK, "").strip())}
     secrets = sorted(found_as, key=len, reverse=True)
     # A secret that overlaps a held value is removed with it, in one piece, as the held values
@@ -271,13 +272,27 @@ def _error(
     # whole, which masks more, but a run can carry a key or a value past the limit of a pattern
     # that masked it then, and a short held value glued in one was hidden by a pass the run no
     # longer meets: where this error shows a word more often than that one (see shows_more), or
-    # any form of a held or network value that one did not, that one is given (#212).
-    before = _error_as_before(field, value, secrets, overlapping)
+    # any form of a held or network value that one did not, it is not given (#212).
+    exact = _error_as_before(field, value, secrets)
     values = [*held_values(), *secrets]
-    words = shows_more(_unfenced(found, field), _unfenced(before, field))
-    if words or _shown(found, values) - _shown(before, values):
+    if not _looser(found, exact, field, values):
+        return found
+    # Then f2c9936's passes with a secret that overlaps a held value masked with it (#134), as
+    # long as that hides all f2c9936's own error did; else the whole error is masked.
+    if not overlapping:
+        return exact
+    before = _error_as_before(field, value, secrets, overlapping)
+    if not _looser(before, exact, field, values):
         return before
-    return found
+    return fence(KIND, field, REDACTED, max_length=MESSAGE_LENGTH)
+
+
+def _looser(error: str | None, bound: str | None, field: str, values: list[str]) -> bool:
+    """Whether ``error`` shows a word more often than ``bound`` does, or any form of one of
+    ``values`` that ``bound`` does not."""
+    if shows_more(_unfenced(error, field), _unfenced(bound, field)):
+        return True
+    return bool(_shown(error, values) - _shown(bound, values))
 
 
 def _unfenced(error: str | None, field: str) -> str:

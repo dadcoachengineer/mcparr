@@ -1890,7 +1890,7 @@ def _stored_path(value: object) -> str | None:
     """A file's path to keep, only to ask Tdarr later whether it still has the file: never
     returned, and not kept when it holds a value MCParr hides."""
     path = _file_path(value)
-    return path if path is not None and scrub_held(path) == path else None
+    return path if path is not None and scrub_held(path, note=False) == path else None
 
 
 class _NotARecord(Exception):

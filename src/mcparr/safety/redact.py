@@ -736,38 +736,48 @@ class HeldSecrets:
             self._searches[forms] = search
         return search
 
-    def _found(self, text: str, start: int = 0, end: int | None = None) -> list[tuple[int, int]]:
+    def _found(
+        self, text: str, start: int = 0, end: int | None = None, *, note: bool = True
+    ) -> list[tuple[int, int]]:
         """Where each held value in ``text[start:end]`` is, overlapping ones included, so a value
         written over the end of another is found too, and :func:`_masked` hides them together.
         The search runs in C over the forms ``text`` holds alone, so a run of one character a
         held value is made of takes one step a character, whatever the number of values (#134);
-        a lookbehind still sees the text before ``start``."""
+        a lookbehind still sees the text before ``start``. A watched value found is noted in
+        :attr:`seen`, with ``note``."""
         end = len(text) if end is None else end
         forms = self._present(text[start:end])
         if not forms:
             return []
         spans = [match.span(1) for match in self._search(forms).finditer(text, start, end)]
-        if self._watched:
+        if note and self._watched:
             for s, e in spans:
                 self.seen.update(self._watched.get(text[s:e], ()))
         return spans
 
-    def _spans(self, text: str) -> list[tuple[int, int]]:
+    def _spans(self, text: str, *, note: bool = True) -> list[tuple[int, int]]:
         """Every held value in ``text``, found as it is and with the characters a fence removes
         taken out (#167)."""
-        return [_span(at, s, e) for view, at in _views(text) for s, e in self._found(view)]
+        views = _views(text)
+        return [_span(at, s, e) for view, at in views for s, e in self._found(view, note=note)]
 
     def scrub(
-        self, text: str, marker: str = REDACTED, *, also: Iterable[re.Pattern[str]] = ()
+        self,
+        text: str,
+        marker: str = REDACTED,
+        *,
+        also: Iterable[re.Pattern[str]] = (),
+        note: bool = True,
     ) -> str:
         """``text`` with every held value replaced by ``marker``: found in ``text`` as it is, and
         in ``text`` with the characters a fence removes taken out, so such a character inside a
         value, or between two values that overlap, hides no part of either (#167). Every value
         found either way is hidden, with any that overlap it, under one marker. So is each match
-        of an ``also`` pattern that overlaps a held value, found either way (#134)."""
+        of an ``also`` pattern that overlaps a held value, found either way (#134). Without
+        ``note``, a watched value found is not noted: for text read but not returned (#300)."""
         if not self:
             return text
-        spans = self._spans(text)
+        spans = self._spans(text, note=note)
         patterns = list(also)
         if spans and patterns:
             others = [
@@ -966,13 +976,13 @@ def value_forms(value: str) -> frozenset[str]:
     return frozenset(form.lower() for form in forms)
 
 
-def scrub_held(text: str, *, also: Iterable[re.Pattern[str]] = ()) -> str:
+def scrub_held(text: str, *, also: Iterable[re.Pattern[str]] = (), note: bool = True) -> str:
     """During a tool call, ``text`` with every held value replaced by the marker: for service
     text that is rewritten (paths shortened, characters removed) before :func:`redact` sees it,
     so no rewrite can break up a value first. Each match of an ``also`` pattern that overlaps a
-    held value is replaced with it (see :meth:`HeldSecrets.scrub`)."""
+    held value is replaced with it, and ``note`` is as for :meth:`HeldSecrets.scrub`."""
     held = _HELD.get()
-    return held.scrub(text, HELD_MARK, also=also) if held is not None else text
+    return held.scrub(text, HELD_MARK, also=also, note=note) if held is not None else text
 
 
 def trim_held(text: str, *, start: bool = False, end: bool = False, least: int = 1) -> str:

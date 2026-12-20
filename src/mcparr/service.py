@@ -585,10 +585,10 @@ class McpService:
 
     def _note_user_names(self, held: HeldSecrets) -> None:
         """A warning for each instance whose user name ``held`` has found and masked in text
-        MCParr returned or logged (a tool's result or arguments, a line of its own log, another
-        held value that holds it), until the next reload (#300): a user name that is also an
-        ordinary word, or part of a container's or an image's name, is masked there too. It names
-        the instance, never the value; a short one has its own warning already."""
+        MCParr returned or logged (a tool's result or arguments, a line of its own log), until
+        the next reload (#300): a user name that is also an ordinary word, or part of a
+        container's or an image's name, is masked there too. It names the instance, never the
+        value; a short one has its own warning already."""
         for value in tuple(held.seen):
             if _short(value):
                 continue

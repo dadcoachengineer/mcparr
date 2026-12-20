@@ -74,7 +74,9 @@ heading to the next, as the notes of that version's GitHub Release.
   longer leaves its first part at the cut
   ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)).
 - **An autobrr network value that overlaps a held value is masked whole:** a nick whose end runs
-  into a held value (`irc-nick` before `fakeuser01`), in any case, no longer leaves its first part
+  into a held value (`irc-nick` before `fakeuser01`), in any case, no longer leaves its first part.
+  Where the error 0.4.1's passes give is the one returned, it masks the overlap too, unless that
+  would show something 0.4.1's error hid; then the whole error is masked
   ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)).
 - **A user name found in other text is named in a health warning:** when MCParr finds and masks an
   instance's user name in text it returns or logs (a container's or an image's name, a log line),
