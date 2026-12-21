@@ -34,6 +34,9 @@ trackers, so a few rules matter more here than in most projects. They are in
 - **Licenses.** MCParr is MIT. Nothing from GPL or AGPL projects, including the Servarr apps: not
   code, CSS, icons or artwork; such projects are a source of ideas only. Permissively licensed code
   may be reused, with its notice added to [`THIRD_PARTY_NOTICES`](THIRD_PARTY_NOTICES).
+- **Sensitive fields.** Each field an adapter returns is rated for privacy and for prompt
+  injection, and the rating sets whether it is masked, shown or fenced. See
+  [`AGENTS.md`](AGENTS.md#sensitive-fields).
 - **Grounding.** A service's endpoint, field or credential scope is confirmed from that app's
   documentation or source and cited in the per-service table in
   [`docs/services.md`](docs/services.md). If it cannot be confirmed, say so there.

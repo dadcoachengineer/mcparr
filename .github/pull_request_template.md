@@ -10,3 +10,4 @@
 - [ ] `uv run python scripts/check_hygiene.py`
 - [ ] The diff holds nothing from a real installation (addresses, hostnames, names, keys)
 - [ ] No new request that searches an indexer, contacts a tracker or writes to a service (PRD R1, R2)
+- [ ] Each new field is rated for privacy and prompt injection (AGENTS.md, Sensitive fields)

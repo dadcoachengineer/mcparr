@@ -35,3 +35,12 @@ body:
     attributes:
       label: Credentials
       description: How the app authenticates, and whether a read-only key exists. No real keys.
+  - type: textarea
+    id: sensitive
+    attributes:
+      label: Sensitive fields
+      description: >
+        For each field the tool would return: how much it tells about the person or their
+        installation (credentials, account names, addresses, file paths, tracker names), and
+        whether someone other than the operator can write it. See the Sensitive fields section
+        of AGENTS.md.
