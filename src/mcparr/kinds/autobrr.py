@@ -66,13 +66,16 @@ from mcparr.safety.redact import (
     REDACTED,
     REDACTED_EMAIL,
     REDACTED_HOST,
+    held_adds_to_before,
     held_values,
+    holding_as_before,
     mark_room,
     marked,
     redact,
     redact_as_before,
     scrub_held,
     shows_more,
+    shows_other,
     value_forms,
 )
 from mcparr.tools.registry import ToolContext, ToolItem, ToolSpec
@@ -267,6 +270,31 @@ def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]
 
 
 def _error(
+    field: str, value: str, secrets: list[str], overlapping: Sequence[re.Pattern[str]] = ()
+) -> str | None:
+    error = _error_bounded(field, value, secrets, overlapping)
+    if not held_adds_to_before(value):
+        return error
+    # f2c9936 held fewer forms of a value, and a mark where one held since stands can keep a
+    # network value glued to it from being found: the error the same steps give with those forms
+    # alone, which shows no more than f2c9936's did, bounds this one too. It is never given
+    # itself, as it shows the form; the whole error is masked instead (#134).
+    with holding_as_before():
+        bound = _error_bounded(field, value, secrets, overlapping)
+    if _shows_other(error, bound, field, [*held_values(), *secrets]):
+        return fence(KIND, field, REDACTED, max_length=MESSAGE_LENGTH)
+    return error
+
+
+def _shows_other(error: str | None, bound: str | None, field: str, values: list[str]) -> bool:
+    """Whether ``error`` shows a character, or a piece, that ``bound`` does not (see
+    shows_other), or any form of one of ``values`` that ``bound`` does not (#134)."""
+    if shows_other(_unfenced(error, field), _unfenced(bound, field)):
+        return True
+    return bool(_shown(error, values) - _shown(bound, values))
+
+
+def _error_bounded(
     field: str, value: str, secrets: list[str], overlapping: Sequence[re.Pattern[str]] = ()
 ) -> str | None:
     found = _error_read_whole(field, value, secrets, overlapping)

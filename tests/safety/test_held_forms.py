@@ -16,7 +16,14 @@ from urllib.parse import quote, quote_plus
 import pytest
 from time_limit import within
 
-from mcparr.kinds.autobrr import MAX_ERRORS, _error_as_before, _errors, _looser, _unfenced
+from mcparr.kinds.autobrr import (
+    MAX_ERRORS,
+    _error_as_before,
+    _errors,
+    _looser,
+    _shows_other,
+    _unfenced,
+)
 from mcparr.safety.fence import MARKUP_ESCAPES, clean_text, strip_invisible
 from mcparr.safety.redact import (
     HELD_MARK,
@@ -25,8 +32,10 @@ from mcparr.safety.redact import (
     cut_held,
     holding,
     redact,
+    redact_as_before,
     scrub_held,
     shows_more,
+    shows_other,
     trim_held,
 )
 
@@ -308,8 +317,9 @@ def test_an_autobrr_error_with_a_run_of_overlaps_is_read_in_linear_time() -> Non
 
 def test_a_cut_steps_back_over_a_run_of_values_in_linear_time() -> None:
     # With the hidden character taken out, each value crosses the cut the one after it made:
-    # every value of the text checked at each step back, a megabyte took about 3 s.
-    text = "x\u200b" + "ab" * (1 << 19)
+    # every value of the text checked at each step back, a megabyte took about 3 s, so these
+    # two take about 6 s.
+    text = "x\u200b" + "ab" * (1 << 20)
     with holding(HeldSecrets(["abababab"])):
         assert within(3, lambda: cut_held(text, 2048)) == "x\u200b" + HELD_MARK
 
@@ -324,3 +334,124 @@ def test_an_also_match_overlapping_a_held_value_past_a_shorter_one_is_masked() -
     held = HeldSecrets(["fakeheld01"])
     also = [re.compile("ke"), re.compile("ld01xx")]
     assert held.scrub("fakeheld01xx end", "#", also=also) == "# end"
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        ["s3cretValue99", "tValue99"],
+        ["s3cretValue99", "cretValu"],
+        ["s3cretValue99", "Value99 tail"],
+    ],
+)
+def test_a_cut_after_a_value_with_a_hidden_character_steps_back_once(values: list[str]) -> None:
+    # The value with the hidden character in it crosses the cut; one inside it ends before it.
+    text = "x" * 10 + f"s3cret{ZWSP}Value99 tail"
+    assert within(3, lambda: HeldSecrets(values).cut(text, 21)) == "x" * 10 + REDACTED
+
+
+NFD_HELD = unicodedata.normalize("NFD", "\u00c5ngstr\u00f6m7")
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        # 0.4.1 held no decomposed form: it masked the hex run, which ran into the "A" before
+        # the combining ring, and showed the rest. A mark glued to the run keeps it from that.
+        ("\u00c5ngstr\u00f6m7", "x&" + "deadbeef" * 5 + NFD_HELD),
+        # Nor a percent-encoded-twice form: it masked the address, which ended at the "%".
+        ("e\u0301clair99", "v,2001:db8::1e%25cc%2581clair99,"),
+        # And the token, which started after the "%".
+        ("\u2028sep9", "t %25e2%2580%25a8sep9eyJFV7rgn_DJ.J8PCgaV54bMvJQ.7uE2jXEiF&x=1"),
+    ],
+)
+def test_a_form_held_since_0_4_1_that_would_show_what_it_hid_masks_the_text(
+    value: str, text: str
+) -> None:
+    with holding(HeldSecrets([value])):
+        assert redact(text) == REDACTED
+        assert redact(scrub_held(text)) == REDACTED
+
+
+def test_a_form_held_since_0_4_1_is_masked_where_it_shows_nothing_more() -> None:
+    text = "login fake-user e%25cc%2581clair99 failed"
+    with holding(HeldSecrets(["e\u0301clair99"])):
+        assert redact(text) == f"login fake-user {REDACTED} failed"
+        # And 0.4.1's own redactor finds the value only in the forms it held.
+        assert redact_as_before(text) == text
+
+
+def test_a_cut_that_would_show_what_0_4_1_s_cut_hid_marks_the_text() -> None:
+    # 0.4.1 did not find the value with the hidden character, and masked the address's user
+    # part with it; found, it leaves the ":" between two markers.
+    text = "https://p@ss \u2060w0rd+\u00e9:p@ss \u2060w0rd+\u00e9@h.example/p?q=/"
+    with holding(HeldSecrets(["p@ss w0rd+\u00e9"])):
+        assert cut_held(text, 24) == HELD_MARK
+
+
+@pytest.mark.parametrize(
+    ("held", "secret", "text"),
+    [
+        (["&knwP"], "NkS", "connect irc.example.net:6697 pass=NkS\\u0026knwP refused"),
+        (
+            ["\u00c5ngstr\u00f6m7"],
+            "rmj",
+            "connect irc.example.net:6697 pass=rmj%25c3%2585ngstr%25c3%25b6m7 refused",
+        ),
+        (
+            ["\u2028sep9"],
+            "yq",
+            "connect irc.example.net:6697 pass=yq%25e2%2580%25a8sep9 refused",
+        ),
+        (
+            ["\u00c5ngstr\u00f6m7"],
+            "ke",
+            "connect irc.example.net:6697 pass=ke%25c3%2585ngstr%25c3%25b6m7 refused "
+            "&#197;ngstr&#246;m7eyJkrbyfZMoiA-60.MPpMr6DSps.",
+        ),
+        (
+            ["\u00c5ngstr\u00f6m7"],
+            "zp",
+            "connect irc.example.net:6697 pass=zp&#197;ngstr&#246;m7 refused "
+            "\u00c5ngstr\u00f6m7eyJNsQ7hNP3bQpMSr.KaNTgC5CuC_fv.hNPS&x=1",
+        ),
+    ],
+)
+def test_a_network_value_glued_to_a_form_held_since_0_4_1_is_not_shown(
+    held: list[str], secret: str, text: str
+) -> None:
+    # 0.4.1 masked the secret at the edge the form gave it; the mark is no edge, so the error
+    # would show the secret, and a token's payload too: the whole error is masked.
+    with holding(HeldSecrets(held)):
+        assert _errors("network.error", [text], [secret]) == [
+            f"<<untrusted:autobrr.network.error>>{REDACTED}<</>>"
+        ]
+
+
+def test_a_trim_that_would_show_what_0_4_1_s_trim_hid_marks_the_text() -> None:
+    # 0.4.1 left the start of the value, hidden character and all, and masked the address's user
+    # part with it; found, it leaves "u:" before the mark.
+    with holding(HeldSecrets(["p@ss w0rd+\u00e9"])):
+        assert trim_held("https://u:p@\u200bss", end=True) == HELD_MARK
+
+
+def test_shows_other_is_by_character_and_by_piece_not_by_word() -> None:
+    # A mark splitting a word shows no more of it; the same characters in another order do.
+    assert not shows_other(f"glued{REDACTED}tail", "gluedXXtail")
+    assert shows_other("ba", "ab")
+    assert shows_other("abc", "ab")
+
+
+def test_an_autobrr_error_is_bounded_by_its_text_and_by_the_values_it_shows() -> None:
+    field = "network.error"
+
+    def fenced(text: str) -> str:
+        return f"<<untrusted:autobrr.{field}>>{text}<</>>"
+
+    # A piece the bound does not show.
+    assert _shows_other(fenced("eyJhbGciOi.eyJzdWIi"), fenced(REDACTED), field, [])
+    # A network value the bound shows only inside a longer word, which hides it there.
+    assert _shows_other(fenced("pass NkS refused"), fenced("pass xNkSx refused"), field, ["NkS"])
+    assert not _shows_other(
+        fenced(f"pass {REDACTED} refused"), fenced("pass NkS refused"), field, ["NkS"]
+    )

@@ -60,6 +60,7 @@ parser. Known gaps, which structured projection (not this redactor) must cover:
 from __future__ import annotations
 
 import bisect
+import functools
 import ipaddress
 import itertools
 import json
@@ -68,9 +69,10 @@ import string
 import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from typing import Final
+from urllib.parse import quote, quote_plus
 
 from mcparr.safety.fence import (
     MARKUP_ESCAPES,
@@ -645,6 +647,26 @@ def _forms(value: str) -> set[str]:
     return {f for form in escaped for f in (form, form.upper(), form.lower()) if f}
 
 
+def _forms_as_before(value: str) -> set[str]:
+    """``value``'s forms as f2c9936 held them: as is, JSON-escaped, percent-encoded as Python
+    does, each with the fence's markup escapes, and each in upper and lower case, also once
+    cleaned. What the bound for a text is found with (see :func:`redact`) (#134)."""
+    written = {
+        form
+        for base in {value, strip_invisible(value), clean_text(value)}
+        for form in (
+            base,
+            json.dumps(base)[1:-1],
+            json.dumps(base, ensure_ascii=False)[1:-1],
+            quote(base, safe=""),
+            quote(base),
+            quote_plus(base, safe=""),
+        )
+    }
+    escaped = written | {form.translate(MARKUP_ESCAPES) for form in written}
+    return {f for form in escaped for f in (form, form.upper(), form.lower()) if f}
+
+
 _ALNUM_RUN: Final = re.compile(r"[A-Za-z0-9]+")
 
 
@@ -675,6 +697,9 @@ def _masked(text: str, spans: Iterable[tuple[int, int]], marker: str = REDACTED)
     return "".join(shown)
 
 
+# A call reads the same text several times over (found, noted, scrubbed): the last few texts'
+# views are kept, not made again each time (#134).
+@functools.lru_cache(maxsize=2)
 def _views(text: str) -> list[tuple[str, list[int] | None]]:
     """``text`` as it is, and with the characters a fence removes taken out, if it holds any,
     with where each of its characters stands in ``text``."""
@@ -719,7 +744,13 @@ class HeldSecrets:
 
     ``watch`` names values to note when found: :attr:`seen` gathers each one found (#300)."""
 
-    def __init__(self, values: Iterable[str], *, watch: Iterable[str] = ()) -> None:
+    def __init__(
+        self,
+        values: Iterable[str],
+        *,
+        watch: Iterable[str] = (),
+        forms: Callable[[str], set[str]] = _forms,
+    ) -> None:
         self.values = tuple(v for v in values if v)
         self.watch = frozenset(watch) & frozenset(self.values)
         self.seen: set[str] = set()
@@ -733,13 +764,13 @@ class HeldSecrets:
         by_key: dict[str, set[str]] = {}
         keyless: set[str] = set()
         for v in self.values:
-            forms = _forms(v)
-            for f in forms:
+            written = forms(v)
+            for f in written:
                 self._anywhere[f] = self._anywhere.get(f, False) or len(v) >= _WHOLE_WORD_BELOW
                 if v in self.watch:
                     self._watched.setdefault(f, set()).add(v)
-            key = _key(v, forms)
-            (by_key.setdefault(key, set()) if key else keyless).update(forms)
+            key = _key(v, written)
+            (by_key.setdefault(key, set()) if key else keyless).update(written)
         ordered = sorted(self._anywhere, key=lambda f: (-len(f), f))
         self._forms = tuple(ordered)
 
@@ -758,6 +789,26 @@ class HeldSecrets:
             )
         )
         self._searches: dict[tuple[str, ...], re.Pattern[str]] = {}
+        self._as_before = self if forms is _forms_as_before else None
+        self._added: frozenset[str] | None = None
+
+    @property
+    def as_before(self) -> HeldSecrets:
+        """These values, found only in the forms f2c9936 found them in: for the bound (#134)."""
+        if self._as_before is None:
+            self._as_before = HeldSecrets(self.values, forms=_forms_as_before)
+        return self._as_before
+
+    def adds_to_before(self, text: str) -> bool:
+        """Whether ``text`` holds a form of a held value that f2c9936 did not hold, as written
+        or with the characters a fence removes taken out: only such text is scrubbed otherwise
+        than it was then (#134)."""
+        if self._added is None:
+            self._added = frozenset(self._forms) - frozenset(self.as_before._forms)
+        added = self._added
+        return bool(added) and any(
+            f in added for view, _ in _views(text) for f in self._present(view)
+        )
 
     def __bool__(self) -> bool:
         return bool(self._forms)
@@ -811,8 +862,11 @@ class HeldSecrets:
     def _spans(self, text: str, *, note: bool = True) -> list[tuple[int, int]]:
         """Every held value in ``text``, found as it is and with the characters a fence removes
         taken out (#167)."""
-        views = _views(text)
-        return [_span(at, s, e) for view, at in views for s, e in self._found(view, note=note)]
+        spans: list[tuple[int, int]] = []
+        for view, at in _views(text):
+            found = self._found(view, note=note)
+            spans += found if at is None else [(at[s], at[e - 1] + 1) for s, e in found]
+        return spans
 
     def scrub(
         self,
@@ -843,10 +897,11 @@ class HeldSecrets:
             spans = _with_overlapping(spans, others)
         return _masked(text, spans, marker) if spans else text
 
-    def cut(self, text: str, limit: int, marker: str = REDACTED) -> str:
+    def cut(self, text: str, limit: int, marker: str = REDACTED, *, hidden: bool = True) -> str:
         """``text`` cut to ``limit`` characters, except that a held value the cut would split is
         replaced whole by the marker: no first part of it is left at the cut. A value is found as
-        written, and with the characters a fence removes taken out (#134)."""
+        written, and with the characters a fence removes taken out (#134); without ``hidden``,
+        only as written, as f2c9936 found it."""
         if len(text) <= limit or not self:
             return text[:limit]
         # With none of those characters, only a value that starts less than its length before
@@ -854,7 +909,7 @@ class HeldSecrets:
         # With them taken out, a value that starts before the cut starts before it there too and
         # ends less than its length after it, so that text is searched only so far.
         # What is found here is not noted (see seen): the redactor finds what is kept again.
-        views = _views(text)
+        views = _views(text) if hidden else []
         removed = sorted(
             span
             for view, at in views[1:]
@@ -908,28 +963,35 @@ class HeldSecrets:
                 at = form.find(tail, at + 1)
         return len(rest) - size if size else len(view)
 
-    def trim_start(self, text: str, *, least: int, marker: str = REDACTED) -> str:
+    def trim_start(
+        self, text: str, *, least: int, marker: str = REDACTED, hidden: bool = True
+    ) -> str:
         """``text`` with every held value removed, and a first part, ``least`` characters or
         longer, that is the end of a held value: what is left of a value when text was cut, out
         of sight, before it began. Both are found in ``text`` as it is, and with the characters
         a fence removes taken out (#134), and hidden together, so a value inside another (a user
-        name in a password) hides no part of the outer one."""
+        name in a password) hides no part of the outer one. Without ``hidden``, they are found
+        only as written, as f2c9936 found them."""
         if not self:
             return text
-        spans = self._spans(text)
-        for view, at in _views(text):
+        views = _views(text) if hidden else [(text, None)]
+        spans = [_span(at, s, e) for view, at in views for s, e in self._found(view)]
+        for view, at in views:
             if end := self._head(view, least):
                 spans.append((0, _span(at, 0, end)[1]))
         return _masked(text, spans, marker)
 
-    def trim_end(self, text: str, *, least: int, marker: str = REDACTED) -> str:
+    def trim_end(
+        self, text: str, *, least: int, marker: str = REDACTED, hidden: bool = True
+    ) -> str:
         """``text`` with every held value removed, and a last part, ``least`` characters or
         longer, that is the start of a held value: what is left of a value when text was cut,
         out of sight, after it ended. Found and hidden as :meth:`trim_start` does."""
         if not self:
             return text
-        spans = self._spans(text)
-        for view, at in _views(text):
+        views = _views(text) if hidden else [(text, None)]
+        spans = [_span(at, s, e) for view, at in views for s, e in self._found(view)]
+        for view, at in views:
             if (start := self._tail(view, least)) < len(view):
                 spans.append((_span(at, start, len(view))[0], len(text)))
         return _masked(text, spans, marker)
@@ -1038,7 +1100,10 @@ def cut_held(text: str, limit: int) -> str:
     """``text[:limit]``, for service text cut before it is redacted: during a tool call, a held
     value the cut would split is replaced whole (see :meth:`HeldSecrets.cut`)."""
     held = _HELD.get()
-    return held.cut(text, limit, HELD_MARK) if held is not None else text[:limit]
+    if held is None:
+        return text[:limit]
+    before = held.as_before.cut(text, limit, HELD_MARK, hidden=False)
+    return _bounded(held, held.cut(text, limit, HELD_MARK), before)
 
 
 def held_values() -> tuple[str, ...]:
@@ -1078,13 +1143,34 @@ def held_spans(text: str) -> list[tuple[int, int]]:
     return held.spans(text) if held is not None else []
 
 
+@contextmanager
+def holding_as_before() -> Iterator[None]:
+    """Within this block, the values held are found only in the forms f2c9936 found them in: for
+    a kind's bound, as :func:`redact_as_before` (#134)."""
+    held = _HELD.get()
+    with holding(held.as_before) if held is not None else nullcontext():
+        yield
+
+
+def held_adds_to_before(text: str) -> bool:
+    """During a tool call, whether ``text`` holds a form of a held value that f2c9936 did not
+    hold (see :meth:`HeldSecrets.adds_to_before`)."""
+    held = _HELD.get()
+    return held is not None and held.adds_to_before(text)
+
+
 def scrub_held(text: str, *, also: Iterable[re.Pattern[str]] = (), note: bool = True) -> str:
     """During a tool call, ``text`` with every held value replaced by the marker: for service
     text that is rewritten (paths shortened, characters removed) before :func:`redact` sees it,
     so no rewrite can break up a value first. Each match of an ``also`` pattern that overlaps a
     held value is replaced with it, and ``note`` is as for :meth:`HeldSecrets.scrub`."""
     held = _HELD.get()
-    return held.scrub(text, HELD_MARK, also=also, note=note) if held is not None else text
+    if held is None:
+        return text
+    scrubbed = held.scrub(text, HELD_MARK, also=also, note=note)
+    if not held.adds_to_before(text):
+        return scrubbed
+    return _bounded(held, scrubbed, held.as_before.scrub(text, HELD_MARK))
 
 
 def trim_held(text: str, *, start: bool = False, end: bool = False, least: int = 1) -> str:
@@ -1093,8 +1179,23 @@ def trim_held(text: str, *, start: bool = False, end: bool = False, least: int =
     held = _HELD.get()
     if held is None:
         return text
-    text = held.trim_start(text, least=least, marker=HELD_MARK) if start else text
-    return held.trim_end(text, least=least, marker=HELD_MARK) if end else text
+
+    def trimmed(held: HeldSecrets, *, hidden: bool) -> str:
+        cut = held.trim_start(text, least=least, marker=HELD_MARK, hidden=hidden) if start else text
+        return held.trim_end(cut, least=least, marker=HELD_MARK, hidden=hidden) if end else cut
+
+    return _bounded(held, trimmed(held, hidden=True), trimmed(held.as_before, hidden=False))
+
+
+def _bounded(held: HeldSecrets, marked: str, before: str) -> str:
+    """``marked``, service text with held values marked in it, for :func:`redact` to read later:
+    or, where it would then show more than ``before``, the same text as f2c9936 marked it, would
+    with this redactor's passes, one mark for the whole text (see :func:`redact`) (#134)."""
+    if marked == before:
+        return marked
+    with holding(held.as_before):
+        bound = redact(before)
+    return HELD_MARK if shows_other(redact(marked), bound) else marked
 
 
 def _clear_of_marks(text: str, limit: int) -> str:
@@ -1110,6 +1211,22 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     With ``keep_marks``, a held value keeps its mark (see HELD_MARK), for a kind's own pattern to
     read after this; the text must then pass :func:`redact` again, which turns it into the
     marker."""
+    shown = _redacted(text, max_length=max_length, keep_marks=keep_marks)
+    # f2c9936 held fewer forms of a value. A mark where one held since stands can keep a pass
+    # from masking the text beside it, where the form was left and that text masked: where this
+    # output shows more than the same passes give with those forms alone, which show no more than
+    # f2c9936 did (see above), the whole text is masked, never that output given, which shows the
+    # form (#134).
+    held = _HELD.get()
+    if held is None or not held.adds_to_before(text):
+        return shown
+    with holding(held.as_before):
+        bound = _redacted(text, max_length=max_length, keep_marks=keep_marks)
+    return REDACTED if shows_other(shown, bound) else shown
+
+
+def _redacted(text: str, *, max_length: int, keep_marks: bool) -> str:
+    """:func:`redact` with the held values' forms of now (#134)."""
     text = _prepared(text, max_length)
     # f2c9936's output for the same text is the bound for every text: where an output shows a
     # word, or a character, more often than that one (see shows_more), that one is given (#212).
@@ -1142,6 +1259,17 @@ def shows_more(text: str, before: str) -> bool:
     if any(count > shown[word] for word, count in _words(text).items()):
         return True
     return bool(_characters(text) - _characters(before))
+
+
+def shows_other(text: str, before: str) -> bool:
+    """Whether ``text`` shows a character more times than ``before`` does, or a piece that
+    ``before`` does not show: a run of characters between whitespace and markers (read as
+    :func:`shows_more` reads them) that is not part of ``before``. Not a word more often: a held
+    value's mark where ``before`` showed the value splits a word ``before`` shows whole, which
+    shows no more of it (#134)."""
+    if _characters(text) - _characters(before):
+        return True
+    return any(piece not in before for piece in _WORD_GAP.sub(" ", text).split())
 
 
 def _characters(text: str) -> Counter[str]:
@@ -1186,9 +1314,13 @@ def _redact_marked(text: str, *, keep_marks: bool) -> str:
 def redact_as_before(
     text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool = False
 ) -> str:
-    """:func:`redact` as it was at f2c9936, on any text: for a kind that checks its own output
-    against what that version showed (#212)."""
-    return _redact_unmarked(_prepared(text, max_length), keep_marks=keep_marks, as_before=True)
+    """:func:`redact` as it was at f2c9936, held values found in the forms it found them in: for
+    a kind that checks its own output against what that version showed (#212, #134). Text a
+    held value was already marked in, in a form f2c9936 did not hold, keeps that mark."""
+    held = _HELD.get()
+    with holding(held.as_before) if held is not None else nullcontext():
+        prepared = _prepared(text, max_length)
+    return _redact_unmarked(prepared, keep_marks=keep_marks, as_before=True)
 
 
 def _prepared(text: str, max_length: int) -> str:

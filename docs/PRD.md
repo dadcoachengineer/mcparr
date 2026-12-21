@@ -202,7 +202,9 @@ Each must be proven by a test.
   JavaScript and .NET do, in either case of hex, and twice) and markup-escaped (as the fence,
   Python, Go and .NET do), and the base64 credentials of the `Authorization: Basic` header MCParr
   sends each instance of the running configuration (not yet a Test's unsaved values or an old
-  value; #134), from every result, error and Activity entry and from each record of MCParr's own
+  value; #134; where marking a form 0.4.1 did not hold would leave text beside it that the same
+  text with 0.4.1's forms alone keeps masked, the whole text is masked instead), from every
+  result, error and Activity entry and from each record of MCParr's own
   log, written in a tool call or not (#134): its message and its exception and stack text, while the
   time, level and logger name, set by the code that logs and never text from a service, are written
   as they are (#195);

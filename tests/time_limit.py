@@ -13,12 +13,12 @@ def within[T](seconds: float, call: Callable[[], T]) -> T:
     runs in a daemon thread, which a run that never ends leaves behind."""
     context = contextvars.copy_context()
     done: list[T] = []
-    failed: list[Exception] = []
+    failed: list[BaseException] = []
 
     def run() -> None:
         try:
             done.append(context.run(call))
-        except Exception as error:  # noqa: BLE001 - raised again in the test, below
+        except BaseException as error:  # noqa: BLE001 - raised again in the test, below
             failed.append(error)
 
     thread = threading.Thread(target=run, daemon=True)

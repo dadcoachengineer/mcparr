@@ -142,9 +142,14 @@ heading to the next, as the notes of that version's GitHub Release.
   (the passes for text with no mark, or 0.4.1's own). So every word, and every character outside
   markers and whitespace, in the redactor's output and in an autobrr error appears at least as
   many times in what 0.4.1 gave for the same text, before any length cut a kind makes after
-  redacting. Each of MCParr's own markers (`[REDACTED]`, `[REDACTED-URL]`, `[REDACTED-EMAIL]`,
-  `[REDACTED-IP]` and `[REDACTED-HOST]`) and each held value's mark is read as whitespace (any
-  Unicode whitespace); a marker the app wrote itself is not
+  redacting. A held value found in a form 0.4.1 did not hold, or across a hidden character at a
+  cut, is the one exception for words: its mark can split a word 0.4.1 showed whole, the value in
+  it, into words 0.4.1 did not show on their own. Such output still shows no character more times
+  than 0.4.1's, and no run between whitespace and markers that 0.4.1's output does not hold
+  ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)). Each of MCParr's own markers
+  (`[REDACTED]`, `[REDACTED-URL]`, `[REDACTED-EMAIL]`, `[REDACTED-IP]` and `[REDACTED-HOST]`)
+  and each held value's mark is read as whitespace (any Unicode whitespace); a marker the app
+  wrote itself is not
   ([#296](https://github.com/dadcoachengineer/mcparr/issues/296)). A word is a run of characters
   between whitespace, less any of `` /:@.,;()[]<>"'=-?`{} `` at its ends, and every word left with
   any character counts, at any length (`$$!!*~` and `+` too). A character is any one that is not
@@ -181,6 +186,10 @@ heading to the next, as the notes of that version's GitHub Release.
   `HttpUtility.UrlEncode`), Go's `url.PathEscape`, `encodeURIComponent` and .NET's `UrlEncode`,
   percent-encoded twice, the quote entities of Python, Go and .NET (`&quot;`, `&#34;`, `&#39;`),
   .NET's `&#233;` for a character from 160 to 255, and Unicode's composed and decomposed forms.
+  Where the mark of such a form, glued to the text beside it, would keep a pass from masking what
+  the same text with 0.4.1's forms alone has masked (a hex run, an address, a token, an autobrr
+  network value), the whole text, or the whole error, is masked instead; so is text a kind cuts
+  or trims where the cut, now finding a value with a hidden character in it, would.
   The `Authorization: Basic` credentials MCParr sends each Calibre-Web and Uptime Kuma instance of
   the running configuration are held too, not yet a Test's unsaved values or an old value
   ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)).
