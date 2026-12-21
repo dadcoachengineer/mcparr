@@ -840,3 +840,18 @@ def test_a_tdarr_job_fallback_line_is_charged_when_no_line_0_4_1_gave_fits() -> 
         job = tdarr._bounded_job_report(name, report, 5, budget)
     assert job.lines == [masked]
     assert budget == [1]
+
+
+def test_a_name_another_held_set_notes_in_a_bound_is_its_own() -> None:
+    # A bound gathers only the names its own held values note; another set's stay with it.
+    held = HeldSecrets(["Fake&Key<1>", "alice-fake"], watch=["alice-fake"])
+    other = HeldSecrets(["bob-fake"], watch=["bob-fake"])
+
+    def make(_: HeldSecrets) -> str:
+        other.scrub("by bob-fake")
+        return "plain"
+
+    with holding(held):
+        assert bounded(held, make, REDACTED) == "plain"
+    assert held.seen == set()
+    assert other.seen == {"bob-fake"}
