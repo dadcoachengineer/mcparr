@@ -960,13 +960,16 @@ async def _call_over_http(
     arguments: Any = None,
     *,
     era: Literal["handshake", "modern"] = "handshake",
-    **headers: str,
+    forwarded: str | None = None,
 ) -> str:
-    """Call ``tool`` with ``arguments`` at /mcp from ``peer``, with ``headers`` on every request,
-    and return the tools/call response's body. A handshake-era call opens a session first; a
-    2026-07-28 one is a single POST that carries its client's details in ``_meta``."""
+    """Call ``tool`` with ``arguments`` at /mcp from ``peer``, with ``forwarded`` as
+    X-Forwarded-For on every request, and return the tools/call response's body. A handshake-era
+    call opens a session first; a 2026-07-28 one is a single POST that carries its client's details
+    in ``_meta``."""
     transport = httpx.ASGITransport(app=h.app, client=(peer, 50000))
-    sent = {**MCP_HEADERS, **h.auth(), **headers}
+    sent = {**MCP_HEADERS, **h.auth()}
+    if forwarded is not None:
+        sent["x-forwarded-for"] = forwarded
     params: dict[str, Any] = {"name": tool, "arguments": arguments or {}}
     async with httpx.AsyncClient(transport=transport, base_url="http://localhost:9797") as c:
         if era == "modern":
@@ -1008,7 +1011,7 @@ async def proxied(tmp_path: Path) -> AsyncIterator[Harness]:
 
 async def test_an_http_call_records_http_and_the_peer_address(harness: Harness) -> None:
     # #324: without trusted proxies, X-Forwarded-For is never read.
-    await _call_over_http(harness, "198.51.100.20", **{"x-forwarded-for": "203.0.113.5"})
+    await _call_over_http(harness, "198.51.100.20", forwarded="203.0.113.5")
     assert _recorded(harness) == ("http", "198.51.100.20")
 
 
@@ -1022,13 +1025,13 @@ async def test_behind_a_trusted_proxy_the_forwarded_client_is_recorded(
     proxied: Harness, era: Literal["handshake", "modern"]
 ) -> None:
     # Both protocol eras hand the call its HTTP request: a session's, or the single POST's.
-    forwarded = {"x-forwarded-for": "203.0.113.5, 192.0.2.3"}
-    await _call_over_http(proxied, "192.0.2.9", era=era, **forwarded)
+    forwarded = "203.0.113.5, 192.0.2.3"
+    await _call_over_http(proxied, "192.0.2.9", era=era, forwarded=forwarded)
     assert _recorded(proxied) == ("http", "203.0.113.5")
 
 
 async def test_an_untrusted_peer_s_forwarded_for_is_ignored(proxied: Harness) -> None:
-    await _call_over_http(proxied, "198.51.100.20", **{"x-forwarded-for": "203.0.113.5"})
+    await _call_over_http(proxied, "198.51.100.20", forwarded="203.0.113.5")
     assert _recorded(proxied) == ("http", "198.51.100.20")
 
 
@@ -1047,19 +1050,19 @@ async def test_an_untrusted_peer_s_forwarded_for_is_ignored(proxied: Harness) ->
 async def test_a_malformed_or_spoofed_forwarded_for_is_not_believed(
     proxied: Harness, forwarded: str, recorded: str
 ) -> None:
-    await _call_over_http(proxied, "192.0.2.9", **{"x-forwarded-for": forwarded})
+    await _call_over_http(proxied, "192.0.2.9", forwarded=forwarded)
     assert _recorded(proxied) == ("http", recorded)
 
 
 async def test_no_tool_returns_the_client_address(proxied: Harness) -> None:
     # #324: Activity, with the address, is shown in the web interface only.
-    forwarded = {"x-forwarded-for": "203.0.113.5"}
-    await _call_over_http(proxied, "192.0.2.9", **forwarded)
+    forwarded = "203.0.113.5"
+    await _call_over_http(proxied, "192.0.2.9", forwarded=forwarded)
     offered = {spec.name for spec in proxied.service.offered()}
     calls = {"stack_health": {}, "stack_find": {"title": "Example"}}
     assert offered == set(calls)
     for tool, arguments in calls.items():
-        text = await _call_over_http(proxied, "192.0.2.9", tool, arguments, **forwarded)
+        text = await _call_over_http(proxied, "192.0.2.9", tool, arguments, forwarded=forwarded)
         assert "203.0.113.5" not in text
         assert "192.0.2.9" not in text
     assert _recorded(proxied) == ("http", "203.0.113.5")
