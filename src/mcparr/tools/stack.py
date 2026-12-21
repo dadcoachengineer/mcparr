@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -11,7 +12,9 @@ import anyio
 
 from mcparr import __version__
 from mcparr.config import Instance
+from mcparr.files import read_in_thread
 from mcparr.health import HealthMessage
+from mcparr.installed import installed_version
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.outbound.client import LoginWithheld, ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
@@ -28,6 +31,9 @@ from mcparr.tools.registry import (
 _log = logging.getLogger("mcparr.tools.stack")
 
 PROBE_DEADLINE_SECONDS = 15.0
+INSTALL_READ_SECONDS = 2.0
+# Held while a read of the installed version runs, an abandoned one included (#315).
+_install_read = threading.Lock()
 
 type State = Literal["ok", "unreachable", "error", "not_confirmed", "disabled", "file_source"]
 
@@ -47,6 +53,7 @@ class Message(ToolItem):
 
 class StackHealth(ToolOutput):
     mcparr_version: str
+    installed_version: str | None = None
     instances: list[InstanceHealth]
     messages: list[Message]
 
@@ -70,11 +77,13 @@ class NoArguments(ToolInput):
 
 @dataclass(frozen=True)
 class StackSources:
-    """What ``stack_health`` reads besides the tool context: instances, kinds, health messages."""
+    """What ``stack_health`` reads besides the tool context: instances, kinds, health messages, and
+    the MCParr version installed on disk now."""
 
     instances: Callable[[], Sequence[Instance]]
     kinds: Mapping[str, ServiceKind]
     messages: Callable[[], list[HealthMessage]]
+    installed_version: Callable[[], str | None] = installed_version
 
 
 @dataclass(frozen=True)
@@ -131,6 +140,49 @@ async def _probe(context: ToolContext, instance: Instance, kind: ServiceKind) ->
     return InstanceHealth(**base, state=result.state, version=result.version, detail=result.detail)
 
 
+async def _installed(read: Callable[[], str | None]) -> str | None:
+    """The installed version, or None if it can't be read in time or isn't a version. The read runs
+    in a worker thread, abandoned after ``INSTALL_READ_SECONDS``, so a hung disk holds neither this
+    call nor the event loop. While a read is still running, abandoned or not, no other starts, so
+    ``stack_health`` never holds more than one of the file reads the tools share. This check never
+    fails ``stack_health`` (R6), and the value is kept to a version's form, though it is MCParr's
+    own."""
+    if not _install_read.acquire(blocking=False):
+        return None
+    # Whichever comes first frees the flag: the read when it ends, or this call if it never began.
+    claim = threading.Lock()
+
+    def guarded() -> str | None:
+        if not claim.acquire(blocking=False):
+            return None
+        try:
+            return read()
+        finally:
+            _install_read.release()
+
+    value: str | None = None
+    try:
+        with anyio.move_on_after(INSTALL_READ_SECONDS):
+            value = await read_in_thread(guarded)
+    except OSError as error:
+        _log.warning("the installed MCParr version could not be read (%s)", type(error).__name__)
+        return None
+    except Exception:  # noqa: BLE001 - an unreadable install must not hide the instances
+        _log.exception("reading the installed MCParr version failed")
+        return None
+    finally:
+        if claim.acquire(blocking=False):
+            _install_read.release()
+    return clean_version(value)
+
+
+def stale_message(running: str, installed: str) -> str:
+    return (
+        f"MCParr {running} is running, but {installed} is installed: restart MCParr, or reconnect "
+        "the MCP client that started it"
+    )
+
+
 def stack_health_tool(sources: StackSources) -> ToolSpec:
     async def run(context: ToolContext, _: NoArguments) -> StackHealth:
         instances = list(sources.instances())
@@ -149,8 +201,13 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
             )
             for m in sources.messages()
         ]
+        installed = await _installed(sources.installed_version)
+        if installed is not None and installed != __version__:
+            stale = redact(stale_message(__version__, installed))
+            messages.insert(0, Message(severity="warning", message=stale))
         return StackHealth(
             mcparr_version=__version__,
+            installed_version=installed,
             instances=[r for r in results if r is not None],
             messages=messages,
         )
@@ -159,8 +216,9 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
         name="stack_health",
         title="Stack health",
         description=(
-            "Every configured instance: reachable or not, its version, and MCParr's own health "
-            "messages. Sends each instance only its status request."
+            "Every configured instance: reachable or not, its version, MCParr's own health "
+            "messages, and whether the MCParr installed on disk is the one running. Sends each "
+            "instance only its status request."
         ),
         service="stack",
         input_model=NoArguments,
