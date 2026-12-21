@@ -327,7 +327,16 @@ def record(db: Database, n: int, **fields: Any) -> None:
 
 async def test_activity_lists_calls_newest_first(site: Site) -> None:
     record(site.db, 2)
-    record(site.db, 1, tool="stack_health", instance=None, arguments="{}", outcome="error")
+    record(
+        site.db,
+        1,
+        tool="stack_health",
+        instance=None,
+        arguments="{}",
+        outcome="error",
+        transport="http",
+        address="192.0.2.40",
+    )
     async with site.client() as c:
         body = (await c.get("/api/v1/activity")).json()
     entries = body["entries"]
@@ -342,7 +351,11 @@ async def test_activity_lists_calls_newest_first(site: Site) -> None:
         "outcome": "error",
         "duration_ms": 12,
         "result_bytes": 340,
+        "transport": "http",
+        "address": "192.0.2.40",
     }
+    # #324: a call recorded before the transport was kept reads as unknown.
+    assert (entries[1]["transport"], entries[1]["address"]) == (None, None)
     assert body["next_before"] is None
     assert body["values"] == {
         "tool": ["fakearr_status", "stack_health"],

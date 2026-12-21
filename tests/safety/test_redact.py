@@ -176,10 +176,13 @@ def test_text_with_a_held_value_shows_no_run_that_the_redactor_before_masked() -
     # #212 review, round 8: the mark lets "Bearer" take the run up to "pass", whose value
     # f2c9936 masked; where the passes for the mark would show such a run, f2c9936's output is
     # given.
-    text = "hunter22Bearer ~-bYccYbX~0/hunter22c0ffee12yxBpass=$9c!b1XX"
+    text = "hunter22Bearer ~-bYccYbX~0/hunter22c0ffee12yxBpass=*9c!b1XX"
     with holding(HeldSecrets(["hunter22"])):
         found = redact(text)
         assert found == redact_as_before(text)
+        # A "Bearer" value now goes on through "$" and "!" (#285), so with one of those after the
+        # "=" the passes for the mark mask it all.
+        assert redact(text.replace("*", "$")) == f"{REDACTED}Bearer {REDACTED}"
     assert found == f"{REDACTED}Bearer ~-bYccYbX~0/{REDACTED}={REDACTED}"
 
 
@@ -194,6 +197,8 @@ def test_text_with_a_held_value_shows_no_run_that_the_redactor_before_masked() -
         ("Zq7", "", True),
         ("k9", "x", True),
         ("x9 x8 x7", "x9 x8", True),
+        # Counted, not compared as a set: a word shown twice where it showed once (#296).
+        ("x9 x9", "x9 9x", True),
         ("-- ;", "", True),
         # Punctuation at a word's ends is not part of it (but is counted as characters).
         ("/Bearer", "Bearer x/", False),
@@ -218,6 +223,10 @@ def test_text_with_a_held_value_shows_no_run_that_the_redactor_before_masked() -
         ("[REDACTED]-[REDACTED]", "-", False),
         # Markers, a held value's mark and any Unicode whitespace separate words.
         (f"abcd{HELD_MARK}efgh", "abcd [REDACTED-EMAIL] efgh", False),
+        (f"a{REDACTED_URL}b{REDACTED_IP}c[REDACTED-HOST]d", "a b c d", False),
+        # Only MCParr's own markers: one an app wrote itself is text like any other (#296).
+        ("Authorization: [REDACTED-PW]", "Authorization: [REDACTED]", True),
+        ("x[REDACTED-PW]", "x [REDACTED-PW]", True),
         ("abc\u3000def\u00a0ghi", "ghi def abc", False),
         # A word shown more times than before.
         ("Bearer x Bearer", "Bearer x", True),
@@ -228,6 +237,156 @@ def test_shows_more_compares_every_word_and_character_and_how_often_each_shows(
     text: str, before: str, more: bool
 ) -> None:
     assert shows_more(text, before) is more
+
+
+def test_a_json_web_token_right_after_a_held_value_is_masked_whole() -> None:
+    # #284: the mark's letters were read as part of a longer word, so the token's start was no
+    # edge, and its payload and signature were left.
+    jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJlMTIz"
+    text = f"auth hunter22{jwt} end, ab1hunter22{jwt} end"
+    with holding(HeldSecrets(["hunter22"])):
+        # With the run the value ends, as the token pass masked it with the token's start.
+        assert redact(text) == f"auth {REDACTED} end, {REDACTED} end"
+        assert "c2lnbmF0dXJlMTIz" in redact_as_before(text)
+        prepared = redact_module._prepared(text, 1000)
+    # By the passes for the mark, and by those for text with no mark, which the guard may give in
+    # their place.
+    for passes in (redact_module._redact_marked, redact_module._redact_unmarked):
+        assert passes(prepared, keep_marks=False) == f"auth {REDACTED} end, {REDACTED} end"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # The passes for the mark read "http" apart from the hex run before the value, so the
+        # word "h.example.com" would show on its own (#284).
+        (
+            "id 0123456789abcdef0123456789abcdef0hunter22http://h.example.com/ "
+            "hunter22eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJlMTIz end",
+            f"id 0123456789abcdef0123456789abcdef0{REDACTED}http://h.example.com/ {REDACTED} end",
+        ),
+        # Round 9's "Bearer" shown twice, with a value through "$" after it (#285).
+        (
+            "failed Bearer bobhunter22/Bearer abc123tokenXYZ rejected, Bearer abcdef123456$rest99",
+            f"failed Bearer {REDACTED} abc123tokenXYZ rejected, Bearer {REDACTED}",
+        ),
+    ],
+)
+def test_text_whose_passes_for_the_mark_show_more_still_takes_the_fixes(
+    text: str, expected: str
+) -> None:
+    # Where the passes for the mark would show more, the passes for text with no mark are given,
+    # with the fixes since f2c9936 where those show no more than it.
+    with holding(HeldSecrets(["hunter22"])):
+        assert redact(text) == expected
+        assert redact(text) != redact_as_before(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Bearer abcdef123456!rest-of-token", f"Bearer {REDACTED}"),
+        ("Bearer abcdef123456$rest99", f"Bearer {REDACTED}"),
+        ("x Bearer abc1!def$ghi y", f"x Bearer {REDACTED} y"),
+        # Not through one that starts an address, which the email pass masks whole.
+        ("x Bearer abcdef123!ops@mail.example.com y", f"x Bearer {REDACTED}!{REDACTED_EMAIL} y"),
+        # So the output with it shows no more than f2c9936's, and the value after is masked too.
+        (
+            "x Bearer abcdef123!ops@mail.example.com y Bearer abcdef123456$rest99",
+            f"x Bearer {REDACTED}!{REDACTED_EMAIL} y Bearer {REDACTED}",
+        ),
+    ],
+)
+def test_an_unkeyed_bearer_value_goes_on_through_bang_and_dollar(text: str, expected: str) -> None:
+    # #285: the value stopped at "!" or "$", and the rest of it was left.
+    assert redact(text) == expected
+    assert _redact_marked(text) == expected
+
+
+def test_text_with_no_mark_shows_no_more_than_f2c9936_with_the_fixes_since() -> None:
+    # A "Bearer" value read on through "!" stops in an IPv6 address that f2c9936 masked whole,
+    # and the rest of it would show: f2c9936's output is given (#285).
+    text = "x Bearer abcdef123!2001:db8::1 y"
+    fixed = redact_module._redact_unmarked(text, keep_marks=False)
+    assert fixed == f"x Bearer {REDACTED}:db8::1 y"
+    assert redact(text) == redact_as_before(text) == f"x Bearer {REDACTED}!{REDACTED_IP} y"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "apikey=k = https://t.example/announce?u=https://inner.example/a&u=jsmith end",
+        "token=abc = https://t.example/announce?next=https://cdn.example/dl?id=7&u=jsmith"
+        "&p=Summer2026 end",
+    ],
+)
+def test_a_nested_tracker_url_after_a_keyed_value_is_masked_whole(text: str) -> None:
+    # #288: the value after the marker took the tracker URL's open marker in, and stopped at "&",
+    # so the rest of the nested URL showed; it now stops before it, and the URL is masked whole.
+    expected = f"{text.split('=')[0]}={REDACTED} = {REDACTED_URL} end"
+    assert redact(text) == expected
+    assert _redact_marked(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # Unquoted, with its name: the name alone would be a word f2c9936 did not show.
+        ("login ok, QBT_SID_8080=fakeSessIdValue01 set", f"login ok, {REDACTED} set"),
+        ("curl -b qbt_sid_65535:fakeSessIdValue01", f"curl -b {REDACTED}"),
+        ('QBT_SID_8080="fakeSessIdValue01"; HttpOnly', f"{REDACTED}; HttpOnly"),
+        ('{"QBT_SID_8080": "fakeSessIdValue01"}', f'{{"QBT_SID_8080": {REDACTED}}}'),
+        ("QBT_SID_8080 = fakeSessIdValue01", REDACTED),
+        # Spelled as an IGNORECASE pattern also reads it.
+        ("login ok, QBT_S\u0130D_8080=fakeSessIdValue01 set", f"login ok, {REDACTED} set"),
+        # Any key that ends in sid_ and a port-like number, qBittorrent's or not: its value.
+        ("my_sid_42 = fakeSessIdValue01", f"my_sid_42 = {REDACTED}"),
+        ("session_sid_1 = fakeSessIdValue01", f"session_sid_1 = {REDACTED}"),
+        # Six digits are past any port: f2c9936's output.
+        ("my_sid_123456 = fakeSessIdValue01", "my_sid_123456 = fakeSessIdValue01"),
+        (
+            "login ok, QBT_SID_123456=fakeSessIdValue01 set",
+            "login ok, QBT_SID_123456=fakeSessIdValue01 set",
+        ),
+    ],
+)
+def test_qbittorrent_s_session_cookie_named_for_its_port_is_masked(
+    text: str, expected: str
+) -> None:
+    # qBittorrent 5.2 names its cookie QBT_SID_ and the Web UI's port (webapplication.cpp), so
+    # the name no longer ends in "sid"; 5.1 and before named it SID.
+    assert redact(text) == expected
+    assert _redact_marked(text) == expected
+    assert redact_module._redact_marked(text, keep_marks=False) == expected
+    assert "fakeSessIdValue01" in redact_as_before(text)
+
+
+_ROOM_HEAD = "x" * 4080
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"password={_ROOM_HEAD}hunter22tail99 end",
+        f'password = "{_ROOM_HEAD}hunter22tail99" end',
+        f'{{"password": "{_ROOM_HEAD}hunter22tail99"}} end',
+        f'{{"Authorization": "{_ROOM_HEAD}hunter22tail99"}} end',
+        f"x Bearer 1{_ROOM_HEAD}hunter22tail99 end",
+    ],
+)
+def test_a_value_within_its_limit_as_written_is_masked_whole_with_a_mark_in_it(text: str) -> None:
+    # #134 item 17: within 4096 characters as written, but longer with a held value's mark in
+    # place of the value, so the end of it was left past the limit.
+    with holding(HeldSecrets(["hunter22"])):
+        found = redact(text)
+        assert "il99" in redact_as_before(text)
+        prepared = redact_module._prepared(text, 10_000)
+    assert "il99" not in found
+    assert found.endswith(" end")
+    # By the passes for the mark, and by those for text with no mark, which the guard may give in
+    # their place.
+    for passes in (redact_module._redact_marked, redact_module._redact_unmarked):
+        assert "il99" not in passes(prepared, keep_marks=False)
 
 
 def test_a_scheme_right_after_a_mark_starts_a_url_with_user_information() -> None:

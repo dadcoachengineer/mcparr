@@ -919,6 +919,12 @@ button.danger {
 .outcome-bad {
   background: var(--error);
 }
+/* Under the client's name: the transport and, over HTTP, the client's address (#324). */
+.via {
+  display: block;
+  font-size: 12px;
+  white-space: nowrap;
+}
 
 /* --- Settings --- */
 

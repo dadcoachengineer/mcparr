@@ -27,11 +27,39 @@ MCParr process that shares a data directory, the server and any `--stdio` proces
 older one stores rejected logins that a newer one's retry can't tell apart from earlier ones, and it
 takes no lease before a login, so it can log in at the same instant as a newer one.
 
-**After upgrading.** Restart or reconnect every MCP client that runs MCParr over stdio. A client
-starts its `mcparr --stdio` process once and keeps it, so until the client reconnects, that process
-answers as the release it started as: with the configuration it read then, and without any newer
-tools. Nothing in its answers says so except the version. Once the client has reconnected, call
-`stack_health` and check that its `mcparr_version` is the release you installed.
+**After upgrading.** Recreate the container (with Compose, `docker compose up -d` after changing
+the tag), or restart the server where you installed it from PyPI, and restart or reconnect every MCP
+client that runs MCParr over stdio. A client starts its `mcparr --stdio` process once and keeps it,
+so until the client reconnects, that process answers as the release it started as: with the
+configuration it read then, and without any newer tools. Then call `stack_health`, over HTTP and
+over each stdio client, and check that its `mcparr_version` is the release you installed: that is
+the check for both transports.
+
+Where MCParr is installed from PyPI and upgraded in place, as `pip install --upgrade` or `uv tool
+upgrade` does, `stack_health` also notices a process that isn't the release installed. Its
+`installed_version` is the release installed on disk now, read from MCParr's own package metadata at
+each call; when that differs from `mcparr_version`, its messages start with a warning such as
+`MCParr 0.4.1 is running, but 0.4.2 is installed`. It lists the names in the folder MCParr is
+installed in, to find its own `dist-info` folder, reads the start of that folder's `METADATA`, and
+keeps or returns nothing else; it sends nothing. `installed_version` is null, with no warning, when
+the install can't be read: during an upgrade, say, or when the read takes more than 2 seconds. It is
+null too when the install was not read on that call because another read was still running, a hung
+one or the server's own check below, since only one runs at a time (two calls at once can briefly
+see this). It is null as well after uv rebuilds a tool environment for another Python minor version,
+since the folder the running process was installed in is then gone. A container's install never
+changes under a running process, and a `uvx` run that isn't of an installed tool may run a newer
+release from another cached environment, which this check doesn't look at, so for those
+`mcparr_version` is the only check. With `uv tool install`, `uvx mcparr` runs that tool's
+environment, so a `uv tool upgrade` is seen.
+
+The server process makes the same read when it starts and every 10 minutes after, and when the two
+differ it shows the same warning among its health messages, on the web interface's System and Status
+pages (#319). The warning goes when a later check finds the two match, or can't read the install,
+which is unknown rather than stale. A read made while another is still running, the server's or a
+`stack_health` call's, is skipped and leaves the warning as it was; meanwhile `stack_health` shows
+the warning the server last set. Since `stack_health` reads at each call and the server every 10
+minutes, System can lag a `stack_health` answer by up to 10 minutes. A `mcparr --stdio` process has
+no web interface and makes no such read of its own; its `stack_health` reads at each call.
 
 **What's in it.** The image runs `mcparr` as user `10001`, not root, on the official
 `python:3.13-slim` base. It keeps its data in the volume `/config`, listens on every IPv4 address of
@@ -114,8 +142,9 @@ An origin is the scheme, name and port the browser uses. Behind a reverse proxy 
 comma-separated lists, and they win over the file.
 
 Behind a reverse proxy, also list the proxy in `server.trusted_proxies`, so failed logins are
-counted per client rather than all at the proxy's address. See
-[the web interface](web-interface.md#signing-in).
+counted per client rather than all at the proxy's address, and Activity shows each MCP client's own
+address. See [the web interface](web-interface.md#signing-in) and
+[MCP over HTTP](#mcp-over-http).
 
 ## The listening address
 
@@ -162,7 +191,8 @@ MCParr keeps all its state in one data directory: `--data-dir`, else `$MCPARR_DA
 - `credentials.json`, mode `0600`, which holds the stored credentials and the per-install secret.
   It's created at the first start. If it goes missing after that, MCParr refuses to start rather
   than make a new one.
-- `mcparr.db`, the database: the activity log, MCParr's own log, and what a tool keeps between
+- `mcparr.db`, the database: the activity log (with each MCP over HTTP call's client address),
+  MCParr's own log, and what a tool keeps between
   calls (`tdarr_missing_video`'s judged files). A tool's kept data is dropped with its instance at
   the hourly prune, or under `mcparr --stdio` alone, at the next start.
 
@@ -181,3 +211,14 @@ MCParr keeps all its state in one data directory: `--data-dir`, else `$MCPARR_DA
 The HTTP transport is off by default. Switch it on in Settings, General, or set
 `server.http_transport.enabled: true` in `config.yaml` and run `mcparr token`. Clients then send
 `Authorization: Bearer <token>` to `/mcp`.
+
+**Behind a reverse proxy.** `server.trusted_proxies` is used in three places, all on MCParr's one
+port: the web interface's failed-login count, its per-client limit on Test (on the Instances and
+Logging pages), and the client address that Activity records for each call to `/mcp` (#324). It
+changes no access control: the Host and Origin allowlists and the bearer token still decide who
+reaches `/mcp`, and a listed proxy gets no more than any other client. MCParr reads
+`X-Forwarded-For` only when the direct peer is a listed proxy, and then takes the nearest address in
+it that isn't itself a listed proxy. Otherwise it records the peer's own address, so a client can't
+forge the header. A hop that isn't a bare address, such as one with a port, stops the walk, so
+Activity then shows the proxy's address. To check the setting, make a call through the proxy and
+open the Activity page: it should show `http` and the client's address, not the proxy's.

@@ -53,6 +53,32 @@ limit is fixed. Recyclarr's own ``LogJanitorSettings.MaxFiles`` defaults to 20, 
 ``.debug.log`` and ``.verbose.log`` files together, so ten debug logs (``LogJanitorSettings.cs``
 at v9.1.0); with a larger setting, the older syncs are not read.
 
+A v9 server keeps writing to its log between jobs: framework records for each health check (its
+image's ``Dockerfile`` sets a ``HEALTHCHECK``, which Docker runs every 30 seconds by default; the
+debug log takes the framework's DBG records, ``ServerLoggingRegistration.cs`` and
+``ServerLogger.cs``) and, at DBG, each request to Sonarr or Radarr and its response
+(``HttpLoggingHandler.cs``). So a job's records can lie far before the end. When a server log's end
+holds no job's end, the log is searched back for the last line that ends a job, up to
+:data:`SCAN_BYTES` of logs in all and for :data:`SCAN_SECONDS`, and every record that starts in the
+:data:`TAIL_BYTES` before that line, and :data:`TAIL_BYTES` from it, are read as the end would be.
+A log's end read is shorter than :data:`TAIL_BYTES` when less of :data:`SCAN_BYTES` is left. If
+none is found within that bound and the log goes back further, the log shrinks while it is read,
+or the records around a line found back are not a sync, the last sync is unknown
+(``unknown_reason``): no older log's sync is reported as the last one (#298, #303). An
+older server log is read only when the newer ones were searched to their start and hold no job's
+end. When a server log's last sync is unknown, the run logs are not read either: the server's sync
+could be later than any of them.
+
+A v7 or v8 run's log is searched back the same way, within the same bound, for its last
+``Processing`` record (``CompositeSyncPipeline.cs`` at v7.4.0, unscoped at DBG;
+``InstanceSyncProcessor.cs`` at v8.8.1, scoped at INF), when its end holds none: a long run logs
+each request to Sonarr or Radarr and its response at DBG (``FlurlLoggingEventHandlers.cs`` at
+v7.4.0, ``HttpLoggingHandler.cs`` at v8.8.1). The records around that record are read the same way,
+with the end; the records between those and the end, if any, are not read, and their length is
+reported (``skipped_bytes``, with the end read's first line, which it cuts). If no ``Processing``
+record is found within the bound and the log goes back further, the last sync is unknown; an older
+run's log is read only when the newer ones were searched to their start and hold none (#305).
+
 A v9 job's problems are the WRN, ERR and FTL records scoped with its instances' names; every
 unscoped ``Unexpected sync fault <ref>`` and ``Unexpected sync runner fault <ref>`` record from the
 end of the job before to its end (``ServerSyncFaultReporter.cs``, ``SyncJobRunner.cs`` and
@@ -68,7 +94,8 @@ before ``Processing``, so a scoped record means ``Processing`` was cut off). A j
 no job line has no results, so no such instance is listed for it, but its faults count. A job
 that "could not be queued" (``SyncJobLauncher``) is not read as ending a job.
 
-The end read is :data:`TAIL_BYTES` long, so it can begin in the middle of a job. Then the records
+The end read (or the read before a job's end) is :data:`TAIL_BYTES` long, so it can begin in the
+middle of a job. Then the records
 before it are missing: an instance whose ``Processing`` record was cut is not reported, its
 scoped records in the tail are not attributed to it, and ``started`` is the time of the first
 ``Processing`` record the tail holds. One case can't be told apart: when the tail begins after
@@ -79,8 +106,10 @@ and not completed, with no counts.
 from __future__ import annotations
 
 import datetime as dt
+import os
 import re
-from collections.abc import Iterable
+import time
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Final, Literal
@@ -88,7 +117,13 @@ from typing import Annotated, Final, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from mcparr.config import KindSchema
-from mcparr.files import FileReadsStuckError, file_names, read_in_thread, read_tail
+from mcparr.files import (
+    FileReadsStuckError,
+    file_names,
+    read_at,
+    read_in_thread,
+    regular_file,
+)
 from mcparr.kinds.base import Folder, ServiceKind
 from mcparr.kinds.common import InstanceInput, choose_instance, text, word
 from mcparr.kinds.logtext import lines
@@ -96,6 +131,13 @@ from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, 
 
 KIND: Final = "recyclarr"
 TAIL_BYTES: Final = 2 * 1024 * 1024
+# How much of the logs, server and run logs together, is searched for a sync from their ends, end
+# reads included, in all: about ten days of a v9 server's health-check and request records (#298,
+# #305).
+SCAN_BYTES: Final = 32 * 1024 * 1024
+# How long the logs, server and run logs together, are searched back past their end reads in all
+# before the last sync is unknown.
+SCAN_SECONDS: Final = 20.0
 MAX_ENTRIES: Final = 1000
 MAX_FILES: Final = 10  # fixed: half of LogJanitorSettings.MaxFiles' default of 20 (see above)
 MAX_INSTANCES: Final = 20
@@ -104,6 +146,7 @@ MAX_PROBLEMS: Final = 10
 type Source = Literal["server", "cli"]
 type Ended = Literal["completed", "fatal", "interrupted", "timed_out", "canceled", "faulted"]
 type Level = Literal["warning", "error", "fatal"]
+type Unknown = Literal["bound", "changed", "unreadable"]
 _LEVELS: Final[dict[str, Level]] = {"WRN": "warning", "ERR": "error", "FTL": "fatal"}
 _RANK: Final[dict[Level, int]] = {"fatal": 0, "error": 1, "warning": 2}
 
@@ -137,8 +180,28 @@ _UNFINISHED: Final[tuple[tuple[re.Pattern[str], Ended], ...]] = (
     (re.compile(rf"Sync job {_GUID} was canceled \({_REFERENCE}\){_EXCEPTION}"), "canceled"),
     (re.compile(rf"Unexpected sync job fault {_REFERENCE}{_EXCEPTION}"), "faulted"),
 )
+# A line that ends a job, as bytes, to search a server log back for one without decoding it: the
+# line feed before it, then a record whose message is one :func:`_job_end` reads. A line is read
+# at most _END_LINE bytes past its start: longer than such a record up to its exception's message,
+# and than any Processing record (247 characters at most, each of at most 4 bytes in UTF-8).
+_END_LINE: Final = 1024
+_END_RECORD: Final = re.compile(
+    rb"\n\["
+    + f"{_DATE} {_CLOCK} {_LEVEL}".encode()
+    + rb"\] (?:"
+    + b"|".join(p.pattern.encode() for p in (_JOB, *(u for u, _ in _UNFINISHED)))
+    + rb")\r?(?=\n|\Z)"
+)
 _PROCESSING: Final = re.compile(
     r"(?:(?P<scope>.{1,100}?): )?Processing (?P<service>Sonarr|Radarr) server (?P<name>.{1,100})"
+)
+# A v7 or v8 run's Processing record, as bytes, to search its log back for one: its scope and
+# name have at most 100 characters, so at most 400 bytes. A line it matches is then read whole
+# with _PROCESSING (:func:`_is_processing`).
+_CLI_PROCESSING: Final = re.compile(
+    rb"\n\["
+    + f"{_CLOCK} {_LEVEL}".encode()
+    + rb"\] (?:[^\n]{1,400}?: )?Processing (?:Sonarr|Radarr) server "
 )
 _COMPLETED: Final = re.compile(r"Completed at .{1,60}")
 _COUNTS: Final = (
@@ -212,12 +275,12 @@ def _server_lines(content: bytes, cut: bool) -> list[_Line]:
     return out
 
 
-def _cli_lines(content: bytes, cut: bool, began: dt.datetime) -> list[_Line]:
+def _cli_lines(raw: list[str], began: dt.datetime) -> list[_Line]:
     """Records with no date get the file's: a time earlier than the last one is the next day. A
     record past the last day a date can hold (a log named for 9999-12-31) ends the reading."""
     out = []
     day, last = began.date(), began.time()
-    for line in lines(content, cut):
+    for line in raw:
         if (m := _CLI_LINE.fullmatch(line.removesuffix("\r"))) is None:
             continue
         clock = dt.time.fromisoformat(m.group(1))
@@ -274,20 +337,56 @@ class Sync(ToolItem):
     errors: int
     problems: list[Problem] = Field(description="Its errors first, then its warnings, as logged")
     more_problems: bool
+    skipped_bytes: int = Field(
+        default=0,
+        description="cli: bytes of a long run's log that were not read, between the part read "
+        "around its last Processing record and the first whole line of the end read: counts and "
+        "problems there are not counted. 0 if none",
+    )
+
+
+_WHY_UNKNOWN: Final[Mapping[Unknown, str]] = {
+    "bound": "a log goes back further than the part of it searched, with no sync in that part",
+    "changed": "a log changed while it was read",
+    "unreadable": "a log could not be read back to its last sync",
+}
 
 
 class LastRun(ToolOutput):
     instance: str
-    last_sync: Sync | None = Field(description="The sync that finished last, or null")
+    last_sync: Sync | None = Field(
+        description="The sync that finished last, or null: none found, or not known "
+        "(last_sync_known false)"
+    )
+    last_sync_known: bool = Field(
+        description="False if a log's last sync could not be found (unknown_reason says why): "
+        "last_sync is null and no older log's sync is reported, since the sync not found could "
+        "be the last one"
+    )
+    unknown_reason: Unknown | None = Field(
+        default=None,
+        description="Why the last sync is not known, or null if it is. bound: a log was searched "
+        "back as far as MCParr searches (32 MiB of logs, 20 seconds) with no sync found, and it "
+        "goes back further. changed: a log shrank while it was read. unreadable: the record found "
+        "back (a job's end, or a run's last Processing record) was found, but the records "
+        "around it could not be read as a sync",
+    )
     files_read: int
+    searched_bytes: int = Field(description="How much of the logs read was searched for a sync")
 
     def text(self) -> str:
+        if (why := self.unknown_reason) is not None:
+            return (
+                f"{KIND} {self.instance}: last sync unknown: {_WHY_UNKNOWN[why]} "
+                f"({self.searched_bytes} bytes of logs searched in all)"
+            )
         if (sync := self.last_sync) is None:
             return f"{KIND} {self.instance}: no sync found in its newest logs"
         state = f"status {sync.status}" if sync.status else f"ended {sync.ended or 'unknown'}"
         out = [
             f"{KIND} {self.instance}: last sync finished {sync.finished} ({state}); "
             f"{sync.warnings} warnings, {sync.errors} errors"
+            + (f"; {sync.skipped_bytes} bytes of its log not read" if sync.skipped_bytes else "")
         ]
         for i in sync.instances:
             out.append(
@@ -312,6 +411,14 @@ class _Instance:
     errors: int = 0
 
 
+def _processes(message: str) -> re.Match[str] | None:
+    """A ``Processing`` record's match: unscoped (v7 to v8.3) or scoped with its own name."""
+    processing = _PROCESSING.fullmatch(message)
+    if processing is None or processing.group("scope") not in (None, processing.group("name")):
+        return None
+    return processing
+
+
 def _instances(records: list[_Line]) -> dict[str, _Instance]:
     """Each instance's records: those scoped with its name, and (v7) the unscoped records after
     its unscoped ``Processing`` record."""
@@ -319,8 +426,7 @@ def _instances(records: list[_Line]) -> dict[str, _Instance]:
     sizes: list[int] = []
     current: _Instance | None = None
     for record in records:
-        processing = _PROCESSING.fullmatch(record.message)
-        if processing is not None and processing.group("scope") in (None, processing.group("name")):
+        if (processing := _processes(record.message)) is not None:
             name = processing.group("name")
             service: Literal["sonarr", "radarr"] = (
                 "sonarr" if processing.group("service") == "Sonarr" else "radarr"
@@ -584,7 +690,12 @@ def _scopes(records: list[_Line]) -> set[str]:
 
 def parse_cli(content: bytes, cut: bool, began: dt.datetime) -> Sync | None:
     """The sync in a part of a v7 or v8 run's log, or None if the run was no sync."""
-    records = _cli_lines(content, cut, began)
+    return _cli_sync(lines(content, cut), began, 0)
+
+
+def _cli_sync(raw: list[str], began: dt.datetime, skipped: int) -> Sync | None:
+    """The sync in lines of a v7 or v8 run's log, ``skipped`` bytes of it not read among them."""
+    records = _cli_lines(raw, began)
     instances = _instances(records)
     if not instances:
         return None
@@ -597,7 +708,8 @@ def parse_cli(content: bytes, cut: bool, began: dt.datetime) -> Sync | None:
         ),
         None,
     )
-    return _sync("cli", began.isoformat(), records[-1].time, None, ended, instances, records)
+    sync = _sync("cli", began.isoformat(), records[-1].time, None, ended, instances, records)
+    return sync.model_copy(update={"skipped_bytes": skipped}) if skipped else sync
 
 
 def _began(matched: re.Match[str]) -> dt.datetime | None:
@@ -631,44 +743,172 @@ def _newest(instance: str, folder: Path, pattern: re.Pattern[str]) -> list[tuple
     return sorted(dated, key=lambda d: d[1], reverse=True)[:MAX_FILES]
 
 
-def _read(instance: str, folder: Path, name: str) -> tuple[bytes, bool]:
-    try:
-        return read_tail(folder / name, TAIL_BYTES)
-    except OSError as error:
-        raise _unreadable(instance, error) from None
+def _last_line(
+    fd: int,
+    start: int,
+    floor: int,
+    stop: float,
+    wanted: re.Pattern[bytes],
+    accept: Callable[[bytes], bool] | None,
+) -> tuple[int | None, int, bool]:
+    """Where the last line before a log's end read that ``wanted`` matches (and ``accept`` takes,
+    if given) starts, how far back the log was searched, and whether it shrank: from ``start``,
+    where the end read began (cutting the line there), down to ``floor``, in parts of
+    :data:`TAIL_BYTES`, until the monotonic time ``stop``. A part read short means the log shrank
+    while it was searched (#303): the search stops before that part.
+
+    One part and the start of the line after it are held at a time, and each line is matched once,
+    so the time is linear in the bytes searched (#52).
+    """
+    high, low = start + 1, start  # a line that starts at the end read's first byte is cut from it
+    while low > floor and time.monotonic() < stop:
+        low = max(floor, high - TAIL_BYTES)
+        # The line feed before the part (data[0], one put there at the file's start) and
+        # _END_LINE bytes past it: data[i] is the byte at low - 1 + i.
+        data = (
+            read_at(fd, low - 1, high - low + 1 + _END_LINE)
+            if low > 0
+            else b"\n" + read_at(fd, 0, high + _END_LINE)
+        )
+        if len(data) < high - low + 1:
+            return None, min(high, start), True  # the end read was searched whole
+        starts: list[int] = []
+        for matched in wanted.finditer(data):
+            if matched.start() >= high - low:  # a line of the part searched before
+                break
+            starts.append(matched.start())
+        for at in reversed(starts):
+            if accept is None or accept(data[at + 1 : at + 1 + _END_LINE].split(b"\n", 1)[0]):
+                return low + at, low, False
+        high = low
+    return None, low, False
 
 
-def find(instance: str, logs: Path) -> tuple[Sync | None, int]:
-    """The sync that finished last in the newest logs of both layouts, and how many were read."""
+def _is_processing(line: bytes) -> bool:
+    """Whether a line of a v7 or v8 run's log is an instance's ``Processing`` record."""
+    record = _CLI_LINE.fullmatch(line.decode("utf-8", errors="replace").removesuffix("\r"))
+    return record is not None and _processes(record.group(3)) is not None
+
+
+def _whole_lines(part: bytes, at: int) -> bytes:
+    """A part read from a log without its last line, which may be cut (and a cut line could read
+    as another record), unless that line starts at ``at``, the line it was read for."""
+    end = part.rfind(b"\n")
+    return part[: end + 1] if end > at else part
+
+
+def _log(
+    path: Path, source: Source, began: dt.datetime, budget: int, stop: float
+) -> tuple[Sync | None, int, Unknown | None]:
+    """The last sync in a log, how much of it was searched, and why the last sync is not known,
+    if it is not: ``bound`` when no sync was found before ``budget`` bytes or ``stop`` and the log
+    goes back further, so an earlier one, which could be the last sync, was not read (#298, #305);
+    ``changed`` when the log shrank while it was read (#303), with none of the end read counted as
+    searched if it shrank then; ``unreadable`` when the line found back (a job's end, or a run's
+    last ``Processing`` record) was found but the records read around it are not a sync (#303).
+
+    The end (:data:`TAIL_BYTES`) is read first. If it holds no sync, the log is searched back, and
+    every record that starts in the :data:`TAIL_BYTES` before the line found, and
+    :data:`TAIL_BYTES` from it, are read:
+
+    - a v9 server log for the last line that ends a job; those are read as the end would be.
+    - a v7 or v8 run's log, one run, for its last ``Processing`` record; those are read with the
+      end, and the bytes between those and the end's first whole line, if any, are not read
+      (``skipped_bytes``).
+
+    Raises OSError.
+    """
+    server = source == "server"
+    with regular_file(path) as fd:
+        size = os.fstat(fd).st_size
+        floor = max(0, size - budget)
+        start = max(floor, size - TAIL_BYTES)
+        tail = read_at(fd, start, size - start)
+        if len(tail) < size - start:  # the log shrank since its size was read
+            return None, 0, "changed"  # none of it was searched
+        sync = parse_server(tail, start > 0) if server else parse_cli(tail, start > 0, began)
+        if sync is not None or start == 0:
+            return sync, size - start, None
+        if start == floor:
+            return None, size - start, "bound"
+        at, low, shrank = (
+            _last_line(fd, start, floor, stop, _END_RECORD, None)
+            if server
+            else _last_line(fd, start, floor, stop, _CLI_PROCESSING, _is_processing)
+        )
+        if shrank:
+            return None, size - low, "changed"
+        if at is None:
+            return None, size - low, None if low == 0 else "bound"
+        # Every record that starts in the TAIL_BYTES before the line: one byte more is read, the
+        # line feed that tells whether a record starts there.
+        before = max(0, at - TAIL_BYTES - 1)
+        # A run's part ends where its end read begins, if it reaches that far.
+        joined = not server and at + TAIL_BYTES >= start
+        end = start if joined else min(at + TAIL_BYTES, size)
+        raw = read_at(fd, before, end - before)
+        if len(raw) < end - before:  # the log shrank
+            return None, size - low, "changed"
+        if server:
+            sync = parse_server(_whole_lines(raw, at - before), before > 0)
+        elif joined:
+            sync = parse_cli(raw + tail, before > 0, began)
+        else:
+            part = _whole_lines(raw, at - before)
+            # Up to where the end read's records begin: its first line is cut, and left out.
+            first = tail.find(b"\n") + 1 or len(tail)
+            skipped = start + first - before - len(part)
+            sync = _cli_sync(lines(part, before > 0) + lines(tail, True), began, skipped)
+        return sync, size - low, None if sync is not None else "unreadable"
+
+
+def find(instance: str, logs: Path) -> tuple[Sync | None, int, int, Unknown | None]:
+    """The sync that finished last in the newest logs of both layouts, how many logs were read,
+    how many bytes of them were searched, and why the last sync is not known, if it is not (see
+    :func:`_log`): then no sync is returned, and no later log is read."""
     try:
         file_names(logs, MAX_ENTRIES)  # the folder itself must be there, a folder, and readable
     except OSError as error:
         raise _unreadable(instance, error) from None
+    stop = time.monotonic() + SCAN_SECONDS
     found: list[Sync] = []
-    read = 0
-    for folder, pattern in ((logs / "server", _SERVER_FILE), (logs / "cli", _CLI_FILE)):
+    read = searched = 0
+    layouts: tuple[tuple[Path, re.Pattern[str], Source], ...] = (
+        (logs / "server", _SERVER_FILE, "server"),
+        (logs / "cli", _CLI_FILE, "cli"),
+    )
+    for folder, pattern, source in layouts:
         for name, began in _newest(instance, folder, pattern):
-            content, cut = _read(instance, folder, name)
             read += 1
-            sync = (
-                parse_server(content, cut)
-                if pattern is _SERVER_FILE
-                else parse_cli(content, cut, began)
-            )
+            budget = SCAN_BYTES - searched
+            try:
+                sync, length, unknown = _log(folder / name, source, began, budget, stop)
+            except OSError as error:
+                raise _unreadable(instance, error) from None
+            searched += length
+            if unknown is not None:
+                return None, read, searched, unknown
             if sync is not None:
                 found.append(sync)
                 break
-    return max(found, key=lambda s: s.finished, default=None), read
+    return max(found, key=lambda s: s.finished, default=None), read, searched, None
 
 
 async def last_run(context: ToolContext, arguments: InstanceInput) -> LastRun:
     instance = choose_instance(context, KIND, arguments.instance)
     [logs] = context.files(instance)
     try:
-        sync, read = await read_in_thread(find, instance, logs)
+        sync, read, searched, unknown = await read_in_thread(find, instance, logs)
     except FileReadsStuckError as error:
         raise _unreadable(instance, error) from None
-    return LastRun(instance=instance, last_sync=sync, files_read=read)
+    return LastRun(
+        instance=instance,
+        last_sync=sync,
+        last_sync_known=unknown is None,
+        unknown_reason=unknown,
+        files_read=read,
+        searched_bytes=searched,
+    )
 
 
 TOOLS: Final = (
@@ -680,8 +920,12 @@ TOOLS: Final = (
             "status, and for each Sonarr or Radarr instance what it synced (custom formats "
             "created, updated and deleted; quality profiles; quality sizes; media naming and "
             "management) and whether it completed; with its warnings and errors. A v9 job that "
-            "timed out, was canceled or faulted is reported as such. Recyclarr's logs do not say "
-            "whether a run was a preview: one is reported as a sync."
+            "timed out, was canceled or faulted is reported as such. If a log goes back further "
+            "than the part searched (32 MiB of logs in all) with no sync in that part, the last "
+            "sync is reported unknown, not an older log's (unknown_reason says why it is "
+            "unknown); when a server log's is unknown, no run log's sync is reported either, "
+            "since the server's could be later. Recyclarr's logs do not say whether a run was "
+            "a preview: one is reported as a sync."
         ),
         service=KIND,
         input_model=InstanceInput,

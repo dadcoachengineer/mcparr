@@ -65,6 +65,7 @@ from mcparr.safety.redact import (
     JWT_SHAPE,
     REDACTED,
     REDACTED_EMAIL,
+    REDACTED_HOST,
     held_values,
     mark_room,
     marked,
@@ -78,7 +79,6 @@ from mcparr.tools.registry import ToolContext, ToolItem, ToolSpec
 
 KIND: Final = "autobrr"
 MAX_ERRORS: Final = 5
-REDACTED_HOST: Final = "[REDACTED-HOST]"
 # A DNS name: two or more labels, the last one letters (a TLS error can name a certificate's host).
 _HOST: Final = re.compile(
     # A label of 1 to 63 characters that neither starts nor ends with "-".

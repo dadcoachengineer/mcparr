@@ -15,7 +15,7 @@ import yaml
 from kind_harness import FakeContext, call, dumped
 from pydantic import ValidationError
 from test_kind_calibreweb import SECOND, entry, feed
-from test_kind_openaudible_library import SENTINELS, book
+from test_kind_openaudible_library import PATH_SENTINEL, SENTINELS, book, file_entry
 
 from mcparr.cli import tool_names
 from mcparr.kinds import KINDS
@@ -542,6 +542,39 @@ async def test_openaudibles_library_is_searched_by_title(tmp_path: Path) -> None
     # It sends no request: only the other services' stored-data reads.
     assert "oa" not in {instance for instance, _ in context.read_from}
     assert f"openaudible oa: audiobook {found.title} (2021), by " in output.text()
+    # The default book's files list holds no entry of audio: nothing is said of what it lists.
+    assert found.audio_types == []
+    assert "lists audio" not in output.text()
+    assert {m.audio_types for m in output.matches if m.service != "openaudible"} == {None}
+
+
+async def test_the_audio_types_openaudible_lists_for_a_book_are_said_as_listed(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    files = [
+        file_entry(type="M4B"),
+        file_entry(type="AAX"),
+        file_entry(kind="image", type="ART"),
+        file_entry(type=None),
+        file_entry(type="m4b"),
+    ]
+    books = [book(title="Expanse Example", files=files), book(title="Expanse Bare", files=[])]
+    with caplog.at_level(logging.DEBUG):
+        output, _ = await run(
+            {"title": "expanse"}, {"oa": openaudible(tmp_path, books)}, oa=(OPENAUDIBLE, {})
+        )
+    listed, bare = [m for m in output.matches if m.service == "openaudible"]
+    aax, m4b = (fenced("openaudible", "book.audio_type", t) for t in ("AAX", "M4B"))
+    assert listed.audio_types == [aax, m4b]
+    assert listed.detail is not None
+    assert listed.detail.endswith(f", 11 h 7 min, OpenAudible lists audio: {aax}, {m4b}")
+    assert f"OpenAudible lists audio: {aax}, {m4b}" in output.text()
+    assert bare.audio_types == []
+    assert bare.detail is not None
+    assert "lists audio" not in bare.detail
+    shown = dumped(output) + output.text() + caplog.text
+    for value in (PATH_SENTINEL, "secret-folder", "Fake_Path_Sentinel"):
+        assert value not in shown, value
 
 
 async def test_a_book_with_little_known_has_a_short_detail(tmp_path: Path) -> None:
@@ -708,7 +741,10 @@ def test_combining_marks_never_reach_the_decomposition(monkeypatch: pytest.Monke
 
 
 def test_the_description_says_what_is_kept_of_an_audiobook() -> None:
-    assert "series and its number, year and length" in STACK_FIND.description
+    assert "series and its number, year and length, and the audio" in STACK_FIND.description
+    assert "not files checked on disk" in STACK_FIND.description
+    assert "downloaded" not in STACK_FIND.description
+    assert "converted" not in STACK_FIND.description
 
 
 async def test_the_server_lets_stack_find_read_openaudibles_library_only(tmp_path: Path) -> None:
