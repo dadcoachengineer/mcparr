@@ -109,6 +109,10 @@ async def test_a_stdio_process_serves_mcp_and_keeps_stdout_for_it(tmp_path: Path
     assert result.structured_content is not None
     assert result.structured_content["instances"] == []
     assert stat.S_IMODE((tmp_path / "mcparr.db").stat().st_mode) == 0o600
+    # #324: a stdio call is recorded as such, with no client address.
+    with sqlite3.connect(tmp_path / "mcparr.db") as conn:
+        rows = conn.execute("SELECT tool, transport, address FROM activity").fetchall()
+    assert rows == [("stack_health", "stdio", None)]
 
 
 def test_a_lost_credential_file_stops_a_used_data_dir(

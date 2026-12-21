@@ -22,6 +22,16 @@ function size(bytes: number): string {
   return kib < 1024 ? `${kib.toFixed(1)} KiB` : `${(kib / 1024).toFixed(1)} MiB`;
 }
 
+// How the call came (#324): "stdio", or "http" and the client's address after the trusted
+// proxies. Nothing for a call recorded before MCParr kept it.
+function Via({ entry }: { entry: ActivityEntry }): ReactNode {
+  if (entry.transport === null) {
+    return null;
+  }
+  const text = entry.address === null ? entry.transport : `${entry.transport} ${entry.address}`;
+  return <span className="via hint">{text}</span>;
+}
+
 export function ActivityPage(): ReactNode {
   const [filters, setFilters] = useState<Partial<Record<ActivityFilter, string>>>({});
   const [entries, setEntries] = useState<ActivityEntry[]>([]);
@@ -123,7 +133,10 @@ export function ActivityPage(): ReactNode {
                     <code>{entry.tool}</code>
                   </td>
                   <td>{entry.instance ?? ""}</td>
-                  <td>{entry.client}</td>
+                  <td>
+                    {entry.client}
+                    <Via entry={entry} />
+                  </td>
                   <td className="message">
                     <code>{entry.arguments}</code>
                   </td>

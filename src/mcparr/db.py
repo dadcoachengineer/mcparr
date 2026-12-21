@@ -3,7 +3,8 @@
 SQLite in WAL mode with a busy timeout, so the server process and any number of ``--stdio``
 processes can write to it at once. It holds:
 
-- ``activity``: one row per tool call (never its result);
+- ``activity``: one row per tool call (never its result), with the transport it came over and,
+  over HTTP, the client address after ``server.trusted_proxies`` (#324);
 - ``app_log``: application-log records, already passed through the R4 redactor;
 - ``login_rejections``: rejected logins, each recorded under the instance that saw it and found by
   an HMAC of the credential alone, so no process retries a login the service already rejected
@@ -53,7 +54,9 @@ CREATE TABLE IF NOT EXISTS activity (
     arguments TEXT NOT NULL,
     outcome TEXT NOT NULL,
     duration_ms INTEGER NOT NULL,
-    result_bytes INTEGER NOT NULL
+    result_bytes INTEGER NOT NULL,
+    transport TEXT,
+    address TEXT
 );
 CREATE INDEX IF NOT EXISTS activity_time ON activity (time);
 -- The Activity page's filter lists (#23): each list reads its index, not the table.
@@ -150,6 +153,10 @@ class ActivityEntry:
     outcome: str
     duration_ms: int
     result_bytes: int
+    # "stdio" or "http"; None in a row recorded before MCParr kept it (#324).
+    transport: str | None = None
+    # Over HTTP, the client's address after server.trusted_proxies; never returned to a client.
+    address: str | None = None
 
 
 @dataclass(frozen=True)
@@ -248,6 +255,7 @@ class Database:
             elif row[0] != str(SCHEMA_VERSION):
                 raise DatabaseError("the database's schema version is not supported")
             _add_rejection_seq(conn)
+            _add_activity_transport(conn)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -281,7 +289,8 @@ class Database:
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO activity (time, client, tool, instance, arguments, outcome,"
-                " duration_ms, result_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                " duration_ms, result_bytes, transport, address)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     entry.time,
                     entry.client,
@@ -291,14 +300,16 @@ class Database:
                     entry.outcome,
                     entry.duration_ms,
                     entry.result_bytes,
+                    entry.transport,
+                    entry.address,
                 ),
             )
 
     def recent_activity(self, limit: int = 100) -> list[ActivityEntry]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT time, client, tool, instance, arguments, outcome, duration_ms, result_bytes"
-                " FROM activity ORDER BY id DESC LIMIT ?",
+                "SELECT time, client, tool, instance, arguments, outcome, duration_ms,"
+                " result_bytes, transport, address FROM activity ORDER BY id DESC LIMIT ?",
                 (limit,),
             ).fetchall()
         return [ActivityEntry(*row) for row in rows]
@@ -319,7 +330,7 @@ class Database:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT id, time, client, tool, instance, arguments, outcome, duration_ms,"
-                " result_bytes FROM activity"
+                " result_bytes, transport, address FROM activity"
                 " WHERE (:before IS NULL OR id < :before)"
                 " AND (:tool IS NULL OR tool = :tool)"
                 " AND (:instance IS NULL OR instance = :instance)"
@@ -721,6 +732,16 @@ def _add_rejection_seq(conn: sqlite3.Connection) -> None:
     columns = {row[1] for row in conn.execute("PRAGMA table_info(login_rejections)")}
     if "seq" not in columns:
         conn.execute("ALTER TABLE login_rejections ADD COLUMN seq INTEGER")
+
+
+def _add_activity_transport(conn: sqlite3.Connection) -> None:
+    """Add ``activity.transport`` and ``activity.address`` to a database made before them (#324):
+    older rows read as NULL, unknown. The schema version stays 2: an older MCParr names its
+    columns, so it never reads these and its rows leave them NULL."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(activity)")}
+    for column in ("transport", "address"):
+        if column not in columns:
+            conn.execute(f"ALTER TABLE activity ADD COLUMN {column} TEXT")
 
 
 def _migrate_from_1(conn: sqlite3.Connection) -> None:

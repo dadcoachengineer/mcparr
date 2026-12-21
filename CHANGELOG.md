@@ -5,6 +5,16 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Activity shows how each MCP call came, and from which address over HTTP:** each entry now
+  records its transport, `stdio` or `http`, and for `http` the client's address after
+  `server.trusted_proxies`, shown under the client's name. So behind a reverse proxy you can check
+  from MCParr itself that the setting works: the page shows the client's address, not the proxy's.
+  The address comes from the resolver the web interface already used for its login and Test limits,
+  so `X-Forwarded-For` is read only when the direct peer is a trusted proxy, and it decides no
+  access. It's kept in `mcparr.db` with its entry and removed with it after the activity retention
+  period. No MCP tool returns it, and log export doesn't send it. Entries recorded before this show
+  neither; the database gains the two columns at the first start, with no new schema version
+  ([#324](https://github.com/dadcoachengineer/mcparr/issues/324)).
 - **`stack_find` says which audio types OpenAudible's library lists for a book:** each book found in
   `books.json` now comes back with `audio_types`, the distinct types its `files` list names for
   entries of kind `audio` (such as AAX, M4B or MP3; sorted, each fenced), and its detail ends

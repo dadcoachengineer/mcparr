@@ -132,8 +132,9 @@ An origin is the scheme, name and port the browser uses. Behind a reverse proxy 
 comma-separated lists, and they win over the file.
 
 Behind a reverse proxy, also list the proxy in `server.trusted_proxies`, so failed logins are
-counted per client rather than all at the proxy's address. See
-[the web interface](web-interface.md#signing-in).
+counted per client rather than all at the proxy's address, and Activity shows each MCP client's own
+address. See [the web interface](web-interface.md#signing-in) and
+[MCP over HTTP](#mcp-over-http).
 
 ## The listening address
 
@@ -180,7 +181,8 @@ MCParr keeps all its state in one data directory: `--data-dir`, else `$MCPARR_DA
 - `credentials.json`, mode `0600`, which holds the stored credentials and the per-install secret.
   It's created at the first start. If it goes missing after that, MCParr refuses to start rather
   than make a new one.
-- `mcparr.db`, the database: the activity log, MCParr's own log, and what a tool keeps between
+- `mcparr.db`, the database: the activity log (with each MCP over HTTP call's client address),
+  MCParr's own log, and what a tool keeps between
   calls (`tdarr_missing_video`'s judged files). A tool's kept data is dropped with its instance at
   the hourly prune, or under `mcparr --stdio` alone, at the next start.
 
@@ -199,3 +201,13 @@ MCParr keeps all its state in one data directory: `--data-dir`, else `$MCPARR_DA
 The HTTP transport is off by default. Switch it on in Settings, General, or set
 `server.http_transport.enabled: true` in `config.yaml` and run `mcparr token`. Clients then send
 `Authorization: Bearer <token>` to `/mcp`.
+
+**Behind a reverse proxy.** `server.trusted_proxies` is used in three places, all on MCParr's one
+port: the web interface's failed-login count, its per-client limit on Test (on the Instances and
+Logging pages), and the client address that Activity records for each call to `/mcp` (#324). It
+changes no access control: the Host and Origin allowlists and the bearer token still decide who
+reaches `/mcp`, and a listed proxy gets no more than any other client. MCParr reads
+`X-Forwarded-For` only when the direct peer is a listed proxy, and then takes the nearest address in
+it that isn't itself a listed proxy. Otherwise it records the peer's own address, so a client can't
+forge the header. To check the setting, make a call through the proxy and open the Activity page: it
+should show `http` and the client's address, not the proxy's.

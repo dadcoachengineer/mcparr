@@ -286,6 +286,7 @@ async def test_a_cancel_is_recorded_as_cancelled_and_reraised(
     ctx = SimpleNamespace(
         protocol_version=next(iter(MODERN_PROTOCOL_VERSIONS)),
         session=SimpleNamespace(client_params=None),
+        request=None,
     )
     params = types.CallToolRequestParams(name="fakearr_status", arguments={"instance": "main"})
 
