@@ -54,8 +54,13 @@ class Paged(ToolOutput):
 
 
 def fold(value: str) -> str:
-    """``value`` without accents and case, to match a title the way a person reads it."""
-    parts = unicodedata.normalize("NFKD", value)
+    """``value`` without accents and case, to match a title the way a person reads it.
+
+    Combining marks are dropped before the decomposition as well as after it: each would be
+    dropped anyway, and a long run of them out of canonical order costs a quadratic reordering.
+    """
+    bare = "".join(c for c in value if not unicodedata.combining(c))
+    parts = unicodedata.normalize("NFKD", bare)
     return "".join(c for c in parts if not unicodedata.combining(c)).casefold()
 
 

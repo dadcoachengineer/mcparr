@@ -338,21 +338,79 @@ async def test_the_limit_is_kept_and_more_is_said(tmp_path: Path) -> None:
     assert (len(found), more) == (4, False)
 
 
-async def test_books_past_the_cap_are_not_looked_at(
+TOO_MUCH = "its library file holds more than MCParr searches, so it was not searched$"
+
+
+async def test_a_file_with_more_books_than_the_cap_is_not_searched(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(oa, "MAX_BOOKS", 3)
-    library = write(tmp_path, [book(title="Other")] * 3 + [book(title="Example")])
-    assert await search(library, "example") == ([], True)
-    assert await search(write(tmp_path, [book(title="Other")] * 3), "example") == ([], False)
+    # No real library holds that many in 32 MiB: no match comes from part of it.
+    library = write(tmp_path, [book(title="Example")] * 4)
+    with pytest.raises(ToolError, match=TOO_MUCH):
+        await search(library, "example")
+    found, more = await search(write(tmp_path, [book(title="Example")] * 3), "example")
+    assert (len(found), more) == (3, False)
 
 
-async def test_a_title_is_matched_in_its_first_thousand_characters(tmp_path: Path) -> None:
+async def test_a_title_is_matched_in_as_much_of_it_as_is_shown(tmp_path: Path) -> None:
     library = write(
-        tmp_path, [book(title="a" * 994 + "Example"), book(title="b" * 993 + "Example")]
+        tmp_path, [book(title="a" * 294 + "Example"), book(title="b" * 293 + "Example")]
     )
     found, _ = await search(library, "example")
-    assert [b.title for b in found] == [fenced("book.title", "b" * 300 + "…[truncated]")]
+    assert [b.title for b in found] == [fenced("book.title", "b" * 293 + "Example")]
+
+
+async def test_the_file_is_not_read_past_the_book_after_the_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(oa, "MAX_BOOKS", 3)
+    monkeypatch.setattr(oa, "_CHUNK_BYTES", 64)
+    chunks: list[bytes] = []
+    real = files.feed_regular
+
+    def counted(path: Path, max_bytes: int, feed: Any, *, chunk_bytes: int) -> None:
+        def kept(chunk: bytes) -> None:
+            chunks.append(chunk)
+            feed(chunk)
+
+        real(path, max_bytes, kept, chunk_bytes=chunk_bytes)
+
+    monkeypatch.setattr(oa, "feed_regular", counted)
+    books = json.dumps([{"title": "Example"}] * 4)
+    # What follows the fourth book is never read: it would not parse.
+    path = tmp_path / "books.json"
+    path.write_text(books[:-1] + ", " + "0, " * 1000 + "not json", encoding="utf-8")
+    with pytest.raises(ToolError, match=TOO_MUCH):
+        await search(path, "example")
+    assert sum(map(len, chunks)) < len(books) + 64
+
+
+async def test_a_file_with_more_title_text_than_a_search_folds_is_not_searched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each "Example" counts 14: its 7 characters, and 7 folded.
+    monkeypatch.setattr(oa, "MAX_FOLDED", 28)
+    found, _ = await search(write(tmp_path, [book(title="Example")] * 2), "example")
+    assert len(found) == 2
+    path = tmp_path / "books.json"
+    books = json.dumps([{"title": "Example"}] * 3)
+    # What follows the third title is never read: it would not parse.
+    path.write_text(books[:-1] + ", not json", encoding="utf-8")
+    with pytest.raises(ToolError, match=TOO_MUCH):
+        await search(path, "example")
+    # A title past what is matched counts only as far as it is matched.
+    monkeypatch.setattr(oa, "MAX_FOLDED", 2 * oa.MAX_TITLE)
+    assert len((await search(write(tmp_path, [book(title="E" * 5000)]), "e"))[0]) == 1
+
+
+async def test_a_large_library_of_real_books_is_inside_the_budget(tmp_path: Path) -> None:
+    # As many books as 32 MiB holds at one install's size (about 7 KB each), every title 300
+    # characters long, with a few accents.
+    titles = [f"Caf\u00e9 {n:05d} " + "x" * 289 for n in range(4800)]
+    library = write(tmp_path, [{"title": t, "seconds": 3600} for t in titles])
+    found, more = await search(library, "cafe 04799")
+    assert (len(found), more) == (1, False)
 
 
 async def test_the_search_stops_once_it_knows_there_are_more(
@@ -423,7 +481,11 @@ async def test_a_file_that_is_not_openaudibles_library_is_an_error(
 ) -> None:
     path = tmp_path / "books.json"
     path.write_bytes(content)
-    with pytest.raises(ToolError, match="its library file is not OpenAudible's"):
+    with pytest.raises(
+        ToolError,
+        match=r"its library file could not be read as OpenAudible's library \(it may have been "
+        r"saving\); try again$",
+    ):
         await search(path, "example")
 
 
@@ -500,6 +562,16 @@ def test_options_that_cannot_be_read_are_searched_so_the_error_is_reported() -> 
     # A tool that does not read OpenAudible is refused its options.
     refused = FakeContext(KUMA, KUMA.tools[0], {}, instances=(), others={"oa": (OPENAUDIBLE, {})})
     assert oa.has_library(refused, "oa") is True
+    # Options that fail validation.
+    invalid = FakeContext(
+        KUMA,
+        STACK_FIND,
+        {},
+        instances=(),
+        others={"oa": (OPENAUDIBLE, {})},
+        other_options={"oa": {"status_file": "not absolute", "log_file": "/oa/log.txt"}},
+    )
+    assert oa.has_library(invalid, "oa") is True
 
 
 def test_the_library_option_says_what_is_read() -> None:
@@ -507,6 +579,9 @@ def test_the_library_option_says_what_is_read() -> None:
     assert field.description is not None
     assert "never its contents" not in field.description
     assert "stack_find" in field.description
+    # It keeps a book's release year, not its date.
+    assert "release year" in field.description
+    assert "release date" not in field.description
 
 
 # --- performance --------------------------------------------------------------------------------
