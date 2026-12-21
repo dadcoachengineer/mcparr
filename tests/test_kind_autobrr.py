@@ -16,7 +16,7 @@ from mcparr.kinds import autobrr as ab
 from mcparr.kinds.autobrr import AUTOBRR, MAX_NESTED, REQUESTS
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestNotAllowed
-from mcparr.safety.redact import REDACTED, HeldSecrets, holding, shows_more
+from mcparr.safety.redact import REDACTED, REDACTED_HOST, HeldSecrets, holding, shows_more
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -671,7 +671,7 @@ def test_many_host_labels_with_held_values_cost_time_linear_in_their_number() ->
 )
 def test_a_host_label_neither_starts_nor_ends_with_a_dash(name: str, masked: bool) -> None:
     [found] = ab._errors("network.error", [f"dial tcp: lookup {name}: no such host"], [])
-    assert (ab.REDACTED_HOST in found) is masked
+    assert (REDACTED_HOST in found) is masked
 
 
 async def test_a_short_nick_is_found_with_digits_after_it() -> None:
@@ -1050,6 +1050,15 @@ def test_an_error_shows_no_word_more_often_than_0_4_1(
     assert gone not in found
     field = "network.error"
     assert not shows_more(ab._unfenced(found, field), ab._unfenced(before, field))
+
+
+def test_a_marker_the_app_wrote_is_no_gap_between_words() -> None:
+    # #296: a marker the error held itself was read as one of MCParr's own, so its letters could
+    # show where 0.4.1 masked them; 0.4.1's error is given.
+    text = "eyJabcdefghij.abcdefghij.x[REDACTED]yAuthorization: [REDACTED-PW]"
+    [found] = ab._errors("network.error", [text], [])
+    assert "REDACTED-PW" not in found
+    assert found == ab._error_as_before("network.error", text, [])
 
 
 @pytest.mark.parametrize(

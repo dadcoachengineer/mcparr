@@ -33,11 +33,17 @@ from mcparr.safety.redact import redact
         ),
         ("X-Emby-Token: fake-SECRETtok0123", "X-Emby-Token: [REDACTED]"),
         ("X-Api-Key: fake-SECRETtok0123", "X-Api-Key: [REDACTED]"),
+        # qBittorrent's session cookie, named for its port since 5.2.
+        ("Cookie: QBT_SID_8080=fakeSessIdValue01", "Cookie: [REDACTED]"),
+        ("QBT_SID_8080=fakeSessIdValue01; HttpOnly", "[REDACTED]; HttpOnly"),
         # Bearer and the other schemes, keyed and not.
         ("Authorization: Bearer fake-SECRETtok0123", "Authorization: [REDACTED]"),
         ("token=Bearer\tfake-abc123", "token=[REDACTED]"),
         ("password=Basic ZmFrZTpmYWtlcGFzcw==", "password=[REDACTED]"),
         ("rejected: Bearer YnfOLePIcBJusBbFCVtYUDs= now", "rejected: Bearer [REDACTED] now"),
+        # An unkeyed value through "!" and "$" (#285).
+        ("Bearer abcdef123456!rest-of-token now", "Bearer [REDACTED] now"),
+        ("Bearer abcdef123456$rest99 now", "Bearer [REDACTED] now"),
         (
             'authorization=Token token="fake-SECRETtok0123"',
             "authorization=[REDACTED] token=[REDACTED]",
@@ -60,6 +66,11 @@ from mcparr.safety.redact import redact
         ),
         ("contact ops@mail.example.com now", "contact [REDACTED-EMAIL] now"),
         ("x https://t.example/announce?passkey=fakepk end", "x [REDACTED-URL] end"),
+        # A tracker URL with one nested in it, after a keyed value and " = " (#288).
+        (
+            "apikey=k = https://t.example/announce?u=https://inner.example/a&u=jsmith end",
+            "apikey=[REDACTED] = [REDACTED-URL] end",
+        ),
     ],
 )
 def test_the_replacement_is_exact(text: str, out: str) -> None:
