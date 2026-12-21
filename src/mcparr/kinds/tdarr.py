@@ -854,13 +854,8 @@ class Nodes(ToolOutput):
                 f"{w.type} {w.active}/{'?' if w.limit is None else w.limit}" for w in node.workers
             )
             state = " (paused)" if node.paused else ""
-            about = "".join(
-                f", {part}"
-                for part in (
-                    f"engine {node.engine}" if node.engine else None,
-                    f"version {node.version}" if node.version else "no node version from Tdarr",
-                )
-                if part
+            about = (f", engine {node.engine}" if node.engine else "") + (
+                f", version {node.version}" if node.version else ", version unknown"
             )
             lines.append(f"{node.name or node.node_id or 'node'}{state}{about}: {busy}")
             lines.extend(
