@@ -33,7 +33,7 @@ from mcparr.kinds.qbittorrent import QBITTORRENT, Categories, Torrents
 from mcparr.safety.fence import TRUNCATION_MARKER
 from mcparr.safety.masker import MARKERS, Category, Declared
 from mcparr.safety.redact import HeldSecrets, holding, shows_other
-from mcparr.safety.urls import url_literals
+from mcparr.safety.urls import Budget, url_literals
 from safety.test_masker import SEEDS, encoded
 
 SNAPSHOT = json.loads(masking_corpus.QBT_SNAPSHOT.read_text(encoding="utf-8"))
@@ -503,7 +503,7 @@ def test_the_declared_order_does_not_depend_on_the_answer_s_order() -> None:
 
 
 def _trackers_of(torrent: dict[str, Any]) -> list[str]:
-    return [u for u in qb._tracker_urls({"magnet_uri": torrent["magnet_uri"]})]
+    return [u for u in qb._tracker_urls({"magnet_uri": torrent["magnet_uri"]}, Budget(10**12))]
 
 
 async def test_the_output_does_not_depend_on_the_answer_s_order() -> None:

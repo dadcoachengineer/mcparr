@@ -156,7 +156,7 @@ async def test_the_note_is_in_the_structured_result_and_the_text(
     assert isinstance(output, Torrents)
     note = output.model_dump(mode="json")["note"]
     assert note is not None
-    assert "more tracker values than MCParr masks in one call (2)" in note
+    assert "more than MCParr can mask in one call (over 2 values" in note
     assert "smaller limit or a category" in note
     assert note in output.text()
     assert output.text().splitlines()[1] == note
@@ -230,14 +230,14 @@ def test_a_call_just_under_the_cap_is_masked_within_the_time_a_call_takes(
     assert projected[7].name == f"{_N}Show 7 [REDACTED]<</>>"
 
 
-def test_a_library_far_larger_than_a_real_one_is_under_the_cap() -> None:
-    # 500 torrents with 20 tracker URLs each and 2 passkeys in each URL: 20,000 values.
+def test_a_large_real_library_is_under_every_cap() -> None:
+    # 500 torrents with 20 tracker URLs each and 2 passkeys of 32 characters in each URL.
     listed = [
         _torrent(
             f"Show {t}",
             magnet_uri="magnet:?xt=urn:btih:8c21"
             + "".join(
-                "&tr=" + quote(f"https://t{u}.example.org/{t:07d}a{u:06d}/{t:07d}c{u:06d}/x", "")
+                "&tr=" + quote(f"https://t{u}.example.org/{t:016d}{u:016d}/{u:015d}z{t:016d}/x", "")
                 for u in range(20)
             ),
         )
@@ -247,6 +247,9 @@ def test_a_library_far_larger_than_a_real_one_is_under_the_cap() -> None:
     assert declared is not None
     assert len(declared.literals) == 20_000
     assert 2 * len(declared.literals) <= qb.MAX_DECLARED
+    work = sum(qb._weight(lit.value) for lit in declared.literals)
+    assert work == 640_000
+    assert 1.5 * work <= qb.MAX_MASK_WORK
 
 
 # --- the mutations the review of #351 found surviving ---------------------------------------------

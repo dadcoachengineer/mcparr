@@ -42,11 +42,12 @@ hostname: it is shown, masked only as any text is. Category names go through the
 nothing declared.
 
 The declaring and the masking run in a worker thread, so a large answer does not hold up the
-server's other requests (#352). One call declares at most :data:`MAX_DECLARED` values, and reading
-stops when it is passed. Past it no name can be masked with every value, and one masked with only
-some would show the rest, so every torrent's name, category and tracker host in that call is the
-redaction marker alone, and the result says why (``note``). States, sizes and times are shown as
-before.
+server's other requests (#352). One call declares at most :data:`MAX_DECLARED` values, of at most
+:data:`MAX_MASK_WORK` work and :data:`MAX_VALUE` characters each, and reading the URLs costs at
+most :data:`MAX_SCAN` (:class:`mcparr.safety.urls.Budget`): reading stops when any is passed. Past
+it no name can be masked with every value, and one masked with only some would show the rest, so
+every torrent's name, category and tracker host in that call is the redaction marker alone, and
+the result says why (``note``). States, sizes and times are shown as before.
 """
 
 from __future__ import annotations
@@ -89,7 +90,7 @@ from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.login import LoginForm, LoginRejected
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety import masker
-from mcparr.safety.urls import readings, url_literals
+from mcparr.safety.urls import Budget, OverBudget, readings, url_literals
 from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "qbittorrent"
@@ -334,12 +335,14 @@ class Torrents(ToolOutput):
 
 # A magnet link's tracker parameter: ``tr``, or ``tr.1``, ``tr.2`` for the numbered form.
 _TRACKER_PARAM: Final = re.compile(r"tr(?:\.[0-9]+)?", re.IGNORECASE)
+# A parameter of a magnet link: what stands between ``&`` and ``;`` (an empty one holds nothing).
+_MAGNET_PAIR: Final = re.compile(r"[^&;]+")
 
 
-def _tracker_urls(item: Mapping[str, Any]) -> Iterator[str]:
+def _tracker_urls(item: Mapping[str, Any], budget: Budget) -> Iterator[str]:
     """The tracker URLs of one torrent: its ``tracker`` and every ``tr=`` of its magnet link. A
     ``tr=`` value is percent-encoded once inside the link, so it is decoded (as UTF-8 and as
-    Latin-1) to the URL it holds."""
+    Latin-1) to the URL it holds. What is read is spent from ``budget``."""
     tracker = item.get("tracker")
     if isinstance(tracker, str):
         yield tracker
@@ -347,9 +350,13 @@ def _tracker_urls(item: Mapping[str, Any]) -> Iterator[str]:
     if not isinstance(magnet, str):
         return
     _, _, query = magnet.partition("?")
-    for pair in query.replace(";", "&").split("&"):
-        name, _, raw = pair.partition("=")
+    budget.charge(len(magnet))
+    for found in _MAGNET_PAIR.finditer(query):
+        budget.charge(len(found.group()) + 500)
+        name, _, raw = found.group().partition("=")
         if raw and _TRACKER_PARAM.fullmatch(name):
+            budget.admit(raw)
+            budget.charge(10 * len(raw) + 500)
             forms = readings(raw, unquote)
             yield from forms[1:] or forms
 
@@ -359,31 +366,71 @@ def _tracker_urls(item: Mapping[str, Any]) -> Iterator[str]:
 # declare millions, and masking costs time in proportion to the values and to the text. Past it the
 # call hides every name instead (#352).
 MAX_DECLARED: Final = 40_000
+# The most work in masking them (see :func:`_weight`: 20,000 passkeys of 32 characters weigh
+# 640,000), and the most one read of the answer's URLs costs (see
+# :class:`mcparr.safety.urls.Budget`). A URL can declare few values and be long, or be read many
+# times over, and each costs time and memory too.
+MAX_MASK_WORK: Final = 960_000
+# The longest value one URL may declare: a passkey, a token or a password is far shorter.
+MAX_VALUE: Final = 4096
+MAX_SCAN: Final = 3_000_000_000
 
 _OVER: Final = (
-    "Every torrent name, category and tracker host is hidden: the answer holds more tracker "
-    "values than MCParr masks in one call ({cap}), and a name masked with only some of them could "
-    "show the rest. A smaller limit or a category may avoid this."
+    "Every torrent name, category and tracker host is hidden: the tracker URLs in the answer hold "
+    "more than MCParr can mask in one call (over {cap} values, or values too long or too costly "
+    "to read), and a name masked with only some of them could show the rest. A smaller limit or "
+    "a category may avoid this."
 )
 
 
-def _declared(listed: Iterable[Any], cap: int) -> masker.Declared | None:
+# A character the masker handles cheaply (about 2 microseconds each, measured): the ones a
+# passkey, a token or a host is made of. Any other costs it up to 70 times as much (an invisible
+# or non-ASCII one, an escape, a markup character: 14 to 140 microseconds each).
+_PLAIN: Final = re.compile(r"[^A-Za-z0-9._-]")
+_DEAR: Final = 60
+
+
+def _weight(value: str) -> int:
+    """What a declared value adds to the masker's work, in its plain characters."""
+    return len(value) + (_DEAR - 1) * _PLAIN.subn("", value)[1]
+
+
+def _declared(
+    listed: Iterable[Any],
+    cap: int,
+    *,
+    work: int | None = None,
+    scan: int | None = None,
+) -> masker.Declared | None:
     """The sensitive values of every tracker URL of every torrent in the answer, the one read
     past the limit too: each distinct URL is read once (#333). None once there are more than
-    ``cap``: reading stops there (#352)."""
+    ``cap`` values, or their weight (:func:`_weight`) is more than ``work``, or reading has cost
+    more than ``scan`` (:data:`MAX_SCAN`): reading stops there, so no work depends on what a
+    crafted URL holds (#352)."""
+    budget = Budget(MAX_SCAN if scan is None else scan)
+    room = MAX_MASK_WORK if work is None else work
     found: set[masker.Literal] = set()
     read: set[str] = set()
-    for item in listed:
-        if not isinstance(item, dict):
-            continue
-        for url in _tracker_urls(item):
-            if url in read:
+    try:
+        for item in listed:
+            if not isinstance(item, dict):
                 continue
-            read.add(url)
-            for literal in url_literals(url, passkeys=True):
-                found.add(literal)
-                if len(found) > cap:
-                    return None
+            for url in _tracker_urls(item, budget):
+                budget.charge(len(url))
+                if url in read:
+                    continue
+                read.add(url)
+                for literal in url_literals(url, passkeys=True, budget=budget):
+                    if literal in found:
+                        continue
+                    if len(literal.value) > MAX_VALUE:
+                        return None
+                    found.add(literal)
+                    room -= _weight(literal.value)
+                    if len(found) > cap or room < 0:
+                        return None
+    except OverBudget:
+        return None
     return masker.Declared(tuple(sorted(found, key=lambda lit: (lit.value, lit.category))))
 
 
