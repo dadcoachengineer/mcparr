@@ -51,6 +51,9 @@ and in the adapter's PR:
 - **Prompt injection:** whether someone other than the operator can write the text, such as a
   release name, an indexer comment, or an error a remote server sent.
 
+A tracker's host, which a torrent's tracker field shows, counts as a tracker name (descriptive),
+not as a hostname (identifying): it is shown. A passkey in the tracker's URL is a credential.
+
 The ratings set the handling:
 
 - A credential is never returned and is masked wherever it appears. No setting can show it (R4).
@@ -67,10 +70,13 @@ changes R4, and that change is made in `docs/PRD.md` in the PR that lands #333. 
 applies as written.
 
 Adapters move to the shared masker (`src/mcparr/safety/masker.py`) one at a time; Uptime Kuma is
-the first. An adapter on it writes no masking code of its own. For each call it declares every
-sensitive value it read, also from fields it drops (a URL it never returns), as a `Literal` with
-its category (a URL's password is `credential`), and passes them to `text()` as `declared`, so
-each value is masked in every free-text field of the call. Declare values, not patterns. The
+the first, qBittorrent the second. An adapter on it writes no masking code of its own. For each
+call it declares every sensitive value it read, also from fields it drops (a URL it never
+returns), as a `Literal` with its category (a URL's password is `credential`), and passes them to
+`text()` as `declared`, so each value is masked in every free-text field of the call. A URL is
+read by the shared reader, `src/mcparr/safety/urls.py`, not by an adapter's own code; a tracker's
+URL is read with its passkeys (qBittorrent: every path segment and parameter value of 16 or more
+characters, or of 8 or more with a letter and a digit). Declare values, not patterns. The
 masker finds each value, and each held credential, in the encodings migration bar 2 names (#333):
 any case, percent-encoding in UTF-8 or Latin-1, JSON string escapes, HTML character references
 (decimal, hex, zero-padded, named), and the value split by invisible or default-ignorable

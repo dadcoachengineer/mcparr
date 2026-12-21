@@ -5,6 +5,21 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **qBittorrent's torrent names and categories move to the shared masker** (#333). A tracker URL
+  holds a passkey, and a torrent's name or category that held one showed it. Now
+  `qbittorrent_torrents` reads every torrent's tracker, and every `tr=` of its magnet link, in the
+  answer (also the one past the limit), and masks what each URL holds wherever it appears in any
+  torrent's name or category: a URL's password, the value of a parameter named as a credential's,
+  and each path segment or parameter value of 16 or more characters, or of 8 or more with both a
+  letter and a digit. A word such as `announce` or `tracker.php` is too short to count. A path
+  segment of a tracker's own URL that looks like a passkey, such as `x264-1080p`, is masked in the
+  names of that call too. Each is found in any case, percent-encoded, with JSON string escapes,
+  with HTML character references, and split by invisible characters. Category names are masked the
+  same way, and a held credential of 4 or more characters is masked inside a longer word. The
+  tracker's host is shown as before, and no tracker URL or magnet link is returned. Uptime Kuma
+  reads its URLs with the same shared code and masks no passkeys. Every other name reads as before:
+  the change is tested against 0.4.3's output on a corpus of torrent names, categories and
+  trackers under several hash seeds.
 - **Uptime Kuma's monitor names move to the shared masker** (#333). A monitor's URL can hold a
   password or a token, and a name that held one of them without the URL around it showed it. Now
   `kuma_status` reads every monitor's URL in the call, and each URL's password and the value of each

@@ -33,7 +33,6 @@ import pytest
 from time_limit import within
 
 from mcparr.kinds.common import text, unfenced
-from mcparr.kinds.kuma import _url_literals
 from mcparr.safety.fence import TRUNCATION_MARKER, fence
 from mcparr.safety.masker import (
     _JSON,
@@ -67,6 +66,7 @@ from mcparr.safety.redact import (
     shows_other,
     written_forms,
 )
+from mcparr.safety.urls import url_literals
 
 C, U = Category.CREDENTIAL, Category.USERINFO
 LIMIT = 200
@@ -860,7 +860,7 @@ def _bar_4_texts() -> list[str]:
 
 def _declared_for_the_corpus() -> Declared:
     """What Kuma declares for the corpus's call, with the values of bar 2."""
-    found = {lit for url in masking_corpus.URLS for lit in _url_literals(url)}
+    found = {lit for url in masking_corpus.URLS for lit in url_literals(url)}
     ordered = sorted(found, key=lambda lit: (lit.value, lit.category))
     return Declared((*ordered, *DECLARED.literals))
 
