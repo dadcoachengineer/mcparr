@@ -295,20 +295,25 @@ heading to the next, as the notes of that version's GitHub Release.
   Now every value is found at once in the error as it is, and no marker is written until the end,
   so none is found in one. A short value that is a word only once its neighbor is masked is masked
   when that neighbor is, until nothing more changes, and a held value or a token that the masked
-  text cuts is masked with it. Every character the old steps masked, in any order of the values,
-  is masked too: in 32,411 generated errors, checked under 3,924,172 orders of their values (every
-  order where there were six values or fewer), none was missed. Where the result differs from
-  taking the values out in a fixed order, it is checked against what 0.4.1 gives in that order,
-  and if it shows a character or a piece of text that one hides, the whole error is masked. Run
-  under 16 seeds, those errors gave the same output under every seed (13,767 differed before), and
-  none showed a character or a piece of text beyond what 0.4.1 showed under some seed. Errors with
-  no overlapping values are masked as before: 4,600 realistic errors gave the same output, byte
-  for byte, under each seed, and none was masked whole. The cost is IPv6 addresses that two values
-  each cover part of: masked as one run, the address's last group, such as `::1`, no longer reads
-  as an address, so 78 of 9,600 overlap errors are masked whole against 3 before, 76 of them
-  addresses. Elsewhere fewer are masked whole than the average over seeds before: 200 of 5,600
-  errors with values glued to other text (241), 989 of 4,000 with encoded held values (1,361) and
-  13 of 3,000 with values that overlap across encodings (146)
+  text cuts is masked with it. At the step that takes the values out, every character any order
+  of them masked is masked too: in 54,011 generated errors, checked under 9,999,486 orders of
+  their values (every order where there were six values or fewer), none was missed. The steps
+  after it can differ: in 13 of those errors an older release hid a password before an `@` under
+  some seeds, through the address step that read the marker beside it, and shows it now; 0.4.1
+  showed it under every seed. Where the result differs from taking the values out in a fixed
+  order, it is checked against what 0.4.1 gives in every order of its values of the same length,
+  and if it shows a character or a piece of text that any of those hides, the whole error is
+  masked. Past 720 such orders, or more text than they can read in about a second, the whole error
+  is masked too, as it is for a value with more than 32 pieces written across a marker. Run under
+  16 to 20 seeds, those errors gave the same output under every seed (18,044 differed before),
+  and none showed a character or a piece of text that 0.4.1 hid under any seed. Realistic errors
+  are masked as before: 17,600 of them gave the same output, byte for byte, under each seed, and
+  none was masked whole. The cost is more errors masked whole where values overlap: 417 of 12,000
+  against 44 before on average, 242 of them errors that are nothing but values and 173 with IPv6
+  addresses, whose last group, such as `::1`, one order masked as an address. Elsewhere it is
+  about even: 454 of 7,000 errors with values glued to other text (371 before), 1,819 of 5,600
+  with encoded held values (1,888), 253 of 4,200 with values that overlap across encodings (209),
+  and 2 of 7,600 with nested, touching or short values (62)
   ([#311](https://github.com/dadcoachengineer/mcparr/issues/311)).
 
 ## 0.4.2
