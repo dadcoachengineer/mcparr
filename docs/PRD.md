@@ -265,7 +265,7 @@ Pages:
 
 | Page | What it shows or does |
 |---|---|
-| Activity | Every tool call: time, client, tool, instance, arguments (redacted), outcome, duration, result size. Filters by tool, instance and outcome. Results themselves are not kept. |
+| Activity | Every tool call: time, client, tool, instance, arguments (redacted), outcome, duration, result size, and the transport (stdio or HTTP) with, over HTTP, the client address after `server.trusted_proxies` (#324). Filters by tool, instance and outcome. Results themselves are not kept. |
 | Instances | One card per configured instance, grouped as in section 4, with its health. Add and edit in a modal: kind, name, URL, credential, enabled. A Test button sends that kind's status request from the R1 list (never the app's own connection-test endpoint), with R1's no-redirect rule and timeout; for a kind read from files (Kometa, Recyclarr, qbit_manage, OpenAudible, an ingest folder), it checks that the mount is readable and the expected file is there. |
 | Tools | Every tool with its service, description and the requests it may send (read-only view of the R1 list); a switch per tool, which is the allowlist. |
 | Settings, General | Bind address, port and URL base (these three apply at the next restart), the allowed Host names and Origins (section 8), the login, the HTTP transport (on or off) and its bearer token, log level, retention of activity (default 30 days) and of application-log records (default 14 days), and how long a changed credential's old value is still removed from answers (default 30 days). |
@@ -355,7 +355,8 @@ MCParr can send its logs to one or more syslog collectors, so they land wherever
 (VictoriaLogs, Graylog, Splunk, a SIEM, or a relay such as Vector or rsyslog).
 
 - Two streams, each switched on per destination: the application log, and the activity log (one entry
-  per tool call, with the fields of the Activity page; never a tool's results).
+  per tool call, with the fields of the Activity page except the transport and client address;
+  never a tool's results).
 - Format: syslog per RFC 5424 (the default) or RFC 3164 (for collectors that parse only the older form),
   chosen per destination, app name `mcparr`, with a configurable facility and hostname, and the
   severity mapped from the log level. The message is one JSON object per entry (time, stream, level,

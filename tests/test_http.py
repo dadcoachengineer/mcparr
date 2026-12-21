@@ -948,3 +948,121 @@ def test_a_bracketed_scoped_bind_is_refused_with_a_clear_message(tmp_path: Path)
     write_config(tmp_path, {})
     with pytest.raises(ConfigError, match="MCPARR_BIND"):
         load(tmp_path, env={"MCPARR_BIND": "[2001:db8::1%eth0]"}, create=True)
+
+
+MODERN = "2026-07-28"
+
+
+async def _call_over_http(
+    h: Harness,
+    peer: str,
+    tool: str = "stack_health",
+    arguments: Any = None,
+    *,
+    era: Literal["handshake", "modern"] = "handshake",
+    forwarded: str | None = None,
+) -> str:
+    """Call ``tool`` with ``arguments`` at /mcp from ``peer``, with ``forwarded`` as
+    X-Forwarded-For on every request, and return the tools/call response's body. A handshake-era
+    call opens a session first; a 2026-07-28 one is a single POST that carries its client's details
+    in ``_meta``."""
+    transport = httpx.ASGITransport(app=h.app, client=(peer, 50000))
+    sent = {**MCP_HEADERS, **h.auth()}
+    if forwarded is not None:
+        sent["x-forwarded-for"] = forwarded
+    params: dict[str, Any] = {"name": tool, "arguments": arguments or {}}
+    async with httpx.AsyncClient(transport=transport, base_url="http://localhost:9797") as c:
+        if era == "modern":
+            sent.update(
+                {"mcp-protocol-version": MODERN, "mcp-method": "tools/call", "mcp-name": tool}
+            )
+            params["_meta"] = {
+                "io.modelcontextprotocol/protocolVersion": MODERN,
+                "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1"},
+                "io.modelcontextprotocol/clientCapabilities": {},
+            }
+        else:
+            started = await c.post("/mcp", json=INITIALIZE, headers=sent)
+            assert started.status_code == 200
+            sent["mcp-session-id"] = started.headers["mcp-session-id"]
+            initialized = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+            assert (await c.post("/mcp", json=initialized, headers=sent)).status_code == 202
+        call = {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": params}
+        response = await c.post("/mcp", json=call, headers=sent)
+    assert response.status_code == 200, response.text
+    assert ("mcp-session-id" in response.headers) == (era == "handshake")
+    assert '"isError":false' in response.text.replace(" ", ""), response.text
+    return response.text
+
+
+def _recorded(h: Harness) -> tuple[str | None, str | None]:
+    entry = Database(h.data_dir / "mcparr.db").recent_activity()[0]
+    return entry.transport, entry.address
+
+
+@pytest.fixture
+async def proxied(tmp_path: Path) -> AsyncIterator[Harness]:
+    h = Harness(
+        tmp_path, {"http_transport": {"enabled": True}, "trusted_proxies": ["192.0.2.0/28"]}
+    )
+    async with h.app.lifespan():
+        yield h
+
+
+async def test_an_http_call_records_http_and_the_peer_address(harness: Harness) -> None:
+    # #324: without trusted proxies, X-Forwarded-For is never read.
+    await _call_over_http(harness, "198.51.100.20", forwarded="203.0.113.5")
+    assert _recorded(harness) == ("http", "198.51.100.20")
+
+
+async def test_a_mapped_peer_is_recorded_as_its_ipv4_address(harness: Harness) -> None:
+    await _call_over_http(harness, "::ffff:198.51.100.20")
+    assert _recorded(harness) == ("http", "198.51.100.20")
+
+
+@pytest.mark.parametrize("era", ["handshake", "modern"])
+async def test_behind_a_trusted_proxy_the_forwarded_client_is_recorded(
+    proxied: Harness, era: Literal["handshake", "modern"]
+) -> None:
+    # Both protocol eras hand the call its HTTP request: a session's, or the single POST's.
+    forwarded = "203.0.113.5, 192.0.2.3"
+    await _call_over_http(proxied, "192.0.2.9", era=era, forwarded=forwarded)
+    assert _recorded(proxied) == ("http", "203.0.113.5")
+
+
+async def test_an_untrusted_peer_s_forwarded_for_is_ignored(proxied: Harness) -> None:
+    await _call_over_http(proxied, "198.51.100.20", forwarded="203.0.113.5")
+    assert _recorded(proxied) == ("http", "198.51.100.20")
+
+
+@pytest.mark.parametrize(
+    ("forwarded", "recorded"),
+    [
+        # The client wrote the first entry; the proxy appended the address it saw.
+        ("203.0.113.66, 198.51.100.1", "198.51.100.1"),
+        ("not-an-address", "192.0.2.9"),
+        ("198.51.100.1, 192.0.2.5:4711", "192.0.2.9"),
+        ("", "192.0.2.9"),
+        # A zone is free text, so it is not kept.
+        ("2001:db8::5%<b>zone", "2001:db8::5"),
+    ],
+)
+async def test_a_malformed_or_spoofed_forwarded_for_is_not_believed(
+    proxied: Harness, forwarded: str, recorded: str
+) -> None:
+    await _call_over_http(proxied, "192.0.2.9", forwarded=forwarded)
+    assert _recorded(proxied) == ("http", recorded)
+
+
+async def test_no_tool_returns_the_client_address(proxied: Harness) -> None:
+    # #324: Activity, with the address, is shown in the web interface only.
+    forwarded = "203.0.113.5"
+    await _call_over_http(proxied, "192.0.2.9", forwarded=forwarded)
+    offered = {spec.name for spec in proxied.service.offered()}
+    calls = {"stack_health": {}, "stack_find": {"title": "Example"}}
+    assert offered == set(calls)
+    for tool, arguments in calls.items():
+        text = await _call_over_http(proxied, "192.0.2.9", tool, arguments, forwarded=forwarded)
+        assert "203.0.113.5" not in text
+        assert "192.0.2.9" not in text
+    assert _recorded(proxied) == ("http", "203.0.113.5")

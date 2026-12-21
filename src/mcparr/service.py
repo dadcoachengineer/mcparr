@@ -3,8 +3,9 @@
 One :class:`McpService` runs in each MCParr process. It serves the tools the allowlist switches on
 (PRD section 5), validates every call against the tool's typed input (R3), runs it with a
 :class:`ToolContext` that offers only instance names and guarded clients (R7), and records one
-activity entry per call, its arguments redacted and its result not kept (section 7). An error a
-client sees names the service, instance and status, never a URL or a credential (R4).
+activity entry per call, its arguments redacted and its result not kept (section 7), with the
+transport it came over and, over HTTP, the client's address (#324), which no tool returns. An error
+a client sees names the service, instance and status, never a URL or a credential (R4).
 
 When the runtime changes (a reload, section 7), the service sends ``tools/list_changed``: to
 handshake-era clients as a notification on their session, and to 2026-07-28 clients on their
@@ -36,9 +37,11 @@ from mcp.server.models import InitializationOptions
 from mcp.server.subscriptions import InMemorySubscriptionBus, ListenHandler, ToolsListChanged
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, ValidationError
+from starlette.requests import HTTPConnection
 
 from mcparr import __version__
 from mcparr.db import ActivityEntry, Database, DatabaseError
+from mcparr.forwarded import address_text, client_address
 from mcparr.health import Health, Severity
 from mcparr.kinds.base import ServiceKind
 from mcparr.logins import LoginLocks, login_gate
@@ -338,6 +341,16 @@ def _label(value: object) -> str:
 def _client_name(ctx: ServerRequestContext[Any], held: HeldSecrets) -> str:
     params = ctx.session.client_params
     return _label(held.scrub(params.client_info.name if params is not None else "")) or "unknown"
+
+
+def _transport(ctx: ServerRequestContext[Any], runtime: Runtime) -> tuple[str, str | None]:
+    """How the call came (#324): ``http`` with the client's address after
+    ``server.trusted_proxies``, or ``stdio`` with none. The Streamable HTTP transport hands each
+    message its HTTP request; stdio has none."""
+    if not isinstance(ctx.request, HTTPConnection):
+        return "stdio", None
+    address = client_address(ctx.request, runtime.config.server.trusted_proxies)
+    return "http", address_text(address) if address is not None else None
 
 
 def _arguments_text(arguments: Mapping[str, Any]) -> str:
@@ -641,6 +654,7 @@ class McpService:
                 # The instance the tool chose, when it read exactly one of its own service.
                 own = {name for kind, name in used if kind == spec.service}
                 instance = own.pop() if len(own) == 1 else None
+            transport, address = _transport(ctx, self.runtime)
             entry = ActivityEntry(
                 time=time.time(),
                 client=_client_name(ctx, self._held),
@@ -656,6 +670,8 @@ class McpService:
                 outcome=outcome,
                 duration_ms=round((time.monotonic() - started) * 1000),
                 result_bytes=result_bytes,
+                transport=transport,
+                address=address,
             )
             with anyio.CancelScope(shield=True):
                 await self._record(entry)

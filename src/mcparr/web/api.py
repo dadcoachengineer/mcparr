@@ -51,6 +51,7 @@ from mcparr.credentials import (
     save_credential_file,
 )
 from mcparr.db import ACTIVITY_FILTERS, Database, DatabaseError
+from mcparr.forwarded import Network, client_address
 from mcparr.health import Health
 from mcparr.kinds.base import ServiceKind
 from mcparr.logexport.exporter import default_hostname, send_probe
@@ -165,45 +166,12 @@ def _error(status: int, message: str, headers: Mapping[str, str] | None = None) 
     return JSONResponse({"error": message}, status_code=status, headers=dict(headers or {}))
 
 
-type Network = ipaddress.IPv4Network | ipaddress.IPv6Network
-type _Address = ipaddress.IPv4Address | ipaddress.IPv6Address
-
-
-def _address(text: str) -> _Address | None:
-    try:
-        return ipaddress.ip_address(text.strip().removeprefix("[").removesuffix("]"))
-    except ValueError:
-        return None
-
-
 def _client(request: Request, trusted: tuple[Network, ...]) -> str:
-    """The key the rate limits count: the client's IPv4 address, or its IPv6 /64.
-
-    Behind a trusted proxy, the client is the nearest ``X-Forwarded-For`` hop that is not itself
-    a trusted proxy. Without trusted proxies the header is ignored, so it cannot be forged.
-    """
-    peer = _address(request.client.host) if request.client is not None else None
-    if peer is None:
+    """The key the rate limits count: the client's IPv4 address, or its IPv6 /64, as
+    :func:`mcparr.forwarded.client_address` resolves it."""
+    client = client_address(request, trusted)
+    if client is None:
         return "unknown"
-
-    def is_trusted(address: _Address) -> bool:
-        # An IPv4-mapped address (a dual-stack socket's ::ffff:192.0.2.9) is matched in both forms,
-        # against IPv4 networks and against IPv6 ones written to hold it (#15).
-        forms: list[_Address] = [address]
-        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
-            forms.append(address.ipv4_mapped)
-        return any(form in network for form in forms for network in trusted)
-
-    client = peer
-    if is_trusted(peer):
-        hops = [h for v in request.headers.getlist("x-forwarded-for") for h in v.split(",")]
-        for hop in reversed(hops[-32:]):
-            address = _address(hop)
-            if address is None:
-                break
-            client = address
-            if not is_trusted(address):
-                break
     if isinstance(client, ipaddress.IPv6Address):
         if client.ipv4_mapped is not None:
             return str(client.ipv4_mapped)
@@ -480,6 +448,8 @@ async def _activity(request: Request, state: WebState) -> Response:
                     "outcome": r.entry.outcome,
                     "duration_ms": r.entry.duration_ms,
                     "result_bytes": r.entry.result_bytes,
+                    "transport": r.entry.transport,
+                    "address": r.entry.address,
                 }
                 for r in records
             ],

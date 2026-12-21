@@ -385,6 +385,10 @@ export interface ActivityEntry {
   outcome: string;
   duration_ms: number;
   result_bytes: number;
+  // How the call came (#324): "stdio" or "http"; null for a call recorded before it was kept.
+  transport: string | null;
+  // Over HTTP, the client's address after server.trusted_proxies.
+  address: string | null;
 }
 
 export type ActivityFilter = "tool" | "instance" | "outcome";
