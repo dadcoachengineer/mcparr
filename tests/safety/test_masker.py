@@ -1,0 +1,489 @@
+"""The shared masker (#333), and Uptime Kuma's monitor names on it, against the migration bar.
+
+1. Realistic text is unchanged: ``kuma_status`` returns each name of the corpus in
+   ``masking_corpus.py`` as main (the snapshot's commit) returned it, under every hash seed, but
+   for the differences in :data:`DIFFERENCES`, each of which masks more.
+2. No credential leaks: every form of every declared and held value, at every offset across the
+   cut, with a character a fence removes inside it, and overlapping another, leaves no fragment.
+3. One pass: the output is the same in every order the values come in and under every hash seed,
+   a value never matches inside a marker, and the cut never splits one.
+4. Crafted differences inform: on the corpus and on crafted text, where the masker's output
+   differs from main's ``text()`` (computed here, live), it shows no character or piece main's
+   does not; :data:`SHOWS_OTHER` lists crafted text where it does, each with its reason.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import masking_corpus
+import pytest
+from time_limit import within
+
+from mcparr.kinds.common import text, unfenced
+from mcparr.kinds.kuma import _url_literals
+from mcparr.safety.fence import TRUNCATION_MARKER, fence
+from mcparr.safety.masker import (
+    LOCKED,
+    MARKERS,
+    Category,
+    Declared,
+    Literal,
+    Masker,
+    Span,
+    mask,
+    merged,
+)
+from mcparr.safety.redact import (
+    HELD_MARK,
+    REDACTED,
+    TRUNCATED,
+    HeldSecrets,
+    holding,
+    is_credential_name,
+    redact_strict,
+    shows_other,
+    written_forms,
+)
+
+C, U = Category.CREDENTIAL, Category.USERINFO
+LIMIT = 200
+SNAPSHOT = json.loads(masking_corpus.SNAPSHOT.read_text(encoding="utf-8"))
+
+
+def name(value: str, declared: Declared | None) -> str | None:
+    return text("kuma", "monitor.name", value, max_length=LIMIT, declared=declared)
+
+
+def bare(fenced: str | None) -> str:
+    """The text inside a fence, without the truncation notice and with each marker taken out."""
+    shown = unfenced(fenced).removesuffix(TRUNCATION_MARKER)
+    for marker in MARKERS:
+        shown = shown.replace(marker, "")
+    return shown
+
+
+@pytest.fixture
+def held() -> Iterator[HeldSecrets]:
+    secrets = HeldSecrets(masking_corpus.HELD, watch=("mediafake",))
+    with holding(secrets):
+        yield secrets
+
+
+# --- the masker ----------------------------------------------------------------------------------
+
+
+def test_categories_run_from_the_most_restrictive_and_credentials_are_locked() -> None:
+    assert next(iter(Category)) is C
+    assert {C} == LOCKED
+    with pytest.raises(ValueError, match="never shown"):
+        Masker(Declared(), shown={C})
+
+
+def test_a_shown_category_is_not_looked_for_but_the_same_value_as_a_credential_is() -> None:
+    declared = Declared((Literal("fake-nick-0000", Category.IRC_NICK), Literal("other-0000", U)))
+    shown = frozenset({Category.IRC_NICK})
+    assert (
+        mask("a fake-nick-0000 b other-0000", declared, shown=shown)
+        == "a fake-nick-0000 b [REDACTED]"
+    )
+    both = Declared((*declared.literals, Literal("fake-nick-0000", C)))
+    assert mask("a fake-nick-0000 b", both, shown=shown) == "a [REDACTED] b"
+
+
+def test_overlapping_and_touching_spans_join_under_the_strictest_category() -> None:
+    spans = [Span(4, 9, U), Span(0, 4, Category.IRC_NICK), Span(12, 14, C), Span(13, 20, U)]
+    assert merged(spans) == [Span(0, 9, U), Span(12, 20, C)]
+    masker = Masker(Declared((Literal("abcd1234", U), Literal("1234wxyz", C))))
+    assert masker.spans("abcd1234wxyz") == [Span(0, 8, U), Span(4, 12, C)]
+
+
+def test_a_short_value_is_masked_only_as_a_whole_word() -> None:
+    declared = Declared((Literal("ops", U),))
+    assert (
+        mask("ops tops ops_x ops1 (ops)", declared)
+        == "[REDACTED] tops [REDACTED]_x ops1 ([REDACTED])"
+    )
+
+
+def test_a_value_split_by_a_character_a_fence_removes_is_found() -> None:
+    declared = Declared((Literal("fake-pass-0000", C),))
+    assert mask("x fake-\u200bpass-00\u00ad00 y", declared) == "x [REDACTED] y"
+
+
+def test_a_value_is_found_in_each_form_an_app_writes_it_in() -> None:
+    value = 'p@ss:w/rd&<0>"\u00e9%'
+    declared = Declared((Literal(value, C),))
+    for form in written_forms(value):
+        assert mask(f"x {form} y", declared) == "x [REDACTED] y", form
+
+
+def test_held_values_and_declared_ones_are_masked_in_one_pass() -> None:
+    declared = Declared((Literal("1234wxyzQRST", C),))
+    # A held value and a declared one that overlap, as long as each other: hidden together.
+    with holding(HeldSecrets(("abcd1234wxyz",))):
+        assert mask("x abcd1234wxyzQRST y", declared) == "x [REDACTED] y"
+
+
+def test_a_watched_held_value_is_noted_unless_the_whole_text_is_masked(held: HeldSecrets) -> None:
+    assert mask("mediafake's NAS", Declared()) == "[REDACTED]'s NAS"
+    assert held.seen == {"mediafake"}
+    held.seen.clear()
+    # Strict mode masks this text whole, so the name is not shown and not noted.
+    assert mask("mediafake x Bearer abcdef123!2001:db8::1 y", Declared()) is None
+    assert held.seen == set()
+
+
+@pytest.mark.parametrize(
+    ("value", "older"),
+    [
+        # The fixed passes show more here than f2c9936's, so redact() gives f2c9936's output.
+        ("x Bearer abcdef123!2001:db8::1 y", "x Bearer [REDACTED]![REDACTED-IP] y"),
+        # The passes for a mark show more than those without one, whose output redact() gives.
+        (f"Bearer {HELD_MARK}Bearer abc", "Bearer [REDACTED] abc"),
+    ],
+)
+def test_strict_mode_masks_the_whole_text_where_redact_gives_older_output(
+    value: str, older: str
+) -> None:
+    assert name(value, None) == fence("kuma", "monitor.name", older)
+    assert redact_strict(value) is None
+    assert name(value, Declared()) == fence("kuma", "monitor.name", REDACTED)
+
+
+def test_a_long_text_with_many_declared_values_is_masked_in_linear_time() -> None:
+    # A megabyte of text that starts each value without ending it, a thousand declared values
+    # and a held one: well under a second, with room here for a slow or measured run.
+    declared = Declared(tuple(Literal(f"fake-value-{i:04d}", C) for i in range(1000)))
+    value = "fake-held-0000 fake-value-0999 " + "fake-value-000 " * 70_000
+    with holding(HeldSecrets(["fake-held-0000"])):
+        masked = within(10, lambda: mask(value, declared))
+    assert masked is not None
+    assert masked.startswith(f"{REDACTED} {REDACTED} fake-value-000 ")
+    assert masked.endswith(TRUNCATED)
+
+
+def test_redact_strict_gives_redact_s_output_elsewhere() -> None:
+    assert redact_strict(f"token=abc {HELD_MARK} at 192.0.2.1") == (
+        "token=[REDACTED] [REDACTED] at [REDACTED-IP]"
+    )
+
+
+@pytest.mark.parametrize(
+    ("parameter", "credential"),
+    [
+        ("apikey", True),
+        ("MY_TOKEN", True),
+        ("passkey", True),
+        ("QBT_SID_8080", True),
+        ("ratingKey", False),
+        ("session_key", False),
+        ("q", False),
+        ("tokens", False),
+        ("", False),
+    ],
+)
+def test_a_credential_parameter_name(parameter: str, credential: bool) -> None:
+    assert is_credential_name(parameter) is credential
+
+
+def test_a_value_with_a_lone_surrogate_has_forms() -> None:
+    assert {"ab\ud800cd", "abcd"} <= written_forms("ab\ud800cd")
+
+
+def test_the_fence_cut_moves_back_only_from_a_marker_it_would_split() -> None:
+    value = "x" * 195 + REDACTED + "tail"
+    assert (
+        unfenced(fence("s", "f", value, max_length=200)) == "x" * 195 + "[REDA" + TRUNCATION_MARKER
+    )
+    kept = unfenced(fence("s", "f", value, max_length=200, whole=MARKERS))
+    assert kept == "x" * 195 + TRUNCATION_MARKER
+    ends = unfenced(fence("s", "f", "x" * 190 + REDACTED + "tail", max_length=200, whole=MARKERS))
+    assert ends == "x" * 190 + REDACTED + TRUNCATION_MARKER
+
+
+# --- bar 1: realistic text is unchanged ---------------------------------------------------------
+
+_W = "<<untrusted:kuma.monitor.name>>"
+_REASON_DECLARED = "a declared value of a monitor's URL, masked wherever it stands (bar 3)"
+_REASON_CUT = "the cut no longer splits a marker: main showed its start (#333)"
+# Each corpus name kuma_status now returns otherwise than main: what it returns, and why.
+DIFFERENCES: dict[str, tuple[str, str]] = {
+    "watcher heartbeat": (f"{_W}[REDACTED] heartbeat<</>>", _REASON_DECLARED),
+    "probe7 edge": (f"{_W}[REDACTED] edge<</>>", _REASON_DECLARED),
+    "Backups fake-password-0000": (f"{_W}Backups [REDACTED]<</>>", _REASON_DECLARED),
+    "Push fake-token-0000": (f"{_W}Push [REDACTED]<</>>", _REASON_DECLARED),
+    "Edge fake%40pass-0002 and fake@pass-0002": (
+        f"{_W}Edge [REDACTED] and [REDACTED]<</>>",
+        _REASON_DECLARED,
+    ),
+    "Status fake-apikey-0003": (f"{_W}Status [REDACTED]<</>>", _REASON_DECLARED),
+    "Sonarr " * 27 + "at 192.0.2.10 is down": (
+        f"{_W}{'Sonarr ' * 27}at {TRUNCATION_MARKER}<</>>",
+        _REASON_CUT,
+    ),
+    # Main cut the password, which it did not hold, and showed its first five characters.
+    "Long " * 39 + "fake-password-0000 end": (
+        f"{_W}{'Long ' * 39}{TRUNCATION_MARKER}<</>>",
+        f"{_REASON_DECLARED}; {_REASON_CUT}",
+    ),
+}
+SEEDS = ("0", "1", "2", "7", "42", "1234", "4294967295", "random")
+
+
+@pytest.fixture(scope="module")
+def seeded() -> dict[tuple[str, str], Any]:
+    """What a process gives under each hash seed: for the corpus (``"corpus"``), and for every
+    order of the permuted values (``"permutations"``), all run at once."""
+    script = str(Path(masking_corpus.__file__))
+    modes = {"corpus": (), "permutations": ("--permutations",)}
+    runs = {
+        (seed, mode): subprocess.Popen(
+            [sys.executable, script, *flags],
+            env={**os.environ, "PYTHONHASHSEED": seed},
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        for seed in SEEDS
+        for mode, flags in modes.items()
+    }
+    out: dict[tuple[str, str], Any] = {}
+    for key, run in runs.items():
+        stdout, _ = run.communicate(timeout=600)
+        assert run.returncode == 0, key
+        out[key] = json.loads(stdout)
+    return out
+
+
+def test_the_snapshot_is_main_s() -> None:
+    assert SNAPSHOT["commit"] == masking_corpus.COMMIT
+    assert SNAPSHOT["held"] == list(masking_corpus.HELD)
+    assert SNAPSHOT["urls"] == list(masking_corpus.URLS)
+    assert len(SNAPSHOT["rows"]) > 200
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_the_corpus_is_returned_as_main_returned_it(
+    seed: str, seeded: dict[tuple[str, str], Any]
+) -> None:
+    returned = seeded[seed, "corpus"]
+    expected = [DIFFERENCES.get(n, (main, ""))[0] for n, main in SNAPSHOT["rows"]]
+    assert returned == expected
+
+
+@pytest.mark.parametrize(("corpus_name", "now"), [(n, d[0]) for n, d in DIFFERENCES.items()])
+def test_each_difference_is_in_the_corpus_and_masks_more(corpus_name: str, now: str) -> None:
+    [main] = [out for n, out in SNAPSHOT["rows"] if n == corpus_name]
+    assert now != main
+    assert not shows_other(unfenced(now), unfenced(main))
+
+
+# --- bar 2: no credential leaks -----------------------------------------------------------------
+
+DECLARED = Declared(
+    (
+        Literal("watcher", U),
+        Literal("fake-password-0000", C),
+        Literal("fake-token-0000", C),
+        Literal('p@ss:w/rd&<0>"\u00e9%', C),
+    )
+)
+# Text around a value, which shares no two characters with any of its forms.
+FILLER = " "
+
+
+def _cases() -> Iterator[tuple[str, str]]:
+    values = [lit.value for lit in DECLARED.literals] + list(masking_corpus.HELD)
+    for value in values:
+        for form in sorted(written_forms(value)):
+            yield value, form
+
+
+def _fragments(shown: str, value: str) -> list[str]:
+    """Each piece of two or more characters of a form of ``value`` that ``shown`` holds."""
+    return [
+        form[i : i + 2]
+        for form in written_forms(value)
+        for i in range(len(form) - 1)
+        if form[i : i + 2] in shown
+    ]
+
+
+def _across_the_cut(form: str) -> Iterator[str]:
+    """``form`` at every offset from just before the cut to just after it, as written and with a
+    character a fence removes in its middle."""
+    hidden = form[: len(form) // 2] + "\u200b" + form[len(form) // 2 :]
+    for start in range(LIMIT - len(hidden) - 1, LIMIT + 2):
+        for written in (form, hidden):
+            yield FILLER * start + written + FILLER * 30
+
+
+def test_the_filler_shares_nothing_with_a_form() -> None:
+    assert all(FILLER not in form for _, form in _cases())
+
+
+@pytest.mark.parametrize(("value", "form"), list(_cases()))
+def test_no_form_leaves_a_fragment_at_any_offset_across_the_cut(
+    held: HeldSecrets, value: str, form: str
+) -> None:
+    for written in _across_the_cut(form):
+        shown = bare(name(written, DECLARED))
+        assert _fragments(shown, value) == [], (form, written.index(form[0]))
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "declared_both"),
+    [
+        # As in #311: as long as each other, and overlapping, one held and one declared.
+        ("abcd1234wxyz", "1234wxyzQRST", False),
+        ("fake-nick-0001", "nick-0001-tail", True),
+        # One inside the other.
+        ("pass-0000", "fake-pass-0000-x", True),
+    ],
+)
+def test_overlapping_values_leave_no_fragment_at_any_offset(
+    first: str, second: str, declared_both: bool
+) -> None:
+    if first in second:
+        joined = second
+    else:
+        overlap = max(n for n in range(len(first)) if second.startswith(first[len(first) - n :]))
+        joined = first + second[overlap:]
+    literals = [Literal(second, C)] + ([Literal(first, U)] if declared_both else [])
+    with holding(HeldSecrets(() if declared_both else (first,))):
+        for written in _across_the_cut(joined):
+            shown = bare(name(written, Declared(tuple(literals))))
+            assert _fragments(shown, first) == _fragments(shown, second) == [], written
+
+
+# --- bar 3: one pass ------------------------------------------------------------------------------
+
+
+def test_every_order_of_the_values_gives_one_output() -> None:
+    outputs = masking_corpus.permutation_outputs()
+    assert all(len(found) == 1 for found in outputs.values())
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_every_hash_seed_gives_the_same_output_in_every_order(
+    seed: str, seeded: dict[tuple[str, str], Any]
+) -> None:
+    assert seeded[seed, "permutations"] == masking_corpus.permutation_outputs()
+
+
+def test_a_value_that_is_part_of_a_marker_never_matches_inside_one() -> None:
+    plain = "at 192.0.2.1 and ops@example.org, token=fake-SECRETtok0123, https://t.example/announce"
+    parts = ("REDACTED", "EDACTED-I", "ACTED-EMAIL", "REDACTED-URL", "mcparrheld", HELD_MARK)
+    declared = Declared(tuple(Literal(p, C) for p in parts))
+    assert (
+        name(plain, declared)
+        == name(plain, None)
+        == fence(
+            "kuma",
+            "monitor.name",
+            "at [REDACTED-IP] and [REDACTED-EMAIL], token=[REDACTED], [REDACTED-URL]",
+        )
+    )
+
+
+def test_a_value_that_is_part_of_a_marker_masks_its_own_occurrences() -> None:
+    declared = Declared((Literal("REDACTED", C), Literal("mcparrheld", C)))
+    shown = name(f"REDACTED x {HELD_MARK} y mcparrheld at 192.0.2.1", declared)
+    assert shown == fence(
+        "kuma", "monitor.name", "[REDACTED] x zq[REDACTED]zq y [REDACTED] at [REDACTED-IP]"
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "marker"),
+    [
+        ("192.0.2.10", "[REDACTED-IP]"),
+        ("ops@example.org", "[REDACTED-EMAIL]"),
+        ("https://t.example/announce?passkey=fakepk", "[REDACTED-URL]"),
+        ("fake-password-0000", REDACTED),
+        ("[REDACTED-HOST]", "[REDACTED-HOST]"),
+    ],
+)
+def test_the_cut_never_splits_a_marker(value: str, marker: str) -> None:
+    for start in range(LIMIT - len(marker) - 2, LIMIT + 2):
+        shown = unfenced(name(" " * start + value + " " * 40, DECLARED))
+        body = shown.removesuffix(TRUNCATION_MARKER)
+        assert not any(body.endswith(m[:k]) for m in MARKERS for k in range(1, len(m))), start
+        assert body.rstrip(" ") in (" " * start + marker, ""), start
+
+
+# --- bar 4: differences from main, computed live ----------------------------------------------
+
+# Crafted text on which the masker's output may differ from main's: held and declared values in
+# encoded forms, around shapes, at the cut, and text the strict mode masks whole.
+CRAFTED = (
+    "https://watcher:fake-password-0000@203.0.113.5/?token=fake-token-0000",
+    "fake%2Dpassword%2D0000 and FAKE-TOKEN-0000",
+    "fake-password-0000@example.org and token=fake-token-0000&x=1",
+    "Bearer fake-password-0000 and Bearer uk1_fakeKumaKey0000",
+    "fake-api-key-0000Bearer abc",
+    "Bearer fake-api-key-0000Bearer abc",
+    "x Bearer abcdef123!2001:db8::1 y",
+    "uk1_fakeKumaKey0000\u200b and fake-\u200bapi-key-0000",
+    "uk1%5FfakeKumaKey0000 and fake\\u002dapi-key-0000",
+    "p%40ss%3Aw%2Frd%26%3C0%3E%22%C3%A9%25 at 198.51.100.1",
+    "watcher@example.org watcher.example.com",
+    "Ab1" * 7 + "fake-password-0000" + "Ab1" * 7,
+    " " * 190 + "192.0.2.10 down",
+    " " * 195 + "fake-token-0000 x",
+    "token=" + "x" * 190 + "fake-api-key-0000",
+)
+# The crafted cases on which the masker shows a character or a piece main does not: the values
+# held, and why. None breaks bar 1, 2 or 3.
+SHOWS_OTHER: dict[str, tuple[tuple[str, ...], str]] = {
+    # From test_held_forms: a held value in a form 0.4.1 did not hold (.NET's decimal entity).
+    # Main's 0.4.1 bound masked the whole text, since the marker is shorter than that form and the
+    # cut so shows more of the words after it than 0.4.1's text did. The value is masked, and the
+    # bound is replaced by this test (#333, Decisions).
+    "note caf&#233;-pass " + "word " * 80: (
+        ("caf\u00e9-pass",),
+        "main's 0.4.1 bound masked the whole text; the masker masks the held value and shows "
+        "the words after it, up to the cut",
+    ),
+}
+
+
+def _bar_4_texts() -> list[str]:
+    forms = [f"x {form} y" for _, form in _cases()]
+    return [*(n for n, _ in SNAPSHOT["rows"]), *CRAFTED, *forms]
+
+
+def _declared_for_the_corpus() -> Declared:
+    """What Kuma declares for the corpus's call, with the values of bar 2."""
+    found = {lit for url in masking_corpus.URLS for lit in _url_literals(url)}
+    ordered = sorted(found, key=lambda lit: (lit.value, lit.category))
+    return Declared((*ordered, *DECLARED.literals))
+
+
+def test_differences_from_main_show_nothing_main_hid(held: HeldSecrets) -> None:
+    declared = _declared_for_the_corpus()
+    shown_other: dict[str, tuple[str | None, str | None]] = {}
+    for value in _bar_4_texts():
+        main, now = name(value, None), name(value, declared)
+        if now != main and shows_other(unfenced(now), unfenced(main)):
+            shown_other[value] = (main, now)
+    assert shown_other == {}
+
+
+@pytest.mark.parametrize(
+    ("value", "values"), [(value, values) for value, (values, _) in SHOWS_OTHER.items()]
+)
+def test_a_listed_difference_shows_what_main_hid_but_no_held_value(
+    value: str, values: tuple[str, ...]
+) -> None:
+    with holding(HeldSecrets(values)):
+        main, now = name(value, None), name(value, Declared())
+    assert main == fence("kuma", "monitor.name", REDACTED)
+    assert shows_other(unfenced(now), unfenced(main))
+    assert [f for v in values for f in written_forms(v) if f in unfenced(now)] == []

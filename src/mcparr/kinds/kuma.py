@@ -32,9 +32,10 @@ from __future__ import annotations
 import base64
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from enum import StrEnum
 from typing import Final, Literal
+from urllib.parse import unquote, unquote_plus, urlsplit
 
 import anyio.to_thread
 from pydantic import Field
@@ -45,6 +46,8 @@ from mcparr.kinds.common import Paged, PagedInput, choose_instance, text, word
 from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
+from mcparr.safety import masker
+from mcparr.safety.redact import is_credential_name
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolSpec
 
 KIND: Final = "kuma"
@@ -214,8 +217,42 @@ def _days(value: float | None) -> int | None:
     return int(value)
 
 
+def _url_literals(url: str) -> Iterator[masker.Literal]:
+    """What a monitor's URL holds that is masked wherever it stands: its user name, its password
+    and each value of a query parameter named as a credential's, as written and decoded. Not its
+    host, which a monitor's name shows as it did before (#333)."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return
+    for raw, category in (
+        (parts.username, masker.Category.USERINFO),
+        (parts.password, masker.Category.CREDENTIAL),
+    ):
+        if raw:
+            yield masker.Literal(raw, category)
+            yield masker.Literal(unquote(raw), category)
+    for pair in parts.query.split("&"):
+        name, _, raw = pair.partition("=")
+        if raw and is_credential_name(unquote_plus(name)):
+            yield masker.Literal(raw, masker.Category.CREDENTIAL)
+            yield masker.Literal(unquote_plus(raw), masker.Category.CREDENTIAL)
+
+
+def _declared(samples: list[Sample]) -> masker.Declared:
+    """The sensitive values of every monitor's URL in the call (#333)."""
+    found = {
+        literal
+        for _, labels, _ in samples
+        if (url := labels.get("monitor_url"))
+        for literal in _url_literals(url)
+    }
+    return masker.Declared(tuple(sorted(found, key=lambda lit: (lit.value, lit.category))))
+
+
 def _monitors(samples: list[Sample]) -> list[Monitor]:
     """One monitor for each label set: every metric of a monitor carries the same labels."""
+    declared = _declared(samples)
     values: dict[tuple[tuple[str, str], ...], dict[str, float]] = {}
     for name, labels, value in samples:
         if name in _MONITOR_METRICS and "monitor_name" in labels:
@@ -234,7 +271,9 @@ def _monitors(samples: list[Sample]) -> list[Monitor]:
                 monitor_id=int(raw_id)
                 if raw_id.isascii() and raw_id.isdigit() and len(raw_id) <= 10
                 else None,
-                name=text(KIND, "monitor.name", labels["monitor_name"], max_length=200),
+                name=text(
+                    KIND, "monitor.name", labels["monitor_name"], max_length=200, declared=declared
+                ),
                 type=word(labels.get("monitor_type")),
                 status=_STATES.get(status, "unknown") if status is not None else "unknown",
                 response_time_ms=time if time is not None and time >= 0 else None,

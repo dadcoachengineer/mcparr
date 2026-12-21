@@ -647,6 +647,28 @@ def _forms(value: str) -> set[str]:
     return {f for form in escaped for f in (form, form.upper(), form.lower()) if f}
 
 
+def written_forms(value: str) -> frozenset[str]:
+    """``value`` in every form a held value is found in (see :class:`HeldSecrets`): for a value
+    an adapter declares to the shared masker (:mod:`mcparr.safety.masker`). A value with a lone
+    surrogate, which no encoding writes, is also taken as a fence cleans it, so this never
+    raises (#333)."""
+    try:
+        return frozenset(_forms(value))
+    except UnicodeEncodeError:
+        return frozenset({value, *_forms(clean_text(value))})
+
+
+# A whole parameter name that the secret-parameter passes take as a credential's.
+_CREDENTIAL_NAME: Final = re.compile(rf"(?i)[{_NAME_CHARS}]{{0,64}}(?:{_CREDENTIAL_SUFFIXES_WIDE})")
+
+
+def is_credential_name(name: str) -> bool:
+    """Whether ``name``, a parameter's name, is one whose value the redactor masks as a
+    credential's (``apikey``, ``MY_TOKEN``, ``passkey``), and not one of the names that end like
+    one but hold nothing secret (``ratingKey``) (#333)."""
+    return _CREDENTIAL_NAME.fullmatch(name) is not None and not _NOT_SECRET.search(f"{name}=")
+
+
 def _forms_as_before(value: str) -> set[str]:
     """``value``'s forms as f2c9936 held them: as is, JSON-escaped, percent-encoded as Python
     does, each with the fence's markup escapes, and each in upper and lower case, also once
@@ -1401,8 +1423,13 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     return shown
 
 
-def _redacted(text: str, *, max_length: int, keep_marks: bool) -> str:
-    """:func:`redact` with the held values' forms of now (#134)."""
+class _Weaker(Exception):
+    """In strict mode, :func:`_redacted` would give an older pass set's output (#333)."""
+
+
+def _redacted(text: str, *, max_length: int, keep_marks: bool, strict: bool = False) -> str:
+    """:func:`redact` with the held values' forms of now (#134). With ``strict``, where it would
+    give an older pass set's output, it raises :class:`_Weaker` instead (#333)."""
     text = _prepared(text, max_length)
     # f2c9936's output for the same text is the bound for every text: where an output shows a
     # word, or a character, more often than that one (see shows_more), that one is given (#212).
@@ -1410,6 +1437,8 @@ def _redacted(text: str, *, max_length: int, keep_marks: bool) -> str:
     # start of what a later pass masked whole.
     before, plain = _redact_both(text, keep_marks=keep_marks)
     if plain is not before and plain != before and shows_more(plain, before):
+        if strict:
+            raise _Weaker
         plain = before
     # Text with no held value's mark, here or from a kind's step before, ends here; the passes
     # added for the mark run only where there is one, or was one (see marked) (#212).
@@ -1419,7 +1448,26 @@ def _redacted(text: str, *, max_length: int, keep_marks: bool) -> str:
     # a value past the limit of a pattern that masked it then: where this output shows more than
     # the one above, that one is given, so this one shows no more than f2c9936's either (#212).
     found = _redact_marked(text, keep_marks=keep_marks)
-    return plain if shows_more(found, plain) else found
+    if shows_more(found, plain):
+        if strict:
+            raise _Weaker
+        return plain
+    return found
+
+
+def redact_strict(text: str) -> str | None:
+    """:func:`redact`'s shape passes for text the shared masker marked (see
+    :mod:`mcparr.safety.masker`), each value it found already replaced by the held value's mark,
+    which they turn into the marker last. None where :func:`redact` would give the output of an
+    older set of passes, which can show what a fix since masks (#333): the caller masks the whole
+    text instead. Held values are not looked for again, so none is found inside a mark."""
+    token = _HELD.set(None)
+    try:
+        return _redacted(text, max_length=DEFAULT_MAX_LENGTH, keep_marks=False, strict=True)
+    except _Weaker:
+        return None
+    finally:
+        _HELD.reset(token)
 
 
 def shows_more(text: str, before: str) -> bool:

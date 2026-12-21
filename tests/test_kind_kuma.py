@@ -392,3 +392,60 @@ async def test_the_metrics_are_parsed_off_the_event_loop(monkeypatch: pytest.Mon
     await call(KUMA, "kuma_status", {METRICS: FULL})
     assert parsed_on
     assert loop_thread not in parsed_on
+
+
+# --- the shared masker (#333) --------------------------------------------------------------------
+
+
+async def test_a_monitor_url_s_credentials_are_masked_in_every_monitor_s_name() -> None:
+    # The URL is on a monitor the status filter leaves out: what it holds is still masked in the
+    # name of the monitor shown.
+    url = "https://probe7:fake%40pass-0002@edge.example.com:8443/ping?apikey=fake-key-0003&q=status"
+    named = labels(
+        "probe7 edge.example.com fake@pass-0002 fake%40pass-0002 fake-key-0003 status probe7x",
+        "http",
+        monitor_id=2,
+    )
+    body = metrics(
+        f"monitor_status{labels('Edge', 'http', monitor_id=1, url=url)} 1",
+        f"monitor_status{named} 0",
+    )
+    output, _ = await call(KUMA, "kuma_status", {METRICS: body}, {"status": "down"})
+    assert isinstance(output, km.Monitors)
+    [monitor] = output.monitors
+    # The host name and a query value under no credential's name are shown, as before; a user
+    # name, short, only as a whole word.
+    assert monitor.name == (
+        "<<untrusted:kuma.monitor.name>>[REDACTED] edge.example.com [REDACTED] [REDACTED] "
+        "[REDACTED] status probe7x<</>>"
+    )
+
+
+async def test_the_fixture_url_s_parts_are_masked_in_a_name() -> None:
+    named = labels("watcher fake-password-0000 fake-token-0000", "http", monitor_id=9)
+    body = metrics(f"monitor_status{WEB} 1", f"monitor_status{named} 1")
+    output, _ = await call(KUMA, "kuma_status", {METRICS: body})
+    assert isinstance(output, km.Monitors)
+    names = [m.name for m in output.monitors]
+    assert "<<untrusted:kuma.monitor.name>>[REDACTED] [REDACTED] [REDACTED]<</>>" in names
+
+
+@pytest.mark.parametrize(
+    "url", ["http://[203.0.113.5", "null", "", "https://example.com/?=x&token"]
+)
+async def test_a_url_with_nothing_to_declare_masks_nothing(url: str) -> None:
+    named = labels("Web site token x", "http", monitor_id=1, url=url)
+    output, _ = await call(KUMA, "kuma_status", {METRICS: metrics(f"monitor_status{named} 1")})
+    assert isinstance(output, km.Monitors)
+    assert [m.name for m in output.monitors] == [
+        "<<untrusted:kuma.monitor.name>>Web site token x<</>>"
+    ]
+
+
+async def test_a_long_name_is_cut_before_a_marker_never_inside_it() -> None:
+    long_name = labels("Sonarr " * 27 + "at 192.0.2.10 is down", "http", monitor_id=7)
+    output, _ = await call(KUMA, "kuma_status", {METRICS: metrics(f"monitor_status{long_name} 1")})
+    assert isinstance(output, km.Monitors)
+    assert [m.name for m in output.monitors] == [
+        f"<<untrusted:kuma.monitor.name>>{'Sonarr ' * 27}at {TRUNCATION_MARKER}<</>>"
+    ]

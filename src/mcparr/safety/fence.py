@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from array import array
+from collections.abc import Collection
 from typing import Final
 
 FENCE_CLOSE = "<</>>"
@@ -114,11 +115,19 @@ def strip_invisible_map(value: str) -> tuple[str, array[int]] | None:
     return "".join(parts), kept
 
 
-def fence(service: str, field: str, value: str, *, max_length: int = DEFAULT_MAX_LENGTH) -> str:
+def fence(
+    service: str,
+    field: str,
+    value: str,
+    *,
+    max_length: int = DEFAULT_MAX_LENGTH,
+    whole: Collection[str] = (),
+) -> str:
     """Return ``value`` cleaned, capped, escaped and wrapped in an untrusted-text fence.
 
     ``service`` and ``field`` are names chosen by MCParr's code, never by a service: a name that
-    does not fit the label pattern is a programming error and raises ``ValueError``.
+    does not fit the label pattern is a programming error and raises ``ValueError``. The cap
+    never splits one of ``whole`` (the redactor's markers): the text is cut before it instead.
     """
     if not _LABEL.fullmatch(service):
         raise ValueError(f"invalid fence service label: {service!r}")
@@ -129,5 +138,20 @@ def fence(service: str, field: str, value: str, *, max_length: int = DEFAULT_MAX
     raw = value[: max_length * 4]
     text = clean_text(raw)
     if len(text) > max_length or len(raw) < len(value):
-        text = text[:max_length] + TRUNCATION_MARKER
+        text = text[: _cut(text, max_length, whole)] + TRUNCATION_MARKER
     return f"<<untrusted:{service}.{field}>>{text.translate(MARKUP_ESCAPES)}{FENCE_CLOSE}"
+
+
+def _cut(text: str, limit: int, whole: Collection[str]) -> int:
+    """Where ``text`` is cut to ``limit`` characters: at ``limit``, or at the start of one of
+    ``whole`` that a cut there would split, and so on back while a cut splits one (#333)."""
+    cut = limit
+    moved = True
+    while moved:
+        moved = False
+        for mark in whole:
+            # Only an occurrence that starts before the cut and ends after it fits this window.
+            start = text.find(mark, max(0, cut - len(mark) + 1), cut + len(mark) - 1)
+            if start != -1:
+                cut, moved = start, True
+    return cut

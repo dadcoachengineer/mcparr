@@ -21,6 +21,7 @@ from pydantic import Field
 from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.rules import ArgValue, Scalar
 from mcparr.safety.fence import FENCE_CLOSE, fence, one_line
+from mcparr.safety.masker import MARKERS, Declared, mask
 from mcparr.safety.redact import REDACTED, held_bounded, redact, shows_other
 from mcparr.tools.registry import ToolContext, ToolError, ToolInput, ToolOutput
 
@@ -159,14 +160,29 @@ def records(value: object, kind: str, instance: str) -> tuple[list[dict[str, Any
 # --- projecting single values: each returns None for a value of the wrong type.
 
 
-def text(service: str, field: str, value: object, *, max_length: int = 300) -> str | None:
+def text(
+    service: str,
+    field: str,
+    value: object,
+    *,
+    max_length: int = 300,
+    declared: Declared | None = None,
+) -> str | None:
     """Untrusted text from a service (a title, a name), redacted (R4) and then fenced (R5).
 
     Every free-text value passes the redactor, not only error text: a download client or indexer
     can be named after its host or account, and a queue title can be the URL a download comes from.
+
+    With ``declared``, the values a kind declares sensitive for the call, the text takes the
+    shared masker's path (:func:`mcparr.safety.masker.mask`), and the cut to ``max_length`` never
+    splits a marker (#333).
     """
     if not isinstance(value, str) or value == "":
         return None
+    if declared is not None:
+        masked = mask(value, declared)
+        shown = REDACTED if masked is None else masked
+        return fence(service, field, shown, max_length=max_length, whole=MARKERS)
     # Redacted as one line, as the fence shows it: a line break the fence turns into a space must
     # not hide a secret's shape or a held value from the redactor (#167). Bounded as fenced, after
     # the cut to length (#134).

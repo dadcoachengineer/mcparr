@@ -3,6 +3,20 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **Uptime Kuma's monitor names move to the shared masker** (#333). A monitor's URL can hold a
+  user name, a password or a token, and a name that held one of them without the URL around it
+  showed it. Now `kuma_status` reads every monitor's URL in the call, and each URL's user name,
+  password and the value of each query parameter named as a credential's (`token=`, `apikey=`)
+  is masked wherever it appears in any monitor's name, in each encoding an app may write it in,
+  with the credentials MCParr holds, in one pass. A user name shorter than 8 characters is masked
+  only as a whole word. A host name in a monitor's name is shown as before. A name cut to its 200
+  characters is now cut before a marker, never inside one. Text that the redactor would give in
+  its older form, which can show what a later fix masks, is masked whole. Every other name reads as
+  before: the change is tested against 0.4.3's output on a corpus of monitor names under several
+  hash seeds. The other adapters move to the shared masker one at a time.
+
 ## 0.4.3
 
 A patch release. Activity records how each MCP call came and, over HTTP, the client's address;

@@ -66,6 +66,16 @@ no email or IP address in any result, whatever a setting says. Letting an operat
 changes R4, and that change is made in `docs/PRD.md` in the PR that lands #333. Until then, R4
 applies as written.
 
+Adapters move to the shared masker (`src/mcparr/safety/masker.py`) one at a time; Uptime Kuma is
+the first. An adapter on it writes no masking code of its own. For each call it declares every
+sensitive value it read, also from fields it drops (a URL it never returns), as a `Literal` with
+its category (a URL's user name is `userinfo`, its password `credential`), and passes them to
+`text()` as `declared`, so each value is masked in every free-text field of the call. Declare
+values, not patterns: the masker finds each value in every encoding an app may write it in. The
+move's PR adds a corpus of the adapter's realistic text with a snapshot of main's output for it,
+compared under several hash seeds, as `tests/masking_corpus.py` does for Kuma, and lists each
+difference from main with its reason.
+
 ## Git and pull requests
 
 - Work on a feature branch: `feat/...`, `fix/issue-N-...`, `docs/...`, `test/...`. Never commit to `main`;
