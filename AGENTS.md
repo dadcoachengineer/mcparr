@@ -36,6 +36,29 @@ rather than repeating it.
 A service's endpoint, field or credential scope is confirmed from that app's documentation or source, and
 cited in the per-service table in `docs/services.md`. If it cannot be confirmed, say so there; do not guess.
 
+## Sensitive fields
+
+Every field an adapter returns is rated on two things before it ships, in the new-service issue
+and in the adapter's PR:
+
+- **Privacy:** how much the field tells the model about the person or their installation. From
+  most to least severe: credentials; account names, nicks and user names; addresses and
+  hostnames; file paths; tracker, indexer and channel names.
+- **Prompt injection:** whether someone other than the operator can write the text, such as a
+  release name, an indexer comment, or an error a remote server sent.
+
+The ratings set the handling:
+
+- A credential is never returned and is masked wherever it appears. No setting can show it (R4).
+- A field with severe privacy exposure is masked by default.
+- A field with mild privacy exposure that troubleshooting needs is shown by default.
+- Text someone other than the operator can write is fenced as untrusted (R5), whatever its privacy
+  rating, and capped in length.
+- A field that answers no question the tool is for is not returned at all.
+
+Once the shared masker (#333) lands, each masked kind of field becomes a category the operator can
+switch per service in the web interface, and these ratings set its default.
+
 ## Git and pull requests
 
 - Work on a feature branch: `feat/...`, `fix/issue-N-...`, `docs/...`, `test/...`. Never commit to `main`;
