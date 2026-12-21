@@ -624,6 +624,24 @@ async def test_a_worker_limit_not_given_is_a_question_mark_in_the_text() -> None
     assert "None" not in text
 
 
+async def test_the_text_names_each_nodes_engine_and_version() -> None:
+    """The text a client reads gives each node's engine, and its version or that Tdarr sends
+    none, as the structured result does (#344)."""
+    found = {
+        "node-busy-1": node(),
+        "node-old-1": node(_id="node-old-1", nodeName="OldNode", nodeVersion="2.17.01"),
+    }
+    found["node-old-1"].pop("nodeEngine")
+    output, _ = await call(TDARR, "tdarr_nodes", answers(**{NODES: found}))
+    assert isinstance(output, td.Nodes)
+    lines = output.text().splitlines()
+    busy = fenced("node.name", "BusyNode")
+    old = fenced("node.name", "OldNode")
+    assert f"{busy}, engine rust, no node version from Tdarr: transcodecpu 1/" in "\n".join(lines)
+    assert f"{old}, version 2.17.01: transcodecpu " in "\n".join(lines)
+    assert "None" not in output.text()
+
+
 async def test_a_worker_not_marked_idle_counts_as_busy() -> None:
     workers = {"w": worker(), "x": {k: v for k, v in worker(_id="x").items() if k != "idle"}}
     output, _ = await call(TDARR, "tdarr_nodes", answers(**{NODES: {"n": node(workers=workers)}}))

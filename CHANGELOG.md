@@ -11,6 +11,10 @@ heading to the next, as the notes of that version's GitHub Release.
   description said only that a paused monitor is not listed, so a monitor that dropped out could
   be read as paused, or a down one as recovered. The description, and `docs/services.md`, now say
   so. The result is unchanged: MCParr keeps no earlier read to compare against (#341).
+- **`tdarr_nodes`'s text gives each node's engine and version:** each node's line now says its
+  engine (such as `rust`) and its version, or that Tdarr sends no node version, as the structured
+  result already did. A client that reads only the text saw neither
+  ([#344](https://github.com/dadcoachengineer/mcparr/issues/344)).
 
 ## 0.4.3
 
