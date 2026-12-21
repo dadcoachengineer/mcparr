@@ -787,17 +787,22 @@ class HeldSecrets:
     """The values of the credentials MCParr holds, removed from everything it sends back
     (GHSA-g586-q6f4-wwfc). Not their shape: the values themselves, whatever they look like.
 
-    ``watch`` names values to note when found: :attr:`seen` gathers each one found (#300)."""
+    ``watch`` names values to note when found: :attr:`seen` gathers each one found (#300).
+    ``user_names`` names values held only as a user name, never as a password, a key or any
+    other part: the shared masker finds those as this class does, and every other value as a
+    credential (#333)."""
 
     def __init__(
         self,
         values: Iterable[str],
         *,
         watch: Iterable[str] = (),
+        user_names: Iterable[str] = (),
         forms: Callable[[str], set[str]] = _forms,
     ) -> None:
         self.values = tuple(v for v in values if v)
         self.watch = frozenset(watch) & frozenset(self.values)
+        self.user_names = frozenset(user_names) & frozenset(self.values)
         self.seen: set[str] = set()
         # A form is matched only as a whole word when it and the value it comes from are both
         # short: a long value cleaned down to a short form is still matched anywhere.

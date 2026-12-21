@@ -315,6 +315,44 @@ def test_held_values_are_every_part_of_every_instance(
     ]
 
 
+def test_a_value_is_a_user_name_only_if_held_as_nothing_else(
+    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    # #333: the shared masker finds a user name as the redactor does, and any other held value
+    # as a credential: a user name that is also a password, here or for a disabled instance, is
+    # a credential.
+    def login(name: str, user: str, password: str, **extra: object) -> dict[str, object]:
+        return {
+            "kind": "fakelogin",
+            "name": name,
+            "url": "http://192.0.2.13:8080",
+            "credential": {"username": {"env": user}, "password": {"env": password}},
+            **extra,
+        }
+
+    write_config(
+        tmp_path,
+        [
+            login("router", "R_USER", "R_PASS"),
+            login("nas", "N_USER", "N_PASS"),
+            login("off", "O_USER", "O_PASS", enabled=False),
+        ],
+    )
+    env = {
+        "R_USER": "admin",
+        "R_PASS": "admin",
+        "N_USER": "fake-nas-user",
+        "N_PASS": "fake-nas-pass",
+        "O_USER": "fake-off-user",
+        "O_PASS": "fake-nas-user",
+    }
+    runtime = load(tmp_path, kinds, tools, env)
+    assert runtime.held_user_names() == {"fake-off-user"}
+    # An old value's part is not kept: one held as such is a credential.
+    changed = dataclasses.replace(runtime, changed={"off": {"fake-off-user": 1.0}})
+    assert changed.held_user_names() == frozenset()
+
+
 def test_a_disabled_reference_that_does_not_resolve_is_skipped_and_stray_values_held(
     tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
 ) -> None:

@@ -10,11 +10,15 @@ heading to the next, as the notes of that version's GitHub Release.
   `kuma_status` reads every monitor's URL in the call, and each URL's password and the value of
   each parameter named as a credential's (`token=`, `apikey=`, in the query or the fragment) is
   masked wherever it appears in any monitor's name, with the credentials MCParr holds, in one
-  pass. Each is found in any case, percent-encoded in UTF-8 or Latin-1, with JSON string escapes,
+  pass. A password with an `@` in it, a host in any script, and a URL in another URL's parameter
+  are read too. A parameter's value shorter than 4 characters, or `true`, `false`, `none`,
+  `null`, `yes`, `no` or `health`, is no secret and is not masked. Each is found in any case, percent-encoded in UTF-8 or Latin-1, with JSON string escapes,
   with HTML character references (decimal, hex, zero-padded or named), and split by invisible or
   default-ignorable characters. A credential of 4 or more characters is masked inside a longer
-  word too. A URL's user name and host name in a monitor's name are shown as before: user names
-  wait for a per-service setting. A name cut to its 200 characters is now cut before a marker,
+  word too. A URL's user name and host name in a monitor's name are shown as before, and a user
+  name MCParr holds only as a user name is masked as before (as written, all uppercase or all
+  lowercase): user names wait for a per-service setting. A user name that is also a password is
+  masked as a credential. A name cut to its 200 characters is now cut before a marker,
   never inside one. Text that the redactor would give in its older form, which can show what a
   later fix masks, is masked whole. Every other name reads as before: the change is tested
   against 0.4.3's output on a corpus of monitor names under several hash seeds. The other

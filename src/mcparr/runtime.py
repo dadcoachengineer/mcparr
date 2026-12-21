@@ -48,6 +48,9 @@ from mcparr.db import Database
 from mcparr.files import read_regular
 from mcparr.outbound.client import origin_of
 
+# The credential parts that hold a user name, not a secret (#300, #333).
+USER_NAME_PARTS: Final = frozenset({"username"})
+
 
 @dataclass(frozen=True)
 class ResolvedCredential:
@@ -73,6 +76,8 @@ class Runtime:
     held_by_instance: Mapping[str, frozenset[str]] = field(default_factory=dict, repr=False)
     # Old values that changed while MCParr ran, by instance, held until a time (#148).
     changed: Mapping[str, Mapping[str, float]] = field(default_factory=dict, repr=False)
+    # Values held only as a user name, for any instance, enabled or not, saved or not (#333).
+    only_user_names: frozenset[str] = field(default=frozenset(), repr=False)
 
     def credentials_for(self, instance: str, db: Database) -> dict[str, str] | None:
         """The instance's credential parts if every one is bound to its origin; otherwise None.
@@ -99,6 +104,12 @@ class Runtime:
         resolved = (part.value for parts in self.resolved.values() for part in parts.values())
         changed = (value for values in self.changed.values() for value in values)
         return list(dict.fromkeys([*resolved, *self.also_held, *changed]))
+
+    def held_user_names(self) -> frozenset[str]:
+        """The values :meth:`held_values` holds only as a user name: never as a password, a key
+        or any other part, nor as an old value, whose part is not kept (#333)."""
+        changed = {value for values in self.changed.values() for value in values}
+        return self.only_user_names - changed
 
     def unbound_instances(self, db: Database) -> list[str]:
         """Names of enabled instances whose credential is not yet bound to their origin."""
@@ -291,8 +302,20 @@ def load_runtime(
     also_held: list[str] = [
         value for parts in credentials.stored.values() for value in parts.values()
     ]
+    # Each value by the part it is held as: one also held as any other part is a credential.
+    user_names: set[str] = set()
+    secrets: set[str] = set()
+
+    def held_as(part: str, values: Iterable[str]) -> None:
+        (user_names if part in USER_NAME_PARTS else secrets).update(values)
+
+    for stored in credentials.stored.values():
+        for part, value in stored.items():
+            held_as(part, [value])
     if config.server.changed_credentials_held_days > 0:
-        also_held.extend(credentials.retired_until(time.time()))
+        retired = credentials.retired_until(time.time())
+        also_held.extend(retired)
+        secrets.update(retired)
     by_instance: dict[str, set[str]] = {
         name: set(parts.values()) for name, parts in credentials.stored.items()
     }
@@ -305,12 +328,14 @@ def load_runtime(
             if not instance.enabled:
                 values = _resolve_if_possible(source, instance.name, part, credentials, env)
                 also_held.extend(values)
+                held_as(part, values)
                 by_instance.setdefault(instance.name, set()).update(values)
                 continue
             value = resolve_reference(
                 source, instance=instance.name, part=part, credentials=credentials, env=env
             )
             by_instance.setdefault(instance.name, set()).add(value)
+            held_as(part, [value])
             identity = source_identity(source, instance=instance.name, part=part)
             parts[part] = ResolvedCredential(identity, value)
         if parts:
@@ -325,6 +350,7 @@ def load_runtime(
         watched=tuple(dict.fromkeys(watched)),
         also_held=tuple(also_held),
         held_by_instance={name: frozenset(values) for name, values in by_instance.items()},
+        only_user_names=frozenset(user_names - secrets),
     )
 
 
@@ -348,6 +374,7 @@ def _resolve_if_possible(
 
 
 __all__ = [
+    "USER_NAME_PARTS",
     "ConfigError",
     "CredentialError",
     "ResolvedCredential",

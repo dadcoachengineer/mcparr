@@ -150,6 +150,18 @@ async def test_an_instance_whose_user_name_an_app_sends_is_named(tmp_path: Path)
     assert warnings(health) == {"user-name-found:main": WARNING}
 
 
+async def test_a_user_name_is_held_as_one_unless_it_is_the_password_too(tmp_path: Path) -> None:
+    # #333: the shared masker finds a user name as the redactor does, and a user name that is
+    # also the password (admin/admin) as a credential.
+    (tmp_path / "one").mkdir()
+    (tmp_path / "both").mkdir()
+    service, _, _ = serve(tmp_path / "one")
+    assert service._held.user_names == {USER}
+    service, _, _ = serve(tmp_path / "both", user=PASSWORD)
+    assert service._held.user_names == frozenset()
+    assert PASSWORD in service._held.watch
+
+
 async def test_a_password_found_raises_no_user_name_warning(tmp_path: Path) -> None:
     service, health, net = serve(tmp_path)
     net.app_name = f"login failed with {PASSWORD}"

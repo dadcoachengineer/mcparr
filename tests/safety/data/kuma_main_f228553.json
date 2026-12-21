@@ -4,7 +4,10 @@
   "uk1_fakeKumaKey0000",
   "fake-api-key-0000",
   "fake-qbit-pass-0000",
-  "mediafake"
+  "mediafake",
+  "admin",
+  "plex",
+  "dashboard"
  ],
  "urls": [
   "https://watcher:fake-password-0000@203.0.113.5/health?token=fake-token-0000",
@@ -88,7 +91,7 @@
   ],
   [
    "qBittorrent login failed for user admin@example.com=bad credentials",
-   "<<untrusted:kuma.monitor.name>>qBittorrent login failed for user [REDACTED-EMAIL]=bad credentials<</>>"
+   "<<untrusted:kuma.monitor.name>>qBittorrent login failed for user [REDACTED-EMAIL]=[REDACTED] credentials<</>>"
   ],
   [
    "Failed to connect to [REDACTED-IP]:8080 after 3 retries",
@@ -208,7 +211,7 @@
   ],
   [
    "Notification failed: admin@example.com= 535 5.7.8 Username and Password not accepted",
-   "<<untrusted:kuma.monitor.name>>Notification failed: [REDACTED-EMAIL]= 535 5.7.8 Username and Password not accepted<</>>"
+   "<<untrusted:kuma.monitor.name>>Notification failed: [REDACTED-EMAIL]= [REDACTED] 5.7.8 Username and Password not accepted<</>>"
   ],
   [
    "[REDACTED-IP]:8989 = connection refused",
@@ -308,7 +311,7 @@
   ],
   [
    "admin@example.com =u@c.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaXk9mQ2vZp4R8sT1wY6uB3nC7 = hunter2pass",
-   "<<untrusted:kuma.monitor.name>>[REDACTED-EMAIL] =[REDACTED-EMAIL][REDACTED] = [REDACTED]<</>>"
+   "<<untrusted:kuma.monitor.name>>[REDACTED-EMAIL] =[REDACTED] = [REDACTED]<</>>"
   ],
   [
    "a@example.com =k9X2mQ7vZp4R8sT1wY6uB3nC= hunter2pass",
@@ -936,15 +939,39 @@
   ],
   [
    "Router admin page",
-   "<<untrusted:kuma.monitor.name>>Router admin page<</>>"
+   "<<untrusted:kuma.monitor.name>>Router [REDACTED] page<</>>"
+  ],
+  [
+   "Router Admin page",
+   "<<untrusted:kuma.monitor.name>>Router Admin page<</>>"
   ],
   [
    "NAS admin console",
-   "<<untrusted:kuma.monitor.name>>NAS admin console<</>>"
+   "<<untrusted:kuma.monitor.name>>NAS [REDACTED] console<</>>"
   ],
   [
    "admin",
-   "<<untrusted:kuma.monitor.name>>admin<</>>"
+   "<<untrusted:kuma.monitor.name>>[REDACTED]<</>>"
+  ],
+  [
+   "Admin",
+   "<<untrusted:kuma.monitor.name>>Admin<</>>"
+  ],
+  [
+   "Plex Media Server",
+   "<<untrusted:kuma.monitor.name>>Plex Media Server<</>>"
+  ],
+  [
+   "plex-server ping",
+   "<<untrusted:kuma.monitor.name>>[REDACTED]-server ping<</>>"
+  ],
+  [
+   "Downloads Dashboard",
+   "<<untrusted:kuma.monitor.name>>Downloads Dashboard<</>>"
+  ],
+  [
+   "Grafana dashboard",
+   "<<untrusted:kuma.monitor.name>>Grafana [REDACTED]<</>>"
   ],
   [
    "DNS 2001:db8::53",

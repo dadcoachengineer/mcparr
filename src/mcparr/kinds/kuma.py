@@ -221,39 +221,58 @@ def _days(value: float | None) -> int | None:
     return int(value)
 
 
-# A URL's host and port, after its userinfo: a name, an IPv4 address, or an IPv6 one in brackets
-# (its "]" may be missing), then the end or what follows a host.
-_HOST: Final = re.compile(r"(?:[A-Za-z0-9._~-]*|\[[0-9A-Za-z:.%]*\]?)(?::[0-9]*)?(?=[/?#]|\Z)")
+# A URL's host and port, after its userinfo: a name in any script or percent-encoded, an IPv4
+# address, or an IPv6 one in brackets (its "]" may be missing), then the end or what follows a
+# host ("\\" too, which a browser reads as "/").
+_HOST: Final = re.compile(r"(?:[^/?#@\\\s\[\]]*|\[[0-9A-Za-z:.%]*\]?)(?::[0-9]*)?(?=[/?#\\]|\Z)")
 # What separates a URL's parameters, in its query, its fragment or its path.
 _PARAMS: Final = re.compile(r"[&;?#]")
+# A credential-named parameter's value that is no secret: a flag, or a word a monitor's own path
+# uses. Such a value, or one shorter than this, is not declared (#333).
+_NOT_A_SECRET: Final = frozenset({"true", "false", "none", "null", "yes", "no", "health"})
+_SECRET_FROM: Final = 4
+# How deep a URL in a parameter of a URL is read for its own secrets.
+_NESTED_URLS: Final = 4
 
 
-def _url_literals(url: str) -> Iterator[masker.Literal]:
+def _url_literals(url: str, depth: int = 0) -> Iterator[masker.Literal]:
     """What a monitor's URL holds that is masked wherever it stands: its password, and each value
     of a parameter named as a credential's, as written and decoded. Not its user name, which
     waits for the operator's toggle, nor its host, which a monitor's name shows as it did before
     (#333).
 
     The URL is read by hand, as the redactor reads one, not by :func:`urllib.parse.urlsplit`: a
-    password may hold a ``/``, ``?`` or ``#`` that a parser takes as the end of the host, and a
-    parser refuses some URLs whole. The userinfo runs to the last ``@`` that a host follows, with
-    no ``/``, ``?`` or ``#`` in its user name. A parameter is read anywhere after the scheme, in
-    the query, the fragment (``#token=``) or the path, split at ``&``, ``;``, ``?`` and ``#``."""
+    password may hold a ``/``, ``?``, ``#`` or ``@`` that a parser takes as the end of the host,
+    and a parser refuses some URLs whole. Each ``@`` that a host follows, with no ``/``, ``?`` or
+    ``#`` in the user name before it, may end the userinfo, so the password up to each is
+    declared: one ``@`` may be the password's own, or the path's or the query's. A parameter is
+    read anywhere after the scheme, in the query, the fragment (``#token=``) or the path, split at
+    ``&``, ``;``, ``?`` and ``#``. Its value is not declared if it is shorter than 4 characters
+    or ``true``, ``false``, ``none``, ``null``, ``yes``, ``no`` or ``health``, in any case. A
+    parameter's value that is itself a URL, as written or decoded, is read the same way, to 4
+    deep."""
     _, scheme, rest = url.partition("://")
     if not scheme:
         return
-    for at in (i for i in range(len(rest) - 1, -1, -1) if rest[i] == "@"):
+    for at in (i for i, char in enumerate(rest) if char == "@"):
         user, colon, password = rest[:at].partition(":")
-        if _HOST.match(rest, at + 1) and not any(c in user for c in "/?#"):
-            if colon and password:
-                yield masker.Literal(password, masker.Category.CREDENTIAL)
-                yield masker.Literal(unquote(password), masker.Category.CREDENTIAL)
-            break
+        if colon and password and _HOST.match(rest, at + 1) and not any(c in user for c in "/?#"):
+            yield masker.Literal(password, masker.Category.CREDENTIAL)
+            yield masker.Literal(unquote(password), masker.Category.CREDENTIAL)
     for pair in _PARAMS.split(rest):
         name, _, raw = pair.partition("=")
-        if raw and is_credential_name(unquote_plus(name)):
-            yield masker.Literal(raw, masker.Category.CREDENTIAL)
-            yield masker.Literal(unquote_plus(raw), masker.Category.CREDENTIAL)
+        if not raw:
+            continue
+        decoded = unquote_plus(raw)
+        if depth < _NESTED_URLS:
+            for nested in dict.fromkeys((raw, decoded)):
+                yield from _url_literals(nested, depth + 1)
+        if not is_credential_name(unquote_plus(name)):
+            continue
+        if len(decoded) < _SECRET_FROM or decoded.casefold() in _NOT_A_SECRET:
+            continue
+        yield masker.Literal(raw, masker.Category.CREDENTIAL)
+        yield masker.Literal(decoded, masker.Category.CREDENTIAL)
 
 
 def _declared(samples: list[Sample]) -> masker.Declared:

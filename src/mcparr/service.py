@@ -47,7 +47,7 @@ from mcparr.kinds.base import ServiceKind
 from mcparr.logins import LoginLocks, login_gate
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
-from mcparr.runtime import Runtime, UnsavedValues
+from mcparr.runtime import USER_NAME_PARTS, Runtime, UnsavedValues
 from mcparr.safety.fence import clean_text
 from mcparr.safety.redact import (
     REDACTED,
@@ -84,7 +84,7 @@ SHORT_CREDENTIAL_BELOW: Final = 5
 # An instance whose user name was found in text MCParr returned or logged (#300).
 USER_NAME_HEALTH_PREFIX: Final = "user-name-found:"
 # The credential parts that hold a user name, not a secret.
-_USER_NAME_PARTS: Final = frozenset({"username"})
+_USER_NAME_PARTS: Final = USER_NAME_PARTS
 _MASKED_ON_ITS_OWN: Final = (
     "so wherever it stands on its own (upper or lower case, or encoded) it is masked in what "
     "MCParr returns"
@@ -612,6 +612,7 @@ class McpService:
             self._held_secrets = HeldSecrets(
                 dict.fromkeys([*self.runtime.held_values(), *basic, *values]),
                 watch=self._user_names,
+                user_names=self.runtime.held_user_names() - {*basic, *values},
             )
             self._held_from = self.runtime
             self._held_revision = self.unsaved.revision

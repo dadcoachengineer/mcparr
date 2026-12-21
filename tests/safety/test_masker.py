@@ -19,6 +19,7 @@ from __future__ import annotations
 import html
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -42,6 +43,7 @@ from mcparr.safety.masker import (
     Literal,
     Masker,
     Span,
+    _search,
     mask,
     merged,
 )
@@ -52,6 +54,7 @@ from mcparr.safety.redact import (
     HeldSecrets,
     holding,
     is_credential_name,
+    redact,
     redact_strict,
     shows_other,
     written_forms,
@@ -76,7 +79,7 @@ def bare(fenced: str | None) -> str:
 
 @pytest.fixture
 def held() -> Iterator[HeldSecrets]:
-    secrets = HeldSecrets(masking_corpus.HELD, watch=("mediafake",))
+    secrets = masking_corpus.held()
     with holding(secrets):
         yield secrets
 
@@ -109,9 +112,9 @@ def test_overlapping_and_touching_spans_join_under_the_strictest_category() -> N
     assert sorted(masker.spans("abcd1234wxyz")) == [Span(0, 8, U), Span(4, 12, C)]
 
 
-def test_a_call_s_search_is_kept_with_its_declared_values_only() -> None:
-    # Compiled once for the texts of a call, and let go with the call's values: no cache outside
-    # them keeps a call's credentials.
+def test_a_call_s_masker_is_kept_with_its_declared_values_only() -> None:
+    # Made once for the texts of a call, and kept by the call's values alone: no masker outlives
+    # them.
     declared = Declared((Literal("fake-pass-0000", C),))
     held = HeldSecrets(("fake-held-0000",))
     assert declared.masker(frozenset(), held) is declared.masker(frozenset(), held)
@@ -141,6 +144,66 @@ def test_a_value_is_found_in_each_form_an_app_writes_it_in() -> None:
         assert mask(f"x {form} y", declared) == "x [REDACTED] y", form
 
 
+def test_a_value_held_as_a_credential_too_is_masked_as_one() -> None:
+    # A user name that is also a password (admin/admin), or held with no part known: a
+    # credential, in any case and inside a longer word.
+    with holding(HeldSecrets(("admin",), watch=("admin",))):
+        assert mask("Router Admin page", Declared()) == "Router [REDACTED] page"
+        assert mask("Router administration", Declared()) == "Router [REDACTED]istration"
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        ("Router Admin page", "Router Admin page"),
+        ("Router admin page", "Router [REDACTED] page"),
+        ("Router ADMIN page", "Router [REDACTED] page"),
+        ("Router administration", "Router administration"),
+        ("Router %61dmin page", "Router %61dmin page"),
+        ("Router ad\u200bmin page", "Router [REDACTED] page"),
+        ("Downloads Dashboard", "Downloads Dashboard"),
+        ("old-dashboard_v2", "old-[REDACTED]_v2"),
+    ],
+)
+def test_a_value_held_only_as_a_user_name_is_found_as_the_redactor_finds_it(
+    value: str, shown: str
+) -> None:
+    # Until the user name toggle (#333): as written, all uppercase or all lowercase, as a whole
+    # word if short, in the text and as a fence shows it, and noted when found.
+    names = ("admin", "dashboard")
+    held = HeldSecrets(names, watch=names, user_names=names)
+    with holding(held):
+        assert mask(value, Declared()) == shown
+        assert redact(value) == shown
+    assert bool(held.seen) == (shown != value)
+    # Watched or not.
+    with holding(HeldSecrets(names, user_names=names)):
+        assert mask(value, Declared()) == shown
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        # A form: "+" for a space, read before the escapes, so "%2B" stays a "+".
+        "fake+pass%2B0000+x",
+        "fake+pass%2b0000%20x",
+        # Split by an ignorable character that is itself encoded, or inside an encoded value.
+        "fake%20pass%E2%80%8B%2B0000%20x",
+        "fake&#32;pass&#x200b;+0000&#32;x",
+        "fake\\u0020pass\\u2060+0000\\u0020x",
+        "fake%20pass\u200b%2B0000%20x",
+    ],
+)
+def test_a_value_is_found_in_a_form_and_when_split_inside_an_encoding(written: str) -> None:
+    declared = Declared((Literal("fake pass+0000 x", C),))
+    assert mask(f"a {written} b", declared) == "a [REDACTED] b"
+
+
+def test_a_value_after_an_escape_left_as_written_is_mapped_back_to_its_place() -> None:
+    declared = Declared((Literal("fake-pass-0000", C),))
+    assert mask("&nosuch; x&amp;y fake&#45;pass-0000!", declared) == "&nosuch; x&amp;y [REDACTED]!"
+
+
 def test_held_values_and_declared_ones_are_masked_in_one_pass() -> None:
     declared = Declared((Literal("1234wxyzQRST", C),))
     # A held value and a declared one that overlap, as long as each other: hidden together.
@@ -149,11 +212,11 @@ def test_held_values_and_declared_ones_are_masked_in_one_pass() -> None:
 
 
 def test_a_watched_held_value_is_noted_unless_the_whole_text_is_masked(held: HeldSecrets) -> None:
-    assert mask("mediafake's NAS", Declared()) == "[REDACTED]'s NAS"
-    assert held.seen == {"mediafake"}
+    assert mask("dashboard's NAS", Declared()) == "[REDACTED]'s NAS"
+    assert held.seen == {"dashboard"}
     held.seen.clear()
     # Strict mode masks this text whole, so the name is not shown and not noted.
-    assert mask("mediafake x Bearer abcdef123!2001:db8::1 y", Declared()) is None
+    assert mask("dashboard x Bearer abcdef123!2001:db8::1 y", Declared()) is None
     assert held.seen == set()
 
 
@@ -176,7 +239,7 @@ def test_strict_mode_masks_the_whole_text_where_redact_gives_older_output(
 
 def test_a_long_text_with_many_declared_values_is_masked_in_linear_time() -> None:
     # A megabyte of text that starts each value without ending it, a thousand declared values
-    # and a held one: about 0.2 s, and 0.3 s measured for coverage, with room for a slow run.
+    # and a held one: about 0.1 s, and 0.3 s measured for coverage, with room for a slow run.
     declared = Declared(tuple(Literal(f"fake-value-{i:04d}", C) for i in range(1000)))
     value = "fake-held-0000 fake-value-0999 " + "fake-value-000 " * 70_000
     with holding(HeldSecrets(["fake-held-0000"])):
@@ -184,6 +247,36 @@ def test_a_long_text_with_many_declared_values_is_masked_in_linear_time() -> Non
     assert masked is not None
     assert masked.startswith(f"{REDACTED} {REDACTED} fake-value-000 ")
     assert masked.endswith(TRUNCATED)
+
+
+def test_a_long_encoded_text_is_masked_in_linear_time() -> None:
+    # A megabyte with a percent escape, an HTML or JSON one, or a default-ignorable character in
+    # every word, so every view of the text is built, and a thousand declared values and a held
+    # one, written so at its start: about 0.35 s, and 0.6 s measured for coverage.
+    declared = Declared(tuple(Literal(f"fake-value-{i:04d}", C) for i in range(1000)))
+    start = (
+        "fake%2Dheld%2D0000 fake&#45;value&#x2d;0999 fake\\u002dvalue-0998 fake-\u200bvalue-0997 "
+    )
+    words = "word%2D0 word&#45;1 word\\u002d2 word-\u200b3 "
+    value = start + words * (1_000_000 // len(words))
+    with holding(HeldSecrets(["fake-held-0000"])):
+        masked = within(1, lambda: mask(value, declared))
+    assert masked is not None
+    assert masked.startswith(f"{REDACTED} {REDACTED} {REDACTED} {REDACTED} word%2D0 ")
+    assert masked.endswith(TRUNCATED)
+
+
+def test_forms_that_branch_deeper_than_a_pattern_nests_are_searched_one_by_one() -> None:
+    # Each form one character longer than the one before: a trie of them nests a group for each,
+    # deeper than the re module compiles. Each form is then an alternative of its own, longest
+    # first, as a search found them before the trie.
+    forms = ["9" * n for n in range(4, 600)]
+    assert _search(forms, lambda char: char, "", re.NOFLAG) == "|".join(reversed(forms))
+    trie = _search(forms[:20], lambda char: char, "", re.NOFLAG)
+    assert trie != "|".join(reversed(forms[:20]))
+    assert [m.group(1) for m in re.finditer(f"(?=({trie}))", "9" * 10)] == [
+        "9" * n for n in range(10, 3, -1)
+    ]
 
 
 def test_redact_strict_gives_redact_s_output_elsewhere() -> None:
@@ -364,7 +457,10 @@ def encoded(value: str) -> list[str]:
 
 
 def _values() -> list[str]:
-    return [lit.value for lit in DECLARED.literals] + list(masking_corpus.HELD)
+    """The credentials: a value held only as a user name keeps the redactor's matching until its
+    toggle, outside bar 2 (#333)."""
+    held = [v for v in masking_corpus.HELD if v not in masking_corpus.USER_NAMES]
+    return [lit.value for lit in DECLARED.literals] + held
 
 
 def _across_the_cut(form: str) -> Iterator[str]:

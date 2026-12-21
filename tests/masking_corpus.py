@@ -1,7 +1,8 @@
 """The realistic corpus for Uptime Kuma's move to the shared masker (#333, migration bar 1).
 
-Each name is a monitor's name in one ``kuma_status`` call, during which MCParr holds :data:`HELD`
-and Kuma's monitors have the URLs in :data:`URLS`. The names are the Kuma test fixtures' names,
+Each name is a monitor's name in one ``kuma_status`` call, during which MCParr holds :data:`HELD`,
+of which :data:`USER_NAMES` are held only as user names, and Kuma's monitors have the URLs in
+:data:`URLS`. The names are the Kuma test fixtures' names,
 the inputs of ``safety/data/redact_unmarked_f2c9936.json`` and ``safety/test_redact_exact.py``,
 and monitor names with addresses, URLs, held values and the URLs' own parts in them.
 
@@ -14,6 +15,7 @@ values in :data:`PERMUTED` (migration bar 3). All values are fake.
 
 from __future__ import annotations
 
+import inspect
 import itertools
 import json
 import sys
@@ -31,7 +33,9 @@ SNAPSHOT = HERE / "safety" / "data" / "kuma_main_f228553.json"
 COMMIT = "f228553"
 
 KUMA_KEY = "uk1_fakeKumaKey0000"
-HELD = (KUMA_KEY, FAKE_KEY, "fake-qbit-pass-0000", "mediafake")
+# User names that are common words, held as an instance's user name only (#333).
+USER_NAMES = ("admin", "plex", "dashboard")
+HELD = (KUMA_KEY, FAKE_KEY, "fake-qbit-pass-0000", "mediafake", *USER_NAMES)
 SECRET_URL = "https://watcher:fake-password-0000@203.0.113.5/health?token=fake-token-0000"
 URLS = (
     SECRET_URL,
@@ -64,8 +68,14 @@ _MONITOR_NAMES = (
     "NAS ping 203.0.113.7",
     "Home Assistant https://ha.example.com",
     "Router admin page",
+    "Router Admin page",
     "NAS admin console",
     "admin",
+    "Admin",
+    "Plex Media Server",
+    "plex-server ping",
+    "Downloads Dashboard",
+    "Grafana dashboard",
     "DNS 2001:db8::53",
     "Jellyfin https://watcher:fake-password-0000@media.example.com/health",
     "qBittorrent http://203.0.113.9:8080/api/v2/app/version?token=fake-token-0000",
@@ -102,6 +112,14 @@ def _label(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
+def held() -> HeldSecrets:
+    """:data:`HELD`, :data:`USER_NAMES` watched (#300) and, where the redactor knows them (since
+    #333), held as user names only."""
+    if "user_names" in inspect.signature(HeldSecrets).parameters:
+        return HeldSecrets(HELD, watch=USER_NAMES, user_names=USER_NAMES)
+    return HeldSecrets(HELD, watch=USER_NAMES)
+
+
 async def _returned(corpus: list[str]) -> list[str | None]:
     lines = [
         f'monitor_status{{monitor_id="{i}",monitor_name="{_label(name)}",monitor_type="http",'
@@ -110,7 +128,7 @@ async def _returned(corpus: list[str]) -> list[str | None]:
         for i, name in enumerate(corpus)
     ]
     body = "\n".join(["# TYPE monitor_status gauge", *lines, ""]).encode()
-    with holding(HeldSecrets(HELD)):
+    with holding(held()):
         output, _ = await call(KUMA, "kuma_status", {"/metrics": body}, {"limit": 500})
     assert isinstance(output, Monitors)
     by_id = {m.monitor_id: m.name for m in output.monitors}
