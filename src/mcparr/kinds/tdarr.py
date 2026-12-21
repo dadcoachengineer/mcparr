@@ -399,12 +399,17 @@ def _last_separator(value: str, spans: list[tuple[int, int]]) -> int:
         else:
             merged.append([start, end])
     starts = [start for start, _ in merged]
-    end = len(value)
-    while (at := max(value.rfind("/", 0, end), value.rfind("\\", 0, end))) != -1:
+    # Each kind is searched again only once the span stepped over is before it.
+    slash, back = value.rfind("/"), value.rfind("\\")
+    while (at := max(slash, back)) != -1:
         inside = bisect.bisect_right(starts, at) - 1
         if inside < 0 or at >= merged[inside][1]:
             return at
         end = merged[inside][0]
+        if slash >= end:
+            slash = value.rfind("/", 0, end)
+        if back >= end:
+            back = value.rfind("\\", 0, end)
     return -1
 
 

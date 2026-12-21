@@ -1853,6 +1853,22 @@ def test_a_user_name_with_a_separator_in_it_is_noted_from_the_kept_name() -> Non
     assert held.seen == {"fakedomain\\fakeuser"}
 
 
+def test_a_user_name_starting_with_a_separator_is_noted_from_the_kept_name() -> None:
+    # The separator the value starts with is inside it, not the last one outside it.
+    held = HeldSecrets(["\\fakeuser"], watch=["\\fakeuser"])
+    with holding(held):
+        td._stored_name("/mnt/x\\fakeuser.mkv")
+    assert held.seen == {"\\fakeuser"}
+
+
+def test_a_reduced_line_holding_a_user_name_with_a_separator_notes_it() -> None:
+    # The reduction leaves the user name whole, so the line as written is what is noted.
+    held = HeldSecrets(["fakedomain\\fakeuser"], watch=["fakedomain\\fakeuser"])
+    with holding(held):
+        assert "fakeuser" not in td._reduced("file /mnt/x/fakedomain\\fakeuser.mkv done")
+    assert held.seen == {"fakedomain\\fakeuser"}
+
+
 def test_a_user_name_past_a_line_s_cut_is_not_noted() -> None:
     held = HeldSecrets(["mediafake"], watch=["mediafake"])
     # It starts at the cut, where the cut looks for a value that crosses it.
@@ -1871,6 +1887,17 @@ def test_a_long_path_holding_a_watched_name_is_read_in_linear_time() -> None:
         assert td._file_name(path) is not None
     assert time.perf_counter() - start < 0.5
     assert held.seen == {"media"}
+
+
+def test_separators_inside_many_held_values_are_stepped_over_in_linear_time() -> None:
+    # Only "\\" is inside a value: "/" is looked for again only when a span is before it.
+    held = HeldSecrets(["fakedomain\\fakeuser"], watch=["fakedomain\\fakeuser"])
+    path = "/" + ("fakedomain\\fakeuser" + "x") * ((1 << 20) // 20) + ".mkv"
+    start = time.perf_counter()
+    with holding(held):
+        td._file_name(path)
+    assert time.perf_counter() - start < 0.5
+    assert held.seen == {"fakedomain\\fakeuser"}
 
 
 def test_a_kept_path_is_checked_without_noting_a_user_name() -> None:

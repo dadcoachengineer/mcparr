@@ -54,8 +54,10 @@ there too, which makes `docker_container` results and log lines hard to read. Gi
 account MCParr signs in with (Calibre-Web, qBittorrent) a user name used for nothing else, such as
 `mcparr-reader`. When MCParr finds an instance's user name in text it returns or logs, the
 instance gets a health warning that names it, never the value, until the next reload (#300). In a
-Tdarr report line or path, a user name holding `/`, `\`, a quote, a bracket, a space or a JSON
-escape can be missed, or noted from a part left out.
+Tdarr report line or path, a user name, or a held value beside it, holding `/`, `\`, a quote, a
+bracket, a space or a JSON escape can be missed, or noted from a part left out, and so can one
+beside a held value that changes the line's structure. Rarely, the warning is given for a name that
+was only in a part of the line left out.
 
 ## How a tool answers
 

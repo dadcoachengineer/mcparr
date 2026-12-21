@@ -110,9 +110,11 @@ heading to the next, as the notes of that version's GitHub Release.
 - **A user name found in other text is named in a health warning:** when MCParr finds and masks an
   instance's user name in text it returns or logs (a container's or an image's name, a log line),
   the instance gets a health warning that names it, never the value, until the next reload. In a
-  Tdarr report line or path, a user name holding `/`, `\`, a quote, a bracket, a space or a JSON
-  escape can be missed or noted from a part left out. A user name used for nothing else keeps
-  that text readable; see docs/services.md
+  Tdarr report line or path, a user name, or a held value beside it, holding `/`, `\`, a quote, a
+  bracket, a space or a JSON escape can be missed or noted from a part left out, and so can one
+  beside a held value that changes the line's structure; rarely, the warning is given for a name
+  only in a part left out. A user name used for nothing else keeps that text readable; see
+  docs/services.md
   ([#300](https://github.com/dadcoachengineer/mcparr/issues/300)).
 - **OpenAudible: mount its `tmp` folder for the log, not `log.txt` alone:** on one install,
   OpenAudible rewrites `status.json` in place, so mounting that one file works, but it creates
