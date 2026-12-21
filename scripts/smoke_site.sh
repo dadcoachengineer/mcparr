@@ -54,5 +54,8 @@ css="$({ grep -oE '<link [^>]*>' <<<"$page" | grep -E 'rel="stylesheet"' |
 [ -n "$css" ] || { echo "the page does not link a versioned stylesheet" >&2; exit 1; }
 [ "$(status "/$css")" = 200 ] || { echo "the versioned stylesheet did not answer" >&2; exit 1; }
 
-curl -s "$base/" | grep -q '<h1 id="hero-title">Agentic ops for your media.</h1>' || { echo "the page is not MCParr's" >&2; exit 1; }
+# Matched in the page already read: grep -q stops at its first match, and under pipefail a curl
+# still writing into a closed pipe would fail the check at random (#347).
+grep -q '<h1 id="hero-title">Agentic ops for your media.</h1>' <<<"$page" ||
+    { echo "the page is not MCParr's" >&2; exit 1; }
 echo "site smoke test passed"
