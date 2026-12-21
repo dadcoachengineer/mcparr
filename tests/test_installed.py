@@ -195,6 +195,41 @@ async def until_no_read_runs() -> None:
             await anyio.sleep(0.01)
 
 
+class InstallDeadline:
+    """Gives the installed-version read a deadline that comes only when the test says so.
+
+    ``stack._installed`` gives up through ``anyio.move_on_after``. A real short deadline can pass
+    before a slow runner has started the worker thread, so the read never begins. Here that scope
+    has no timer; ``expire_once`` runs it out after the hung read has signalled that it started.
+    """
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.scopes: list[anyio.CancelScope] = []
+        real = anyio.move_on_after
+
+        def move_on_after(delay: float | None, shield: bool = False) -> anyio.CancelScope:
+            if delay != stack.INSTALL_READ_SECONDS:
+                return real(delay, shield=shield)
+            scope = anyio.CancelScope(shield=shield)
+            self.scopes.append(scope)
+            return scope
+
+        monkeypatch.setattr(anyio, "move_on_after", move_on_after)
+
+    async def expire_once(self, before: int, started: Callable[[], bool]) -> None:
+        """Run out the deadline of the read made after ``before`` scopes, once it has begun
+        (bounded). Pass ``len(scopes)`` as taken before the read is awaited."""
+        with anyio.fail_after(10):
+            while len(self.scopes) == before or not started():
+                await anyio.sleep(0.005)
+        self.scopes[before].deadline = anyio.current_time()
+
+
+@pytest.fixture
+def deadline(monkeypatch: pytest.MonkeyPatch) -> InstallDeadline:
+    return InstallDeadline(monkeypatch)
+
+
 async def test_a_read_that_hangs_is_given_up(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(stack, "INSTALL_READ_SECONDS", 0.1)
     release = threading.Event()
@@ -213,8 +248,7 @@ async def test_a_read_that_hangs_is_given_up(monkeypatch: pytest.MonkeyPatch) ->
     assert result.messages == []
 
 
-async def test_a_hung_read_holds_one_file_read_at_most(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(stack, "INSTALL_READ_SECONDS", 0.1)
+async def test_a_hung_read_holds_one_file_read_at_most(deadline: InstallDeadline) -> None:
     release = threading.Event()
     started: list[int] = []
 
@@ -226,7 +260,9 @@ async def test_a_hung_read_holds_one_file_read_at_most(monkeypatch: pytest.Monke
     free: list[bool] = []
     try:
         with anyio.fail_after(5):
-            first = await health(hangs)
+            async with anyio.create_task_group() as group:
+                group.start_soon(deadline.expire_once, len(deadline.scopes), lambda: started == [1])
+                first = await health(hangs)
             second = await health(hangs)
         free = [files._reads.acquire(blocking=False) for _ in range(files.FILE_READS_AT_ONCE)]
     finally:
@@ -414,10 +450,7 @@ async def test_a_hung_read_clears_the_message_without_holding_the_event_loop(
     assert held.messages() == []
 
 
-async def test_the_check_and_stack_health_never_read_at_once(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(stack, "INSTALL_READ_SECONDS", 0.1)
+async def test_the_check_and_stack_health_never_read_at_once(deadline: InstallDeadline) -> None:
     held = Health()
     await check_install(held, lambda: NEWER)
     started: list[str] = []
@@ -436,7 +469,11 @@ async def test_the_check_and_stack_health_never_read_at_once(
     free: list[bool] = []
     try:
         with anyio.fail_after(5):
-            await health(hangs_for("tool", first))
+            async with anyio.create_task_group() as group:
+                group.start_soon(
+                    deadline.expire_once, len(deadline.scopes), lambda: started == ["tool"]
+                )
+                await health(hangs_for("tool", first))
             await check_install(held, hangs_for("check", first))
             during = await health(hangs_for("tool", first), held.messages)
         free = [files._reads.acquire(blocking=False) for _ in range(files.FILE_READS_AT_ONCE)]
@@ -455,7 +492,11 @@ async def test_the_check_and_stack_health_never_read_at_once(
     second = threading.Event()
     try:
         with anyio.fail_after(5):
-            await check_install(held, hangs_for("check", second))
+            async with anyio.create_task_group() as group:
+                group.start_soon(
+                    deadline.expire_once, len(deadline.scopes), lambda: started == ["tool", "check"]
+                )
+                await check_install(held, hangs_for("check", second))
             after = await health(hangs_for("tool", second), held.messages)
     finally:
         second.set()
