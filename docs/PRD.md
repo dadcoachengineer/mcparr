@@ -220,8 +220,8 @@ Each must be proven by a test.
   warning that names it, never the value, until the next reload (#300). In a Tdarr report line or
   path, a user name, or a held value beside it, holding `/`, `\`, a quote, a bracket, a space or a
   JSON escape can be missed, or noted from a part left out, and so can one beside a held value
-  that changes the line's structure; rarely, the warning is given for a name only in a part left
-  out.
+  that changes the line's structure. A name in a Tdarr report line MCParr read and did not return
+  gives the warning too.
   Where MCParr cuts service text before the redactor runs, a held value the cut would split is
   removed whole; where it rewrites service text first (a path shortened to its last part,
   invisible characters removed), held values are removed before it.
