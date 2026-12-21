@@ -36,6 +36,8 @@ from mcparr.kinds.common import text, unfenced
 from mcparr.kinds.kuma import _url_literals
 from mcparr.safety.fence import TRUNCATION_MARKER, fence
 from mcparr.safety.masker import (
+    _JSON,
+    _PERCENT,
     LOCKED,
     MARKERS,
     Category,
@@ -43,7 +45,13 @@ from mcparr.safety.masker import (
     Literal,
     Masker,
     Span,
+    _json,
+    _json_text,
+    _latin_1,
+    _latin_1_text,
     _search,
+    _utf8,
+    _utf8_text,
     mask,
     merged,
 )
@@ -286,6 +294,114 @@ def test_strict_mode_masks_the_whole_text_where_redact_gives_older_output(
     assert name(value, Declared()) == fence("kuma", "monitor.name", REDACTED)
 
 
+_RUNS = [
+    "%41%42",
+    "%c3%a9",
+    "%C3%A9",
+    "%C3",
+    "%C3%",
+    "%E2%82",
+    "%E2%82%AC",
+    "%E2%82%ac%E2%82",
+    "%FF",
+    "%ff%41",
+    "%80",
+    "%C3%28",
+    "%F0%9F%98%80",
+    "%F0%9F%98",
+    "%ED%A0%80",
+    "%C0%80",
+    "%EF%BF%BD",
+    "%E9%85",
+    "%C3%A9%FF%C3%A9",
+    "%41%C3%B1%E9",
+    "%e2%82%AC%C3",
+]
+
+
+def _kept(text: str) -> str:
+    """``text`` with the digits of each escape in it in capitals: the one way the text the masker
+    searches (:func:`_utf8_text`) differs from the pieces joined, in an escape left as written."""
+    return re.sub(r"%[0-9a-fA-F]{2}", lambda m: m.group(0).upper(), text)
+
+
+@pytest.mark.parametrize("run", _RUNS)
+def test_a_decoded_view_reads_as_the_pieces_its_edits_map_back(run: str) -> None:
+    (match,) = _PERCENT.finditer(run)
+    assert _kept(_utf8_text(match)) == _kept("".join(c for c, _, _ in _utf8(match)))
+    assert _latin_1_text(match) == "".join(c for c, _, _ in _latin_1(match))
+
+
+@pytest.mark.parametrize(
+    "escape",
+    [
+        "\\u0041",
+        "\\u00E9",
+        "\\u20ac",
+        "\\ud83d\\ude00",
+        "\\uD83D\\uDE00",
+        "\\ud800",
+        "\\udc00",
+        "\\n",
+        '\\"',
+        "\\\\",
+        "\\/",
+        "\\t",
+        "\\u0000",
+    ],
+)
+def test_a_json_escape_reads_as_the_piece_its_edit_maps_back(escape: str) -> None:
+    (match,) = _JSON.finditer(escape)
+    assert _json_text(match) == "".join(c for c, _, _ in _json(match))
+
+
+@pytest.mark.parametrize(
+    ("value", "text", "masked"),
+    [
+        # An escape that starts no character, left as written, is not read as one.
+        ("abcd1234", "x%C3abcd1234 y", "x%C3[REDACTED] y"),
+        ("abcd1234", "x%C3%41bcd1234 y", "x%C3[REDACTED] y"),
+        ("abcd1234", "x%FFabcd1234 y", "x%FF[REDACTED] y"),
+        ("abcd1234", "x%E2%82abcd1234 y", "x%E2%82[REDACTED] y"),
+        ("abcd1234", "abcd1234%C3 y", "[REDACTED]%C3 y"),
+        ("abcd1234", "abcd1234%FF y", "[REDACTED]%FF y"),
+        ("abcd1234", "abcd1234%E2%82 y", "[REDACTED]%E2%82 y"),
+        # In Latin-1 "%E9%85" is two characters, and a secret may hold both.
+        ("\u00e9\u0085yz9", "x%E9%85yz9 y", "x[REDACTED] y"),
+        ("yz99\u00e9", "x%79%7a99%E9 y", "x[REDACTED] y"),
+    ],
+)
+def test_a_value_beside_an_escape_that_starts_no_character_is_masked_exactly(
+    value: str, text: str, masked: str
+) -> None:
+    assert mask(text, Declared((Literal(value, C),))) == masked
+
+
+@pytest.mark.parametrize(
+    ("value", "text", "masked"),
+    [
+        # A match inside a run of characters that fold to two, at its start, its end, and both.
+        ("ssss", "a\u00df\u00dfb", "a[REDACTED]b"),
+        ("ssab", "x\u00df\u00dfab", "x\u00df[REDACTED]"),
+        ("abss", "ab\u00df\u00dfx", "[REDACTED]\u00dfx"),
+        ("abssss", "ab\u00df\u00dfx", "[REDACTED]x"),
+        ("sssab", "\u00df\u00dfab", "[REDACTED]"),
+        ("ssss", "a\u00df\u00df\u00dfb", "a[REDACTED]b"),
+        ("abcd\u00df\u00df", "xabcd\u00df\u00dfy", "x[REDACTED]y"),
+        ("abcd\ufb01\ufb01", "xabcd\ufb01\ufb01y", "x[REDACTED]y"),
+        ("abcdfifi", "xabcd\ufb01\ufb01y", "x[REDACTED]y"),
+        ("abcdfif", "xabcd\ufb01\ufb01y", "x[REDACTED]y"),
+        ("fifi", "a\ufb01\ufb01b", "a[REDACTED]b"),
+        ("ifib", "a\ufb01\ufb01b", "a[REDACTED]"),
+        ("ABCDSS", "xabcd\u00df\u00dfy", "x[REDACTED]\u00dfy"),
+    ],
+)
+def test_a_match_inside_a_run_of_folded_characters_is_masked_exactly(
+    value: str, text: str, masked: str
+) -> None:
+    assert mask(text, Declared((Literal(value, C),))) == masked
+
+
 def test_invisible_characters_count_for_no_length() -> None:
     # Three zero-width spaces and "ab" are two characters long, so "ab" is a short value: masked
     # as a whole word, never inside one.
@@ -326,6 +442,18 @@ def test_a_long_encoded_text_is_masked_in_linear_time() -> None:
         masked = within(1, lambda: mask(value, declared))
     assert masked is not None
     assert masked.startswith(f"{REDACTED} {REDACTED} {REDACTED} {REDACTED} word%2D0 ")
+    assert masked.endswith(TRUNCATED)
+
+
+def test_many_repeated_matches_in_an_encoded_text_are_mapped_back_in_linear_time() -> None:
+    # 250 KB with a value written with an escape in every word: each match is mapped back to its
+    # place through the view's edits, which a scan from the start would make quadratic.
+    declared = Declared((Literal("fake-value-0001", C),))
+    word = "fake%2Dvalue-0001 "
+    value = word * (250_000 // len(word))
+    masked = within(1, lambda: mask(value, declared))
+    assert masked is not None
+    assert masked.startswith(f"{REDACTED} {REDACTED} ")
     assert masked.endswith(TRUNCATED)
 
 
@@ -466,6 +594,9 @@ DECLARED = Declared(
         # Characters whose change of case changes their length: "SS" for "ß", "FI" for "ﬁ".
         Literal("Stra\u00dfe-\ufb01x9", C),
         Literal("\u0130\u0149\u01f0\u0390\u1f80\u1e9e-77", C),
+        # Ending in a run of such characters, a match that ends inside the run.
+        Literal("abcd\u00df\u00df", C),
+        Literal("abcd\ufb01\ufb01", C),
     )
 )
 # Text around a value, which no encoding of a value here holds.
