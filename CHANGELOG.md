@@ -287,23 +287,16 @@ heading to the next, as the notes of that version's GitHub Release.
   and never returns those values. This was observed on one install, not documented by
   OpenAudible ([#297](https://github.com/dadcoachengineer/mcparr/issues/297)).
 - **autobrr masks overlapping network values the same way in every run:** when two of a
-  network's values overlapped in a connection error, they were taken out one after another, in an
-  order that for values of the same length changed with the hash seed from one process to the
-  next. Which part of a value showed changed between runs, and with it whether a password before
-  an `@` was masked. A value taken out later could also be found in the marker an earlier one
-  left, which gave `[RE[REDACTED]ED]` and showed the password beside it. Now the values are found
-  all at once, and no marker is written until the end. Where that gives other text than taking
-  them out one after another, the error is checked against what taking them out one after another
-  gives, with 0.4.1's steps and with this release's, in every order of the values of the same
-  length. If it shows a character or a piece of text that any of those hides, the whole error is
-  masked. It is masked whole too past 720 such orders, or 8,000,000 characters taken out across
-  them, or 500,000 read after; for values, held ones included, with more than 32 pieces between
-  them, or a piece found too often; and for a short value waiting beside more than 100,000 places.
-  Of 71,211 generated errors run under 20 seeds, each gave the same output under every seed
-  (21,213 did not before). None showed a character or a piece of text that 0.4.1 hid under any
-  seed, or that these steps hid in any order where they did not mask the whole error. The 29,000
-  realistic ones among them are masked as before, byte for byte, and none whole. The cost is more
-  whole masks where values overlap: 4,210 of the other 42,211, against 1,939 on average before
+  network's values overlapped in a connection error, the order they were masked in changed with
+  Python's hash seed, so which part of a value showed, and sometimes a password before an `@`,
+  changed from one run to the next. A later value could also match inside an earlier
+  `[REDACTED]` marker and show the password beside it. Now all the values are found at once and
+  markers are written only at the end. If that would show anything the old one-at-a-time masking
+  hid in any order, in 0.4.1 or in this release, or the check would take too long, the whole error
+  is masked instead. In 71,211 generated
+  errors run under 20 seeds, the output no longer changed with the seed (21,213 did before), and
+  the 29,000 realistic ones came out byte for byte as before. Errors built so values overlap are
+  masked whole more often. The PR lists the limits that mask an error whole
   ([#311](https://github.com/dadcoachengineer/mcparr/issues/311)).
 
 ## 0.4.2
