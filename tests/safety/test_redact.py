@@ -541,6 +541,78 @@ def test_ipv4_mapped_ipv6_is_removed_whole() -> None:
     assert redact("peer ::ffff:192.0.2.1 up") == f"peer {REDACTED_IP} up"
 
 
+# User information with no scheme: before a host name or an IPv4 address the email pattern masks
+# the password with the host; before an IPv6 address the user name goes too, as f2c9936 showed
+# "user:password" as one word, and an output that showed "user" alone would be bound to it (#335).
+_USERINFO_BEFORE_A_HOST = [
+    ("user:hunter2x@192.0.2.1", f"user:{REDACTED_EMAIL}"),
+    ("user:hunter2x@irc.example.net", f"user:{REDACTED_EMAIL}"),
+    ("dial user:hunter2x@[2001:db8::1]:6697 refused", f"dial {REDACTED_EMAIL}:6697 refused"),
+    ("user:hunter2x@2001:db8::1", REDACTED_EMAIL),
+    ("user:hunter2x@2001:db8::1%eth0", REDACTED_EMAIL),
+    ("user:hunter2x@[2001:db8::1%eth0]:6697", f"{REDACTED_EMAIL}:6697"),
+    ("user:hunter2x@::ffff:192.0.2.1", REDACTED_EMAIL),
+    ("user:hunter2x@[::ffff:192.0.2.1]:6697", f"{REDACTED_EMAIL}:6697"),
+    ("user:hunter2x@[2001:db8::1]:443/x", f"{REDACTED_EMAIL}:443/x"),
+    ("user:p!ss$w0rd:x@[2001:db8::1]", REDACTED_EMAIL),
+    (
+        '{"msg":"dial user:hunter2x@[2001:db8::1] failed"}',
+        f'{{"msg":"dial {REDACTED_EMAIL} failed"}}',
+    ),
+    ("(user:hunter2x@[2001:db8::1])", f"({REDACTED_EMAIL})"),
+    ("user@192.0.2.1", REDACTED_EMAIL),
+    ("user@[2001:db8::1]", REDACTED_EMAIL),
+    ("user@2001:db8::1", REDACTED_EMAIL),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), _USERINFO_BEFORE_A_HOST)
+def test_schemeless_user_information_before_a_host_is_masked(text: str, expected: str) -> None:
+    out = redact(text)
+    assert out == expected
+    assert "hunter2x" not in out
+    # Masking more, it shows no word or character more often than f2c9936, so the bound on
+    # every text keeps it.
+    assert not shows_more(out, redact_as_before(text))
+
+
+def test_schemeless_user_information_before_an_ipv6_address_is_masked_beside_a_held_form() -> None:
+    # A held value in a form f2c9936 did not hold bounds the text by f2c9936's output with that
+    # form shown: both mask the user information, so the text is not masked whole.
+    text = "dial user:hunter2x@[2001:db8::1]:6697 refused, p%40ss%20w0rd%21"
+    with holding(HeldSecrets(["p@ss w0rd!"])):
+        assert redact(text) == f"dial {REDACTED_EMAIL}:6697 refused, {REDACTED}"
+
+
+def test_schemeless_user_information_before_an_ipv6_address_is_masked_in_text_with_a_mark() -> None:
+    # The passes for text with a held value's mark mask it too, so they still give the address
+    # beside the mark masked, which the passes for text with none leave.
+    text = "peer hunter2x2001:db8::5 up, dial user:pw@[2001:db8::1]:6697"
+    with holding(HeldSecrets(["hunter2x"])):
+        assert redact(text) == f"peer {REDACTED}{REDACTED_IP} up, dial {REDACTED_EMAIL}:6697"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Listening on http://[2001:db8::1]:8989",
+        "peer 2001:db8::1 connected, mail to user@example.com",
+        "2026-12-21T10:30:00Z [Info] Sonarr 4.0.20.3014 started on [REDACTED-IP]",
+        "user@10:30:00 and x@1:2:3 at 12:30:45.123",
+        "user:hunter2x@[REDACTED-IP]:6697",
+        "user@[192.0.2.1]",
+        "user:hunter2x@[2001:db8::zz] and user:hunter2x@[2001:db8::1",
+        # Not at a word's start: f2c9936 showed the word whole, so these are as before.
+        ":nick!~ident@2001:db8::1 PRIVMSG #chan :hi",
+        "remote=user:hunter2x@[2001:db8::1]:6697",
+        # Not an "@": no pass reads a percent-encoded one, before an IPv4 address either.
+        "user:hunter2x%40[2001:db8::1]",
+    ],
+)
+def test_text_that_is_not_user_information_at_an_ipv6_word_start_is_as_before(text: str) -> None:
+    assert redact(text) == redact_as_before(text)
+
+
 def test_whole_jwt_is_removed() -> None:
     jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWtlIn0.ZmFrZXNpZ25hdHVyZQ"
     assert redact(f"token {jwt} end") == f"token {REDACTED} end"
@@ -576,6 +648,10 @@ def test_long_input_is_cut_before_redaction() -> None:
         ("http://t/announce?" + "<" * 10) * 10_000,
         ("http%3A%2F%2Ft%2Fannounce%3Fp%3D '" + "a" * 50) * 4000,
         "http://t/announce" + ":" * 200_000,
+        # About 1 MB each for the user information before an IPv6 address (#335).
+        " a:b@[" * 170_000,
+        (" a:b@[" + "0:" * 16) * 26_000,
+        (" a:b@" + "0:" * 7) * 26_000 + " a:" * 165_000,
     ],
 )
 def test_redaction_time_is_linear_on_hostile_input(text: str) -> None:
