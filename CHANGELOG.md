@@ -106,20 +106,25 @@ heading to the next, as the notes of that version's GitHub Release.
   or percent-decoded (a value under 4 characters counts only as a word). Giving 0.4.1's output
   costs only the extra masking, never what 0.4.1 hid. A kind that cuts the redacted text to a
   length can keep words and characters that 0.4.1's cut dropped, since the new text can be
-  shorter; each is one 0.4.1's redactor showed. In generated text 0.4.1's output is given for
-  5.3% of autobrr errors built like real ones and about 5% to 24% of fuzzed, token-built and
-  adversarial ones, and the passes for text with no mark for 0% to about 7% of other texts on the
-  mark path, by corpus, mostly where the new masking splits a word that 0.4.1 showed glued to its
-  neighbors
+  shorter; each is one 0.4.1's redactor showed. In generated text, 0.4.1's output is given for
+  about 5% of autobrr errors built like real ones, and for 0% to about 24% of other autobrr
+  errors, depending on the corpus (attack-shaped, fuzzed, log-like, Unicode, token-built and
+  adversarial). On the mark path the passes for text with no mark are given for up to about 12% of
+  texts in log-like, fuzzed, Unicode and adversarial corpora, and for about 16% to 22% in corpora
+  built from the tokens the fixes read (`Bearer`, keys, tracker URLs, case variants). Mostly that
+  is where the new masking splits a word that 0.4.1 showed glued to its neighbors
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
 - **Text with no held value's mark is redacted as before:** the redactor every kind shares runs
   the passes above only on text that holds a held value's mark, which it writes where it removes
   a held value, now or before a kind's own step. Text with none is redacted by it as in 0.4.1,
   so these maskings do not apply to it, but for the fixes below, each given only where the output
-  shows no word or character more often than 0.4.1's (0% to 0.7% of generated texts with no mark
-  change, by corpus, and for 0% to 0.08% the check gives 0.4.1's output). autobrr's own step for
-  the local part of an address is the exception: it masks a little more in any error, with a held
-  value or not (`u_1@` in `SASL u_1@ops@example.com failed`, which 0.4.1 showed)
+  shows no word or character more often than 0.4.1's. In log-like, fuzzed, Unicode, attack-shaped
+  and adversarial generated text with no mark, the fixes change about 1% of outputs or less, and
+  the check gives 0.4.1's output for about a quarter of a percent or less; in text built from the
+  tokens the fixes read, they change about 20% to 36%, and the check gives 0.4.1's output for
+  about 15% to 20%. autobrr's own step for the local part of an address is the exception: it
+  masks a little more in any error, with a held value or not (`u_1@` in
+  `SASL u_1@ops@example.com failed`, which 0.4.1 showed)
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
 - **A JSON Web Token right after a held value is masked whole:** with the run the value ends, as
   the token pass masked it; the token's payload and signature showed before. Like each fix here,
@@ -134,10 +139,13 @@ heading to the next, as the notes of that version's GitHub Release.
   `apikey=k = https://t.example/announce?u=https://inner.example/a&u=jsmith`, `&u=jsmith` showed
   ([#288](https://github.com/dadcoachengineer/mcparr/issues/288)).
 - **qBittorrent's session cookie is masked by its 5.2 name:** qBittorrent 5.2 names it for the
-  Web UI's port (`QBT_SID_8080`), a name that no longer ends in `SID`, so only the `Cookie:` header
-  form was masked. Unquoted (`QBT_SID_8080=x`) it is now masked with its name, and as a quoted key
-  with a space after the colon (`"QBT_SID_8080": "x"`) its value is; compact JSON
-  (`{"QBT_SID_8080":"x"}`) is still given as 0.4.1 gave it
+  Web UI's port (`QBT_SID_8080`), a name that no longer ends in `SID`, so only the `Cookie:` and
+  `Set-Cookie:` header forms were masked. Unquoted (`QBT_SID_8080=x`) it is now masked with its
+  name, and as a quoted key with a space after the colon (`"QBT_SID_8080": "x"`) its value is;
+  compact JSON (`{"QBT_SID_8080":"x"}`) is still given as 0.4.1 gave it. This is new for any key
+  that ends in `sid_` and up to five digits, qBittorrent's or not: the value after `my_sid_42 = `
+  or `"session_sid_1": ` is now masked, where 0.4.1 showed it; glued to its key (`my_sid_42=x`) it
+  is still given as 0.4.1 gave it
   ([qBittorrent#23228](https://github.com/qbittorrent/qBittorrent/pull/23228)).
 - **Keyed and `Bearer` values near 4 KiB are masked whole with a held value in them:** such a
   value within its 4,096-character limit as written could be longer with a held value's mark in

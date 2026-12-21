@@ -66,6 +66,8 @@ _SIDE_BY_SIDE = [
     "QBT_SID_8080=fakeSessIdValue01, qbt_s\u0130d_1=fakeSessIdValue01",
     "login ok, QBT_\u017fID_2=fakeSessIdValue01 set",
     "QBT_S\u0131D_3=fakeSessIdValue01 Bearer abc1!def$ghi",
+    "session_sid_1 = fakeSessIdValue01",
+    "x sid_7: fakeSessIdValue01 y",
     f"auth {HELD_MARK}eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJlMTIz end",
     f"password={'x' * 4080}{HELD_MARK}tail99 end, {HELD_MARK.upper()} = x",
     "apikey=k = https://t.example/announce?u=https://inner.example/a&u=jsmith end",
