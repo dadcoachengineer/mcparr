@@ -8,7 +8,7 @@ import json
 import logging
 import threading
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +16,7 @@ import anyio
 import httpx
 import pytest
 import yaml
-from fake_kinds import FAKE_SERVICE_KINDS
+from fake_kinds import FAKE_KINDS, FAKE_SERVICE_KINDS
 
 from mcparr import files
 from mcparr.cli import tool_names
@@ -26,6 +26,8 @@ from mcparr.db import Database
 from mcparr.health import Health
 from mcparr.http import HttpApp
 from mcparr.kinds import KINDS
+from mcparr.kinds.base import ServiceKind
+from mcparr.outbound.rules import RequestList
 from mcparr.runtime import Runtime, load_runtime
 from mcparr.service import McpService
 from mcparr.tools.stack import ProbeResult
@@ -61,9 +63,15 @@ class Net:
 
 
 class Site:
-    def __init__(self, data_dir: Path, env: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        data_dir: Path,
+        env: dict[str, str] | None = None,
+        kinds: Mapping[str, ServiceKind] = FAKE_SERVICE_KINDS,
+    ) -> None:
         self.data_dir = data_dir
         self.env = env or {}
+        self.kinds = kinds
         open_credential_file(data_dir, create=True)
         self.db = Database(data_dir / "mcparr.db")
         self.net = Net()
@@ -71,20 +79,20 @@ class Site:
             db=self.db,
             data_dir=data_dir,
             health=Health(),
-            kinds=FAKE_SERVICE_KINDS,
+            kinds=kinds,
             tools=TOOLS,
             env=self.env,
             transport=httpx.MockTransport(self.net.handler),
         )
         runtime = self.runtime()
-        service = McpService(runtime=runtime, kinds=FAKE_SERVICE_KINDS, db=self.db, health=Health())
+        service = McpService(runtime=runtime, kinds=kinds, db=self.db, health=Health())
         self.app = HttpApp(service.server, lambda: runtime, build_api(self.state))
         auth.create_admin(self.db, data_dir, "admin", PASSWORD)
 
     def runtime(self) -> Runtime:
         return load_runtime(
             self.data_dir,
-            kinds={k: v.schema for k, v in FAKE_SERVICE_KINDS.items()},
+            kinds={k: v.schema for k, v in self.kinds.items()},
             tools=TOOLS,
             env=self.env,
         )
@@ -969,6 +977,60 @@ async def test_a_rename_with_a_new_value_holds_the_old_one_under_the_new_name(si
     assert saved.status_code == 200
     assert [e["value"] for e in retired(site)["renamed"]] == [SECRET]
     assert "main" not in retired(site)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_a_stored_user_name_changed_in_the_interface_stays_a_user_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    # #333: the old user name is held as one, flagged in the file; the old password is a
+    # credential. The masker finds the old user name as main does.
+    def login(user: str, password: str) -> dict[str, Any]:
+        stored = {"source": "stored"}
+        return {
+            "kind": "fakelogin",
+            "name": "router",
+            "url": "http://192.0.2.13:8080",
+            "credential": {
+                "username": {**stored, "value": user},
+                "password": {**stored, "value": password},
+            },
+            "options": {},
+        }
+
+    fakelogin = ServiceKind(
+        schema=FAKE_KINDS["fakelogin"],
+        request_list=RequestList(kind="fakelogin", rules=()),
+        probe=None,
+    )
+    site = Site(tmp_path, kinds={**FAKE_SERVICE_KINDS, "fakelogin": fakelogin})
+    async with site.client() as c:
+        created = await create(c, login("admin", "fake-r-pass-0001"), password=PASSWORD)
+        assert created.status_code == 201, created.text
+        if fails:
+            # The interim file, left when a second credential write fails, marks it the same way
+            # (here it is the final file, so none is needed).
+            calls: list[int] = []
+
+            def first_only(*args: Any) -> None:
+                calls.append(1)
+                if len(calls) > 1:
+                    raise OSError(28, "No space left on device")
+                save_credential_file(*args)
+
+            monkeypatch.setattr(api, "save_credential_file", first_only)
+        saved = await c.put(
+            "/api/v1/instances/router",
+            json={
+                "revision": await revision(c),
+                "instance": login("operator", "fake-r-pass-0002"),
+                "password": PASSWORD,
+            },
+        )
+    assert saved.status_code == 200
+    entries = {e["value"]: e.get("user_name") for e in retired(site)["router"]}
+    assert entries == {"admin": True, "fake-r-pass-0001": None}
+    assert "admin" in site.runtime().held_user_names()
 
 
 async def test_a_source_swap_holds_the_dropped_stored_value(tmp_path: Path) -> None:

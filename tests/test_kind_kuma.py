@@ -469,6 +469,10 @@ _URL_SHAPES = [
     ),
     ("https://ci:fake-pw-0002@registry.example.com/v2/@scope/pkg", ["fake-pw-0002"]),
     ("https://bot:fake-pw-0003@social.example/@alice", ["fake-pw-0003"]),
+    # Percent-encoded in Latin-1: read so too, as well as UTF-8.
+    ("https://u:fake%E9pass-01@203.0.113.5/", ["fake\u00e9pass-01"]),
+    ("https://host.example/?apikey=fake%E9key-0003", ["fake\u00e9key-0003"]),
+    ("https://host.example/?token=fake%C3%A9tok-0004", ["fake\u00e9tok-0004"]),
     # Either "@" may end the userinfo: the password up to each is declared.
     ("https://u:fake-pw@x/0030@203.0.113.5/", ["fake-pw@x/0030"]),
     ("https://u:fake-pw-0004@b\u00fccher.example/", ["fake-pw-0004"]),
@@ -490,6 +494,8 @@ _URL_SHAPES = [
 def test_each_password_a_url_may_hold_is_declared(url: str, secrets: list[str]) -> None:
     declared = {literal.value for literal in km._url_literals(url)}
     assert set(secrets) <= declared
+    # A decoding with a byte no character was read from is not declared.
+    assert not any("\ufffd" in value for value in declared)
     assert all(literal.category is Category.CREDENTIAL for literal in km._url_literals(url))
 
 

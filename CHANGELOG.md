@@ -18,13 +18,15 @@ heading to the next, as the notes of that version's GitHub Release.
   split by invisible or default-ignorable characters. A credential of 4 or more characters is masked
   inside a longer word too. A URL's user name and host name in a monitor's name are shown as before,
   and a user name MCParr holds only as a user name (for any instance, enabled or disabled, whatever
-  its source) is masked as before (as written, all uppercase or all lowercase): user names wait for
-  a per-service setting. A value held as a password or any other credential anywhere is masked as a
-  credential. A name cut to its 200 characters is now cut before a marker, never inside one. Text
-  that the redactor would give in its older form, which can show what a later fix masks, is masked
-  whole. Every other name reads as before: the change is tested against 0.4.3's output on a corpus
-  of monitor names under several hash seeds. The other adapters move to the shared masker one at a
-  time.
+  its source, and an old one held after it changed) is masked as before (as written, all uppercase
+  or all lowercase): user names wait for a per-service setting. A value held as a password or any
+  other credential anywhere is masked as a credential. An old stored user name is marked as one in
+  the credential file (`"user_name": true` on its entry); an entry without the mark, as earlier
+  versions wrote them, is a credential, and earlier versions read a marked entry as before. A name
+  cut to its 200 characters is now cut before a marker, never inside one. Text that the redactor
+  would give in its older form, which can show what a later fix masks, is masked whole. Every other
+  name reads as before: the change is tested against 0.4.3's output on a corpus of monitor names
+  under several hash seeds. The other adapters move to the shared masker one at a time.
 - **`kuma_status` says a monitor can be missing after Kuma restarts:** Kuma keeps its metrics in
   memory and sets a monitor's only at its heartbeats, so after a restart a live monitor is not
   listed until its next heartbeat, which for a push monitor can be its whole interval. The tool's

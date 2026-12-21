@@ -384,10 +384,10 @@ def _all_views(text: str) -> Iterator[tuple[_View, bool]]:
             for p, read in _decoders(text)
             if p is _PERCENT and (v := _decoded(spaced, p, read)) is not None
         ]
-    # Each character whose case folds to more than one character, folded: "SS" for "ß", "fi"
-    # for "ﬁ". A search that ignores case reads every other change of case.
-    if (folded := _folded(plain)) is not None:
-        views.append(folded)
+    # Each view with each character whose case folds to more than one character folded: "ss"
+    # for "ß", "fi" for "ﬁ". A search that ignores case reads every other change of case. Only a
+    # credential is looked for in these (see _Group).
+    views += [folded for view in list(views) if (folded := _folded(view)) is not None]
     for view in views:
         if view is not plain:
             yield view, False

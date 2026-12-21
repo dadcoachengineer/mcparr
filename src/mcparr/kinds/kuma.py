@@ -35,7 +35,7 @@ from __future__ import annotations
 import base64
 import math
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from enum import StrEnum
 from typing import Final, Literal
 from urllib.parse import unquote, unquote_plus
@@ -250,29 +250,44 @@ def _url_literals(url: str, depth: int = 0) -> Iterator[masker.Literal]:
     ``&``, ``;``, ``?`` and ``#``. Its value is not declared if it is shorter than 4 characters
     or ``true``, ``false``, ``none``, ``null``, ``yes``, ``no`` or ``health``, in any case. A
     parameter's value that is itself a URL, as written or decoded, is read the same way, to 4
-    deep."""
+    deep. A value with a percent escape past ASCII is decoded as UTF-8 and as Latin-1, and a
+    decoding that is no text (U+FFFD in it) is not declared."""
     _, scheme, rest = url.partition("://")
     if not scheme:
         return
     for at in (i for i, char in enumerate(rest) if char == "@"):
         user, colon, password = rest[:at].partition(":")
         if colon and password and _HOST.match(rest, at + 1) and not any(c in user for c in "/?#"):
-            yield masker.Literal(password, masker.Category.CREDENTIAL)
-            yield masker.Literal(unquote(password), masker.Category.CREDENTIAL)
+            for value in _readings(password, unquote):
+                yield masker.Literal(value, masker.Category.CREDENTIAL)
     for pair in _PARAMS.split(rest):
         name, _, raw = pair.partition("=")
         if not raw:
             continue
-        decoded = unquote_plus(raw)
+        readings = _readings(raw, unquote_plus)
         if depth < _NESTED_URLS:
-            for nested in dict.fromkeys((raw, decoded)):
+            for nested in readings:
                 yield from _url_literals(nested, depth + 1)
         if not is_credential_name(unquote_plus(name)):
             continue
+        decoded = unquote_plus(raw)
         if len(decoded) < _SECRET_FROM or decoded.casefold() in _NOT_A_SECRET:
             continue
-        yield masker.Literal(raw, masker.Category.CREDENTIAL)
-        yield masker.Literal(decoded, masker.Category.CREDENTIAL)
+        for value in readings:
+            yield masker.Literal(value, masker.Category.CREDENTIAL)
+
+
+# A percent escape of a byte past ASCII, which UTF-8 and Latin-1 read differently.
+_PAST_ASCII: Final = re.compile(r"%[89A-Fa-f][0-9A-Fa-f]")
+
+
+def _readings(raw: str, unquoted: Callable[..., str]) -> list[str]:
+    """``raw`` as written and decoded: as UTF-8, and as Latin-1 too where it has an escape past
+    ASCII. A decoding with U+FFFD in it, a byte no character was read from, is left out."""
+    read = [unquoted(raw)]
+    if _PAST_ASCII.search(raw):
+        read.append(unquoted(raw, encoding="latin-1"))
+    return list(dict.fromkeys([raw, *(r for r in read if "\ufffd" not in r)]))
 
 
 def _declared(samples: list[Sample]) -> masker.Declared:

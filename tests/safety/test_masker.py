@@ -210,12 +210,19 @@ def _cases(value: str) -> list[str]:
     mixed = "".join(c.upper() if i % 2 else c.lower() for i, c in enumerate(value))
     other = "".join(c.lower() if i % 2 else c.upper() for i, c in enumerate(value))
     changes = (str.title, str.upper, str.lower, str.casefold, str.swapcase, str.capitalize)
-    return [*(change(value) for change in changes), mixed, other]
+    return [*(change(value) for change in changes), value.casefold().upper(), mixed, other]
 
 
 @pytest.mark.parametrize(
     "value",
-    ["\u00dftra\u00dfe99", "\ufb01nal-\ufb02ag-7", "\u0130stanbul-77", "\u0149apple-4\u01f0"],
+    [
+        "\u00dftra\u00dfe99",
+        "\ufb01nal-\ufb02ag-7",
+        "\u0130stanbul-77",
+        "\u0149apple-4\u01f0",
+        # "ẞ", whose upper case is itself and whose folded case is "ss": "KQSSWZ9".
+        "Kq\u1e9ewz9",
+    ],
 )
 def test_a_credential_is_found_in_a_case_that_changes_a_character_s_length(value: str) -> None:
     # Upper case writes "ß" as "SS" and "ﬁ" as "FI": declared or held, the value is found in
@@ -225,6 +232,25 @@ def test_a_credential_is_found_in_a_case_that_changes_a_character_s_length(value
         assert mask(f"x {written} y", declared) == "x [REDACTED] y", written
         with holding(HeldSecrets((value,))):
             assert mask(f"x {written} y", Declared()) == "x [REDACTED] y", written
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "Stra%C3%9Fe99",
+        "Stra%DFe99",
+        "Stra&szlig;e99",
+        "Stra\\u00dfe99",
+        "Stra&#223;e99",
+        "Stra%C3%9F\u200be99",
+    ],
+)
+def test_a_credential_is_found_where_an_escape_changes_its_case_s_length(written: str) -> None:
+    # "ß" folds to "ss": written so inside an escape, the value is still found.
+    declared = Declared((Literal("STRASSE99", C),))
+    assert mask(f"x {written} y", declared) == "x [REDACTED] y"
+    with holding(HeldSecrets(("STRASSE99",))):
+        assert mask(f"x {written} y", Declared()) == "x [REDACTED] y"
 
 
 def test_held_values_and_declared_ones_are_masked_in_one_pass() -> None:
@@ -423,6 +449,9 @@ DECLARED = Declared(
         Literal("fake-token-0000", C),
         Literal('p@ss:w/rd&<0>"\u00e9%', C),
         Literal("s3cr3t!", C),
+        # Characters whose change of case changes their length: "SS" for "ß", "FI" for "ﬁ".
+        Literal("Stra\u00dfe-\ufb01x9", C),
+        Literal("\u0130\u0149\u01f0\u0390\u1f80\u1e9e-77", C),
     )
 )
 # Text around a value, which no encoding of a value here holds.
@@ -476,7 +505,31 @@ def encoded(value: str) -> list[str]:
         html.escape(value),
         *(char.join(value) for char in IGNORABLE),
     ]
+    # Each change of case, encoded; and split by a zero-width space, as written and
+    # percent-encoded (the longer forms would pass the cut).
+    for cased in _changes_of_case(value):
+        split = "\u200b".join(cased)
+        forms += [
+            quote(cased, safe=""),
+            *_percent(cased, "latin-1")[:1],
+            json.dumps(cased)[1:-1],
+            "".join(f"&#{ord(c)};" for c in cased),
+            "".join(f"&#x{ord(c):x};" for c in cased),
+            "".join(
+                f"&{codepoint2name[ord(c)]};" if ord(c) in codepoint2name else c for c in cased
+            ),
+            split,
+            quote(split, safe=""),
+        ]
     return list(dict.fromkeys(forms))
+
+
+def _changes_of_case(value: str) -> list[str]:
+    """``value`` in upper case, title case, case-folded, and in two mixed full cases (each
+    character upper or lower case in turn), each as Python changes it."""
+    mixed = "".join(c.upper() if i % 2 else c.lower() for i, c in enumerate(value))
+    other = "".join(c.lower() if i % 2 else c.upper() for i, c in enumerate(value))
+    return [value.upper(), value.title(), value.casefold(), mixed, other]
 
 
 def _values() -> list[str]:

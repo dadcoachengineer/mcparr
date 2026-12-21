@@ -76,8 +76,14 @@ class Runtime:
     held_by_instance: Mapping[str, frozenset[str]] = field(default_factory=dict, repr=False)
     # Old values that changed while MCParr ran, by instance, held until a time (#148).
     changed: Mapping[str, Mapping[str, float]] = field(default_factory=dict, repr=False)
-    # Values held only as a user name, for any instance, enabled or not, saved or not (#333).
-    only_user_names: frozenset[str] = field(default=frozenset(), repr=False)
+    # Values held as a user name, and values held as any other part, of any instance, enabled
+    # or not, from any source, or as an old stored value (#333). One held as both is a secret.
+    user_name_values: frozenset[str] = field(default=frozenset(), repr=False)
+    secret_values: frozenset[str] = field(default=frozenset(), repr=False)
+    # The values each instance holds only as a user name, and of its changed values, those it
+    # held only as a user name (#333).
+    user_names_by_instance: Mapping[str, frozenset[str]] = field(default_factory=dict, repr=False)
+    changed_user_names: Mapping[str, frozenset[str]] = field(default_factory=dict, repr=False)
 
     def credentials_for(self, instance: str, db: Database) -> dict[str, str] | None:
         """The instance's credential parts if every one is bound to its origin; otherwise None.
@@ -107,10 +113,15 @@ class Runtime:
 
     def held_user_names(self) -> frozenset[str]:
         """The values :meth:`held_values` holds only as a user name, for any instance, enabled or
-        disabled, from the config, the environment or the credential file: never as a password, a
-        key or any other part, nor as an old value, whose part is not kept (#333)."""
-        changed = {value for values in self.changed.values() for value in values}
-        return self.only_user_names - changed
+        disabled, from the config, the environment or the credential file, now or as an old
+        value: never as a password, a key or any other part (#333)."""
+        names: set[str] = set()
+        secrets: set[str] = set()
+        for name, values in self.changed.items():
+            was_name = self.changed_user_names.get(name, frozenset())
+            for value in values:
+                (names if value in was_name else secrets).add(value)
+        return (self.user_name_values | names) - self.secret_values - secrets
 
     def unbound_instances(self, db: Database) -> list[str]:
         """Names of enabled instances whose credential is not yet bound to their origin."""
@@ -189,6 +200,7 @@ def carry_changed(old: Runtime, new: Runtime, *, now: float | None = None) -> Ru
     moment = time.time() if now is None else now
     days = new.config.server.changed_credentials_held_days
     changed: dict[str, dict[str, float]] = {}
+    changed_user_names: dict[str, frozenset[str]] = {}
     if days > 0:
         until = moment + days * 86_400
         was = renamed(old.config, new.config)
@@ -197,8 +209,14 @@ def carry_changed(old: Runtime, new: Runtime, *, now: float | None = None) -> Ru
             before = was.get(name, name)
             current = new.held_by_instance.get(name, frozenset())
             entries = {v: u for v, u in old.changed.get(before, {}).items() if u > moment}
+            # Whether each was held only as a user name: an old value as it was carried, one
+            # that changed now as the instance held it.
+            was_name = set(old.changed_user_names.get(before, frozenset())) & set(entries)
             for value in old.held_by_instance.get(before, frozenset()) - current:
                 entries[value] = until
+                was_name.discard(value)
+                if value in old.user_names_by_instance.get(before, frozenset()):
+                    was_name.add(value)
             kept = sorted(
                 ((v, u) for v, u in entries.items() if v not in current),
                 key=lambda entry: entry[1],
@@ -206,7 +224,9 @@ def carry_changed(old: Runtime, new: Runtime, *, now: float | None = None) -> Ru
             )[:MAX_RETIRED_PER_INSTANCE]
             if kept:
                 changed[name] = dict(kept)
-    return dataclasses.replace(new, changed=changed)
+                if names := frozenset(was_name & changed[name].keys()):
+                    changed_user_names[name] = names
+    return dataclasses.replace(new, changed=changed, changed_user_names=changed_user_names)
 
 
 # The most values Test used, unsaved, held at once (#281): the last few Tests' worth, so Tests
@@ -303,20 +323,27 @@ def load_runtime(
     also_held: list[str] = [
         value for parts in credentials.stored.values() for value in parts.values()
     ]
-    # Each value by the part it is held as: one also held as any other part is a credential.
-    user_names: set[str] = set()
-    secrets: set[str] = set()
+    # Each value by the instance and the part it is held as: one also held as any other part is
+    # a credential.
+    user_names: dict[str, set[str]] = {}
+    secrets: dict[str, set[str]] = {}
 
-    def held_as(part: str, values: Iterable[str]) -> None:
-        (user_names if part in USER_NAME_PARTS else secrets).update(values)
+    def held_as(name: str, part: str, values: Iterable[str]) -> None:
+        (user_names if part in USER_NAME_PARTS else secrets).setdefault(name, set()).update(values)
 
-    for stored in credentials.stored.values():
+    for name, stored in credentials.stored.items():
         for part, value in stored.items():
-            held_as(part, [value])
+            held_as(name, part, [value])
     if config.server.changed_credentials_held_days > 0:
-        retired = credentials.retired_until(time.time())
-        also_held.extend(retired)
-        secrets.update(retired)
+        now = time.time()
+        for name, old_values in credentials.retired.items():
+            was_name = credentials.retired_user_names.get(name, frozenset())
+            for value, until in old_values.items():
+                if until > now:
+                    also_held.append(value)
+                    # An old stored value is a user name only if written as one (#333).
+                    held = user_names if value in was_name else secrets
+                    held.setdefault(name, set()).add(value)
     by_instance: dict[str, set[str]] = {
         name: set(parts.values()) for name, parts in credentials.stored.items()
     }
@@ -329,14 +356,14 @@ def load_runtime(
             if not instance.enabled:
                 values = _resolve_if_possible(source, instance.name, part, credentials, env)
                 also_held.extend(values)
-                held_as(part, values)
+                held_as(instance.name, part, values)
                 by_instance.setdefault(instance.name, set()).update(values)
                 continue
             value = resolve_reference(
                 source, instance=instance.name, part=part, credentials=credentials, env=env
             )
             by_instance.setdefault(instance.name, set()).add(value)
-            held_as(part, [value])
+            held_as(instance.name, part, [value])
             identity = source_identity(source, instance=instance.name, part=part)
             parts[part] = ResolvedCredential(identity, value)
         if parts:
@@ -351,7 +378,12 @@ def load_runtime(
         watched=tuple(dict.fromkeys(watched)),
         also_held=tuple(also_held),
         held_by_instance={name: frozenset(values) for name, values in by_instance.items()},
-        only_user_names=frozenset(user_names - secrets),
+        user_name_values=frozenset().union(*user_names.values()),
+        secret_values=frozenset().union(*secrets.values()),
+        user_names_by_instance={
+            name: frozenset(values - secrets.get(name, set()))
+            for name, values in user_names.items()
+        },
     )
 
 

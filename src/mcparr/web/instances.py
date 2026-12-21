@@ -64,7 +64,7 @@ from mcparr.files import FileReadsStuckError, FileTooLargeError, read_in_thread,
 from mcparr.kinds.base import Folder, ServiceKind
 from mcparr.logins import LoginLocks, is_login_withheld, login_gate
 from mcparr.outbound.client import ServiceClient
-from mcparr.runtime import origin_string
+from mcparr.runtime import USER_NAME_PARTS, origin_string
 from mcparr.tools.stack import ProbeResult, run_probe
 
 BACKUP_FILE: Final = "config.yaml.bak"
@@ -541,6 +541,12 @@ def _all_stored_identities(ws: Workspace, instance: Instance) -> set[str]:
     return {_stored_identity(instance.name, part) for part in parts}
 
 
+def _user_names_only(parts: Mapping[str, str]) -> set[str]:
+    """The values of ``parts`` held only as a user name, never as another part (#333)."""
+    names = {value for part, value in parts.items() if part in USER_NAME_PARTS}
+    return names - {value for part, value in parts.items() if part not in USER_NAME_PARTS}
+
+
 def _merged(credentials: CredentialFile, name: str, stored: Mapping[str, str]) -> CredentialFile:
     """``credentials`` with ``stored`` added under ``name``, removing nothing."""
     merged = {k: dict(v) for k, v in credentials.stored.items()}
@@ -584,6 +590,7 @@ def plan_save(
         previous=previous,
         now=moment,
         days=days,
+        user_names=_user_names_only(had),
     )
     # The interim file already holds each value it replaces, so the old value is still removed
     # from answers whatever step fails after it is written (R4).
@@ -594,6 +601,7 @@ def plan_save(
         [value for part, value in current.items() if stored.get(part, value) != value],
         now=moment,
         days=days,
+        user_names=_user_names_only(current),
     )
     if not (fits(interim) and fits(final)):
         raise InstanceError(422, "the credential file would be too large: store shorter values")
