@@ -392,3 +392,12 @@ async def test_the_metrics_are_parsed_off_the_event_loop(monkeypatch: pytest.Mon
     await call(KUMA, "kuma_status", {METRICS: FULL})
     assert parsed_on
     assert loop_thread not in parsed_on
+
+
+def test_description_says_a_live_monitor_can_be_missing_after_a_restart() -> None:
+    """Kuma sets a monitor's metrics only at a heartbeat, in memory: after a restart a live monitor
+    is absent until its next one, so a drop between reads is not a pause or a recovery (#341)."""
+    (tool,) = KUMA.tools
+    assert "after Kuma restarts" in tool.description
+    assert "next heartbeat" in tool.description
+    assert "after Kuma restarts" in (km.Monitors.model_fields["counts"].description or "")

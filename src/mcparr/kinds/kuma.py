@@ -16,11 +16,14 @@ the monitor's ``monitor_name``, ``monitor_type``, ``monitor_url``, ``monitor_hos
 Apache-2.0) adds ``app_version``, the version in Kuma's ``package.json``, which is the probe's.
 
 Kuma sets a monitor's metrics at its heartbeats and removes them when the monitor stops, so a paused
-monitor is not in ``/metrics``. A monitor with no status yet may show only certificate figures, as
-unknown: a monitor that checks a certificate gets those gauges in its first check, before its
-first heartbeat sets the status. Before 2.0 the labels carry no id: two monitors with the same
-name, type, URL, host and port share one series. Which Kuma release first served ``app_version``
-is unconfirmed; a Kuma without it fails the probe closed, as not Uptime Kuma's metrics.
+monitor is not in ``/metrics``. Kuma keeps them in memory (``server/prometheus.js``, ``update`` from
+``server/model/monitor.js``), so after Kuma restarts a live monitor is not in ``/metrics`` either
+until its next heartbeat, which for a push monitor can be a whole push interval. A monitor with no
+status yet may show only certificate figures, as unknown: a monitor that checks a certificate gets
+those gauges in its first check, before its first heartbeat sets the status. Before 2.0 the labels
+carry no id: two monitors with the same name, type, URL, host and port share one series. Which Kuma
+release first served ``app_version`` is unconfirmed; a Kuma without it fails the probe closed, as
+not Uptime Kuma's metrics.
 
 MCParr returns each monitor's id, name, type, status, response time and certificate figures. The
 URL, host name and port labels are never returned: a monitor's URL can hold a credential. No
@@ -185,7 +188,8 @@ class Monitors(Paged):
     items_field = "monitors"
 
     counts: Counts = Field(
-        description="The monitors in Kuma's metrics, by status (a paused monitor is not there)"
+        description="The monitors in Kuma's metrics, by status (a paused monitor is not there, "
+        "nor, after Kuma restarts, one that has not beaten since)"
     )
     monitors: list[Monitor] = Field(description="Down first, then pending, maintenance, up")
 
@@ -281,9 +285,10 @@ TOOLS: Final = (
         description="Uptime Kuma's monitors, from its Prometheus metrics: each monitor's name, "
         "type, status (up, down, pending or maintenance), last response time and certificate "
         "days left, down first, and how many are in each status. A paused monitor is not "
-        "in Kuma's metrics, so it is not listed; one with no status yet may show only certificate "
-        "figures, as unknown. Never a monitor's URL or "
-        "host.",
+        "in Kuma's metrics, so it is not listed, and after Kuma restarts neither is a live monitor "
+        "until its next heartbeat (up to a push monitor's whole interval): a monitor missing from "
+        "one read to the next is not paused or recovered for that alone. One with no status yet "
+        "may show only certificate figures, as unknown. Never a monitor's URL or host.",
         service=KIND,
         input_model=MonitorsInput,
         output_model=Monitors,
