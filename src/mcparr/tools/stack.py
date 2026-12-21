@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -31,6 +32,8 @@ _log = logging.getLogger("mcparr.tools.stack")
 
 PROBE_DEADLINE_SECONDS = 15.0
 INSTALL_READ_SECONDS = 2.0
+# Held while a read of the installed version runs, an abandoned one included (#315).
+_install_read = threading.Lock()
 
 type State = Literal["ok", "unreachable", "error", "not_confirmed", "disabled", "file_source"]
 
@@ -140,15 +143,36 @@ async def _probe(context: ToolContext, instance: Instance, kind: ServiceKind) ->
 async def _installed(read: Callable[[], str | None]) -> str | None:
     """The installed version, or None if it can't be read in time or isn't a version. The read runs
     in a worker thread, abandoned after ``INSTALL_READ_SECONDS``, so a hung disk holds neither this
-    call nor the event loop. This check never fails ``stack_health`` (R6), and the value is kept to
-    a version's form, though it is MCParr's own."""
+    call nor the event loop. While a read is still running, abandoned or not, no other starts, so
+    ``stack_health`` never holds more than one of the file reads the tools share. This check never
+    fails ``stack_health`` (R6), and the value is kept to a version's form, though it is MCParr's
+    own."""
+    if not _install_read.acquire(blocking=False):
+        return None
+    # Whichever comes first frees the flag: the read when it ends, or this call if it never began.
+    claim = threading.Lock()
+
+    def guarded() -> str | None:
+        if not claim.acquire(blocking=False):
+            return None
+        try:
+            return read()
+        finally:
+            _install_read.release()
+
     value: str | None = None
     try:
         with anyio.move_on_after(INSTALL_READ_SECONDS):
-            value = await read_in_thread(read)
+            value = await read_in_thread(guarded)
+    except OSError as error:
+        _log.warning("the installed MCParr version could not be read (%s)", type(error).__name__)
+        return None
     except Exception:  # noqa: BLE001 - an unreadable install must not hide the instances
         _log.exception("reading the installed MCParr version failed")
         return None
+    finally:
+        if claim.acquire(blocking=False):
+            _install_read.release()
     return clean_version(value)
 
 

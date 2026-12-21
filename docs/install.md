@@ -42,13 +42,13 @@ at each call; when that differs from `mcparr_version`, its messages start with a
 `MCParr 0.4.1 is running, but 0.4.2 is installed`. It lists the names in the folder MCParr is
 installed in, to find its own `dist-info` folder, reads the start of that folder's `METADATA`, and
 keeps or returns nothing else; it sends nothing. `installed_version` is null, with no warning, when
-the install can't be read: during an upgrade, say, or when the read takes more than 2 seconds. It is
-null too after uv rebuilds a tool environment for another Python minor version, since the folder
-the running process was installed in is then gone. A container's install never changes under a
-running process, and a `uvx` run that isn't of an installed tool may run a newer release from
-another cached environment, which this check doesn't look at, so for those `mcparr_version` is the
-only check. With `uv tool install`, `uvx mcparr` runs that tool's environment, so a `uv tool
-upgrade` is seen.
+the install can't be read: during an upgrade, say, or when the read takes more than 2 seconds, and
+then until that read ends, since only one runs at a time. It is null too after uv rebuilds a tool
+environment for another Python minor version, since the folder the running process was installed in
+is then gone. A container's install never changes under a running process, and a `uvx` run that
+isn't of an installed tool may run a newer release from another cached environment, which this check
+doesn't look at, so for those `mcparr_version` is the only check. With `uv tool install`, `uvx
+mcparr` runs that tool's environment, so a `uv tool upgrade` is seen.
 
 **What's in it.** The image runs `mcparr` as user `10001`, not root, on the official
 `python:3.13-slim` base. It keeps its data in the volume `/config`, listens on every IPv4 address of

@@ -14,7 +14,7 @@ import anyio
 import pytest
 
 import mcparr
-from mcparr import installed
+from mcparr import files, installed
 from mcparr.health import HealthMessage, Severity
 from mcparr.installed import INSTALL_FOLDER, installed_version
 from mcparr.tools import stack
@@ -43,6 +43,8 @@ def dist_info(folder: Path, version: str, metadata: str | None = None) -> Path:
 def test_reads_the_version_from_the_one_dist_info(tmp_path: Path) -> None:
     dist_info(tmp_path, NEWER)
     (tmp_path / "other_pkg-1.0.dist-info").mkdir()
+    (tmp_path / "mcparr").mkdir()
+    (tmp_path / "mcparr_extra-1.0.dist-info").mkdir()
     assert installed_version(tmp_path) == NEWER
 
 
@@ -116,6 +118,21 @@ def test_a_pipe_in_place_of_metadata_reads_as_none_without_blocking(tmp_path: Pa
         os.close(held)
 
 
+@pytest.mark.skipif(
+    not hasattr(os, "mkfifo") or not Path("/dev/fd").is_dir(), reason="no named pipes or /dev/fd"
+)
+def test_a_refused_metadata_leaves_no_file_open(tmp_path: Path) -> None:
+    folder = tmp_path / "mcparr-1.0.dist-info"
+    folder.mkdir()
+    os.mkfifo(folder / "METADATA")
+    before = len(os.listdir("/dev/fd"))
+    assert installed_version(tmp_path) is None
+    (folder / "METADATA").unlink()
+    (folder / "METADATA").mkdir()
+    assert installed_version(tmp_path) is None
+    assert len(os.listdir("/dev/fd")) == before
+
+
 def test_no_install_folder_reads_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     dist_info(tmp_path, NEWER)
     monkeypatch.chdir(tmp_path)
@@ -164,6 +181,12 @@ async def test_the_warning_comes_before_other_messages() -> None:
     assert result.messages[0].message.startswith(f"MCParr {RUNNING} is running")
 
 
+async def until_no_read_runs() -> None:
+    with anyio.fail_after(5):
+        while stack._install_read.locked():
+            await anyio.sleep(0.01)
+
+
 async def test_a_read_that_hangs_is_given_up(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(stack, "INSTALL_READ_SECONDS", 0.1)
     release = threading.Event()
@@ -177,8 +200,63 @@ async def test_a_read_that_hangs_is_given_up(monkeypatch: pytest.MonkeyPatch) ->
             result = await health(hangs)
     finally:
         release.set()
+        await until_no_read_runs()
     assert result.installed_version is None
     assert result.messages == []
+
+
+async def test_a_hung_read_holds_one_file_read_at_most(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(stack, "INSTALL_READ_SECONDS", 0.1)
+    release = threading.Event()
+    started: list[int] = []
+
+    def hangs() -> str | None:
+        started.append(1)
+        release.wait(10)
+        return NEWER
+
+    free: list[bool] = []
+    try:
+        with anyio.fail_after(5):
+            first = await health(hangs)
+            second = await health(hangs)
+        free = [files._reads.acquire(blocking=False) for _ in range(files.FILE_READS_AT_ONCE)]
+    finally:
+        for _ in range(sum(free)):
+            files._reads.release()
+        release.set()
+        await until_no_read_runs()
+    assert (first.installed_version, second.installed_version) == (None, None)
+    assert started == [1]
+    assert free.count(True) == files.FILE_READS_AT_ONCE - 1
+    # Once the hung read ends, the next call reads again.
+    assert (await health(lambda: NEWER)).installed_version == NEWER
+
+
+async def test_a_read_that_never_starts_frees_the_flag() -> None:
+    taken = [files._reads.acquire(blocking=False) for _ in range(files.FILE_READS_AT_ONCE)]
+    try:
+        assert all(taken)
+        assert (await health(lambda: NEWER)).installed_version is None
+    finally:
+        for _ in range(sum(taken)):
+            files._reads.release()
+    assert (await health(lambda: NEWER)).installed_version == NEWER
+
+
+async def test_a_read_that_fails_is_logged_without_a_traceback(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def refused() -> str | None:
+        raise PermissionError("denied")
+
+    with caplog.at_level("WARNING", logger="mcparr.tools.stack"):
+        result = await health(refused)
+    assert result.installed_version is None
+    [record] = caplog.records
+    assert (record.levelname, record.exc_info) == ("WARNING", None)
+    assert "PermissionError" in record.getMessage()
+    assert (await health(lambda: NEWER)).installed_version == NEWER
 
 
 async def test_the_same_version_gives_no_warning() -> None:
