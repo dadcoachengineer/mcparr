@@ -25,7 +25,8 @@ lines, error bodies). It replaces, in this order:
    symbol between letters, base64 padding, or 24 or more letters), so prose such as "Bearer
    authentication failed" is left intact;
 7. email addresses, and user information with no scheme before an IPv6 address
-   (``user:password@[2001:db8::1]``), masked with the address;
+   (``user:password@[2001:db8::1]``), masked with the address, or before any address or host
+   name after a percent-encoded ``@`` (``user:password%40192.0.2.1``), masked to its word's end;
 8. IPv6 (IPv4-mapped included) and IPv4 addresses (an IPv4 address is four whole numbers from 0
    to 255 with no further ``.digit`` part on either side, so a version such as ``4.0.20.3014`` is
    left intact);
@@ -445,11 +446,23 @@ _IPV6_AT_MARK: Final = re.compile(
 # password before a host name or an IPv4 address (#335). Only from a word's start, after the
 # punctuation shows_more strips there, so no part of the word is left that f2c9936 showed whole.
 _USERINFO_LEAD: Final = r"""[/:@,;()\[\]<>"'=?`{}]{0,8}"""
+_USERINFO: Final = (
+    rf"{mark_room('A-Za-z0-9._~%+-', 1, 64)}(?::{mark_room('A-Za-z0-9._~%!$&*+,;=:-', 0, 256)})?"
+)
 _USERINFO_AT_IPV6: Final = re.compile(
-    rf"(?<!\S)(?P<lead>{_USERINFO_LEAD}){mark_room('A-Za-z0-9._~%+-', 1, 64)}"
-    rf"(?::{mark_room('A-Za-z0-9._~%!$&*+,;=:-', 0, 256)})?"
+    rf"(?<!\S)(?P<lead>{_USERINFO_LEAD}){_USERINFO}"
     rf"@(?P<open>\[)?(?P<address>{_IPV6_CORE})(?:%[0-9A-Za-z]{{1,16}})?"
     r"(?(open)\]|(?![0-9A-Za-z:]|\.\d))"
+)
+# The same with a percent-encoded "@" (``user:password%40192.0.2.1:6697``), which no other pass
+# reads as one, with or without a scheme, before an address or a host name: masked to the word's
+# end, as f2c9936 showed the word whole, so a port or a path left after it would be a word it did
+# not show (#338).
+_USERINFO_ENCODED_AT: Final = re.compile(
+    rf"(?<!\S)(?P<lead>{_USERINFO_LEAD})(?P<scheme>[A-Za-z][A-Za-z0-9+.-]{{0,31}}://)?"
+    rf"{_USERINFO}%40(?:\[(?P<bracketed>{_IPV6_CORE})(?:%[0-9A-Za-z]{{1,16}})?\]"
+    rf"|(?P<bare>{_IPV6_CORE})(?:%[0-9A-Za-z]{{1,16}})?(?![0-9A-Za-z:]|\.\d)"
+    r"|[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8})(?P<rest>\S{0,2048}+)"
 )
 _IPV4: Final = re.compile(r"(?<!\d)(?<!\d\.)(\d{1,3}(?:\.\d{1,3}){3})(?!\.?\d)")
 _LONG_HEX: Final = re.compile(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{32,}(?![0-9A-Za-z])")
@@ -491,6 +504,19 @@ def _userinfo_at_ipv6(match: re.Match[str]) -> str:
     if _is_ipv6(match.group("address")):
         return match.group("lead") + REDACTED_EMAIL
     return match.group(0)
+
+
+def _userinfo_encoded_at(match: re.Match[str]) -> str:
+    # Only a whole word, its punctuation at the end kept as at the start.
+    text, end = match.string, match.end()
+    address = match.group("bracketed") or match.group("bare")
+    if (end < len(text) and not text[end].isspace()) or (
+        address is not None and not _is_ipv6(address)
+    ):
+        return match.group(0)
+    rest = match.group("rest")
+    marker = REDACTED_URL if match.group("scheme") else REDACTED_EMAIL
+    return match.group("lead") + marker + rest[len(rest.rstrip(_WORD_EDGE)) :]
 
 
 def _ipv6_at_mark(match: re.Match[str]) -> str:
@@ -1429,8 +1455,8 @@ def _redacted(text: str, *, max_length: int, keep_marks: bool) -> str:
     text = _prepared(text, max_length)
     # f2c9936's output for the same text is the bound for every text: where an output shows a
     # word, or a character, more often than that one (see shows_more), that one is given (#212).
-    # The fixes since (#134, #284, #285, #288, #335) mask more, but a value read further can take
-    # in the start of what a later pass masked whole.
+    # The fixes since (#134, #284, #285, #288, #335, #338) mask more, but a value read further can
+    # take in the start of what a later pass masked whole.
     before, plain = _redact_both(text, keep_marks=keep_marks)
     if plain is not before and plain != before and shows_more(plain, before):
         plain = before
@@ -1503,6 +1529,7 @@ def _redact_marked(text: str, *, keep_marks: bool) -> str:
     text = _BEARER_MARKED.sub(rf"\1{REDACTED}", text)
     text = _BEARER_AT_MARK.sub(rf"\1{REDACTED}", text)
     text = _USERINFO_AT_IPV6.sub(_userinfo_at_ipv6, text)
+    text = _USERINFO_ENCODED_AT.sub(_userinfo_encoded_at, text)
     text = _EMAIL_MARKED.sub(REDACTED_EMAIL, text)
     text = _AFTER_EMAIL.sub("", text)
     text = _IPV6.sub(_ipv6, text)
@@ -1559,7 +1586,7 @@ def _unchanged(text: str) -> str:
 
 
 # redact()'s passes for text with no held value's mark, in order, in pairs: f2c9936's, and the
-# same with the fixes since (#134, #284, #285, #288, #335). These the two share.
+# same with the fixes since (#134, #284, #285, #288, #335, #338). These the two share.
 _SAME: Final[tuple[_Pass, ...]] = (
     _sub(_HEADER_KEYED, rf"\1{REDACTED}"),
     _sub(_HEADER_PLAIN, rf"\1 {REDACTED}"),
@@ -1585,6 +1612,7 @@ _UNMARKED_PASSES: Final[tuple[tuple[_Pass, _Pass, tuple[str, ...]], ...]] = (
     (_sub(_SECRET_PARAM, _secret), _sub(_SECRET_PARAM_WIDE, _secret), ("sid_", HELD_MARK)),
     (_sub(_BEARER, rf"\1{REDACTED}"), _sub(_BEARER_WHOLE, rf"\1{REDACTED}"), ("bearer",)),
     (_unchanged, _sub(_USERINFO_AT_IPV6, _userinfo_at_ipv6), ("@",)),
+    (_unchanged, _sub(_USERINFO_ENCODED_AT, _userinfo_encoded_at), ("%40",)),
     *((shared, shared, ()) for shared in _TAIL),
 )
 
@@ -1597,7 +1625,7 @@ def _folded(text: str) -> str:
 
 def _redact_unmarked(text: str, *, keep_marks: bool, as_before: bool = False) -> str:
     """:func:`redact`'s passes for text with no held value's mark: f2c9936's, with the fixes
-    since (#134, #284, #285, #288, #335), or with ``as_before`` exactly as they were then, the
+    since (#134, #284, #285, #288, #335, #338), or with ``as_before`` exactly as they were then, the
     bound for every text and :func:`redact_as_before`."""
     if not as_before:
         return _redact_both(text, keep_marks=keep_marks)[1]

@@ -592,6 +592,41 @@ def test_schemeless_user_information_before_an_ipv6_address_is_masked_in_text_wi
         assert redact(text) == f"peer {REDACTED}{REDACTED_IP} up, dial {REDACTED_EMAIL}:6697"
 
 
+# User information before a percent-encoded "@": no other pass reads it as one, so f2c9936 showed
+# the word whole, address and all, and it is masked to the word's end (#338).
+_USERINFO_BEFORE_AN_ENCODED_AT = [
+    ("user:hunter2x%40192.0.2.1", REDACTED_EMAIL),
+    ("https://user:hunter2x%40192.0.2.1/", f"{REDACTED_URL}/"),
+    ("dial user:hunter2x%40192.0.2.1:6697 refused", f"dial {REDACTED_EMAIL} refused"),
+    ("https://user:hunter2x%40192.0.2.1:8080/api?x=1", REDACTED_URL),
+    ("user:hunter2x%40irc.example.net", REDACTED_EMAIL),
+    ("https://user:hunter2x%40irc.example.net/", f"{REDACTED_URL}/"),
+    ("user:hunter2x%40[2001:db8::1]:6697", REDACTED_EMAIL),
+    ("user:hunter2x%402001:db8::1", REDACTED_EMAIL),
+    ("https://user:hunter2x%40[2001:db8::1]:6697/", f"{REDACTED_URL}/"),
+    ("user:p%40hunter2x%40192.0.2.1", REDACTED_EMAIL),
+    ('("user:hunter2x%40192.0.2.1"),', f'("{REDACTED_EMAIL}"),'),
+    ("user%40example.com", REDACTED_EMAIL),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), _USERINFO_BEFORE_AN_ENCODED_AT)
+def test_user_information_before_an_encoded_at_is_masked_to_the_word_end(
+    text: str, expected: str
+) -> None:
+    out = redact(text)
+    assert out == expected
+    assert "hunter2x" not in out
+    assert "192.0.2.1" not in out
+    assert not shows_more(out, redact_as_before(text))
+
+
+def test_user_information_before_an_encoded_at_is_masked_in_text_with_a_mark() -> None:
+    text = "peer hunter2x2001:db8::5 up, dial user:pw%40192.0.2.1:6697"
+    with holding(HeldSecrets(["hunter2x"])):
+        assert redact(text) == f"peer {REDACTED}{REDACTED_IP} up, dial {REDACTED_EMAIL}"
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -605,8 +640,10 @@ def test_schemeless_user_information_before_an_ipv6_address_is_masked_in_text_wi
         # Not at a word's start: f2c9936 showed the word whole, so these are as before.
         ":nick!~ident@2001:db8::1 PRIVMSG #chan :hi",
         "remote=user:hunter2x@[2001:db8::1]:6697",
-        # Not an "@": no pass reads a percent-encoded one, before an IPv4 address either.
-        "user:hunter2x%40[2001:db8::1]",
+        # Not at a word's start, or not before an address or a host name (#338).
+        "remote=user:hunter2x%40192.0.2.1",
+        "q?email=alice%40example.com",
+        "user:hunter2x%40[2001:db8::zz] and a%40b",
     ],
 )
 def test_text_that_is_not_user_information_at_an_ipv6_word_start_is_as_before(text: str) -> None:
@@ -648,16 +685,54 @@ def test_long_input_is_cut_before_redaction() -> None:
         ("http://t/announce?" + "<" * 10) * 10_000,
         ("http%3A%2F%2Ft%2Fannounce%3Fp%3D '" + "a" * 50) * 4000,
         "http://t/announce" + ":" * 200_000,
-        # About 1 MB each for the user information before an IPv6 address (#335).
-        " a:b@[" * 170_000,
-        (" a:b@[" + "0:" * 16) * 26_000,
-        (" a:b@" + "0:" * 7) * 26_000 + " a:" * 165_000,
+        # About 400 KB each for the user information before an IPv6 address (#335).
+        " a:b@[" * 68_000,
+        (" a:b@[" + "0:" * 16) * 10_400,
+        (" a:b@" + "0:" * 7) * 10_400 + " a:" * 66_000,
+        # And before a percent-encoded "@" (#338).
+        " a:b%40" * 57_000,
+        (" a:b%40" + "0:" * 7) * 19_000,
+        (" a:b%40c.d" + "x" * 2100) * 190,
     ],
 )
 def test_redaction_time_is_linear_on_hostile_input(text: str) -> None:
     started = time.perf_counter()
     redact(text, max_length=len(text))
     assert time.perf_counter() - started < 1.0
+
+
+@pytest.mark.parametrize(
+    ("encoded", "fragment"),
+    [
+        *((False, f) for f in [" a:b@[", " a:b@[" + "0:" * 16, " a:b@" + "0:" * 7, " a:"]),
+        (False, " a@[::1"),
+        *((True, f) for f in [" a:b%40", " a:b%40[" + "0:" * 16, " a:b%40" + "0:" * 7]),
+        (True, " a:b%40c.d" + "x" * 2100),
+    ],
+)
+def test_the_user_information_passes_take_time_linear_in_their_input(
+    encoded: bool, fragment: str
+) -> None:
+    # #335, #338: four times the input takes about four times as long, far under the sixteen
+    # times a quadratic scan would; the best of three runs of each, so a pause does not count.
+    pattern, replace = (
+        (redact_module._USERINFO_ENCODED_AT, redact_module._userinfo_encoded_at)
+        if encoded
+        else (redact_module._USERINFO_AT_IPV6, redact_module._userinfo_at_ipv6)
+    )
+
+    def best(size: int) -> float:
+        text = fragment * (size // len(fragment))
+        times = []
+        for _ in range(3):
+            started = time.perf_counter()
+            pattern.sub(replace, text)
+            times.append(time.perf_counter() - started)
+        return min(times)
+
+    small, large = best(250_000), best(1_000_000)
+    assert large < 8 * small + 0.05
+    assert large < 1.0
 
 
 PASSKEY = "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6"

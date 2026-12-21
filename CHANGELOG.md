@@ -41,11 +41,15 @@ heading to the next, as the notes of that version's GitHub Release.
   and `library_saved` padded the year with `strftime`, which glibc does not pad, so year 5 showed as
   `5-04-19T09:46:40Z` on Linux and `0005-04-19T09:46:40Z` on macOS. The year is now padded the way
   log event times are ([#320](https://github.com/dadcoachengineer/mcparr/issues/320)).
-- **The redactor masks a password before an IPv6 address with no scheme:** in
+- **The redactor masks a password before an IPv6 address or a percent-encoded `@`:** in
   `user:password@[2001:db8::1]:6697` or `user:password@2001:db8::1`, only the address was masked,
   while before an IPv4 address or a host name the email pattern masked the password with the host.
-  Now the user information is masked with the address, from the start of its word, so the output
-  still shows nothing 0.4.1 hid ([#335](https://github.com/dadcoachengineer/mcparr/issues/335)).
+  Now the user information is masked with the address, from the start of its word
+  ([#335](https://github.com/dadcoachengineer/mcparr/issues/335)). With `%40` in place of the `@`
+  (`user:password%40192.0.2.1`, with or without a scheme), nothing was masked, not even the
+  address; now the word is masked to its end, address, port and path included
+  ([#338](https://github.com/dadcoachengineer/mcparr/issues/338)). Either way the output still
+  shows nothing 0.4.1 hid.
 - **`stack_health` says when the running MCParr isn't the one installed:** after an upgrade in place
   (`pip install --upgrade`, `uv tool upgrade`), a running server or `mcparr --stdio` process kept
   answering as the release it started as, and only its `mcparr_version` told. `stack_health` now
