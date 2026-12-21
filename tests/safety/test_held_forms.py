@@ -24,9 +24,11 @@ from mcparr.kinds.autobrr import (
     MAX_ERRORS,
     _error_as_before,
     _errors,
+    _held_marked,
     _looser,
     _shows_other,
     _unfenced,
+    _with_forms,
 )
 from mcparr.safety.fence import MARKUP_ESCAPES, clean_text, strip_invisible
 from mcparr.safety.redact import (
@@ -235,7 +237,7 @@ def test_an_overlap_fallback_never_shows_more_than_0_4_1() -> None:
         [error] = _errors("network.error", [text], ["fakeuser01_bot"])
         # 0.4.1's passes on the same secrets as _errors reads them (each also as marked).
         secrets = sorted({"fakeuser01_bot", scrub_held("fakeuser01_bot")}, key=len, reverse=True)
-        bound = _error_as_before("network.error", text, secrets)
+        bound = _error_as_before("network.error", _held_marked(text, ())[0], secrets)
     assert "hunter2x" not in error
     assert "_bot" not in error
     assert not shows_more(_unfenced(error, "network.error"), _unfenced(bound, "network.error"))
@@ -298,8 +300,8 @@ def test_an_error_is_looser_when_it_shows_a_value_its_bound_does_not() -> None:
     error = f"<<untrusted:autobrr.{field}>>fake user rejected<</>>"
     bound = f"<<untrusted:autobrr.{field}>>user fake rejected<</>>"
     assert not shows_more(_unfenced(error, field), _unfenced(bound, field))
-    assert _looser(error, bound, field, ["fake user"])
-    assert not _looser(bound, error, field, ["fake user"])
+    assert _looser(error, bound, field, _with_forms(["fake user"]))
+    assert not _looser(bound, error, field, _with_forms(["fake user"]))
 
 
 def test_a_user_name_is_noted_only_from_the_autobrr_errors_returned() -> None:
@@ -456,11 +458,12 @@ def test_an_autobrr_error_is_bounded_by_its_text_and_by_the_values_it_shows() ->
         return f"<<untrusted:autobrr.{field}>>{text}<</>>"
 
     # A piece the bound does not show.
-    assert _shows_other(fenced("eyJhbGciOi.eyJzdWIi"), fenced(REDACTED), field, [])
+    assert _shows_other(fenced("eyJhbGciOi.eyJzdWIi"), fenced(REDACTED), field, {})
     # A network value the bound shows only inside a longer word, which hides it there.
-    assert _shows_other(fenced("pass NkS refused"), fenced("pass xNkSx refused"), field, ["NkS"])
+    nks = _with_forms(["NkS"])
+    assert _shows_other(fenced("pass NkS refused"), fenced("pass xNkSx refused"), field, nks)
     assert not _shows_other(
-        fenced(f"pass {REDACTED} refused"), fenced("pass NkS refused"), field, ["NkS"]
+        fenced(f"pass {REDACTED} refused"), fenced("pass NkS refused"), field, nks
     )
 
 

@@ -177,6 +177,11 @@ RELEASES: dict[str, Any] = {
 }
 
 
+def _before(text: str, secrets: list[str]) -> str | None:
+    # f2c9936's error for ``text``, from the text with the values held marked (#311).
+    return ab._error_as_before("network.error", ab._held_marked(text, ())[0], secrets)
+
+
 async def test_the_request_list_is_exactly_these_reads() -> None:
     assert {(r.method, r.path) for r in REQUESTS.rules} == {
         ("GET", "/api/config"),
@@ -767,63 +772,205 @@ def test_overlapping_runs_cost_time_linear_in_their_length(
     assert time.perf_counter() - started < 1.0
 
 
-def test_values_with_more_pieces_than_are_looked_for_mask_the_error_whole() -> None:
-    # #311: each piece of a value with a bracket is looked for in the whole text, so a value
-    # with many brackets would read it as many times: past 32 pieces, the error is masked whole.
-    forms = [f"p{at:02d}[R" for at in range(32)]
-    assert len(ab._pieces(forms)) == 32
-    assert not ab._Masked("auth p01 now", forms).whole
-    assert len(ab._pieces([*forms, "p32[R"])) == 33
-    assert ab._Masked("auth p01 now", [*forms, "p32[R"]).whole
-    found = ab._errors("network.error", ["auth p01 now"], [*forms, "p32[R"])
-    assert found == ["<<untrusted:autobrr.network.error>>[REDACTED]<</>>"]
+_OPEN = "<<untrusted:autobrr.network.error>>"
+_WHOLE = f"{_OPEN}[REDACTED]<</>>"
+
+
+def _padded(tail: str, size: int) -> str:
+    # Words of no value and then ``tail``, to ``size`` characters: past the length limit, so
+    # every error that masks it shows the same.
+    return ("x " * size)[: size - len(tail)] + tail
+
+
+# Six values of a length, each overlapping each other, and the run of each two: their 720 orders
+# give as many texts.
+_TIED = ["aaaaab", "bbbbab", "babaab", "babbab", "bbaaab", "baaaba"]
+_TIED_RUNS = (
+    "aaaaabbbbab aaaaababaab aaaaababbab aaaaabbaaab aaaaabaaaba bbbbabaab bbbbabbab bbbbabbaaab "
+    "bbbbabaaaba babbabaab babaabbaaab baaababaab babbabbaaab baaababbab bbaaaba"
+)
 
 
 @pytest.mark.parametrize(
-    ("text", "forms", "cap", "whole"),
+    ("text", "secrets"),
     [
-        # Each place a piece is found counts, masked or not.
-        ("bbbbb", ["bbbb", "b[R"], "_PIECES_FOUND", False),
-        ("bbbbbb", ["bbbb", "b[R"], "_PIECES_FOUND", True),
-        # So does each place not all of which is masked, which is kept to be read again.
-        ("b b b b b", ["b[R"], "_PIECES_LEFT", False),
-        ("b b b b b b", ["b[R"], "_PIECES_LEFT", True),
+        # Values in 720 orders, and 100 more not in the error: each is read for, but only those
+        # that may be found are taken out (#317 review: 3.8 s).
+        (
+            _padded(f" {_TIED_RUNS}", 1_388),
+            [*_TIED, *(f"inv{at:03d}word{'z' * (at % 30)}" for at in range(100))],
+        ),
+        # A thousand values (9.9 s before), none of them in the error.
+        (_padded("", 600), [f"v{at:03d}{'q' * (at % 7)}" for at in range(1_000)]),
+        (_padded("", 250_000), [f"v{at:03d}{'q' * (at % 7)}" for at in range(1_000)]),
+        # A megabyte of values sharing a long start with the text, none of them in it.
+        ("b" * 1_000_000, ["b" * at + "q" for at in range(4, 36)]),
+        # A megabyte of short values, each waiting for the one beside it.
+        ("ab12cd34ef56gh-" * 66_666, ["ab", "12", "cd", "34", "ef", "56", "gh"]),
+    ],
+)
+def test_many_values_cost_time_linear_in_their_number(text: str, secrets: list[str]) -> None:
+    started = time.perf_counter()
+    ab._errors("network.error", [text], secrets)
+    assert time.perf_counter() - started < 1.0
+
+
+def test_values_with_more_pieces_than_are_looked_for_mask_the_error_whole() -> None:
+    # #311: each piece of a value with a bracket is looked for in the whole text, so a value
+    # with many brackets would read it as many times: past 32 pieces in the text, the error is
+    # masked whole. One not in the text masks nothing, so it is not counted.
+    forms = [f"p{at:02d}[R" for at in range(33)]
+    text = "auth " + " ".join(f"p{at:02d}" for at in range(32)) + " now"
+    pieces = ab._pieces(forms, text)
+    assert pieces is not None
+    assert len(pieces) == 32
+    assert not ab._Masked(text, forms).whole
+    assert ab._pieces(forms, f"{text} p32") is None
+    assert ab._Masked(f"{text} p32", forms).whole
+    found = ab._errors("network.error", [f"{text} p32"], forms)
+    assert found == [_WHOLE]
+
+
+def test_a_held_value_with_many_brackets_masks_only_errors_that_hold_its_pieces() -> None:
+    # #311: a held value's pieces are looked for only where the text holds them.
+    held = "]" * 33 + "a"
+    with holding(HeldSecrets([held])):
+        found = ab._errors("network.error", ["auth wxyzab now"], ["wxyz", "yzab"])
+        assert found == ["<<untrusted:autobrr.network.error>>auth [REDACTED] now<</>>"]
+        found = ab._errors("network.error", ["auth wxyzab ]]a ]]]a now"], ["wxyz", "yzab"])
+        assert found == ["<<untrusted:autobrr.network.error>>auth [REDACTED] ]]a ]]]a now<</>>"]
+
+
+@pytest.mark.parametrize(("pieces", "whole"), [(48, False), (51, True)])
+def test_pieces_past_what_is_read_for_them_mask_the_error_whole(pieces: int, whole: bool) -> None:
+    # #311: each piece not yet looked for reads the whole text, up to 50,000,000 characters.
+    forms = [f"q{at:02d}[R" for at in range(pieces)]
+    assert ab._Masked("x" * 1_000_000, forms).whole is whole
+
+
+@pytest.mark.parametrize(
+    ("text", "forms", "whole"),
+    [
+        # Each place a piece is found counts, masked or not: up to 1,000,000 of them, the last
+        # here one not masked.
+        ("b" * 999_999 + " b", ["bbbb", "b[R"], False),
+        ("b" * 1_000_000 + " b", ["bbbb", "b[R"], True),
+        # So does each place not all of which is masked, which is kept to be read again: up to
+        # 100,000.
+        ("b " * 100_000, ["b[R"], False),
+        ("b " * 100_001, ["b[R"], True),
     ],
 )
 def test_a_piece_found_more_often_than_is_read_masks_the_error_whole(
-    monkeypatch: pytest.MonkeyPatch, text: str, forms: list[str], cap: str, whole: bool
+    text: str, forms: list[str], whole: bool
 ) -> None:
-    monkeypatch.setattr(ab, cap, 5)
     assert ab._Masked(text, forms).whole is whole
 
 
-def test_values_of_a_length_are_bounded_in_every_order_up_to_720() -> None:
-    # #311: f2c9936 took values of the same length in a set's order; one not found in the text
-    # masks nothing wherever it is, so only those found are taken in every order.
-    tied = ["qwert1", "qwert2", "qwert3", "qwert4", "qwert5", "qwert6"]
-    text = " ".join(tied)
-    orders = ab._tie_orders(text, [*tied, "absent"])
-    assert orders is not None
-    assert len(orders) == 720
-    assert {order[-1] for order in orders} == {"absent"}
-    assert ab._tie_orders(f"{text} absent", [*tied, "absent"]) is None
-
-
-@pytest.mark.parametrize(("cap", "over"), [("_TIE_SCRUB", False), ("_TIE_READ", True)])
-def test_bounds_past_what_is_read_mask_the_error_whole(
-    monkeypatch: pytest.MonkeyPatch, cap: str, over: bool
+@pytest.mark.parametrize(("count", "whole"), [(100_000, False), (100_001, True)])
+def test_short_values_waiting_more_often_than_are_read_mask_the_error_whole(
+    count: int, whole: bool
 ) -> None:
-    # #311: two orders of two values that overlap give two texts: the steps before read the
-    # text once for each order, and the steps after once for each text but the first.
-    text = "auth wxyzab now"
-    secrets = ["wxyz", "yzab"]
-    size = len(text) * (1 if over else 2)
-    monkeypatch.setattr(ab, cap, size)
-    bounds = ab._tie_bounds("network.error", text, secrets, None)
-    assert bounds is not None
-    assert len(list(bounds)) == 2
-    monkeypatch.setattr(ab, cap, size - 1)
-    assert ab._tie_bounds("network.error", text, secrets, None) is None
+    # #311: a short value that is not a word waits for the place beside it, each place kept to
+    # be read again: up to 100,000 of them.
+    assert ab._Masked("xab " * count, ["ab"]).whole is whole
+
+
+@pytest.mark.parametrize(
+    ("tied", "whole"),
+    [
+        # Two that overlap and four other values of their length: 6! = 720 orders.
+        (["abcd", "efgh", "ijkl", "mnop"], False),
+        # Two that overlap, and six values of another length: 2! * 6! = 1,440 orders.
+        ([f"qwert{at}" for at in range(6)], True),
+    ],
+)
+def test_values_in_more_orders_than_are_read_mask_the_error_whole(
+    tied: list[str], whole: bool
+) -> None:
+    # #311: f2c9936, and these steps before, took values of the same length in a set's order;
+    # one not found in the text masks nothing wherever it is, so only those found are taken in
+    # every order, up to 720 orders.
+    text = "auth wxyzab now " + " ".join(tied)
+    [found] = ab._errors("network.error", [text], [*tied, "wxyz", "yzab", "absent"])
+    masked = " ".join([REDACTED] * len(tied))
+    assert found == (_WHOLE if whole else f"{_OPEN}auth [REDACTED] now {masked}<</>>")
+    taken = ab._may_be_found(sorted([*tied, "wxyz", "yzab", "absent"], key=len), text)
+    assert "absent" not in taken
+    assert (ab._tie_groups(taken) is None) is whole
+
+
+@pytest.mark.parametrize(("size", "whole"), [(33_333, False), (33_334, True)])
+def test_bounds_past_what_the_values_step_reads_mask_the_error_whole(
+    size: int, whole: bool
+) -> None:
+    # #311: five values of a length and two that overlap, all found, may have been taken out in
+    # 5! * 2! = 240 orders, for each of which the step that takes them out reads the text: up to
+    # 8,000,000 characters.
+    tied = [f"qwert{at}" for at in range(5)]
+    text = _padded(f" auth wxyzab now {' '.join(tied)}", size)
+    [found] = ab._errors("network.error", [text], [*tied, "wxyz", "yzab"])
+    assert (found == _WHOLE) is whole
+    assert found.startswith(f"{_OPEN}x x x") is not whole
+
+
+@pytest.mark.parametrize(("size", "whole"), [(125_000, False), (125_001, True)])
+def test_bounds_read_up_to_the_values_step_cap_exactly(size: int, whole: bool) -> None:
+    # #311: six pairs of values of a length, 2**6 = 64 orders, read up to 64 * 125,000 =
+    # 8,000,000 characters. Only "wxyz" and "yzab" overlap, so the steps after read 3 texts.
+    pairs = ["wxyz", "yzab", "qhost", "qport", "qnicka", "qnickb", "qaccnta", "qaccntb"]
+    pairs += ["qpasswda", "qpasswdb", "qchannela", "qchannelb"]
+    text = _padded(f" auth wxyzab now {' '.join(pairs[2:])}", size)
+    [found] = ab._errors("network.error", [text], pairs)
+    assert (found == _WHOLE) is whole
+    assert found.startswith(f"{_OPEN}x x x") is not whole
+
+
+@pytest.mark.parametrize(("size", "whole"), [(166_666, False), (166_667, True)])
+def test_bounds_past_what_the_steps_after_read_mask_the_error_whole(size: int, whole: bool) -> None:
+    # #311: two values that overlap give two texts in each order's step, f2c9936's and these
+    # steps' own, which the steps after read, all but the first of f2c9936's (that error is
+    # read anyway): three texts, up to 500,000 characters.
+    text = _padded(" auth wxyzab now", size)
+    [found] = ab._errors("network.error", [text], ["wxyz", "yzab"])
+    assert (found == _WHOLE) is whole
+    assert found.startswith(f"{_OPEN}x x x") is not whole
+
+
+def test_values_too_many_to_pair_quickly_are_found_at_once() -> None:
+    # #311: whether values may touch is read for each two of them, which grow as the square of
+    # their number (40 s for 2,000 before): past 64, they are found at once, which gives the
+    # same text where they cannot touch.
+    forms = [f"v{at:04d}q" for at in range(2_000)]
+    text = " ".join(forms)
+    assert ab._apart(text, forms[:64])
+    started = time.perf_counter()
+    assert not ab._apart(text, forms[:65])
+    assert not ab._apart(text, forms)
+    assert time.perf_counter() - started < 1.0
+    assert ab._scrub(text, forms[:65]) == (" ".join([HELD_MARK] * 65 + forms[65:]), False)
+
+
+def test_a_network_value_holding_a_held_value_is_found_beside_another_values_marker() -> None:
+    # #311: read as it marks the held value, "abcfakeheld" is "abc" and the mark, which is a
+    # marker once the values are taken out: so it is found where "abc" is beside another value's
+    # marker, as taking the values out one after another found it.
+    with holding(HeldSecrets(["fakeheld"])):
+        found = ab._errors(
+            "network.error", ["auth abcxyzxyzxyzxyzxyzxyz now"], ["abcfakeheld", "xyz" * 6]
+        )
+    assert found == ["<<untrusted:autobrr.network.error>>auth [REDACTED][REDACTED] now<</>>"]
+
+
+def test_an_overlapping_error_with_a_held_value_is_bounded_by_each_steps_own_text() -> None:
+    # #311: a network value that overlaps the held value is masked with it in one text and not
+    # in the other. Taken out one after another in one order, these steps' own error, and
+    # f2c9936's with that value masked with the held one, each read looser than f2c9936's (see
+    # _looser), so that order masked the whole error; the values found at once are bounded by it.
+    text = "user:pwnmzutQ@ckdbdkb2k%2Bkc2ckdbdkb@example.org"
+    with holding(HeldSecrets(["2k+kc2"])):
+        found = ab._errors("network.error", [text], ["kb2k%", "bdkb", "ckdb"])
+    assert found == [_WHOLE]
 
 
 def test_values_too_many_to_read_together_quickly_are_found_at_once_alike(
@@ -1039,10 +1186,10 @@ def test_an_error_that_would_show_a_value_0_4_1_hid_is_what_0_4_1_gave() -> None
     text = "eyJ7UNjgUEu.TdXvS72E.netpw01x@e.msS8h#n"
     with holding(HeldSecrets(["sS8h#n"])):
         found = ab._errors("network.error", [text], ["netpw01"])
-        before = ab._error_as_before("network.error", text, ["netpw01"])
+        before = _before(text, ["netpw01"])
     assert found == [before]
     # As message() gives, no error for empty text.
-    assert ab._error_as_before("network.error", "", []) is None
+    assert _before("", []) is None
     assert found == [
         "<<untrusted:autobrr.network.error>>[REDACTED][REDACTED][REDACTED-EMAIL]#n<</>>"
     ]
@@ -1102,7 +1249,7 @@ def test_an_error_shows_no_run_that_0_4_1_masked(
     # the error is f2c9936's.
     with holding(HeldSecrets(held)):
         [found] = ab._errors("network.error", [text], secrets)
-        before = ab._error_as_before("network.error", text, sorted(secrets, key=len, reverse=True))
+        before = _before(text, sorted(secrets, key=len, reverse=True))
     assert gone not in found
     assert found == before
 
@@ -1157,7 +1304,7 @@ def test_an_error_shows_no_word_more_often_than_0_4_1(
 ) -> None:
     with holding(HeldSecrets(held)):
         [found] = ab._errors("network.error", [text], secrets)
-        before = ab._error_as_before("network.error", text, sorted(secrets, key=len, reverse=True))
+        before = _before(text, sorted(secrets, key=len, reverse=True))
     assert gone not in found
     field = "network.error"
     assert not shows_more(ab._unfenced(found, field), ab._unfenced(before, field))
@@ -1169,7 +1316,7 @@ def test_a_marker_the_app_wrote_is_no_gap_between_words() -> None:
     text = "eyJabcdefghij.abcdefghij.x[REDACTED]yAuthorization: [REDACTED-PW]"
     [found] = ab._errors("network.error", [text], [])
     assert "REDACTED-PW" not in found
-    assert found == ab._error_as_before("network.error", text, [])
+    assert found == _before(text, [])
 
 
 @pytest.mark.parametrize(
@@ -1223,7 +1370,7 @@ def test_a_credential_of_punctuation_only_that_0_4_1_masked_is_not_shown(
 ) -> None:
     with holding(HeldSecrets(["hunter2pass"])):
         [found] = ab._errors("network.error", [text], ["netsecret99"])
-        before = ab._error_as_before("network.error", text, ["netsecret99"])
+        before = _before(text, ["netsecret99"])
     assert gone not in found
     assert found == before
 
@@ -1265,13 +1412,15 @@ def test_a_short_value_shown_once_decoded_is_not_shown(secrets: list[str], held:
 
 
 def test_a_value_shorter_than_4_characters_is_shown_only_as_a_word() -> None:
-    assert ab._shown("<<untrusted:autobrr.network.error>>xbobx end<</>>", ["bob"]) == set()
-    assert ab._shown("<<untrusted:autobrr.network.error>>x bob end<</>>", ["bob"]) == {"bob"}
-    assert ab._shown("<<untrusted:autobrr.network.error>>xbobox<</>>", ["bobo"]) == {"bobo"}
+    bob, bobo = ab._with_forms(["bob"]), ab._with_forms(["bobo"])
+    assert ab._shown("<<untrusted:autobrr.network.error>>xbobx end<</>>", bob) == set()
+    assert ab._shown("<<untrusted:autobrr.network.error>>x bob end<</>>", bob) == {"bob"}
+    assert ab._shown("<<untrusted:autobrr.network.error>>xbobox<</>>", bobo) == {"bobo"}
 
 
 def test_a_percent_encoded_value_is_shown_as_decoded() -> None:
-    assert ab._shown("<<untrusted:autobrr.network.error>>x %50V y<</>>", ["PV"]) == {"PV"}
+    pv = ab._with_forms(["PV"])
+    assert ab._shown("<<untrusted:autobrr.network.error>>x %50V y<</>>", pv) == {"PV"}
 
 
 def test_a_percent_encoded_at_in_a_proxy_url_is_not_written_as_an_at() -> None:
@@ -1289,7 +1438,7 @@ def test_an_error_the_mark_passes_mask_more_of_is_not_what_0_4_1_gave() -> None:
     # The check above gives f2c9936's error only where that hides a value this one shows.
     text = "dial A-eyJW99pnrg79V.VzVVa0pdzg.eRxrdVLBROLHF.ESEKXC3y2BBOB1c2y0ycAC end"
     [found] = ab._errors("network.error", [text], ["vlbrolhf.esekx"])
-    before = ab._error_as_before("network.error", text, ["vlbrolhf.esekx"])
+    before = _before(text, ["vlbrolhf.esekx"])
     fenced = "<<untrusted:autobrr.network.error>>dial [REDACTED-HOST][REDACTED]{} end<</>>"
     assert before == fenced.format("C3y2BBOB1c2y0ycAC")
     assert found == fenced.format("")
@@ -1378,7 +1527,10 @@ def test_overlapping_values_of_the_same_length_are_masked_alike_under_any_hash_s
         ["<<untrusted:autobrr.network.error>>auth failed for [REDACTED] as [REDACTED]<</>>"],
         ["<<untrusted:autobrr.network.error>>user:[REDACTED-EMAIL]<</>>"],
         ["<<untrusted:autobrr.network.error>>user:[REDACTED-EMAIL]<</>>"],
-        ["<<untrusted:autobrr.network.error>>user:[REDACTED]@[REDACTED-EMAIL] via x<</>>"],
+        # With only the forms of the held value 0.4.1 held, the values overlap, and taken out
+        # one after another in some order these steps hid more than found at once: that bound
+        # masks the whole error.
+        ["<<untrusted:autobrr.network.error>>[REDACTED]<</>>"],
         # The run shows what some order of the values hid: the password, or the "::" an
         # address's marker took. So the whole error is masked.
         ["<<untrusted:autobrr.network.error>>[REDACTED]<</>>"],
@@ -1454,8 +1606,10 @@ def test_a_password_before_overlapping_values_is_masked_in_any_order() -> None:
             "sasl: account [REDACTED] password x",
         ),
         ("X2CZZ33X", ["2czz33", "x2czz3", "3x"], "[REDACTED]"),
-        # The word before the run is none of the values, and every order before showed it.
-        ("pwnyhqmQ2a22daaa2b", ["a22d", "2a22daa", "aaa2b"], "pwnyhqmQ[REDACTED]"),
+        # The word before the run is none of the values, and f2c9936 showed it in every order;
+        # but in one these steps, taking the values out one after another, masked it with the
+        # run, which the mark let the redactor read whole.
+        ("pwnyhqmQ2a22daaa2b", ["a22d", "2a22daa", "aaa2b"], "[REDACTED]"),
         # A port after the run is a word of its own, and shown as in any order before.
         (
             "failed to connect to abcdefgh:6697: i/o timeout",
@@ -1476,8 +1630,9 @@ def test_a_password_before_overlapping_values_is_masked_in_any_order() -> None:
             ["7a18:f889", "f889:9808"],
             "[REDACTED]",
         ),
-        # A short value starting with no edge before it is not one, so it is not masked.
-        ("pwxpjwsQ2c33cbc2k", ["2c3", "3cbc2k", "33cbc2"], "pwxpjwsQ2c[REDACTED]"),
+        # A short value starting with no edge before it is not one, so it is not masked; but in
+        # one order these steps masked the word before the run with it, as above.
+        ("pwxpjwsQ2c33cbc2k", ["2c3", "3cbc2k", "33cbc2"], "[REDACTED]"),
     ],
 )
 def test_an_overlapping_run_shows_nothing_the_steps_before_hid_in_any_order(
@@ -1487,6 +1642,32 @@ def test_an_overlapping_run_shows_nothing_the_steps_before_hid_in_any_order(
     # that taking them out one after another masked, in any order.
     found = ab._errors("network.error", [text], secrets)
     assert found == [f"<<untrusted:autobrr.network.error>>{expected}<</>>"]
+
+
+@pytest.mark.parametrize(
+    ("text", "secrets"),
+    [
+        # Every order before masked the run after "Bearer" with the word after it.
+        (
+            "Bearer k3a3ckx3d2xb2k c222d3b3yb2pwzqyqxzQ",
+            ["a3ck", "k3a3", "ckx3", "2xb2", "3ckx", "222d3", "2d3b3", "d3b3y"],
+        ),
+        # Every order before masked the password before the "@" as an address's.
+        (
+            "pwqyyxyQ@kkbb@3dca233.example.org@kkbb@3dca233.example.org",
+            ["3dca233", "ple.org", "3.examp", "MPLE.OR"],
+        ),
+        # One of the two orders before masked each address whole, as a host name.
+        ("192.0.2.194 192.0.2.194", [".0.2.19", "0.2.194"]),
+    ],
+)
+def test_an_overlapping_run_shows_nothing_these_steps_hid_in_any_order(
+    text: str, secrets: list[str]
+) -> None:
+    # #317 review: taken out one after another, the values left text that the steps after them
+    # read whole (a run with a mark, an address beside a marker) and masked. Found at once, the
+    # error shows a part of what an order hid, so the whole error is masked.
+    assert ab._errors("network.error", [text], secrets) == [_WHOLE]
 
 
 def test_an_overlapping_error_that_shows_what_f2c9936_hid_is_masked_whole() -> None:
@@ -1538,12 +1719,10 @@ def test_only_a_marker_the_length_limit_cut_is_left_out(error: str, expected: st
 
 def test_a_value_found_only_across_a_marker_is_bounded_in_every_order() -> None:
     # #311: "D]ab" is not in the text, but taken out after "wxyz" it is found across that
-    # value's marker; one that is in no form of the text masks nothing in any order.
-    assert ab._tie_orders("auth wxyzab now", ["wxyz", "D]ab"]) == [
-        ["wxyz", "D]ab"],
-        ["D]ab", "wxyz"],
-    ]
-    assert ab._tie_orders("auth wxyzab now", ["wxyz", "qqqq"]) == [["wxyz", "qqqq"]]
+    # value's marker; one that is in no form of the text masks nothing in any order, so it is
+    # left out.
+    assert ab._may_be_found(["wxyz", "D]ab"], "auth wxyzab now") == ["wxyz", "D]ab"]
+    assert ab._may_be_found(["wxyz", "qqqq"], "auth wxyzab now") == ["wxyz"]
 
 
 def test_an_error_with_a_held_value_in_a_network_value_looser_than_before_is_masked_whole() -> None:

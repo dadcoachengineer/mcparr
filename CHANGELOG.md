@@ -288,32 +288,22 @@ heading to the next, as the notes of that version's GitHub Release.
   OpenAudible ([#297](https://github.com/dadcoachengineer/mcparr/issues/297)).
 - **autobrr masks overlapping network values the same way in every run:** when two of a
   network's values overlapped in a connection error, they were taken out one after another, in an
-  order that for values of the same length came from a Python set and so changed with the hash
-  seed from one process to the next. Which part of one value showed changed between runs, and with
-  it whether a password before an `@` was masked. A value taken out later could also be found in
-  the marker an earlier one left, which gave `[RE[REDACTED]ED]` and showed the password beside it.
-  Now every value is found at once in the error as it is, and no marker is written until the end,
-  so none is found in one. A short value that is a word only once its neighbor is masked is masked
-  when that neighbor is, until nothing more changes, and a held value or a token that the masked
-  text cuts is masked with it. At the step that takes the values out, every character any order
-  of them masked is masked too: in 54,011 generated errors, checked under 9,999,486 orders of
-  their values (every order where there were six values or fewer), none was missed. The steps
-  after it can differ: in 13 of those errors an older release hid a password before an `@` under
-  some seeds, through the address step that read the marker beside it, and shows it now; 0.4.1
-  showed it under every seed. Where the result differs from taking the values out in a fixed
-  order, it is checked against what 0.4.1 gives in every order of its values of the same length,
-  and if it shows a character or a piece of text that any of those hides, the whole error is
-  masked. Past 720 such orders, or more text than they can read in about a second, the whole error
-  is masked too, as it is for a value with more than 32 pieces written across a marker. Run under
-  16 to 20 seeds, those errors gave the same output under every seed (18,044 differed before),
-  and none showed a character or a piece of text that 0.4.1 hid under any seed. Realistic errors
-  are masked as before: 17,600 of them gave the same output, byte for byte, under each seed, and
-  none was masked whole. The cost is more errors masked whole where values overlap: 417 of 12,000
-  against 44 before on average, 242 of them errors that are nothing but values and 173 with IPv6
-  addresses, whose last group, such as `::1`, one order masked as an address. Elsewhere it is
-  about even: 454 of 7,000 errors with values glued to other text (371 before), 1,819 of 5,600
-  with encoded held values (1,888), 253 of 4,200 with values that overlap across encodings (209),
-  and 2 of 7,600 with nested, touching or short values (62)
+  order that for values of the same length changed with the hash seed from one process to the
+  next. Which part of a value showed changed between runs, and with it whether a password before
+  an `@` was masked. A value taken out later could also be found in the marker an earlier one
+  left, which gave `[RE[REDACTED]ED]` and showed the password beside it. Now the values are found
+  all at once, and no marker is written until the end. Where that gives other text than taking
+  them out one after another, the error is checked against what taking them out one after another
+  gives, with 0.4.1's steps and with this release's, in every order of the values of the same
+  length. If it shows a character or a piece of text that any of those hides, the whole error is
+  masked. It is masked whole too past 720 such orders, or 8,000,000 characters taken out across
+  them, or 500,000 read after; for values, held ones included, with more than 32 pieces between
+  them, or a piece found too often; and for a short value waiting beside more than 100,000 places.
+  Of 71,211 generated errors run under 20 seeds, each gave the same output under every seed
+  (21,213 did not before). None showed a character or a piece of text that 0.4.1 hid under any
+  seed, or that these steps hid in any order where they did not mask the whole error. The 29,000
+  realistic ones among them are masked as before, byte for byte, and none whole. The cost is more
+  whole masks where values overlap: 4,210 of the other 42,211, against 1,939 on average before
   ([#311](https://github.com/dadcoachengineer/mcparr/issues/311)).
 
 ## 0.4.2
