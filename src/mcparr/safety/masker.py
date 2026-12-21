@@ -7,7 +7,7 @@ added as credentials, but for a value held only as a user name (see
 once and overlapping ones included, in these forms (the list the owner pinned on #333 for
 migration bar 2):
 
-- in any case;
+- in any case, also where a change of case changes a character's length (``ß`` and ``SS``);
 - percent-encoded in UTF-8 or in Latin-1, with a space as ``+`` or not;
 - with JSON string escapes;
 - with HTML character references: decimal, hex, zero-padded, and named entities;
@@ -384,11 +384,29 @@ def _all_views(text: str) -> Iterator[tuple[_View, bool]]:
             for p, read in _decoders(text)
             if p is _PERCENT and (v := _decoded(spaced, p, read)) is not None
         ]
+    # Each character whose case folds to more than one character, folded: "SS" for "ß", "fi"
+    # for "ﬁ". A search that ignores case reads every other change of case.
+    if (folded := _folded(plain)) is not None:
+        views.append(folded)
     for view in views:
         if view is not plain:
             yield view, False
         if (stripped := _without(view, ignorable)) is not None:
             yield stripped, False
+
+
+def _fold(match: re.Match[str]) -> _Pieces:
+    at = match.start()
+    return [(char.casefold(), at + i, at + i + 1) for i, char in enumerate(match.group(0))]
+
+
+def _folded(view: _View) -> _View | None:
+    """``view`` with each character whose case folds to more than one character folded; None if
+    it holds none."""
+    longer = "".join(sorted(c for c in set(view.text) if len(c.casefold()) > 1))
+    if not longer:
+        return None
+    return _decoded(view, re.compile(f"[{re.escape(longer)}]+"), _fold)
 
 
 def _decoders(text: str) -> Iterator[tuple[re.Pattern[str], _Decoder]]:
@@ -482,8 +500,11 @@ class _Group:
             self.category in LOCKED and len(value) >= CREDENTIAL_ANYWHERE_FROM
         )
         forms = set(written_forms(value))
-        if not self.exact and (bare := "".join(c for c in value if not ignorable(c))):
-            forms |= written_forms(bare)
+        if not self.exact:
+            if bare := "".join(c for c in value if not ignorable(c)):
+                forms |= written_forms(bare)
+            # Case-folded, for a case change that changes a character's length (see _folded).
+            forms |= {form.casefold() for form in forms}
         for form in forms:
             long = anywhere or len(form) >= WHOLE_WORD_BELOW
             self.anywhere[form] = self.anywhere.get(form, False) or long

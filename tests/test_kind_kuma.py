@@ -469,6 +469,8 @@ _URL_SHAPES = [
     ),
     ("https://ci:fake-pw-0002@registry.example.com/v2/@scope/pkg", ["fake-pw-0002"]),
     ("https://bot:fake-pw-0003@social.example/@alice", ["fake-pw-0003"]),
+    # Either "@" may end the userinfo: the password up to each is declared.
+    ("https://u:fake-pw@x/0030@203.0.113.5/", ["fake-pw@x/0030"]),
     ("https://u:fake-pw-0004@b\u00fccher.example/", ["fake-pw-0004"]),
     ("https://u:fake-pw-0005@host%2Eexample/", ["fake-pw-0005"]),
     ("https://u:fake-pw-0010@host.example\\path", ["fake-pw-0010"]),

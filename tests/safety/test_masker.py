@@ -204,6 +204,29 @@ def test_a_value_after_an_escape_left_as_written_is_mapped_back_to_its_place() -
     assert mask("&nosuch; x&amp;y fake&#45;pass-0000!", declared) == "&nosuch; x&amp;y [REDACTED]!"
 
 
+def _cases(value: str) -> list[str]:
+    """``value`` in title case, upper and lower case, case-folded, swapped, and in two mixed full
+    cases (each character upper or lower case in turn), each as Python changes it."""
+    mixed = "".join(c.upper() if i % 2 else c.lower() for i, c in enumerate(value))
+    other = "".join(c.lower() if i % 2 else c.upper() for i, c in enumerate(value))
+    changes = (str.title, str.upper, str.lower, str.casefold, str.swapcase, str.capitalize)
+    return [*(change(value) for change in changes), mixed, other]
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["\u00dftra\u00dfe99", "\ufb01nal-\ufb02ag-7", "\u0130stanbul-77", "\u0149apple-4\u01f0"],
+)
+def test_a_credential_is_found_in_a_case_that_changes_a_character_s_length(value: str) -> None:
+    # Upper case writes "ß" as "SS" and "ﬁ" as "FI": declared or held, the value is found in
+    # every such case, mixed ones too.
+    declared = Declared((Literal(value, C),))
+    for written in _cases(value):
+        assert mask(f"x {written} y", declared) == "x [REDACTED] y", written
+        with holding(HeldSecrets((value,))):
+            assert mask(f"x {written} y", Declared()) == "x [REDACTED] y", written
+
+
 def test_held_values_and_declared_ones_are_masked_in_one_pass() -> None:
     declared = Declared((Literal("1234wxyzQRST", C),))
     # A held value and a declared one that overlap, as long as each other: hidden together.

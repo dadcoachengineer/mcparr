@@ -7,22 +7,24 @@ heading to the next, as the notes of that version's GitHub Release.
 
 - **Uptime Kuma's monitor names move to the shared masker** (#333). A monitor's URL can hold a
   password or a token, and a name that held one of them without the URL around it showed it. Now
-  `kuma_status` reads every monitor's URL in the call, and each URL's password and the value of
-  each parameter named as a credential's (`token=`, `apikey=`, in the query or the fragment) is
-  masked wherever it appears in any monitor's name, with the credentials MCParr holds, in one
-  pass. A password with an `@` in it, a host in any script, and a URL in another URL's parameter
-  are read too. A parameter's value shorter than 4 characters, or `true`, `false`, `none`,
-  `null`, `yes`, `no` or `health`, is no secret and is not masked. Each is found in any case, percent-encoded in UTF-8 or Latin-1, with JSON string escapes,
-  with HTML character references (decimal, hex, zero-padded or named), and split by invisible or
-  default-ignorable characters. A credential of 4 or more characters is masked inside a longer
-  word too. A URL's user name and host name in a monitor's name are shown as before, and a user
-  name MCParr holds only as a user name is masked as before (as written, all uppercase or all
-  lowercase): user names wait for a per-service setting. A user name that is also a password is
-  masked as a credential. A name cut to its 200 characters is now cut before a marker,
-  never inside one. Text that the redactor would give in its older form, which can show what a
-  later fix masks, is masked whole. Every other name reads as before: the change is tested
-  against 0.4.3's output on a corpus of monitor names under several hash seeds. The other
-  adapters move to the shared masker one at a time.
+  `kuma_status` reads every monitor's URL in the call, and each URL's password and the value of each
+  parameter named as a credential's (`token=`, `apikey=`, in the query or the fragment) is masked
+  wherever it appears in any monitor's name, with the credentials MCParr holds, in one pass. A
+  password with an `@` in it, a host in any script, and a URL in another URL's parameter are read
+  too. A parameter's value shorter than 4 characters, or `true`, `false`, `none`, `null`, `yes`,
+  `no` or `health`, is no secret and is not masked. Each is found in any case (also where a change
+  of case changes a character's length, as `ß` and `SS` do), percent-encoded in UTF-8 or Latin-1,
+  with JSON string escapes, with HTML character references (decimal, hex, zero-padded or named), and
+  split by invisible or default-ignorable characters. A credential of 4 or more characters is masked
+  inside a longer word too. A URL's user name and host name in a monitor's name are shown as before,
+  and a user name MCParr holds only as a user name (for any instance, enabled or disabled, whatever
+  its source) is masked as before (as written, all uppercase or all lowercase): user names wait for
+  a per-service setting. A value held as a password or any other credential anywhere is masked as a
+  credential. A name cut to its 200 characters is now cut before a marker, never inside one. Text
+  that the redactor would give in its older form, which can show what a later fix masks, is masked
+  whole. Every other name reads as before: the change is tested against 0.4.3's output on a corpus
+  of monitor names under several hash seeds. The other adapters move to the shared masker one at a
+  time.
 - **`kuma_status` says a monitor can be missing after Kuma restarts:** Kuma keeps its metrics in
   memory and sets a monitor's only at its heartbeats, so after a restart a live monitor is not
   listed until its next heartbeat, which for a push monitor can be its whole interval. The tool's

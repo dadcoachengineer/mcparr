@@ -106,8 +106,9 @@ class Runtime:
         return list(dict.fromkeys([*resolved, *self.also_held, *changed]))
 
     def held_user_names(self) -> frozenset[str]:
-        """The values :meth:`held_values` holds only as a user name: never as a password, a key
-        or any other part, nor as an old value, whose part is not kept (#333)."""
+        """The values :meth:`held_values` holds only as a user name, for any instance, enabled or
+        disabled, from the config, the environment or the credential file: never as a password, a
+        key or any other part, nor as an old value, whose part is not kept (#333)."""
         changed = {value for values in self.changed.values() for value in values}
         return self.only_user_names - changed
 

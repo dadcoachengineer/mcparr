@@ -788,9 +788,9 @@ class HeldSecrets:
     (GHSA-g586-q6f4-wwfc). Not their shape: the values themselves, whatever they look like.
 
     ``watch`` names values to note when found: :attr:`seen` gathers each one found (#300).
-    ``user_names`` names values held only as a user name, never as a password, a key or any
-    other part: the shared masker finds those as this class does, and every other value as a
-    credential (#333)."""
+    ``user_names`` names values held only as a user name, for any instance, enabled or disabled,
+    never as a password, a key or any other part: the shared masker finds those as this class
+    does, and every other value as a credential (#333)."""
 
     def __init__(
         self,

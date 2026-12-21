@@ -75,9 +75,10 @@ masker finds each value, and each held credential, in the encodings migration ba
 any case, percent-encoding in UTF-8 or Latin-1, JSON string escapes, HTML character references
 (decimal, hex, zero-padded, named), and the value split by invisible or default-ignorable
 characters. A form outside that list may be missed. A URL's user name is not declared until
-the per-service `user_name` setting lands, and a value MCParr holds only as a user name is found
-as the redactor finds it (as written, all uppercase or all lowercase, as a whole word if short);
-one also held as any other part is a credential. The move's PR adds a corpus of the adapter's
+the per-service `user_name` setting lands, and a value MCParr holds only as a user name, for any
+instance, enabled or disabled, whatever its source, is found as the redactor finds it (as written,
+all uppercase or all lowercase, as a whole word if short); one held as a credential anywhere is a
+credential. The move's PR adds a corpus of the adapter's
 realistic text with a snapshot of main's output for it, compared under several hash seeds, as
 `tests/masking_corpus.py` does for Kuma, and lists each difference from main with its reason.
 
