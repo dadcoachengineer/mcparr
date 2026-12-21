@@ -1062,6 +1062,15 @@ class HeldSecrets:
         if self._watched:
             self._spans(text)
 
+    def forms_in(self, text: str) -> dict[str, bool]:
+        """The forms ``text`` holds, as written (see _present), each with whether :meth:`scrub`
+        finds it anywhere, not only as a whole word (see _search): for a kind that finds them
+        itself where its own masking may cut one (#311)."""
+        found = self._present(text)
+        if found and _BOUND.get() is not None and not self.added.isdisjoint(found):
+            _differs()
+        return {f: self._anywhere[f] or len(f) >= _WHOLE_WORD_BELOW for f in found}
+
     def spans(self, text: str) -> list[tuple[int, int]]:
         """Where each held value in ``text`` is, as :meth:`scrub` finds it, without noting it."""
         return self._spans(text, note=False) if self else []
@@ -1127,18 +1136,6 @@ def hold_for_process(held: HeldSecrets) -> None:
     """Make ``held`` the values :func:`redact_for_log` removes outside a tool call."""
     global _PROCESS_HELD
     _PROCESS_HELD = held
-
-
-@contextmanager
-def unnoted() -> Iterator[None]:
-    """Within this block, no user name the values held find is noted: for text a kind reads only
-    to compare with, and does not give (#311)."""
-    held = _HELD.get()
-    if held is None:
-        yield
-        return
-    with _noting(held):
-        yield
 
 
 @contextmanager
@@ -1208,6 +1205,13 @@ def note_held(text: str) -> None:
     held = _HELD.get()
     if held is not None and held.watches(text):
         held.note(text)
+
+
+def held_forms_in(text: str) -> dict[str, bool]:
+    """During a tool call, the forms of the values held that ``text`` holds (see
+    :meth:`HeldSecrets.forms_in`)."""
+    held = _HELD.get()
+    return held.forms_in(text) if held is not None else {}
 
 
 def holds_held(text: str) -> bool:

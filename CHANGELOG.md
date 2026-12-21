@@ -290,23 +290,25 @@ heading to the next, as the notes of that version's GitHub Release.
   network's values overlapped in a connection error, they were taken out one after another, in an
   order that for values of the same length came from a Python set and so changed with the hash
   seed from one process to the next. Which part of one value showed changed between runs, and with
-  it whether a password before an `@` was masked. Values of the same length are now taken out in a
-  fixed order. Where one value starts inside another and ends past it, every occurrence of the
-  values, with a held value or a short value glued to them, is masked as one run. The error is then
-  checked against the one the earlier steps give under each order of the same-length values whose
-  order could matter, and if it shows a character or a piece of text any of those hides, the whole
-  error is masked. So is an error with more than 24 such orders, or more than 1,000 occurrences of
-  values that overlap, which keeps the time linear in the error's length. In 3,000 generated errors
-  with overlapping values, each run under 8 seeds, the output was the same under every seed (it
-  differed in 2,387 before), and none showed the password (it showed in 4,763 of the 24,000 runs
-  before) or a form of a network or held value (800 before). In a second set of 4,800 errors with
-  overlapping values, run under 6 seeds, no error showed a character or a piece of text the earlier
-  steps hid with the same seed. The cost is more errors masked whole: 161 of the 4,800 against 24
-  before, by template 82 of 700 plain errors (22 before), 31 of 689 URLs (1), 25 of 667 proxy
-  addresses (none), 23 of 667 with a password before the `@` (1), and none of the dial, IRC or SASL
-  errors. Most of the 137 new ones are IPv6 addresses two values each cover part of, where the
-  earlier steps showed a different part in each order. Errors with no overlapping values are masked
-  exactly as before: 15,000 generated errors gave the same output, byte for byte, under each seed
+  it whether a password before an `@` was masked. A value taken out later could also be found in
+  the marker an earlier one left, which gave `[RE[REDACTED]ED]` and showed the password beside it.
+  Now every value is found at once in the error as it is, and no marker is written until the end,
+  so none is found in one. A short value that is a word only once its neighbor is masked is masked
+  when that neighbor is, until nothing more changes, and a held value or a token that the masked
+  text cuts is masked with it. Every character the old steps masked, in any order of the values,
+  is masked too: in 32,411 generated errors, checked under 3,924,172 orders of their values (every
+  order where there were six values or fewer), none was missed. Where the result differs from
+  taking the values out in a fixed order, it is checked against what 0.4.1 gives in that order,
+  and if it shows a character or a piece of text that one hides, the whole error is masked. Run
+  under 16 seeds, those errors gave the same output under every seed (13,767 differed before), and
+  none showed a character or a piece of text beyond what 0.4.1 showed under some seed. Errors with
+  no overlapping values are masked as before: 4,600 realistic errors gave the same output, byte
+  for byte, under each seed, and none was masked whole. The cost is IPv6 addresses that two values
+  each cover part of: masked as one run, the address's last group, such as `::1`, no longer reads
+  as an address, so 78 of 9,600 overlap errors are masked whole against 3 before, 76 of them
+  addresses. Elsewhere fewer are masked whole than the average over seeds before: 200 of 5,600
+  errors with values glued to other text (241), 989 of 4,000 with encoded held values (1,361) and
+  13 of 3,000 with values that overlap across encodings (146)
   ([#311](https://github.com/dadcoachengineer/mcparr/issues/311)).
 
 ## 0.4.2

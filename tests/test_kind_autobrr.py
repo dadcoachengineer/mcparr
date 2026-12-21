@@ -732,6 +732,28 @@ def test_long_runs_cost_time_linear_in_their_length(text: str, secret: str) -> N
     assert time.perf_counter() - started < 1.0
 
 
+@pytest.mark.parametrize(
+    ("text", "secrets", "held"),
+    [
+        # A value overlapping itself, and one overlapping another, with a held value in the run.
+        ("user:pw@" + "ab" * 200_000 + "@example.org", ["abab", "baba", "ababab"], ["ababa"]),
+        (" ".join(["kqmvtr"] * 60_000), ["kqmv", "mvtr"], []),
+        # Short values each a word only once the one before is masked.
+        ("wxyzab12-" * 30_000, ["wxyz", "ab", "12"], []),
+        # Values found across a marker, beside each other.
+        ("D]ab" * 60_000, ["D]ab", "ab["], []),
+    ],
+)
+def test_overlapping_runs_cost_time_linear_in_their_length(
+    text: str, secrets: list[str], held: list[str]
+) -> None:
+    # #311: each place is masked once, and a short value waits for one place, not every order.
+    started = time.perf_counter()
+    with holding(HeldSecrets(held)):
+        ab._errors("network.error", [text], secrets)
+    assert time.perf_counter() - started < 1.0
+
+
 def test_a_short_value_of_digits_alone_is_not_found_at_the_start_of_a_port() -> None:
     # #43: digits after a short nick are allowed; after a value of digits they are a port's.
     [found] = ab._errors(
@@ -1226,9 +1248,11 @@ async def test_errors_are_read_off_the_event_loop(
     assert threading.get_ident() not in seen
 
 
-# #311: network values of the same length that overlap in an error text, each with a held value
-# glued to the run; the first and the last are the two repros in #311, where 0.4.1 showed the
-# password under some seeds and not others.
+# #311: network values that overlap in an error text, or one found in the marker another leaves,
+# each with any held value glued to them. The first and the fourth are the two repros in #311,
+# where 0.4.1 showed the password under some seeds and not others; the last three are the #317
+# review's: a value found inside the marker (with "abcde" too, where main showed it at every seed)
+# and values that read a held value MCParr holds more forms of than 0.4.1 did.
 _OVERLAPPING_IN_ANY_SEED = (
     "import json; from mcparr.kinds import autobrr as ab;"
     "from mcparr.safety.redact import HeldSecrets, holding\n"
@@ -1236,7 +1260,11 @@ _OVERLAPPING_IN_ANY_SEED = (
     "['qvsd', 'ppqv']), (['jstrm'], 'user:hunter2x@ppqhdjstrm@irc.example.net; retry in 5s', "
     "['qhdj', 'ppqh']), (['p2mkmg8'], 'user:hunter2x@ppqfvp2mkmg8@example.org', "
     "['qfvp', 'ppqf']), ([], 'dial user:hunter2x@kcevzpqws@[2001:db8::1]', "
-    "['kcevzpqw', 'cevzpqws']), ([], 'auth failed for abcd as dact', ['abcd', 'dact'])]\n"
+    "['kcevzpqw', 'cevzpqws']), ([], 'auth failed for abcd as dact', ['abcd', 'dact']), "
+    "([], 'user:hunter2x@abcd.example.org', ['abcd', 'dact']), "
+    "([], 'user:hunter2x@abcde.example.org', ['abcde', 'dact']), "
+    "(['k3&2kk'], r'user:hunter2x@k3&2kk:k3\\u00262kkc2bd2adkbbbc.d22@example.org via x', "
+    "['ba2', r'3\\u00262kkc2bd2adkbbbc.d22', r'k3&2kk:k3\\u00262kk'])]\n"
     "found = []\n"
     "for held, text, secrets in cases:\n"
     "    with holding(HeldSecrets(held)):\n"
@@ -1247,7 +1275,8 @@ _OVERLAPPING_IN_ANY_SEED = (
 
 def test_overlapping_values_of_the_same_length_are_masked_alike_under_any_hash_seed() -> None:
     # #311: the values were tried in the order of a set, so which part of one showed (and with it
-    # the password before the "@") changed with PYTHONHASHSEED from one process to the next.
+    # the password before the "@") changed with PYTHONHASHSEED from one process to the next. They
+    # are now found at once, with no marker written until the end, so none is found in one.
     expected = [
         [
             "<<untrusted:autobrr.network.error>>dial user:[REDACTED]@[REDACTED]@[[REDACTED-IP]];"
@@ -1256,8 +1285,10 @@ def test_overlapping_values_of_the_same_length_are_masked_alike_under_any_hash_s
         ["<<untrusted:autobrr.network.error>>user:[REDACTED]@[REDACTED-EMAIL]; retry in 5s<</>>"],
         ["<<untrusted:autobrr.network.error>>user:[REDACTED]@[REDACTED-EMAIL]<</>>"],
         ["<<untrusted:autobrr.network.error>>dial user:[REDACTED]@[REDACTED]@[[REDACTED-IP]]<</>>"],
-        # "dact" is found in the marker "abcd" leaves, or not, by their order alone.
-        ["<<untrusted:autobrr.network.error>>auth failed for [RE[REDACTED]ED] as [REDACTED]<</>>"],
+        ["<<untrusted:autobrr.network.error>>auth failed for [REDACTED] as [REDACTED]<</>>"],
+        ["<<untrusted:autobrr.network.error>>user:[REDACTED-EMAIL]<</>>"],
+        ["<<untrusted:autobrr.network.error>>user:[REDACTED-EMAIL]<</>>"],
+        ["<<untrusted:autobrr.network.error>>user:[REDACTED]@[REDACTED-EMAIL] via x<</>>"],
     ]
     for seed in ("0", "1", "2", "3", "4", "5", "6", "7"):
         env = {**os.environ, "PYTHONHASHSEED": seed}
@@ -1284,11 +1315,14 @@ def test_overlapping_values_of_the_same_length_are_masked_alike_under_any_hash_s
         (["kqmvt", "qmvtr"], "kqmvtr"),
         (["kqmvt", "vtrsx"], "kqmvtrsx"),
         (["abab"], "ababab"),
+        (["abcd", "bcde", "cdef", "defg", "efgh"], "abcdefgh"),
+        (["abab", "baba"], "ab" * 60),
     ],
 )
 def test_overlapping_network_values_are_masked_as_one_run(secrets: list[str], run: str) -> None:
     # #311: in whichever fixed order the values are tried, one masked first left the part of the
-    # other outside it showing (or a value overlapping itself, its own last part).
+    # other outside it showing (or a value overlapping itself, its own last part). Found at once,
+    # however many there are, they are one run.
     found = ab._errors("network.error", [f"auth failed for {run} now"], secrets)
     assert found == ["<<untrusted:autobrr.network.error>>auth failed for [REDACTED] now<</>>"]
 
@@ -1323,57 +1357,66 @@ def test_a_password_before_overlapping_values_is_masked_in_any_order() -> None:
             "sasl: account [REDACTED] password x",
         ),
         ("X2CZZ33X", ["2czz33", "x2czz3", "3x"], "[REDACTED]"),
-        # The run alone would leave a word the steps before masked with the value's other part.
-        ("pwnyhqmQ2a22daaa2b", ["a22d", "2a22daa", "aaa2b"], "[REDACTED]"),
+        # The word before the run is none of the values, and every order before showed it.
+        ("pwnyhqmQ2a22daaa2b", ["a22d", "2a22daa", "aaa2b"], "pwnyhqmQ[REDACTED]"),
         # A port after the run is a word of its own, and shown as in any order before.
         (
             "failed to connect to abcdefgh:6697: i/o timeout",
             ["abcdef", "cdefgh"],
             "failed to connect to [REDACTED]:6697: i/o timeout",
         ),
-    ],
-)
-def test_an_overlapping_run_shows_nothing_the_steps_before_hid_in_any_order(
-    text: str, secrets: list[str], expected: str
-) -> None:
-    # #317 review: the run masks every value that touches it, and the error shows nothing the
-    # steps before #311 hid under any order of the values of the same length.
-    found = ab._errors("network.error", [text], secrets)
-    assert found == [f"<<untrusted:autobrr.network.error>>{expected}<</>>"]
-
-
-@pytest.mark.parametrize(
-    ("text", "secrets"),
-    [
+        # A short value glued to one masked is masked with it, as a marker there would make it a
+        # word; so is the address's local part before the run.
         (
-            "GET https://irc.example.net/2001:DB8:65BA:B7EB:84D8:32A0::1?pass=2001:DB8:65BA:B7EB:"
-            "84D8:32A0::1 failed",
-            ["b7eb:84d8", "84d8:32a0"],
+            "dial user:x@32mas@[2001:db8::1]; retry in 5s",
+            ["2mas", "32m"],
+            "dial user:[REDACTED]@[REDACTED]@[[REDACTED-IP]]; retry in 5s",
         ),
         (
             "proxyconnect tcp: dial tcp http://alice:pw70w3h8Q@2001:db8:665c:7a18:f889:9808::1"
             ".example.net:3128: refused",
             ["7a18:f889", "f889:9808"],
+            "proxyconnect tcp: dial tcp http://[REDACTED]@2001:db8:665c:[REDACTED]::"
+            "[REDACTED-HOST]:3128: refused",
         ),
-        ("pwxpjwsQ2c33cbc2k", ["2c3", "3cbc2k", "33cbc2"]),
+        # A short value starting with no edge before it is not one, so it is not masked.
+        ("pwxpjwsQ2c33cbc2k", ["2c3", "3cbc2k", "33cbc2"], "pwxpjwsQ2c[REDACTED]"),
     ],
 )
-def test_an_error_that_shows_what_one_order_before_hid_is_masked_whole(
-    text: str, secrets: list[str]
+def test_an_overlapping_run_shows_nothing_the_steps_before_hid_in_any_order(
+    text: str, secrets: list[str], expected: str
 ) -> None:
-    # #317 review: each order of the values before masked a part the other showed, and this error
-    # shows a part one of them hid, so the whole error is given. A user name held and watched in
-    # it is not noted, as the error given does not show where it was (#300).
-    held = HeldSecrets(["fakeuser9"], watch=["fakeuser9"])
-    with holding(held):
-        found = ab._errors("network.error", [f"{text} for fakeuser9"], secrets)
+    # #317 review: the run masks every value that touches it, so the error shows no part of one
+    # that taking them out one after another masked, in any order.
+    found = ab._errors("network.error", [text], secrets)
+    assert found == [f"<<untrusted:autobrr.network.error>>{expected}<</>>"]
+
+
+def test_an_overlapping_error_that_shows_what_f2c9936_hid_is_masked_whole() -> None:
+    # #311: masked as one run, the address's last group no longer reads as an address, and so
+    # shows the "::1" f2c9936's error masked as one; that error shows a part of a value another
+    # order hid, so the whole error is masked.
+    text = (
+        "GET https://irc.example.net/2001:DB8:65BA:B7EB:84D8:32A0::1?pass=2001:DB8:65BA:B7EB:"
+        "84D8:32A0::1 failed"
+    )
+    found = ab._errors("network.error", [text], ["b7eb:84d8", "84d8:32a0"])
     assert found == ["<<untrusted:autobrr.network.error>>[REDACTED]<</>>"]
-    assert held.seen == set()
 
 
-def test_a_user_name_in_an_overlapping_error_given_is_noted_once_given() -> None:
-    # #300: the errors read only to compare note no user name; the one given is read again, and
-    # notes the names it shows.
+def test_a_long_overlapping_error_cut_inside_a_marker_is_not_masked_whole() -> None:
+    # #311: masked as one run, each value is a marker shorter than the steps before left, so more
+    # fit before the length limit, which cuts one where f2c9936's error cut text: the marker's
+    # letters are no more shown, and are left out.
+    text = "Bearer " + " ".join(["kbakbb"] * 120)
+    [found] = ab._errors("network.error", [text], ["kbak", "akbb"])
+    assert found.startswith("<<untrusted:autobrr.network.error>>Bearer [REDACTED] [REDACTED] ")
+    assert found.endswith("[REDACTED] …[truncated]<</>>")
+    assert "kb" not in found
+
+
+def test_a_user_name_in_an_overlapping_error_given_is_noted() -> None:
+    # #300: a watched user name the error masks is noted.
     held = HeldSecrets(["fakeuser9"], watch=["fakeuser9"])
     with holding(held):
         found = ab._errors(
@@ -1383,24 +1426,6 @@ def test_a_user_name_in_an_overlapping_error_given_is_noted_once_given() -> None
         "<<untrusted:autobrr.network.error>>auth failed for [REDACTED] as [REDACTED]<</>>"
     ]
     assert held.seen == {"fakeuser9"}
-
-
-@pytest.mark.parametrize(
-    ("text", "secrets"),
-    [
-        # More than 24 orders of the values of the same length to read.
-        ("auth failed for abcdefgh now", ["abcd", "bcde", "cdef", "defg", "efgh"]),
-        # More than 1,000 occurrences of values that overlap.
-        ("auth failed for " + "ab" * 600, ["abab", "baba"]),
-    ],
-)
-def test_an_overlapping_error_too_costly_to_bound_is_masked_whole(
-    text: str, secrets: list[str]
-) -> None:
-    # #317 review: fail closed, and in time linear in the text.
-    assert ab._errors("network.error", [text], secrets) == [
-        "<<untrusted:autobrr.network.error>>[REDACTED]<</>>"
-    ]
 
 
 def test_values_that_overlap_only_ignoring_case_are_masked_as_one_run() -> None:
@@ -1413,57 +1438,106 @@ def test_values_that_overlap_only_ignoring_case_are_masked_as_one_run() -> None:
 @pytest.mark.parametrize(
     ("text", "secrets", "expected"),
     [
-        # A short value glued to another is not found, so nothing overlaps.
-        (
-            "dial user:x@32mas@[2001:db8::1]; retry in 5s",
-            ["2mas", "32m"],
-            "dial user:x@3[REDACTED]@[[REDACTED-IP]]; retry in 5s",
-        ),
         # Values that touch, end to start, do not overlap; each is masked as before.
         (
             "sasl: PLAIN auth failed: account accdbuyk password x",
-            ["dbu", "buyk", "accd"],
+            ["buyk", "accd"],
             "sasl: PLAIN auth failed: account [REDACTED][REDACTED] password x",
+        ),
+        # A short value between them, a word once both are masked, joins them in one run.
+        (
+            "sasl: PLAIN auth failed: account accdbuyk password x",
+            ["dbu", "buyk", "accd"],
+            "sasl: PLAIN auth failed: account [REDACTED] password x",
         ),
     ],
 )
 def test_values_found_side_by_side_are_masked_as_before(
     text: str, secrets: list[str], expected: str
 ) -> None:
-    # #311: only values one of which starts inside another and ends past it are masked as one
-    # run, so an error with none is given as the steps before gave it.
+    # #311: only values that overlap are masked as one run, so values side by side are two.
     found = ab._errors("network.error", [text], secrets)
     assert found == [f"<<untrusted:autobrr.network.error>>{expected}<</>>"]
 
 
-def test_values_that_overlap_where_a_held_value_was_not_found_before_are_bounded() -> None:
+def test_values_that_overlap_in_a_held_value_found_in_more_forms_are_masked() -> None:
     # #311: the values held 0.4.1 found fewer forms of (#134) left these two overlapping in the
-    # error the steps before gave, in an order of their own, so every order is read.
+    # error those forms give, which bounds this one; both are found at once there too.
     with holding(HeldSecrets(["pw&q9zz9w"])):
-        orders = ab._orders("auth failed: pw%26q9zz9w", ["q9zz", "9zz9"])
         found = ab._errors("network.error", ["auth failed: pw%26q9zz9w"], ["q9zz", "9zz9"])
-    assert orders == [{"9zz9": 0, "q9zz": 1}, {"q9zz": 0, "9zz9": 1}]
     assert found == ["<<untrusted:autobrr.network.error>>auth failed: [REDACTED]<</>>"]
 
 
+@pytest.mark.parametrize("forms", [["wxyz", "ab", "12"], ["12", "ab", "wxyz"]])
+def test_a_short_value_is_masked_once_the_place_beside_it_is(forms: list[str]) -> None:
+    # #311: "ab" is a word only once "wxyz" is masked, and "12" only once "ab" is: taken out one
+    # after another, "12" showed where it came before "ab". Grown to a fixed point, both are
+    # masked in any order; each is a value of its own, so three markers.
+    assert ab._masked_at_once("wxyzab12-x", forms) == "[REDACTED][REDACTED][REDACTED]-x"
+    assert ab._masked_at_once("qwxyzab12-x", forms) == "q[REDACTED][REDACTED][REDACTED]-x"
+    # With nothing masked beside them, neither is a word.
+    assert ab._masked_at_once("qab12-x", forms) == "qab12-x"
+
+
 @pytest.mark.parametrize(
-    ("secret", "touches"),
+    ("text", "secrets", "expected"),
     [
-        ("ab[c", True),
-        ("c]ab", True),
-        ("dact", True),
-        ("parr", True),
-        ("abz", True),
-        ("qabc", True),
-        ("x" + "zqmcparrheldzq" + "y", True),
-        ("abcd", False),
-        ("1080", False),
+        # A value of digits is a word once the place after it is masked.
+        ("auth 12abcd now", ["12", "abcd"], "auth [REDACTED][REDACTED] now"),
+        # A nick is, with its digits after it, once the place after those is.
+        ("auth ab12wxyz now", ["ab", "wxyz"], "auth [REDACTED]12[REDACTED] now"),
+        ("auth ab12wxyzq now", ["ab", "wxyzq"], "auth [REDACTED]12[REDACTED] now"),
+        ("auth ab12qwxyz now", ["ab", "wxyz"], "auth ab12q[REDACTED] now"),
     ],
 )
-def test_a_value_that_may_be_found_across_a_mark_is_told(secret: str, *, touches: bool) -> None:
-    # #311: the order of values of the same length that overlap nothing matters only for one
-    # found across the marker or a held value's mark another step writes.
-    assert ab._touches_mark(secret) is touches
+def test_a_short_value_waits_for_the_place_after_it(
+    text: str, secrets: list[str], expected: str
+) -> None:
+    # #311: as for the place before, in any order.
+    assert ab._masked_at_once(text, secrets) == expected
+    assert ab._masked_at_once(text, secrets[::-1]) == expected
+
+
+def test_a_value_written_across_a_marker_masks_what_is_beside_it() -> None:
+    # #311: taken out after "wxyz", "D]ab" was found across the end of its marker and masked the
+    # "ab" after it. No marker is written until the end, so what of it is after the "]" is masked
+    # where it starts right after a masked place.
+    assert ab._masked_at_once("auth wxyzab now", ["wxyz", "D]ab"]) == (
+        "auth [REDACTED][REDACTED] now"
+    )
+    assert ab._masked_at_once("auth qqqqab now", ["wxyz", "D]ab"]) == "auth qqqqab now"
+    # And so is what is before a "[" it ends with.
+    assert ab._masked_at_once("auth wxabqqqqq now", ["wxab[", "qqqqq"]) == (
+        "auth [REDACTED][REDACTED] now"
+    )
+
+
+def test_a_value_in_a_held_values_mark_is_masked_with_the_mark() -> None:
+    # #311: taken out after a held value was marked, "dact" was found in the mark and the marker
+    # written inside it; masked with the mark, it is one marker.
+    assert ab._masked_at_once(f"auth {REDACTED} now", ["dact"]) == f"auth {REDACTED} now"
+    assert ab._masked_at_once(f"auth {REDACTED}xy now", ["D]xy"]) == f"auth {REDACTED} now"
+
+
+def test_a_held_value_or_token_the_run_cuts_is_masked_with_it() -> None:
+    # #311: the steps after the values find a held value, or a token after a marker, only whole;
+    # where the run cuts one, its part outside is masked with it, as one order before masked it.
+    held = HeldSecrets(["pw12"], watch=["pw12"])
+    with holding(held):
+        found = ab._errors("network.error", ["auth xxabcpw12 now"], ["xxabc", "bcpw"])
+    assert found == ["<<untrusted:autobrr.network.error>>auth [REDACTED] now<</>>"]
+    assert held.seen == {"pw12"}
+    # Not where it is no word: the steps after would not find it either.
+    with holding(HeldSecrets(["pw12"])):
+        found = ab._errors("network.error", ["auth xxabcpw12z now"], ["xxabc", "bcpw"])
+    assert found == ["<<untrusted:autobrr.network.error>>auth [REDACTED]12z now<</>>"]
+    token = "eyJhbGciOiJIUzI1.eyJzdWIiOiIx.c2lnbmF0dXJl"
+    found = ab._errors("network.error", [f"auth wxyz{token} now"], ["wxyz", "zeyJ"])
+    assert found == ["<<untrusted:autobrr.network.error>>auth [REDACTED] now<</>>"]
+    # A token after a held value's mark, too.
+    with holding(HeldSecrets(["hunter2xyz"])):
+        found = ab._errors("network.error", [f"auth hunter2xyz{token} now"], ["c2lnbmF0"])
+    assert found == ["<<untrusted:autobrr.network.error>>auth [REDACTED][REDACTED] now<</>>"]
 
 
 def test_a_short_value_right_after_a_masked_one_is_still_found() -> None:
