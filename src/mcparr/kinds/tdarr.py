@@ -854,7 +854,10 @@ class Nodes(ToolOutput):
                 f"{w.type} {w.active}/{'?' if w.limit is None else w.limit}" for w in node.workers
             )
             state = " (paused)" if node.paused else ""
-            lines.append(f"{node.name or node.node_id or 'node'}{state}: {busy}")
+            about = (f", engine {node.engine}" if node.engine else "") + (
+                f", version {node.version}" if node.version else ", version unknown"
+            )
+            lines.append(f"{node.name or node.node_id or 'node'}{state}{about}: {busy}")
             lines.extend(
                 _node_schedule_text(node.schedule_enabled, node.schedule, node.schedule_note)
             )

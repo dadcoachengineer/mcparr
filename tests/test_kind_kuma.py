@@ -449,3 +449,12 @@ async def test_a_long_name_is_cut_before_a_marker_never_inside_it() -> None:
     assert [m.name for m in output.monitors] == [
         f"<<untrusted:kuma.monitor.name>>{'Sonarr ' * 27}at {TRUNCATION_MARKER}<</>>"
     ]
+
+
+def test_description_says_a_live_monitor_can_be_missing_after_a_restart() -> None:
+    """Kuma sets a monitor's metrics only at a heartbeat, in memory: after a restart a live monitor
+    is absent until its next one, so a drop between reads is not a pause or a recovery (#341)."""
+    (tool,) = KUMA.tools
+    assert "after Kuma restarts" in tool.description
+    assert "next heartbeat" in tool.description
+    assert "after Kuma restarts" in (km.Monitors.model_fields["counts"].description or "")

@@ -16,6 +16,16 @@ heading to the next, as the notes of that version's GitHub Release.
   its older form, which can show what a later fix masks, is masked whole. Every other name reads as
   before: the change is tested against 0.4.3's output on a corpus of monitor names under several
   hash seeds. The other adapters move to the shared masker one at a time.
+- **`kuma_status` says a monitor can be missing after Kuma restarts:** Kuma keeps its metrics in
+  memory and sets a monitor's only at its heartbeats, so after a restart a live monitor is not
+  listed until its next heartbeat, which for a push monitor can be its whole interval. The tool's
+  description said only that a paused monitor is not listed, so a monitor that dropped out could
+  be read as paused, or a down one as recovered. The description, and `docs/services.md`, now say
+  so. The result is unchanged: MCParr keeps no earlier read to compare against (#341).
+- **`tdarr_nodes`'s text gives each node's engine and version:** each node's line now says its
+  engine (such as `rust`) and its version, or that the version is unknown (Tdarr 3.11 sends none),
+  as the structured result already did. A client that reads only the text saw neither
+  ([#344](https://github.com/dadcoachengineer/mcparr/issues/344)).
 
 ## 0.4.3
 
