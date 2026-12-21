@@ -223,10 +223,16 @@ heading to the next, as the notes of that version's GitHub Release.
   the instance gets a health warning that names it, never the value, until the next reload. In a
   Tdarr report line or path, a user name, or a held value beside it, holding `/`, `\`, a quote, a
   bracket, a space or a JSON escape can be missed or noted from a part left out, and so can one
-  beside a held value that changes the line's structure; rarely, the warning is given for a name
-  only in a part left out. A user name used for nothing else keeps that text readable; see
+  beside a held value that changes the line's structure. A name in a Tdarr report line MCParr
+  read and did not return (`tdarr_failed` returns a report's last error line, `tdarr_job` its last
+  lines) gives the warning too. A user name used for nothing else keeps that text readable; see
   docs/services.md
   ([#300](https://github.com/dadcoachengineer/mcparr/issues/300)).
+- **A user name in a folder Tdarr's line drops gives no warning when a cut is checked:** where a
+  held value split by a hidden character crosses a Tdarr report line's cut, the cut is checked
+  against 0.4.1's forms, and that check no longer notes a user name in the line's folders, which
+  are left out of what is returned
+  ([#331](https://github.com/dadcoachengineer/mcparr/issues/331)).
 - **A JSON Web Token right after a held value is masked whole:** with the run the value ends, as
   the token pass masked it; the token's payload and signature showed before. Like each fix here,
   it applies where the check above allows: a token glued to what follows it, as in

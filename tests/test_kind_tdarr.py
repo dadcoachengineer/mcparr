@@ -1906,6 +1906,19 @@ def test_a_user_name_past_a_line_s_cut_is_not_noted() -> None:
     assert held.seen == set()
 
 
+def test_a_user_name_in_a_folder_of_a_line_cut_across_a_held_value_is_not_noted() -> None:
+    # #331: the held value, split by a hidden character, crosses the line's cut, so the cut is
+    # checked against 0.4.1's; that check reads the whole line, folders too, and notes nothing.
+    held = HeldSecrets(["mediafake", "fake-secret-0000"], watch=["mediafake"])
+    line = ("Error in /mnt/mediafake/Movies/x.mkv failed " + "a " * 1100)[: td.MAX_LINE_CHARS - 4]
+    report = {"text": "ok line\n" + line + "fake-sec\u180eret-0000 tail\n"}
+    with holding(held):
+        error = td._report_error(report)
+    assert error is not None
+    assert "mediafake" not in error
+    assert held.seen == set()
+
+
 def test_a_long_path_holding_a_watched_name_is_read_in_linear_time() -> None:
     held = HeldSecrets(["media", "fake-pass-0000"], watch=["media"])
     path = "/media" * (65536 // 6)
