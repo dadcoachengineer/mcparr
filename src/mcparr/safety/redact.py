@@ -1267,12 +1267,12 @@ def _bounded(held: HeldSecrets, marked: str, before: str, noted: set[str]) -> st
     if marked != before:
         with holding(held.as_before):
             bound = redact(before)
-        # Read to compare: what it notes is noted only where the text is given.
-        with _noting(held) as also:
+        # Read only to compare: what it notes is noted when the text given is redacted, as far
+        # as the caller shows it (a Tdarr line's folders are dropped first) (#331).
+        with _noting(held):
             shown = redact(marked)
         if shows_other(shown, bound):
             return HELD_MARK
-        noted |= also
     held._noted(noted)
     return marked
 
