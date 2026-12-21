@@ -624,6 +624,34 @@ async def test_a_worker_limit_not_given_is_a_question_mark_in_the_text() -> None
     assert "None" not in text
 
 
+async def test_the_text_names_each_nodes_engine_and_version() -> None:
+    """The text a client reads gives each node's engine, and its version or that it is unknown
+    (Tdarr 3.11 sends none, and a malformed one is not reported), as the structured result does
+    (#344)."""
+    found = {
+        "a": node(_id="a", nodeName="EngineOnly"),
+        "b": node(_id="b", nodeName="VersionOnly", nodeVersion="2.17.01"),
+        "c": node(_id="c", nodeName="Both", nodeVersion="2.17.01"),
+        "d": node(_id="d", nodeName="Neither"),
+        "e": node(_id="e", nodeName="Malformed", nodeVersion="x y"),
+    }
+    for bare in ("b", "d", "e"):
+        found[bare].pop("nodeEngine")
+    output, _ = await call(TDARR, "tdarr_nodes", answers(**{NODES: found}))
+    assert isinstance(output, td.Nodes)
+    text = output.text()
+    for name, about in (
+        ("EngineOnly", ", engine rust, version unknown: "),
+        ("VersionOnly", ", version 2.17.01: "),
+        ("Both", ", engine rust, version 2.17.01: "),
+        ("Neither", ", version unknown: "),
+        ("Malformed", ", version unknown: "),
+    ):
+        assert f"\n{fenced('node.name', name)}{about}transcodecpu " in text
+    assert "None" not in text
+    assert "x y" not in text
+
+
 async def test_a_worker_not_marked_idle_counts_as_busy() -> None:
     workers = {"w": worker(), "x": {k: v for k, v in worker(_id="x").items() if k != "idle"}}
     output, _ = await call(TDARR, "tdarr_nodes", answers(**{NODES: {"n": node(workers=workers)}}))
