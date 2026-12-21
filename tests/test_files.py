@@ -482,6 +482,26 @@ def _wait(event: threading.Event) -> str:
     return "read"
 
 
+def _wait_signalling(event: threading.Event, started: threading.Event) -> str:
+    started.set()
+    return _wait(event)
+
+
+async def _abandon_once_started(mount: threading.Event) -> None:
+    """Start a hung read, then cancel it once its worker thread has claimed it.
+
+    A cancel that came before the claim would free the read's place (correct, but not the case
+    these tests are about), so the cancel waits for the thread to signal; the wait is bounded.
+    """
+    started = threading.Event()
+    async with anyio.create_task_group() as group:
+        group.start_soon(read_in_thread, _wait_signalling, mount, started)
+        with anyio.fail_after(10):
+            while not started.is_set():
+                await anyio.sleep(0.005)
+        group.cancel_scope.cancel()
+
+
 def _free_places() -> int:
     """How many reads could start now; the places taken to count them are given back."""
     taken = 0
@@ -501,9 +521,7 @@ async def _until_free(count: int) -> None:
 @pytest.mark.anyio
 async def test_a_read_on_a_hung_mount_is_abandoned_at_its_deadline() -> None:
     with hung_reads(1) as [mount]:
-        with anyio.move_on_after(0.2) as deadline:
-            await read_in_thread(_wait, mount)
-        assert deadline.cancelled_caught  # the call returned, the read still waiting
+        await _abandon_once_started(mount)  # the call returned, the read still waiting
         assert _free_places() == FILE_READS_AT_ONCE - 1
     await _until_free(FILE_READS_AT_ONCE)  # the read freed its place once the mount answered
 
@@ -512,8 +530,7 @@ async def test_a_read_on_a_hung_mount_is_abandoned_at_its_deadline() -> None:
 async def test_past_the_cap_a_read_fails_at_once() -> None:
     with hung_reads(FILE_READS_AT_ONCE) as mounts:
         for mount in mounts:
-            with anyio.move_on_after(0.05):
-                await read_in_thread(_wait, mount)
+            await _abandon_once_started(mount)
         with pytest.raises(FileReadsStuckError):
             await read_in_thread(_wait, threading.Event())
     await _until_free(FILE_READS_AT_ONCE)
