@@ -28,6 +28,7 @@ port number.
 
 from __future__ import annotations
 
+import functools
 import itertools
 import re
 import string
@@ -229,6 +230,14 @@ def _scrub(value: str, secrets: Iterable[str]) -> tuple[str, bool]:
     # taking them out one after another in the order given would is returned with it (#311).
     text = value.replace(HELD_MARK, REDACTED)
     forms = list(dict.fromkeys(secret.replace(HELD_MARK, REDACTED) for secret in secrets))
+    if _apart(text, forms):
+        # Then taking them out one after another gives the same text in any order, the one found
+        # at once, so they are, which is quicker.
+        for form in forms:
+            text = _secret_pattern(form).sub(REDACTED, text)
+        return _TOKEN_AFTER_VALUE.sub(REDACTED, scrub_held(text)).replace(
+            REDACTED, HELD_MARK
+        ), False
     masked = _Masked(text, forms)
     scrubbed = _TOKEN_AFTER_VALUE.sub(REDACTED, scrub_held(masked.text_masked()))
     scrubbed = scrubbed.replace(REDACTED, HELD_MARK)
@@ -239,6 +248,51 @@ def _scrub(value: str, secrets: Iterable[str]) -> tuple[str, bool]:
         one_by_one = _secret_pattern(form).sub(REDACTED, one_by_one)
     one_by_one = _TOKEN_AFTER_VALUE.sub(REDACTED, scrub_held(one_by_one, note=False))
     return scrubbed, scrubbed != one_by_one.replace(REDACTED, HELD_MARK)
+
+
+def _apart(text: str, forms: Sequence[str]) -> bool:
+    """Whether no secret in ``forms`` can touch another in ``text``: none overlaps another or
+    itself, none shorter than 4 characters has an edge that is not a word's, none has a bracket
+    or is found in a marker, and no held value nor token is there for one to cut (#311)."""
+    if "eyJ" in text or held_forms_in(text):
+        return False
+    if any("[" in value or "]" in value for value in held_values()):
+        return False
+    together = _together(tuple(forms))
+    return together is None or together.search(text) is None
+
+
+@functools.lru_cache(maxsize=64)
+def _together(forms: tuple[str, ...]) -> re.Pattern[str] | None:
+    """What ``text`` holds where two of ``forms`` may touch (see _apart): one with the other
+    inside it, the two overlapping, or one right before a short one, or a short one before
+    another with only a nick's digits between (where the short one may wait for the other);
+    ``.`` (any character) if one has a bracket or is found in a marker."""
+    if any("[" in f or "]" in f or _secret_pattern(f).search(REDACTED * 2) for f in forms):
+        return re.compile(".", re.DOTALL)
+    found: list[str] = []
+    for first in forms:
+        for second in forms:
+            if first is not second and _same(second, first, inside=True):
+                found.append(re.escape(first))
+            for size in range(1, min(len(first), len(second))):
+                if _same(first[-size:], second[:size]):
+                    found.append(re.escape(first) + re.escape(second[size:]))
+            if len(second) < 4 and _ALNUM.match(first[-1]):
+                found.append(re.escape(first) + re.escape(second))
+            if len(first) < 4 and first.isdigit() and _ALNUM.match(second[0]):
+                found.append(re.escape(first) + re.escape(second))
+            elif len(first) < 4 and _LETTER_AFTER_DIGITS.match(second + "x"):
+                # A nick waits on what is after its digits only where that is a letter: the
+                # value after it is one, or digits then one, or digits alone and then the text.
+                found.append(re.escape(first) + "[0-9]*" + re.escape(second))
+    return re.compile("|".join(found), re.IGNORECASE) if found else None
+
+
+def _same(part: str, other: str, *, inside: bool = False) -> bool:
+    # Whether ``part`` is ``other`` ignoring case, as a secret is found, or with ``inside`` in it.
+    pattern = re.compile(re.escape(part), re.IGNORECASE)
+    return (pattern.search if inside else pattern.fullmatch)(other) is not None
 
 
 def _secret_pattern(secret: str) -> re.Pattern[str]:
@@ -253,6 +307,7 @@ def _secret_pattern(secret: str) -> re.Pattern[str]:
 
 _ALNUM: Final = re.compile(r"[A-Za-z0-9]", re.IGNORECASE)
 _DIGITS: Final = re.compile(r"[0-9]*")
+_LETTER_AFTER_DIGITS: Final = re.compile(r"[0-9]*+[A-Za-z]", re.IGNORECASE)
 _TOKEN: Final = re.compile(JWT_SHAPE)
 _MASKED: Final = re.compile(rb"[^\x00]+")
 

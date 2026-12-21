@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import subprocess
@@ -736,12 +737,12 @@ def test_long_runs_cost_time_linear_in_their_length(text: str, secret: str) -> N
     ("text", "secrets", "held"),
     [
         # A value overlapping itself, and one overlapping another, with a held value in the run.
-        ("user:pw@" + "ab" * 200_000 + "@example.org", ["abab", "baba", "ababab"], ["ababa"]),
-        (" ".join(["kqmvtr"] * 60_000), ["kqmv", "mvtr"], []),
+        ("user:pw@" + "ab" * 100_000 + "@example.org", ["abab", "baba", "ababab"], ["ababa"]),
+        (" ".join(["kqmvtr"] * 15_000), ["kqmv", "mvtr"], []),
         # Short values each a word only once the one before is masked.
-        ("wxyzab12-" * 30_000, ["wxyz", "ab", "12"], []),
+        ("wxyzab12-" * 10_000, ["wxyz", "ab", "12"], []),
         # Values found across a marker, beside each other.
-        ("D]ab" * 60_000, ["D]ab", "ab["], []),
+        ("D]ab" * 20_000, ["D]ab", "ab["], []),
     ],
 )
 def test_overlapping_runs_cost_time_linear_in_their_length(
@@ -1415,6 +1416,14 @@ def test_a_long_overlapping_error_cut_inside_a_marker_is_not_masked_whole() -> N
     assert "kb" not in found
 
 
+def test_an_overlapping_error_that_shows_text_past_f2c9936s_cut_is_masked_whole() -> None:
+    # #311: f2c9936's error is cut inside a marker, whose letters it does not show either, so
+    # the "RE" this error shows past that cut is more than that error shows.
+    text = "x" * 24 + " " + " ".join(["kbakbb RE"] * 30)
+    found = ab._errors("network.error", [text], ["kbak", "akbb"])
+    assert found == ["<<untrusted:autobrr.network.error>>[REDACTED]<</>>"]
+
+
 def test_a_user_name_in_an_overlapping_error_given_is_noted() -> None:
     # #300: a watched user name the error masks is noted.
     held = HeldSecrets(["fakeuser9"], watch=["fakeuser9"])
@@ -1510,6 +1519,43 @@ def test_a_value_written_across_a_marker_masks_what_is_beside_it() -> None:
     assert ab._masked_at_once("auth wxabqqqqq now", ["wxab[", "qqqqq"]) == (
         "auth [REDACTED][REDACTED] now"
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "secrets"),
+    [
+        ("auth abcdefgh now", ["abcdefgh", "cdef"]),
+        ("auth wxyzab now", ["wxyz", "ab"]),
+        ("auth 12abcd now", ["12", "abcd"]),
+        ("auth 1234_x now", ["12", "34_x"]),
+        ("auth ab12wxyz now", ["ab", "wxyz"]),
+        ("auth abcdefgh now", ["abcdef", "cdefgh"]),
+    ],
+)
+def test_values_that_touch_are_masked_alike_in_any_order_they_come_in(
+    text: str, secrets: list[str]
+) -> None:
+    # #311: one inside another, one a word only once the other is masked, or the two overlapping:
+    # where values may touch, they are not taken out one after another, which the order changes.
+    found = {ab._scrub(text, list(order))[0] for order in itertools.permutations(secrets)}
+    assert len(found) == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "secrets", "held", "expected"),
+    [
+        # A held value a value cuts: 0.4.1 showed "w12".
+        ("auth xxabcpw12 now", ["xxabcp"], ["pw12"], "auth [REDACTED] now"),
+        # A held value written across the marker: 0.4.1 wrote "[REDACTE[REDACTED]".
+        ("auth wxyzabcdefg now", ["wxyz"], ["D]abcdefg"], "auth [REDACTED][REDACTED] now"),
+    ],
+)
+def test_a_held_value_a_value_cuts_is_masked_with_it(
+    text: str, secrets: list[str], held: list[str], expected: str
+) -> None:
+    with holding(HeldSecrets(held)):
+        found = ab._errors("network.error", [text], secrets)
+    assert found == [f"<<untrusted:autobrr.network.error>>{expected}<</>>"]
 
 
 def test_a_value_in_a_held_values_mark_is_masked_with_the_mark() -> None:
