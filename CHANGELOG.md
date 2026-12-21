@@ -5,6 +5,32 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **System and Status say when the running server isn't the MCParr installed:** a server upgraded
+  in place (`pip install --upgrade`, `uv tool upgrade`) and not restarted kept serving the old
+  release, and only `stack_health` said so. The server process now makes the same read of its
+  installed version when it starts and every 10 minutes after, and when it differs from the running
+  one, sets a health message worded as `stack_health`'s warning, so the web interface's System and
+  Status pages show it too. A later check that finds the two match, or can't read the install,
+  clears it. The read is the one `stack_health` makes, in a worker thread with a 2-second deadline,
+  and only one runs at a time across the check and `stack_health`; a read skipped because another
+  runs leaves the message as it was. Since `stack_health` reads at each call and the check every 10
+  minutes, System can lag a `stack_health` answer by up to 10 minutes. A `mcparr --stdio` process
+  makes no such read of its own ([#319](https://github.com/dadcoachengineer/mcparr/issues/319)).
+- **`stack_find` says which audio types OpenAudible's library lists for a book:** each book found in
+  `books.json` now comes back with `audio_types`, the distinct types its `files` list names for
+  entries of kind `audio` (such as AAX, M4B or MP3; sorted, each fenced), and its detail ends
+  "OpenAudible lists audio:" and the types. Of each entry only `kind` and `type` are read, never
+  `path`, and a type is kept only if it is 2 to 8 capital letters and digits. It is what the library
+  lists, not files checked on disk, and it is not taken to mean a book is downloaded or converted.
+  Only the books returned (at most 10) have their files looked at: a returned book that lists more
+  than 1,000 files (a real library's largest book held 65) or more than 8 distinct audio types makes
+  the file reported and not searched, and each entry looked at counts toward the search's budget. On
+  one fast machine, ten returned books at that cap added about 2 ms to the search of a 32 MiB
+  library (0.2 s either way) ([#310](https://github.com/dadcoachengineer/mcparr/issues/310)).
+- **OpenAudible file times before the year 1000 keep a four-digit year on Linux:** `status.changed`
+  and `library_saved` padded the year with `strftime`, which glibc does not pad, so year 5 showed as
+  `5-04-19T09:46:40Z` on Linux and `0005-04-19T09:46:40Z` on macOS. The year is now padded the way
+  log event times are ([#320](https://github.com/dadcoachengineer/mcparr/issues/320)).
 - **`stack_health` says when the running MCParr isn't the one installed:** after an upgrade in place
   (`pip install --upgrade`, `uv tool upgrade`), a running server or `mcparr --stdio` process kept
   answering as the release it started as, and only its `mcparr_version` told. `stack_health` now
