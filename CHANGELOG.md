@@ -5,6 +5,50 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **`openaudible_status` shows a library scan as one event:** OpenAudible logs a scan as two
+  records, its changes (new and updated books) and its totals (books not in library and metadata
+  errors). On one install the two were logged in the same second and came back as two events, each
+  with `?` for the other's counts. They are now one event when they are logged in the same second,
+  in either order and with only other events of that second between them, or when the totals come
+  right after the changes and at most a second later. Any other scan record stays an event of its
+  own, so a record whose other half was cut off at the start of the log read takes none from the
+  next scan: its missing counts are null, and its text leaves them out instead of showing `?`. What
+  the count of books not in library counts is not confirmed, so the description of the
+  `not_in_library` field no longer says what it counts
+  ([#309](https://github.com/dadcoachengineer/mcparr/issues/309)).
+- **OpenAudible's library search refuses a file no real library could be:** `stack_find` now reports
+  a `books.json` with more than 50,000 books, or with more title text than a search folds (3,000,000
+  characters, each title's counted before and after folding), as one it did not search, and stops
+  reading it there. It also matches the first 300 characters of a title (as much as it shows)
+  instead of 1,000. Matching titles, in every tool that does, now drops combining marks before
+  decomposing a title as well as after: the result is the same for every code point and for 250,000
+  mixed strings (checked on Unicode 15.0, 15.1 and 16.0), so a run of combining marks out of order
+  no longer costs a quadratic reordering (characters that decompose into marks, such as U+0F73,
+  still do, and the budget bounds them). A library of 4,800 books with 300-character titles, about
+  what 32 MiB holds at one install's size per book, is searched, and a generated library of 4,700
+  books (31.9 MiB, titles of 68 characters on average) uses a fifth of the budget and is searched in
+  0.14 s. On crafted 32 MiB files with no real book, on one fast machine, a search that took 10.3 s
+  (`[0,0,...]`), 5.4 s (`[{},{},...]`), 8.7 s (titles of 300 U+FDFA, which never match), 4.1 s
+  (titles of 300 combining marks out of order), 8.8 s (titles of U+0344 and U+0F73, each two marks
+  out of order), 3.6 s (titles of 300 U+0F73) or 5.4 s (titles of 120 U+0F75, 120 U+0F73 and 60
+  U+FF9E, the slowest measured) now stops in 0.03 s, 0.04 s, 0.14 s, 0.09 s, 0.46 s, 1.1 s and 1.6
+  s. A file that does not parse now says it "could not be read as OpenAudible's library (it may have
+  been saving); try again", as a read during OpenAudible's in-place save can end that way, not that
+  it "is not OpenAudible's". OpenAudible options that cannot be used no longer fail the whole
+  `stack_find` call: that instance's source says its options cannot be used
+  ([#312](https://github.com/dadcoachengineer/mcparr/issues/312)).
+- **`tdarr_queue` says when a library's schedule is always on:** a library whose schedule is on in
+  every hour of the week had a correct schedule (`off_slots: 0`, `on_now: true`) but nothing about
+  it in its line of text, so a reader couldn't tell whether the schedule was read at all. The line
+  now ends `; schedule always on`. A schedule that can't be read still says `; schedule not
+  readable`, and one off all week or part of it reads as before
+  ([#314](https://github.com/dadcoachengineer/mcparr/issues/314)).
+- **Reconnect stdio clients after an upgrade:** the upgrade notes in
+  [docs/install.md](docs/install.md) now say to restart or reconnect every MCP client that runs
+  `mcparr --stdio`, and to check `stack_health`'s `mcparr_version` afterwards. In the 0.4.2 field
+  test, a client kept the stdio process it started before the upgrade and went on answering as
+  0.3.0, with the old configuration's instances and without the Tdarr tools, until it reconnected
+  ([#315](https://github.com/dadcoachengineer/mcparr/issues/315)).
 - **`stack_find` searches OpenAudible's library:** where an OpenAudible instance names its
   `library_file` (`books.json`, at most 32 MiB), `stack_find` matches book titles in it, ignoring
   case and accents. Only each book's title, author, narrator, series and its number, release year
