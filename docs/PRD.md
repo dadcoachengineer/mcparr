@@ -355,8 +355,8 @@ MCParr can send its logs to one or more syslog collectors, so they land wherever
 (VictoriaLogs, Graylog, Splunk, a SIEM, or a relay such as Vector or rsyslog).
 
 - Two streams, each switched on per destination: the application log, and the activity log (one entry
-  per tool call, with the fields of the Activity page but the transport and client address; never a
-  tool's results).
+  per tool call, with the fields of the Activity page except the transport and client address;
+  never a tool's results).
 - Format: syslog per RFC 5424 (the default) or RFC 3164 (for collectors that parse only the older form),
   chosen per destination, app name `mcparr`, with a configurable facility and hostname, and the
   severity mapped from the log level. The message is one JSON object per entry (time, stream, level,

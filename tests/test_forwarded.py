@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from starlette.requests import HTTPConnection, Request
 
-from mcparr.forwarded import Network, address_text, client_address
+from mcparr.forwarded import MAX_FORWARDED_HOPS, Network, address_text, client_address
 from mcparr.service import _transport
 
 PROXIES: tuple[Network, ...] = (ipaddress.ip_network("192.0.2.0/28"),)
@@ -42,6 +42,15 @@ def test_an_http_call_without_a_peer_address_records_none() -> None:
     stdio: Any = SimpleNamespace(request=None)
     assert _transport(http, runtime) == ("http", None)
     assert _transport(stdio, runtime) == ("stdio", None)
+
+
+def test_at_most_32_forwarded_hops_are_read() -> None:
+    # Forty hops, every one a trusted proxy: the walk stops at the 32nd from the nearest.
+    trusted: tuple[Network, ...] = (ipaddress.ip_network("192.0.2.0/24"),)
+    hops = ", ".join(f"192.0.2.{n}" for n in range(1, 41))
+    connection = request(("192.0.2.200", 50000), **{"x-forwarded-for": hops})
+    assert MAX_FORWARDED_HOPS == 32
+    assert client_address(connection, trusted) == ipaddress.ip_address("192.0.2.9")
 
 
 @pytest.mark.parametrize(

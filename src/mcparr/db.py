@@ -155,7 +155,8 @@ class ActivityEntry:
     result_bytes: int
     # "stdio" or "http"; None in a row recorded before MCParr kept it (#324).
     transport: str | None = None
-    # Over HTTP, the client's address after server.trusted_proxies; never returned to a client.
+    # Over HTTP, the client's address after server.trusted_proxies; never returned by an MCP tool
+    # or sent by log export.
     address: str | None = None
 
 

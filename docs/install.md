@@ -219,5 +219,6 @@ changes no access control: the Host and Origin allowlists and the bearer token s
 reaches `/mcp`, and a listed proxy gets no more than any other client. MCParr reads
 `X-Forwarded-For` only when the direct peer is a listed proxy, and then takes the nearest address in
 it that isn't itself a listed proxy. Otherwise it records the peer's own address, so a client can't
-forge the header. To check the setting, make a call through the proxy and open the Activity page: it
-should show `http` and the client's address, not the proxy's.
+forge the header. A hop that isn't a bare address, such as one with a port, stops the walk, so
+Activity then shows the proxy's address. To check the setting, make a call through the proxy and
+open the Activity page: it should show `http` and the client's address, not the proxy's.

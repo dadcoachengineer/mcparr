@@ -19,6 +19,7 @@ from fake_kinds import FAKE_SERVICE_KINDS, InstanceName, Status
 from mcp import Client
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, Field
+from starlette.requests import Request
 
 from mcparr.cli import tool_names
 from mcparr.db import Database
@@ -272,8 +273,15 @@ async def test_a_failure_outside_the_run_is_recorded_as_an_error_not_cancelled(
     assert setup.db.recent_activity()[0].outcome == "error"
 
 
+@pytest.mark.parametrize(
+    ("peer", "recorded"),
+    [(None, ("stdio", None)), ("198.51.100.20", ("http", "198.51.100.20"))],
+)
 async def test_a_cancel_is_recorded_as_cancelled_and_reraised(
-    setup: Setup, monkeypatch: pytest.MonkeyPatch
+    setup: Setup,
+    monkeypatch: pytest.MonkeyPatch,
+    peer: str | None,
+    recorded: tuple[str, str | None],
 ) -> None:
     started = anyio.Event()
     reached: list[str] = []
@@ -286,7 +294,10 @@ async def test_a_cancel_is_recorded_as_cancelled_and_reraised(
     ctx = SimpleNamespace(
         protocol_version=next(iter(MODERN_PROTOCOL_VERSIONS)),
         session=SimpleNamespace(client_params=None),
-        request=None,
+        # Over HTTP, the call's request: its transport and address are recorded too (#324).
+        request=None
+        if peer is None
+        else Request({"type": "http", "headers": [], "client": (peer, 50000)}),
     )
     params = types.CallToolRequestParams(name="fakearr_status", arguments={"instance": "main"})
 
@@ -303,7 +314,8 @@ async def test_a_cancel_is_recorded_as_cancelled_and_reraised(
             await started.wait()
             group.cancel_scope.cancel()
     assert reached == ["reraised"]
-    assert setup.db.recent_activity()[0].outcome == "cancelled"
+    [entry] = setup.db.recent_activity()
+    assert (entry.outcome, entry.transport, entry.address) == ("cancelled", *recorded)
 
 
 async def test_an_unknown_instance_is_a_tool_error(setup: Setup) -> None:

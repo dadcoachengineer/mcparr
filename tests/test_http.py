@@ -950,24 +950,45 @@ def test_a_bracketed_scoped_bind_is_refused_with_a_clear_message(tmp_path: Path)
         load(tmp_path, env={"MCPARR_BIND": "[2001:db8::1%eth0]"}, create=True)
 
 
+MODERN = "2026-07-28"
+
+
 async def _call_over_http(
-    h: Harness, peer: str, tool: str = "stack_health", arguments: Any = None, **headers: str
+    h: Harness,
+    peer: str,
+    tool: str = "stack_health",
+    arguments: Any = None,
+    *,
+    era: Literal["handshake", "modern"] = "handshake",
+    **headers: str,
 ) -> str:
     """Call ``tool`` with ``arguments`` at /mcp from ``peer``, with ``headers`` on every request,
-    and return the tools/call response's body."""
+    and return the tools/call response's body. A handshake-era call opens a session first; a
+    2026-07-28 one is a single POST that carries its client's details in ``_meta``."""
     transport = httpx.ASGITransport(app=h.app, client=(peer, 50000))
     sent = {**MCP_HEADERS, **h.auth(), **headers}
+    params: dict[str, Any] = {"name": tool, "arguments": arguments or {}}
     async with httpx.AsyncClient(transport=transport, base_url="http://localhost:9797") as c:
-        started = await c.post("/mcp", json=INITIALIZE, headers=sent)
-        assert started.status_code == 200
-        session = {**sent, "mcp-session-id": started.headers["mcp-session-id"]}
-        initialized = {"jsonrpc": "2.0", "method": "notifications/initialized"}
-        assert (await c.post("/mcp", json=initialized, headers=session)).status_code == 202
-        params = {"name": tool, "arguments": arguments or {}}
+        if era == "modern":
+            sent.update(
+                {"mcp-protocol-version": MODERN, "mcp-method": "tools/call", "mcp-name": tool}
+            )
+            params["_meta"] = {
+                "io.modelcontextprotocol/protocolVersion": MODERN,
+                "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1"},
+                "io.modelcontextprotocol/clientCapabilities": {},
+            }
+        else:
+            started = await c.post("/mcp", json=INITIALIZE, headers=sent)
+            assert started.status_code == 200
+            sent["mcp-session-id"] = started.headers["mcp-session-id"]
+            initialized = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+            assert (await c.post("/mcp", json=initialized, headers=sent)).status_code == 202
         call = {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": params}
-        response = await c.post("/mcp", json=call, headers=session)
-    assert response.status_code == 200
-    assert '"isError":false' in response.text.replace(" ", "")
+        response = await c.post("/mcp", json=call, headers=sent)
+    assert response.status_code == 200, response.text
+    assert ("mcp-session-id" in response.headers) == (era == "handshake")
+    assert '"isError":false' in response.text.replace(" ", ""), response.text
     return response.text
 
 
@@ -996,9 +1017,13 @@ async def test_a_mapped_peer_is_recorded_as_its_ipv4_address(harness: Harness) -
     assert _recorded(harness) == ("http", "198.51.100.20")
 
 
-async def test_behind_a_trusted_proxy_the_forwarded_client_is_recorded(proxied: Harness) -> None:
+@pytest.mark.parametrize("era", ["handshake", "modern"])
+async def test_behind_a_trusted_proxy_the_forwarded_client_is_recorded(
+    proxied: Harness, era: Literal["handshake", "modern"]
+) -> None:
+    # Both protocol eras hand the call its HTTP request: a session's, or the single POST's.
     forwarded = {"x-forwarded-for": "203.0.113.5, 192.0.2.3"}
-    await _call_over_http(proxied, "192.0.2.9", **forwarded)
+    await _call_over_http(proxied, "192.0.2.9", era=era, **forwarded)
     assert _recorded(proxied) == ("http", "203.0.113.5")
 
 
