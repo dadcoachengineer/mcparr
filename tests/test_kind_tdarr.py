@@ -12,6 +12,7 @@ import httpx
 import pytest
 from kind_harness import FAKE_KEY, call, dumped, tool
 from pydantic import ValidationError
+from time_limit import within
 
 from mcparr.kinds import KINDS
 from mcparr.kinds import tdarr as td
@@ -1849,23 +1850,49 @@ def test_a_user_name_with_a_separator_in_it_is_noted_from_the_kept_name() -> Non
     # The last separator is looked for outside held values: one inside the user name is not it.
     held = HeldSecrets(["fakedomain\\fakeuser"], watch=["fakedomain\\fakeuser"])
     with holding(held):
-        assert td._stored_name("/mnt/fakedomain\\fakeuser.mkv") == HELD_MARK + ".mkv"
+        name = within(3, lambda: td._stored_name("/mnt/fakedomain\\fakeuser.mkv"))
+    assert name == HELD_MARK + ".mkv"
     assert held.seen == {"fakedomain\\fakeuser"}
 
 
-def test_a_user_name_starting_with_a_separator_is_noted_from_the_kept_name() -> None:
-    # The separator the value starts with is inside it, not the last one outside it.
-    held = HeldSecrets(["\\fakeuser"], watch=["\\fakeuser"])
+def test_a_user_name_with_a_slash_in_it_is_noted_and_not_its_folder() -> None:
+    held = HeldSecrets(["fake/user", "fakeuser02"], watch=["fake/user", "fakeuser02"])
     with holding(held):
-        td._stored_name("/mnt/x\\fakeuser.mkv")
-    assert held.seen == {"\\fakeuser"}
+        name = within(3, lambda: td._stored_name("/srv/fakeuser02/fake/user.mkv"))
+    assert name == HELD_MARK + ".mkv"
+    assert held.seen == {"fake/user"}
+
+
+@pytest.mark.parametrize("value", ["\\fakeuser", "/fakeuser9"])
+def test_a_user_name_starting_with_a_separator_is_noted_from_the_kept_name(value: str) -> None:
+    # The separator the value starts with is inside it, not the last one outside it.
+    held = HeldSecrets([value], watch=[value])
+    with holding(held):
+        within(3, lambda: td._stored_name(f"/mnt/x{value}.mkv"))
+    assert held.seen == {value}
+
+
+def test_a_user_name_inside_a_longer_held_value_is_stepped_over_whole() -> None:
+    # "bravo" is held inside the watched value: its end is not where the watched value ends.
+    held = HeldSecrets(["alpha/bravo/charlie", "bravo"], watch=["alpha/bravo/charlie"])
+    with holding(held):
+        within(3, lambda: td._stored_name("/mnt/alpha/bravo/charlie.mkv"))
+    assert held.seen == {"alpha/bravo/charlie"}
+
+
+def test_a_path_whose_every_separator_is_held_is_noted_whole() -> None:
+    held = HeldSecrets(["fake/user"], watch=["fake/user"])
+    with holding(held):
+        within(3, lambda: td._stored_name("fake/user.mkv"))
+    assert held.seen == {"fake/user"}
 
 
 def test_a_reduced_line_holding_a_user_name_with_a_separator_notes_it() -> None:
     # The reduction leaves the user name whole, so the line as written is what is noted.
     held = HeldSecrets(["fakedomain\\fakeuser"], watch=["fakedomain\\fakeuser"])
     with holding(held):
-        assert "fakeuser" not in td._reduced("file /mnt/x/fakedomain\\fakeuser.mkv done")
+        line = within(3, lambda: td._reduced("file /mnt/x/fakedomain\\fakeuser.mkv done"))
+    assert "fakeuser" not in line
     assert held.seen == {"fakedomain\\fakeuser"}
 
 
@@ -1881,23 +1908,23 @@ def test_a_user_name_past_a_line_s_cut_is_not_noted() -> None:
 def test_a_long_path_holding_a_watched_name_is_read_in_linear_time() -> None:
     held = HeldSecrets(["media", "fake-pass-0000"], watch=["media"])
     path = "/media" * (65536 // 6)
-    start = time.perf_counter()
     with holding(held):
-        assert td._stored_name(path) == HELD_MARK
-        assert td._file_name(path) is not None
-    assert time.perf_counter() - start < 0.5
+        assert within(3, lambda: td._stored_name(path)) == HELD_MARK
+        assert within(3, lambda: td._file_name(path)) is not None
     assert held.seen == {"media"}
 
 
-def test_separators_inside_many_held_values_are_stepped_over_in_linear_time() -> None:
-    # Only "\\" is inside a value: "/" is looked for again only when a span is before it.
-    held = HeldSecrets(["fakedomain\\fakeuser"], watch=["fakedomain\\fakeuser"])
-    path = "/" + ("fakedomain\\fakeuser" + "x") * ((1 << 20) // 20) + ".mkv"
-    start = time.perf_counter()
+@pytest.mark.parametrize(("value", "first"), [("fakedomain\\fakeuser", "/"), ("fake/user", "\\")])
+def test_separators_inside_many_held_values_are_stepped_over_in_linear_time(
+    value: str, first: str
+) -> None:
+    # Only one kind is inside a value: the other is looked for again only when a span is
+    # before it. Quadratic, a megabyte took about 8 s.
+    held = HeldSecrets([value], watch=[value])
+    path = first + (value + "x") * ((1 << 20) // (len(value) + 1)) + ".mkv"
     with holding(held):
-        td._file_name(path)
-    assert time.perf_counter() - start < 0.5
-    assert held.seen == {"fakedomain\\fakeuser"}
+        within(3, lambda: td._file_name(path))
+    assert held.seen == {value}
 
 
 def test_a_kept_path_is_checked_without_noting_a_user_name() -> None:

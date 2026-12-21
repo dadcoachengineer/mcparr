@@ -7,12 +7,14 @@ Each expected form is written out by hand from the encoder's documentation or so
 from __future__ import annotations
 
 import json
+import re
 import time
 import unicodedata
 from collections.abc import Callable
 from urllib.parse import quote, quote_plus
 
 import pytest
+from time_limit import within
 
 from mcparr.kinds.autobrr import MAX_ERRORS, _error_as_before, _errors, _looser, _unfenced
 from mcparr.safety.fence import MARKUP_ESCAPES, clean_text, strip_invisible
@@ -152,10 +154,12 @@ def test_a_run_of_the_character_a_value_is_made_of_is_masked_whole() -> None:
 def test_a_cut_through_a_value_with_a_hidden_character_leaves_no_part(hidden: str) -> None:
     value = "s3cretValue99"
     text = "x" * 10 + f"s3cret{hidden}Value99" + " tail"
+    end = 10 + len(value) + len(hidden)
     with holding(HeldSecrets([value])):
-        assert cut_held(text, 14) == "x" * 10 + HELD_MARK
-        assert cut_held(text, 10 + 6 + len(hidden) + 2) == "x" * 10 + HELD_MARK
-        # A cut past the value keeps the text, which the redactor then cleans.
+        assert within(3, lambda: cut_held(text, 14)) == "x" * 10 + HELD_MARK
+        assert within(3, lambda: cut_held(text, end - 5)) == "x" * 10 + HELD_MARK
+        # A cut at the value's end, or past it, keeps the text, which the redactor then cleans.
+        assert within(3, lambda: cut_held(text, end)) == text[:end]
         assert cut_held(text, len(text) - 2) == text[:-2]
 
 
@@ -163,7 +167,7 @@ def test_a_cut_through_overlapping_values_one_with_a_hidden_character_leaves_nei
     alpha, bravo = "alpha-fake-key", "key-bravo-fake-9"
     text = f"pre alpha-fake-key-bra{ZWSP}vo-fake-9 end"
     limit = text.index("bra") + 2
-    assert HeldSecrets([alpha, bravo]).cut(text, limit) == f"pre {REDACTED}"
+    assert within(3, lambda: HeldSecrets([alpha, bravo]).cut(text, limit)) == f"pre {REDACTED}"
 
 
 def test_a_part_with_a_hidden_character_left_at_an_edge_is_trimmed() -> None:
@@ -291,3 +295,32 @@ def test_a_user_name_is_noted_only_from_the_autobrr_errors_returned() -> None:
     with holding(held):
         _errors("network.error", [*returned[1:], "nick fakeuser01 refused"])
     assert held.seen == {"fakeuser01"}
+
+
+def test_an_autobrr_error_with_a_run_of_overlaps_is_read_in_linear_time() -> None:
+    # Each "abab" overlaps the one before it, back to the held value: checked against all taken
+    # so far, 4 KB took about 30 s.
+    text = "fakeheldab\u200b" + "ab" * (1 << 15)
+    with holding(HeldSecrets(["fakeheldab"])):
+        errors = within(3, lambda: _errors("network.error", [text], ["abab"]))
+    assert errors == [f"<<untrusted:autobrr.network.error>>{REDACTED}<</>>"]
+
+
+def test_a_cut_steps_back_over_a_run_of_values_in_linear_time() -> None:
+    # With the hidden character taken out, each value crosses the cut the one after it made:
+    # every value of the text checked at each step back, a megabyte took about 3 s.
+    text = "x\u200b" + "ab" * (1 << 19)
+    with holding(HeldSecrets(["abababab"])):
+        assert within(3, lambda: cut_held(text, 2048)) == "x\u200b" + HELD_MARK
+
+
+def test_an_also_match_that_only_touches_a_held_value_is_kept() -> None:
+    held = HeldSecrets(["fakeheld01"])
+    assert held.scrub("abcfakeheld01 end", "#", also=[re.compile("abc")]) == "abc# end"
+
+
+def test_an_also_match_overlapping_a_held_value_past_a_shorter_one_is_masked() -> None:
+    # "ke" ends before "ld01xx" starts: "ld01xx" still overlaps the held value itself.
+    held = HeldSecrets(["fakeheld01"])
+    also = [re.compile("ke"), re.compile("ld01xx")]
+    assert held.scrub("fakeheld01xx end", "#", also=also) == "# end"

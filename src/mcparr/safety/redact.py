@@ -59,6 +59,7 @@ parser. Known gaps, which structured projection (not this redactor) must cover:
 
 from __future__ import annotations
 
+import bisect
 import ipaddress
 import itertools
 import json
@@ -646,14 +647,23 @@ def _span(at: list[int] | None, start: int, end: int) -> tuple[int, int]:
 def _with_overlapping(
     spans: list[tuple[int, int]], others: Iterable[tuple[int, int]]
 ) -> list[tuple[int, int]]:
-    """``spans``, and each of ``others`` that overlaps one of them, or one taken in so."""
-    taken, left = list(spans), list(others)
-    while True:
-        joined = [o for o in left if any(o[0] < end and start < o[1] for start, end in taken)]
-        if not joined:
-            return taken
-        taken += joined
-        left = [o for o in left if o not in joined]
+    """``spans``, and each of ``others`` that overlaps one of them, or one taken in so: one pass
+    over them all in order, keeping each run of overlapping ones that holds one of ``spans``."""
+    taken: list[tuple[int, int]] = []
+    run: list[tuple[int, int]] = []
+    held, reach = False, 0
+    every = sorted([(s, e, True) for s, e in spans] + [(s, e, False) for s, e in others])
+    for start, end, own in every:
+        if run and start < reach:
+            run.append((start, end))
+            held, reach = held or own, max(reach, end)
+            continue
+        if held:
+            taken += run
+        run, held, reach = [(start, end)], own, end
+    if held:
+        taken += run
+    return taken
 
 
 # The most searches a HeldSecrets keeps compiled for the held forms text was found to hold.
@@ -798,16 +808,26 @@ class HeldSecrets:
             return text[:limit]
         # With none of those characters, only a value that starts less than its length before
         # the cut can cross it, so only that much of the text is searched.
+        # With them taken out, a value that starts before the cut starts before it there too and
+        # ends less than its length after it, so that text is searched only so far.
         # What is found here is not noted (see seen): the redactor finds what is kept again.
         views = _views(text)
-        removed = [
-            _span(at, s, e) for view, at in views[1:] for s, e in self._found(view, note=False)
-        ]
+        removed = sorted(
+            span
+            for view, at in views[1:]
+            for s, e in self._found(view, 0, min(len(view), limit + self.longest), note=False)
+            if (span := _span(at, s, e))[0] < limit
+        )
+        # The furthest any of them, to each one, reaches: the first to reach past a cut is the
+        # one crossing it that starts first, if it starts before the cut.
+        reach = list(itertools.accumulate((e for _, e in removed), max))
         cut = limit
         while True:
             start, end = max(0, cut - self.longest + 1), cut + self.longest
-            near = self._found(text, start, end, note=False)
-            crossing = [s for s, e in near + removed if s < cut < e]
+            crossing = [s for s, e in self._found(text, start, end, note=False) if s < cut < e]
+            first = bisect.bisect_right(reach, cut)
+            if first < len(removed) and removed[first][0] < cut:
+                crossing.append(removed[first][0])
             if not crossing:
                 break
             cut = min(crossing)  # and again, for a value that overlaps the one that crossed
