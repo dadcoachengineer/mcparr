@@ -5,6 +5,13 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **`qbittorrent_torrents` no longer holds up other requests, and hides names in a huge answer**
+  (#352). Masking a torrent list with many tracker URLs of their own could take seconds and block
+  every other request. It now runs in a worker thread, as does Uptime Kuma's masking. One call
+  masks at most 40,000 tracker values (a library of 500 torrents with 20 tracker URLs each and 2
+  passkeys in each URL is 20,000). Past that, every torrent name, category and tracker host is
+  `[REDACTED]`, `note` says why, and a smaller `limit` or a category may avoid it. States, sizes
+  and times are shown as before.
 - **qBittorrent's torrent names and categories move to the shared masker** (#333). A tracker URL
   holds a passkey, and a torrent's name or category that held one showed it. Now
   `qbittorrent_torrents` reads every torrent's tracker, and every `tr=` of its magnet link, in the

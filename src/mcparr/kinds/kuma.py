@@ -273,7 +273,9 @@ async def monitors(context: ToolContext, arguments: MonitorsInput) -> Monitors:
         samples = await _fetch(client)
     finally:
         await client.aclose()
-    every = _monitors(samples)
+    # Declaring and masking every monitor's name is CPU work: off the event loop, as the parsing
+    # is. The thread sees the call's held values, and a user name it notes is noted for the call.
+    every = await anyio.to_thread.run_sync(_monitors, samples)
     states = [m.status for m in every]
     counts = Counts(
         up=states.count("up"),

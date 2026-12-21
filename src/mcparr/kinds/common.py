@@ -194,6 +194,14 @@ def text(
     )
 
 
+def redacted(service: str, field: str, value: object, *, max_length: int = 300) -> str | None:
+    """The redaction marker alone, fenced, in place of a text a kind may not show; None where
+    there is no text, as :func:`text` gives (#352)."""
+    if not isinstance(value, str) or value == "":
+        return None
+    return fence(service, field, REDACTED, max_length=max_length, whole=MARKERS)
+
+
 def bounded_text(
     service: str, field: str, make: Callable[[], str | None], max_length: int = 300
 ) -> str | None:

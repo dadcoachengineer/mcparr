@@ -1,10 +1,10 @@
 """What a URL declares as sensitive, for the shared masker (#333).
 
-An adapter that reads a URL it never returns (a monitor's, a tracker's) declares what the URL
-holds as :class:`~mcparr.safety.masker.Literal` values, so each is masked wherever it appears in
-the call's free text. :func:`url_literals` reads a URL by hand, as the redactor does, and is the
-one reader every adapter uses. With ``passkeys`` it also reads what a tracker's URL holds: Uptime
-Kuma does not ask for that.
+An adapter that reads a URL it never returns (a monitor's, a tracker's, any service's) declares
+what the URL holds as :class:`~mcparr.safety.masker.Literal` values, so each is masked wherever
+it appears in the call's free text. :func:`url_literals` reads a URL by hand, as the redactor
+does, and is the one reader every adapter uses. With ``passkeys`` it also reads what a tracker's
+URL holds: Uptime Kuma does not ask for that.
 """
 
 from __future__ import annotations
@@ -32,10 +32,10 @@ _NESTED_URLS: Final = 4
 
 
 def url_literals(url: str, depth: int = 0, *, passkeys: bool = False) -> Iterator[masker.Literal]:
-    """What a monitor's URL holds that is masked wherever it stands: its password, and each value
-    of a parameter named as a credential's, as written and decoded. Not its user name, which
-    waits for the operator's toggle, nor its host, which a monitor's name shows as it did before
-    (#333).
+    """What a URL an adapter reads and never returns holds, masked wherever it stands: its
+    password, and each value of a parameter named as a credential's, as written and decoded. Not
+    its user name, which waits for the operator's toggle, nor its host, which a monitor's name
+    shows as it did before (#333).
 
     The URL is read by hand, as the redactor reads one, not by :func:`urllib.parse.urlsplit`: a
     password may hold a ``/``, ``?``, ``#`` or ``@`` that a parser takes as the end of the host,

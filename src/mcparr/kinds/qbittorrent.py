@@ -40,6 +40,13 @@ characters, or of 8 or more with a letter and a digit. Each is masked, in any en
 pinned on #333, in every torrent's name and category. A tracker's host is a tracker name, not a
 hostname: it is shown, masked only as any text is. Category names go through the masker with
 nothing declared.
+
+The declaring and the masking run in a worker thread, so a large answer does not hold up the
+server's other requests (#352). One call declares at most :data:`MAX_DECLARED` values, and reading
+stops when it is passed. Past it no name can be masked with every value, and one masked with only
+some would show the rest, so every torrent's name, category and tracker host in that call is the
+redaction marker alone, and the result says why (``note``). States, sizes and times are shown as
+before.
 """
 
 from __future__ import annotations
@@ -49,13 +56,14 @@ import hmac
 import logging
 import re
 import secrets
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from datetime import UTC, datetime
 from enum import StrEnum
 from functools import lru_cache
 from typing import Any, Final
 from urllib.parse import unquote, urlsplit
 
+import anyio.to_thread
 from pydantic import Field
 
 from mcparr.config import KindSchema
@@ -70,6 +78,7 @@ from mcparr.kinds.common import (
     get_json,
     number,
     read,
+    redacted,
     text,
     unexpected,
     whole,
@@ -194,7 +203,7 @@ def _time(value: object) -> str | None:
     return datetime.fromtimestamp(seconds, tz=UTC).isoformat().replace("+00:00", "Z")
 
 
-def _tracker_host(value: object, declared: masker.Declared) -> str | None:
+def _tracker_host(value: object, declared: masker.Declared | None) -> str | None:
     """Only the host of a tracker URL: its path or query can hold a passkey."""
     if not isinstance(value, str) or not value:
         return None
@@ -204,7 +213,7 @@ def _tracker_host(value: object, declared: masker.Declared) -> str | None:
         return None
     if host is None or not _HOST.fullmatch(host):
         return None
-    return text(KIND, "torrent.tracker", host, declared=declared)
+    return _text("torrent.tracker", host, declared)
 
 
 # --- qbittorrent_transfer -------------------------------------------------------------------------
@@ -297,7 +306,9 @@ class Torrent(ToolItem):
 
 class Torrents(ToolOutput):
     """A page of torrents. ``total`` is known only when no filter or category was asked for:
-    qBittorrent counts every torrent, and a filtered count would mean reading them all."""
+    qBittorrent counts every torrent, and a filtered count would mean reading them all. ``note``
+    says why every name, category and tracker host is hidden, when the answer holds more tracker
+    values than one call can mask (:data:`MAX_DECLARED`)."""
 
     items_field = "items"
 
@@ -306,12 +317,15 @@ class Torrents(ToolOutput):
     returned: int
     truncated: bool
     items: list[Torrent]
+    note: str | None = None
 
     def text(self) -> str:
         of = f" of {self.total}" if self.total is not None else ""
         if self.total is None and self.truncated:
             of = " (more not shown)"
         lines = [f"{KIND} {self.instance}: {self.returned}{of} torrents"]
+        if self.note is not None:
+            lines.append(self.note)
         for t in self.items:
             progress = f"{t.progress * 100:.0f}%" if t.progress is not None else "?"
             lines.append(f"{t.name} [{t.state}] {progress}, ratio {t.ratio}, {t.tracker or ''}")
@@ -340,18 +354,45 @@ def _tracker_urls(item: Mapping[str, Any]) -> Iterator[str]:
             yield from forms[1:] or forms
 
 
-def _declared(listed: list[Any]) -> masker.Declared:
+# The most values one call declares. A real library is far below it: 500 torrents with 20 tracker
+# URLs each and 2 passkeys in each (20,000 values) fit with room to spare. A crafted answer can
+# declare millions, and masking costs time in proportion to the values and to the text. Past it the
+# call hides every name instead (#352).
+MAX_DECLARED: Final = 40_000
+
+_OVER: Final = (
+    "Every torrent name, category and tracker host is hidden: the answer holds more tracker "
+    "values than MCParr masks in one call ({cap}), and a name masked with only some of them could "
+    "show the rest. A smaller limit or a category may avoid this."
+)
+
+
+def _declared(listed: Iterable[Any], cap: int) -> masker.Declared | None:
     """The sensitive values of every tracker URL of every torrent in the answer, the one read
-    past the limit too: each distinct URL is read once (#333)."""
-    urls = {url for item in listed if isinstance(item, dict) for url in _tracker_urls(item)}
-    found = {lit for url in urls for lit in url_literals(url, passkeys=True)}
+    past the limit too: each distinct URL is read once (#333). None once there are more than
+    ``cap``: reading stops there (#352)."""
+    found: set[masker.Literal] = set()
+    read: set[str] = set()
+    for item in listed:
+        if not isinstance(item, dict):
+            continue
+        for url in _tracker_urls(item):
+            if url in read:
+                continue
+            read.add(url)
+            for literal in url_literals(url, passkeys=True):
+                found.add(literal)
+                if len(found) > cap:
+                    return None
     return masker.Declared(tuple(sorted(found, key=lambda lit: (lit.value, lit.category))))
 
 
-def _torrent(item: Mapping[str, Any], declared: masker.Declared) -> Torrent:
+def _torrent(item: Mapping[str, Any], declared: masker.Declared | None) -> Torrent:
+    """One torrent; with no ``declared`` (the answer was over the cap), its name, category and
+    tracker host are the redaction marker."""
     return Torrent(
-        name=text(KIND, "torrent.name", item.get("name"), declared=declared),
-        category=text(KIND, "torrent.category", item.get("category"), declared=declared),
+        name=_text("torrent.name", item.get("name"), declared),
+        category=_text("torrent.category", item.get("category"), declared),
         state=word(item.get("state")),
         progress=number(item.get("progress")),
         ratio=number(item.get("ratio")),
@@ -363,6 +404,20 @@ def _torrent(item: Mapping[str, Any], declared: masker.Declared) -> Torrent:
         tracker=_tracker_host(item.get("tracker"), declared),
         private=flag(item.get("private")),
     )
+
+
+def _text(field: str, value: object, declared: masker.Declared | None) -> str | None:
+    if declared is None:
+        return redacted(KIND, field, value)
+    return text(KIND, field, value, declared=declared)
+
+
+def _project(listed: list[Any], limit: int) -> tuple[list[Torrent], str | None]:
+    """The torrents shown, and the note if they are hidden. Runs in a worker thread: the declaring
+    and the masking are CPU work that no other request waits for (#352)."""
+    declared = _declared(listed, MAX_DECLARED)
+    shown = [_torrent(i, declared) for i in listed[:limit] if isinstance(i, dict)]
+    return shown, _OVER.format(cap=f"{MAX_DECLARED:,}") if declared is None else None
 
 
 async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
@@ -378,14 +433,16 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
         counted = await get_json(client, "count") if unfiltered else None
     finally:
         await client.aclose()
-    declared = _declared(listed)
-    projected = [_torrent(i, declared) for i in listed[: arguments.limit] if isinstance(i, dict)]
+    # The thread runs in a copy of this task's context, so it sees the values held for the call,
+    # and a user name it notes is noted in the same set (#300).
+    projected, note = await anyio.to_thread.run_sync(_project, listed, arguments.limit)
     return Torrents(
         instance=instance,
         total=whole(counted),
         returned=len(projected),
         truncated=len(listed) > arguments.limit,
         items=projected,
+        note=note,
     )
 
 
@@ -431,7 +488,8 @@ TOOLS: Final = (
         description=(
             "Torrents, newest first: name, category, state, progress, ratio, size, seeding time, "
             "times and the tracker's host. The total is given only without a filter or category. "
-            "Never a tracker URL, magnet link, hash or path."
+            "Never a tracker URL, magnet link, hash or path. An answer with more tracker values "
+            "than one call can mask hides every name, category and host, and says so in `note`."
         ),
         service=KIND,
         input_model=TorrentsInput,
