@@ -3,6 +3,15 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **`kuma_status` says a monitor can be missing after Kuma restarts:** Kuma keeps its metrics in
+  memory and sets a monitor's only at its heartbeats, so after a restart a live monitor is not
+  listed until its next heartbeat, which for a push monitor can be its whole interval. The tool's
+  description said only that a paused monitor is not listed, so a monitor that dropped out could
+  be read as paused, or a down one as recovered. The description, and `docs/services.md`, now say
+  so. The result is unchanged: MCParr keeps no earlier read to compare against (#341).
+
 ## 0.4.3
 
 A patch release. Activity records how each MCP call came and, over HTTP, the client's address;
