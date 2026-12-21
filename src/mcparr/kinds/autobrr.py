@@ -28,9 +28,12 @@ port number.
 
 from __future__ import annotations
 
+import functools
 import itertools
+import math
 import re
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from enum import StrEnum
 from typing import Any, Final
@@ -78,6 +81,7 @@ from mcparr.safety.redact import (
     scrub_held,
     shows_more,
     shows_other,
+    unnoted,
     value_forms,
 )
 from mcparr.tools.registry import ToolContext, ToolItem, ToolSpec
@@ -214,89 +218,172 @@ def _secrets(network: Mapping[str, Any]) -> list[str]:
     return sorted({v for v in cleaned if v.strip()}, key=len, reverse=True)
 
 
-def _scrub(value: str, secrets: Iterable[str]) -> str:
+def _scrub(value: str, secrets: Iterable[str], *, one_run: bool = True) -> tuple[str, bool]:
     # Each secret is found with the bracketed marker as the edge of every value removed before it
     # (a mark's letters would join a short value or a held one to its neighbour), and the held
     # values are found again with those edges. Only then does every marker become the held values'
     # letters-only mark, so the redactor reads the run around it whole (a token, a "Bearer" value)
-    # and masks it all (#212); redact() turns the mark into the marker last.
+    # and masks it all (#212); redact() turns the mark into the marker last. With ``one_run``,
+    # secrets that overlap are first masked as one run (see _masked_as_one), and whether any did
+    # is returned with the text.
     value = value.replace(HELD_MARK, REDACTED)
-    patterns = [_secret_pattern(secret.replace(HELD_MARK, REDACTED)) for secret in secrets]
-    value = _masked_as_one(value, patterns)
+    forms = [secret.replace(HELD_MARK, REDACTED) for secret in secrets]
+    patterns = [_secret_pattern(form) for form in forms]
+    spans = _cut_spans(value, forms, patterns) if one_run else None
+    if spans is not None:
+        value = _masked_as_one(value, forms, spans)
     for pattern in patterns:
         value = pattern.sub(REDACTED, value)
     value = _TOKEN_AFTER_VALUE.sub(REDACTED, scrub_held(value))
-    return value.replace(REDACTED, HELD_MARK)
+    return value.replace(REDACTED, HELD_MARK), spans is not None
 
 
 def _secret_pattern(secret: str) -> re.Pattern[str]:
     # A network secret in any case; one shorter than 4 characters only as a word (a nick with
     # IRC's suffixes after it).
-    pattern = re.escape(secret)
-    if len(secret) < 4:
-        suffix = "" if secret.isdigit() else _NICK_SUFFIX
-        pattern = rf"(?<![A-Za-z0-9]){pattern}(?={suffix}(?![A-Za-z0-9]))"
-    return re.compile(pattern, re.IGNORECASE)
+    return re.compile(_secret_start(secret) + _secret_end(secret), re.IGNORECASE)
 
 
-def _masked_as_one(value: str, patterns: Sequence[re.Pattern[str]]) -> str:
-    # Where a secret starts inside another and ends past it (or inside an occurrence of itself),
-    # every occurrence of every secret, and a held value that overlaps one, is masked as one span.
+def _secret_start(secret: str) -> str:
+    # The secret, after no letter or digit if it is shorter than 4 characters.
+    return re.escape(secret) if len(secret) >= 4 else rf"(?<![A-Za-z0-9]){re.escape(secret)}"
+
+
+def _secret_end(secret: str) -> str:
+    # After a secret shorter than 4 characters, no letter or digit but a nick's digits.
+    if len(secret) >= 4:
+        return ""
+    suffix = "" if secret.isdigit() else _NICK_SUFFIX
+    return rf"(?={suffix}(?![A-Za-z0-9]))"
+
+
+def _cut_spans(
+    value: str, secrets: Sequence[str], patterns: Sequence[re.Pattern[str]]
+) -> list[tuple[int, int]] | None:
+    """Where each secret is found in ``value``, overlapping ones too, if one starts inside another
+    and ends past it (or inside another occurrence of itself); else None. Removed one after
+    another, such secrets leave a part of one, which part depending on their order (#311). Past
+    _SPANS of them, one span, the whole text, so a text built to be slow is masked whole."""
+    joined = _joined(frozenset(secrets))
+    if joined is None or joined.search(value) is None:
+        return None
+    spans: list[tuple[int, int]] = []
+    for pattern in patterns:
+        for span in _found(value, pattern):
+            spans.append(span)
+            if len(spans) > _SPANS:
+                return [(0, len(value))]
+    reach = -1
+    for start, end in sorted(spans, key=lambda span: (span[0], -span[1])):
+        if start < reach < end:
+            return spans
+        reach = max(reach, end)
+    return None
+
+
+# At most this many occurrences of the secrets are read to mask those that overlap as one run.
+_SPANS: Final = 1000
+
+
+@functools.lru_cache(maxsize=256)
+def _joined(secrets: frozenset[str]) -> re.Pattern[str] | None:
+    """What two of ``secrets`` read where the second starts inside the first and ends past it (a
+    secret may be both), as one pattern that every such overlap matches; None if no two can. Only
+    a text this finds is searched for each secret's every occurrence."""
+    runs = {
+        first + second[size:]
+        for first in secrets
+        for second in secrets
+        for size in range(1, min(len(first), len(second)))
+        if _may_match(first[-size:], second[:size])
+    }
+    if not runs:
+        return None
+    return re.compile("|".join(re.escape(run) for run in sorted(runs)), re.IGNORECASE)
+
+
+def _may_match(first: str, second: str) -> bool:
+    """Whether ``first`` and ``second`` may match the same text in any case: equal in lower case,
+    upper case or case-folded, or with a character one of those changes the length of."""
+    for form in (str.lower, str.upper, str.casefold):
+        one, other = form(first), form(second)
+        if len(one) != len(first) or len(other) != len(second) or one == other:
+            return True
+    return False
+
+
+def _found(value: str, pattern: re.Pattern[str]) -> Iterator[tuple[int, int]]:
+    """Each match of ``pattern`` in ``value``, overlapping ones too."""
+    for match in re.finditer(rf"(?=({pattern.pattern}))", value, flags=pattern.flags):
+        yield match.start(), match.end(1)
+
+
+def _masked_as_one(value: str, secrets: Sequence[str], spans: list[tuple[int, int]]) -> str:
+    # Every occurrence of every secret (``spans``), overlapping ones too, masked as one run.
     # Replaced one secret after another, the secret masked second is no longer found whole and its
     # other part shows: which part depended on which of two values of the same length came first,
-    # and so on the hash seed (#311). The secrets are then still removed one after another, as
-    # they are where none overlaps, for one found only once another is masked (a short value right
-    # after it).
-    spans = _secret_spans(value, patterns)
-    if not _cut(spans):
-        return value
-    merged = _merged(spans)
-    starts = [start for start, _ in merged]
-
-    def overlaps(start: int, end: int) -> bool:
-        before = bisect_left(starts, end) - 1
-        return before >= 0 and merged[before][1] > start
-
-    forms = {form for held in held_values() for form in value_forms(held) if form}
-    glued = [
-        span
-        for form in forms
-        for span in _found(value, re.compile(re.escape(form), re.IGNORECASE))
-        if overlaps(*span)
+    # and so on the hash seed (#311). The run takes in a held value that overlaps it, and a secret
+    # shorter than 4 characters that is a word but for the run, that overlaps it or is beside it
+    # (as removing one after another finds it beside the marker); then again, with the run they
+    # make.
+    held = [
+        re.compile(re.escape(form), re.IGNORECASE)
+        for value_held in held_values()
+        for form in value_forms(value_held)
+        if form
     ]
+    short = [
+        (
+            re.compile(re.escape(secret), re.IGNORECASE),
+            re.compile(_secret_start(secret), re.IGNORECASE),
+            re.compile(re.escape(secret) + _secret_end(secret), re.IGNORECASE),
+            not secret.isdigit(),
+        )
+        for secret in secrets
+        if len(secret) < 4
+    ]
+    run = _merged(spans)
+    while True:
+        starts = [start for start, _ in run]
+        added = [
+            span for form in held for span in _found(value, form) if _overlaps(run, starts, *span)
+        ]
+        for literal, as_start, as_end, nick in short:
+            for start, end in _found(value, literal):
+                digits = len(value) - len(value[end:].lstrip("0123456789")) if nick else end
+                before = _within(run, starts, start, starting=True)
+                after = _within(run, starts, end) or _within(run, starts, digits)
+                if not (before or after or _overlaps(run, starts, start, end)):
+                    continue
+                if (before or as_start.match(value, start)) and (
+                    after or as_end.match(value, start)
+                ):
+                    added.append((start, end))
+        joined = _merged([*run, *added])
+        if joined == run:
+            break
+        run = joined
     pieces = []
     shown = 0
-    for start, end in _merged([*merged, *glued]):
+    for start, end in run:
         pieces += [value[shown:start], REDACTED]
         shown = end
     return "".join(pieces) + value[shown:]
 
 
-def _found(value: str, pattern: re.Pattern[str]) -> Iterator[tuple[int, int]]:
-    """Each match of ``pattern`` in ``value``, overlapping ones too."""
-    for match in re.finditer(rf"(?=({pattern.pattern}))", value, flags=re.IGNORECASE):
-        yield match.start(), match.end(1)
+def _within(
+    run: list[tuple[int, int]], starts: list[int], at: int, *, starting: bool = False
+) -> bool:
+    """Whether a value that ends at ``at`` (or, ``starting``, starts there) has one of ``run`` on
+    that side: ``at`` from its start to its end (or after its start and not after its end)."""
+    index = (bisect_left(starts, at) if starting else bisect_right(starts, at)) - 1
+    return index >= 0 and run[index][1] >= at
 
 
-def _secret_spans(value: str, patterns: Sequence[re.Pattern[str]]) -> list[tuple[int, int]]:
-    return [span for pattern in patterns for span in _found(value, pattern)]
-
-
-def _cut(spans: Iterable[tuple[int, int]]) -> bool:
-    """Whether one of ``spans`` starts inside another and ends past it."""
-    reach = -1
-    for start, end in sorted(spans, key=lambda span: (span[0], -span[1])):
-        if start < reach < end:
-            return True
-        reach = max(reach, end)
-    return False
-
-
-def _cut_by_order(value: str, secrets: list[str], overlapping: Sequence[re.Pattern[str]]) -> bool:
-    """Whether, in the text _scrub reads, a secret overlaps another (see _masked_as_one)."""
-    text = clean_text(scrub_held(value, also=overlapping, note=False)).replace(HELD_MARK, REDACTED)
-    patterns = [_secret_pattern(secret.replace(HELD_MARK, REDACTED)) for secret in secrets]
-    return _cut(_secret_spans(text, patterns))
+def _overlaps(run: list[tuple[int, int]], starts: list[int], start: int, end: int) -> bool:
+    """Whether ``start`` to ``end`` overlaps one of ``run`` (``starts`` their starts)."""
+    index = bisect_left(starts, end) - 1
+    return index >= 0 and run[index][1] > start
 
 
 def _merged(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -344,25 +431,131 @@ def _error(field: str, value: str, secrets: list[str]) -> str | None:
     # bounds this one too. It is never given itself, as it shows the form; the whole error is
     # masked instead (#134).
     masked: str | None = fence(KIND, field, REDACTED, max_length=MESSAGE_LENGTH)
-    return held_bounded(
-        lambda: _error_marked(field, value, secrets),
-        masked,
-        shows=lambda error, bound: _shows_other(error, bound, field, [*held_values(), *secrets]),
-    )
+
+    def shows(error: str | None, bound: str | None) -> bool:
+        return _shows_other(error, bound, field, [*held_values(), *secrets])
+
+    def made(order: Mapping[str, int] | None = None) -> str | None:
+        return held_bounded(
+            lambda: _error_marked(field, value, secrets, order), masked, shows=shows
+        )
+
+    orders = _orders(value, secrets)
+    if orders is None:
+        return masked
+    if not orders:
+        return made()
+    # Where secrets overlap, or the order of two of the same length may matter, the error the
+    # steps before #311 gave depended on their order (#311). This one is given only where it shows
+    # nothing that one hides under any of the orders; else the whole error is. Each is read without
+    # noting a user name, and this one is read again, to be given, to note the names it shows
+    # (#300).
+    with unnoted():
+        error = made()
+        if any(shows(error, made(order)) for order in orders):
+            return masked
+    return made()
 
 
-def _error_marked(field: str, value: str, secrets: list[str]) -> str | None:
+def _found_as(secrets: Iterable[str]) -> set[str]:
     # Each secret also as it reads once a held value in it is marked, so it is still found whole;
     # not one that is only marks, which the held values already cover and a host name may hold.
     # A secret read, not returned: a user name found in it is not noted as shown (#300).
+    secrets = list(secrets)
     as_marked = (scrub_held(s, note=False) for s in secrets)
-    found_as = {*secrets, *(m for m in as_marked if m.replace(HELD_MARK, "").strip())}
-    # Longest first, and of the same length in a fixed order, not the set's (#311).
-    ordered = sorted(found_as, key=lambda s: (-len(s), s))
+    return {*secrets, *(m for m in as_marked if m.replace(HELD_MARK, "").strip())}
+
+
+def _error_marked(
+    field: str, value: str, secrets: list[str], order: Mapping[str, int] | None = None
+) -> str | None:
+    found_as = _found_as(secrets)
+    # Longest first, and of the same length in a fixed order, not the set's (#311); or, for the
+    # error the steps before #311 give under one order (see _orders), in that order, with them.
+    if order is None:
+        ordered = sorted(found_as, key=lambda s: (-len(s), s))
+    else:
+        ordered = sorted(found_as, key=lambda s: (-len(s), order.get(s, len(order)), s))
     # A secret that overlaps a held value is removed with it, in one piece, as the held values
     # are removed first and would otherwise leave the secret's other part (#134).
     overlapping = [_secret_pattern(s) for s in ordered if HELD_MARK not in s]
-    return _error_bounded(field, value, ordered, overlapping)
+    return _error_bounded(field, value, ordered, overlapping, one_run=order is None)
+
+
+# At most this many orders of the secrets of the same length are read (see _orders).
+_ORDERS: Final = 24
+
+
+def _orders(value: str, secrets: list[str]) -> list[dict[str, int]] | None:
+    """The orders of the secrets that _error bounds its error by, each a rank for those of the
+    same length whose order may matter (see _may_matter): none where no secrets overlap and the
+    order of none matters, as the steps before #311 then give this error in every order; one,
+    with no rank, where they overlap but the order of none matters; None where there are more
+    than _ORDERS, or more than _SPANS occurrences of secrets that overlap."""
+    found_as = _found_as(secrets)
+    forms = [s.replace(HELD_MARK, REDACTED) for s in found_as]
+    lengths = Counter(len(s) for s in found_as)
+    tied = sorted(s for s in found_as if lengths[len(s)] > 1)
+    raw = _joined(frozenset(secrets))
+    if not any(map(_touches_mark, tied)) and raw is None and _joined(frozenset(forms)) is None:
+        return []
+    ordered = sorted(found_as, key=lambda s: (-len(s), s))
+    overlapping = [_secret_pattern(s) for s in ordered if HELD_MARK not in s]
+    plain = clean_text(value)
+    text = clean_text(scrub_held(value, also=overlapping, note=False)).replace(HELD_MARK, REDACTED)
+    # The secrets as the text they are removed from reads them, and as written in the raw text,
+    # where the values held f2c9936 found fewer forms of may leave them overlapping (#134).
+    spans = _cut_spans(text, forms, [_secret_pattern(f) for f in forms])
+    if spans is not None and len(spans) == 1:
+        return None
+    cut = spans is not None or (raw is not None and raw.search(plain) is not None)
+    found: dict[int, list[str]] = {}
+    for secret in tied:
+        if _may_matter(secret, text, plain, cut=cut):
+            found.setdefault(len(secret), []).append(secret)
+    groups = [group for group in found.values() if len(group) > 1]
+    if not cut and not groups:
+        return []
+    if math.prod(math.factorial(len(group)) for group in groups) > _ORDERS:
+        return None
+    return [
+        {secret: at for group in choice for at, secret in enumerate(group)}
+        for choice in itertools.product(*(itertools.permutations(group) for group in groups))
+    ]
+
+
+def _may_matter(secret: str, text: str, plain: str, *, cut: bool) -> bool:
+    """Whether the order ``secret`` is removed in, among those of its length, may matter: it may
+    be found across a marker or a held value's mark (see _touches_mark), or secrets overlap
+    (``cut``) and it is in ``text`` (the held values marked) or ``plain``, in any case. Secrets of
+    the same length that overlap none and touch no mark are each found whole in any order."""
+    if _touches_mark(secret):
+        return True
+    if not cut:
+        return False
+    form = secret.replace(HELD_MARK, REDACTED)
+    return bool(
+        re.search(re.escape(form), text, re.IGNORECASE)
+        or re.search(re.escape(secret), plain, re.IGNORECASE)
+    )
+
+
+def _touches_mark(secret: str) -> bool:
+    """Whether ``secret`` may be found across the marker or a held value's mark, which the steps
+    that remove the secrets write: it has a bracket, is inside one, holds the mark, or starts
+    with the mark's end or ends with its start."""
+    low = secret.lower()
+    return (
+        "[" in low
+        or "]" in low
+        or low in REDACTED.lower()
+        or low in HELD_MARK
+        or HELD_MARK in low
+        or any(
+            low.endswith(HELD_MARK[:size]) or low.startswith(HELD_MARK[size:])
+            for size in range(1, len(HELD_MARK))
+        )
+    )
 
 
 def _shows_other(error: str | None, bound: str | None, field: str, values: list[str]) -> bool:
@@ -374,9 +567,18 @@ def _shows_other(error: str | None, bound: str | None, field: str, values: list[
 
 
 def _error_bounded(
-    field: str, value: str, secrets: list[str], overlapping: Sequence[re.Pattern[str]] = ()
+    field: str,
+    value: str,
+    secrets: list[str],
+    overlapping: Sequence[re.Pattern[str]] = (),
+    *,
+    one_run: bool = True,
 ) -> str | None:
-    found = _error_read_whole(field, value, secrets, overlapping)
+    found, cut = _error_read_whole(field, value, secrets, overlapping, one_run=one_run)
+    if cut:
+        # Secrets overlap, and this error masks them as one run: _error bounds it by what the
+        # steps before #311 give under each order of them (#311).
+        return found
     # Then what f2c9936 gave for the same text is the bound. The mark lets the passes read a run
     # whole, which masks more, but a run can carry a key or a value past the limit of a pattern
     # that masked it then, and a short held value glued in one was hidden by a pass the run no
@@ -391,18 +593,8 @@ def _error_bounded(
     if not overlapping:
         return exact
     before = _error_as_before(field, value, secrets, overlapping)
-    if _looser(before, exact, field, values):
-        return _whole(field)
-    # Where secrets overlap one another, f2c9936 removed them one after another and left a part
-    # of one (and with it a password before an "@" unmasked), which part depending on their
-    # order, where this error masks them as one run: its error is then given only where it shows
-    # nothing this one hid, else the whole error is masked, so no order shows more (#311).
-    if _cut_by_order(value, secrets, overlapping) and _looser(before, found, field, values):
-        return _whole(field)
-    return before
-
-
-def _whole(field: str) -> str | None:
+    if not _looser(before, exact, field, values):
+        return before
     return fence(KIND, field, REDACTED, max_length=MESSAGE_LENGTH)
 
 
@@ -422,26 +614,34 @@ def _unfenced(error: str | None, field: str) -> str:
 
 
 def _error_read_whole(
-    field: str, value: str, secrets: list[str], overlapping: Sequence[re.Pattern[str]] = ()
-) -> str | None:
+    field: str,
+    value: str,
+    secrets: list[str],
+    overlapping: Sequence[re.Pattern[str]] = (),
+    *,
+    one_run: bool = True,
+) -> tuple[str | None, bool]:
     # In this order: the credentials MCParr holds, with any secret that overlaps one, before
     # anything changes the text; invisible characters out, so none can split a secret; each
     # secret out of the raw text, whole, whatever its shape (a proxy URL); then the redactor (held
     # values again, as cleaned), so an address or a URL is masked whole before a host name in it
     # is; then the local part of an address at a secret, on text the redactor has cut to its
     # limit, with the "@" and the marker left for message() to read again (a value after "=");
-    # then what still looks like a host name.
-    scrubbed = _scrub(clean_text(scrub_held(value, also=overlapping)), secrets)
+    # then what still looks like a host name. Whether secrets that overlap were masked as one run
+    # (see _scrub) is returned with the error.
+    scrubbed, cut = _scrub(
+        clean_text(scrub_held(value, also=overlapping)), secrets, one_run=one_run
+    )
     had_mark = HELD_MARK in scrubbed
     text = redact(scrubbed, keep_marks=True)
     text = _LOCAL_PART.sub(_LOCAL_PART_MASK, text)
     text = _LOCAL_PART_ENCODED.sub(_LOCAL_PART_ENCODED_MASK, text)
     if not had_mark:
-        return message(KIND, field, _HOST.sub(REDACTED_HOST, text))
+        return message(KIND, field, _HOST.sub(REDACTED_HOST, text)), cut
     # message() redacts again, which turns the held values' marks into the marker, with the passes
     # for a mark even where the pass above masked every one with the run around it (#212).
     with marked():
-        return message(KIND, field, _held_beside_marks(_HOST_MARKED.sub(REDACTED_HOST, text)))
+        return message(KIND, field, _held_beside_marks(_HOST_MARKED.sub(REDACTED_HOST, text))), cut
 
 
 def _error_as_before(

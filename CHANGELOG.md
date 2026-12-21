@@ -291,13 +291,22 @@ heading to the next, as the notes of that version's GitHub Release.
   order that for values of the same length came from a Python set and so changed with the hash
   seed from one process to the next. Which part of one value showed changed between runs, and with
   it whether a password before an `@` was masked. Values of the same length are now taken out in a
-  fixed order, and where values overlap, every occurrence of each, with a held value glued to one,
-  is masked as one run. Where the check against 0.4.1 would then give 0.4.1's error, that error is
-  given only if it shows no word or character this one hides; otherwise the whole error is masked.
-  In 3,000 generated errors with overlapping values, each run under 8 seeds, no error showed the
-  password or any form of a network or held value, and the output was the same under every seed;
-  the whole error was masked for about half of those with a password before the `@` and for none
-  of the others. Errors with no overlapping values are masked exactly as before
+  fixed order. Where one value starts inside another and ends past it, every occurrence of the
+  values, with a held value or a short value glued to them, is masked as one run. The error is then
+  checked against the one the earlier steps give under each order of the same-length values whose
+  order could matter, and if it shows a character or a piece of text any of those hides, the whole
+  error is masked. So is an error with more than 24 such orders, or more than 1,000 occurrences of
+  values that overlap, which keeps the time linear in the error's length. In 3,000 generated errors
+  with overlapping values, each run under 8 seeds, the output was the same under every seed (it
+  differed in 2,387 before), and none showed the password (it showed in 4,763 of the 24,000 runs
+  before) or a form of a network or held value (800 before). In a second set of 4,800 errors with
+  overlapping values, run under 6 seeds, no error showed a character or a piece of text the earlier
+  steps hid with the same seed. The cost is more errors masked whole: 161 of the 4,800 against 24
+  before, by template 82 of 700 plain errors (22 before), 31 of 689 URLs (1), 25 of 667 proxy
+  addresses (none), 23 of 667 with a password before the `@` (1), and none of the dial, IRC or SASL
+  errors. Most of the 137 new ones are IPv6 addresses two values each cover part of, where the
+  earlier steps showed a different part in each order. Errors with no overlapping values are masked
+  exactly as before: 15,000 generated errors gave the same output, byte for byte, under each seed
   ([#311](https://github.com/dadcoachengineer/mcparr/issues/311)).
 
 ## 0.4.2

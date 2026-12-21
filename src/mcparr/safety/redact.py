@@ -1130,6 +1130,18 @@ def hold_for_process(held: HeldSecrets) -> None:
 
 
 @contextmanager
+def unnoted() -> Iterator[None]:
+    """Within this block, no user name the values held find is noted: for text a kind reads only
+    to compare with, and does not give (#311)."""
+    held = _HELD.get()
+    if held is None:
+        yield
+        return
+    with _noting(held):
+        yield
+
+
+@contextmanager
 def holding_also(values: Iterable[str]) -> Iterator[None]:
     """Within this block, ``values`` are held as well as the process's own (#134): credentials
     typed into the interface's Test, sent before they are saved and so before they are held."""
