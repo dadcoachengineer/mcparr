@@ -45,23 +45,34 @@ from pydantic import BaseModel, ConfigDict, Field
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
+    MESSAGE_LENGTH,
     InstanceInput,
     Paged,
     PagedInput,
     as_dict,
     as_list,
+    bounded_text,
     choose_instance,
     flag,
     get_json,
     message,
     text,
+    unfenced,
     when,
     whole,
     word,
 )
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
-from mcparr.safety.redact import cut_held, held_margin, trim_held
+from mcparr.safety.fence import fence
+from mcparr.safety.redact import (
+    REDACTED,
+    cut_held,
+    held_bounded,
+    held_margin,
+    shows_other,
+    trim_held,
+)
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "docker"
@@ -357,6 +368,15 @@ def _when(value: object) -> str | None:
     return None if found is None or found.startswith("0001-") else found
 
 
+def _health_message(value: object) -> str | None:
+    """A check's output as returned, bounded from Docker's text to the message, the trim at
+    Docker's cut included (#134)."""
+    field = "health.output"
+    return bounded_text(
+        KIND, field, lambda: message(KIND, field, _health_output(value)), MESSAGE_LENGTH
+    )
+
+
 def _health_output(value: object) -> object:
     """A check's output; if Docker cut it, without a held value's first part at the cut."""
     if not isinstance(value, str) or not value.endswith("..."):
@@ -373,7 +393,7 @@ def _health(value: object) -> tuple[str | None, int | None, list[HealthCheck]]:
         HealthCheck(
             end=_when(entry.get("End")),
             exit_code=whole(entry.get("ExitCode")),
-            output=message(KIND, "health.output", _health_output(entry.get("Output"))),
+            output=_health_message(entry.get("Output")),
         )
         for entry in _items(value.get("Log"))[-MAX_HEALTH_LOG:]
         if isinstance(entry, dict)
@@ -522,7 +542,19 @@ def _decoded(raw: bytes) -> str:
 
 def _line(stream: Stream | None, raw: bytes, *, first: bool = False) -> LogLine:
     """A line of ``<RFC 3339 time> <text>``, as Docker writes it with timestamps. The first line
-    of each stream may go on from a line split before it: a held value's end is removed from it."""
+    of each stream may go on from a line split before it: a held value's end is removed from it.
+    Bounded from the bytes to the line given, the cut and the split at the time included (#134)."""
+    masked = LogLine(time=None, stream=stream, text=fence(KIND, "log.line", REDACTED))
+    return held_bounded(
+        lambda: _line_read(stream, raw, first=first),
+        masked,
+        shows=lambda line, before: shows_other(
+            f"{line.time} {unfenced(line.text)}", f"{before.time} {unfenced(before.text)}"
+        ),
+    )
+
+
+def _line_read(stream: Stream | None, raw: bytes, *, first: bool) -> LogLine:
     decoded = _decoded(raw)
     stamp, _, rest = decoded.partition(" ")
     moment = when(stamp)

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import unicodedata
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -19,8 +20,8 @@ from pydantic import Field
 
 from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.rules import ArgValue, Scalar
-from mcparr.safety.fence import fence, one_line
-from mcparr.safety.redact import redact
+from mcparr.safety.fence import FENCE_CLOSE, fence, one_line
+from mcparr.safety.redact import REDACTED, held_bounded, redact, shows_other
 from mcparr.tools.registry import ToolContext, ToolError, ToolInput, ToolOutput
 
 DEFAULT_LIMIT: Final = 50
@@ -167,9 +168,38 @@ def text(service: str, field: str, value: object, *, max_length: int = 300) -> s
     if not isinstance(value, str) or value == "":
         return None
     # Redacted as one line, as the fence shows it: a line break the fence turns into a space must
-    # not hide a secret's shape or a held value from the redactor (#167).
-    return fence(service, field, redact(one_line(value)), max_length=max_length)
+    # not hide a secret's shape or a held value from the redactor (#167). Bounded as fenced, after
+    # the cut to length (#134).
+    return bounded_text(
+        service,
+        field,
+        lambda: fence(service, field, redact(one_line(value)), max_length=max_length),
+        max_length,
+    )
 
+
+def bounded_text(
+    service: str, field: str, make: Callable[[], str | None], max_length: int = 300
+) -> str | None:
+    """``make()``, a kind's fenced text, bounded by the same with only the held forms f2c9936
+    held, from what the kind read to the text it gives, any cut included; where it shows more,
+    the fence holds the marker alone (see :func:`mcparr.safety.redact.bounded`) (#134)."""
+    masked: str | None = fence(service, field, REDACTED, max_length=max_length)
+    return held_bounded(
+        make, masked, shows=lambda shown, before: shows_other(unfenced(shown), unfenced(before))
+    )
+
+
+def unfenced(fenced: str | None) -> str:
+    """The text inside a fence (see :func:`mcparr.safety.fence.fence`), whose markup is MCParr's
+    own; "" for None."""
+    if fenced is None:
+        return ""
+    return _FENCE_OPEN.sub("", fenced, count=1).removesuffix(FENCE_CLOSE)
+
+
+# A fence's opening markup, as fence() writes it.
+_FENCE_OPEN: Final = re.compile(r"<<untrusted:[a-z0-9_.]*>>")
 
 # The most of a message() that is shown.
 MESSAGE_LENGTH: Final = 500

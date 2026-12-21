@@ -142,9 +142,14 @@ heading to the next, as the notes of that version's GitHub Release.
   (the passes for text with no mark, or 0.4.1's own). So every word, and every character outside
   markers and whitespace, in the redactor's output and in an autobrr error appears at least as
   many times in what 0.4.1 gave for the same text, before any length cut a kind makes after
-  redacting. Each of MCParr's own markers (`[REDACTED]`, `[REDACTED-URL]`, `[REDACTED-EMAIL]`,
-  `[REDACTED-IP]` and `[REDACTED-HOST]`) and each held value's mark is read as whitespace (any
-  Unicode whitespace); a marker the app wrote itself is not
+  redacting. A held value found in a form 0.4.1 did not hold, or across a hidden character at a
+  cut, is the one exception for words: its mark can split a word 0.4.1 showed whole, the value in
+  it, into words 0.4.1 did not show on their own. Such output still shows no character more times
+  than 0.4.1's, and no run between whitespace and markers that 0.4.1's output does not hold
+  ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)). Each of MCParr's own markers
+  (`[REDACTED]`, `[REDACTED-URL]`, `[REDACTED-EMAIL]`, `[REDACTED-IP]` and `[REDACTED-HOST]`)
+  and each held value's mark is read as whitespace (any Unicode whitespace); a marker the app
+  wrote itself is not
   ([#296](https://github.com/dadcoachengineer/mcparr/issues/296)). A word is a run of characters
   between whitespace, less any of `` /:@.,;()[]<>"'=-?`{} `` at its ends, and every word left with
   any character counts, at any length (`$$!!*~` and `+` too). A character is any one that is not
@@ -155,7 +160,10 @@ heading to the next, as the notes of that version's GitHub Release.
   or percent-decoded (a value under 4 characters counts only as a word). Giving 0.4.1's output
   costs only the extra masking, never what 0.4.1 hid. A kind that cuts the redacted text to a
   length can keep words and characters that 0.4.1's cut dropped, since the new text can be
-  shorter; each is one 0.4.1's redactor showed. In generated text, 0.4.1's output is given for
+  shorter; each is one 0.4.1's redactor showed. A list result cut to fit the 256 KiB limit
+  ([#106](https://github.com/dadcoachengineer/mcparr/issues/106)) can likewise keep items that
+  0.4.1's cut dropped, since its items can be shorter; each item shows no more than 0.4.1's for
+  the same item. In generated text, 0.4.1's output is given for
   about 5% of autobrr errors built like real ones, and for 0% to about 24% of other autobrr
   errors, depending on the corpus (attack-shaped, fuzzed, log-like, Unicode, token-built and
   adversarial). On the mark path the passes for text with no mark are given for up to about 12% of
@@ -175,6 +183,50 @@ heading to the next, as the notes of that version's GitHub Release.
   masks a little more in any error, with a held value or not (`u_1@` in
   `SASL u_1@ops@example.com failed`, which 0.4.1 showed)
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
+- **Held values are found in more encodings:** besides the forms held before, each value MCParr
+  holds is also removed as Go, .NET and JavaScript write it: Go's JSON escapes for `<`, `>` and
+  `&`, .NET's JSON escapes (`\u00E9`, `\u002B`), percent-encoding in lower-case hex (.NET's
+  `HttpUtility.UrlEncode`), Go's `url.PathEscape`, `encodeURIComponent` and .NET's `UrlEncode`,
+  percent-encoded twice, the quote entities of Python, Go and .NET (`&quot;`, `&#34;`, `&#39;`),
+  .NET's `&#233;` for a character from 160 to 255, and Unicode's composed and decomposed forms.
+  Where the mark of such a form, glued to the text beside it, would keep a pass from masking what
+  the same text with 0.4.1's forms alone has masked (a hex run, an address, a token, an autobrr
+  network value), or a step after the mark (a Tdarr path's split at its last separator, a cut,
+  a trim) would show more, the whole output is masked instead. Each output is checked as it is
+  returned or kept, against the same steps with 0.4.1's forms alone: a kind's text and messages,
+  a Tdarr file name, a kept file name as its text shows it, a report error, job report and frame
+  count, a Docker log line and health output, an autobrr error, a tool's error result, the
+  client, tool and instance names and the arguments of an Activity entry, and MCParr's own log.
+  A Tdarr job takes no less of a result's room for report lines than with 0.4.1's forms alone,
+  and autobrr's errors are read in a worker thread. A user name in an output masked this way is
+  not noted ([#300](https://github.com/dadcoachengineer/mcparr/issues/300)).
+  The `Authorization: Basic` credentials MCParr sends each Calibre-Web and Uptime Kuma instance of
+  the running configuration are held too, not yet a Test's unsaved values or an old value
+  ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)).
+- **Held values are found faster:** a text is searched only for the values whose longest run of
+  letters and digits it holds, so 180 held values cost little more than the one a line holds (a
+  set of Tdarr report lines that each hold one value took 25 times as long before), and a long
+  run of the character a value is made of is masked in one pass
+  ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)).
+- **A cut leaves no part of a held value with a hidden character in it:** where MCParr cuts or
+  trims service text before the redactor (Docker log lines, Tdarr report lines), a held value is
+  found with the characters a fence removes taken out too, so a zero-width character inside one no
+  longer leaves its first part at the cut
+  ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)).
+- **An autobrr network value that overlaps a held value is masked whole:** a nick whose end runs
+  into a held value (`irc-nick` before `fakeuser01`), in any case, no longer leaves its first part.
+  Where the error 0.4.1's passes give is the one returned, it masks the overlap too, unless that
+  would show something 0.4.1's error hid; then the whole error is masked
+  ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)).
+- **A user name found in other text is named in a health warning:** when MCParr finds and masks an
+  instance's user name in text it returns or logs (a container's or an image's name, a log line),
+  the instance gets a health warning that names it, never the value, until the next reload. In a
+  Tdarr report line or path, a user name, or a held value beside it, holding `/`, `\`, a quote, a
+  bracket, a space or a JSON escape can be missed or noted from a part left out, and so can one
+  beside a held value that changes the line's structure; rarely, the warning is given for a name
+  only in a part left out. A user name used for nothing else keeps that text readable; see
+  docs/services.md
+  ([#300](https://github.com/dadcoachengineer/mcparr/issues/300)).
 - **A JSON Web Token right after a held value is masked whole:** with the run the value ends, as
   the token pass masked it; the token's payload and signature showed before. Like each fix here,
   it applies where the check above allows: a token glued to what follows it, as in

@@ -197,8 +197,16 @@ Each must be proven by a test.
   never written down, so a restart ends its hold and a `--stdio` process on the same data directory
   never holds it; a reload keeps it unless the reload turns old values off or an instance then has
   the value; MCParr's own log stops removing it at the first tool call or reload after its time
-  ends), is removed as itself, whatever its shape: as is, JSON-escaped, percent-encoded and
-  markup-escaped, from every result, error and Activity entry and from each record of MCParr's own
+  ends), is removed as itself, whatever its shape: as is, in Unicode's composed and decomposed
+  forms, JSON-escaped (as Python, Go and .NET write JSON), percent-encoded (as Python, Go,
+  JavaScript and .NET do, in either case of hex, and twice) and markup-escaped (as the fence,
+  Python, Go and .NET do), and the base64 credentials of the `Authorization: Basic` header MCParr
+  sends each instance of the running configuration (not yet a Test's unsaved values or an old
+  value; #134; where marking a form 0.4.1 did not hold, or a step after the mark such as a
+  path's split, a cut or a trim, would leave text that the same output with 0.4.1's forms alone
+  keeps masked, the whole output is masked instead, each output checked as it is returned or
+  kept, an Activity entry's names and arguments included), from every
+  result, error and Activity entry and from each record of MCParr's own
   log, written in a tool call or not (#134): its message and its exception and stack text, while the
   time, level and logger name, set by the code that logs and never text from a service, are written
   as they are (#195);
@@ -208,6 +216,12 @@ Each must be proven by a test.
   An instance that holds a value shorter than 5 characters (a 4-digit PIN, say), now or as an old
   value still held, gets a health warning that names it, never the value (#134); so does an
   instance, saved or not, that a Test used such a value for, until that value's hold ends (#281).
+  An instance whose user name MCParr finds and masks in text it returns or logs gets a health
+  warning that names it, never the value, until the next reload (#300). In a Tdarr report line or
+  path, a user name, or a held value beside it, holding `/`, `\`, a quote, a bracket, a space or a
+  JSON escape can be missed, or noted from a part left out, and so can one beside a held value
+  that changes the line's structure; rarely, the warning is given for a name only in a part left
+  out.
   Where MCParr cuts service text before the redactor runs, a held value the cut would split is
   removed whole; where it rewrites service text first (a path shortened to its last part,
   invisible characters removed), held values are removed before it.
@@ -235,9 +249,8 @@ Each must be proven by a test.
   characters a fence removes taken out, each value also in the form such cleaning gives it, all at
   once and overlapping ones together; and those characters are removed before any shape is
   matched. So neither such a character nor a line break hides a secret's shape or a held value, or
-  a part of one (#167). At a cut, a held value is found as written only, so one with such a
-  character inside it can leave a part at the cut (tracked in #134). A result that is no longer
-  valid once cleaned is not returned.
+  a part of one (#167), at a cut too (#134). A result that is no longer valid once cleaned is not
+  returned.
   Errors carry the service, instance and HTTP status, never the URL.
 - R5. **Untrusted text is data.** Every free-text value from a service (titles, release names, torrent
   names, announces, log lines) is fenced as `<<untrusted:SERVICE.FIELD>>…<</>>`, its own angle brackets
@@ -271,7 +284,7 @@ Pages:
 | Settings, General | Bind address, port and URL base (these three apply at the next restart), the allowed Host names and Origins (section 8), the login, the HTTP transport (on or off) and its bearer token, log level, retention of activity (default 30 days) and of application-log records (default 14 days), and how long a changed credential's old value is still removed from answers (default 30 days). |
 | Settings, Logging | Log export destinations (section 8): add, edit, switch off, and a Test button that sends one test message. |
 | Settings, UI | Theme (dark, light, follow the system), date and time formats. |
-| System, Status | Version, runtime, data directory, and health messages (an unreachable instance, a credential the app rejects, a tool switched on whose instance is missing, a credential value short enough to mask ordinary words, a server process that isn't the MCParr release installed on disk). |
+| System, Status | Version, runtime, data directory, and health messages (an unreachable instance, a credential the app rejects, a tool switched on whose instance is missing, a credential value short enough to mask ordinary words, a user name found in text MCParr returned or logged, a server process that isn't the MCParr release installed on disk). |
 | System, Logs | MCParr's own log in a table with a level filter, and its rotated log files to view or download. |
 
 Rules for the interface (each proven by a test):
