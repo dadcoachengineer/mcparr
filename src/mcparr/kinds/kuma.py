@@ -248,10 +248,11 @@ def _url_literals(url: str, depth: int = 0) -> Iterator[masker.Literal]:
     declared: one ``@`` may be the password's own, or the path's or the query's. A parameter is
     read anywhere after the scheme, in the query, the fragment (``#token=``) or the path, split at
     ``&``, ``;``, ``?`` and ``#``. Its value is not declared if it is shorter than 4 characters
-    or ``true``, ``false``, ``none``, ``null``, ``yes``, ``no`` or ``health``, in any case. A
-    parameter's value that is itself a URL, as written or decoded, is read the same way, to 4
-    deep. A value with a percent escape past ASCII is decoded as UTF-8 and as Latin-1, and a
-    decoding that is no text (U+FFFD in it) is not declared."""
+    or ``true``, ``false``, ``none``, ``null``, ``yes``, ``no`` or ``health``, in any case,
+    counting no default-ignorable character. A parameter's value that is itself a URL, as
+    written or decoded, is read the same way, to 4 deep. A value with a percent escape past
+    ASCII is decoded as UTF-8 and as Latin-1, and a
+    decoding that is no text (invalid UTF-8) is not declared."""
     _, scheme, rest = url.partition("://")
     if not scheme:
         return
@@ -270,7 +271,9 @@ def _url_literals(url: str, depth: int = 0) -> Iterator[masker.Literal]:
                 yield from _url_literals(nested, depth + 1)
         if not is_credential_name(unquote_plus(name)):
             continue
-        decoded = unquote_plus(raw)
+        # Its length, and what it reads as, are of the value without the characters masked as
+        # not there: "%C2%ADhealth" is "health".
+        decoded = "".join(c for c in unquote_plus(raw) if not masker.ignorable(c))
         if len(decoded) < _SECRET_FROM or decoded.casefold() in _NOT_A_SECRET:
             continue
         for value in readings:
@@ -283,11 +286,15 @@ _PAST_ASCII: Final = re.compile(r"%[89A-Fa-f][0-9A-Fa-f]")
 
 def _readings(raw: str, unquoted: Callable[..., str]) -> list[str]:
     """``raw`` as written and decoded: as UTF-8, and as Latin-1 too where it has an escape past
-    ASCII. A decoding with U+FFFD in it, a byte no character was read from, is left out."""
-    read = [unquoted(raw)]
-    if _PAST_ASCII.search(raw):
-        read.append(unquoted(raw, encoding="latin-1"))
-    return list(dict.fromkeys([raw, *(r for r in read if "\ufffd" not in r)]))
+    ASCII. A decoding that is no text (a byte no character reads from) is left out; a U+FFFD
+    that is written, or escaped as valid UTF-8, is a character of the secret and stays."""
+    read: list[str] = []
+    for encoding in ("utf-8", "latin-1") if _PAST_ASCII.search(raw) else ("utf-8",):
+        try:
+            read.append(unquoted(raw, encoding=encoding, errors="strict"))
+        except UnicodeDecodeError:
+            continue
+    return list(dict.fromkeys([raw, *read]))
 
 
 def _declared(samples: list[Sample]) -> masker.Declared:

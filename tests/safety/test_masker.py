@@ -286,6 +286,18 @@ def test_strict_mode_masks_the_whole_text_where_redact_gives_older_output(
     assert name(value, Declared()) == fence("kuma", "monitor.name", REDACTED)
 
 
+def test_invisible_characters_count_for_no_length() -> None:
+    # Three zero-width spaces and "ab" are two characters long, so "ab" is a short value: masked
+    # as a whole word, never inside one.
+    value = "\u200b\u200b\u200bab"
+    declared = Declared((Literal(value, C),))
+    assert mask("cabal ab abc", declared) == f"cabal {REDACTED} abc"
+    assert mask(f"cabal {value} abc", declared) == f"cabal {REDACTED} abc"
+    # With four characters it is a long credential: masked inside a word.
+    long = Declared((Literal("\u200b\u200b\u200babcd", C),))
+    assert mask("xabcdx", long) == f"x{REDACTED}x"
+
+
 def test_a_long_text_with_many_declared_values_is_masked_in_linear_time() -> None:
     # A megabyte of text that starts each value without ending it, a thousand declared values
     # and a held one: about 0.1 s, and 0.3 s measured for coverage, with room for a slow run.
@@ -299,14 +311,15 @@ def test_a_long_text_with_many_declared_values_is_masked_in_linear_time() -> Non
 
 
 def test_a_long_encoded_text_is_masked_in_linear_time() -> None:
-    # A megabyte with a percent escape, an HTML or JSON one, or a default-ignorable character in
-    # every word, so every view of the text is built, and a thousand declared values and a held
-    # one, written so at its start: about 0.35 s, and 0.6 s measured for coverage.
+    # A megabyte with a percent escape (UTF-8 and Latin-1), an HTML or JSON one, a "+", a
+    # default-ignorable character, and a character that case-folds to more than one ("ß", "ﬁ"),
+    # so every view of the text is built, and a thousand declared values and a held one, written
+    # so at its start: about 0.55 s, and 0.8 s measured for coverage, with branches.
     declared = Declared(tuple(Literal(f"fake-value-{i:04d}", C) for i in range(1000)))
     start = (
         "fake%2Dheld%2D0000 fake&#45;value&#x2d;0999 fake\\u002dvalue-0998 fake-\u200bvalue-0997 "
     )
-    words = "word%2D0 word&#45;1 word\\u002d2 word-\u200b3 "
+    words = "word%2D0 word&#45;1 word\\u002d2 word-\u200b3 stra\u00dfe%E9 \ufb01ne+x "
     value = start + words * (1_000_000 // len(words))
     with holding(HeldSecrets(["fake-held-0000"])):
         masked = within(1, lambda: mask(value, declared))

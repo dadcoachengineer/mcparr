@@ -473,6 +473,11 @@ _URL_SHAPES = [
     ("https://u:fake%E9pass-01@203.0.113.5/", ["fake\u00e9pass-01"]),
     ("https://host.example/?apikey=fake%E9key-0003", ["fake\u00e9key-0003"]),
     ("https://host.example/?token=fake%C3%A9tok-0004", ["fake\u00e9tok-0004"]),
+    # A secret that holds U+FFFD, escaped as valid UTF-8 or written, is read in UTF-8 too.
+    ("https://u:fake%EF%BF%BDpass-04@203.0.113.5/", ["fake\ufffdpass-04"]),
+    ("https://u:fake\ufffd%C3%A9pass-01@203.0.113.5/", ["fake\ufffd\u00e9pass-01"]),
+    ("https://host.example/?token=fake%EF%BF%BDtok-0015", ["fake\ufffdtok-0015"]),
+    ("https://host.example/?token=fake\ufffd%C3%A9tok-0016", ["fake\ufffd\u00e9tok-0016"]),
     # Either "@" may end the userinfo: the password up to each is declared.
     ("https://u:fake-pw@x/0030@203.0.113.5/", ["fake-pw@x/0030"]),
     ("https://u:fake-pw-0004@b\u00fccher.example/", ["fake-pw-0004"]),
@@ -494,8 +499,8 @@ _URL_SHAPES = [
 def test_each_password_a_url_may_hold_is_declared(url: str, secrets: list[str]) -> None:
     declared = {literal.value for literal in km._url_literals(url)}
     assert set(secrets) <= declared
-    # A decoding with a byte no character was read from is not declared.
-    assert not any("\ufffd" in value for value in declared)
+    # U+FFFD is declared only where a secret holds one: written, or escaped as valid UTF-8.
+    assert all(v in secrets or "\ufffd" in url for v in declared if "\ufffd" in v)
     assert all(literal.category is Category.CREDENTIAL for literal in km._url_literals(url))
 
 
@@ -511,6 +516,28 @@ async def test_each_password_a_url_may_hold_is_masked_in_a_name(
     assert [m.name for m in output.monitors] == [
         f"<<untrusted:kuma.monitor.name>>Check {masked} now<</>>"
     ]
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["https://u:fake%FFpass-05@203.0.113.5/", "https://host.example/?token=fake%C3tok-0017"],
+)
+def test_a_decoding_that_is_no_text_is_not_declared(url: str) -> None:
+    declared = {literal.value for literal in km._url_literals(url)}
+    assert declared
+    assert not any("\ufffd" in value for value in declared)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://host.example/?token=%C2%ADhealth",
+        "https://host.example/?token=\u200b\u200b\u200bab",
+        "https://host.example/?token=%E2%80%8Btrue",
+    ],
+)
+def test_a_parameter_s_value_is_judged_without_its_invisible_characters(url: str) -> None:
+    assert list(km._url_literals(url)) == []
 
 
 def test_a_url_nested_past_four_deep_is_not_read() -> None:

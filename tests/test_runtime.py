@@ -1,6 +1,7 @@
 """Loading the runtime (R6) and the origin binding rule (section 7)."""
 
 import dataclasses
+import json
 import os
 import time
 from collections.abc import Mapping
@@ -11,6 +12,7 @@ import yaml
 
 from mcparr.config import Config, ConfigError, KindSchema
 from mcparr.credentials import (
+    CREDENTIAL_FILE,
     MAX_RETIRED_PER_INSTANCE,
     CredentialError,
     CredentialFile,
@@ -47,6 +49,27 @@ def load(
     data_dir: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str], env: dict[str, str]
 ) -> Runtime:
     return load_runtime(data_dir, kinds=kinds, tools=tools, env=env, create_credentials=True)
+
+
+def test_an_old_value_listed_twice_once_as_a_user_name_is_not_a_held_user_name(
+    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    write_config(tmp_path, [arr("a", "http://192.0.2.10:8989", {"env": "A_KEY"})])
+    load(tmp_path, kinds, tools, {"A_KEY": FAKE})
+    path = tmp_path / CREDENTIAL_FILE
+    data = json.loads(path.read_text())
+    until = int(time.time()) + 86_400
+    data["retired"] = {
+        "a": [
+            {"value": "admin", "until": until, "user_name": True},
+            {"value": "admin", "until": until},
+            {"value": "fake-gone-user", "until": until, "user_name": True},
+        ]
+    }
+    path.write_text(json.dumps(data))
+    runtime = load(tmp_path, kinds, tools, {"A_KEY": FAKE})
+    assert runtime.held_user_names() == {"fake-gone-user"}
+    assert "admin" in runtime.held_values()
 
 
 def test_references_resolve_at_load(

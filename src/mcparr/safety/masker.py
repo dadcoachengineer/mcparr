@@ -45,6 +45,7 @@ text is masked instead: never an output that shows less of what a fix since mask
 
 from __future__ import annotations
 
+import codecs
 import html
 import json
 import re
@@ -255,7 +256,14 @@ def _edits(text: str, pattern: re.Pattern[str], decode: _Decoder) -> Iterator[_E
         done = end
 
 
-def _joined(decode: _Decoder) -> Callable[[re.Match[str]], str]:
+def _joined(decode: _Decoder) -> str | Callable[[re.Match[str]], str]:
+    """What stands for each escape in the text ``decode`` reads, made without its pieces where it
+    can be."""
+    if decode is _space:
+        return " "
+    if (fast := _TEXT.get(decode)) is not None:
+        return fast
+
     def joined(match: re.Match[str]) -> str:
         pieces = decode(match)
         return match.group(0) if pieces is None else "".join([chars for chars, _, _ in pieces])
@@ -322,6 +330,26 @@ def _latin_1(match: re.Match[str]) -> _Pieces:
     return [(chr(byte), at + 3 * i, at + 3 * i + 3) for i, byte in enumerate(data)]
 
 
+def _as_written(error: UnicodeError) -> tuple[str, int]:
+    """Where UTF-8 meets a byte that starts no character: its escape, kept."""
+    if not isinstance(error, UnicodeDecodeError):
+        raise error
+    return "".join([f"%{byte:02X}" for byte in error.object[error.start : error.end]]), error.end
+
+
+codecs.register_error("mcparr.escaped", _as_written)
+
+
+def _utf8_text(match: re.Match[str]) -> str:
+    """What :func:`_utf8` reads, as one string. An escape left as written is in capitals, which
+    no search of a decoded view tells from lowercase (it ignores case)."""
+    return bytes.fromhex(match.group(0).replace("%", "")).decode("utf-8", "mcparr.escaped")
+
+
+def _latin_1_text(match: re.Match[str]) -> str:
+    return bytes.fromhex(match.group(0).replace("%", "")).decode("latin-1")
+
+
 _PLUS: Final = re.compile(r"\+")
 
 
@@ -340,6 +368,19 @@ def _json(match: re.Match[str]) -> _Pieces:
     return [(json.loads(f'"{match.group(0)}"'), match.start(), match.end())]
 
 
+def _json_text(match: re.Match[str]) -> str:
+    found = match.group(0)
+    return chr(int(found[2:], 16)) if len(found) == 6 and found[1] == "u" else _json(match)[0][0]
+
+
+# What a decoder's escapes read as, where that is made without the span each came from.
+_TEXT: Final[dict[_Decoder, Callable[[re.Match[str]], str]]] = {
+    _utf8: _utf8_text,
+    _latin_1: _latin_1_text,
+    _json: _json_text,
+}
+
+
 # An HTML character reference: decimal or hex, any number of leading zeros, or named; with its
 # ";" or, as a browser reads some, without.
 _REFERENCE: Final = re.compile(
@@ -352,28 +393,42 @@ def _reference(match: re.Match[str]) -> _Pieces | None:
     return None if chars == match.group(0) else [(chars, match.start(), match.end())]
 
 
-def _views(text: str) -> Iterator[tuple[_View, bool]]:
-    """``text``, each decoded view of it, and each of those with the characters the masker reads
-    as not there taken out; each once, and with whether the redactor looks for a held value in
-    it."""
-    yielded: set[str] = set()
-    for view, main in _all_views(text):
-        if main or view.text not in yielded:
-            yielded.add(view.text)
-            yield view, main
+class _Read(NamedTuple):
+    """A view of a text, and which searches look in it: the exact ones (held user names, as the
+    redactor finds a held value) and the others (see :class:`_Group`)."""
+
+    view: _View
+    exact: bool
+    other: bool
+
+
+def _views(text: str) -> Iterator[_Read]:
+    """The views of ``text`` to search: ``text`` and the text with the characters a fence removes
+    taken out, which the exact searches read as the redactor does; and, for the others, each
+    decoded view of ``text``, folded where it holds a character whose case folds to more than one
+    character, and each of those with the characters the masker reads as not there taken out.
+    Each text is read once."""
+    seen: set[str] = set()
+    for read in _all_views(text):
+        if read.other:
+            if read.view.text in seen:
+                read = read._replace(other=False)
+            seen.add(read.view.text)
+        if read.exact or read.other:
+            yield read
 
 
 # A run of percent escapes holding a byte past ASCII, which UTF-8 and Latin-1 read differently.
 _PAST_ASCII: Final = re.compile(r"%[89A-Fa-f][0-9A-Fa-f]")
 
 
-def _all_views(text: str) -> Iterator[tuple[_View, bool]]:
+def _all_views(text: str) -> Iterator[_Read]:
+    plain = _View(text)
     # As the redactor looks for a held value: in the text, and in the text with only the
     # characters a fence removes taken out.
-    plain = _View(text)
-    yield plain, True
+    yield _Read(plain, True, False)
     if (fenced := _without(plain, removes)) is not None:
-        yield fenced, True
+        yield _Read(fenced, True, False)
     views = [plain]
     views += [v for p, read in _decoders(text) if (v := _decoded(plain, p, read)) is not None]
     # In a form, "+" is a space, read before the percent escapes are.
@@ -384,15 +439,16 @@ def _all_views(text: str) -> Iterator[tuple[_View, bool]]:
             for p, read in _decoders(text)
             if p is _PERCENT and (v := _decoded(spaced, p, read)) is not None
         ]
-    # Each view with each character whose case folds to more than one character folded: "ss"
-    # for "ß", "fi" for "ﬁ". A search that ignores case reads every other change of case. Only a
-    # credential is looked for in these (see _Group).
-    views += [folded for view in list(views) if (folded := _folded(view)) is not None]
     for view in views:
-        if view is not plain:
-            yield view, False
-        if (stripped := _without(view, ignorable)) is not None:
-            yield stripped, False
+        # Every other search ignores case, which reads each change of case but the one that
+        # changes a character's length ("ß" and "SS"): so it reads the view with each such
+        # character folded ("ss" for "ß", "fi" for "ﬁ"), as the forms of a value are (see
+        # _Group.add), and never the view as it stands.
+        folded = _folded(view)
+        read = folded or view
+        yield _Read(read, False, True)
+        if (stripped := _without(read, ignorable)) is not None:
+            yield _Read(stripped, False, True)
 
 
 def _fold(match: re.Match[str]) -> _Pieces:
@@ -402,11 +458,15 @@ def _fold(match: re.Match[str]) -> _Pieces:
 
 def _folded(view: _View) -> _View | None:
     """``view`` with each character whose case folds to more than one character folded; None if
-    it holds none."""
-    longer = "".join(sorted(c for c in set(view.text) if len(c.casefold()) > 1))
+    it holds none. Its text is made at C speed."""
+    longer = {c: c.casefold() for c in set(view.text) if len(c.casefold()) > 1}
     if not longer:
         return None
-    return _decoded(view, re.compile(f"[{re.escape(longer)}]+"), _fold)
+    pattern = re.compile(f"[{re.escape(''.join(sorted(longer)))}]+")
+    text = view.text
+    for char, folds in longer.items():
+        text = text.replace(char, folds)
+    return _View(text, _beneath(view), _edits(view.text, pattern, _fold))
 
 
 def _decoders(text: str) -> Iterator[tuple[re.Pattern[str], _Decoder]]:
@@ -496,12 +556,15 @@ class _Group:
         self.searches: tuple[re.Pattern[str], ...] = ()
 
     def add(self, value: str) -> None:
-        anywhere = len(value) >= WHOLE_WORD_BELOW or (
-            self.category in LOCKED and len(value) >= CREDENTIAL_ANYWHERE_FROM
+        # What the value is made of is what is left without the characters read as not there.
+        bare = "".join(c for c in value if not ignorable(c))
+        size = len(value) if self.exact else len(bare)
+        anywhere = size >= WHOLE_WORD_BELOW or (
+            self.category in LOCKED and size >= CREDENTIAL_ANYWHERE_FROM
         )
         forms = set(written_forms(value))
         if not self.exact:
-            if bare := "".join(c for c in value if not ignorable(c)):
+            if bare:
                 forms |= written_forms(bare)
             # Case-folded, for a case change that changes a character's length (see _folded).
             forms |= {form.casefold() for form in forms}
@@ -559,9 +622,10 @@ class Masker:
         found: list[Span] = []
         if not self._groups:
             return found
-        for view, main in _views(text):
+        for read in _views(text):
+            view = read.view
             for group in self._groups:
-                if group.exact and not main:
+                if not (read.exact if group.exact else read.other):
                     continue
                 for search in group.searches:
                     for match in search.finditer(view.text):
