@@ -24,10 +24,10 @@ lines, error bodies). It replaces, in this order:
 6. bearer credentials anywhere (``Bearer x``), when the value looks like a credential (a digit, a
    symbol between letters, base64 padding, or 24 or more letters), so prose such as "Bearer
    authentication failed" is left intact;
-7. email addresses, and user information with no scheme before an IPv6 address
-   (``user:password@[2001:db8::1]``), masked with the address, or with a password, before any
-   address or host name after a percent-encoded ``@`` (``user:password%40192.0.2.1``), masked
-   to its word's end, the punctuation that ends the word kept;
+7. email addresses, and a word that starts with user information with no scheme before an IPv6
+   address (``user:password@[2001:db8::1]:6697``), or with a password before a percent-encoded
+   ``@`` and an address or a host name of two labels or more (``user:password%40192.0.2.1``),
+   masked whole, port and path included;
 8. IPv6 (IPv4-mapped included) and IPv4 addresses (an IPv4 address is four whole numbers from 0
    to 255 with no further ``.digit`` part on either side, so a version such as ``4.0.20.3014`` is
    left intact);
@@ -53,8 +53,11 @@ parser. Known gaps, which structured projection (not this redactor) must cover:
   (``remote=user:password@[2001:db8::1]``): its address is masked, not the user information;
 - a percent-encoded ``@`` in a word: the word is left whole, the IPv4 address and password in it
   included, when the user information does not start the word (``remote=user:pw%40192.0.2.1``,
-  ``/data/alice%40198.51.100.23``), has no password (``alice%40example.com``), or has more than
-  2048 characters after the host;
+  ``/data/alice%40198.51.100.23``), has no password (``alice%40example.com``), or comes before a
+  host name of one label (``user:pw%40nas:8080``, ``user:pw%40localhost``);
+- user information at a word's start, before an IPv6 address or a percent-encoded ``@``, with a
+  user name over 64 characters, a password over 256, more than 8 punctuation characters before
+  it, or more than 2048 characters after the host: the word is left as it was;
 - more than 2048 characters before a tracker URL's ``announce``: not found as one, though its
   parts are still redacted by shape; and a token cut by the bound 2048 characters after it, whose
   tail is left when too short for its shape;
@@ -448,21 +451,22 @@ _IPV6_AT_MARK: Final = re.compile(
 )
 # User information with no scheme before an IPv6 address, bracketed or bare
 # (``user:password@[2001:db8::1]:6697``): masked with the address, as the email pattern masks a
-# password before a host name or an IPv4 address (#335). Only from a word's start, after the
-# punctuation shows_more strips there, so no part of the word is left that f2c9936 showed whole.
+# password before a host name or an IPv4 address (#335). Only a whole word, from its start, after
+# the punctuation shows_more strips there, and masked whole: f2c9936 showed it whole, and any part
+# left (``user``, a port, or the start of a value a later pass of its would mask) could be a word
+# it did not show.
 _USERINFO_LEAD: Final = r"""[/:@,;()\[\]<>"'=?`{}]{0,8}"""
 _USER: Final = mark_room("A-Za-z0-9._~%+-", 1, 64)
 _PASSWORD: Final = mark_room("A-Za-z0-9._~%!$&*+,;=:-", 0, 256)
 _USERINFO_AT_IPV6: Final = re.compile(
     rf"(?<!\S)(?P<lead>{_USERINFO_LEAD}){_USER}(?::{_PASSWORD})?"
     rf"@(?P<open>\[)?(?P<address>{_IPV6_CORE})(?:%[0-9A-Za-z]{{1,16}})?"
-    r"(?(open)\]|(?![0-9A-Za-z:]|\.\d))"
+    r"(?(open)\]|(?![0-9A-Za-z:]|\.\d))(?P<rest>\S{0,2048}+)"
 )
 # The same with a password and a percent-encoded "@" (``user:password%40192.0.2.1:6697``),
-# which no other pass reads as one, with or without a scheme, before an address or a host name:
-# masked to the word's end, as f2c9936 showed the word whole, so a port or a path left after it
-# would be a word it did not show (#338). Not a user name alone, which may as well be part of a
-# file name (``Movie%40Name.2024.mkv``) or a held value's form.
+# which no other pass reads as one, with or without a scheme, before an address or a host name of
+# two labels or more, masked whole for the same reason (#338). Not a user name alone, which may as
+# well be part of a file name (``Movie%40Name.2024.mkv``) or a held value's form.
 _USERINFO_ENCODED_AT: Final = re.compile(
     rf"(?<!\S)(?P<lead>{_USERINFO_LEAD})(?P<scheme>[A-Za-z][A-Za-z0-9+.-]{{0,31}}://)?"
     rf"{_USER}:{_PASSWORD}%40(?:\[(?P<bracketed>{_IPV6_CORE})(?:%[0-9A-Za-z]{{1,16}})?\]"
@@ -506,25 +510,23 @@ def _ipv6(match: re.Match[str]) -> str:
 
 
 def _userinfo_at_ipv6(match: re.Match[str]) -> str:
-    if _is_ipv6(match.group("address")):
+    # Only a whole word, masked whole, its punctuation at the start kept.
+    text, end = match.string, match.end()
+    if (end >= len(text) or text[end].isspace()) and _is_ipv6(match.group("address")):
         return match.group("lead") + REDACTED_EMAIL
     return match.group(0)
 
 
 def _userinfo_encoded_at(match: re.Match[str]) -> str:
-    # Only a whole word, its punctuation at the end kept as at the start: only what follows the
-    # last marker in it, never a marker's own characters (its "]").
+    # Only a whole word, masked whole, its punctuation at the start kept.
     text, end = match.string, match.end()
     address = match.group("bracketed") or match.group("bare")
     if (end < len(text) and not text[end].isspace()) or (
         address is not None and not _is_ipv6(address)
     ):
         return match.group(0)
-    rest = match.group("rest")
     marker = REDACTED_URL if match.group("scheme") else REDACTED_EMAIL
-    kept = len(rest.rstrip(_WORD_EDGE))
-    after = max((gap.end() for gap in _WORD_GAP.finditer(rest)), default=0)
-    return match.group("lead") + marker + rest[max(kept, after) :]
+    return match.group("lead") + marker
 
 
 def _ipv6_at_mark(match: re.Match[str]) -> str:
@@ -1536,8 +1538,10 @@ def _redact_marked(text: str, *, keep_marks: bool) -> str:
     text = _SECRET_PARAM_WIDE.sub(_secret, text)
     text = _BEARER_MARKED.sub(rf"\1{REDACTED}", text)
     text = _BEARER_AT_MARK.sub(rf"\1{REDACTED}", text)
-    text = _USERINFO_AT_IPV6.sub(_userinfo_at_ipv6, text)
-    text = _USERINFO_ENCODED_AT.sub(_userinfo_encoded_at, text)
+    # Not with f2c9936's forms of the held values (see _as_before_forms).
+    if not _as_before_forms():
+        text = _USERINFO_AT_IPV6.sub(_userinfo_at_ipv6, text)
+        text = _USERINFO_ENCODED_AT.sub(_userinfo_encoded_at, text)
     text = _EMAIL_MARKED.sub(REDACTED_EMAIL, text)
     text = _AFTER_EMAIL.sub("", text)
     text = _IPV6.sub(_ipv6, text)
@@ -1609,6 +1613,11 @@ _TAIL: Final[tuple[_Pass, ...]] = (
     _sub(_LONG_HEX, REDACTED),
     _sub(_TOKEN_LIKE, _token_like),
 )
+# The user information passes (#335, #338), which run only with the held values' forms of now.
+_USERINFO_PASSES: Final = (
+    _sub(_USERINFO_AT_IPV6, _userinfo_at_ipv6),
+    _sub(_USERINFO_ENCODED_AT, _userinfo_encoded_at),
+)
 # Each pair also with the words without which its two passes give the same text, found in the
 # text folded as an IGNORECASE pattern reads it (see _folded): passes only ever take text out and
 # put markers in, so no pass writes such a word where the text had none.
@@ -1619,8 +1628,8 @@ _UNMARKED_PASSES: Final[tuple[tuple[_Pass, _Pass, tuple[str, ...]], ...]] = (
     (_sub(_SECRET_KEYED, _secret), _sub(_SECRET_KEYED_WIDE, _secret), ("sid_", HELD_MARK)),
     (_sub(_SECRET_PARAM, _secret), _sub(_SECRET_PARAM_WIDE, _secret), ("sid_", HELD_MARK)),
     (_sub(_BEARER, rf"\1{REDACTED}"), _sub(_BEARER_WHOLE, rf"\1{REDACTED}"), ("bearer",)),
-    (_unchanged, _sub(_USERINFO_AT_IPV6, _userinfo_at_ipv6), ("@",)),
-    (_unchanged, _sub(_USERINFO_ENCODED_AT, _userinfo_encoded_at), ("%40",)),
+    (_unchanged, _USERINFO_PASSES[0], ("@",)),
+    (_unchanged, _USERINFO_PASSES[1], ("%40",)),
     *((shared, shared, ()) for shared in _TAIL),
 )
 
@@ -1642,13 +1651,25 @@ def _redact_unmarked(text: str, *, keep_marks: bool, as_before: bool = False) ->
     return _unmarked_end(text, keep_marks=keep_marks, as_before=True)
 
 
+def _as_before_forms() -> bool:
+    """Whether the held values in use are those with f2c9936's forms, as when a held form's bound
+    is taken (see :func:`redact` and :func:`bounded`): then the user information passes do not
+    run, so a form f2c9936 did not hold, which the text shows there, cannot make them mask the
+    text otherwise than with the form marked, and that bound is as it was without them."""
+    held = _HELD.get()
+    return held is not None and held._as_before is held
+
+
 def _redact_both(text: str, *, keep_marks: bool) -> tuple[str, str]:
     """:func:`_redact_unmarked` as before and with the fixes, the two run side by side: while
     their texts are the same, a pass whose two forms give the same text runs once, so text the
     fixes cannot change costs about what one run does."""
     folded = _folded(text)
     before = fixed = text
+    skip = _as_before_forms()
     for before_pass, fixed_pass, words in _UNMARKED_PASSES:
+        if skip and fixed_pass in _USERINFO_PASSES:
+            fixed_pass = before_pass
         if before is fixed and (
             before_pass is fixed_pass or not any(word in folded for word in words)
         ):

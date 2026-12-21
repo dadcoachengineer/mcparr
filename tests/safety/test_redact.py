@@ -542,25 +542,32 @@ def test_ipv4_mapped_ipv6_is_removed_whole() -> None:
 
 
 # User information with no scheme: before a host name or an IPv4 address the email pattern masks
-# the password with the host; before an IPv6 address the user name goes too, as f2c9936 showed
-# "user:password" as one word, and an output that showed "user" alone would be bound to it (#335).
+# the password with the host; before an IPv6 address the whole word goes, as f2c9936 showed it
+# whole, and an output that showed part of it ("user", a port) would be bound to it (#335).
 _USERINFO_BEFORE_A_HOST = [
     ("user:hunter2x@192.0.2.1", f"user:{REDACTED_EMAIL}"),
     ("user:hunter2x@irc.example.net", f"user:{REDACTED_EMAIL}"),
-    ("dial user:hunter2x@[2001:db8::1]:6697 refused", f"dial {REDACTED_EMAIL}:6697 refused"),
+    ("dial user:hunter2x@[2001:db8::1]:6697 refused", f"dial {REDACTED_EMAIL} refused"),
     ("user:hunter2x@2001:db8::1", REDACTED_EMAIL),
     ("user:hunter2x@2001:db8::1%eth0", REDACTED_EMAIL),
-    ("user:hunter2x@[2001:db8::1%eth0]:6697", f"{REDACTED_EMAIL}:6697"),
+    ("user:hunter2x@[2001:db8::1%eth0]:6697", REDACTED_EMAIL),
     ("user:hunter2x@::ffff:192.0.2.1", REDACTED_EMAIL),
-    ("user:hunter2x@[::ffff:192.0.2.1]:6697", f"{REDACTED_EMAIL}:6697"),
-    ("user:hunter2x@[2001:db8::1]:443/x", f"{REDACTED_EMAIL}:443/x"),
+    ("user:hunter2x@[::ffff:192.0.2.1]:6697", REDACTED_EMAIL),
+    ("user:hunter2x@[2001:db8::1]:443/x", REDACTED_EMAIL),
+    ("user:hunter2x@[2001:db8::1]\tx", f"{REDACTED_EMAIL}\tx"),
+    ("user:hunter2x@[2001:db8::1]/" + "x" * 2047, REDACTED_EMAIL),
+    # A later pass of f2c9936's would mask the start of a value in a part left (#335 review).
+    (
+        "dial user:dGhpc2lzYXNlY3JldGtleTE2Zg==@[2001:db8::1]:6697 refused",
+        f"dial {REDACTED_EMAIL} refused",
+    ),
     ("user:p!ss$w0rd:x@[2001:db8::1]", REDACTED_EMAIL),
     (
         '{"msg":"dial user:hunter2x@[2001:db8::1] failed"}',
         f'{{"msg":"dial {REDACTED_EMAIL} failed"}}',
     ),
-    ("(user:hunter2x@[2001:db8::1])", f"({REDACTED_EMAIL})"),
-    ("{user:hunter2x@[2001:db8::1]}", f"{{{REDACTED_EMAIL}}}"),
+    ("(user:hunter2x@[2001:db8::1])", f"({REDACTED_EMAIL}"),
+    ("{user:hunter2x@[2001:db8::1]}", f"{{{REDACTED_EMAIL}"),
     ("bob.smith:hunter2x@[2001:db8::1]", REDACTED_EMAIL),
     ("a%2Eb:hunter2x@[2001:db8::1]", REDACTED_EMAIL),
     ("~ident:hunter2x@[2001:db8::1]", REDACTED_EMAIL),
@@ -587,7 +594,7 @@ def test_schemeless_user_information_before_an_ipv6_address_is_masked_beside_a_h
     # form shown: both mask the user information, so the text is not masked whole.
     text = "dial user:hunter2x@[2001:db8::1]:6697 refused, p%40ss%20w0rd%21"
     with holding(HeldSecrets(["p@ss w0rd!"])):
-        assert redact(text) == f"dial {REDACTED_EMAIL}:6697 refused, {REDACTED}"
+        assert redact(text) == f"dial {REDACTED_EMAIL} refused, {REDACTED}"
 
 
 def test_schemeless_user_information_before_an_ipv6_address_is_masked_in_text_with_a_mark() -> None:
@@ -595,15 +602,17 @@ def test_schemeless_user_information_before_an_ipv6_address_is_masked_in_text_wi
     # beside the mark masked, which the passes for text with none leave.
     text = "peer hunter2x2001:db8::5 up, dial user:pw@[2001:db8::1]:6697"
     with holding(HeldSecrets(["hunter2x"])):
-        assert redact(text) == f"peer {REDACTED}{REDACTED_IP} up, dial {REDACTED_EMAIL}:6697"
+        assert redact(text) == f"peer {REDACTED}{REDACTED_IP} up, dial {REDACTED_EMAIL}"
 
 
 # User information with a password before a percent-encoded "@": no other pass reads it as one,
-# so f2c9936 showed the word whole, address and all, and it is masked to the word's end, the
-# punctuation that ends it kept, but never a marker's own "]" (#338).
+# so f2c9936 showed the word whole, address and all, and it is masked whole (#338).
 _USERINFO_BEFORE_AN_ENCODED_AT = [
     ("user:hunter2x%40192.0.2.1", REDACTED_EMAIL),
-    ("https://user:hunter2x%40192.0.2.1/", f"{REDACTED_URL}/"),
+    ("https://user:hunter2x%40192.0.2.1/", REDACTED_URL),
+    ("user:%40192.0.2.1", REDACTED_EMAIL),
+    ("user:hunter2x%40192.0.2.1\tx", f"{REDACTED_EMAIL}\tx"),
+    ("user:hunter2x%40192.0.2.1\nx", f"{REDACTED_EMAIL}\nx"),
     ("dial user:hunter2x%40192.0.2.1:6697 refused", f"dial {REDACTED_EMAIL} refused"),
     ("https://user:hunter2x%40192.0.2.1:8080/api?x=1", REDACTED_URL),
     ("GET https://user:hunter2x%40192.0.2.1/api?apikey=0123456789abcdef", f"GET {REDACTED_URL}"),
@@ -611,15 +620,34 @@ _USERINFO_BEFORE_AN_ENCODED_AT = [
         "GET https://user:hunter2x%40192.0.2.1/api?t=caps&apikey=0123456789abcdef: 401",
         f"GET {REDACTED_URL} 401",
     ),
-    ("(https://user:hunter2x%40192.0.2.1/x?apikey=abc&y=1).", f"({REDACTED_URL})."),
+    ("(https://user:hunter2x%40192.0.2.1/x?apikey=abc&y=1).", f"({REDACTED_URL}"),
+    (
+        "https://user:hunter2x%40192.0.2.1/?apikey=abcdef&token=abcdefgh12345678",
+        REDACTED_URL,
+    ),
+    # A later pass of f2c9936's would mask the start of a value in a part left (#338 review).
+    ("x https://user:hunter2x%40irc.example.net/x@example.com- y", f"x {REDACTED_URL} y"),
+    (
+        "dial x:aGVsbG8gd29ybGQgdGhpcyBpcyBsb25nZXI==%40192.0.2.1/0123456789abcdef0123456789abcdef-"
+        " refused",
+        f"dial {REDACTED_EMAIL} refused",
+    ),
     ("user:hunter2x%40irc.example.net", REDACTED_EMAIL),
     ("user:hunter2x%40example.com", REDACTED_EMAIL),
-    ("https://user:hunter2x%40irc.example.net/", f"{REDACTED_URL}/"),
+    ("https://user:hunter2x%40irc.example.net/", REDACTED_URL),
+    ("user:hunter2x%40" + "a" * 63 + ".example", REDACTED_EMAIL),
     ("user:hunter2x%40[2001:db8::1]:6697", REDACTED_EMAIL),
     ("user:hunter2x%402001:db8::1", REDACTED_EMAIL),
-    ("https://user:hunter2x%40[2001:db8::1]:6697/", f"{REDACTED_URL}/"),
+    ("user:hunter2x%40[2001:db8::1%eth0]", REDACTED_EMAIL),
+    ("https://user:hunter2x%40[2001:db8::1]:6697/", REDACTED_URL),
     ("user:p%40hunter2x%40192.0.2.1", REDACTED_EMAIL),
-    ('("user:hunter2x%40192.0.2.1"),', f'("{REDACTED_EMAIL}"),'),
+    ('("user:hunter2x%40192.0.2.1"),', f'("{REDACTED_EMAIL}'),
+    # The limits: 8 punctuation characters before, a 64-character user name, a 256-character
+    # password and a 32-character scheme.
+    ("((((((((user:hunter2x%40192.0.2.1", f"(((((((({REDACTED_EMAIL}"),
+    ("u" * 64 + ":hunter2x%40192.0.2.1", REDACTED_EMAIL),
+    ("user:hunter2x" + "p" * 248 + "%40192.0.2.1", REDACTED_EMAIL),
+    ("s" * 32 + "://user:hunter2x%40192.0.2.1/", REDACTED_URL),
     ("bob.smith:hunter2x%40192.0.2.1", REDACTED_EMAIL),
     ("svc-arr:hunter2x%40192.0.2.1", REDACTED_EMAIL),
     # The longest end a word may have past the host: 2048 characters.
@@ -647,6 +675,21 @@ def test_user_information_before_an_encoded_at_is_masked_in_text_with_a_mark() -
 @pytest.mark.parametrize(
     ("held", "text", "expected"),
     [
+        # A held value's form after a "user:" the text supplies: with f2c9936's forms the passes
+        # do not run, so the bound is as it was and the text is not masked whole (#338 review).
+        ("P@ss.w0rd!", "login user:P%40ss.w0rd! failed", "login user:[REDACTED] failed"),
+        ("P@ss.W0rd/x", "login user:P%40ss.W0rd%2fx failed", "login user:[REDACTED] failed"),
+        (
+            "S3cret@home.example/x",
+            "login bob:S3cret%40home.example%2fx:6697 failed",
+            "login bob:[REDACTED]:6697 failed",
+        ),
+        # The same where a form f2c9936 held is found too, so the bound's text holds a mark.
+        (
+            "P@ss.w0rd!",
+            "login user:P%40ss.w0rd! failed, again P@ss.w0rd!",
+            "login user:[REDACTED] failed, again [REDACTED]",
+        ),
         (
             "S3cret@home.example/x",
             "login S3cret%40home.example%2fx:6697 failed",
@@ -659,11 +702,12 @@ def test_user_information_before_an_encoded_at_is_masked_in_text_with_a_mark() -
         ),
     ],
 )
-def test_a_held_value_with_an_encoded_at_and_no_password_is_not_masked_whole(
+def test_a_held_value_with_an_encoded_at_is_not_masked_whole(
     held: str, text: str, expected: str
 ) -> None:
-    # #338: a user name alone before a percent-encoded "@" is not read as user information, so a
-    # held value's form that looks like one leaves the bound with the text around it.
+    # #338: a user name alone before a percent-encoded "@" is not read as user information, and
+    # with f2c9936's forms neither pass runs, so a held value's form that looks like one leaves
+    # the bound as it was, with the text around it.
     with holding(HeldSecrets([held])):
         assert redact(text) == expected
 
@@ -691,6 +735,16 @@ _AS_BEFORE = [
     "user:hunter2x%40[2001:db8::zz] and a%40b",
     "user:hunter2x%4010:30:00 and user:hunter2x%40[1:2:3]",
     "user:hunter2x%41192.0.2.1",
+    "user:hunter2x%40nas user:hunter2x%40nas:8080 user:hunter2x%40localhost",
+    "user:hunter2x%402001:db8::1g",
+    "user:hunter2x@2001:db8::1g",
+    "user:hunter2x@[2001:db8::1]/" + "x" * 2048,
+    # Past the limits above.
+    "(((((((((user:hunter2x%40192.0.2.1",
+    "u" * 65 + ":hunter2x%40192.0.2.1",
+    "user:hunter2x" + "p" * 249 + "%40192.0.2.1",
+    "s" * 33 + "://user:hunter2x%40192.0.2.1/",
+    "user:hunter2x%40" + "a" * 64 + ".example",
     "user:hunter2x%40192.0.2.1/" + "x" * 2048,
 ]
 

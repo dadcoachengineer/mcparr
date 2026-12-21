@@ -44,11 +44,11 @@ heading to the next, as the notes of that version's GitHub Release.
 - **The redactor masks a password before an IPv6 address or a percent-encoded `@`:** in
   `user:password@[2001:db8::1]:6697` or `user:password@2001:db8::1`, only the address was masked,
   while before an IPv4 address or a host name the email pattern masked the password with the host.
-  Now the user information is masked with the address, from the start of its word
-  ([#335](https://github.com/dadcoachengineer/mcparr/issues/335)). With `%40` in place of the `@`
-  (`user:password%40192.0.2.1`, with or without a scheme), nothing was masked, not even the
-  address; now a word that starts with a user name and password is masked to its end, address,
-  port and path included, the punctuation that ends it kept
+  Now a word that starts with the user information is masked whole, address, port and path
+  included ([#335](https://github.com/dadcoachengineer/mcparr/issues/335)). With `%40` in place
+  of the `@` (`user:password%40192.0.2.1`, with or without a scheme), nothing was masked, not
+  even the address; now a word that starts with a user name and password, before an address or a
+  host name of two labels or more, is masked whole the same way
   ([#338](https://github.com/dadcoachengineer/mcparr/issues/338)). Either way the output still
   shows nothing 0.4.1 hid.
 - **`stack_health` says when the running MCParr isn't the one installed:** after an upgrade in place
