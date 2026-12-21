@@ -20,6 +20,7 @@ import yaml
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
+from mcparr import cli
 from mcparr.applog import REFUSAL_LOG_SECONDS
 from mcparr.cli import (
     ListenError,
@@ -46,6 +47,7 @@ from mcparr.http import HttpApp
 from mcparr.kinds import KINDS
 from mcparr.runtime import Runtime, load_runtime
 from mcparr.service import McpService
+from mcparr.tools.stack import INSTALL_HEALTH_KEY, check_install
 
 pytestmark = pytest.mark.anyio
 
@@ -367,6 +369,39 @@ async def test_the_server_process_end_to_end(tmp_path: Path) -> None:
     assert refused.status_code == 401
     db = Database(tmp_path / "mcparr.db")
     assert [e.tool for e in db.recent_activity()] == ["stack_health"]
+
+
+async def test_the_server_process_checks_its_install_into_the_interface_health(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #319: the install check writes to the health messages System and Status show.
+    write_config(tmp_path, {"port": _free_port(), "allowed_hosts": ["127.0.0.1"]})
+    open_credential_file(tmp_path, create=True)
+    shown: list[Health] = []
+    checked: list[Health] = []
+    done = anyio.Event()
+    real_state = cli.web_state
+
+    def state(*args: Any, **kwargs: Any) -> Any:
+        shown.append(args[3])
+        return real_state(*args, **kwargs)
+
+    async def check(health: Health) -> None:
+        await check_install(health, lambda: "99.0.1")
+        checked.append(health)
+        done.set()
+
+    monkeypatch.setattr(cli, "web_state", state)
+    monkeypatch.setattr(cli, "check_install", check)
+    stop = anyio.Event()
+    async with anyio.create_task_group() as group:
+        group.start_soon(lambda: serve_http(tmp_path, kinds=KINDS, env={}, stop=stop))
+        with anyio.fail_after(30):
+            await done.wait()
+        stop.set()
+    assert len(shown) == 1
+    assert checked[0] is shown[0]
+    assert INSTALL_HEALTH_KEY in [m.key for m in shown[0].messages()]
 
 
 async def test_the_environment_bind_is_where_the_server_listens(tmp_path: Path) -> None:

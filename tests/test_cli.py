@@ -307,6 +307,37 @@ async def test_a_stdio_start_goes_on_when_its_memory_cannot_be_pruned(
     assert any("serving MCP over stdio" in message for message in logged)
 
 
+@pytest.mark.anyio
+async def test_a_stdio_process_runs_no_install_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #319: stdio has no web interface, and its stack_health reads at each call.
+    checks: list[object] = []
+
+    async def check(health: object) -> None:
+        checks.append(health)
+
+    async def loop(health: object) -> None:
+        checks.append(health)
+
+    @contextlib.asynccontextmanager
+    async def closed_stdio() -> AsyncIterator[tuple[Any, Any]]:
+        send_in, read = anyio.create_memory_object_stream[Any](0)
+        write_out, receive_out = anyio.create_memory_object_stream[Any](10)
+        async with read, write_out, receive_out:
+            await send_in.aclose()
+            yield read, write_out
+
+    monkeypatch.setattr(cli, "check_install", check)
+    monkeypatch.setattr(cli, "_check_install_forever", loop)
+    monkeypatch.setattr(cli, "stdio_server", closed_stdio)
+    with anyio.fail_after(30):
+        await cli.serve_stdio(tmp_path, kinds=FAKE_SERVICE_KINDS, env={})
+    logged = [r.message for r in Database(tmp_path / "mcparr.db").logs_after(0)]
+    assert any("serving MCP over stdio" in message for message in logged)
+    assert checks == []
+
+
 class _Opened(Exception):
     pass
 
