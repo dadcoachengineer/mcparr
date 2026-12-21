@@ -1187,7 +1187,7 @@ async def test_an_older_log_is_read_when_the_newest_holds_no_sync_at_all(tmp_pat
 async def test_the_bound_counts_every_server_log_searched(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(rc, "SCAN_BYTES", 2 * rc.TAIL_BYTES, raising=False)
+    monkeypatch.setattr(rc, "SCAN_BYTES", 2 * rc.TAIL_BYTES)
     files = {
         SERVER_FILE: between_jobs(3 * rc.TAIL_BYTES // 2),
         OLDER_SERVER_FILE: [*job(OTHER), *between_jobs(rc.TAIL_BYTES)],
@@ -1204,7 +1204,7 @@ async def test_the_bound_counts_every_server_log_searched(
 async def test_the_search_back_stops_at_its_time(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(rc, "SCAN_SECONDS", 0.0, raising=False)
+    monkeypatch.setattr(rc, "SCAN_SECONDS", 0.0)
     files = {SERVER_FILE: [*job(), *between_jobs(rc.TAIL_BYTES)], OLDER_SERVER_FILE: job(OTHER)}
     output = await last_run(logs(tmp_path, server=files))
     assert (output.last_sync, output.last_sync_known, output.unknown_reason) == (
@@ -1238,6 +1238,28 @@ async def test_the_search_back_time_is_shared_by_every_log(
     output = await last_run(folder)
     assert (output.last_sync, output.unknown_reason, output.files_read) == (None, "bound", 2)
     assert now[0] == 22.5  # three reads: the newest log's two, the older log's end
+
+
+async def test_the_search_back_time_is_shared_by_the_run_logs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The server log's job is found back and read by 22.5 s on this clock, past the 20 s every
+    # log shares: the run log, read next, is not searched back, though its run would be found
+    # with 20 s of its own, and its last sync is unknown.
+    files = {SERVER_FILE: [*job(), *between_jobs(rc.TAIL_BYTES + 1000)]}
+    folder = logs(tmp_path, server=files, cli_={LONG_RUN_FILE: v8_run(requests(3_000_000))})
+    now = [0.0]
+    monkeypatch.setattr(rc, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    real = file_reads.read_at
+
+    def slow(fd: int, start: int, length: int) -> bytes:
+        now[0] += 7.5
+        return real(fd, start, length)
+
+    monkeypatch.setattr(rc, "read_at", slow)
+    output = await last_run(folder)
+    assert (output.last_sync, output.unknown_reason, output.files_read) == (None, "bound", 2)
+    assert now[0] == 30.0  # four reads: the server log's three, the run log's end
 
 
 def ending_at(lines: list[str], size: int) -> list[str]:
@@ -1530,7 +1552,7 @@ async def test_an_unknown_server_sync_hides_the_cli_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The server's last sync could be later than any run: none is reported.
-    monkeypatch.setattr(rc, "SCAN_SECONDS", 0.0, raising=False)
+    monkeypatch.setattr(rc, "SCAN_SECONDS", 0.0)
     server = {SERVER_FILE: [*job(), *between_jobs(rc.TAIL_BYTES)]}
     output = await last_run(logs(tmp_path, server=server, cli_={CLI_FILE: v7_run()}))
     assert (output.last_sync, output.last_sync_known, output.files_read) == (None, False, 1)
