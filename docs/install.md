@@ -51,6 +51,14 @@ from another cached environment, which this check doesn't look at, so for those 
 the only check. With `uv tool install`, `uvx mcparr` runs that tool's environment, so a `uv tool
 upgrade` is seen.
 
+The server process makes the same read when it starts and every 10 minutes after, and when the two
+differ it shows the same warning among its health messages, on the web interface's System and Status
+pages (#319). The warning goes when a later read finds the two match, or can't read the install,
+which is unknown rather than stale. A read made while another is still running, the server's or a
+`stack_health` call's, is skipped and leaves the warning as it was; meanwhile `stack_health` shows
+the warning the server last set. A `mcparr --stdio` process has no web interface and makes no such
+read of its own; its `stack_health` reads at each call.
+
 **What's in it.** The image runs `mcparr` as user `10001`, not root, on the official
 `python:3.13-slim` base. It keeps its data in the volume `/config`, listens on every IPv4 address of
 the container (`MCPARR_BIND=0.0.0.0`), and exposes port 9797. Besides MCParr, it holds the base

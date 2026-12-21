@@ -5,6 +5,16 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **System and Status say when the running server isn't the MCParr installed:** a server upgraded
+  in place (`pip install --upgrade`, `uv tool upgrade`) and not restarted kept serving the old
+  release, and only `stack_health` said so. The server process now makes the same read of its
+  installed version when it starts and every 10 minutes after, and when it differs from the running
+  one, sets a health message worded as `stack_health`'s warning, so the web interface's System and
+  Status pages show it too. A read that finds the two match, or can't read the install, clears it.
+  The read is the one `stack_health` makes, in a worker thread with a 2-second deadline, and only
+  one runs at a time across the check and `stack_health`; a read skipped because another runs
+  leaves the message as it was. A `mcparr --stdio` process makes no such read of its own
+  ([#319](https://github.com/dadcoachengineer/mcparr/issues/319)).
 - **`stack_health` says when the running MCParr isn't the one installed:** after an upgrade in place
   (`pip install --upgrade`, `uv tool upgrade`), a running server or `mcparr --stdio` process kept
   answering as the release it started as, and only its `mcparr_version` told. `stack_health` now

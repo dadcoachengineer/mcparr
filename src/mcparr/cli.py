@@ -58,7 +58,7 @@ from mcparr.reload import Reloader
 from mcparr.runtime import Runtime, is_new_data_dir, load_runtime, watch_candidates
 from mcparr.safety.redact import HeldSecrets, hold_for_process
 from mcparr.service import McpService, build_registry
-from mcparr.tools.stack import StackSources
+from mcparr.tools.stack import StackSources, check_install
 from mcparr.web import auth
 from mcparr.web.api import WebState, build_api
 
@@ -66,6 +66,7 @@ ENV_DATA_DIR: Final = "MCPARR_DATA_DIR"
 HTTP_HEALTH_KEY: Final = "http:token"
 ADMIN_HEALTH_KEY: Final = "admin"
 PRUNE_INTERVAL_SECONDS: Final = 3600.0
+INSTALL_CHECK_SECONDS: Final = 600.0
 ADMIN_POLL_SECONDS: Final = 5.0
 EXIT_FAILED: Final = 1
 DATABASE_FILE: Final = "mcparr.db"
@@ -319,6 +320,14 @@ async def _prune_forever(db: Database, data_dir: Path, runtime: Callable[[], Run
         await anyio.sleep(PRUNE_INTERVAL_SECONDS)
 
 
+async def _check_install_forever(health: Health) -> None:
+    """Keep the health message that says the MCParr installed on disk is not the one running, as
+    after an upgrade in place, current (#319)."""
+    while True:
+        await check_install(health)
+        await anyio.sleep(INSTALL_CHECK_SECONDS)
+
+
 def admin_setup(db: Database, data_dir: Path, health: Health) -> bool:
     """At server start: with no administrator, write a new setup token and say where it is.
     Returns True if an administrator exists."""
@@ -438,6 +447,7 @@ async def serve_http(
         async with anyio.create_task_group() as group:
             group.start_soon(reloader.run)
             group.start_soon(_prune_forever, db, data_dir, lambda: service.runtime)
+            group.start_soon(_check_install_forever, health)
             group.start_soon(Exporter(db, lambda: service.runtime.config.log_export, health).run)
             if not has_admin:
                 group.start_soon(_wait_for_admin, db, data_dir, health)
