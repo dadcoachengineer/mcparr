@@ -36,6 +36,36 @@ rather than repeating it.
 A service's endpoint, field or credential scope is confirmed from that app's documentation or source, and
 cited in the per-service table in `docs/services.md`. If it cannot be confirmed, say so there; do not guess.
 
+## Sensitive fields
+
+Every field an adapter returns is rated on two things before it ships, in the new-service issue
+and in the adapter's PR:
+
+- **Privacy:** how much the field tells the model about the person or their installation. In
+  three tiers:
+  - **Credentials:** keys, tokens, passwords, cookies, passkeys.
+  - **Identifying:** emails; accounts and nicks at outside services, such as a tracker or an IRC
+    network; login names; IP addresses and hostnames.
+  - **Descriptive:** file paths; tracker, indexer and channel names; the display names of a media
+    server's own users, which say who is watching.
+- **Prompt injection:** whether someone other than the operator can write the text, such as a
+  release name, an indexer comment, or an error a remote server sent.
+
+The ratings set the handling:
+
+- A credential is never returned and is masked wherever it appears. No setting can show it (R4).
+- An identifying field is masked by default.
+- A descriptive field that troubleshooting needs is shown by default.
+- Text someone other than the operator can write is fenced as untrusted (R5), whatever its privacy
+  rating, and capped in length.
+- A field that answers no question the tool is for is not returned at all.
+
+Once the shared masker (#333) lands, each masked kind of field becomes a category the operator can
+switch per service in the web interface, and these ratings set its default. Today PRD rule R4 allows
+no email or IP address in any result, whatever a setting says. Letting an operator show addresses
+changes R4, and that change is made in `docs/PRD.md` in the PR that lands #333. Until then, R4
+applies as written.
+
 ## Git and pull requests
 
 - Work on a feature branch: `feat/...`, `fix/issue-N-...`, `docs/...`, `test/...`. Never commit to `main`;
