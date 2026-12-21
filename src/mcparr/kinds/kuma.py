@@ -38,7 +38,7 @@ import re
 from collections.abc import Iterator, Mapping
 from enum import StrEnum
 from typing import Final, Literal
-from urllib.parse import unquote, unquote_plus, urlsplit
+from urllib.parse import unquote, unquote_plus
 
 import anyio.to_thread
 from pydantic import Field
@@ -221,22 +221,35 @@ def _days(value: float | None) -> int | None:
     return int(value)
 
 
+# A URL's host and port, after its userinfo: a name, an IPv4 address, or an IPv6 one in brackets
+# (its "]" may be missing), then the end or what follows a host.
+_HOST: Final = re.compile(r"(?:[A-Za-z0-9._~-]*|\[[0-9A-Za-z:.%]*\]?)(?::[0-9]*)?(?=[/?#]|\Z)")
+# What separates a URL's parameters, in its query, its fragment or its path.
+_PARAMS: Final = re.compile(r"[&;?#]")
+
+
 def _url_literals(url: str) -> Iterator[masker.Literal]:
-    """What a monitor's URL holds that is masked wherever it stands: its user name, its password
-    and each value of a query parameter named as a credential's, as written and decoded. Not its
-    host, which a monitor's name shows as it did before (#333)."""
-    try:
-        parts = urlsplit(url)
-    except ValueError:
+    """What a monitor's URL holds that is masked wherever it stands: its password, and each value
+    of a parameter named as a credential's, as written and decoded. Not its user name, which
+    waits for the operator's toggle, nor its host, which a monitor's name shows as it did before
+    (#333).
+
+    The URL is read by hand, as the redactor reads one, not by :func:`urllib.parse.urlsplit`: a
+    password may hold a ``/``, ``?`` or ``#`` that a parser takes as the end of the host, and a
+    parser refuses some URLs whole. The userinfo runs to the last ``@`` that a host follows, with
+    no ``/``, ``?`` or ``#`` in its user name. A parameter is read anywhere after the scheme, in
+    the query, the fragment (``#token=``) or the path, split at ``&``, ``;``, ``?`` and ``#``."""
+    _, scheme, rest = url.partition("://")
+    if not scheme:
         return
-    for raw, category in (
-        (parts.username, masker.Category.USERINFO),
-        (parts.password, masker.Category.CREDENTIAL),
-    ):
-        if raw:
-            yield masker.Literal(raw, category)
-            yield masker.Literal(unquote(raw), category)
-    for pair in parts.query.split("&"):
+    for at in (i for i in range(len(rest) - 1, -1, -1) if rest[i] == "@"):
+        user, colon, password = rest[:at].partition(":")
+        if _HOST.match(rest, at + 1) and not any(c in user for c in "/?#"):
+            if colon and password:
+                yield masker.Literal(password, masker.Category.CREDENTIAL)
+                yield masker.Literal(unquote(password), masker.Category.CREDENTIAL)
+            break
+    for pair in _PARAMS.split(rest):
         name, _, raw = pair.partition("=")
         if raw and is_credential_name(unquote_plus(name)):
             yield masker.Literal(raw, masker.Category.CREDENTIAL)

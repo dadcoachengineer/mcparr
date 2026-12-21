@@ -10,7 +10,8 @@
   "https://watcher:fake-password-0000@203.0.113.5/health?token=fake-token-0000",
   "https://example.com",
   "https://probe7:fake%40pass-0002@198.51.100.20:8443/ping?apikey=fake-apikey-0003&x=1",
-  "http://203.0.113.9:8096/health"
+  "http://203.0.113.9:8096/health",
+  "http://admin:fake-admin-pass-0004@203.0.113.30/"
  ],
  "rows": [
   [
@@ -936,6 +937,14 @@
   [
    "Router admin page",
    "<<untrusted:kuma.monitor.name>>Router admin page<</>>"
+  ],
+  [
+   "NAS admin console",
+   "<<untrusted:kuma.monitor.name>>NAS admin console<</>>"
+  ],
+  [
+   "admin",
+   "<<untrusted:kuma.monitor.name>>admin<</>>"
   ],
   [
    "DNS 2001:db8::53",

@@ -69,12 +69,15 @@ applies as written.
 Adapters move to the shared masker (`src/mcparr/safety/masker.py`) one at a time; Uptime Kuma is
 the first. An adapter on it writes no masking code of its own. For each call it declares every
 sensitive value it read, also from fields it drops (a URL it never returns), as a `Literal` with
-its category (a URL's user name is `userinfo`, its password `credential`), and passes them to
-`text()` as `declared`, so each value is masked in every free-text field of the call. Declare
-values, not patterns: the masker finds each value in every encoding an app may write it in. The
-move's PR adds a corpus of the adapter's realistic text with a snapshot of main's output for it,
-compared under several hash seeds, as `tests/masking_corpus.py` does for Kuma, and lists each
-difference from main with its reason.
+its category (a URL's password is `credential`), and passes them to `text()` as `declared`, so
+each value is masked in every free-text field of the call. Declare values, not patterns. The
+masker finds each value, and each held credential, in the encodings migration bar 2 names (#333):
+any case, percent-encoding in UTF-8 or Latin-1, JSON string escapes, HTML character references
+(decimal, hex, zero-padded, named), and the value split by invisible or default-ignorable
+characters. A form outside that list may be missed. A URL's user name is not declared until
+the per-service `user_name` setting lands. The move's PR adds a corpus of the adapter's
+realistic text with a snapshot of main's output for it, compared under several hash seeds, as
+`tests/masking_corpus.py` does for Kuma, and lists each difference from main with its reason.
 
 ## Git and pull requests
 

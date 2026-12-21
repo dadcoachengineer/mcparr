@@ -3,8 +3,10 @@
 1. Realistic text is unchanged: ``kuma_status`` returns each name of the corpus in
    ``masking_corpus.py`` as main (the snapshot's commit) returned it, under every hash seed, but
    for the differences in :data:`DIFFERENCES`, each of which masks more.
-2. No credential leaks: every form of every declared and held value, at every offset across the
-   cut, with a character a fence removes inside it, and overlapping another, leaves no fragment.
+2. No credential leaks: each declared and held value, in each encoding the owner pinned on #333
+   (made by encoders of the tests' own, not the masker's), at every offset across the cut, and
+   overlapping another, leaves no fragment; a credential of 4 or more characters is masked inside
+   a longer word too.
 3. One pass: the output is the same in every order the values come in and under every hash seed,
    a value never matches inside a marker, and the cut never splits one.
 4. Crafted differences inform: on the corpus and on crafted text, where the masker's output
@@ -14,13 +16,16 @@
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import subprocess
 import sys
 from collections.abc import Iterator
+from html.entities import codepoint2name
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, quote_plus
 
 import masking_corpus
 import pytest
@@ -101,7 +106,19 @@ def test_overlapping_and_touching_spans_join_under_the_strictest_category() -> N
     spans = [Span(4, 9, U), Span(0, 4, Category.IRC_NICK), Span(12, 14, C), Span(13, 20, U)]
     assert merged(spans) == [Span(0, 9, U), Span(12, 20, C)]
     masker = Masker(Declared((Literal("abcd1234", U), Literal("1234wxyz", C))))
-    assert masker.spans("abcd1234wxyz") == [Span(0, 8, U), Span(4, 12, C)]
+    assert sorted(masker.spans("abcd1234wxyz")) == [Span(0, 8, U), Span(4, 12, C)]
+
+
+def test_a_call_s_search_is_kept_with_its_declared_values_only() -> None:
+    # Compiled once for the texts of a call, and let go with the call's values: no cache outside
+    # them keeps a call's credentials.
+    declared = Declared((Literal("fake-pass-0000", C),))
+    held = HeldSecrets(("fake-held-0000",))
+    assert declared.masker(frozenset(), held) is declared.masker(frozenset(), held)
+    assert declared.masker(frozenset(), held) is not declared.masker()
+    same = Declared((Literal("fake-pass-0000", C),))
+    assert same == declared
+    assert same.masker() is not declared.masker()
 
 
 def test_a_short_value_is_masked_only_as_a_whole_word() -> None:
@@ -159,11 +176,11 @@ def test_strict_mode_masks_the_whole_text_where_redact_gives_older_output(
 
 def test_a_long_text_with_many_declared_values_is_masked_in_linear_time() -> None:
     # A megabyte of text that starts each value without ending it, a thousand declared values
-    # and a held one: well under a second, with room here for a slow or measured run.
+    # and a held one: about 0.2 s, and 0.3 s measured for coverage, with room for a slow run.
     declared = Declared(tuple(Literal(f"fake-value-{i:04d}", C) for i in range(1000)))
     value = "fake-held-0000 fake-value-0999 " + "fake-value-000 " * 70_000
     with holding(HeldSecrets(["fake-held-0000"])):
-        masked = within(10, lambda: mask(value, declared))
+        masked = within(1, lambda: mask(value, declared))
     assert masked is not None
     assert masked.startswith(f"{REDACTED} {REDACTED} fake-value-000 ")
     assert masked.endswith(TRUNCATED)
@@ -215,8 +232,6 @@ _REASON_DECLARED = "a declared value of a monitor's URL, masked wherever it stan
 _REASON_CUT = "the cut no longer splits a marker: main showed its start (#333)"
 # Each corpus name kuma_status now returns otherwise than main: what it returns, and why.
 DIFFERENCES: dict[str, tuple[str, str]] = {
-    "watcher heartbeat": (f"{_W}[REDACTED] heartbeat<</>>", _REASON_DECLARED),
-    "probe7 edge": (f"{_W}[REDACTED] edge<</>>", _REASON_DECLARED),
     "Backups fake-password-0000": (f"{_W}Backups [REDACTED]<</>>", _REASON_DECLARED),
     "Push fake-token-0000": (f"{_W}Push [REDACTED]<</>>", _REASON_DECLARED),
     "Edge fake%40pass-0002 and fake@pass-0002": (
@@ -288,53 +303,120 @@ def test_each_difference_is_in_the_corpus_and_masks_more(corpus_name: str, now: 
 
 DECLARED = Declared(
     (
-        Literal("watcher", U),
         Literal("fake-password-0000", C),
         Literal("fake-token-0000", C),
         Literal('p@ss:w/rd&<0>"\u00e9%', C),
+        Literal("s3cr3t!", C),
     )
 )
-# Text around a value, which shares no two characters with any of its forms.
+# Text around a value, which no encoding of a value here holds.
 FILLER = " "
+# Default-ignorable characters a value is split by: soft hyphen, combining grapheme joiner,
+# Hangul filler, Mongolian vowel separator, zero-width space and joiner, word joiner, byte order
+# mark, both emoji variation selectors, a musical format character and a tag.
+IGNORABLE = "\u00ad\u034f\u115f\u180e\u200b\u200d\u2060\ufeff\ufe0e\ufe0f\U0001d173\U000e0001"
 
 
-def _cases() -> Iterator[tuple[str, str]]:
-    values = [lit.value for lit in DECLARED.literals] + list(masking_corpus.HELD)
-    for value in values:
-        for form in sorted(written_forms(value)):
-            yield value, form
-
-
-def _fragments(shown: str, value: str) -> list[str]:
-    """Each piece of two or more characters of a form of ``value`` that ``shown`` holds."""
+def _percent(value: str, encoding: str, *, every: bool = False) -> list[str]:
+    """``value`` percent-encoded in ``encoding`` by urllib, and with every byte encoded."""
+    try:
+        data = value.encode(encoding)
+    except UnicodeEncodeError:
+        return []
+    all_bytes = "".join(f"%{byte:02X}" for byte in data)
     return [
-        form[i : i + 2]
-        for form in written_forms(value)
-        for i in range(len(form) - 1)
-        if form[i : i + 2] in shown
+        quote(value, safe="", encoding=encoding),
+        quote(value, encoding=encoding),
+        quote_plus(value, safe="", encoding=encoding),
+        *([all_bytes, all_bytes.lower()] if every else []),
     ]
 
 
+def encoded(value: str) -> list[str]:
+    """``value`` in each encoding bar 2 names (#333), each made by an encoder of its own, not by
+    the masker's: case changes; percent-encoding in UTF-8 and in Latin-1; JSON string escapes;
+    HTML character references, decimal, hex, zero-padded and named; and the value split by
+    default-ignorable characters."""
+    named = "".join(f"&{codepoint2name[ord(c)]};" if ord(c) in codepoint2name else c for c in value)
+    forms = [
+        value,
+        value.upper(),
+        value.lower(),
+        value.swapcase(),
+        value.title(),
+        *_percent(value, "utf-8", every=True),
+        *_percent(value, "latin-1", every=True),
+        quote(value, safe="").lower(),
+        json.dumps(value)[1:-1],
+        json.dumps(value, ensure_ascii=False)[1:-1],
+        "".join(f"\\u{ord(c):04x}" for c in value),
+        value.encode("ascii", "xmlcharrefreplace").decode("ascii"),
+        "".join(f"&#{ord(c)};" for c in value),
+        "".join(f"&#x{ord(c):x};" for c in value),
+        "".join(f"&#X{ord(c):X};" for c in value),
+        "".join(f"&#{ord(c):07d};" for c in value),
+        "".join(f"&#x{ord(c):06x};" for c in value),
+        named,
+        html.escape(value),
+        *(char.join(value) for char in IGNORABLE),
+    ]
+    return list(dict.fromkeys(forms))
+
+
+def _values() -> list[str]:
+    return [lit.value for lit in DECLARED.literals] + list(masking_corpus.HELD)
+
+
 def _across_the_cut(form: str) -> Iterator[str]:
-    """``form`` at every offset from just before the cut to just after it, as written and with a
-    character a fence removes in its middle."""
-    hidden = form[: len(form) // 2] + "\u200b" + form[len(form) // 2 :]
-    for start in range(LIMIT - len(hidden) - 1, LIMIT + 2):
-        for written in (form, hidden):
-            yield FILLER * start + written + FILLER * 30
+    """``form`` at every offset from just before the cut to just after it."""
+    for start in range(LIMIT - len(form) - 1, LIMIT + 2):
+        yield FILLER * start + form + FILLER * 30
 
 
-def test_the_filler_shares_nothing_with_a_form() -> None:
-    assert all(FILLER not in form for _, form in _cases())
+def _left(fenced: str | None) -> str:
+    """What is left of a value in ``fenced``, a value among filler: all but the filler."""
+    return bare(fenced).replace(FILLER, "")
 
 
-@pytest.mark.parametrize(("value", "form"), list(_cases()))
-def test_no_form_leaves_a_fragment_at_any_offset_across_the_cut(
-    held: HeldSecrets, value: str, form: str
+def test_the_filler_is_in_no_encoding() -> None:
+    assert all(FILLER not in form for v in _values() for form in encoded(v))
+
+
+def test_the_encoders_write_each_value_otherwise() -> None:
+    # Each value is written in many ways, so the sweep below checks more than one form.
+    assert all(len(encoded(v)) > 20 for v in _values())
+
+
+@pytest.mark.parametrize("value", _values())
+def test_no_encoding_leaves_a_fragment_at_any_offset_across_the_cut(
+    held: HeldSecrets, value: str
 ) -> None:
-    for written in _across_the_cut(form):
-        shown = bare(name(written, DECLARED))
-        assert _fragments(shown, value) == [], (form, written.index(form[0]))
+    for form in encoded(value):
+        for written in _across_the_cut(form):
+            assert _left(name(written, DECLARED)) == "", (form, written.index(form[0]))
+
+
+@pytest.mark.parametrize(
+    ("literal", "value", "masked"),
+    [
+        # A credential of 4 or more characters, inside a longer word too.
+        (Literal("s3cr3t!", C), "boxs3cr3t!y and S3CR3T!", "box[REDACTED]y and [REDACTED]"),
+        (Literal("ab12", C), "xab12y", "x[REDACTED]y"),
+        # A shorter credential, and any other value under 8, only as a whole word.
+        (Literal("ab1", C), "xab1y ab1", "xab1y [REDACTED]"),
+        (Literal("opsuser", U), "xopsusery opsuser", "xopsusery [REDACTED]"),
+        (Literal("opsuser1", U), "xopsuser1y", "x[REDACTED]y"),
+    ],
+)
+def test_where_a_value_is_masked_by_its_category_and_length(
+    literal: Literal, value: str, masked: str
+) -> None:
+    assert mask(value, Declared((literal,))) == masked
+
+
+def test_a_held_credential_and_a_held_user_name_follow_the_same_rules() -> None:
+    with holding(HeldSecrets(("pw12", "bob"), watch=("bob",))):
+        assert mask("xpw12y bobby bob", Declared()) == "x[REDACTED]y bobby [REDACTED]"
 
 
 @pytest.mark.parametrize(
@@ -357,9 +439,9 @@ def test_overlapping_values_leave_no_fragment_at_any_offset(
         joined = first + second[overlap:]
     literals = [Literal(second, C)] + ([Literal(first, U)] if declared_both else [])
     with holding(HeldSecrets(() if declared_both else (first,))):
-        for written in _across_the_cut(joined):
-            shown = bare(name(written, Declared(tuple(literals))))
-            assert _fragments(shown, first) == _fragments(shown, second) == [], written
+        for form in (joined, "\u200b".join(joined), quote(joined, safe="").upper()):
+            for written in _across_the_cut(form):
+                assert _left(name(written, Declared(tuple(literals)))) == "", written
 
 
 # --- bar 3: one pass ------------------------------------------------------------------------------
@@ -455,7 +537,7 @@ SHOWS_OTHER: dict[str, tuple[tuple[str, ...], str]] = {
 
 
 def _bar_4_texts() -> list[str]:
-    forms = [f"x {form} y" for _, form in _cases()]
+    forms = [f"x {form} y" for value in _values() for form in encoded(value)]
     return [*(n for n, _ in SNAPSHOT["rows"]), *CRAFTED, *forms]
 
 

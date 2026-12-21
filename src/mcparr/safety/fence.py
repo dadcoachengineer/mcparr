@@ -48,6 +48,11 @@ def _removed(char: str) -> bool:
     return char in _INVISIBLE or unicodedata.category(char) in _REMOVED_CATEGORIES
 
 
+def removes(char: str) -> bool:
+    """Whether :func:`clean_text` removes ``char`` (rather than keep it, or make it a space)."""
+    return char not in _BREAKING_WHITESPACE and _removed(char)
+
+
 def clean_text(value: str) -> str:
     """Remove control, format and unassigned characters; turn line breaks into spaces."""
     if value.isprintable() and _INVISIBLE.isdisjoint(value):

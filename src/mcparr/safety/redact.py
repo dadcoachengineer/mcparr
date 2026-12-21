@@ -933,6 +933,11 @@ class HeldSecrets:
         else:
             self.seen.update(names)
 
+    def note_values(self, names: Iterable[str]) -> None:
+        """Note each of ``names``, watched values another search found (the shared masker's,
+        :mod:`mcparr.safety.masker`), as a search here notes one (see :attr:`seen`) (#333)."""
+        self._noted(set(names) & self.watch)
+
     def _spans(self, text: str, *, note: bool = True) -> list[tuple[int, int]]:
         """Every held value in ``text``, found as it is and with the characters a fence removes
         taken out (#167)."""
@@ -1193,6 +1198,11 @@ def cut_held(text: str, limit: int) -> str:
     with _noting(held) as noted:
         cut = held.cut(text, limit, HELD_MARK)
     return _bounded(held, cut, before, noted)
+
+
+def current_held() -> HeldSecrets | None:
+    """During a tool call, the values held (see :func:`holding`); otherwise None."""
+    return _HELD.get()
 
 
 def held_values() -> tuple[str, ...]:
@@ -1610,6 +1620,12 @@ _UNMARKED_PASSES: Final[tuple[tuple[_Pass, _Pass, tuple[str, ...]], ...]] = (
     (_sub(_BEARER, rf"\1{REDACTED}"), _sub(_BEARER_WHOLE, rf"\1{REDACTED}"), ("bearer",)),
     *((shared, shared, ()) for shared in _TAIL),
 )
+
+
+def case_folded(text: str) -> str:
+    """``text`` case-folded as :func:`_folded` folds it: a match an IGNORECASE pattern finds is
+    in this as its pattern's literal text, folded the same way, is (#333)."""
+    return _folded(text)
 
 
 def _folded(text: str) -> str:

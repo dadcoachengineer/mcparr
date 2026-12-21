@@ -402,7 +402,7 @@ async def test_a_monitor_url_s_credentials_are_masked_in_every_monitor_s_name() 
     # name of the monitor shown.
     url = "https://probe7:fake%40pass-0002@edge.example.com:8443/ping?apikey=fake-key-0003&q=status"
     named = labels(
-        "probe7 edge.example.com fake@pass-0002 fake%40pass-0002 fake-key-0003 status probe7x",
+        "probe7 edge.example.com fake@pass-0002 fake%40pass-0002 fake-key-0003 status",
         "http",
         monitor_id=2,
     )
@@ -413,32 +413,77 @@ async def test_a_monitor_url_s_credentials_are_masked_in_every_monitor_s_name() 
     output, _ = await call(KUMA, "kuma_status", {METRICS: body}, {"status": "down"})
     assert isinstance(output, km.Monitors)
     [monitor] = output.monitors
-    # The host name and a query value under no credential's name are shown, as before; a user
-    # name, short, only as a whole word.
+    # The user name waits for its toggle, and the host name and a query value under no
+    # credential's name are shown, as before.
     assert monitor.name == (
-        "<<untrusted:kuma.monitor.name>>[REDACTED] edge.example.com [REDACTED] [REDACTED] "
-        "[REDACTED] status probe7x<</>>"
+        "<<untrusted:kuma.monitor.name>>probe7 edge.example.com [REDACTED] [REDACTED] "
+        "[REDACTED] status<</>>"
     )
 
 
-async def test_the_fixture_url_s_parts_are_masked_in_a_name() -> None:
+async def test_a_user_name_that_is_a_common_word_is_shown() -> None:
+    url = "http://admin:fake-admin-pass-0004@203.0.113.30/"
+    named = labels("Router admin page", "http", monitor_id=1, url=url)
+    output, _ = await call(KUMA, "kuma_status", {METRICS: metrics(f"monitor_status{named} 1")})
+    assert isinstance(output, km.Monitors)
+    assert [m.name for m in output.monitors] == [
+        "<<untrusted:kuma.monitor.name>>Router admin page<</>>"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("url", "secret"),
+    [
+        # A password holding what a URL parser takes as the end of the host.
+        ("https://u0:abc#def123@192.0.2.1/", "abc#def123"),
+        ("https://u0:pa/ss1234@192.0.2.1/", "pa/ss1234"),
+        ("https://u0:pa?ss1234@host.example/", "pa?ss1234"),
+        # A URL a parser refuses whole.
+        ("https://u0:fakepass99@[::1/", "fakepass99"),
+        ("https://u0:fakepass99@[2001:db8::1]:8443/x", "fakepass99"),
+        # Parameters split by ";", and in the fragment.
+        ("https://host.example/x?a=1;token=fake-tok-0005", "fake-tok-0005"),
+        ("https://host.example/#/view?token=fake-tok-0006&b=2", "fake-tok-0006"),
+        ("https://host.example/x#apikey=fake-tok-0007", "fake-tok-0007"),
+        # An "@" in the query, which ends no userinfo.
+        ("https://host.example/x?token=fake-tok-0008&mail=ops@example.org", "fake-tok-0008"),
+    ],
+)
+async def test_a_credential_is_read_from_a_url_a_parser_misreads(url: str, secret: str) -> None:
+    named = labels(f"Check {secret} now", "http", monitor_id=1, url=url)
+    output, _ = await call(KUMA, "kuma_status", {METRICS: metrics(f"monitor_status{named} 1")})
+    assert isinstance(output, km.Monitors)
+    assert [m.name for m in output.monitors] == [
+        "<<untrusted:kuma.monitor.name>>Check [REDACTED] now<</>>"
+    ]
+
+
+async def test_the_fixture_url_s_credentials_are_masked_in_a_name() -> None:
     named = labels("watcher fake-password-0000 fake-token-0000", "http", monitor_id=9)
     body = metrics(f"monitor_status{WEB} 1", f"monitor_status{named} 1")
     output, _ = await call(KUMA, "kuma_status", {METRICS: body})
     assert isinstance(output, km.Monitors)
     names = [m.name for m in output.monitors]
-    assert "<<untrusted:kuma.monitor.name>>[REDACTED] [REDACTED] [REDACTED]<</>>" in names
+    assert "<<untrusted:kuma.monitor.name>>watcher [REDACTED] [REDACTED]<</>>" in names
 
 
 @pytest.mark.parametrize(
-    "url", ["http://[203.0.113.5", "null", "", "https://example.com/?=x&token"]
+    "url",
+    [
+        "null",
+        "",
+        "host.example/?token=x9y8",  # no scheme
+        "https://example.com/?=x&token",
+        "https://admin@example.com/",  # a user name and no password
+        "https://example.com/?q=Web",  # a value under no credential's name
+    ],
 )
 async def test_a_url_with_nothing_to_declare_masks_nothing(url: str) -> None:
-    named = labels("Web site token x", "http", monitor_id=1, url=url)
+    named = labels("Web site token x x9y8", "http", monitor_id=1, url=url)
     output, _ = await call(KUMA, "kuma_status", {METRICS: metrics(f"monitor_status{named} 1")})
     assert isinstance(output, km.Monitors)
     assert [m.name for m in output.monitors] == [
-        "<<untrusted:kuma.monitor.name>>Web site token x<</>>"
+        "<<untrusted:kuma.monitor.name>>Web site token x x9y8<</>>"
     ]
 
 

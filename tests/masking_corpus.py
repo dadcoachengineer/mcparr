@@ -38,6 +38,8 @@ URLS = (
     "https://example.com",
     "https://probe7:fake%40pass-0002@198.51.100.20:8443/ping?apikey=fake-apikey-0003&x=1",
     "http://203.0.113.9:8096/health",
+    # A user name that is a common word, which a monitor's name holds as one (#343).
+    "http://admin:fake-admin-pass-0004@203.0.113.30/",
 )
 
 _KUMA_FIXTURES = (
@@ -62,6 +64,8 @@ _MONITOR_NAMES = (
     "NAS ping 203.0.113.7",
     "Home Assistant https://ha.example.com",
     "Router admin page",
+    "NAS admin console",
+    "admin",
     "DNS 2001:db8::53",
     "Jellyfin https://watcher:fake-password-0000@media.example.com/health",
     "qBittorrent http://203.0.113.9:8080/api/v2/app/version?token=fake-token-0000",

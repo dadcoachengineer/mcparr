@@ -6,16 +6,19 @@ heading to the next, as the notes of that version's GitHub Release.
 ## Unreleased
 
 - **Uptime Kuma's monitor names move to the shared masker** (#333). A monitor's URL can hold a
-  user name, a password or a token, and a name that held one of them without the URL around it
-  showed it. Now `kuma_status` reads every monitor's URL in the call, and each URL's user name,
-  password and the value of each query parameter named as a credential's (`token=`, `apikey=`)
-  is masked wherever it appears in any monitor's name, in each encoding an app may write it in,
-  with the credentials MCParr holds, in one pass. A user name shorter than 8 characters is masked
-  only as a whole word. A host name in a monitor's name is shown as before. A name cut to its 200
-  characters is now cut before a marker, never inside one. Text that the redactor would give in
-  its older form, which can show what a later fix masks, is masked whole. Every other name reads as
-  before: the change is tested against 0.4.3's output on a corpus of monitor names under several
-  hash seeds. The other adapters move to the shared masker one at a time.
+  password or a token, and a name that held one of them without the URL around it showed it. Now
+  `kuma_status` reads every monitor's URL in the call, and each URL's password and the value of
+  each parameter named as a credential's (`token=`, `apikey=`, in the query or the fragment) is
+  masked wherever it appears in any monitor's name, with the credentials MCParr holds, in one
+  pass. Each is found in any case, percent-encoded in UTF-8 or Latin-1, with JSON string escapes,
+  with HTML character references (decimal, hex, zero-padded or named), and split by invisible or
+  default-ignorable characters. A credential of 4 or more characters is masked inside a longer
+  word too. A URL's user name and host name in a monitor's name are shown as before: user names
+  wait for a per-service setting. A name cut to its 200 characters is now cut before a marker,
+  never inside one. Text that the redactor would give in its older form, which can show what a
+  later fix masks, is masked whole. Every other name reads as before: the change is tested
+  against 0.4.3's output on a corpus of monitor names under several hash seeds. The other
+  adapters move to the shared masker one at a time.
 - **`kuma_status` says a monitor can be missing after Kuma restarts:** Kuma keeps its metrics in
   memory and sets a monitor's only at its heartbeats, so after a restart a live monitor is not
   listed until its next heartbeat, which for a push monitor can be its whole interval. The tool's
