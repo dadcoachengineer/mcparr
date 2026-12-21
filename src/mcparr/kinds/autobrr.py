@@ -66,9 +66,9 @@ from mcparr.safety.redact import (
     REDACTED,
     REDACTED_EMAIL,
     REDACTED_HOST,
-    held_adds_to_before,
+    held_bounded,
     held_values,
-    holding_as_before,
+    holds_held,
     mark_room,
     marked,
     redact,
@@ -250,40 +250,43 @@ def _held_beside_marks(value: str) -> str:
     # A short held value is found only as a whole word, and a mark's letters join it to the value
     # removed before it, where the marker it becomes would not: so it is looked for again between
     # the marks, once the redactor has masked what followed it (#212).
+    if not holds_held(value):
+        return value
     return HELD_MARK.join(scrub_held(part) for part in value.split(HELD_MARK))
 
 
 def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]:
+    texts = (v for v in (value if isinstance(value, list) else []) if isinstance(v, str))
+    found = (_error(field, v, list(secrets)) for v in texts)
+    # Only as many as are returned are read, so a user name is noted only from those (#300).
+    return list(itertools.islice((error for error in found if error is not None), MAX_ERRORS))
+
+
+def _error(field: str, value: str, secrets: list[str]) -> str | None:
+    # f2c9936 held fewer forms of a value, and a mark where one held since stands can keep a
+    # network value glued to it from being found: the error the same steps give with those forms
+    # alone, the secrets read as they mark them included, which shows no more than f2c9936's did,
+    # bounds this one too. It is never given itself, as it shows the form; the whole error is
+    # masked instead (#134).
+    masked: str | None = fence(KIND, field, REDACTED, max_length=MESSAGE_LENGTH)
+    return held_bounded(
+        lambda: _error_marked(field, value, secrets),
+        masked,
+        shows=lambda error, bound: _shows_other(error, bound, field, [*held_values(), *secrets]),
+    )
+
+
+def _error_marked(field: str, value: str, secrets: list[str]) -> str | None:
     # Each secret also as it reads once a held value in it is marked, so it is still found whole;
     # not one that is only marks, which the held values already cover and a host name may hold.
     # A secret read, not returned: a user name found in it is not noted as shown (#300).
     as_marked = (scrub_held(s, note=False) for s in secrets)
     found_as = {*secrets, *(m for m in as_marked if m.replace(HELD_MARK, "").strip())}
-    secrets = sorted(found_as, key=len, reverse=True)
+    ordered = sorted(found_as, key=len, reverse=True)
     # A secret that overlaps a held value is removed with it, in one piece, as the held values
     # are removed first and would otherwise leave the secret's other part (#134).
-    overlapping = [_secret_pattern(s) for s in secrets if HELD_MARK not in s]
-    texts = (v for v in (value if isinstance(value, list) else []) if isinstance(v, str))
-    found = (_error(field, v, secrets, overlapping) for v in texts)
-    # Only as many as are returned are read, so a user name is noted only from those (#300).
-    return list(itertools.islice((error for error in found if error is not None), MAX_ERRORS))
-
-
-def _error(
-    field: str, value: str, secrets: list[str], overlapping: Sequence[re.Pattern[str]] = ()
-) -> str | None:
-    error = _error_bounded(field, value, secrets, overlapping)
-    if not held_adds_to_before(value):
-        return error
-    # f2c9936 held fewer forms of a value, and a mark where one held since stands can keep a
-    # network value glued to it from being found: the error the same steps give with those forms
-    # alone, which shows no more than f2c9936's did, bounds this one too. It is never given
-    # itself, as it shows the form; the whole error is masked instead (#134).
-    with holding_as_before():
-        bound = _error_bounded(field, value, secrets, overlapping)
-    if _shows_other(error, bound, field, [*held_values(), *secrets]):
-        return fence(KIND, field, REDACTED, max_length=MESSAGE_LENGTH)
-    return error
+    overlapping = [_secret_pattern(s) for s in ordered if HELD_MARK not in s]
+    return _error_bounded(field, value, ordered, overlapping)
 
 
 def _shows_other(error: str | None, bound: str | None, field: str, values: list[str]) -> bool:

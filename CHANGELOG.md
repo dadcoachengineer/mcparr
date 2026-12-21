@@ -188,8 +188,13 @@ heading to the next, as the notes of that version's GitHub Release.
   .NET's `&#233;` for a character from 160 to 255, and Unicode's composed and decomposed forms.
   Where the mark of such a form, glued to the text beside it, would keep a pass from masking what
   the same text with 0.4.1's forms alone has masked (a hex run, an address, a token, an autobrr
-  network value), the whole text, or the whole error, is masked instead; so is text a kind cuts
-  or trims where the cut, now finding a value with a hidden character in it, would.
+  network value), or a step after the mark (a Tdarr path's split at its last separator, a cut,
+  a trim) would show more, the whole output is masked instead. Each output is checked as it is
+  returned or kept, against the same steps with 0.4.1's forms alone: a kind's text and messages,
+  a Tdarr file name, stored name, report error, job report and frame count, a Docker log line
+  and health output, an autobrr error, a tool's error result, the client, tool and instance
+  names and the arguments of an Activity entry, and MCParr's own log. A user name in an output
+  masked this way is not noted ([#300](https://github.com/dadcoachengineer/mcparr/issues/300)).
   The `Authorization: Basic` credentials MCParr sends each Calibre-Web and Uptime Kuma instance of
   the running configuration are held too, not yet a Test's unsaved values or an old value
   ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)).

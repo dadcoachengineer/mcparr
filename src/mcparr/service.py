@@ -49,7 +49,14 @@ from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import Runtime, UnsavedValues
 from mcparr.safety.fence import clean_text
-from mcparr.safety.redact import HeldSecrets, hold_for_process, holding, redact
+from mcparr.safety.redact import (
+    REDACTED,
+    HeldSecrets,
+    bounded,
+    hold_for_process,
+    holding,
+    redact,
+)
 from mcparr.tools.find import STACK_FIND
 from mcparr.tools.memory import DatabaseMemory
 from mcparr.tools.registry import (
@@ -374,9 +381,16 @@ def _label(value: object) -> str:
     return redact(clean_text(text[: MAX_LABEL_LENGTH * 4]))[:MAX_LABEL_LENGTH].strip()
 
 
+def _held_label(held: HeldSecrets, value: object) -> str:
+    """:func:`_label` of client-supplied text with ``held``'s values removed first, bounded from
+    the text to the label (see :func:`mcparr.safety.redact.bounded`) (#134)."""
+    text = value if isinstance(value, str) else ""
+    return bounded(held, lambda using: _label(using.scrub(text)), REDACTED)
+
+
 def _client_name(ctx: ServerRequestContext[Any], held: HeldSecrets) -> str:
     params = ctx.session.client_params
-    return _label(held.scrub(params.client_info.name if params is not None else "")) or "unknown"
+    return _held_label(held, params.client_info.name if params is not None else "") or "unknown"
 
 
 def _transport(ctx: ServerRequestContext[Any], runtime: Runtime) -> tuple[str, str | None]:
@@ -387,6 +401,13 @@ def _transport(ctx: ServerRequestContext[Any], runtime: Runtime) -> tuple[str, s
         return "stdio", None
     address = client_address(ctx.request, runtime.config.server.trusted_proxies)
     return "http", address_text(address) if address is not None else None
+
+
+def _activity_arguments(held: HeldSecrets, arguments: Mapping[str, Any]) -> str:
+    """A call's arguments as its Activity entry keeps them: ``held``'s values removed, redacted
+    and cut to length, bounded from the arguments to the text kept (#134)."""
+    text = _arguments_text(arguments)
+    return bounded(held, lambda using: redact(using.scrub(text))[:MAX_ACTIVITY_ARGUMENTS], REDACTED)
 
 
 def _arguments_text(arguments: Mapping[str, Any]) -> str:
@@ -443,10 +464,14 @@ def _fit(output: ToolOutput) -> tuple[ToolOutput, dict[str, Any], int] | None:
     return best
 
 
-def _error_result(message: str) -> types.CallToolResult:
-    return types.CallToolResult(
-        content=[types.TextContent(type="text", text=redact(message))], is_error=True
-    )
+def _error_result(message: str, held: HeldSecrets | None = None) -> types.CallToolResult:
+    """An error result of ``message``, redacted; with ``held``, its values removed first, bounded
+    from the message to the text returned (#134)."""
+    if held is None:
+        shown = redact(message)
+    else:
+        shown = bounded(held, lambda using: redact(using.scrub(message)), REDACTED)
+    return types.CallToolResult(content=[types.TextContent(type="text", text=shown)], is_error=True)
 
 
 class McpService:
@@ -699,7 +724,7 @@ class McpService:
         self._track(ctx)
         started = time.monotonic()
         arguments = dict(params.arguments or {})
-        tool = _label(self._held.scrub(params.name))
+        tool = _held_label(self._held, params.name)
         spec = next((s for s in self.offered() if s.name == params.name), None)
         outcome = "error"
         result_bytes = 0
@@ -707,7 +732,7 @@ class McpService:
         try:
             if spec is None:
                 outcome = "refused"
-                result = _error_result(self._held.scrub(f"no tool named {tool!r} is offered"))
+                result = _error_result(f"no tool named {tool!r} is offered", self._held)
             else:
                 result, outcome, result_bytes = await self._run(spec, arguments, used)
             return result
@@ -727,13 +752,9 @@ class McpService:
                 client=_client_name(ctx, self._held),
                 tool=tool,
                 instance=(
-                    _label(self._held.scrub(instance)) or None
-                    if isinstance(instance, str)
-                    else None
+                    _held_label(self._held, instance) or None if isinstance(instance, str) else None
                 ),
-                arguments=redact(self._held.scrub(_arguments_text(arguments)))[
-                    :MAX_ACTIVITY_ARGUMENTS
-                ],
+                arguments=_activity_arguments(self._held, arguments),
                 outcome=outcome,
                 duration_ms=round((time.monotonic() - started) * 1000),
                 result_bytes=result_bytes,
@@ -756,8 +777,8 @@ class McpService:
             # enumerations from their values.
             parsed = spec.input_model.model_validate_json(json.dumps(arguments))
         except ValidationError as error:
-            invalid = self._held.scrub(f"{spec.name}: {_validation_message(error)}")
-            return _error_result(invalid), "invalid", 0
+            invalid = f"{spec.name}: {_validation_message(error)}"
+            return _error_result(invalid, self._held), "invalid", 0
         context = _Context(
             self.runtime,
             self._db,
@@ -787,7 +808,7 @@ class McpService:
             message = f"{spec.name}: internal error; see MCParr's log"
         self._note_user_names(held, runtime)
         if output is None:
-            return _error_result(held.scrub(message or f"{spec.name}: failed")), "error", 0
+            return _error_result(message or f"{spec.name}: failed", held), "error", 0
         structured = output.model_dump(mode="json")
         dumped = json.dumps(structured)
         # Every string looked at as scrub sees it, hidden characters taken out too (#167), when the

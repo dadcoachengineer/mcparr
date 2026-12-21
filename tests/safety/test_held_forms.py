@@ -16,6 +16,8 @@ from urllib.parse import quote, quote_plus
 import pytest
 from time_limit import within
 
+from mcparr import service
+from mcparr.kinds import common, docker, tdarr
 from mcparr.kinds.autobrr import (
     MAX_ERRORS,
     _error_as_before,
@@ -29,7 +31,9 @@ from mcparr.safety.redact import (
     HELD_MARK,
     REDACTED,
     HeldSecrets,
+    _views,
     cut_held,
+    held_bounded,
     holding,
     redact,
     redact_as_before,
@@ -455,3 +459,264 @@ def test_an_autobrr_error_is_bounded_by_its_text_and_by_the_values_it_shows() ->
     assert not _shows_other(
         fenced(f"pass {REDACTED} refused"), fenced("pass NkS refused"), field, ["NkS"]
     )
+
+
+# The Go JSON form of "&knwP": 0.4.1 did not hold it, and its mark takes the "\\" before it.
+KNWP_PATH = "C:\\media\\Users\\jsmith\\u0026knwP.mkv"
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        # 0.4.1 masked the address, which began after the form; the mark is glued to it.
+        {"q": "Fake%2526Key%253C1%253E@example.com"},
+        # 0.4.1 masked the token, which began after the form.
+        {"q": "token cafe\u0301-pass-eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0NTY3.c2lnbmF0dXJl"},
+    ],
+)
+def test_activity_arguments_that_would_show_what_0_4_1_hid_are_masked(
+    arguments: dict[str, str],
+) -> None:
+    held = HeldSecrets(["Fake&Key<1>", "caf\u00e9-pass"])
+    assert service._activity_arguments(held, arguments) == REDACTED
+
+
+def test_activity_arguments_with_a_held_form_and_nothing_more_are_kept() -> None:
+    held = HeldSecrets(["Fake&Key<1>"])
+    shown = service._activity_arguments(held, {"q": "Fake%2526Key%253C1%253E here"})
+    assert shown == f'{{"q": "{REDACTED} here"}}'
+
+
+def test_a_label_and_an_error_that_would_show_what_0_4_1_hid_are_masked() -> None:
+    held = HeldSecrets(["Fake&Key<1>"])
+    text = "Fake%2526Key%253C1%253E@example.com"
+    assert service._held_label(held, text) == REDACTED
+    error = service._error_result(f"no tool named {text!r}", held).content[0]
+    assert getattr(error, "text", None) == REDACTED
+
+
+def test_a_tdarr_file_name_never_grows_into_its_folders() -> None:
+    # The mark of a form 0.4.1 did not hold takes the separator before it, so the last part
+    # would run back into the folder: the bound is taken after the split (#134).
+    with holding(HeldSecrets(["&knwP"])):
+        assert tdarr._file_name(KNWP_PATH) == f"<<untrusted:tdarr.worker.file>>{REDACTED}<</>>"
+        assert tdarr._stored_name(KNWP_PATH) == HELD_MARK
+
+
+def _report(text: str) -> dict[str, object]:
+    return {"text": text, "jobRecord": {"status": "Transcode error"}}
+
+
+def test_a_tdarr_report_line_never_grows_into_its_folders() -> None:
+    report = _report(f"error: transcode of '{KNWP_PATH}' failed\nframe= 10 fps=5\n")
+    name = tdarr.ReportName(name="r", kind="transcode", job_id="j1", started=None)
+    budget = [10_000]
+    with holding(HeldSecrets(["&knwP"])):
+        error = tdarr._report_error(report)
+        job = tdarr._bounded_job_report(name, report, 5, budget)
+    masked = f"<<untrusted:tdarr.report.line>>{REDACTED}<</>>"
+    assert error == f"<<untrusted:tdarr.report.error>>{REDACTED}<</>>"
+    assert job.lines == [masked]
+    assert job.error is None
+    assert job.frames is None
+    assert budget == [10_000 - len(json.dumps(masked)) - 2]
+
+
+def test_a_tdarr_job_report_with_nothing_more_shown_is_kept() -> None:
+    report = _report("error: transcode of 'clip\\u0026knwP.mkv' failed\nframe= 10 fps=5\n")
+    name = tdarr.ReportName(name="r", kind="transcode", job_id="j1", started=None)
+    budget = [10_000]
+    with holding(HeldSecrets(["&knwP"])):
+        job = tdarr._bounded_job_report(name, report, 5, budget)
+    assert job.frames == 10
+    assert job.lines[0] == (
+        f"<<untrusted:tdarr.report.line>>error: transcode of 'clip{REDACTED}.mkv' failed<</>>"
+    )
+    assert budget[0] == 10_000 - sum(len(json.dumps(line)) + 2 for line in job.lines)
+
+
+def test_tdarr_s_frame_count_is_not_taken_from_an_earlier_record_a_mark_left() -> None:
+    # 0.4.1 read 4 frames from the last record; the mark glued to the 4 ends that record, so
+    # the earlier one would be read instead (#134).
+    report = _report("frame= 77 fps=1\nframe= 4\\u0026abcdefgh2 fps=1\n")
+    with holding(HeldSecrets(["&abcdefgh"])):
+        assert tdarr._report_decoded(report) is None
+    with holding(HeldSecrets(["&abcdefgh"]).as_before):
+        decoded = tdarr._report_decoded(report)
+    assert decoded is not None
+    assert decoded.frames == 4
+
+
+def test_a_docker_line_and_health_output_are_bounded_as_returned() -> None:
+    text = "x&" + "deadbeef" * 5 + NFD_HELD
+    with holding(HeldSecrets(["\u00c5ngstr\u00f6m7"])):
+        line = docker._line(None, f"2026-12-20T00:00:00Z {text}".encode())
+        health = docker._health_message(text)
+    assert line.text == f"<<untrusted:docker.log.line>>{REDACTED}<</>>"
+    assert health == f"<<untrusted:docker.health.output>>{REDACTED}<</>>"
+
+
+def test_a_user_name_in_text_masked_whole_is_not_noted() -> None:
+    # The whole text is masked, so the user name in it is not shown, and not noted (#300).
+    text = "fakeuser01 x&" + "deadbeef" * 5 + NFD_HELD
+    held = HeldSecrets(["\u00c5ngstr\u00f6m7", "fakeuser01"], watch=["fakeuser01"])
+    with holding(held):
+        assert redact(text) == REDACTED
+        assert scrub_held(text) == HELD_MARK
+        assert tdarr._file_name("/x/" + text) == f"<<untrusted:tdarr.worker.file>>{REDACTED}<</>>"
+    assert held.seen == set()
+    arguments = {"q": "fakeuser01 Fake%2526Key%253C1%253E@example.com"}
+    held = HeldSecrets(["Fake&Key<1>", "fakeuser01"], watch=["fakeuser01"])
+    assert service._activity_arguments(held, arguments) == REDACTED
+    assert held.seen == set()
+    # Shown, it is noted.
+    with holding(held):
+        redact("fakeuser01 here")
+    assert held.seen == {"fakeuser01"}
+
+
+def test_a_piece_found_only_inside_a_marker_is_shown_more() -> None:
+    # "ACT" is in "[REDACTED]", but the marker shows no text: the letters beside it do not
+    # make the piece.
+    assert shows_other("ACT", f"{REDACTED} A C T")
+    assert not shows_other("ACT", f"{REDACTED} ACT")
+
+
+def test_views_of_a_long_text_are_kept_only_within_a_call() -> None:
+    text = "fake\u200bvalue " * 100
+    short = "fake\u200bvalue"
+    assert _views(text) is not _views(text)
+    with holding(HeldSecrets(["fakevalue"])):
+        assert _views(text) is _views(text)
+        # A short text costs little to read again, and is not kept.
+        assert _views(short) is not _views(short)
+    assert _views(text) is not _views(text)
+
+
+@pytest.mark.parametrize(
+    ("held", "raw"),
+    [
+        # A trim finds the end of a form 0.4.1 did not hold, and its mark keeps the address
+        # after it from being masked.
+        (
+            ["caf\u00e9-pass", "x\u2029y"],
+            b"2581-passeyJ5garyEpy6d.ARRc8DvZqY6toSm.B9noE&x%e2%80%a9y2001:db8::1e,",
+        ),
+        # A value found with the hidden character taken out, which 0.4.1 did not find.
+        (
+            ["a$b!c*(d)"],
+            (
+                "24b%2521c%252A%2528d%2529eyJsS8VnF2a.dtK9xqB1g-.ogJ9KQYfe80::1%eth0eyJKdFy%"
+                "a$b!c*(d).fdcc67b&a$b!c\ufeff*(d)2001:db8::1e"
+            ).encode(),
+        ),
+    ],
+)
+def test_a_docker_line_is_bounded_where_a_trim_or_a_hidden_character_differs(
+    held: list[str], raw: bytes
+) -> None:
+    with holding(HeldSecrets(held)):
+        line = docker._line(None, raw, first=True)
+    assert line.text == f"<<untrusted:docker.log.line>>{REDACTED}<</>>"
+
+
+def test_an_autobrr_overlap_0_4_1_did_not_mask_is_bounded() -> None:
+    # The secret overlaps the held value, and is masked with it; the token after it, which
+    # 0.4.1 masked whole, would show its end.
+    text = "token a$b!c*(d)eyJ0s38kTesd4ouNA.YYgDka-33AUWA.R"
+    with holding(HeldSecrets(["a$b!c*(d)"])):
+        assert _errors("network.error", [text], ["c*(d)e"]) == [
+            f"<<untrusted:autobrr.network.error>>{REDACTED}<</>>"
+        ]
+
+
+def test_a_kind_text_cut_after_a_new_form_is_bounded() -> None:
+    # The new form's marker is shorter than the form 0.4.1 showed, so the cut to length would
+    # show more of the words after it than 0.4.1's text did: the whole text is masked.
+    value = "note caf&#233;-pass " + "word " * 80
+    with holding(HeldSecrets(["caf\u00e9-pass"])):
+        assert common.text("svc", "note", value) == f"<<untrusted:svc.note>>{REDACTED}<</>>"
+
+
+def test_a_docker_line_cut_after_a_new_form_is_bounded() -> None:
+    raw = ("2024-01-01T00:00:00.000000000Z note caf&#233;-pass " + "word " * 3000).encode()
+    with holding(HeldSecrets(["caf\u00e9-pass"])):
+        line = docker._line(None, raw, first=True)
+    assert line.text == f"<<untrusted:docker.log.line>>{REDACTED}<</>>"
+
+
+def test_a_docker_health_output_shows_no_more_than_with_0_4_1_forms() -> None:
+    # Docker's cut ends inside the held value: the trim marks it, and the "..." after the mark
+    # would be shown where the same output with 0.4.1's forms alone cuts it off.
+    text = "Z\\u00FCrich\\u002B\\u0026\\u003C\\u003E@example.com\n"
+    value = "y" * (docker.MAX_HEALTH_OUTPUT_BYTES - 6) + text + "..."
+    held = HeldSecrets(["Z\u00fcrich+&<>"])
+    with holding(held):
+        shown = docker._health_message(value)
+    with holding(held.as_before):
+        before = docker._health_message(value)
+    assert not shows_other(common.unfenced(shown), common.unfenced(before))
+
+
+def test_a_cut_that_finds_a_value_by_its_hidden_character_is_bounded() -> None:
+    # No form 0.4.1 did not hold is in the text, but the cut finds the value with the BOM taken
+    # out, and its mark keeps the hex run before it from being masked with it.
+    text = "7eb2c03440a013b7853aad17374Hunter\ufeff2Hunter2!2001:db8::1Ee"
+    with holding(HeldSecrets(["Hunter2Hunter2!"])):
+        assert held_bounded(lambda: redact(cut_held(text, 35)), REDACTED) == REDACTED
+
+
+def test_a_trim_that_finds_a_value_by_its_hidden_character_is_bounded() -> None:
+    text = "!\ufeffc*(d)2001:db8::14&&&~ "
+    with holding(HeldSecrets(["a$b!c*(d)"])):
+        trimmed = held_bounded(lambda: redact(trim_held(text, start=True, least=2)), REDACTED)
+    assert trimmed == REDACTED
+
+
+def test_a_short_held_value_beside_a_removed_secret_is_still_masked() -> None:
+    # The secret's marker joins "+" to the token after it; "+" is looked for again between the
+    # marks (#212).
+    text = "token 7j+eyJVwPwqH1B0AF.fvbqPCtCbfhZfzmYAcA.ch"
+    with holding(HeldSecrets(["+", "7j"])):
+        assert _errors("network.error", [text], ["7"]) == [
+            f"<<untrusted:autobrr.network.error>>token {REDACTED}{REDACTED}{REDACTED}<</>>"
+        ]
+
+
+LONG = "fakevalue1 fakevalue2 fakevalue1x " + "word " * 300
+
+
+def test_a_long_scrub_kept_within_a_call_is_kept_for_its_own_held_values() -> None:
+    with holding(HeldSecrets(["fakevalue1"])):
+        first = scrub_held(LONG)
+        with holding(HeldSecrets(["fakevalue2"])):
+            second = scrub_held(LONG)
+    assert "fakevalue2" in first
+    assert "fakevalue1" in second
+    assert "fakevalue2" not in second
+
+
+def test_a_long_scrub_kept_within_a_call_is_kept_for_its_own_patterns() -> None:
+    with holding(HeldSecrets(["fakevalue1"])):
+        plain = scrub_held(LONG)
+        overlapping = scrub_held(LONG, also=[re.compile("value1x")])
+    assert f"{HELD_MARK}x " in plain
+    assert f"{HELD_MARK}x " not in overlapping
+
+
+def test_a_long_scrub_kept_within_a_call_still_notes_a_user_name() -> None:
+    held = HeldSecrets(["fakevalue1"], watch=["fakevalue1"])
+    with holding(held):
+        scrub_held(LONG, note=False)
+        assert held.seen == set()
+        scrub_held(LONG)
+    assert held.seen == {"fakevalue1"}
+
+
+def test_views_kept_within_a_call_are_each_long_texts_own() -> None:
+    first = "x" * 1100 + " fakevalue1 "
+    second = "y" * 1100 + " fake\u200bvalue1"
+    assert len(first) == len(second)
+    with holding(HeldSecrets(["fakevalue1"])):
+        scrub_held(first)
+        assert scrub_held(second) == "y" * 1100 + f" {HELD_MARK}"
