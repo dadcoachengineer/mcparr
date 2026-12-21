@@ -6,14 +6,15 @@ import logging
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from enum import Enum
+from typing import Final, Literal
 
 import anyio
 
 from mcparr import __version__
 from mcparr.config import Instance
 from mcparr.files import read_in_thread
-from mcparr.health import HealthMessage
+from mcparr.health import Health, HealthMessage, Severity
 from mcparr.installed import installed_version
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.outbound.client import LoginWithheld, ServiceClient, ServiceError
@@ -34,6 +35,17 @@ PROBE_DEADLINE_SECONDS = 15.0
 INSTALL_READ_SECONDS = 2.0
 # Held while a read of the installed version runs, an abandoned one included (#315).
 _install_read = threading.Lock()
+# The health message that says the MCParr installed on disk is not the one running (#319).
+INSTALL_HEALTH_KEY: Final = "install"
+
+
+class _Busy(Enum):
+    """Another read of the installed version was still running, so none was made."""
+
+    BUSY = "busy"
+
+
+BUSY: Final = _Busy.BUSY
 
 type State = Literal["ok", "unreachable", "error", "not_confirmed", "disabled", "file_source"]
 
@@ -140,15 +152,15 @@ async def _probe(context: ToolContext, instance: Instance, kind: ServiceKind) ->
     return InstanceHealth(**base, state=result.state, version=result.version, detail=result.detail)
 
 
-async def _installed(read: Callable[[], str | None]) -> str | None:
+async def _installed(read: Callable[[], str | None]) -> str | _Busy | None:
     """The installed version, or None if it can't be read in time or isn't a version. The read runs
     in a worker thread, abandoned after ``INSTALL_READ_SECONDS``, so a hung disk holds neither this
-    call nor the event loop. While a read is still running, abandoned or not, no other starts, so
-    ``stack_health`` never holds more than one of the file reads the tools share. This check never
-    fails ``stack_health`` (R6), and the value is kept to a version's form, though it is MCParr's
-    own."""
+    call nor the event loop. While a read is still running, abandoned or not, no other starts and
+    this gives ``BUSY``, so ``stack_health`` and ``check_install`` together never hold more than one
+    of the file reads the tools share. This check never fails its caller (R6), and the value is kept
+    to a version's form, though it is MCParr's own."""
     if not _install_read.acquire(blocking=False):
-        return None
+        return BUSY
     # Whichever comes first frees the flag: the read when it ends, or this call if it never began.
     claim = threading.Lock()
 
@@ -183,6 +195,20 @@ def stale_message(running: str, installed: str) -> str:
     )
 
 
+async def check_install(health: Health, read: Callable[[], str | None] = installed_version) -> None:
+    """Set the ``install`` health message when the MCParr installed on disk is not the one running,
+    as ``stack_health`` says it, and clear it when they match or the install can't be read, which
+    is unknown, not stale (#319). It reads as ``stack_health`` does, under the same flag; while
+    another read is still running, it makes none and the message stands."""
+    installed = await _installed(read)
+    if installed is BUSY:
+        return
+    if installed is None or installed == __version__:
+        health.clear(INSTALL_HEALTH_KEY)
+    else:
+        health.set(INSTALL_HEALTH_KEY, Severity.WARNING, stale_message(__version__, installed))
+
+
 def stack_health_tool(sources: StackSources) -> ToolSpec:
     async def run(context: ToolContext, _: NoArguments) -> StackHealth:
         instances = list(sources.instances())
@@ -194,17 +220,25 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
         async with anyio.create_task_group() as group:
             for index, instance in enumerate(instances):
                 group.start_soon(one, index, instance)
+        held = sources.messages()
+        installed = await _installed(sources.installed_version)
+        # This call's own read says whether the install is stale; while another read runs, it
+        # makes none, and the health message the last check set stands (#319).
+        first = [m for m in held if m.key == INSTALL_HEALTH_KEY]
+        if installed is BUSY:
+            installed = None
+        elif installed is not None and installed != __version__:
+            stale = stale_message(__version__, installed)
+            first = [HealthMessage(INSTALL_HEALTH_KEY, Severity.WARNING, stale)]
+        else:
+            first = []
         messages = [
             Message(
                 severity="error" if m.severity == "error" else "warning",
                 message=redact(m.message),
             )
-            for m in sources.messages()
+            for m in first + [m for m in held if m.key != INSTALL_HEALTH_KEY]
         ]
-        installed = await _installed(sources.installed_version)
-        if installed is not None and installed != __version__:
-            stale = redact(stale_message(__version__, installed))
-            messages.insert(0, Message(severity="warning", message=stale))
         return StackHealth(
             mcparr_version=__version__,
             installed_version=installed,
@@ -218,7 +252,8 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
         description=(
             "Every configured instance: reachable or not, its version, MCParr's own health "
             "messages, and whether the MCParr installed on disk is the one running. Sends each "
-            "instance only its status request."
+            "instance only its status request. installed_version is null when the install can't "
+            "be read, or was not read on this call because another read was in progress."
         ),
         service="stack",
         input_model=NoArguments,

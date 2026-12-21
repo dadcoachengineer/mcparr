@@ -271,7 +271,7 @@ Pages:
 | Settings, General | Bind address, port and URL base (these three apply at the next restart), the allowed Host names and Origins (section 8), the login, the HTTP transport (on or off) and its bearer token, log level, retention of activity (default 30 days) and of application-log records (default 14 days), and how long a changed credential's old value is still removed from answers (default 30 days). |
 | Settings, Logging | Log export destinations (section 8): add, edit, switch off, and a Test button that sends one test message. |
 | Settings, UI | Theme (dark, light, follow the system), date and time formats. |
-| System, Status | Version, runtime, data directory, and health messages (an unreachable instance, a credential the app rejects, a tool switched on whose instance is missing, a credential value short enough to mask ordinary words). |
+| System, Status | Version, runtime, data directory, and health messages (an unreachable instance, a credential the app rejects, a tool switched on whose instance is missing, a credential value short enough to mask ordinary words, a server process that isn't the MCParr release installed on disk). |
 | System, Logs | MCParr's own log in a table with a level filter, and its rotated log files to view or download. |
 
 Rules for the interface (each proven by a test):
