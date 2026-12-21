@@ -30,6 +30,16 @@ reannounce, set a category or a limit), ``app/preferences`` (which holds credent
 (which runs search plugins against websites), RSS, and ``sync``. Never returned: a torrent's
 magnet link and tracker URL (each can hold a passkey: only the tracker's host is returned), its
 hash, paths, comment and creator, and a category's save path.
+
+Text in a torrent list goes through the shared masker (:mod:`mcparr.safety.masker`, #333). For
+each call that lists torrents, every torrent's ``tracker`` and every ``tr=`` of its ``magnet_uri``
+(percent-encoded once inside the link, so decoded first), the torrent read past the limit too, is
+read by :func:`mcparr.safety.urls.url_literals` with its passkeys: the password of a URL, the value
+of a parameter named as a credential's, and every path segment and parameter value of 16 or more
+characters, or of 8 or more with a letter and a digit. Each is masked, in any encoding the owner
+pinned on #333, in every torrent's name and category. A tracker's host is a tracker name, not a
+hostname: it is shown, masked only as any text is. Category names go through the masker with
+nothing declared.
 """
 
 from __future__ import annotations
@@ -39,12 +49,12 @@ import hmac
 import logging
 import re
 import secrets
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
 from enum import StrEnum
 from functools import lru_cache
 from typing import Any, Final
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from pydantic import Field
 
@@ -69,6 +79,8 @@ from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.login import LoginForm, LoginRejected
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
+from mcparr.safety import masker
+from mcparr.safety.urls import readings, url_literals
 from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "qbittorrent"
@@ -182,7 +194,7 @@ def _time(value: object) -> str | None:
     return datetime.fromtimestamp(seconds, tz=UTC).isoformat().replace("+00:00", "Z")
 
 
-def _tracker_host(value: object) -> str | None:
+def _tracker_host(value: object, declared: masker.Declared) -> str | None:
     """Only the host of a tracker URL: its path or query can hold a passkey."""
     if not isinstance(value, str) or not value:
         return None
@@ -192,7 +204,7 @@ def _tracker_host(value: object) -> str | None:
         return None
     if host is None or not _HOST.fullmatch(host):
         return None
-    return text(KIND, "torrent.tracker", host)
+    return text(KIND, "torrent.tracker", host, declared=declared)
 
 
 # --- qbittorrent_transfer -------------------------------------------------------------------------
@@ -306,10 +318,40 @@ class Torrents(ToolOutput):
         return "\n".join(lines)
 
 
-def _torrent(item: Mapping[str, Any]) -> Torrent:
+# A magnet link's tracker parameter: ``tr``, or ``tr.1``, ``tr.2`` for the numbered form.
+_TRACKER_PARAM: Final = re.compile(r"tr(?:\.[0-9]+)?", re.IGNORECASE)
+
+
+def _tracker_urls(item: Mapping[str, Any]) -> Iterator[str]:
+    """The tracker URLs of one torrent: its ``tracker`` and every ``tr=`` of its magnet link. A
+    ``tr=`` value is percent-encoded once inside the link, so it is decoded (as UTF-8 and as
+    Latin-1) to the URL it holds."""
+    tracker = item.get("tracker")
+    if isinstance(tracker, str):
+        yield tracker
+    magnet = item.get("magnet_uri")
+    if not isinstance(magnet, str):
+        return
+    _, _, query = magnet.partition("?")
+    for pair in query.replace(";", "&").split("&"):
+        name, _, raw = pair.partition("=")
+        if raw and _TRACKER_PARAM.fullmatch(name):
+            forms = readings(raw, unquote)
+            yield from forms[1:] or forms
+
+
+def _declared(listed: list[Any]) -> masker.Declared:
+    """The sensitive values of every tracker URL of every torrent in the answer, the one read
+    past the limit too: each distinct URL is read once (#333)."""
+    urls = {url for item in listed if isinstance(item, dict) for url in _tracker_urls(item)}
+    found = {lit for url in urls for lit in url_literals(url, passkeys=True)}
+    return masker.Declared(tuple(sorted(found, key=lambda lit: (lit.value, lit.category))))
+
+
+def _torrent(item: Mapping[str, Any], declared: masker.Declared) -> Torrent:
     return Torrent(
-        name=text(KIND, "torrent.name", item.get("name")),
-        category=text(KIND, "torrent.category", item.get("category")),
+        name=text(KIND, "torrent.name", item.get("name"), declared=declared),
+        category=text(KIND, "torrent.category", item.get("category"), declared=declared),
         state=word(item.get("state")),
         progress=number(item.get("progress")),
         ratio=number(item.get("ratio")),
@@ -318,7 +360,7 @@ def _torrent(item: Mapping[str, Any]) -> Torrent:
         added=_time(item.get("added_on")),
         completed=_time(item.get("completion_on")),
         last_activity=_time(item.get("last_activity")),
-        tracker=_tracker_host(item.get("tracker")),
+        tracker=_tracker_host(item.get("tracker"), declared),
         private=flag(item.get("private")),
     )
 
@@ -336,7 +378,8 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
         counted = await get_json(client, "count") if unfiltered else None
     finally:
         await client.aclose()
-    projected = [_torrent(i) for i in listed[: arguments.limit] if isinstance(i, dict)]
+    declared = _declared(listed)
+    projected = [_torrent(i, declared) for i in listed[: arguments.limit] if isinstance(i, dict)]
     return Torrents(
         instance=instance,
         total=whole(counted),
@@ -364,7 +407,8 @@ async def categories(context: ToolContext, arguments: InstanceInput) -> Categori
     data = await read(context, instance, "categories")
     if not isinstance(data, dict):
         raise unexpected(KIND, instance)
-    names = (text(KIND, "category.name", name) for name in sorted(data))
+    nothing = masker.Declared()
+    names = (text(KIND, "category.name", name, declared=nothing) for name in sorted(data))
     return Categories(instance=instance, categories=[n for n in names if n is not None])
 
 

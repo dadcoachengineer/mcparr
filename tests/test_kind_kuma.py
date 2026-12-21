@@ -18,6 +18,7 @@ from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.safety.fence import TRUNCATION_MARKER
 from mcparr.safety.masker import Category
+from mcparr.safety.urls import url_literals
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -497,11 +498,11 @@ _URL_SHAPES = [
 
 @pytest.mark.parametrize(("url", "secrets"), _URL_SHAPES)
 def test_each_password_a_url_may_hold_is_declared(url: str, secrets: list[str]) -> None:
-    declared = {literal.value for literal in km._url_literals(url)}
+    declared = {literal.value for literal in url_literals(url)}
     assert set(secrets) <= declared
     # U+FFFD is declared only where a secret holds one: written, or escaped as valid UTF-8.
     assert all(v in secrets or "\ufffd" in url for v in declared if "\ufffd" in v)
-    assert all(literal.category is Category.CREDENTIAL for literal in km._url_literals(url))
+    assert all(literal.category is Category.CREDENTIAL for literal in url_literals(url))
 
 
 @pytest.mark.parametrize(("url", "secrets"), _URL_SHAPES)
@@ -523,7 +524,7 @@ async def test_each_password_a_url_may_hold_is_masked_in_a_name(
     ["https://u:fake%FFpass-05@203.0.113.5/", "https://host.example/?token=fake%C3tok-0017"],
 )
 def test_a_decoding_that_is_no_text_is_not_declared(url: str) -> None:
-    declared = {literal.value for literal in km._url_literals(url)}
+    declared = {literal.value for literal in url_literals(url)}
     assert declared
     assert not any("\ufffd" in value for value in declared)
 
@@ -537,7 +538,7 @@ def test_a_decoding_that_is_no_text_is_not_declared(url: str) -> None:
     ],
 )
 def test_a_parameter_s_value_is_judged_without_its_invisible_characters(url: str) -> None:
-    assert list(km._url_literals(url)) == []
+    assert list(url_literals(url)) == []
 
 
 def test_a_url_nested_past_four_deep_is_not_read() -> None:
@@ -545,8 +546,8 @@ def test_a_url_nested_past_four_deep_is_not_read() -> None:
     url = "https://u:fake-pw-0020@inner.example/"
     for _ in range(4):
         url = f"https://example.com/?next={quote(url, safe='')}"
-    assert {lit.value for lit in km._url_literals(url)} == {"fake-pw-0020"}
-    assert list(km._url_literals(f"https://example.com/?next={quote(url, safe='')}")) == []
+    assert {lit.value for lit in url_literals(url)} == {"fake-pw-0020"}
+    assert list(url_literals(f"https://example.com/?next={quote(url, safe='')}")) == []
 
 
 async def test_a_flag_or_a_short_value_under_a_credential_s_name_is_not_declared() -> None:
@@ -554,7 +555,7 @@ async def test_a_flag_or_a_short_value_under_a_credential_s_name_is_not_declared
         "https://example.com/?token=abc&apikey=true&secret=Health&password=null&api_key=NO"
         "&auth_token=yes&access_token=False&secret_key=none"
     )
-    assert list(km._url_literals(url)) == []
+    assert list(url_literals(url)) == []
     named = labels("Check abc true Health null NO yes False none", "http", monitor_id=1, url=url)
     output, _ = await call(KUMA, "kuma_status", {METRICS: metrics(f"monitor_status{named} 1")})
     assert isinstance(output, km.Monitors)
