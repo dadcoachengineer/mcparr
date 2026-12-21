@@ -306,10 +306,17 @@ async def test_types_of_two_to_eight_capitals_and_digits_are_kept(tmp_path: Path
     assert await listed(tmp_path, files) == types("12345678", "A1", "ABCDEFGH")
 
 
-async def test_at_most_eight_types_are_shown(tmp_path: Path) -> None:
-    files = [file_entry(type=f"T{n}") for n in (9, 8, 7, 6, 5, 4, 3, 2, 1, 0)] * 2
-    assert len(files) == 20
+async def test_a_book_with_more_audio_types_than_the_cap_is_not_searched(
+    tmp_path: Path,
+) -> None:
+    files = [file_entry(type=f"T{n}") for n in (7, 6, 5, 4, 3, 2, 1, 0)] * 2
     assert await listed(tmp_path, files) == types(*(f"T{n}" for n in range(8)))
+    # Entries that are not audio, or whose type is dropped, do not count toward the cap.
+    others = [file_entry(kind="image", type="ART"), file_entry(type="m4b"), file_entry(type=None)]
+    assert await listed(tmp_path, files + others) == types(*(f"T{n}" for n in range(8)))
+    # A ninth type is none OpenAudible wrote: nothing comes from part of the file.
+    with pytest.raises(ToolError, match=TOO_MUCH):
+        await listed(tmp_path, [*files, file_entry(type="T8")])
 
 
 @pytest.mark.parametrize(
@@ -396,7 +403,7 @@ async def test_a_book_with_more_files_than_the_cap_is_not_searched(
 
 
 def test_a_book_with_65_files_is_inside_the_cap() -> None:
-    # One install's books listed up to 65 files.
+    # A real library's largest book held 65 files.
     assert oa.MAX_FILES >= 10 * 65
     files = [file_entry(type="MP3")] * 65
     assert oa._Search("example", 5).listed_audio(files) == ("MP3",)
@@ -417,8 +424,8 @@ async def test_the_files_looked_at_count_toward_the_budget(
 
 async def test_returned_books_with_files_at_the_cap_are_searched_quickly(tmp_path: Path) -> None:
     # The most work the files lists can add: every book returned lists as many files as a book
-    # may, each one read, each type distinct.
-    files = [file_entry(type=f"T{n:04d}") for n in range(oa.MAX_FILES)]
+    # may, each one read and kept, with as many distinct types as a book may list.
+    files = [file_entry(type=f"T{n % oa.MAX_AUDIO_TYPES:04d}") for n in range(oa.MAX_FILES)]
     rows = [book(title=f"Example {n}", files=files) for n in range(10)]
     library = write(tmp_path, rows)
     started = time.monotonic()

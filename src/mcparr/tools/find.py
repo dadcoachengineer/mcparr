@@ -84,9 +84,10 @@ class Match(ToolItem):
     detail: str | None = Field(description="Its state in that service, in a few words")
     audio_types: list[str] | None = Field(
         default=None,
-        description="OpenAudible only: the audio file types its library lists for the book "
-        "(such as AAX, M4B or MP3), each fenced, sorted; what the library lists, not files "
-        "checked on disk",
+        description="The audio file types OpenAudible's library lists for the book (such as "
+        "AAX, M4B or MP3), each fenced, sorted; what the library lists, not files checked on "
+        "disk. [] means OpenAudible listed no audio types for the book; null means the match is "
+        "not from OpenAudible",
     )
 
 

@@ -85,10 +85,11 @@ MAX_TITLE: Final = 300
 # title: each decomposes into combining marks that must be reordered. 32 MiB of it stops at this
 # budget after 1.6 s on one fast machine. Each entry of a returned book's files list counts as one.
 MAX_FOLDED: Final = 3_000_000
-# The most entries of a returned book's files list a search looks at: on one install a book listed
-# up to 65. A book that lists more is none OpenAudible wrote, so the file is not searched.
+# The most entries of a returned book's files list a search looks at: a real library's largest
+# book held 65 files. A book that lists more is none OpenAudible wrote, so the file is not searched.
 MAX_FILES: Final = 1_000
-# The most audio types shown for a book, sorted: one install's books listed six types in all.
+# The most distinct audio types a returned book may list: OpenAudible writes a few (AAX, M4B, MP3,
+# M4A). A book that lists more is none it wrote, so the file is not searched, as with MAX_FILES.
 MAX_AUDIO_TYPES: Final = 8
 # A message longer than this is none of the kinds MCParr reads: those are a line or two.
 _MAX_MESSAGE: Final = 16 * 1024
@@ -773,7 +774,8 @@ class LibraryTooLargeError(Exception):
 class _Search:
     """Each book as it is read: up to ``limit`` whose title holds ``wanted``, and whether there
     may be more. Past :data:`MAX_BOOKS` books, :data:`MAX_FOLDED` of title text and file entries,
-    or a returned book with more than :data:`MAX_FILES` file entries, it raises
+    or a returned book with more than :data:`MAX_FILES` file entries or :data:`MAX_AUDIO_TYPES`
+    audio types, it raises
     :class:`LibraryTooLargeError`, so the rest of the file is not read."""
 
     def __init__(self, wanted: str, limit: int) -> None:
@@ -824,7 +826,9 @@ class _Search:
             listed = entry.get("type")
             if isinstance(listed, str) and _AUDIO_TYPE.fullmatch(listed) is not None:
                 types.add(listed)
-        return tuple(sorted(types)[:MAX_AUDIO_TYPES])
+                if len(types) > MAX_AUDIO_TYPES:
+                    raise LibraryTooLargeError(f"a book with more than {MAX_AUDIO_TYPES} types")
+        return tuple(sorted(types))
 
 
 def _search(path: Path, wanted: str, limit: int) -> tuple[list[Book], bool]:
