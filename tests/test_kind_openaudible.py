@@ -769,6 +769,18 @@ async def test_a_scan_logged_before_the_year_1000_is_read(
     )
 
 
+@pytest.mark.parametrize("glibc", [False, True])
+def test_a_file_time_before_the_year_1000_is_padded(
+    monkeypatch: pytest.MonkeyPatch, glibc: bool
+) -> None:
+    if glibc:
+        # As on Linux, whatever this platform's strftime does.
+        monkeypatch.setattr(oa, "datetime", GlibcDatetime)
+    seconds = datetime(5, 4, 19, 9, 46, 40, tzinfo=UTC).timestamp()
+    assert oa._utc(seconds) == "0005-04-19T09:46:40Z"
+    assert oa._utc(0) == "1970-01-01T00:00:00Z"
+
+
 def test_scan_records_whose_time_cannot_be_read_are_not_paired() -> None:
     changes = oa.Event(time="5-01-01T00:00:00Z", kind="library_scanned", new_books=2)
     totals = oa.Event(time="5-01-01T00:00:01Z", kind="library_scanned", not_in_library=495)

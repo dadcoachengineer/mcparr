@@ -8,8 +8,8 @@ Each enabled instance of these kinds is read at once, through requests on its ow
 - Calibre-Web: its OPDS search of Calibre's own database, as ``calibreweb_find`` reads it.
 - ReadMeABook: the newest requests it returns (at most 100), matched here by book title.
 - OpenAudible: its ``books.json`` (at most 32 MiB), from the read-only mount its administrator
-  named, matched here by book title. It sends no request, and an instance whose library file is
-  not named is not searched.
+  named, matched here by book title, with the audio types its library lists for each book found.
+  It sends no request, and an instance whose library file is not named is not searched.
 
 One instance that fails, or takes too long, is reported with the others, not raised.
 """
@@ -82,6 +82,12 @@ class Match(ToolItem):
     title: str | None
     year: int | None
     detail: str | None = Field(description="Its state in that service, in a few words")
+    audio_types: list[str] | None = Field(
+        default=None,
+        description="OpenAudible only: the audio file types its library lists for the book "
+        "(such as AAX, M4B or MP3), each fenced, sorted; what the library lists, not files "
+        "checked on disk",
+    )
 
 
 class Source(ToolItem):
@@ -234,6 +240,7 @@ async def _openaudible(context: ToolContext, instance: str, wanted: str, limit: 
             f"narrated by {b.narrator}" if b.narrator else None,
             series if b.series else None,
             b.length,
+            f"OpenAudible lists audio: {', '.join(b.audio_types)}" if b.audio_types else None,
         )
         matches.append(
             Match(
@@ -244,6 +251,7 @@ async def _openaudible(context: ToolContext, instance: str, wanted: str, limit: 
                 title=b.title,
                 year=b.year,
                 detail=", ".join(part for part in parts if part) or None,
+                audio_types=list(b.audio_types),
             )
         )
     return matches, more
@@ -333,7 +341,8 @@ STACK_FIND: Final = ToolSpec(
         "show and music libraries (a music library's albums), Calibre-Web's own catalogue "
         "(whose search also matches authors, tags and series), ReadMeABook's newest 100 "
         "requests, and OpenAudible's library file where one is named (only each book's "
-        "title, author, narrator, series and its number, year and length). Never an app's "
+        "title, author, narrator, series and its number, year and length, and the audio "
+        "types its library lists for it, not files checked on disk). Never an app's "
         "search that asks an external provider. Each Calibre-Web instance gets one OPDS "
         "request, which counts toward its limit of three a minute."
     ),
