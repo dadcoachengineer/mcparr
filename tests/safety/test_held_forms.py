@@ -6,6 +6,7 @@ Each expected form is written out by hand from the encoder's documentation or so
 
 from __future__ import annotations
 
+import contextvars
 import json
 import re
 import time
@@ -13,6 +14,7 @@ import unicodedata
 from collections.abc import Callable
 from urllib.parse import quote, quote_plus
 
+import anyio
 import pytest
 from time_limit import within
 
@@ -32,6 +34,7 @@ from mcparr.safety.redact import (
     REDACTED,
     HeldSecrets,
     _views,
+    bounded,
     cut_held,
     held_bounded,
     holding,
@@ -519,7 +522,52 @@ def test_a_tdarr_report_line_never_grows_into_its_folders() -> None:
     assert job.lines == [masked]
     assert job.error is None
     assert job.frames is None
-    assert budget == [10_000 - len(json.dumps(masked)) - 2]
+    # Charged as the job with 0.4.1's forms alone would be, which is more than the line given.
+    before = [10_000]
+    with holding(HeldSecrets(["&knwP"]).as_before):
+        tdarr._bounded_job_report(name, report, 5, before)
+    assert budget == before
+    assert before[0] < 10_000 - len(json.dumps(masked)) - 2
+
+
+def test_a_tdarr_job_error_alone_is_bounded_and_the_fallback_keeps_within_the_budget() -> None:
+    # No line fits the budget left, so the error is all the job shows: it is bounded, and the
+    # masked line given instead does not fit either, so none is given and nothing is charged.
+    report = _report(f"error: transcode of '{KNWP_PATH}' failed\nframe= 10 fps=5\n")
+    name = tdarr.ReportName(name="r", kind="transcode", job_id="j1", started=None)
+    budget = [5]
+    with holding(HeldSecrets(["&knwP"])):
+        job = tdarr._bounded_job_report(name, report, 5, budget)
+    assert job.error is None
+    assert job.lines == []
+    assert budget == [5]
+
+
+def test_a_succeeded_tdarr_job_s_lines_are_bounded() -> None:
+    # A job that succeeded has no error, so its lines are all it shows of the report.
+    report = {
+        "text": f"note: transcode of '{KNWP_PATH}' done\n",
+        "jobRecord": {"status": "Transcode success"},
+    }
+    name = tdarr.ReportName(name="r", kind="transcode", job_id="j1", started=None)
+    with holding(HeldSecrets(["&knwP"])):
+        job = tdarr._bounded_job_report(name, report, 5, [10_000])
+    assert job.error is None
+    assert job.lines == [f"<<untrusted:tdarr.report.line>>{REDACTED}<</>>"]
+
+
+def test_a_tdarr_job_given_leaves_no_more_budget_than_with_0_4_1_forms() -> None:
+    # The new form's marker is shorter than the form 0.4.1 showed: the job given is charged what
+    # 0.4.1's took, so the next job is not given room for lines 0.4.1 cut.
+    report = _report("error: transcode of 'clip\\u0026knwP.mkv' failed\nframe= 10 fps=5\n")
+    name = tdarr.ReportName(name="r", kind="transcode", job_id="j1", started=None)
+    held = HeldSecrets(["&knwP"])
+    budget, before = [10_000], [10_000]
+    with holding(held):
+        tdarr._bounded_job_report(name, report, 5, budget)
+    with holding(held.as_before):
+        tdarr._bounded_job_report(name, report, 5, before)
+    assert budget == before
 
 
 def test_a_tdarr_job_report_with_nothing_more_shown_is_kept() -> None:
@@ -532,7 +580,7 @@ def test_a_tdarr_job_report_with_nothing_more_shown_is_kept() -> None:
     assert job.lines[0] == (
         f"<<untrusted:tdarr.report.line>>error: transcode of 'clip{REDACTED}.mkv' failed<</>>"
     )
-    assert budget[0] == 10_000 - sum(len(json.dumps(line)) + 2 for line in job.lines)
+    assert budget[0] < 10_000 - sum(len(json.dumps(line)) + 2 for line in job.lines)
 
 
 def test_tdarr_s_frame_count_is_not_taken_from_an_earlier_record_a_mark_left() -> None:
@@ -720,3 +768,75 @@ def test_views_kept_within_a_call_are_each_long_texts_own() -> None:
     with holding(HeldSecrets(["fakevalue1"])):
         scrub_held(first)
         assert scrub_held(second) == "y" * 1100 + f" {HELD_MARK}"
+
+
+def test_the_same_long_autobrr_error_twice_is_bounded_both_times() -> None:
+    error = "irc Z%c3%bcrich%2b%26%3c%3e:2001:db8::5 R" + ZWSP * 1100
+    with holding(HeldSecrets(["Z\u00fcrich+&<>"])):
+        errors = _errors("network.error", [error, error], ["R"])
+    assert errors == [f"<<untrusted:autobrr.network.error>>{REDACTED}<</>>"] * 2
+
+
+def test_a_tdarr_kept_name_is_bounded_as_its_text_shows_it() -> None:
+    # The name is longer than a file's text: the cut after a short marker for a long form would
+    # reach a word 0.4.1's cut did not.
+    form = quote(quote("&" * 20, safe=""), safe="")
+    name = form + "".join(f" a{i % 10}@b.io" for i in range(14)) + " NEIGHBOR.mkv"
+    held = HeldSecrets(["&" * 20])
+    with holding(held):
+        shown = common.text("tdarr", "file", tdarr._stored_name("/m/" + name))
+    with holding(held.as_before):
+        before = common.text("tdarr", "file", tdarr._stored_name("/m/" + name))
+    assert before is not None
+    assert "NEIGHBOR" not in before
+    assert not shows_other(common.unfenced(shown), common.unfenced(before))
+
+
+def test_a_name_another_call_notes_meanwhile_is_kept_when_a_bound_masks() -> None:
+    held = HeldSecrets(["Fake&Key<1>", "alice-fake"], watch=["alice-fake"])
+
+    def make(using: HeldSecrets) -> str:
+        found = redact(using.scrub("Fake%2526Key%253C1%253E@example.com"))
+        # Another call, in its own context, notes a name while this bound runs.
+        contextvars.Context().run(held.note, "by alice-fake")
+        return found
+
+    assert bounded(held, make, REDACTED) == REDACTED
+    assert held.seen == {"alice-fake"}
+
+
+@pytest.mark.anyio
+async def test_held_values_and_the_bound_reach_a_worker_thread() -> None:
+    # Only the bound masks this error whole (see above), so it is masked only where the values
+    # held, and the bound's own state, reach the thread the tool reads it in.
+    error = "irc Z%c3%bcrich%2b%26%3c%3e:2001:db8::5 R"
+    masked = [f"<<untrusted:autobrr.network.error>>{REDACTED}<</>>"]
+    assert _errors("network.error", [error], ["R"]) != masked
+    with holding(HeldSecrets(["Z\u00fcrich+&<>"])):
+        errors = await anyio.to_thread.run_sync(_errors, "network.error", [error], ["R"])
+    assert errors == masked
+
+
+@pytest.mark.parametrize("read", [redact, scrub_held])
+def test_a_user_name_in_a_bounded_output_that_is_shown_is_noted(
+    read: Callable[[str], str],
+) -> None:
+    # The text holds a form 0.4.1 did not hold, so it is bounded; it shows no more, so it is
+    # given, and the user name in it is noted (#300).
+    held = HeldSecrets(["Fake&Key<1>", "alice-fake"], watch=["alice-fake"])
+    with holding(held):
+        shown = read("user alice-fake key Fake\\u0026Key\\u003C1\\u003E")
+    assert shown.split()[:3:2] == ["user", "key"]
+    assert held.seen == {"alice-fake"}
+
+
+def test_a_tdarr_job_fallback_line_is_charged_when_no_line_0_4_1_gave_fits() -> None:
+    masked = f"<<untrusted:tdarr.report.line>>{REDACTED}<</>>"
+    cost = len(json.dumps(masked)) + 2
+    report = _report(f"error: transcode of '{KNWP_PATH}' failed\n")
+    name = tdarr.ReportName(name="r", kind="transcode", job_id="j1", started=None)
+    budget = [cost + 1]
+    with holding(HeldSecrets(["&knwP"])):
+        job = tdarr._bounded_job_report(name, report, 5, budget)
+    assert job.lines == [masked]
+    assert budget == [1]

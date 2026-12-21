@@ -35,6 +35,7 @@ from enum import StrEnum
 from typing import Any, Final
 from urllib.parse import unquote
 
+import anyio
 from pydantic import Field
 
 from mcparr.config import KindSchema
@@ -460,8 +461,21 @@ async def irc(context: ToolContext, arguments: PagedInput) -> Irc:
         for item in as_list(await read(context, instance, "irc"), KIND, instance)
         if isinstance(item, dict)
     ]
+    # A network's errors, each read twice against f2c9936's held forms (see _error), are read in
+    # a worker thread: a long one must not hold up the event loop (#134).
+    networks = await anyio.to_thread.run_sync(_networks, listed[: arguments.limit])
+    return Irc(
+        instance=instance,
+        total=len(listed),
+        returned=len(networks),
+        truncated=len(listed) > len(networks),
+        networks=networks,
+    )
+
+
+def _networks(listed: list[dict[str, Any]]) -> list[Network]:
     networks = []
-    for item in listed[: arguments.limit]:
+    for item in listed:
         channels = [c for c in _list(item.get("channels")) if isinstance(c, dict)]
         secrets = _secrets(item)
         networks.append(
@@ -478,13 +492,7 @@ async def irc(context: ToolContext, arguments: PagedInput) -> Irc:
                 channels_truncated=len(channels) > MAX_NESTED,
             )
         )
-    return Irc(
-        instance=instance,
-        total=len(listed),
-        returned=len(networks),
-        truncated=len(listed) > len(networks),
-        networks=networks,
-    )
+    return networks
 
 
 def _list(value: object) -> list[Any]:
@@ -721,8 +729,20 @@ async def releases(context: ToolContext, arguments: ReleasesInput) -> Releases:
     items = [i for i in as_list(page.get("data"), KIND, instance) if isinstance(i, dict)]
     count = whole(page.get("count"))
     total = max(count if count is not None else 0, len(items))
+    # Read in a worker thread, as each rejection is read twice (see _error) (#134).
+    projected = await anyio.to_thread.run_sync(_releases, items[: arguments.limit])
+    return Releases(
+        instance=instance,
+        total=total,
+        returned=len(projected),
+        truncated=total > len(projected),
+        items=projected,
+    )
+
+
+def _releases(items: list[dict[str, Any]]) -> list[Release]:
     projected = []
-    for item in items[: arguments.limit]:
+    for item in items:
         indexer = item.get("indexer")
         pushes = item.get("action_status")
         projected.append(
@@ -747,13 +767,7 @@ async def releases(context: ToolContext, arguments: ReleasesInput) -> Releases:
                 ],
             )
         )
-    return Releases(
-        instance=instance,
-        total=total,
-        returned=len(projected),
-        truncated=total > len(projected),
-        items=projected,
-    )
+    return projected
 
 
 TOOLS: Final = (

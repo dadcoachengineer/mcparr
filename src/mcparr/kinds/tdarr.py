@@ -1739,12 +1739,16 @@ def _bounded_job_report(
     lines picked and cut to ``budget`` included; ``budget`` is left as the job given leaves it
     (#134)."""
     left = budget[0]
+    # The budget a job leaves, never more than the job with f2c9936's forms alone leaves, so no
+    # job after it is given lines that the shorter text of this one made room for.
+    charged = [left]
 
     def made() -> tuple[JobReport, int]:
         within = [left]
         return _job_report(name, report, _lines(report), wanted, within), within[0]
 
     def shows(job: tuple[JobReport, int], before: tuple[JobReport, int]) -> bool:
+        charged[0] = before[1]
         return shows_other(_job_text(job[0]), _job_text(before[0]))
 
     masked = fence(KIND, "report.line", REDACTED)
@@ -1759,11 +1763,14 @@ def _bounded_job_report(
         frames=None,
         decoded_seconds=None,
         implied_fps=None,
-        lines=[masked],
+        lines=[],
         lines_truncated=True,
     )
     cost = len(json.dumps(masked)) + 2
-    job, budget[0] = held_bounded(made, (fallback, left - cost), shows=shows)
+    if cost <= left:
+        fallback.lines.append(masked)
+    job, given = held_bounded(made, (fallback, left - len(fallback.lines) * cost), shows=shows)
+    budget[0] = min(given, charged[0])
     return job
 
 
@@ -2066,8 +2073,16 @@ def _stored_name(value: object) -> str | None:
     """A file's name to keep: its last part, held values removed, never a folder."""
     if not isinstance(value, str):
         return None
-    # Bounded as it is shown, redacted (#134).
-    name = held_bounded(lambda: _last_part_held(value)[:MAX_STORED_NAME], HELD_MARK, marked=True)
+    # Bounded as it is shown, a file's text, cut to its length (see _suspect, file) (#134).
+
+    def kept() -> tuple[str, str]:
+        name = _last_part_held(value)[:MAX_STORED_NAME]
+        return name, unfenced(text(KIND, "file", name))
+
+    def shows(name: tuple[str, str], before: tuple[str, str]) -> bool:
+        return shows_other(name[1], before[1])
+
+    name, _ = held_bounded(kept, (HELD_MARK, REDACTED), shows=shows)
     return name or None
 
 

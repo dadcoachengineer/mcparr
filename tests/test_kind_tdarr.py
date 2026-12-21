@@ -16,10 +16,11 @@ from time_limit import within
 
 from mcparr.kinds import KINDS
 from mcparr.kinds import tdarr as td
+from mcparr.kinds.common import unfenced
 from mcparr.kinds.tdarr import REQUESTS, TDARR
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed, build_request
-from mcparr.safety.redact import HELD_MARK, REDACTED, HeldSecrets, holding, redact
+from mcparr.safety.redact import HELD_MARK, REDACTED, HeldSecrets, holding, redact, shows_other
 from mcparr.service import MAX_RESULT_BYTES, allowed_for
 from mcparr.tools.registry import ToolError, ToolOutput
 
@@ -2508,3 +2509,54 @@ def test_a_suspect_says_how_it_leads_to_tdarr_job_and_tdarr_file() -> None:
     assert "tdarr_file needs the full path" in spec.description
     job_id = td.Suspect.model_json_schema()["properties"]["job_id"]["description"]
     assert "tdarr_job takes the footprint id, not this" in job_id
+
+
+# --- each output bounded by 0.4.1's held forms, as returned (#134) --------------------------------
+
+# A path past the length a text is read whole at, its file name a held value in a form added since
+# 0.4.1 (JSON escapes), and values with characters 0.4.1 held fewer forms of.
+PADDED = "/" + "pad" * 400 + "/HQ/Rz/Cookie:_SID=Z\u00fcrich+\\u0026\\u003c\\u003e.mkv"
+AWKWARD_HELD = HeldSecrets(["Z\u00fcrich+&<>", "x+y=z&w", "t\u00f6k'en\"9"])
+
+
+def shown_more(output: object, before: object) -> bool:
+    return shows_other(
+        unfenced(output if isinstance(output, str) else None),
+        unfenced(before if isinstance(before, str) else None),
+    )
+
+
+async def test_the_same_long_path_in_both_checks_is_bounded_each_time() -> None:
+    transcode = {"array": [row(file=PADDED, footprintId=None)], "totalCount": 1}
+    health = {"array": [row(file=PADDED, footprintId=None, HealthCheck="Error")], "totalCount": 1}
+    answers_ = failed_answers(**{TABLES: tables_answer(transcode=transcode, health=health)})
+    with holding(AWKWARD_HELD):
+        output, _ = await call(TDARR, "tdarr_failed", answers_)
+    with holding(AWKWARD_HELD.as_before):
+        before, _ = await call(TDARR, "tdarr_failed", answers_)
+    assert isinstance(output, td.Failed)
+    assert isinstance(before, td.Failed)
+    assert len(output.files) == 2
+    for file, kept in zip(output.files, before.files, strict=True):
+        assert not shown_more(file.file, kept.file)
+
+
+async def test_two_jobs_with_the_same_long_report_are_bounded_each_time() -> None:
+    text = f"error: transcode of '{PADDED}' failed\nframe= 10 fps=5"
+    answers_ = failed_answers(
+        **{
+            report_path("job-new"): report("job-new", text=text),
+            report_path("job-old"): report("job-old", text=text),
+        }
+    )
+    arguments = {"footprint_id": "fp-show-2", "lines": 5}
+    with holding(AWKWARD_HELD):
+        output, _ = await call(TDARR, "tdarr_job", answers_, arguments)
+    with holding(AWKWARD_HELD.as_before):
+        before, _ = await call(TDARR, "tdarr_job", answers_, arguments)
+    assert isinstance(output, td.Jobs)
+    assert isinstance(before, td.Jobs)
+    assert len(output.jobs) == 2
+    for job, kept in zip(output.jobs, before.jobs, strict=True):
+        assert not shown_more(job.error, kept.error)
+        assert not shown_more("\n".join(job.lines), "\n".join(kept.lines))
