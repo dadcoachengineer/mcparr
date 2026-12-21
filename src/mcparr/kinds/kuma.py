@@ -35,9 +35,10 @@ from __future__ import annotations
 import base64
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
 from enum import StrEnum
 from typing import Final, Literal
+from urllib.parse import unquote, unquote_plus
 
 import anyio.to_thread
 from pydantic import Field
@@ -48,6 +49,8 @@ from mcparr.kinds.common import Paged, PagedInput, choose_instance, text, word
 from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
+from mcparr.safety import masker
+from mcparr.safety.redact import is_credential_name
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolSpec
 
 KIND: Final = "kuma"
@@ -218,8 +221,96 @@ def _days(value: float | None) -> int | None:
     return int(value)
 
 
+# A URL's host and port, after its userinfo: a name in any script or percent-encoded, an IPv4
+# address, or an IPv6 one in brackets (its "]" may be missing), then the end or what follows a
+# host ("\\" too, which a browser reads as "/").
+_HOST: Final = re.compile(r"(?:[^/?#@\\\s\[\]]*|\[[0-9A-Za-z:.%]*\]?)(?::[0-9]*)?(?=[/?#\\]|\Z)")
+# What separates a URL's parameters, in its query, its fragment or its path.
+_PARAMS: Final = re.compile(r"[&;?#]")
+# A credential-named parameter's value that is no secret: a flag, or a word a monitor's own path
+# uses. Such a value, or one shorter than this, is not declared (#333).
+_NOT_A_SECRET: Final = frozenset({"true", "false", "none", "null", "yes", "no", "health"})
+_SECRET_FROM: Final = 4
+# How deep a URL in a parameter of a URL is read for its own secrets.
+_NESTED_URLS: Final = 4
+
+
+def _url_literals(url: str, depth: int = 0) -> Iterator[masker.Literal]:
+    """What a monitor's URL holds that is masked wherever it stands: its password, and each value
+    of a parameter named as a credential's, as written and decoded. Not its user name, which
+    waits for the operator's toggle, nor its host, which a monitor's name shows as it did before
+    (#333).
+
+    The URL is read by hand, as the redactor reads one, not by :func:`urllib.parse.urlsplit`: a
+    password may hold a ``/``, ``?``, ``#`` or ``@`` that a parser takes as the end of the host,
+    and a parser refuses some URLs whole. Each ``@`` that a host follows, with no ``/``, ``?`` or
+    ``#`` in the user name before it, may end the userinfo, so the password up to each is
+    declared: one ``@`` may be the password's own, or the path's or the query's. A parameter is
+    read anywhere after the scheme, in the query, the fragment (``#token=``) or the path, split at
+    ``&``, ``;``, ``?`` and ``#``. Its value is not declared if it is shorter than 4 characters
+    or ``true``, ``false``, ``none``, ``null``, ``yes``, ``no`` or ``health``, in any case,
+    counting no default-ignorable character. A parameter's value that is itself a URL, as
+    written or decoded, is read the same way, to 4 deep. A value with a percent escape past
+    ASCII is decoded as UTF-8 and as Latin-1, and a
+    decoding that is no text (invalid UTF-8) is not declared."""
+    _, scheme, rest = url.partition("://")
+    if not scheme:
+        return
+    for at in (i for i, char in enumerate(rest) if char == "@"):
+        user, colon, password = rest[:at].partition(":")
+        if colon and password and _HOST.match(rest, at + 1) and not any(c in user for c in "/?#"):
+            for value in _readings(password, unquote):
+                yield masker.Literal(value, masker.Category.CREDENTIAL)
+    for pair in _PARAMS.split(rest):
+        name, _, raw = pair.partition("=")
+        if not raw:
+            continue
+        readings = _readings(raw, unquote_plus)
+        if depth < _NESTED_URLS:
+            for nested in readings:
+                yield from _url_literals(nested, depth + 1)
+        if not is_credential_name(unquote_plus(name)):
+            continue
+        # Its length, and what it reads as, are of the value without the characters masked as
+        # not there: "%C2%ADhealth" is "health".
+        decoded = "".join(c for c in unquote_plus(raw) if not masker.ignorable(c))
+        if len(decoded) < _SECRET_FROM or decoded.casefold() in _NOT_A_SECRET:
+            continue
+        for value in readings:
+            yield masker.Literal(value, masker.Category.CREDENTIAL)
+
+
+# A percent escape of a byte past ASCII, which UTF-8 and Latin-1 read differently.
+_PAST_ASCII: Final = re.compile(r"%[89A-Fa-f][0-9A-Fa-f]")
+
+
+def _readings(raw: str, unquoted: Callable[..., str]) -> list[str]:
+    """``raw`` as written and decoded: as UTF-8, and as Latin-1 too where it has an escape past
+    ASCII. A decoding that is no text (a byte no character reads from) is left out; a U+FFFD
+    that is written, or escaped as valid UTF-8, is a character of the secret and stays."""
+    read: list[str] = []
+    for encoding in ("utf-8", "latin-1") if _PAST_ASCII.search(raw) else ("utf-8",):
+        try:
+            read.append(unquoted(raw, encoding=encoding, errors="strict"))
+        except UnicodeDecodeError:
+            continue
+    return list(dict.fromkeys([raw, *read]))
+
+
+def _declared(samples: list[Sample]) -> masker.Declared:
+    """The sensitive values of every monitor's URL in the call (#333)."""
+    found = {
+        literal
+        for _, labels, _ in samples
+        if (url := labels.get("monitor_url"))
+        for literal in _url_literals(url)
+    }
+    return masker.Declared(tuple(sorted(found, key=lambda lit: (lit.value, lit.category))))
+
+
 def _monitors(samples: list[Sample]) -> list[Monitor]:
     """One monitor for each label set: every metric of a monitor carries the same labels."""
+    declared = _declared(samples)
     values: dict[tuple[tuple[str, str], ...], dict[str, float]] = {}
     for name, labels, value in samples:
         if name in _MONITOR_METRICS and "monitor_name" in labels:
@@ -238,7 +329,9 @@ def _monitors(samples: list[Sample]) -> list[Monitor]:
                 monitor_id=int(raw_id)
                 if raw_id.isascii() and raw_id.isdigit() and len(raw_id) <= 10
                 else None,
-                name=text(KIND, "monitor.name", labels["monitor_name"], max_length=200),
+                name=text(
+                    KIND, "monitor.name", labels["monitor_name"], max_length=200, declared=declared
+                ),
                 type=word(labels.get("monitor_type")),
                 status=_STATES.get(status, "unknown") if status is not None else "unknown",
                 response_time_ms=time if time is not None and time >= 0 else None,

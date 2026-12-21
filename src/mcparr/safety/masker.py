@@ -1,0 +1,674 @@
+"""The shared masker (#333): an adapter declares what is sensitive, and one pass masks it.
+
+For a call, an adapter declares each sensitive value it read (a monitor URL's password, say) as a
+:class:`Literal`, tagged with its :class:`Category`. The values MCParr holds for the call are
+added as credentials, but for a value held only as a user name (see
+:class:`~mcparr.safety.redact.HeldSecrets`). The masker finds every value in the original text, at
+once and overlapping ones included, in these forms (the list the owner pinned on #333 for
+migration bar 2):
+
+- in any case, also where a change of case changes a character's length (``ß`` and ``SS``);
+- percent-encoded in UTF-8 or in Latin-1, with a space as ``+`` or not;
+- with JSON string escapes;
+- with HTML character references: decimal, hex, zero-padded, and named entities;
+- split by default-ignorable characters (Unicode's Default_Ignorable_Code_Point, variation
+  selectors included), or by the characters a fence removes.
+
+Each value is also looked for in each form :func:`~mcparr.safety.redact.written_forms` gives. The
+encodings are found in views of the text: the text with each escape decoded, or with those
+characters taken out, each character mapped back to where it stands in the text. The forms of
+each group of values are searched for as one trie, so a search takes about as long for a thousand
+values as for one. The masker masks the union of what it finds, each run of overlapping or
+touching values under one marker. So the result cannot depend on the order the values come in,
+nor on the hash seed, and no value can match inside a marker, since every marker is written
+after every value is found.
+
+A credential of 4 or more characters is masked wherever it stands, inside a longer word too. A
+shorter one, and any other value shorter than 8 characters, is masked only as a whole word, so it
+does not cut ordinary words apart.
+
+A value held only as a user name is found as the redactor finds it, until the operator's toggle
+for user names (#333): in the forms :func:`~mcparr.safety.redact.written_forms` gives (as written,
+all uppercase or all lowercase), in the text and in the text as a fence shows it, and as a whole
+word if it is shorter than 8 characters. So a user name that is also an ordinary word (``admin``)
+is not masked in another case (``Router Admin page``).
+
+The operator's policy shows some categories; a value of a category it shows is not looked for. A
+credential is never shown (R4). Until the policy can be set (#333), nothing is shown beyond what
+the redactor's shapes leave, so each adapter's output stays as main gives it.
+
+Until the redactor's shape passes move into the masker, the values found are replaced by the held
+value's mark, and :func:`~mcparr.safety.redact.redact_strict` then runs the shape passes and
+writes every marker. Where those passes would fall back to an older pass set's output, the whole
+text is masked instead: never an output that shows less of what a fix since masks.
+"""
+
+from __future__ import annotations
+
+import codecs
+import html
+import json
+import re
+from bisect import bisect_right
+from collections.abc import Callable, Collection, Iterable, Iterator
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Final, NamedTuple
+
+from mcparr.safety.fence import one_line, removes
+from mcparr.safety.redact import (
+    HELD_MARK,
+    REDACTED,
+    REDACTED_EMAIL,
+    REDACTED_HOST,
+    REDACTED_IP,
+    REDACTED_URL,
+    HeldSecrets,
+    current_held,
+    redact_strict,
+    written_forms,
+)
+
+
+class Category(StrEnum):
+    """A kind of sensitive value, most restrictive first (AGENTS.md, Sensitive fields)."""
+
+    CREDENTIAL = "credential"
+    USERINFO = "userinfo"
+    EMAIL = "email"
+    ADDRESS = "address"
+    USER_NAME = "user_name"
+    IRC_NICK = "irc_nick"
+    FILE_PATH = "file_path"
+    TRACKER_NAME = "tracker_name"
+
+
+# The categories no policy can show (R4).
+LOCKED: Final = frozenset({Category.CREDENTIAL})
+_RANK: Final = {category: rank for rank, category in enumerate(Category)}
+
+# MCParr's own markers, which a cut to length never splits.
+MARKERS: Final = (REDACTED, REDACTED_URL, REDACTED_EMAIL, REDACTED_IP, REDACTED_HOST)
+
+# A value shorter than this is matched only as a whole word (as a held value is)...
+WHOLE_WORD_BELOW: Final = 8
+# ...but a credential this long or longer is matched anywhere (#333, bar 2).
+CREDENTIAL_ANYWHERE_FROM: Final = 4
+
+
+@dataclass(frozen=True, slots=True)
+class Literal:
+    """A value an adapter read and declares sensitive: masked wherever it appears, in any of the
+    forms the masker finds (see the module's docstring)."""
+
+    value: str
+    category: Category
+
+
+@dataclass(frozen=True, slots=True)
+class Declared:
+    """What an adapter declares sensitive for one call. It keeps the :class:`Masker` made for it,
+    so the texts of a call share one; no masker outlives the call's values."""
+
+    literals: tuple[Literal, ...] = ()
+    _maskers: dict[tuple[frozenset[Category], HeldSecrets | None], Masker] = field(
+        default_factory=dict, init=False, repr=False, compare=False, hash=False
+    )
+
+    def masker(
+        self, shown: frozenset[Category] = frozenset(), held: HeldSecrets | None = None
+    ) -> Masker:
+        """The :class:`Masker` for these values and ``held``'s, under a policy that shows
+        ``shown``."""
+        key = (shown, held)
+        found = self._maskers.get(key)
+        if found is None:
+            found = self._maskers[key] = Masker(self, shown=shown, held=held)
+        return found
+
+
+class Span(NamedTuple):
+    """Where a sensitive value stands in a text, its category, and the held user name it is, if
+    it is one."""
+
+    start: int
+    end: int
+    category: Category
+    watched: str = ""
+
+
+def _stricter(first: Category, second: Category) -> Category:
+    return first if _RANK[first] <= _RANK[second] else second
+
+
+# --- views of a text: decoded, or with characters taken out, mapped back to the text ---------
+
+# Unicode 15.1, DerivedCoreProperties.txt: Default_Ignorable_Code_Point.
+_DEFAULT_IGNORABLE: Final = re.compile(
+    "["
+    + "".join(
+        f"\\U{first:08x}-\\U{last:08x}"
+        for first, last in (
+            (0x00AD, 0x00AD),
+            (0x034F, 0x034F),
+            (0x061C, 0x061C),
+            (0x115F, 0x1160),
+            (0x17B4, 0x17B5),
+            (0x180B, 0x180F),
+            (0x200B, 0x200F),
+            (0x202A, 0x202E),
+            (0x2060, 0x206F),
+            (0x3164, 0x3164),
+            (0xFE00, 0xFE0F),
+            (0xFEFF, 0xFEFF),
+            (0xFFA0, 0xFFA0),
+            (0xFFF0, 0xFFF8),
+            (0x1BCA0, 0x1BCA3),
+            (0x1D173, 0x1D17A),
+            (0xE0000, 0xE0FFF),
+        )
+    )
+    + "]"
+)
+
+
+def ignorable(char: str) -> bool:
+    """Whether the masker reads ``char`` as not there: a default-ignorable character, or one a
+    fence removes."""
+    return _DEFAULT_IGNORABLE.match(char) is not None or removes(char)
+
+
+# A decoder gives, for an escape a pattern found, each run of characters it stands for with the
+# span of the escape it came from; or None, to leave the escape as it is.
+_Pieces = list[tuple[str, int, int]]
+_Decoder = Callable[[re.Match[str]], _Pieces | None]
+# An edit of a view: a run of it that stands for another span of the text under it (an escape
+# decoded, or characters taken out). Where it starts in the view, how far a character after it
+# stands from where it stands in that text, and for each run of its characters, their count and
+# the span they stand for. Every character between edits stands for itself.
+_Edit = tuple[int, int, tuple[tuple[int, int, int], ...]]
+
+
+class _View:
+    """A text a value is looked for in, and how each of its characters maps to the text
+    ``under`` it (None for the text itself). The view's text is made at C speed where it can be;
+    its edits are found only as far as a value is found in it, to map that value back."""
+
+    __slots__ = ("_more", "_pieces", "_shifts", "_starts", "text", "under")
+
+    def __init__(
+        self, text: str, under: _View | None = None, edits: Iterator[_Edit] | None = None
+    ) -> None:
+        self.text = text
+        self.under = under
+        self._more = edits
+        self._starts: list[int] = []
+        self._shifts: list[int] = []
+        self._pieces: list[tuple[tuple[int, int, int], ...]] = []
+
+    def _first_and_last(self, at: int) -> tuple[int, int]:
+        """Where the span the character at ``at`` stands for starts, and its last character."""
+        # Each edit that starts at or before it, and one more, is found first.
+        while self._more is not None and (not self._starts or self._starts[-1] <= at):
+            if (edit := next(self._more, None)) is None:
+                self._more = None
+                break
+            start, shift, pieces = edit
+            self._starts.append(start)
+            self._shifts.append(shift)
+            self._pieces.append(pieces)
+        edit_at = bisect_right(self._starts, at) - 1
+        if edit_at < 0:
+            return at, at
+        here = self._starts[edit_at]
+        for count, start, end in self._pieces[edit_at]:
+            here += count
+            if at < here:
+                return start, end - 1
+        return at + self._shifts[edit_at], at + self._shifts[edit_at]
+
+    def span(self, start: int, end: int) -> tuple[int, int]:
+        """The span of the original text ``text[start:end]`` stands for."""
+        first, _ = self._first_and_last(start)
+        _, last = self._first_and_last(end - 1)
+        if self.under is None:
+            return first, last + 1
+        return self.under.span(first, last + 1)
+
+    @property
+    def mapped(self) -> bool:
+        """Whether a character may stand for other than itself in the text under it."""
+        return self.under is not None or self._more is not None or bool(self._starts)
+
+
+def _edits(text: str, pattern: re.Pattern[str], decode: _Decoder) -> Iterator[_Edit]:
+    """The edits of ``text`` with each escape ``pattern`` finds decoded, in order."""
+    length = done = 0
+    for match in pattern.finditer(text):
+        pieces = decode(match)
+        if pieces is None:
+            continue
+        start, end = match.span()
+        length += start - done
+        begins = length
+        length += sum(len(chars) for chars, _, _ in pieces)
+        yield begins, end - length, tuple((len(c), at, to) for c, at, to in pieces)
+        done = end
+
+
+def _joined(decode: _Decoder) -> str | Callable[[re.Match[str]], str]:
+    """What stands for each escape in the text ``decode`` reads, made without its pieces where it
+    can be."""
+    if decode is _space:
+        return " "
+    if (fast := _TEXT.get(decode)) is not None:
+        return fast
+
+    def joined(match: re.Match[str]) -> str:
+        pieces = decode(match)
+        return match.group(0) if pieces is None else "".join([chars for chars, _, _ in pieces])
+
+    return joined
+
+
+def _beneath(view: _View) -> _View | None:
+    """``view``, as the view a view of it is under: None for the text itself."""
+    return view if view.mapped else None
+
+
+def _decoded(view: _View, pattern: re.Pattern[str], decode: _Decoder) -> _View | None:
+    """``view`` with each escape ``pattern`` finds decoded; None if that changes nothing."""
+    text = pattern.sub(_joined(decode), view.text)
+    if text == view.text:
+        return None
+    return _View(text, _beneath(view), _edits(view.text, pattern, decode))
+
+
+def _taken(match: re.Match[str]) -> _Pieces:
+    return []
+
+
+def _without(view: _View, gone: Callable[[str], bool]) -> _View | None:
+    """``view`` with each character ``gone`` takes out; None if it takes none."""
+    chars = "".join(sorted(c for c in set(view.text) if gone(c)))
+    if not chars:
+        return None
+    pattern = re.compile(f"[{re.escape(chars)}]+")
+    return _View(pattern.sub("", view.text), _beneath(view), _edits(view.text, pattern, _taken))
+
+
+_PERCENT: Final = re.compile(r"(?:%[0-9A-Fa-f]{2})+")
+
+
+def _utf8(match: re.Match[str]) -> _Pieces:
+    """A run of percent escapes as UTF-8: each character with the escapes of its bytes; a byte
+    that starts no character is left as written."""
+    at = match.start()
+    data = bytes.fromhex(match.group(0).replace("%", ""))
+    if data.isascii():
+        return [(chr(byte), at + 3 * i, at + 3 * i + 3) for i, byte in enumerate(data)]
+    pieces: _Pieces = []
+    i = 0
+    while i < len(data):
+        for size in (1, 2, 3, 4):
+            try:
+                char = data[i : i + size].decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            pieces.append((char, at + 3 * i, at + 3 * (i + size)))
+            i += size
+            break
+        else:
+            pieces.append((match.group(0)[3 * i : 3 * i + 3], at + 3 * i, at + 3 * i + 3))
+            i += 1
+    return pieces
+
+
+def _latin_1(match: re.Match[str]) -> _Pieces:
+    at = match.start()
+    data = bytes.fromhex(match.group(0).replace("%", ""))
+    return [(chr(byte), at + 3 * i, at + 3 * i + 3) for i, byte in enumerate(data)]
+
+
+def _as_written(error: UnicodeError) -> tuple[str, int]:
+    """Where UTF-8 meets a byte that starts no character: its escape, kept."""
+    if not isinstance(error, UnicodeDecodeError):
+        raise error
+    return "".join([f"%{byte:02X}" for byte in error.object[error.start : error.end]]), error.end
+
+
+codecs.register_error("mcparr.escaped", _as_written)
+
+
+def _utf8_text(match: re.Match[str]) -> str:
+    """What :func:`_utf8` reads, as one string. An escape left as written is in capitals, which
+    no search of a decoded view tells from lowercase (it ignores case)."""
+    return bytes.fromhex(match.group(0).replace("%", "")).decode("utf-8", "mcparr.escaped")
+
+
+def _latin_1_text(match: re.Match[str]) -> str:
+    return bytes.fromhex(match.group(0).replace("%", "")).decode("latin-1")
+
+
+_PLUS: Final = re.compile(r"\+")
+
+
+def _space(match: re.Match[str]) -> _Pieces:
+    return [(" ", match.start(), match.end())]
+
+
+# A JSON string escape: a surrogate pair, a \u escape, or a short one.
+_JSON: Final = re.compile(
+    r"\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}"
+    r"|\\u[0-9a-fA-F]{4}|\\[\"\\/bfnrt]"
+)
+
+
+def _json(match: re.Match[str]) -> _Pieces:
+    return [(json.loads(f'"{match.group(0)}"'), match.start(), match.end())]
+
+
+def _json_text(match: re.Match[str]) -> str:
+    found = match.group(0)
+    return chr(int(found[2:], 16)) if len(found) == 6 and found[1] == "u" else _json(match)[0][0]
+
+
+# What a decoder's escapes read as, where that is made without the span each came from.
+_TEXT: Final[dict[_Decoder, Callable[[re.Match[str]], str]]] = {
+    _utf8: _utf8_text,
+    _latin_1: _latin_1_text,
+    _json: _json_text,
+}
+
+
+# An HTML character reference: decimal or hex, any number of leading zeros, or named; with its
+# ";" or, as a browser reads some, without.
+_REFERENCE: Final = re.compile(
+    r"&(?:#[0-9]{1,16};?|#[xX][0-9a-fA-F]{1,16};?|[A-Za-z][A-Za-z0-9]{0,31};?)"
+)
+
+
+def _reference(match: re.Match[str]) -> _Pieces | None:
+    chars = html.unescape(match.group(0))
+    return None if chars == match.group(0) else [(chars, match.start(), match.end())]
+
+
+class _Read(NamedTuple):
+    """A view of a text, and which searches look in it: the exact ones (held user names, as the
+    redactor finds a held value) and the others (see :class:`_Group`)."""
+
+    view: _View
+    exact: bool
+    other: bool
+
+
+def _views(text: str) -> Iterator[_Read]:
+    """The views of ``text`` to search: ``text`` and the text with the characters a fence removes
+    taken out, which the exact searches read as the redactor does; and, for the others, each
+    decoded view of ``text``, folded where it holds a character whose case folds to more than one
+    character, and each of those with the characters the masker reads as not there taken out.
+    Each text is read once."""
+    seen: set[str] = set()
+    for read in _all_views(text):
+        if read.other:
+            if read.view.text in seen:
+                read = read._replace(other=False)
+            seen.add(read.view.text)
+        if read.exact or read.other:
+            yield read
+
+
+# A run of percent escapes holding a byte past ASCII, which UTF-8 and Latin-1 read differently.
+_PAST_ASCII: Final = re.compile(r"%[89A-Fa-f][0-9A-Fa-f]")
+
+
+def _all_views(text: str) -> Iterator[_Read]:
+    plain = _View(text)
+    # As the redactor looks for a held value: in the text, and in the text with only the
+    # characters a fence removes taken out.
+    yield _Read(plain, True, False)
+    if (fenced := _without(plain, removes)) is not None:
+        yield _Read(fenced, True, False)
+    views = [plain]
+    views += [v for p, read in _decoders(text) if (v := _decoded(plain, p, read)) is not None]
+    # In a form, "+" is a space, read before the percent escapes are.
+    if "+" in text and (spaced := _decoded(plain, _PLUS, _space)) is not None:
+        views.append(spaced)
+        views += [
+            v
+            for p, read in _decoders(text)
+            if p is _PERCENT and (v := _decoded(spaced, p, read)) is not None
+        ]
+    for view in views:
+        # Every other search ignores case, which reads each change of case but the one that
+        # changes a character's length ("ß" and "SS"): so it reads the view with each such
+        # character folded ("ss" for "ß", "fi" for "ﬁ"), as the forms of a value are (see
+        # _Group.add), and never the view as it stands.
+        folded = _folded(view)
+        read = folded or view
+        yield _Read(read, False, True)
+        if (stripped := _without(read, ignorable)) is not None:
+            yield _Read(stripped, False, True)
+
+
+def _fold(match: re.Match[str]) -> _Pieces:
+    at = match.start()
+    return [(char.casefold(), at + i, at + i + 1) for i, char in enumerate(match.group(0))]
+
+
+def _folded(view: _View) -> _View | None:
+    """``view`` with each character whose case folds to more than one character folded; None if
+    it holds none. Its text is made at C speed."""
+    longer = {c: c.casefold() for c in set(view.text) if len(c.casefold()) > 1}
+    if not longer:
+        return None
+    pattern = re.compile(f"[{re.escape(''.join(sorted(longer)))}]+")
+    text = view.text
+    for char, folds in longer.items():
+        text = text.replace(char, folds)
+    return _View(text, _beneath(view), _edits(view.text, pattern, _fold))
+
+
+def _decoders(text: str) -> Iterator[tuple[re.Pattern[str], _Decoder]]:
+    """The escapes ``text`` may hold, each with how it is read."""
+    if "%" in text:
+        yield _PERCENT, _utf8
+        if _PAST_ASCII.search(text):
+            yield _PERCENT, _latin_1
+    if "\\" in text:
+        yield _JSON, _json
+    if "&" in text:
+        yield _REFERENCE, _reference
+
+
+# --- the search ---------------------------------------------------------------------------------
+
+# A trie of forms: each character to the forms that go on with it, "" where one ends.
+type _Trie = dict[str, _Trie]
+
+# A short form is matched only where no letter, digit or "_" stands before it or after it.
+_WORD_BEFORE: Final = r"(?<![^\W_])"
+_WORD_AFTER: Final = r"(?![^\W_])"
+
+
+def _alternatives(forms: Collection[str], key: Callable[[str], str], end: str) -> str:
+    """A pattern that matches each of ``forms``, the longest at each place, then ``end``: built
+    as a trie, so a search tries each character once at each place, not once for each form
+    (#333). Each character is written as ``key`` gives it."""
+    trie: _Trie = {}
+    for form in forms:
+        node = trie
+        for char in form:
+            node = node.setdefault(key(char), {})
+        node[""] = {}
+
+    def pattern(node: _Trie) -> str:
+        run = ""
+        # A run of characters with one way on is written as it is, with no group.
+        while len(node) == 1 and "" not in node:
+            ((char, node),) = node.items()
+            run += re.escape(char)
+        branches = [
+            re.escape(char) + pattern(after) for char, after in sorted(node.items()) if char
+        ]
+        branches += [end] if "" in node else []
+        if len(branches) == 1:
+            return run + branches[0]
+        return f"{run}(?:{'|'.join(branches)})"
+
+    return pattern(trie)
+
+
+def _search(forms: Collection[str], key: Callable[[str], str], end: str, flags: int) -> str:
+    """:func:`_alternatives`, or, for forms that branch deeper than a pattern can nest, each form
+    in turn, longest first."""
+    try:
+        alternatives = _alternatives(forms, key, end)
+        re.compile(alternatives, flags)
+    except (RecursionError, re.error, OverflowError):
+        ordered = sorted(forms, key=lambda f: (-len(f), f))
+        alternatives = "|".join(re.escape(f) + end for f in ordered)
+    return alternatives
+
+
+def _lower(char: str) -> str:
+    # A pattern that ignores case matches a character as its lowercase: forms that differ only
+    # in case share their place in the trie. One whose lowercase is longer stays as it is.
+    lower = char.lower()
+    return lower if len(lower) == 1 else char
+
+
+def _same(char: str) -> str:
+    return char
+
+
+class _Group:
+    """The forms of the values one search looks for: one category's, or one held value's that is
+    noted when found (see :meth:`HeldSecrets.note_values`). An ``exact`` group's are held user
+    names, found only as the redactor finds a held value: in its views of the text, in no other
+    case than their forms'."""
+
+    def __init__(self, category: Category, watched: str, exact: bool) -> None:
+        self.category = category
+        self.watched = watched
+        self.exact = exact
+        self.anywhere: dict[str, bool] = {}
+        self.searches: tuple[re.Pattern[str], ...] = ()
+
+    def add(self, value: str) -> None:
+        # What the value is made of is what is left without the characters read as not there.
+        bare = "".join(c for c in value if not ignorable(c))
+        size = len(value) if self.exact else len(bare)
+        anywhere = size >= WHOLE_WORD_BELOW or (
+            self.category in LOCKED and size >= CREDENTIAL_ANYWHERE_FROM
+        )
+        forms = set(written_forms(value))
+        if not self.exact:
+            if bare:
+                forms |= written_forms(bare)
+            # Case-folded, for a case change that changes a character's length (see _folded).
+            forms |= {form.casefold() for form in forms}
+        for form in forms:
+            long = anywhere or len(form) >= WHOLE_WORD_BELOW
+            self.anywhere[form] = self.anywhere.get(form, False) or long
+
+    def done(self) -> None:
+        """Compile the searches: one for the forms matched anywhere and one for those matched
+        only as a whole word, each finding its forms (in any case, unless the group is exact) at
+        every place one starts, overlapping ones included, the longest at each place. The same
+        whatever order the values came in."""
+        key, flags = (_same, re.NOFLAG) if self.exact else (_lower, re.IGNORECASE)
+        anywhere = [f for f, long in self.anywhere.items() if long]
+        whole = [f for f, long in self.anywhere.items() if not long]
+        searches = []
+        if anywhere:
+            searches.append(f"(?=({_search(anywhere, key, '', flags)}))")
+        if whole:
+            searches.append(f"(?=({_WORD_BEFORE}{_search(whole, key, _WORD_AFTER, flags)}))")
+        self.searches = tuple(re.compile(search, flags) for search in searches)
+
+
+class Masker:
+    """The search for a call's declared values, and ``held``'s, under a policy that shows
+    ``shown``."""
+
+    def __init__(
+        self,
+        declared: Declared,
+        *,
+        shown: Collection[Category] = frozenset(),
+        held: HeldSecrets | None = None,
+    ) -> None:
+        if not LOCKED.isdisjoint(shown):
+            raise ValueError("a credential is never shown (R4)")
+        groups: dict[tuple[Category, str, bool], _Group] = {}
+        literals = [(lit.value, lit.category, "", False) for lit in declared.literals]
+        if held is not None:
+            for v in held.values:
+                exact = v in held.user_names
+                category = Category.USER_NAME if exact else Category.CREDENTIAL
+                literals.append((v, category, v if v in held.watch else "", exact))
+        for value, category, watched, exact in literals:
+            if value and category not in shown:
+                key = (category, watched, exact)
+                groups.setdefault(key, _Group(category, watched, exact)).add(value)
+        for group in groups.values():
+            group.done()
+        self._groups = [groups[key] for key in sorted(groups)]
+
+    def spans(self, text: str) -> list[Span]:
+        """Every value in ``text``, found as the module's docstring says, each as a span of
+        ``text``."""
+        found: list[Span] = []
+        if not self._groups:
+            return found
+        for read in _views(text):
+            view = read.view
+            for group in self._groups:
+                if not (read.exact if group.exact else read.other):
+                    continue
+                for search in group.searches:
+                    for match in search.finditer(view.text):
+                        start, end = view.span(*match.span(1))
+                        found.append(Span(start, end, group.category, group.watched))
+        return found
+
+
+def merged(spans: Iterable[Span]) -> list[Span]:
+    """``spans`` with each run of overlapping or touching ones joined, under the most restrictive
+    of their categories."""
+    joined: list[Span] = []
+    for span in sorted(spans):
+        if joined and span.start <= joined[-1].end:
+            last = joined[-1]
+            category = _stricter(last.category, span.category)
+            joined[-1] = Span(last.start, max(last.end, span.end), category)
+        else:
+            joined.append(Span(span.start, span.end, span.category))
+    return joined
+
+
+def marked(text: str, spans: Iterable[Span], mark: str) -> str:
+    """``text`` with each run of overlapping or touching ``spans`` replaced by ``mark``."""
+    shown: list[str] = []
+    done = 0
+    for span in merged(spans):
+        shown += (text[done : span.start], mark)
+        done = span.end
+    shown.append(text[done:])
+    return "".join(shown)
+
+
+def mask(value: str, declared: Declared, *, shown: frozenset[Category] = frozenset()) -> str | None:
+    """``value`` as the one line a fence shows, with every declared value and every held one
+    masked in one pass, and then every secret-shaped value (see
+    :func:`~mcparr.safety.redact.redact_strict`); None where the whole text is to be masked.
+    Each held user name it finds is noted (see :meth:`HeldSecrets.note_values`), as the redactor
+    notes it, unless the whole text is masked."""
+    line = one_line(value)
+    held = current_held()
+    spans = declared.masker(shown, held).spans(line)
+    masked = redact_strict(marked(line, spans, HELD_MARK))
+    if masked is not None and held is not None:
+        held.note_values(span.watched for span in spans if span.watched)
+    return masked

@@ -647,6 +647,28 @@ def _forms(value: str) -> set[str]:
     return {f for form in escaped for f in (form, form.upper(), form.lower()) if f}
 
 
+def written_forms(value: str) -> frozenset[str]:
+    """``value`` in every form a held value is found in (see :class:`HeldSecrets`): for a value
+    an adapter declares to the shared masker (:mod:`mcparr.safety.masker`). A value with a lone
+    surrogate, which no encoding writes, is also taken as a fence cleans it, so this never
+    raises (#333)."""
+    try:
+        return frozenset(_forms(value))
+    except UnicodeEncodeError:
+        return frozenset({value, *_forms(clean_text(value))})
+
+
+# A whole parameter name that the secret-parameter passes take as a credential's.
+_CREDENTIAL_NAME: Final = re.compile(rf"(?i)[{_NAME_CHARS}]{{0,64}}(?:{_CREDENTIAL_SUFFIXES_WIDE})")
+
+
+def is_credential_name(name: str) -> bool:
+    """Whether ``name``, a parameter's name, is one whose value the redactor masks as a
+    credential's (``apikey``, ``MY_TOKEN``, ``passkey``), and not one of the names that end like
+    one but hold nothing secret (``ratingKey``) (#333)."""
+    return _CREDENTIAL_NAME.fullmatch(name) is not None and not _NOT_SECRET.search(f"{name}=")
+
+
 def _forms_as_before(value: str) -> set[str]:
     """``value``'s forms as f2c9936 held them: as is, JSON-escaped, percent-encoded as Python
     does, each with the fence's markup escapes, and each in upper and lower case, also once
@@ -765,17 +787,22 @@ class HeldSecrets:
     """The values of the credentials MCParr holds, removed from everything it sends back
     (GHSA-g586-q6f4-wwfc). Not their shape: the values themselves, whatever they look like.
 
-    ``watch`` names values to note when found: :attr:`seen` gathers each one found (#300)."""
+    ``watch`` names values to note when found: :attr:`seen` gathers each one found (#300).
+    ``user_names`` names values held only as a user name, for any instance, enabled or disabled,
+    never as a password, a key or any other part: the shared masker finds those as this class
+    does, and every other value as a credential (#333)."""
 
     def __init__(
         self,
         values: Iterable[str],
         *,
         watch: Iterable[str] = (),
+        user_names: Iterable[str] = (),
         forms: Callable[[str], set[str]] = _forms,
     ) -> None:
         self.values = tuple(v for v in values if v)
         self.watch = frozenset(watch) & frozenset(self.values)
+        self.user_names = frozenset(user_names) & frozenset(self.values)
         self.seen: set[str] = set()
         # A form is matched only as a whole word when it and the value it comes from are both
         # short: a long value cleaned down to a short form is still matched anywhere.
@@ -910,6 +937,11 @@ class HeldSecrets:
             gathering[1].update(names)
         else:
             self.seen.update(names)
+
+    def note_values(self, names: Iterable[str]) -> None:
+        """Note each of ``names``, watched values another search found (the shared masker's,
+        :mod:`mcparr.safety.masker`), as a search here notes one (see :attr:`seen`) (#333)."""
+        self._noted(set(names) & self.watch)
 
     def _spans(self, text: str, *, note: bool = True) -> list[tuple[int, int]]:
         """Every held value in ``text``, found as it is and with the characters a fence removes
@@ -1173,6 +1205,11 @@ def cut_held(text: str, limit: int) -> str:
     return _bounded(held, cut, before, noted)
 
 
+def current_held() -> HeldSecrets | None:
+    """During a tool call, the values held (see :func:`holding`); otherwise None."""
+    return _HELD.get()
+
+
 def held_values() -> tuple[str, ...]:
     """During a tool call, the values held (see :func:`holding`)."""
     held = _HELD.get()
@@ -1401,8 +1438,13 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     return shown
 
 
-def _redacted(text: str, *, max_length: int, keep_marks: bool) -> str:
-    """:func:`redact` with the held values' forms of now (#134)."""
+class _Weaker(Exception):
+    """In strict mode, :func:`_redacted` would give an older pass set's output (#333)."""
+
+
+def _redacted(text: str, *, max_length: int, keep_marks: bool, strict: bool = False) -> str:
+    """:func:`redact` with the held values' forms of now (#134). With ``strict``, where it would
+    give an older pass set's output, it raises :class:`_Weaker` instead (#333)."""
     text = _prepared(text, max_length)
     # f2c9936's output for the same text is the bound for every text: where an output shows a
     # word, or a character, more often than that one (see shows_more), that one is given (#212).
@@ -1410,6 +1452,8 @@ def _redacted(text: str, *, max_length: int, keep_marks: bool) -> str:
     # start of what a later pass masked whole.
     before, plain = _redact_both(text, keep_marks=keep_marks)
     if plain is not before and plain != before and shows_more(plain, before):
+        if strict:
+            raise _Weaker
         plain = before
     # Text with no held value's mark, here or from a kind's step before, ends here; the passes
     # added for the mark run only where there is one, or was one (see marked) (#212).
@@ -1419,7 +1463,26 @@ def _redacted(text: str, *, max_length: int, keep_marks: bool) -> str:
     # a value past the limit of a pattern that masked it then: where this output shows more than
     # the one above, that one is given, so this one shows no more than f2c9936's either (#212).
     found = _redact_marked(text, keep_marks=keep_marks)
-    return plain if shows_more(found, plain) else found
+    if shows_more(found, plain):
+        if strict:
+            raise _Weaker
+        return plain
+    return found
+
+
+def redact_strict(text: str) -> str | None:
+    """:func:`redact`'s shape passes for text the shared masker marked (see
+    :mod:`mcparr.safety.masker`), each value it found already replaced by the held value's mark,
+    which they turn into the marker last. None where :func:`redact` would give the output of an
+    older set of passes, which can show what a fix since masks (#333): the caller masks the whole
+    text instead. Held values are not looked for again, so none is found inside a mark."""
+    token = _HELD.set(None)
+    try:
+        return _redacted(text, max_length=DEFAULT_MAX_LENGTH, keep_marks=False, strict=True)
+    except _Weaker:
+        return None
+    finally:
+        _HELD.reset(token)
 
 
 def shows_more(text: str, before: str) -> bool:
@@ -1562,6 +1625,12 @@ _UNMARKED_PASSES: Final[tuple[tuple[_Pass, _Pass, tuple[str, ...]], ...]] = (
     (_sub(_BEARER, rf"\1{REDACTED}"), _sub(_BEARER_WHOLE, rf"\1{REDACTED}"), ("bearer",)),
     *((shared, shared, ()) for shared in _TAIL),
 )
+
+
+def case_folded(text: str) -> str:
+    """``text`` case-folded as :func:`_folded` folds it: a match an IGNORECASE pattern finds is
+    in this as its pattern's literal text, folded the same way, is (#333)."""
+    return _folded(text)
 
 
 def _folded(text: str) -> str:

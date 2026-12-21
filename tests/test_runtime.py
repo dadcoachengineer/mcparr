@@ -1,6 +1,7 @@
 """Loading the runtime (R6) and the origin binding rule (section 7)."""
 
 import dataclasses
+import json
 import os
 import time
 from collections.abc import Mapping
@@ -11,6 +12,7 @@ import yaml
 
 from mcparr.config import Config, ConfigError, KindSchema
 from mcparr.credentials import (
+    CREDENTIAL_FILE,
     MAX_RETIRED_PER_INSTANCE,
     CredentialError,
     CredentialFile,
@@ -47,6 +49,27 @@ def load(
     data_dir: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str], env: dict[str, str]
 ) -> Runtime:
     return load_runtime(data_dir, kinds=kinds, tools=tools, env=env, create_credentials=True)
+
+
+def test_an_old_value_listed_twice_once_as_a_user_name_is_not_a_held_user_name(
+    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    write_config(tmp_path, [arr("a", "http://192.0.2.10:8989", {"env": "A_KEY"})])
+    load(tmp_path, kinds, tools, {"A_KEY": FAKE})
+    path = tmp_path / CREDENTIAL_FILE
+    data = json.loads(path.read_text())
+    until = int(time.time()) + 86_400
+    data["retired"] = {
+        "a": [
+            {"value": "admin", "until": until, "user_name": True},
+            {"value": "admin", "until": until},
+            {"value": "fake-gone-user", "until": until, "user_name": True},
+        ]
+    }
+    path.write_text(json.dumps(data))
+    runtime = load(tmp_path, kinds, tools, {"A_KEY": FAKE})
+    assert runtime.held_user_names() == {"fake-gone-user"}
+    assert "admin" in runtime.held_values()
 
 
 def test_references_resolve_at_load(
@@ -313,6 +336,119 @@ def test_held_values_are_every_part_of_every_instance(
         "fake-swapped",
         "fake-user",
     ]
+
+
+def test_a_value_is_a_user_name_only_if_held_as_nothing_else(
+    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    # #333: a value held only as a user name, on any instance, enabled or disabled, from the
+    # config, the environment or the credential file, is a user name, which the shared masker
+    # finds as the redactor does. A value held as a credential anywhere is a credential: a user
+    # name that is also a password here or for a disabled instance, a stored password, or an old
+    # stored password still held.
+    def login(name: str, user: str, password: str, **extra: object) -> dict[str, object]:
+        return {
+            "kind": "fakelogin",
+            "name": name,
+            "url": "http://192.0.2.13:8080",
+            "credential": {"username": {"env": user}, "password": {"env": password}},
+            **extra,
+        }
+
+    credentials = open_credential_file(tmp_path, create=True)
+    save_credential_file(
+        tmp_path,
+        CredentialFile(
+            credentials.install_secret,
+            {
+                "vault": {"username": "fake-vault-user", "password": "fake-vault-pass"},
+                # An instance no longer in the config, whose values are still held.
+                "gone": {"username": "fake-gone-user", "password": "fake-web-user"},
+            },
+            None,
+            {"web": {"fake-old-user": int(time.time()) + 3600}},
+        ),
+    )
+    stored = {"username": {"stored": True}, "password": {"stored": True}}
+    write_config(
+        tmp_path,
+        [
+            login("router", "R_USER", "R_PASS"),
+            login("nas", "N_USER", "N_PASS"),
+            login("off", "O_USER", "O_PASS", enabled=False),
+            {
+                "kind": "fakelogin",
+                "name": "vault",
+                "url": "http://192.0.2.14:8080",
+                "credential": stored,
+            },
+            login("web", "W_USER", "W_PASS"),
+            login("old", "OLD_USER", "OLD_PASS"),
+        ],
+    )
+    env = {
+        "R_USER": "admin",
+        "R_PASS": "admin",
+        "N_USER": "fake-nas-user",
+        "N_PASS": "fake-nas-pass",
+        "O_USER": "fake-off-user",
+        "O_PASS": "fake-nas-user",
+        "W_USER": "fake-web-user",
+        "W_PASS": "fake-web-pass",
+        "OLD_USER": "fake-old-user",
+        "OLD_PASS": "fake-old-pass",
+    }
+    runtime = load(tmp_path, kinds, tools, env)
+    assert runtime.held_user_names() == {"fake-off-user", "fake-vault-user", "fake-gone-user"}
+    # A changed value keeps the part it was held as: a user name stays one, and a value with no
+    # part known is a credential.
+    changed = dataclasses.replace(
+        runtime,
+        changed={"off": {"fake-off-user": 1.0, "fake-old-pass-0": 1.0}},
+        changed_user_names={"off": frozenset({"fake-off-user"})},
+    )
+    assert changed.held_user_names() == {"fake-off-user", "fake-vault-user", "fake-gone-user"}
+    unknown = dataclasses.replace(runtime, changed={"off": {"fake-off-user": 1.0}})
+    assert unknown.held_user_names() == {"fake-vault-user", "fake-gone-user"}
+
+
+def test_a_renamed_user_name_stays_a_user_name_while_it_is_held(
+    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    # #333: the router's user name changes from admin to operator in the config. For the days
+    # the old one is held, it is still a user name: found as main finds it, not as a credential.
+    # One that another instance holds as a password is a credential.
+    def login(name: str, user: str, password: str) -> dict[str, object]:
+        return {
+            "kind": "fakelogin",
+            "name": name,
+            "url": "http://192.0.2.13:8080",
+            "credential": {"username": {"env": user}, "password": {"env": password}},
+        }
+
+    write_config(tmp_path, [login("router", "R_USER", "R_PASS"), login("nas", "N_USER", "N_PASS")])
+    env = {"R_USER": "admin", "R_PASS": "fake-r-pass", "N_USER": "fake-nas-user"}
+    first = load(tmp_path, kinds, tools, {**env, "N_PASS": "fake-n-pass"})
+    second = carry_changed(
+        first, load(tmp_path, kinds, tools, {**env, "R_USER": "operator", "N_PASS": "fake-n-pass"})
+    )
+    assert second.changed == {"router": {"admin": pytest.approx(time.time() + 30 * 86_400, abs=60)}}
+    assert second.held_user_names() == {"admin", "operator", "fake-nas-user"}
+    # Carried on through a further reload, still a user name.
+    third = carry_changed(
+        second, load(tmp_path, kinds, tools, {**env, "R_USER": "operator", "N_PASS": "fake-n-pass"})
+    )
+    assert third.held_user_names() == {"admin", "operator", "fake-nas-user"}
+    # The NAS's password is now admin: a credential.
+    fourth = carry_changed(
+        third, load(tmp_path, kinds, tools, {**env, "R_USER": "operator", "N_PASS": "admin"})
+    )
+    assert fourth.held_user_names() == {"operator", "fake-nas-user"}
+    # A changed password is a credential, whatever it reads as.
+    fifth = carry_changed(
+        fourth, load(tmp_path, kinds, tools, {**env, "R_USER": "operator", "N_PASS": "fake-n-pass"})
+    )
+    assert "admin" not in fifth.held_user_names()
 
 
 def test_a_disabled_reference_that_does_not_resolve_is_skipped_and_stray_values_held(

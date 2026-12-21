@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import threading
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -16,6 +17,7 @@ from mcparr.kinds.kuma import KUMA, REQUESTS
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.safety.fence import TRUNCATION_MARKER
+from mcparr.safety.masker import Category
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -392,6 +394,211 @@ async def test_the_metrics_are_parsed_off_the_event_loop(monkeypatch: pytest.Mon
     await call(KUMA, "kuma_status", {METRICS: FULL})
     assert parsed_on
     assert loop_thread not in parsed_on
+
+
+# --- the shared masker (#333) --------------------------------------------------------------------
+
+
+async def test_a_monitor_url_s_credentials_are_masked_in_every_monitor_s_name() -> None:
+    # The URL is on a monitor the status filter leaves out: what it holds is still masked in the
+    # name of the monitor shown.
+    url = "https://probe7:fake%40pass-0002@edge.example.com:8443/ping?apikey=fake-key-0003&q=status"
+    named = labels(
+        "probe7 edge.example.com fake@pass-0002 fake%40pass-0002 fake-key-0003 status",
+        "http",
+        monitor_id=2,
+    )
+    body = metrics(
+        f"monitor_status{labels('Edge', 'http', monitor_id=1, url=url)} 1",
+        f"monitor_status{named} 0",
+    )
+    output, _ = await call(KUMA, "kuma_status", {METRICS: body}, {"status": "down"})
+    assert isinstance(output, km.Monitors)
+    [monitor] = output.monitors
+    # The user name waits for its toggle, and the host name and a query value under no
+    # credential's name are shown, as before.
+    assert monitor.name == (
+        "<<untrusted:kuma.monitor.name>>probe7 edge.example.com [REDACTED] [REDACTED] "
+        "[REDACTED] status<</>>"
+    )
+
+
+async def test_a_user_name_that_is_a_common_word_is_shown() -> None:
+    url = "http://admin:fake-admin-pass-0004@203.0.113.30/"
+    named = labels("Router admin page", "http", monitor_id=1, url=url)
+    output, _ = await call(KUMA, "kuma_status", {METRICS: metrics(f"monitor_status{named} 1")})
+    assert isinstance(output, km.Monitors)
+    assert [m.name for m in output.monitors] == [
+        "<<untrusted:kuma.monitor.name>>Router admin page<</>>"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("url", "secret"),
+    [
+        # A password holding what a URL parser takes as the end of the host.
+        ("https://u0:abc#def123@192.0.2.1/", "abc#def123"),
+        ("https://u0:pa/ss1234@192.0.2.1/", "pa/ss1234"),
+        ("https://u0:pa?ss1234@host.example/", "pa?ss1234"),
+        # A URL a parser refuses whole.
+        ("https://u0:fakepass99@[::1/", "fakepass99"),
+        ("https://u0:fakepass99@[2001:db8::1]:8443/x", "fakepass99"),
+        # Parameters split by ";", and in the fragment.
+        ("https://host.example/x?a=1;token=fake-tok-0005", "fake-tok-0005"),
+        ("https://host.example/#/view?token=fake-tok-0006&b=2", "fake-tok-0006"),
+        ("https://host.example/x#apikey=fake-tok-0007", "fake-tok-0007"),
+        # An "@" in the query, which ends no userinfo.
+        ("https://host.example/x?token=fake-tok-0008&mail=ops@example.org", "fake-tok-0008"),
+    ],
+)
+async def test_a_credential_is_read_from_a_url_a_parser_misreads(url: str, secret: str) -> None:
+    named = labels(f"Check {secret} now", "http", monitor_id=1, url=url)
+    output, _ = await call(KUMA, "kuma_status", {METRICS: metrics(f"monitor_status{named} 1")})
+    assert isinstance(output, km.Monitors)
+    assert [m.name for m in output.monitors] == [
+        "<<untrusted:kuma.monitor.name>>Check [REDACTED] now<</>>"
+    ]
+
+
+# URLs whose password the last "@" a host follows does not end, whose host is not ASCII, that
+# end their host at "\\", or that hold another URL in a parameter (#333).
+_URL_SHAPES = [
+    (
+        "https://watcher:fake-pw-0001@203.0.113.5/health?email=ops@example.org",
+        ["fake-pw-0001"],
+    ),
+    ("https://ci:fake-pw-0002@registry.example.com/v2/@scope/pkg", ["fake-pw-0002"]),
+    ("https://bot:fake-pw-0003@social.example/@alice", ["fake-pw-0003"]),
+    # Percent-encoded in Latin-1: read so too, as well as UTF-8.
+    ("https://u:fake%E9pass-01@203.0.113.5/", ["fake\u00e9pass-01"]),
+    ("https://host.example/?apikey=fake%E9key-0003", ["fake\u00e9key-0003"]),
+    ("https://host.example/?token=fake%C3%A9tok-0004", ["fake\u00e9tok-0004"]),
+    # A secret that holds U+FFFD, escaped as valid UTF-8 or written, is read in UTF-8 too.
+    ("https://u:fake%EF%BF%BDpass-04@203.0.113.5/", ["fake\ufffdpass-04"]),
+    ("https://u:fake\ufffd%C3%A9pass-01@203.0.113.5/", ["fake\ufffd\u00e9pass-01"]),
+    ("https://host.example/?token=fake%EF%BF%BDtok-0015", ["fake\ufffdtok-0015"]),
+    ("https://host.example/?token=fake\ufffd%C3%A9tok-0016", ["fake\ufffd\u00e9tok-0016"]),
+    # Either "@" may end the userinfo: the password up to each is declared.
+    ("https://u:fake-pw@x/0030@203.0.113.5/", ["fake-pw@x/0030"]),
+    ("https://u:fake-pw-0004@b\u00fccher.example/", ["fake-pw-0004"]),
+    ("https://u:fake-pw-0005@host%2Eexample/", ["fake-pw-0005"]),
+    ("https://u:fake-pw-0010@host.example\\path", ["fake-pw-0010"]),
+    ("https://example.com/login?next=https://u2:fake-pw-0011@inner.example/", ["fake-pw-0011"]),
+    (
+        "https://example.com/login?next=https%3A%2F%2Fu2%3Afake-pw-0012%40inner.example%2F",
+        ["fake-pw-0012"],
+    ),
+    (
+        "https://example.com/#next=https://u2:fake-pw-0013@inner.example/?token=fake-tok-0014",
+        ["fake-pw-0013", "fake-tok-0014"],
+    ),
+]
+
+
+@pytest.mark.parametrize(("url", "secrets"), _URL_SHAPES)
+def test_each_password_a_url_may_hold_is_declared(url: str, secrets: list[str]) -> None:
+    declared = {literal.value for literal in km._url_literals(url)}
+    assert set(secrets) <= declared
+    # U+FFFD is declared only where a secret holds one: written, or escaped as valid UTF-8.
+    assert all(v in secrets or "\ufffd" in url for v in declared if "\ufffd" in v)
+    assert all(literal.category is Category.CREDENTIAL for literal in km._url_literals(url))
+
+
+@pytest.mark.parametrize(("url", "secrets"), _URL_SHAPES)
+async def test_each_password_a_url_may_hold_is_masked_in_a_name(
+    url: str, secrets: list[str]
+) -> None:
+    said = " and ".join(secrets)
+    named = labels(f"Check {said} now", "http", monitor_id=1, url=url.replace("\\", "\\\\"))
+    output, _ = await call(KUMA, "kuma_status", {METRICS: metrics(f"monitor_status{named} 1")})
+    assert isinstance(output, km.Monitors)
+    masked = " and ".join(["[REDACTED]"] * len(secrets))
+    assert [m.name for m in output.monitors] == [
+        f"<<untrusted:kuma.monitor.name>>Check {masked} now<</>>"
+    ]
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["https://u:fake%FFpass-05@203.0.113.5/", "https://host.example/?token=fake%C3tok-0017"],
+)
+def test_a_decoding_that_is_no_text_is_not_declared(url: str) -> None:
+    declared = {literal.value for literal in km._url_literals(url)}
+    assert declared
+    assert not any("\ufffd" in value for value in declared)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://host.example/?token=%C2%ADhealth",
+        "https://host.example/?token=\u200b\u200b\u200bab",
+        "https://host.example/?token=%E2%80%8Btrue",
+    ],
+)
+def test_a_parameter_s_value_is_judged_without_its_invisible_characters(url: str) -> None:
+    assert list(km._url_literals(url)) == []
+
+
+def test_a_url_nested_past_four_deep_is_not_read() -> None:
+    # Each one percent-encoded in the next: as written, each is a parameter of the outer one.
+    url = "https://u:fake-pw-0020@inner.example/"
+    for _ in range(4):
+        url = f"https://example.com/?next={quote(url, safe='')}"
+    assert {lit.value for lit in km._url_literals(url)} == {"fake-pw-0020"}
+    assert list(km._url_literals(f"https://example.com/?next={quote(url, safe='')}")) == []
+
+
+async def test_a_flag_or_a_short_value_under_a_credential_s_name_is_not_declared() -> None:
+    url = (
+        "https://example.com/?token=abc&apikey=true&secret=Health&password=null&api_key=NO"
+        "&auth_token=yes&access_token=False&secret_key=none"
+    )
+    assert list(km._url_literals(url)) == []
+    named = labels("Check abc true Health null NO yes False none", "http", monitor_id=1, url=url)
+    output, _ = await call(KUMA, "kuma_status", {METRICS: metrics(f"monitor_status{named} 1")})
+    assert isinstance(output, km.Monitors)
+    assert [m.name for m in output.monitors] == [
+        "<<untrusted:kuma.monitor.name>>Check abc true Health null NO yes False none<</>>"
+    ]
+
+
+async def test_the_fixture_url_s_credentials_are_masked_in_a_name() -> None:
+    named = labels("watcher fake-password-0000 fake-token-0000", "http", monitor_id=9)
+    body = metrics(f"monitor_status{WEB} 1", f"monitor_status{named} 1")
+    output, _ = await call(KUMA, "kuma_status", {METRICS: body})
+    assert isinstance(output, km.Monitors)
+    names = [m.name for m in output.monitors]
+    assert "<<untrusted:kuma.monitor.name>>watcher [REDACTED] [REDACTED]<</>>" in names
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "null",
+        "",
+        "host.example/?token=x9y8",  # no scheme
+        "https://example.com/?=x&token",
+        "https://admin@example.com/",  # a user name and no password
+        "https://example.com/?q=Web",  # a value under no credential's name
+    ],
+)
+async def test_a_url_with_nothing_to_declare_masks_nothing(url: str) -> None:
+    named = labels("Web site token x x9y8", "http", monitor_id=1, url=url)
+    output, _ = await call(KUMA, "kuma_status", {METRICS: metrics(f"monitor_status{named} 1")})
+    assert isinstance(output, km.Monitors)
+    assert [m.name for m in output.monitors] == [
+        "<<untrusted:kuma.monitor.name>>Web site token x x9y8<</>>"
+    ]
+
+
+async def test_a_long_name_is_cut_before_a_marker_never_inside_it() -> None:
+    long_name = labels("Sonarr " * 27 + "at 192.0.2.10 is down", "http", monitor_id=7)
+    output, _ = await call(KUMA, "kuma_status", {METRICS: metrics(f"monitor_status{long_name} 1")})
+    assert isinstance(output, km.Monitors)
+    assert [m.name for m in output.monitors] == [
+        f"<<untrusted:kuma.monitor.name>>{'Sonarr ' * 27}at {TRUNCATION_MARKER}<</>>"
+    ]
 
 
 def test_description_says_a_live_monitor_can_be_missing_after_a_restart() -> None:

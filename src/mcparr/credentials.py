@@ -29,7 +29,7 @@ import secrets
 import stat
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
@@ -77,6 +77,9 @@ class CredentialFile:
     # Old values of stored parts, still held (never handed out) until a time, in seconds since
     # the epoch, by instance (#148).
     retired: Mapping[str, Mapping[str, int]] = field(default_factory=dict, repr=False)
+    # Of each instance's old values, those it held only as a user name (#333). Written as a flag
+    # on the entry; an entry without one, as earlier versions wrote it, is a credential.
+    retired_user_names: Mapping[str, frozenset[str]] = field(default_factory=dict, repr=False)
 
     def retired_until(self, now: float) -> list[str]:
         """Every old stored value still held at ``now``."""
@@ -132,27 +135,39 @@ def _parse(raw: bytes) -> CredentialFile:
         secret,
         {name: dict(parts) for name, parts in stored.items()},
         token_hash,
-        _parse_retired(data.get("retired", {})),
+        *_parse_retired(data.get("retired", {})),
     )
 
 
-def _parse_retired(data: object) -> dict[str, dict[str, int]]:
-    """The ``retired`` section: by instance, a list of ``{"value": ..., "until": ...}``."""
+def _parse_retired(
+    data: object,
+) -> tuple[dict[str, dict[str, int]], dict[str, frozenset[str]]]:
+    """The ``retired`` section: by instance, a list of ``{"value": ..., "until": ...}``, each
+    with ``"user_name": true`` if the instance held it only as a user name (#333); and those."""
     retired: dict[str, dict[str, int]] = {}
+    user_names: dict[str, frozenset[str]] = {}
     if not isinstance(data, dict):
         raise CredentialError("credential file has invalid old credentials")
     for instance, entries in data.items():
         if not isinstance(instance, str) or not isinstance(entries, list):
             raise CredentialError("credential file has invalid old credentials")
         values: dict[str, int] = {}
+        names: set[str] = set()
+        secrets: set[str] = set()
         for entry in entries:
             value = entry.get("value") if isinstance(entry, dict) else None
             until = entry.get("until") if isinstance(entry, dict) else None
+            flag = entry.get("user_name", False) if isinstance(entry, dict) else None
             if not isinstance(value, str) or not value or type(until) is not int:
                 raise CredentialError("credential file has invalid old credentials")
+            if type(flag) is not bool:
+                raise CredentialError("credential file has invalid old credentials")
             values[value] = max(until, values.get(value, until))
+            (names if flag else secrets).add(value)
         retired[instance] = values
-    return retired
+        if names - secrets:
+            user_names[instance] = frozenset(names - secrets)
+    return retired, user_names
 
 
 def _serialize(credentials: CredentialFile) -> bytes:
@@ -164,7 +179,11 @@ def _serialize(credentials: CredentialFile) -> bytes:
     if credentials.mcp_token_sha256 is not None:
         data["mcp_token_sha256"] = credentials.mcp_token_sha256
     retired = {
-        name: [{"value": v, "until": u} for v, u in sorted(values.items(), key=lambda e: e[1])]
+        name: [
+            {"value": v, "until": u}
+            | ({"user_name": True} if v in credentials.retired_user_names.get(name, ()) else {})
+            for v, u in sorted(values.items(), key=lambda e: e[1])
+        ]
         for name, values in credentials.retired.items()
         if values
     }
@@ -320,17 +339,28 @@ def with_retired(
     previous: str | None = None,
     now: float,
     days: int,
+    user_names: Collection[str] = (),
 ) -> CredentialFile:
     """``credentials`` with ``values``, stored values the instance ``name`` no longer has, held
     for ``days`` from ``now`` under ``name``, with what it held as ``previous`` before a rename.
     Expired values of every instance are dropped, and every old value when ``days`` is 0; at most
     :data:`MAX_RETIRED_PER_INSTANCE` are kept per instance, ``values`` first, then those held
-    longest. A value it has again (in ``credentials.stored``) is not held as old."""
+    longest. A value it has again (in ``credentials.stored``) is not held as old. ``user_names``
+    are the ``values`` it held only as a user name; an old value is marked one only if it was
+    one each time it was held, under either name (#333)."""
     pruned = without_expired(credentials, now=now, days=days)
     merged = {k: dict(v) for k, v in pruned.retired.items()}
+    names = {k: set(v) for k, v in pruned.retired_user_names.items()}
     entries = merged.pop(name, {})
+    was_name = names.pop(name, set()) & set(entries)
     if previous is not None and previous != name:
-        for value, until in merged.pop(previous, {}).items():
+        before = merged.pop(previous, {})
+        before_names = names.pop(previous, set())
+        for value, until in before.items():
+            if value in entries and (value in was_name) != (value in before_names):
+                was_name.discard(value)
+            elif value in before_names:
+                was_name.add(value)
             entries[value] = max(until, entries.get(value, until))
     current = set(credentials.stored.get(name, {}).values())
     added: dict[str, int] = {}
@@ -338,7 +368,12 @@ def with_retired(
         until = int(now) + days * _DAY_SECONDS
         for value in values:
             if value not in current:
+                held_before = value in entries
                 added[value] = max(until, entries.pop(value, until))
+                if value in user_names and (not held_before or value in was_name):
+                    was_name.add(value)
+                else:
+                    was_name.discard(value)
     rest = sorted(
         ((v, u) for v, u in entries.items() if v not in current),
         key=lambda entry: entry[1],
@@ -347,7 +382,13 @@ def with_retired(
     kept = [*added.items(), *rest][:MAX_RETIRED_PER_INSTANCE]
     if kept:
         merged[name] = dict(kept)
-    return dataclasses.replace(credentials, retired=merged)
+        if kept_names := frozenset(was_name & merged[name].keys()):
+            names[name] = set(kept_names)
+    return dataclasses.replace(
+        credentials,
+        retired=merged,
+        retired_user_names={k: frozenset(v & merged.get(k, {}).keys()) for k, v in names.items()},
+    )
 
 
 def without_expired(credentials: CredentialFile, *, now: float, days: int) -> CredentialFile:

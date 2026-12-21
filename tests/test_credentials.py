@@ -543,6 +543,100 @@ def test_with_retired_follows_a_rename_and_zero_days_keeps_nothing() -> None:
     }
 
 
+def test_an_old_user_name_is_written_as_one_and_an_entry_without_the_flag_is_a_credential(
+    tmp_path: Path,
+) -> None:
+    # #333: an entry the instance held only as a user name carries "user_name": true. An entry
+    # without it, as earlier versions wrote every entry, is a credential, and an earlier version
+    # reads a flagged entry as it always read one: the flag is a key it does not look at.
+    base = open_credential_file(tmp_path, create=True)
+    held = with_retired(
+        base, "main", ["admin", "fake-old-pass"], now=NOW, days=30, user_names={"admin"}
+    )
+    assert held.retired_user_names == {"main": frozenset({"admin"})}
+    save_credential_file(tmp_path, held)
+    entries = json.loads((tmp_path / CREDENTIAL_FILE).read_text())["retired"]["main"]
+    assert {e["value"]: e.get("user_name") for e in entries} == {
+        "admin": True,
+        "fake-old-pass": None,
+    }
+    reread = open_credential_file(tmp_path, create=False)
+    assert reread.retired_user_names == {"main": frozenset({"admin"})}
+    for entry in entries:
+        entry.pop("user_name", None)
+    data = json.loads((tmp_path / CREDENTIAL_FILE).read_text())
+    data["retired"]["main"] = entries
+    (tmp_path / CREDENTIAL_FILE).write_text(json.dumps(data))
+    assert open_credential_file(tmp_path, create=False).retired_user_names == {}
+    data["retired"]["main"][0]["user_name"] = "yes"
+    (tmp_path / CREDENTIAL_FILE).write_text(json.dumps(data))
+    with pytest.raises(CredentialError, match="invalid old credentials"):
+        open_credential_file(tmp_path, create=False)
+
+
+def test_a_value_listed_twice_in_a_file_once_as_a_user_name_is_not_one(tmp_path: Path) -> None:
+    # A file by hand, or from an earlier write, may list a value twice under one instance. One
+    # entry without the flag makes it a credential, whatever order they come in.
+    base = open_credential_file(tmp_path, create=True)
+    save_credential_file(tmp_path, with_retired(base, "main", ["fake-x"], now=NOW, days=30))
+    data = json.loads((tmp_path / CREDENTIAL_FILE).read_text())
+    until = data["retired"]["main"][0]["until"]
+    gone = {"value": "fake-gone-user", "until": until, "user_name": True}
+    named = {"value": "admin", "until": until, "user_name": True}
+    plain = {"value": "admin", "until": until}
+    for entries in ([named, plain, gone], [plain, named, gone]):
+        data["retired"]["main"] = entries
+        (tmp_path / CREDENTIAL_FILE).write_text(json.dumps(data))
+        reread = open_credential_file(tmp_path, create=False)
+        assert reread.retired_user_names == {"main": frozenset({"fake-gone-user"})}
+
+
+def test_an_old_value_listed_again_is_a_user_name_only_if_it_always_was() -> None:
+    base = CredentialFile(b"s" * 32)
+    names = {"admin"}
+    as_name = with_retired(base, "main", ["admin"], now=NOW, days=30, user_names=names)
+    as_secret = with_retired(base, "main", ["admin"], now=NOW, days=30)
+    # A user name listed again as one stays one, with its time extended.
+    again = with_retired(as_name, "main", ["admin"], now=NOW + 5, days=30, user_names=names)
+    assert again.retired_user_names == {"main": frozenset({"admin"})}
+    assert again.retired["main"]["admin"] == int(NOW) + 5 + 30 * DAY
+    # A credential listed again as a user name stays a credential, and a user name listed again
+    # as a credential becomes one.
+    assert (
+        with_retired(
+            as_secret, "main", ["admin"], now=NOW + 5, days=30, user_names=names
+        ).retired_user_names
+        == {}
+    )
+    assert with_retired(as_name, "main", ["admin"], now=NOW + 5, days=30).retired_user_names == {}
+
+
+def test_an_old_user_name_held_again_as_another_part_is_a_credential() -> None:
+    base = CredentialFile(b"s" * 32)
+    named = with_retired(base, "main", ["admin"], now=NOW, days=30, user_names={"admin"})
+    # Held again as a password: a credential from then on.
+    again = with_retired(named, "main", ["admin"], now=NOW + 1, days=30)
+    assert again.retired_user_names == {}
+    # A rename carries the flag; one name holding it as a user name and one as a password
+    # makes it a credential.
+    moved = with_retired(named, "new", [], previous="main", now=NOW, days=30)
+    assert moved.retired_user_names == {"new": frozenset({"admin"})}
+    other = with_retired(base, "new", ["admin"], now=NOW, days=30)
+    mixed = with_retired(
+        CredentialFile(
+            b"s" * 32, {}, None, {**named.retired, **other.retired}, named.retired_user_names
+        ),
+        "new",
+        [],
+        previous="main",
+        now=NOW,
+        days=30,
+    )
+    assert mixed.retired_user_names == {}
+    # An expired one's flag goes with it.
+    assert with_retired(named, "main", [], now=NOW + 31 * DAY, days=30).retired_user_names == {}
+
+
 def test_with_retired_keeps_at_most_the_latest_per_instance() -> None:
     many = {f"fake-{i:02d}": int(NOW) + i for i in range(1, 21)}
     base = CredentialFile(b"s" * 32, {}, None, {"main": many})
