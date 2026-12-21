@@ -3,7 +3,21 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## Unreleased
+## 0.4.3
+
+A patch release. Activity records how each MCP call came and, over HTTP, the client's address;
+`stack_health`, System and Status warn when the running MCParr isn't the release installed; and
+`stack_find` searches OpenAudible's library. The redactor finds held values in more encodings and
+faster, and checks every text it masks against what 0.4.1 showed. The rest are fixes for Tdarr,
+OpenAudible, Recyclarr and autobrr. Release 0.4.3 opens the data directory of 0.4.2 and adds two
+columns to the activity table when it opens the database, keeping the schema version, and 0.4.2
+can still use the database afterwards. There are no new configuration options. Upgrade every MCParr
+process that shares a data directory, the server and any `--stdio` process, together. The image's
+minor-version tag stays `0.4`. Three redactor gaps found while testing this release are not fixed in
+it: [#311](https://github.com/dadcoachengineer/mcparr/issues/311),
+[#335](https://github.com/dadcoachengineer/mcparr/issues/335) and
+[#338](https://github.com/dadcoachengineer/mcparr/issues/338). They move to the shared masker
+([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 
 - **Activity shows how each MCP call came, and from which address over HTTP:** each entry now
   records its transport, `stdio` or `http`, and for `http` the client's address after

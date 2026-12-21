@@ -7,12 +7,12 @@ MCParr from another machine, and the command line.
 ## The container image
 
 Each release is published as `ghcr.io/dadcoachengineer/mcparr`, for `linux/amd64` and
-`linux/arm64`. It's tagged with its version (`0.4.2`), its minor version (`0.4`, which moves to that
+`linux/arm64`. It's tagged with its version (`0.4.3`), its minor version (`0.4`, which moves to that
 minor version's newest release) and `latest`. Each image carries a signed build provenance
 attestation, which the GitHub CLI checks:
 
 ```sh
-gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.4.2 --owner dadcoachengineer
+gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.4.3 --owner dadcoachengineer
 ```
 
 **Upgrading.** A minor-version tag never moves to the next minor version: to go from 0.3 to 0.4,
@@ -25,7 +25,11 @@ login leases when it opens the database, keeping the schema version. 0.4.1 can s
 database afterwards and ignores that table, and 0.4.2 adds no configuration options. Upgrade every
 MCParr process that shares a data directory, the server and any `--stdio` process, together: an
 older one stores rejected logins that a newer one's retry can't tell apart from earlier ones, and it
-takes no lease before a login, so it can log in at the same instant as a newer one.
+takes no lease before a login, so it can log in at the same instant as a newer one. Release 0.4.3
+opens the data directory of 0.4.2 and adds two columns to the activity table, for each call's
+transport and client address, when it opens the database, keeping the schema version. 0.4.2 can
+still use the database afterwards: it names the columns it reads and writes, and its new rows have
+no transport or address. 0.4.3 adds no configuration options.
 
 **After upgrading.** Recreate the container (with Compose, `docker compose up -d` after changing
 the tag), or restart the server where you installed it from PyPI, and restart or reconnect every MCP
