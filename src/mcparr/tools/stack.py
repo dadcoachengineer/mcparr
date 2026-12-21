@@ -252,7 +252,8 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
         description=(
             "Every configured instance: reachable or not, its version, MCParr's own health "
             "messages, and whether the MCParr installed on disk is the one running. Sends each "
-            "instance only its status request."
+            "instance only its status request. installed_version is null when the install can't "
+            "be read, or was not read on this call because another read was in progress."
         ),
         service="stack",
         input_model=NoArguments,

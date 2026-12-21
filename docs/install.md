@@ -42,22 +42,24 @@ each call; when that differs from `mcparr_version`, its messages start with a wa
 `MCParr 0.4.1 is running, but 0.4.2 is installed`. It lists the names in the folder MCParr is
 installed in, to find its own `dist-info` folder, reads the start of that folder's `METADATA`, and
 keeps or returns nothing else; it sends nothing. `installed_version` is null, with no warning, when
-the install can't be read: during an upgrade, say, or when the read takes more than 2 seconds, and
-then until that read ends, since only one runs at a time (two calls at once can briefly see the
-same). It is null too after uv rebuilds a tool environment for another Python minor version, since
-the folder the running process was installed in is then gone. A container's install never changes
-under a running process, and a `uvx` run that isn't of an installed tool may run a newer release
-from another cached environment, which this check doesn't look at, so for those `mcparr_version` is
-the only check. With `uv tool install`, `uvx mcparr` runs that tool's environment, so a `uv tool
-upgrade` is seen.
+the install can't be read: during an upgrade, say, or when the read takes more than 2 seconds. It is
+null too when the install was not read on that call because another read was still running, a hung
+one or the server's own check below, since only one runs at a time (two calls at once can briefly
+see this). It is null as well after uv rebuilds a tool environment for another Python minor version,
+since the folder the running process was installed in is then gone. A container's install never
+changes under a running process, and a `uvx` run that isn't of an installed tool may run a newer
+release from another cached environment, which this check doesn't look at, so for those
+`mcparr_version` is the only check. With `uv tool install`, `uvx mcparr` runs that tool's
+environment, so a `uv tool upgrade` is seen.
 
 The server process makes the same read when it starts and every 10 minutes after, and when the two
 differ it shows the same warning among its health messages, on the web interface's System and Status
-pages (#319). The warning goes when a later read finds the two match, or can't read the install,
+pages (#319). The warning goes when a later check finds the two match, or can't read the install,
 which is unknown rather than stale. A read made while another is still running, the server's or a
 `stack_health` call's, is skipped and leaves the warning as it was; meanwhile `stack_health` shows
-the warning the server last set. A `mcparr --stdio` process has no web interface and makes no such
-read of its own; its `stack_health` reads at each call.
+the warning the server last set. Since `stack_health` reads at each call and the server every 10
+minutes, System can lag a `stack_health` answer by up to 10 minutes. A `mcparr --stdio` process has
+no web interface and makes no such read of its own; its `stack_health` reads at each call.
 
 **What's in it.** The image runs `mcparr` as user `10001`, not root, on the official
 `python:3.13-slim` base. It keeps its data in the volume `/config`, listens on every IPv4 address of

@@ -324,7 +324,10 @@ async def _check_install_forever(health: Health) -> None:
     """Keep the health message that says the MCParr installed on disk is not the one running, as
     after an upgrade in place, current (#319)."""
     while True:
-        await check_install(health)
+        try:
+            await check_install(health)
+        except Exception:  # noqa: BLE001 - a failed check must not stop the server
+            _log.exception("the installed MCParr version was not checked")
         await anyio.sleep(INSTALL_CHECK_SECONDS)
 
 

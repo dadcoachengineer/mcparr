@@ -496,3 +496,29 @@ async def test_the_server_checks_again_at_its_interval(monkeypatch: pytest.Monke
         monkeypatch.setattr(cli, "check_install", check)
         await cli._check_install_forever(held)
     assert seen == [[INSTALL_HEALTH_KEY], []]
+
+
+async def test_a_check_that_fails_leaves_the_loop_running(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(cli, "INSTALL_CHECK_SECONDS", 0.01)
+    calls: list[int] = []
+    held = Health()
+
+    with anyio.fail_after(5), anyio.CancelScope() as scope:
+
+        async def check(health: Health) -> None:
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError("disk on fire")
+            await check_install(health, lambda: NEWER)
+            scope.cancel()
+
+        monkeypatch.setattr(cli, "check_install", check)
+        with caplog.at_level("ERROR", logger="mcparr.cli"):
+            await cli._check_install_forever(held)
+    assert len(calls) == 2
+    assert install_messages(held) == [("warning", STALE)]
+    [record] = caplog.records
+    assert record.getMessage() == "the installed MCParr version was not checked"
+    assert record.exc_info is not None
