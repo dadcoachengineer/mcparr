@@ -1,5 +1,6 @@
 """The MCParr installed on disk against the running one: ``stack_health`` says when they differ,
-and an install it can't read never fails it or warns (#315)."""
+and an install it can't read never fails it or warns (#315). The server process says so in its
+health messages too (#319)."""
 
 from __future__ import annotations
 
@@ -14,12 +15,19 @@ import anyio
 import pytest
 
 import mcparr
-from mcparr import files, installed
-from mcparr.health import HealthMessage, Severity
+from mcparr import cli, files, installed
+from mcparr.health import Health, HealthMessage, Severity
 from mcparr.installed import INSTALL_FOLDER, installed_version
 from mcparr.tools import stack
 from mcparr.tools.registry import ToolContext
-from mcparr.tools.stack import NoArguments, StackHealth, StackSources, stack_health_tool
+from mcparr.tools.stack import (
+    INSTALL_HEALTH_KEY,
+    NoArguments,
+    StackHealth,
+    StackSources,
+    check_install,
+    stack_health_tool,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -330,3 +338,187 @@ async def test_a_thread_that_starts_after_the_caller_gave_up_reads_nothing(
         assert stack._install_read.locked()
     finally:
         stack._install_read.release()
+
+
+STALE = (
+    f"MCParr {RUNNING} is running, but {NEWER} is installed: restart MCParr, or reconnect the MCP "
+    "client that started it"
+)
+
+
+def install_messages(held: Health) -> list[tuple[str, str]]:
+    return [(m.severity.value, m.message) for m in held.messages() if m.key == INSTALL_HEALTH_KEY]
+
+
+async def test_a_newer_install_sets_the_health_message() -> None:
+    held = Health()
+    await check_install(held, lambda: NEWER)
+    assert install_messages(held) == [("warning", STALE)]
+    # Worded as stack_health words it.
+    assert [m.message for m in (await health(lambda: NEWER)).messages] == [STALE]
+
+
+async def test_a_matching_install_clears_the_health_message() -> None:
+    held = Health()
+    await check_install(held, lambda: NEWER)
+    await check_install(held, lambda: RUNNING)
+    assert held.messages() == []
+
+
+@pytest.mark.parametrize(
+    "read",
+    [lambda: None, lambda: "<script>alert(1)</script>", lambda: "", lambda: "1" * 41, fails],
+    ids=["unreadable", "markup", "empty", "too-long", "raises"],
+)
+async def test_an_unknown_install_clears_the_health_message_and_never_warns(
+    read: Callable[[], str | None],
+) -> None:
+    held = Health()
+    other = ("config", Severity.ERROR, "config.yaml could not be read")
+    held.set(*other)
+    await check_install(held, lambda: NEWER)
+    await check_install(held, read)
+    assert [(m.key, m.severity, m.message) for m in held.messages()] == [other]
+    await check_install(held, read)
+    assert install_messages(held) == []
+
+
+async def test_a_hung_read_clears_the_message_without_holding_the_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(stack, "INSTALL_READ_SECONDS", 0.1)
+    held = Health()
+    await check_install(held, lambda: NEWER)
+    release = threading.Event()
+    ticks: list[int] = []
+
+    def hangs() -> str | None:
+        release.wait(10)
+        return NEWER
+
+    async def tick() -> None:
+        while True:
+            ticks.append(1)
+            await anyio.sleep(0.01)
+
+    try:
+        with anyio.fail_after(5):
+            async with anyio.create_task_group() as group:
+                group.start_soon(tick)
+                await check_install(held, hangs)
+                group.cancel_scope.cancel()
+    finally:
+        release.set()
+        await until_no_read_runs()
+    assert len(ticks) >= 3
+    assert held.messages() == []
+
+
+async def test_the_check_and_stack_health_never_read_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(stack, "INSTALL_READ_SECONDS", 0.1)
+    held = Health()
+    await check_install(held, lambda: NEWER)
+    started: list[str] = []
+
+    def hangs_for(name: str, release: threading.Event) -> Callable[[], str | None]:
+        def read() -> str | None:
+            started.append(name)
+            release.wait(10)
+            return RUNNING
+
+        return read
+
+    # stack_health's read hangs and is abandoned, still running: the check makes none meanwhile,
+    # and the message it last set stands, shown once.
+    first = threading.Event()
+    free: list[bool] = []
+    try:
+        with anyio.fail_after(5):
+            await health(hangs_for("tool", first))
+            await check_install(held, hangs_for("check", first))
+            during = await health(hangs_for("tool", first), held.messages)
+        free = [files._reads.acquire(blocking=False) for _ in range(files.FILE_READS_AT_ONCE)]
+    finally:
+        for _ in range(sum(free)):
+            files._reads.release()
+        first.set()
+        await until_no_read_runs()
+    assert started == ["tool"]
+    assert free.count(True) == files.FILE_READS_AT_ONCE - 1
+    assert install_messages(held) == [("warning", STALE)]
+    assert during.installed_version is None
+    assert [(m.severity, m.message) for m in during.messages] == [("warning", STALE)]
+
+    # The check's read hangs, which is unknown and clears the message: stack_health makes none.
+    second = threading.Event()
+    try:
+        with anyio.fail_after(5):
+            await check_install(held, hangs_for("check", second))
+            after = await health(hangs_for("tool", second), held.messages)
+    finally:
+        second.set()
+        await until_no_read_runs()
+    assert started == ["tool", "check"]
+    assert (after.installed_version, after.messages) == (None, [])
+    assert held.messages() == []
+
+
+async def test_stack_health_says_what_its_own_read_finds() -> None:
+    held = Health()
+    held.set("config", Severity.ERROR, "config.yaml could not be read")
+    await check_install(held, lambda: NEWER)
+    stale = await health(lambda: NEWER, held.messages)
+    assert [(m.severity, m.message) for m in stale.messages] == [
+        ("warning", STALE),
+        ("error", "config.yaml could not be read"),
+    ]
+    for read in (lambda: RUNNING, lambda: None):
+        result = await health(read, held.messages)
+        assert [m.message for m in result.messages] == ["config.yaml could not be read"]
+
+
+async def test_the_server_checks_again_at_its_interval(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli, "INSTALL_CHECK_SECONDS", 0.01)
+    versions = iter([NEWER, RUNNING])
+    seen: list[list[str]] = []
+    held = Health()
+
+    with anyio.fail_after(5), anyio.CancelScope() as scope:
+
+        async def check(health: Health) -> None:
+            await check_install(health, lambda: next(versions))
+            seen.append([m.key for m in health.messages()])
+            if len(seen) == 2:
+                scope.cancel()
+
+        monkeypatch.setattr(cli, "check_install", check)
+        await cli._check_install_forever(held)
+    assert seen == [[INSTALL_HEALTH_KEY], []]
+
+
+async def test_a_check_that_fails_leaves_the_loop_running(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(cli, "INSTALL_CHECK_SECONDS", 0.01)
+    calls: list[int] = []
+    held = Health()
+
+    with anyio.fail_after(5), anyio.CancelScope() as scope:
+
+        async def check(health: Health) -> None:
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError("disk on fire")
+            await check_install(health, lambda: NEWER)
+            scope.cancel()
+
+        monkeypatch.setattr(cli, "check_install", check)
+        with caplog.at_level("ERROR", logger="mcparr.cli"):
+            await cli._check_install_forever(held)
+    assert len(calls) == 2
+    assert install_messages(held) == [("warning", STALE)]
+    [record] = caplog.records
+    assert record.getMessage() == "the installed MCParr version was not checked"
+    assert record.exc_info is not None
