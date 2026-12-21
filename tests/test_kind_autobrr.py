@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from typing import Any
 
@@ -1199,3 +1200,24 @@ def test_a_value_that_is_part_of_the_mark_leaves_no_mark_letters() -> None:
     [found] = ab._errors("network.error", ["server irc.example.net"], ["irc.example.net", "held"])
     assert "zqmc" not in found
     assert "server [REDACTED]" in found
+
+
+@pytest.mark.parametrize(
+    ("name", "responses"),
+    [("autobrr_irc", {"/api/irc": NETWORKS}), ("autobrr_releases", {"/api/release": RELEASES})],
+)
+async def test_errors_are_read_off_the_event_loop(
+    monkeypatch: pytest.MonkeyPatch, name: str, responses: dict[str, Any]
+) -> None:
+    # Each error is read twice against 0.4.1's held forms: a long one must not hold up the loop.
+    seen: list[int] = []
+    real = ab._error
+
+    def error(field: str, value: str, secrets: list[str]) -> str | None:
+        seen.append(threading.get_ident())
+        return real(field, value, secrets)
+
+    monkeypatch.setattr(ab, "_error", error)
+    await call(AUTOBRR, name, responses)
+    assert seen
+    assert threading.get_ident() not in seen

@@ -855,3 +855,11 @@ def test_a_name_another_held_set_notes_in_a_bound_is_its_own() -> None:
         assert bounded(held, make, REDACTED) == "plain"
     assert held.seen == set()
     assert other.seen == {"bob-fake"}
+
+
+def test_a_cut_that_falls_back_notes_no_name_its_comparison_found() -> None:
+    held = HeldSecrets(["~tilde_.-", "&knwP", "watchedusr7"], watch=["watchedusr7"])
+    text = "watchedusr7 password=4c%&knwP.eyJixm\n2001:db8::1%eth0\\u002\u180e6knwP&"
+    with holding(held):
+        assert cut_held(text, 54) == HELD_MARK
+    assert held.seen == set()

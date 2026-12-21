@@ -1267,8 +1267,12 @@ def _bounded(held: HeldSecrets, marked: str, before: str, noted: set[str]) -> st
     if marked != before:
         with holding(held.as_before):
             bound = redact(before)
-        if shows_other(redact(marked), bound):
+        # Read to compare: what it notes is noted only where the text is given.
+        with _noting(held) as also:
+            shown = redact(marked)
+        if shows_other(shown, bound):
             return HELD_MARK
+        noted |= also
     held._noted(noted)
     return marked
 

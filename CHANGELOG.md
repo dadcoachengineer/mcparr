@@ -160,7 +160,10 @@ heading to the next, as the notes of that version's GitHub Release.
   or percent-decoded (a value under 4 characters counts only as a word). Giving 0.4.1's output
   costs only the extra masking, never what 0.4.1 hid. A kind that cuts the redacted text to a
   length can keep words and characters that 0.4.1's cut dropped, since the new text can be
-  shorter; each is one 0.4.1's redactor showed. In generated text, 0.4.1's output is given for
+  shorter; each is one 0.4.1's redactor showed. A list result cut to fit the 256 KiB limit
+  ([#106](https://github.com/dadcoachengineer/mcparr/issues/106)) can likewise keep items that
+  0.4.1's cut dropped, since its items can be shorter; each item shows no more than 0.4.1's for
+  the same item. In generated text, 0.4.1's output is given for
   about 5% of autobrr errors built like real ones, and for 0% to about 24% of other autobrr
   errors, depending on the corpus (attack-shaped, fuzzed, log-like, Unicode, token-built and
   adversarial). On the mark path the passes for text with no mark are given for up to about 12% of
