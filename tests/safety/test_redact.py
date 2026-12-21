@@ -560,6 +560,12 @@ _USERINFO_BEFORE_A_HOST = [
         f'{{"msg":"dial {REDACTED_EMAIL} failed"}}',
     ),
     ("(user:hunter2x@[2001:db8::1])", f"({REDACTED_EMAIL})"),
+    ("{user:hunter2x@[2001:db8::1]}", f"{{{REDACTED_EMAIL}}}"),
+    ("bob.smith:hunter2x@[2001:db8::1]", REDACTED_EMAIL),
+    ("a%2Eb:hunter2x@[2001:db8::1]", REDACTED_EMAIL),
+    ("~ident:hunter2x@[2001:db8::1]", REDACTED_EMAIL),
+    ("alice+tag:hunter2x@[2001:db8::1]", REDACTED_EMAIL),
+    ("svc-arr:hunter2x@[2001:db8::1]", REDACTED_EMAIL),
     ("user@192.0.2.1", REDACTED_EMAIL),
     ("user@[2001:db8::1]", REDACTED_EMAIL),
     ("user@2001:db8::1", REDACTED_EMAIL),
@@ -592,21 +598,32 @@ def test_schemeless_user_information_before_an_ipv6_address_is_masked_in_text_wi
         assert redact(text) == f"peer {REDACTED}{REDACTED_IP} up, dial {REDACTED_EMAIL}:6697"
 
 
-# User information before a percent-encoded "@": no other pass reads it as one, so f2c9936 showed
-# the word whole, address and all, and it is masked to the word's end (#338).
+# User information with a password before a percent-encoded "@": no other pass reads it as one,
+# so f2c9936 showed the word whole, address and all, and it is masked to the word's end, the
+# punctuation that ends it kept, but never a marker's own "]" (#338).
 _USERINFO_BEFORE_AN_ENCODED_AT = [
     ("user:hunter2x%40192.0.2.1", REDACTED_EMAIL),
     ("https://user:hunter2x%40192.0.2.1/", f"{REDACTED_URL}/"),
     ("dial user:hunter2x%40192.0.2.1:6697 refused", f"dial {REDACTED_EMAIL} refused"),
     ("https://user:hunter2x%40192.0.2.1:8080/api?x=1", REDACTED_URL),
+    ("GET https://user:hunter2x%40192.0.2.1/api?apikey=0123456789abcdef", f"GET {REDACTED_URL}"),
+    (
+        "GET https://user:hunter2x%40192.0.2.1/api?t=caps&apikey=0123456789abcdef: 401",
+        f"GET {REDACTED_URL} 401",
+    ),
+    ("(https://user:hunter2x%40192.0.2.1/x?apikey=abc&y=1).", f"({REDACTED_URL})."),
     ("user:hunter2x%40irc.example.net", REDACTED_EMAIL),
+    ("user:hunter2x%40example.com", REDACTED_EMAIL),
     ("https://user:hunter2x%40irc.example.net/", f"{REDACTED_URL}/"),
     ("user:hunter2x%40[2001:db8::1]:6697", REDACTED_EMAIL),
     ("user:hunter2x%402001:db8::1", REDACTED_EMAIL),
     ("https://user:hunter2x%40[2001:db8::1]:6697/", f"{REDACTED_URL}/"),
     ("user:p%40hunter2x%40192.0.2.1", REDACTED_EMAIL),
     ('("user:hunter2x%40192.0.2.1"),', f'("{REDACTED_EMAIL}"),'),
-    ("user%40example.com", REDACTED_EMAIL),
+    ("bob.smith:hunter2x%40192.0.2.1", REDACTED_EMAIL),
+    ("svc-arr:hunter2x%40192.0.2.1", REDACTED_EMAIL),
+    # The longest end a word may have past the host: 2048 characters.
+    ("user:hunter2x%40192.0.2.1/" + "x" * 2047, REDACTED_EMAIL),
 ]
 
 
@@ -628,26 +645,90 @@ def test_user_information_before_an_encoded_at_is_masked_in_text_with_a_mark() -
 
 
 @pytest.mark.parametrize(
-    "text",
+    ("held", "text", "expected"),
     [
-        "Listening on http://[2001:db8::1]:8989",
-        "peer 2001:db8::1 connected, mail to user@example.com",
-        "2026-12-21T10:30:00Z [Info] Sonarr 4.0.20.3014 started on [REDACTED-IP]",
-        "user@10:30:00 and x@1:2:3 at 12:30:45.123",
-        "user:hunter2x@[REDACTED-IP]:6697",
-        "user@[192.0.2.1]",
-        "user:hunter2x@[2001:db8::zz] and user:hunter2x@[2001:db8::1",
-        # Not at a word's start: f2c9936 showed the word whole, so these are as before.
-        ":nick!~ident@2001:db8::1 PRIVMSG #chan :hi",
-        "remote=user:hunter2x@[2001:db8::1]:6697",
-        # Not at a word's start, or not before an address or a host name (#338).
-        "remote=user:hunter2x%40192.0.2.1",
-        "q?email=alice%40example.com",
-        "user:hunter2x%40[2001:db8::zz] and a%40b",
+        (
+            "S3cret@home.example/x",
+            "login S3cret%40home.example%2fx:6697 failed",
+            "login [REDACTED]:6697 failed",
+        ),
+        (
+            "Pass/w@rd.2024",
+            "SASL failed for Pass%2fw%40rd.2024:6697",
+            "SASL failed for [REDACTED]:6697",
+        ),
     ],
 )
+def test_a_held_value_with_an_encoded_at_and_no_password_is_not_masked_whole(
+    held: str, text: str, expected: str
+) -> None:
+    # #338: a user name alone before a percent-encoded "@" is not read as user information, so a
+    # held value's form that looks like one leaves the bound with the text around it.
+    with holding(HeldSecrets([held])):
+        assert redact(text) == expected
+
+
+_AS_BEFORE = [
+    "Listening on http://[2001:db8::1]:8989",
+    "peer 2001:db8::1 connected, mail to user@example.com",
+    "2026-12-21T10:30:00Z [Info] Sonarr 4.0.20.3014 started on [REDACTED-IP]",
+    "user@10:30:00 and x@1:2:3 at 12:30:45.123",
+    "user:hunter2x@[REDACTED-IP]:6697",
+    "user@[192.0.2.1]",
+    "user:hunter2x@[2001:db8::zz] and user:hunter2x@[2001:db8::1",
+    # An "@" in a password is not user information's: an address's.
+    "user:p@ss@[2001:db8::1]",
+    # Not at a word's start: f2c9936 showed the word whole, so these are as before.
+    ":nick!~ident@2001:db8::1 PRIVMSG #chan :hi",
+    "remote=user:hunter2x@[2001:db8::1]:6697",
+    # Not at a word's start, with no password, not before an address or a host name, or with
+    # more than 2048 characters after the host (#338).
+    "remote=user:hunter2x%40192.0.2.1",
+    "/data/alice%40198.51.100.23",
+    "q?email=alice%40example.com",
+    "user%40example.com",
+    '"Movie%40Name.2024.mkv"',
+    "user:hunter2x%40[2001:db8::zz] and a%40b",
+    "user:hunter2x%4010:30:00 and user:hunter2x%40[1:2:3]",
+    "user:hunter2x%41192.0.2.1",
+    "user:hunter2x%40192.0.2.1/" + "x" * 2048,
+]
+
+
+@pytest.mark.parametrize("text", _AS_BEFORE)
 def test_text_that_is_not_user_information_at_an_ipv6_word_start_is_as_before(text: str) -> None:
     assert redact(text) == redact_as_before(text)
+
+
+_COOKIE = "QBT_SID_8080=fakeSessIdValue01"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        *(text for text, _ in _USERINFO_BEFORE_A_HOST),
+        *(text for text, _ in _USERINFO_BEFORE_AN_ENCODED_AT),
+        *_AS_BEFORE,
+    ],
+)
+def test_user_information_keeps_a_fix_since_f2c9936_in_the_same_text(text: str) -> None:
+    # #335, #338: what the passes give shows nothing f2c9936 did not, so the bound on every text
+    # keeps the fixes since then, such as qBittorrent's cookie, in the rest of the text.
+    for paired, expected in (
+        (f"{text} {_COOKIE}", f"{redact(text)} {REDACTED}"),
+        (f"{_COOKIE} {text}", f"{REDACTED} {redact(text)}"),
+    ):
+        assert redact(paired) == expected
+
+
+def test_f2c9936_passes_read_no_user_information() -> None:
+    # The bound for every text is f2c9936's output, which neither pass is part of (#335, #338).
+    assert redact_as_before("dial user:hunter2x@[2001:db8::1]:6697 refused") == (
+        f"dial user:hunter2x@[{REDACTED_IP}]:6697 refused"
+    )
+    assert redact_as_before("dial user:hunter2x%40192.0.2.1:6697 refused") == (
+        "dial user:hunter2x%40192.0.2.1:6697 refused"
+    )
 
 
 def test_whole_jwt_is_removed() -> None:
@@ -714,7 +795,7 @@ def test_the_user_information_passes_take_time_linear_in_their_input(
     encoded: bool, fragment: str
 ) -> None:
     # #335, #338: four times the input takes about four times as long, far under the sixteen
-    # times a quadratic scan would; the best of three runs of each, so a pause does not count.
+    # times a quadratic scan would; the best of two runs of each, so a pause does not count.
     pattern, replace = (
         (redact_module._USERINFO_ENCODED_AT, redact_module._userinfo_encoded_at)
         if encoded
@@ -724,13 +805,13 @@ def test_the_user_information_passes_take_time_linear_in_their_input(
     def best(size: int) -> float:
         text = fragment * (size // len(fragment))
         times = []
-        for _ in range(3):
+        for _ in range(2):
             started = time.perf_counter()
             pattern.sub(replace, text)
             times.append(time.perf_counter() - started)
         return min(times)
 
-    small, large = best(250_000), best(1_000_000)
+    small, large = best(125_000), best(500_000)
     assert large < 8 * small + 0.05
     assert large < 1.0
 

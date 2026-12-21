@@ -25,8 +25,9 @@ lines, error bodies). It replaces, in this order:
    symbol between letters, base64 padding, or 24 or more letters), so prose such as "Bearer
    authentication failed" is left intact;
 7. email addresses, and user information with no scheme before an IPv6 address
-   (``user:password@[2001:db8::1]``), masked with the address, or before any address or host
-   name after a percent-encoded ``@`` (``user:password%40192.0.2.1``), masked to its word's end;
+   (``user:password@[2001:db8::1]``), masked with the address, or with a password, before any
+   address or host name after a percent-encoded ``@`` (``user:password%40192.0.2.1``), masked
+   to its word's end, the punctuation that ends the word kept;
 8. IPv6 (IPv4-mapped included) and IPv4 addresses (an IPv4 address is four whole numbers from 0
    to 255 with no further ``.digit`` part on either side, so a version such as ``4.0.20.3014`` is
    left intact);
@@ -50,6 +51,10 @@ parser. Known gaps, which structured projection (not this redactor) must cover:
 - a passkey in a URL that is not an announce URL, unless it is hex or random-looking;
 - user information with no scheme before an IPv6 address that does not start a word
   (``remote=user:password@[2001:db8::1]``): its address is masked, not the user information;
+- a percent-encoded ``@`` in a word: the word is left whole, the IPv4 address and password in it
+  included, when the user information does not start the word (``remote=user:pw%40192.0.2.1``,
+  ``/data/alice%40198.51.100.23``), has no password (``alice%40example.com``), or has more than
+  2048 characters after the host;
 - more than 2048 characters before a tracker URL's ``announce``: not found as one, though its
   parts are still redacted by shape; and a token cut by the bound 2048 characters after it, whose
   tail is left when too short for its shape;
@@ -446,21 +451,21 @@ _IPV6_AT_MARK: Final = re.compile(
 # password before a host name or an IPv4 address (#335). Only from a word's start, after the
 # punctuation shows_more strips there, so no part of the word is left that f2c9936 showed whole.
 _USERINFO_LEAD: Final = r"""[/:@,;()\[\]<>"'=?`{}]{0,8}"""
-_USERINFO: Final = (
-    rf"{mark_room('A-Za-z0-9._~%+-', 1, 64)}(?::{mark_room('A-Za-z0-9._~%!$&*+,;=:-', 0, 256)})?"
-)
+_USER: Final = mark_room("A-Za-z0-9._~%+-", 1, 64)
+_PASSWORD: Final = mark_room("A-Za-z0-9._~%!$&*+,;=:-", 0, 256)
 _USERINFO_AT_IPV6: Final = re.compile(
-    rf"(?<!\S)(?P<lead>{_USERINFO_LEAD}){_USERINFO}"
+    rf"(?<!\S)(?P<lead>{_USERINFO_LEAD}){_USER}(?::{_PASSWORD})?"
     rf"@(?P<open>\[)?(?P<address>{_IPV6_CORE})(?:%[0-9A-Za-z]{{1,16}})?"
     r"(?(open)\]|(?![0-9A-Za-z:]|\.\d))"
 )
-# The same with a percent-encoded "@" (``user:password%40192.0.2.1:6697``), which no other pass
-# reads as one, with or without a scheme, before an address or a host name: masked to the word's
-# end, as f2c9936 showed the word whole, so a port or a path left after it would be a word it did
-# not show (#338).
+# The same with a password and a percent-encoded "@" (``user:password%40192.0.2.1:6697``),
+# which no other pass reads as one, with or without a scheme, before an address or a host name:
+# masked to the word's end, as f2c9936 showed the word whole, so a port or a path left after it
+# would be a word it did not show (#338). Not a user name alone, which may as well be part of a
+# file name (``Movie%40Name.2024.mkv``) or a held value's form.
 _USERINFO_ENCODED_AT: Final = re.compile(
     rf"(?<!\S)(?P<lead>{_USERINFO_LEAD})(?P<scheme>[A-Za-z][A-Za-z0-9+.-]{{0,31}}://)?"
-    rf"{_USERINFO}%40(?:\[(?P<bracketed>{_IPV6_CORE})(?:%[0-9A-Za-z]{{1,16}})?\]"
+    rf"{_USER}:{_PASSWORD}%40(?:\[(?P<bracketed>{_IPV6_CORE})(?:%[0-9A-Za-z]{{1,16}})?\]"
     rf"|(?P<bare>{_IPV6_CORE})(?:%[0-9A-Za-z]{{1,16}})?(?![0-9A-Za-z:]|\.\d)"
     r"|[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8})(?P<rest>\S{0,2048}+)"
 )
@@ -507,7 +512,8 @@ def _userinfo_at_ipv6(match: re.Match[str]) -> str:
 
 
 def _userinfo_encoded_at(match: re.Match[str]) -> str:
-    # Only a whole word, its punctuation at the end kept as at the start.
+    # Only a whole word, its punctuation at the end kept as at the start: only what follows the
+    # last marker in it, never a marker's own characters (its "]").
     text, end = match.string, match.end()
     address = match.group("bracketed") or match.group("bare")
     if (end < len(text) and not text[end].isspace()) or (
@@ -516,7 +522,9 @@ def _userinfo_encoded_at(match: re.Match[str]) -> str:
         return match.group(0)
     rest = match.group("rest")
     marker = REDACTED_URL if match.group("scheme") else REDACTED_EMAIL
-    return match.group("lead") + marker + rest[len(rest.rstrip(_WORD_EDGE)) :]
+    kept = len(rest.rstrip(_WORD_EDGE))
+    after = max((gap.end() for gap in _WORD_GAP.finditer(rest)), default=0)
+    return match.group("lead") + marker + rest[max(kept, after) :]
 
 
 def _ipv6_at_mark(match: re.Match[str]) -> str:

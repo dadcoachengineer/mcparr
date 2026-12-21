@@ -47,7 +47,8 @@ heading to the next, as the notes of that version's GitHub Release.
   Now the user information is masked with the address, from the start of its word
   ([#335](https://github.com/dadcoachengineer/mcparr/issues/335)). With `%40` in place of the `@`
   (`user:password%40192.0.2.1`, with or without a scheme), nothing was masked, not even the
-  address; now the word is masked to its end, address, port and path included
+  address; now a word that starts with a user name and password is masked to its end, address,
+  port and path included, the punctuation that ends it kept
   ([#338](https://github.com/dadcoachengineer/mcparr/issues/338)). Either way the output still
   shows nothing 0.4.1 hid.
 - **`stack_health` says when the running MCParr isn't the one installed:** after an upgrade in place
