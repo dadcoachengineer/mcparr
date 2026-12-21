@@ -22,14 +22,17 @@ change the tag. Release 0.4.0 uses the data directory of 0.3.0 as it is. Release
 one. It refuses a `config.yaml` in which a Tdarr instance sets `time_zone`, new in 0.4.1, so remove
 that option before going back. Release 0.4.2 opens the data directory of 0.4.1 and adds a table of
 login leases when it opens the database, keeping the schema version. 0.4.1 can still use the
-database afterwards and ignores that table, and 0.4.2 adds no configuration options. Upgrade every
-MCParr process that shares a data directory, the server and any `--stdio` process, together: an
-older one stores rejected logins that a newer one's retry can't tell apart from earlier ones, and it
-takes no lease before a login, so it can log in at the same instant as a newer one. Release 0.4.3
-opens the data directory of 0.4.2 and adds two columns to the activity table, for each call's
-transport and client address, when it opens the database, keeping the schema version. 0.4.2 can
-still use the database afterwards: it names the columns it reads and writes, and its new rows have
-no transport or address. 0.4.3 adds no configuration options.
+database afterwards and ignores that table, and 0.4.2 adds no configuration options. Release 0.4.3
+opens the data directory of 0.4.2 and, when it opens the database, adds two columns to the activity
+table for each call's transport and client address, keeping the schema version. 0.4.2 can still use
+the database afterwards: it names the columns it reads and writes, and its new rows have no
+transport or address. 0.4.3 adds no configuration options, but an OpenAudible instance that already
+sets `library_file` is now searched by `stack_find`, which reads each book's title, author,
+narrator, series, year, length and audio types from that file; remove the option to keep its
+contents unread. Upgrade every MCParr process that shares a data directory, the server and any
+`--stdio` process, together: an older one stores rejected logins that a newer one's retry can't
+tell apart from earlier ones, it takes no lease before a login, so it can log in at the same
+instant as a newer one, and it records no transport or address.
 
 **After upgrading.** Recreate the container (with Compose, `docker compose up -d` after changing
 the tag), or restart the server where you installed it from PyPI, and restart or reconnect every MCP
@@ -43,7 +46,7 @@ Where MCParr is installed from PyPI and upgraded in place, as `pip install --upg
 upgrade` does, `stack_health` also notices a process that isn't the release installed. Its
 `installed_version` is the release installed on disk now, read from MCParr's own package metadata at
 each call; when that differs from `mcparr_version`, its messages start with a warning such as
-`MCParr 0.4.1 is running, but 0.4.2 is installed`. It lists the names in the folder MCParr is
+`MCParr 0.4.3 is running, but 0.4.4 is installed`. It lists the names in the folder MCParr is
 installed in, to find its own `dist-info` folder, reads the start of that folder's `METADATA`, and
 keeps or returns nothing else; it sends nothing. `installed_version` is null, with no warning, when
 the install can't be read: during an upgrade, say, or when the read takes more than 2 seconds. It is

@@ -8,15 +8,21 @@ heading to the next, as the notes of that version's GitHub Release.
 A patch release. Activity records how each MCP call came and, over HTTP, the client's address;
 `stack_health`, System and Status warn when the running MCParr isn't the release installed; and
 `stack_find` searches OpenAudible's library. The redactor finds held values in more encodings and
-faster, and checks every text it masks against what 0.4.1 showed. The rest are fixes for Tdarr,
-OpenAudible, Recyclarr and autobrr. Release 0.4.3 opens the data directory of 0.4.2 and adds two
-columns to the activity table when it opens the database, keeping the schema version, and 0.4.2
-can still use the database afterwards. There are no new configuration options. Upgrade every MCParr
-process that shares a data directory, the server and any `--stdio` process, together. The image's
-minor-version tag stays `0.4`. Three redactor gaps found while testing this release are not fixed in
-it: [#311](https://github.com/dadcoachengineer/mcparr/issues/311),
-[#335](https://github.com/dadcoachengineer/mcparr/issues/335) and
-[#338](https://github.com/dadcoachengineer/mcparr/issues/338). They move to the shared masker
+faster, masks more of the text beside them and of `Bearer`, token, tracker URL and qBittorrent 5.2
+cookie text, names in a health warning a user name it finds in other text, and checks every text it
+masks against what 0.4.1 showed. The rest are fixes for Tdarr, OpenAudible, Recyclarr and autobrr,
+and upgrade notes for stdio clients and OpenAudible's log mount. An OpenAudible instance that
+already sets `library_file` is now searched by `stack_find`, which reads each book's title, author,
+narrator, series, year, length and audio types from it; remove the option to keep its contents
+unread. Release 0.4.3 opens the data directory of 0.4.2 and adds two columns to the activity table
+when it opens the database, keeping the schema version, and 0.4.2 can still use the database
+afterwards. There are no new configuration options. Upgrade every MCParr process that shares a data
+directory, the server and any `--stdio` process, together. The image's minor-version tag stays
+`0.4`. Four redactor gaps found while testing this release are not fixed in it:
+[#311](https://github.com/dadcoachengineer/mcparr/issues/311),
+[#335](https://github.com/dadcoachengineer/mcparr/issues/335),
+[#338](https://github.com/dadcoachengineer/mcparr/issues/338) and
+[#339](https://github.com/dadcoachengineer/mcparr/issues/339). They move to the shared masker
 ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 
 - **Activity shows how each MCP call came, and from which address over HTTP:** each entry now
