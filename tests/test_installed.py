@@ -203,12 +203,15 @@ class InstallDeadline:
     has no timer; ``expire_once`` runs it out after the hung read has signalled that it started.
     """
 
+    SENTINEL = 7.123  # a delay no other deadline uses, so only the install read matches
+
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.scopes: list[anyio.CancelScope] = []
         real = anyio.move_on_after
+        monkeypatch.setattr(stack, "INSTALL_READ_SECONDS", self.SENTINEL)
 
         def move_on_after(delay: float | None, shield: bool = False) -> anyio.CancelScope:
-            if delay != stack.INSTALL_READ_SECONDS:
+            if delay != self.SENTINEL or shield:
                 return real(delay, shield=shield)
             scope = anyio.CancelScope(shield=shield)
             self.scopes.append(scope)
