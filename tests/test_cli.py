@@ -109,6 +109,10 @@ async def test_a_stdio_process_serves_mcp_and_keeps_stdout_for_it(tmp_path: Path
     assert result.structured_content is not None
     assert result.structured_content["instances"] == []
     assert stat.S_IMODE((tmp_path / "mcparr.db").stat().st_mode) == 0o600
+    # #324: a stdio call is recorded as such, with no client address.
+    with sqlite3.connect(tmp_path / "mcparr.db") as conn:
+        rows = conn.execute("SELECT tool, transport, address FROM activity").fetchall()
+    assert rows == [("stack_health", "stdio", None)]
 
 
 def test_a_lost_credential_file_stops_a_used_data_dir(
@@ -301,6 +305,37 @@ async def test_a_stdio_start_goes_on_when_its_memory_cannot_be_pruned(
     logged = [r.message for r in Database(tmp_path / "mcparr.db").logs_after(0)]
     assert any("tool memory not pruned" in message for message in logged)
     assert any("serving MCP over stdio" in message for message in logged)
+
+
+@pytest.mark.anyio
+async def test_a_stdio_process_runs_no_install_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #319: stdio has no web interface, and its stack_health reads at each call.
+    checks: list[object] = []
+
+    async def check(health: object) -> None:
+        checks.append(health)
+
+    async def loop(health: object) -> None:
+        checks.append(health)
+
+    @contextlib.asynccontextmanager
+    async def closed_stdio() -> AsyncIterator[tuple[Any, Any]]:
+        send_in, read = anyio.create_memory_object_stream[Any](0)
+        write_out, receive_out = anyio.create_memory_object_stream[Any](10)
+        async with read, write_out, receive_out:
+            await send_in.aclose()
+            yield read, write_out
+
+    monkeypatch.setattr(cli, "check_install", check)
+    monkeypatch.setattr(cli, "_check_install_forever", loop)
+    monkeypatch.setattr(cli, "stdio_server", closed_stdio)
+    with anyio.fail_after(30):
+        await cli.serve_stdio(tmp_path, kinds=FAKE_SERVICE_KINDS, env={})
+    logged = [r.message for r in Database(tmp_path / "mcparr.db").logs_after(0)]
+    assert any("serving MCP over stdio" in message for message in logged)
+    assert checks == []
 
 
 class _Opened(Exception):

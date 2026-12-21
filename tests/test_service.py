@@ -19,6 +19,7 @@ from fake_kinds import FAKE_SERVICE_KINDS, InstanceName, Status
 from mcp import Client
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, Field
+from starlette.requests import Request
 
 from mcparr.cli import tool_names
 from mcparr.db import Database
@@ -272,8 +273,15 @@ async def test_a_failure_outside_the_run_is_recorded_as_an_error_not_cancelled(
     assert setup.db.recent_activity()[0].outcome == "error"
 
 
+@pytest.mark.parametrize(
+    ("peer", "recorded"),
+    [(None, ("stdio", None)), ("198.51.100.20", ("http", "198.51.100.20"))],
+)
 async def test_a_cancel_is_recorded_as_cancelled_and_reraised(
-    setup: Setup, monkeypatch: pytest.MonkeyPatch
+    setup: Setup,
+    monkeypatch: pytest.MonkeyPatch,
+    peer: str | None,
+    recorded: tuple[str, str | None],
 ) -> None:
     started = anyio.Event()
     reached: list[str] = []
@@ -286,6 +294,10 @@ async def test_a_cancel_is_recorded_as_cancelled_and_reraised(
     ctx = SimpleNamespace(
         protocol_version=next(iter(MODERN_PROTOCOL_VERSIONS)),
         session=SimpleNamespace(client_params=None),
+        # Over HTTP, the call's request: its transport and address are recorded too (#324).
+        request=None
+        if peer is None
+        else Request({"type": "http", "headers": [], "client": (peer, 50000)}),
     )
     params = types.CallToolRequestParams(name="fakearr_status", arguments={"instance": "main"})
 
@@ -302,7 +314,8 @@ async def test_a_cancel_is_recorded_as_cancelled_and_reraised(
             await started.wait()
             group.cancel_scope.cancel()
     assert reached == ["reraised"]
-    assert setup.db.recent_activity()[0].outcome == "cancelled"
+    [entry] = setup.db.recent_activity()
+    assert (entry.outcome, entry.transport, entry.address) == ("cancelled", *recorded)
 
 
 async def test_an_unknown_instance_is_a_tool_error(setup: Setup) -> None:
@@ -1067,3 +1080,47 @@ def test_every_character_a_fence_removes_shows_in_a_dump() -> None:
     removed = (chr(c) for c in range(0x110000) if strip_invisible(chr(c)) == "")
     assert all(may_hide(json.dumps(f"a{c}b")) for c in removed)
     assert not may_hide(json.dumps({"name": "Sonarr", "path": "/tv/Show (2020)/S01E01.mkv"}))
+
+
+# A key with characters 0.4.1 held fewer forms of, and a name that writes it in one of the forms
+# added since (lower-case percent hex), glued to an address that 0.4.1's redactor masked whole.
+AWKWARD_KEY = "Fake&Key<1>"
+GLUED = "userFake%26Key%3c1%3e@example.com"
+
+
+def awkward(setup: Setup) -> None:
+    setup.service.use(
+        load_runtime(
+            setup.data_dir,
+            kinds={k: v.schema for k, v in FAKE_SERVICE_KINDS.items()},
+            tools=tool_names(FAKE_SERVICE_KINDS),
+            env={"ARR_KEY": AWKWARD_KEY},
+        )
+    )
+
+
+async def test_activity_names_show_no_more_than_with_0_4_1_forms(setup: Setup) -> None:
+    awkward(setup)
+    named = Client(
+        setup.service.server,
+        mode="legacy",
+        client_info=types.Implementation(name=GLUED, version="1"),
+    )
+    async with named as c:
+        refused = await c.call_tool(GLUED, {"instance": GLUED})
+    [entry] = setup.db.recent_activity()
+    # Each name is masked whole: with the key's mark glued to it, the address would show.
+    assert (entry.client, entry.tool, entry.instance) == (REDACTED, REDACTED, REDACTED)
+    assert "example.com" not in refused.content[0].text  # type: ignore[union-attr]
+
+
+async def test_a_validation_error_shows_no_more_than_with_0_4_1_forms(setup: Setup) -> None:
+    # The argument's name is the key in a form added since 0.4.1: its mark would leave the "::"
+    # after it, which 0.4.1's redactor masked with the form as an address.
+    awkward(setup)
+    async with client(setup) as c:
+        invalid = await c.call_tool("fakearr_status", {"instance": "main", "Fake&Key%3C1%3E:": 1})
+    [entry] = setup.db.recent_activity()
+    assert entry.outcome == "invalid"
+    assert invalid.content[0].text == REDACTED  # type: ignore[union-attr]
+    assert "%3C1" not in entry.arguments

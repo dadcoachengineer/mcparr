@@ -66,7 +66,7 @@ the server's size limit is cut from the end to fit, and marked truncated, rather
 
 | Service | Tools |
 |---|---|
-| Stack | `stack_health` (every instance: reachable, version, health messages); `stack_find` (a title across stored data only: the Sonarr, Radarr and Plex libraries, Calibre-Web's own catalogue through OPDS, ReadMeABook's requests and, where its library file is named, OpenAudible's library; never an app's search that reaches an external provider) |
+| Stack | `stack_health` (every instance: reachable, version, health messages; MCParr's installed version); `stack_find` (a title across stored data only: the Sonarr, Radarr and Plex libraries, Calibre-Web's own catalogue through OPDS, ReadMeABook's requests and, where its library file is named, OpenAudible's library; never an app's search that reaches an external provider) |
 | Sonarr, Radarr | `<kind>_status`, `<kind>_queue`, `<kind>_history`, `<kind>_missing` (the stored wanted list), `<kind>_calendar`, `<kind>_item` (one library item by id or local title) |
 | Bazarr | `bazarr_status`, `bazarr_wanted`, `bazarr_history` |
 | Prowlarr | `prowlarr_status`, `prowlarr_indexers` (name, protocol, enabled, priority, stored failure state; never the indexer's fields), `prowlarr_history` |
@@ -85,7 +85,7 @@ the server's size limit is cut from the end to fit, and marked truncated, rather
 | ReadMeABook | `readmeabook_requests` (type, status, progress, title, author, times; counts by status group; requesters not named) |
 | Shelfmark | `shelfmark_stats` (its counters, with its read-only API key: books downloaded in the last 7 and 30 days by format, the queue, requests by outcome, recent failures; no titles: by choice, MCParr holds only the read-only key, which, of the endpoints that need a credential, Shelfmark lets reach `/api/stats` alone; with authentication on its only other credentials are a user's sign-in and the admin key, which Shelfmark calls root-equivalent; and Shelfmark's download lists, `/api/activity/snapshot` and `/api/status`, also write to its database as they answer and can reopen a failed request) |
 | Calibre-Web | `calibreweb_find` (a match in its own catalogue; named as `stack_find` is, since a tool name cannot be the verb "search"), `calibreweb_recent`, `calibreweb_stats` (through OPDS); `calibreweb_ingest` (the files in Calibre-Web Automated's ingest folder, from a read-only mount named in the Calibre-Web instance's options) |
-| OpenAudible | `openaudible_status` (its status fields, library count, last library save time, and the parsed fields of recent log records of known kinds, never a record's text; from read-only mounts of only the files it reads: the status file, the log file and, optionally, the library file, of which `openaudible_status` reads only the modified time; never `OpenAudible/` itself, which on one install held its sign-in, license and web-password files; the log file's `tmp` folder may be mounted instead of the file alone. `stack_find` searches the library file by title and keeps only each book's title, author, narrator, series, release year (when written YYYY-MM-DD) and length; never the Audible account id, download links, file names or paths (#249)) |
+| OpenAudible | `openaudible_status` (its status fields, library count, last library save time, and the parsed fields of recent log records of known kinds, never a record's text; from read-only mounts of only the files it reads: the status file, the log file and, optionally, the library file, of which `openaudible_status` reads only the modified time; never `OpenAudible/` itself, which on one install held its sign-in, license and web-password files; the log file's `tmp` folder may be mounted instead of the file alone. `stack_find` searches the library file by title and keeps only each book's title, author, narrator, series, release year (when written YYYY-MM-DD) and length, and, of the books it returns, the audio types the library lists for each (each file's kind and type only, not checked on disk, #310); never the Audible account id, download links, file names or paths (#249)) |
 | Docker (optional) | `docker_containers`, `docker_container` (never its environment), `docker_logs` (an allowlist of containers; redacted and fenced) |
 | Uptime Kuma (optional) | `kuma_status` (each monitor's name, type, status, response time, certificate days left; never its URL or host; named so since a tool name cannot be the verb "monitor", which in the arr apps is a write), from `GET /metrics` with a Kuma API key; no socket.io client, since that interface can change monitors |
 
@@ -197,8 +197,16 @@ Each must be proven by a test.
   never written down, so a restart ends its hold and a `--stdio` process on the same data directory
   never holds it; a reload keeps it unless the reload turns old values off or an instance then has
   the value; MCParr's own log stops removing it at the first tool call or reload after its time
-  ends), is removed as itself, whatever its shape: as is, JSON-escaped, percent-encoded and
-  markup-escaped, from every result, error and Activity entry and from each record of MCParr's own
+  ends), is removed as itself, whatever its shape: as is, in Unicode's composed and decomposed
+  forms, JSON-escaped (as Python, Go and .NET write JSON), percent-encoded (as Python, Go,
+  JavaScript and .NET do, in either case of hex, and twice) and markup-escaped (as the fence,
+  Python, Go and .NET do), and the base64 credentials of the `Authorization: Basic` header MCParr
+  sends each instance of the running configuration (not yet a Test's unsaved values or an old
+  value; #134; where marking a form 0.4.1 did not hold, or a step after the mark such as a
+  path's split, a cut or a trim, would leave text that the same output with 0.4.1's forms alone
+  keeps masked, the whole output is masked instead, each output checked as it is returned or
+  kept, an Activity entry's names and arguments included), from every
+  result, error and Activity entry and from each record of MCParr's own
   log, written in a tool call or not (#134): its message and its exception and stack text, while the
   time, level and logger name, set by the code that logs and never text from a service, are written
   as they are (#195);
@@ -208,6 +216,12 @@ Each must be proven by a test.
   An instance that holds a value shorter than 5 characters (a 4-digit PIN, say), now or as an old
   value still held, gets a health warning that names it, never the value (#134); so does an
   instance, saved or not, that a Test used such a value for, until that value's hold ends (#281).
+  An instance whose user name MCParr finds and masks in text it returns or logs gets a health
+  warning that names it, never the value, until the next reload (#300). In a Tdarr report line or
+  path, a user name, or a held value beside it, holding `/`, `\`, a quote, a bracket, a space or a
+  JSON escape can be missed, or noted from a part left out, and so can one beside a held value
+  that changes the line's structure; rarely, the warning is given for a name only in a part left
+  out.
   Where MCParr cuts service text before the redactor runs, a held value the cut would split is
   removed whole; where it rewrites service text first (a path shortened to its last part,
   invisible characters removed), held values are removed before it.
@@ -235,9 +249,8 @@ Each must be proven by a test.
   characters a fence removes taken out, each value also in the form such cleaning gives it, all at
   once and overlapping ones together; and those characters are removed before any shape is
   matched. So neither such a character nor a line break hides a secret's shape or a held value, or
-  a part of one (#167). At a cut, a held value is found as written only, so one with such a
-  character inside it can leave a part at the cut (tracked in #134). A result that is no longer
-  valid once cleaned is not returned.
+  a part of one (#167), at a cut too (#134). A result that is no longer valid once cleaned is not
+  returned.
   Errors carry the service, instance and HTTP status, never the URL.
 - R5. **Untrusted text is data.** Every free-text value from a service (titles, release names, torrent
   names, announces, log lines) is fenced as `<<untrusted:SERVICE.FIELD>>…<</>>`, its own angle brackets
@@ -265,13 +278,13 @@ Pages:
 
 | Page | What it shows or does |
 |---|---|
-| Activity | Every tool call: time, client, tool, instance, arguments (redacted), outcome, duration, result size. Filters by tool, instance and outcome. Results themselves are not kept. |
+| Activity | Every tool call: time, client, tool, instance, arguments (redacted), outcome, duration, result size, and the transport (stdio or HTTP) with, over HTTP, the client address after `server.trusted_proxies` (#324). Filters by tool, instance and outcome. Results themselves are not kept. |
 | Instances | One card per configured instance, grouped as in section 4, with its health. Add and edit in a modal: kind, name, URL, credential, enabled. A Test button sends that kind's status request from the R1 list (never the app's own connection-test endpoint), with R1's no-redirect rule and timeout; for a kind read from files (Kometa, Recyclarr, qbit_manage, OpenAudible, an ingest folder), it checks that the mount is readable and the expected file is there. |
 | Tools | Every tool with its service, description and the requests it may send (read-only view of the R1 list); a switch per tool, which is the allowlist. |
 | Settings, General | Bind address, port and URL base (these three apply at the next restart), the allowed Host names and Origins (section 8), the login, the HTTP transport (on or off) and its bearer token, log level, retention of activity (default 30 days) and of application-log records (default 14 days), and how long a changed credential's old value is still removed from answers (default 30 days). |
 | Settings, Logging | Log export destinations (section 8): add, edit, switch off, and a Test button that sends one test message. |
 | Settings, UI | Theme (dark, light, follow the system), date and time formats. |
-| System, Status | Version, runtime, data directory, and health messages (an unreachable instance, a credential the app rejects, a tool switched on whose instance is missing, a credential value short enough to mask ordinary words). |
+| System, Status | Version, runtime, data directory, and health messages (an unreachable instance, a credential the app rejects, a tool switched on whose instance is missing, a credential value short enough to mask ordinary words, a user name found in text MCParr returned or logged, a server process that isn't the MCParr release installed on disk). |
 | System, Logs | MCParr's own log in a table with a level filter, and its rotated log files to view or download. |
 
 Rules for the interface (each proven by a test):
@@ -355,7 +368,8 @@ MCParr can send its logs to one or more syslog collectors, so they land wherever
 (VictoriaLogs, Graylog, Splunk, a SIEM, or a relay such as Vector or rsyslog).
 
 - Two streams, each switched on per destination: the application log, and the activity log (one entry
-  per tool call, with the fields of the Activity page; never a tool's results).
+  per tool call, with the fields of the Activity page except the transport and client address;
+  never a tool's results).
 - Format: syslog per RFC 5424 (the default) or RFC 3164 (for collectors that parse only the older form),
   chosen per destination, app name `mcparr`, with a configurable facility and hostname, and the
   severity mapped from the log level. The message is one JSON object per entry (time, stream, level,

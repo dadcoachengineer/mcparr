@@ -154,9 +154,9 @@ async def test_every_book_read_is_cut_to_the_allowlist(
     seen: list[dict[str, Any]] = []
     real = oa._book
 
-    def watched(fields: dict[str, Any]) -> Book:
+    def watched(fields: dict[str, Any], audio_types: tuple[str, ...] = ()) -> Book:
         seen.append(fields)
-        return real(fields)
+        return real(fields, audio_types)
 
     monkeypatch.setattr(oa, "_book", watched)
     await search(write(tmp_path, [book(), book(title="Another Example Voyage")]), "voyage")
@@ -194,6 +194,7 @@ async def test_a_book_comes_back_with_what_it_may_show(tmp_path: Path) -> None:
         sequence=fenced("book.series_sequence", "2"),
         year=2021,
         length="11 h 7 min",
+        audio_types=(),
     )
 
 
@@ -217,6 +218,222 @@ async def test_accents_and_case_are_ignored(tmp_path: Path) -> None:
         fenced("book.title", "Café Example"),
         fenced("book.title", "Cafe\u0301 Two"),
     ]
+
+
+# --- the audio types the library lists -----------------------------------------------------------
+
+# A path that would be recognized if it came back.
+PATH_SENTINEL = "/fake/secret-folder/Fake_Path_Sentinel.aax"
+
+
+def file_entry(kind: object = "audio", type: object = "M4B", **more: Any) -> dict[str, Any]:
+    """An entry of a book's files list as books.json holds it, with a made-up path."""
+    row: dict[str, Any] = {"kind": kind, "path": PATH_SENTINEL, **more}
+    if type is not None:
+        row["type"] = type
+    return row
+
+
+async def listed(tmp_path: Path, files: object) -> tuple[str, ...]:
+    [found], _ = await search(write(tmp_path, [book(files=files)]), "voyage")
+    return found.audio_types
+
+
+def types(*values: str) -> tuple[str, ...]:
+    return tuple(fenced("book.audio_type", v) for v in values)
+
+
+async def test_the_audio_types_the_library_lists_are_shown_sorted_once_each(
+    tmp_path: Path,
+) -> None:
+    files = [
+        file_entry(type="M4B"),
+        file_entry(type="AAX"),
+        file_entry(kind="image", type="ART"),
+        file_entry(kind="other", type="PDF"),
+        file_entry(type="M4B"),
+        file_entry(type="MP3"),
+        file_entry(type="AAX"),
+    ]
+    assert await listed(tmp_path, files) == types("AAX", "M4B", "MP3")
+
+
+async def test_entries_with_no_type_or_not_audio_list_nothing(tmp_path: Path) -> None:
+    files = [
+        file_entry(type=None),
+        file_entry(type=None, kind="other"),
+        file_entry(kind="image", type="ART"),
+        file_entry(kind="other", type="M4B"),
+        file_entry(kind="AUDIO", type="M4B"),
+        file_entry(kind=None, type="M4B"),
+        {"type": "M4B", "path": PATH_SENTINEL},
+    ]
+    assert await listed(tmp_path, files) == ()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "m4b",
+        "M4b",
+        "M",
+        "ABCDEFGHI",
+        "M4B ",
+        " M4B",
+        "M4B\n",
+        "M-4B",
+        "M4B.",
+        "<</>>",
+        "\uff2d\uff14\uff22",
+        "\u0663AX",
+        "",
+        4,
+        True,
+        None,
+        ["M4B"],
+        {"name": "M4B"},
+    ],
+)
+async def test_a_type_that_is_not_a_short_run_of_capitals_and_digits_is_dropped(
+    tmp_path: Path, value: object
+) -> None:
+    files = [{"kind": "audio", "type": value, "path": PATH_SENTINEL}, file_entry(type="MP3")]
+    assert await listed(tmp_path, files) == types("MP3")
+
+
+async def test_types_of_two_to_eight_capitals_and_digits_are_kept(tmp_path: Path) -> None:
+    files = [file_entry(type=t) for t in ("A1", "ABCDEFGH", "12345678")]
+    assert await listed(tmp_path, files) == types("12345678", "A1", "ABCDEFGH")
+
+
+async def test_a_book_with_more_audio_types_than_the_cap_is_not_searched(
+    tmp_path: Path,
+) -> None:
+    files = [file_entry(type=f"T{n}") for n in (7, 6, 5, 4, 3, 2, 1, 0)] * 2
+    assert await listed(tmp_path, files) == types(*(f"T{n}" for n in range(8)))
+    # Entries that are not audio, or whose type is dropped, do not count toward the cap.
+    others = [file_entry(kind="image", type="ART"), file_entry(type="m4b"), file_entry(type=None)]
+    assert await listed(tmp_path, files + others) == types(*(f"T{n}" for n in range(8)))
+    # A ninth type is none OpenAudible wrote: nothing comes from part of the file.
+    with pytest.raises(ToolError, match=TOO_MUCH):
+        await listed(tmp_path, [*files, file_entry(type="T8")])
+
+
+@pytest.mark.parametrize(
+    ("files", "shown"),
+    [
+        (None, ()),
+        ("M4B", ()),
+        (3, ()),
+        ({"kind": "audio", "type": "M4B"}, ()),
+        ({"0": {"kind": "audio", "type": "M4B"}}, ()),
+        ([], ()),
+        ([None, 3, "M4B", True, ["audio", "M4B"], [{"kind": "audio", "type": "M4B"}]], ()),
+        ([{"kind": "audio", "type": "M4B", "inner": {"kind": "audio", "type": "AAX"}}], ("M4B",)),
+        ([{"kind": ["audio"], "type": "AAX"}, {"kind": {"audio": 1}, "type": "AAX"}], ()),
+        ([None, file_entry(type="AAX"), "x", file_entry(type="MP3")], ("AAX", "MP3")),
+    ],
+)
+async def test_a_files_list_of_another_shape_lists_only_its_own_audio_entries(
+    tmp_path: Path, files: object, shown: tuple[str, ...]
+) -> None:
+    assert await listed(tmp_path, files) == types(*shown)
+
+
+def test_of_each_entry_only_its_kind_and_type_are_read() -> None:
+    read: list[object] = []
+
+    class Watched(dict[str, Any]):
+        def get(self, key: str, default: Any = None) -> Any:
+            read.append(key)
+            return super().get(key, default)
+
+        def __getitem__(self, key: str) -> Any:
+            read.append(key)
+            return super().__getitem__(key)
+
+        def __iter__(self) -> Any:
+            read.append("iterated")
+            return super().__iter__()
+
+        def keys(self) -> Any:
+            read.append("keys")
+            return super().keys()
+
+        def values(self) -> Any:
+            read.append("values")
+            return super().values()
+
+        def items(self) -> Any:
+            read.append("items")
+            return super().items()
+
+    search = oa._Search("example", 5)
+    files = [Watched(file_entry(type="AAX")), Watched(file_entry(kind="image", type="ART"))]
+    assert search.listed_audio(files) == ("AAX",)
+    assert set(read) == {"kind", "type"}
+    assert "path" not in read
+
+
+async def test_the_path_of_a_file_never_comes_back(tmp_path: Path) -> None:
+    files = [file_entry(type="AAX"), file_entry(kind="image", type="ART"), file_entry(type=None)]
+    [found], _ = await search(write(tmp_path, [book(files=files)]), "voyage")
+    shown = repr(found)
+    assert found.audio_types == types("AAX")
+    for value in (PATH_SENTINEL, "secret-folder", "Fake_Path_Sentinel"):
+        assert value not in shown, value
+
+
+async def test_a_book_with_more_files_than_the_cap_is_not_searched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(oa, "MAX_FILES", 3)
+    assert await listed(tmp_path, [file_entry(type="AAX")] * 3) == types("AAX")
+    # Any entry counts, audio or not: a list that long is none OpenAudible wrote.
+    with pytest.raises(ToolError, match=TOO_MUCH):
+        await listed(tmp_path, [file_entry(type="AAX")] * 3 + [None])
+    # Only a book that is returned has its files looked at.
+    long = [file_entry(type="AAX")] * 4
+    library = write(tmp_path, [book(title="Other", files=long), book(files=[file_entry()])])
+    [found], _ = await search(library, "voyage")
+    assert found.audio_types == types("M4B")
+    library = write(tmp_path, [book(files=[file_entry()]), book(files=long)])
+    [first], more = await search(library, "voyage", limit=1)
+    assert (first.audio_types, more) == (types("M4B"), True)
+
+
+def test_a_book_with_65_files_is_inside_the_cap() -> None:
+    # A real library's largest book held 65 files.
+    assert oa.MAX_FILES >= 10 * 65
+    files = [file_entry(type="MP3")] * 65
+    assert oa._Search("example", 5).listed_audio(files) == ("MP3",)
+
+
+async def test_the_files_looked_at_count_toward_the_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each "Example" counts 14 (7 characters, 7 folded), and each entry of its files one.
+    rows = [book(title="Example", files=[file_entry(), file_entry(type="AAX")])] * 2
+    monkeypatch.setattr(oa, "MAX_FOLDED", 32)
+    found, _ = await search(write(tmp_path, rows), "example")
+    assert [b.audio_types for b in found] == [types("AAX", "M4B")] * 2
+    monkeypatch.setattr(oa, "MAX_FOLDED", 31)
+    with pytest.raises(ToolError, match=TOO_MUCH):
+        await search(write(tmp_path, rows), "example")
+
+
+async def test_returned_books_with_files_at_the_cap_are_searched_quickly(tmp_path: Path) -> None:
+    # The most work the files lists can add: every book returned lists as many files as a book
+    # may, each one read and kept, with as many distinct types as a book may list.
+    files = [file_entry(type=f"T{n % oa.MAX_AUDIO_TYPES:04d}") for n in range(oa.MAX_FILES)]
+    rows = [book(title=f"Example {n}", files=files) for n in range(10)]
+    library = write(tmp_path, rows)
+    started = time.monotonic()
+    found, more = await search(library, "example", limit=10)
+    elapsed = time.monotonic() - started
+    assert (len(found), more) == (10, False)
+    assert all(b.audio_types == types(*(f"T{n:04d}" for n in range(8))) for b in found)
+    assert elapsed < 5, elapsed
 
 
 # --- untrusted text -----------------------------------------------------------------------------
@@ -338,21 +555,79 @@ async def test_the_limit_is_kept_and_more_is_said(tmp_path: Path) -> None:
     assert (len(found), more) == (4, False)
 
 
-async def test_books_past_the_cap_are_not_looked_at(
+TOO_MUCH = "its library file holds more than MCParr searches, so it was not searched$"
+
+
+async def test_a_file_with_more_books_than_the_cap_is_not_searched(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(oa, "MAX_BOOKS", 3)
-    library = write(tmp_path, [book(title="Other")] * 3 + [book(title="Example")])
-    assert await search(library, "example") == ([], True)
-    assert await search(write(tmp_path, [book(title="Other")] * 3), "example") == ([], False)
+    # No real library holds that many in 32 MiB: no match comes from part of it.
+    library = write(tmp_path, [book(title="Example")] * 4)
+    with pytest.raises(ToolError, match=TOO_MUCH):
+        await search(library, "example")
+    found, more = await search(write(tmp_path, [book(title="Example")] * 3), "example")
+    assert (len(found), more) == (3, False)
 
 
-async def test_a_title_is_matched_in_its_first_thousand_characters(tmp_path: Path) -> None:
+async def test_a_title_is_matched_in_as_much_of_it_as_is_shown(tmp_path: Path) -> None:
     library = write(
-        tmp_path, [book(title="a" * 994 + "Example"), book(title="b" * 993 + "Example")]
+        tmp_path, [book(title="a" * 294 + "Example"), book(title="b" * 293 + "Example")]
     )
     found, _ = await search(library, "example")
-    assert [b.title for b in found] == [fenced("book.title", "b" * 300 + "…[truncated]")]
+    assert [b.title for b in found] == [fenced("book.title", "b" * 293 + "Example")]
+
+
+async def test_the_file_is_not_read_past_the_book_after_the_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(oa, "MAX_BOOKS", 3)
+    monkeypatch.setattr(oa, "_CHUNK_BYTES", 64)
+    chunks: list[bytes] = []
+    real = files.feed_regular
+
+    def counted(path: Path, max_bytes: int, feed: Any, *, chunk_bytes: int) -> None:
+        def kept(chunk: bytes) -> None:
+            chunks.append(chunk)
+            feed(chunk)
+
+        real(path, max_bytes, kept, chunk_bytes=chunk_bytes)
+
+    monkeypatch.setattr(oa, "feed_regular", counted)
+    books = json.dumps([{"title": "Example"}] * 4)
+    # What follows the fourth book is never read: it would not parse.
+    path = tmp_path / "books.json"
+    path.write_text(books[:-1] + ", " + "0, " * 1000 + "not json", encoding="utf-8")
+    with pytest.raises(ToolError, match=TOO_MUCH):
+        await search(path, "example")
+    assert sum(map(len, chunks)) < len(books) + 64
+
+
+async def test_a_file_with_more_title_text_than_a_search_folds_is_not_searched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each "Example" counts 14: its 7 characters, and 7 folded; and the one entry of its files 1.
+    monkeypatch.setattr(oa, "MAX_FOLDED", 30)
+    found, _ = await search(write(tmp_path, [book(title="Example")] * 2), "example")
+    assert len(found) == 2
+    path = tmp_path / "books.json"
+    books = json.dumps([{"title": "Example"}] * 3)
+    # What follows the third title is never read: it would not parse.
+    path.write_text(books[:-1] + ", not json", encoding="utf-8")
+    with pytest.raises(ToolError, match=TOO_MUCH):
+        await search(path, "example")
+    # A title past what is matched counts only as far as it is matched.
+    monkeypatch.setattr(oa, "MAX_FOLDED", 2 * oa.MAX_TITLE + 1)
+    assert len((await search(write(tmp_path, [book(title="E" * 5000)]), "e"))[0]) == 1
+
+
+async def test_a_large_library_of_real_books_is_inside_the_budget(tmp_path: Path) -> None:
+    # As many books as 32 MiB holds at one install's size (about 7 KB each), every title 300
+    # characters long, with a few accents.
+    titles = [f"Caf\u00e9 {n:05d} " + "x" * 289 for n in range(4800)]
+    library = write(tmp_path, [{"title": t, "seconds": 3600} for t in titles])
+    found, more = await search(library, "cafe 04799")
+    assert (len(found), more) == (1, False)
 
 
 async def test_the_search_stops_once_it_knows_there_are_more(
@@ -362,9 +637,9 @@ async def test_the_search_stops_once_it_knows_there_are_more(
     real = oa._book
     folded: list[str] = []
 
-    def counted(fields: dict[str, Any]) -> Book:
+    def counted(fields: dict[str, Any], audio_types: tuple[str, ...] = ()) -> Book:
         made.append(fields)
-        return real(fields)
+        return real(fields, audio_types)
 
     def folding(value: str) -> str:
         folded.append(value)
@@ -423,7 +698,11 @@ async def test_a_file_that_is_not_openaudibles_library_is_an_error(
 ) -> None:
     path = tmp_path / "books.json"
     path.write_bytes(content)
-    with pytest.raises(ToolError, match="its library file is not OpenAudible's"):
+    with pytest.raises(
+        ToolError,
+        match=r"its library file could not be read as OpenAudible's library \(it may have been "
+        r"saving\); try again$",
+    ):
         await search(path, "example")
 
 
@@ -500,6 +779,16 @@ def test_options_that_cannot_be_read_are_searched_so_the_error_is_reported() -> 
     # A tool that does not read OpenAudible is refused its options.
     refused = FakeContext(KUMA, KUMA.tools[0], {}, instances=(), others={"oa": (OPENAUDIBLE, {})})
     assert oa.has_library(refused, "oa") is True
+    # Options that fail validation.
+    invalid = FakeContext(
+        KUMA,
+        STACK_FIND,
+        {},
+        instances=(),
+        others={"oa": (OPENAUDIBLE, {})},
+        other_options={"oa": {"status_file": "not absolute", "log_file": "/oa/log.txt"}},
+    )
+    assert oa.has_library(invalid, "oa") is True
 
 
 def test_the_library_option_says_what_is_read() -> None:
@@ -507,6 +796,9 @@ def test_the_library_option_says_what_is_read() -> None:
     assert field.description is not None
     assert "never its contents" not in field.description
     assert "stack_find" in field.description
+    # It keeps a book's release year, not its date.
+    assert "release year" in field.description
+    assert "release date" not in field.description
 
 
 # --- performance --------------------------------------------------------------------------------

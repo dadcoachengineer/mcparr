@@ -12,13 +12,15 @@ import httpx
 import pytest
 from kind_harness import FAKE_KEY, call, dumped, tool
 from pydantic import ValidationError
+from time_limit import within
 
 from mcparr.kinds import KINDS
 from mcparr.kinds import tdarr as td
+from mcparr.kinds.common import unfenced
 from mcparr.kinds.tdarr import REQUESTS, TDARR
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed, build_request
-from mcparr.safety.redact import REDACTED, HeldSecrets, holding, redact
+from mcparr.safety.redact import HELD_MARK, REDACTED, HeldSecrets, holding, redact, shows_other
 from mcparr.service import MAX_RESULT_BYTES, allowed_for
 from mcparr.tools.registry import ToolError, ToolOutput
 
@@ -1820,6 +1822,120 @@ def test_a_held_value_split_by_a_hidden_character_is_not_kept_in_part_of_a_path(
     assert "Key0000wxyz" not in line
 
 
+def test_a_user_name_only_in_a_left_out_part_is_not_noted() -> None:
+    # #300: a watched user name is noted from what is kept, not from a folder, a kept path or
+    # a node's configuration left out.
+    held = HeldSecrets(["mediafake"], watch=["mediafake"])
+    with holding(held):
+        assert td._file_name("/mnt/mediafake/Movies/x.mkv") is not None
+        assert td._stored_name("/mnt/mediafake/Movies/x.mkv") == "x.mkv"
+        assert td._stored_path("/mnt/mediafake/x.mkv") is None
+        assert "mediafake" not in td._reduced('copy "/mnt/mediafake/Movies/x.mkv" done')
+    assert held.seen == set()
+    with holding(held):
+        assert td._stored_name("/mnt/Movies/mediafake.mkv") == HELD_MARK + ".mkv"
+    assert held.seen == {"mediafake"}
+    held.seen.clear()
+    with holding(held):
+        name = td._file_name("/mnt/x/mediafake-x.mkv")
+    assert name is not None
+    assert "mediafake" not in name
+    assert held.seen == {"mediafake"}
+    held.seen.clear()
+    with holding(held):
+        assert "mediafake" not in redact(td._reduced("user mediafake signed in"))
+    assert held.seen == {"mediafake"}
+
+
+def test_a_user_name_with_a_separator_in_it_is_noted_from_the_kept_name() -> None:
+    # The last separator is looked for outside held values: one inside the user name is not it.
+    held = HeldSecrets(["fakedomain\\fakeuser"], watch=["fakedomain\\fakeuser"])
+    with holding(held):
+        name = within(3, lambda: td._stored_name("/mnt/fakedomain\\fakeuser.mkv"))
+    assert name == HELD_MARK + ".mkv"
+    assert held.seen == {"fakedomain\\fakeuser"}
+
+
+def test_a_user_name_with_a_slash_in_it_is_noted_and_not_its_folder() -> None:
+    held = HeldSecrets(["fake/user", "fakeuser02"], watch=["fake/user", "fakeuser02"])
+    with holding(held):
+        name = within(3, lambda: td._stored_name("/srv/fakeuser02/fake/user.mkv"))
+    assert name == HELD_MARK + ".mkv"
+    assert held.seen == {"fake/user"}
+
+
+@pytest.mark.parametrize("value", ["\\fakeuser", "/fakeuser9"])
+def test_a_user_name_starting_with_a_separator_is_noted_from_the_kept_name(value: str) -> None:
+    # The separator the value starts with is inside it, not the last one outside it.
+    held = HeldSecrets([value], watch=[value])
+    with holding(held):
+        within(3, lambda: td._stored_name(f"/mnt/x{value}.mkv"))
+    assert held.seen == {value}
+
+
+def test_a_user_name_inside_a_longer_held_value_is_stepped_over_whole() -> None:
+    # "bravo" is held inside the watched value: its end is not where the watched value ends.
+    held = HeldSecrets(["alpha/bravo/charlie", "bravo"], watch=["alpha/bravo/charlie"])
+    with holding(held):
+        within(3, lambda: td._stored_name("/mnt/alpha/bravo/charlie.mkv"))
+    assert held.seen == {"alpha/bravo/charlie"}
+
+
+def test_a_path_whose_every_separator_is_held_is_noted_whole() -> None:
+    held = HeldSecrets(["fake/user"], watch=["fake/user"])
+    with holding(held):
+        within(3, lambda: td._stored_name("fake/user.mkv"))
+    assert held.seen == {"fake/user"}
+
+
+def test_a_reduced_line_holding_a_user_name_with_a_separator_notes_it() -> None:
+    # The reduction leaves the user name whole, so the line as written is what is noted.
+    held = HeldSecrets(["fakedomain\\fakeuser"], watch=["fakedomain\\fakeuser"])
+    with holding(held):
+        line = within(3, lambda: td._reduced("file /mnt/x/fakedomain\\fakeuser.mkv done"))
+    assert "fakeuser" not in line
+    assert held.seen == {"fakedomain\\fakeuser"}
+
+
+def test_a_user_name_past_a_line_s_cut_is_not_noted() -> None:
+    held = HeldSecrets(["mediafake"], watch=["mediafake"])
+    # It starts at the cut, where the cut looks for a value that crosses it.
+    line = "x" * td.MAX_LINE_CHARS + "mediafake signed in"
+    with holding(held):
+        assert "mediafake" not in td._reduced(line)
+    assert held.seen == set()
+
+
+def test_a_long_path_holding_a_watched_name_is_read_in_linear_time() -> None:
+    held = HeldSecrets(["media", "fake-pass-0000"], watch=["media"])
+    path = "/media" * (65536 // 6)
+    with holding(held):
+        assert within(3, lambda: td._stored_name(path)) == HELD_MARK
+        assert within(3, lambda: td._file_name(path)) is not None
+    assert held.seen == {"media"}
+
+
+@pytest.mark.parametrize(("value", "first"), [("fakedomain\\fakeuser", "/"), ("fake/user", "\\")])
+def test_separators_inside_many_held_values_are_stepped_over_in_linear_time(
+    value: str, first: str
+) -> None:
+    # Only one kind is inside a value: the other is looked for again only when a span is
+    # before it. Quadratic, a megabyte took about 8 s.
+    held = HeldSecrets([value], watch=[value])
+    path = first + (value + "x") * ((1 << 20) // (len(value) + 1)) + ".mkv"
+    with holding(held):
+        within(3, lambda: td._file_name(path))
+    assert held.seen == {value}
+
+
+def test_a_kept_path_is_checked_without_noting_a_user_name() -> None:
+    held = HeldSecrets(["fakeuser01"], watch=["fakeuser01"])
+    with holding(held):
+        assert td._stored_path("/mnt/fakeuser01/x.mkv") is None
+        assert td._stored_path("/mnt/other/x.mkv") == "/mnt/other/x.mkv"
+    assert held.seen == set()
+
+
 async def test_an_error_line_is_reduced_as_report_lines_are() -> None:
     text = (
         "2025-12-06T05:46:40.000Z job-1:Node[example-node]:Worker[brave-fox]:"
@@ -2393,3 +2509,54 @@ def test_a_suspect_says_how_it_leads_to_tdarr_job_and_tdarr_file() -> None:
     assert "tdarr_file needs the full path" in spec.description
     job_id = td.Suspect.model_json_schema()["properties"]["job_id"]["description"]
     assert "tdarr_job takes the footprint id, not this" in job_id
+
+
+# --- each output bounded by 0.4.1's held forms, as returned (#134) --------------------------------
+
+# A path past the length a text is read whole at, its file name a held value in a form added since
+# 0.4.1 (JSON escapes), and values with characters 0.4.1 held fewer forms of.
+PADDED = "/" + "pad" * 400 + "/HQ/Rz/Cookie:_SID=Z\u00fcrich+\\u0026\\u003c\\u003e.mkv"
+AWKWARD_HELD = HeldSecrets(["Z\u00fcrich+&<>", "x+y=z&w", "t\u00f6k'en\"9"])
+
+
+def shown_more(output: object, before: object) -> bool:
+    return shows_other(
+        unfenced(output if isinstance(output, str) else None),
+        unfenced(before if isinstance(before, str) else None),
+    )
+
+
+async def test_the_same_long_path_in_both_checks_is_bounded_each_time() -> None:
+    transcode = {"array": [row(file=PADDED, footprintId=None)], "totalCount": 1}
+    health = {"array": [row(file=PADDED, footprintId=None, HealthCheck="Error")], "totalCount": 1}
+    answers_ = failed_answers(**{TABLES: tables_answer(transcode=transcode, health=health)})
+    with holding(AWKWARD_HELD):
+        output, _ = await call(TDARR, "tdarr_failed", answers_)
+    with holding(AWKWARD_HELD.as_before):
+        before, _ = await call(TDARR, "tdarr_failed", answers_)
+    assert isinstance(output, td.Failed)
+    assert isinstance(before, td.Failed)
+    assert len(output.files) == 2
+    for file, kept in zip(output.files, before.files, strict=True):
+        assert not shown_more(file.file, kept.file)
+
+
+async def test_two_jobs_with_the_same_long_report_are_bounded_each_time() -> None:
+    text = f"error: transcode of '{PADDED}' failed\nframe= 10 fps=5"
+    answers_ = failed_answers(
+        **{
+            report_path("job-new"): report("job-new", text=text),
+            report_path("job-old"): report("job-old", text=text),
+        }
+    )
+    arguments = {"footprint_id": "fp-show-2", "lines": 5}
+    with holding(AWKWARD_HELD):
+        output, _ = await call(TDARR, "tdarr_job", answers_, arguments)
+    with holding(AWKWARD_HELD.as_before):
+        before, _ = await call(TDARR, "tdarr_job", answers_, arguments)
+    assert isinstance(output, td.Jobs)
+    assert isinstance(before, td.Jobs)
+    assert len(output.jobs) == 2
+    for job, kept in zip(output.jobs, before.jobs, strict=True):
+        assert not shown_more(job.error, kept.error)
+        assert not shown_more("\n".join(job.lines), "\n".join(kept.lines))

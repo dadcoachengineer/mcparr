@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from array import array
 from typing import Final
 
 FENCE_CLOSE = "<</>>"
@@ -50,13 +51,13 @@ def clean_text(value: str) -> str:
     """Remove control, format and unassigned characters; turn line breaks into spaces."""
     if value.isprintable() and _INVISIBLE.isdisjoint(value):
         return value  # the usual case, at C speed: no line break, and nothing here is removed
-    out: list[str] = []
-    for char in value:
-        if char in _BREAKING_WHITESPACE:
-            out.append(" ")
-        elif not _removed(char):
-            out.append(char)
-    return "".join(out)
+    # Each character ``value`` holds is looked at once, however often it stands there.
+    changed = {
+        ord(char): " " if char in _BREAKING_WHITESPACE else None
+        for char in set(value)
+        if char in _BREAKING_WHITESPACE or _removed(char)
+    }
+    return value.translate(changed)
 
 
 # Each line break as a space: text that reads as printable once its breaks are spaces, and holds
@@ -76,7 +77,14 @@ def strip_invisible(value: str) -> str:
     :func:`clean_text` gives it, one line, so a line break cannot either."""
     if _nothing_removed(value):
         return value  # the usual case, at C speed: nothing here is removed
-    return "".join(c for c in value if c in _BREAKING_WHITESPACE or not _removed(c))
+    gone = _gone(value)
+    return re.sub(f"[{re.escape(''.join(sorted(gone)))}]+", "", value) if gone else value
+
+
+def _gone(value: str) -> set[str]:
+    """The characters of ``value`` that :func:`strip_invisible` removes: each one ``value``
+    holds is looked at once, however often it stands there."""
+    return {c for c in set(value) if c not in _BREAKING_WHITESPACE and _removed(c)}
 
 
 def one_line(value: str) -> str:
@@ -89,15 +97,21 @@ def one_line(value: str) -> str:
     return "".join(" " if c in _BREAKING_WHITESPACE else c for c in value)
 
 
-def strip_invisible_map(value: str) -> tuple[str, list[int]] | None:
+def strip_invisible_map(value: str) -> tuple[str, array[int]] | None:
     """:func:`strip_invisible` of ``value`` and, for each character kept, where it stands in
     ``value``; None when nothing is removed. A held value is looked for in both (#167)."""
-    if _nothing_removed(value):
+    if _nothing_removed(value) or not (gone := _gone(value)):
         return None
-    kept = [i for i, c in enumerate(value) if c in _BREAKING_WHITESPACE or not _removed(c)]
-    if len(kept) == len(value):
-        return None
-    return "".join(value[i] for i in kept), kept
+    kept = array("q")
+    parts: list[str] = []
+    done = 0
+    for removed in re.finditer(f"[{re.escape(''.join(sorted(gone)))}]+", value):
+        kept.extend(range(done, removed.start()))
+        parts.append(value[done : removed.start()])
+        done = removed.end()
+    kept.extend(range(done, len(value)))
+    parts.append(value[done:])
+    return "".join(parts), kept
 
 
 def fence(service: str, field: str, value: str, *, max_length: int = DEFAULT_MAX_LENGTH) -> str:

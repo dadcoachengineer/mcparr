@@ -103,6 +103,15 @@ The **Activity** page lists every tool call, with its arguments redacted, and fi
 instance and outcome. Results aren't kept. A Test from the Instances page is logged too, with its
 outcome and the short reason the page showed (such as `request failed (HTTP 401)`).
 
+Under each client's name, Activity shows how the call came: `stdio`, or `http` and the client's
+address after `server.trusted_proxies` (an IPv6 address is shown whole, an IPv4-mapped one as its
+IPv4 form). The address is parsed, not free text, so the redaction below doesn't hide it. A call
+recorded by an earlier release shows neither (#324). The address is kept in `mcparr.db` with its
+Activity entry, so it's removed with the entry after the activity retention period
+(`server.activity_retention_days`, 30 days by default). No MCP tool returns Activity or the address,
+and log export doesn't send the transport or the address. See
+[MCP over HTTP](install.md#mcp-over-http) for what `server.trusted_proxies` changes.
+
 **What the redaction hides.** Free text, such as log lines and error bodies, passes through a
 value-shape redactor. It is a backstop, and it over-redacts on purpose. A long hexadecimal run or
 a random-looking token is hidden even when it is public, such as the file name of a CDN image or

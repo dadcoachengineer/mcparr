@@ -3,8 +3,9 @@
 One :class:`McpService` runs in each MCParr process. It serves the tools the allowlist switches on
 (PRD section 5), validates every call against the tool's typed input (R3), runs it with a
 :class:`ToolContext` that offers only instance names and guarded clients (R7), and records one
-activity entry per call, its arguments redacted and its result not kept (section 7). An error a
-client sees names the service, instance and status, never a URL or a credential (R4).
+activity entry per call, its arguments redacted and its result not kept (section 7), with the
+transport it came over and, over HTTP, the client's address (#324), which no tool returns. An error
+a client sees names the service, instance and status, never a URL or a credential (R4).
 
 When the runtime changes (a reload, section 7), the service sends ``tools/list_changed``: to
 handshake-era clients as a notification on their session, and to 2026-07-28 clients on their
@@ -36,9 +37,11 @@ from mcp.server.models import InitializationOptions
 from mcp.server.subscriptions import InMemorySubscriptionBus, ListenHandler, ToolsListChanged
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, ValidationError
+from starlette.requests import HTTPConnection
 
 from mcparr import __version__
 from mcparr.db import ActivityEntry, Database, DatabaseError
+from mcparr.forwarded import address_text, client_address
 from mcparr.health import Health, Severity
 from mcparr.kinds.base import ServiceKind
 from mcparr.logins import LoginLocks, login_gate
@@ -46,7 +49,14 @@ from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import Runtime, UnsavedValues
 from mcparr.safety.fence import clean_text
-from mcparr.safety.redact import HeldSecrets, hold_for_process, holding, redact
+from mcparr.safety.redact import (
+    REDACTED,
+    HeldSecrets,
+    bounded,
+    hold_for_process,
+    holding,
+    redact,
+)
 from mcparr.tools.find import STACK_FIND
 from mcparr.tools.memory import DatabaseMemory
 from mcparr.tools.registry import (
@@ -71,6 +81,10 @@ SHORT_UNSAVED_HEALTH_PREFIX: Final = "short-unsaved-credential:"
 # A held value shorter than this, such as a 4-digit PIN, masks every whole word equal to it, a
 # year say (#134).
 SHORT_CREDENTIAL_BELOW: Final = 5
+# An instance whose user name was found in text MCParr returned or logged (#300).
+USER_NAME_HEALTH_PREFIX: Final = "user-name-found:"
+# The credential parts that hold a user name, not a secret.
+_USER_NAME_PARTS: Final = frozenset({"username"})
 _MASKED_ON_ITS_OWN: Final = (
     "so wherever it stands on its own (upper or lower case, or encoded) it is masked in what "
     "MCParr returns"
@@ -99,6 +113,38 @@ def _current_values(runtime: Runtime) -> frozenset[str]:
     """Every value an instance has now: values saved for, or read now by, any instance (enabled
     or disabled), not old values of changed credentials or retired file values (#281)."""
     return frozenset(value for values in runtime.held_by_instance.values() for value in values)
+
+
+def _user_names(runtime: Runtime) -> dict[str, frozenset[str]]:
+    """Each user name an instance has now, saved or read, and the instances it is that of."""
+    names: dict[str, set[str]] = {}
+    for name, parts in runtime.resolved.items():
+        for part, credential in parts.items():
+            if part in _USER_NAME_PARTS:
+                names.setdefault(credential.value, set()).add(name)
+    for name, stored in runtime.credentials.stored.items():
+        for part, value in stored.items():
+            if part in _USER_NAME_PARTS:
+                names.setdefault(value, set()).add(name)
+    return {value: frozenset(found) for value, found in names.items()}
+
+
+def _basic_credentials(runtime: Runtime, kinds: Mapping[str, ServiceKind]) -> list[str]:
+    """The base64 credentials of each HTTP Basic header MCParr sends an instance: an app that
+    logs the header it was sent writes the user name and password so, in no form of either
+    (#134)."""
+    found: list[str] = []
+    for instance in runtime.config.instances:
+        parts = runtime.resolved.get(instance.name)
+        kind = kinds.get(instance.kind)
+        if not parts or kind is None:
+            continue
+        sent = kind.headers({part: credential.value for part, credential in parts.items()})
+        for value in sent.values():
+            scheme, _, credentials = value.partition(" ")
+            if scheme.casefold() == "basic" and credentials:
+                found.append(credentials)
+    return found
 
 
 def _held_until(until: float) -> str:
@@ -335,9 +381,33 @@ def _label(value: object) -> str:
     return redact(clean_text(text[: MAX_LABEL_LENGTH * 4]))[:MAX_LABEL_LENGTH].strip()
 
 
+def _held_label(held: HeldSecrets, value: object) -> str:
+    """:func:`_label` of client-supplied text with ``held``'s values removed first, bounded from
+    the text to the label (see :func:`mcparr.safety.redact.bounded`) (#134)."""
+    text = value if isinstance(value, str) else ""
+    return bounded(held, lambda using: _label(using.scrub(text)), REDACTED)
+
+
 def _client_name(ctx: ServerRequestContext[Any], held: HeldSecrets) -> str:
     params = ctx.session.client_params
-    return _label(held.scrub(params.client_info.name if params is not None else "")) or "unknown"
+    return _held_label(held, params.client_info.name if params is not None else "") or "unknown"
+
+
+def _transport(ctx: ServerRequestContext[Any], runtime: Runtime) -> tuple[str, str | None]:
+    """How the call came (#324): ``http`` with the client's address after
+    ``server.trusted_proxies``, or ``stdio`` with none. The Streamable HTTP transport hands each
+    message its HTTP request; stdio has none."""
+    if not isinstance(ctx.request, HTTPConnection):
+        return "stdio", None
+    address = client_address(ctx.request, runtime.config.server.trusted_proxies)
+    return "http", address_text(address) if address is not None else None
+
+
+def _activity_arguments(held: HeldSecrets, arguments: Mapping[str, Any]) -> str:
+    """A call's arguments as its Activity entry keeps them: ``held``'s values removed, redacted
+    and cut to length, bounded from the arguments to the text kept (#134)."""
+    text = _arguments_text(arguments)
+    return bounded(held, lambda using: redact(using.scrub(text))[:MAX_ACTIVITY_ARGUMENTS], REDACTED)
 
 
 def _arguments_text(arguments: Mapping[str, Any]) -> str:
@@ -394,10 +464,14 @@ def _fit(output: ToolOutput) -> tuple[ToolOutput, dict[str, Any], int] | None:
     return best
 
 
-def _error_result(message: str) -> types.CallToolResult:
-    return types.CallToolResult(
-        content=[types.TextContent(type="text", text=redact(message))], is_error=True
-    )
+def _error_result(message: str, held: HeldSecrets | None = None) -> types.CallToolResult:
+    """An error result of ``message``, redacted; with ``held``, its values removed first, bounded
+    from the message to the text returned (#134)."""
+    if held is None:
+        shown = redact(message)
+    else:
+        shown = bounded(held, lambda using: redact(using.scrub(message)), REDACTED)
+    return types.CallToolResult(content=[types.TextContent(type="text", text=shown)], is_error=True)
 
 
 class McpService:
@@ -418,6 +492,8 @@ class McpService:
         # When the first value a Test used, held in _held_secrets, ends: they are built again then.
         self._held_ends = math.inf
         self._held_secrets = HeldSecrets(())
+        # The user names of the running configuration, by value (#300).
+        self._user_names: dict[str, frozenset[str]] = {}
         # Values the interface's Test sent, unsaved, held after it (#281).
         self.unsaved = UnsavedValues()
         self._kinds = kinds
@@ -464,6 +540,7 @@ class McpService:
                 f"instance {name}: its credential is not confirmed for its URL, so nothing is "
                 "sent to it",
             )
+        self._health.clear_prefix(USER_NAME_HEALTH_PREFIX)
         self._health.clear_prefix(SHORT_CREDENTIAL_HEALTH_PREFIX)
         for instance in self.runtime.config.instances:
             warning = self._short_credential_warning(instance.name)
@@ -530,7 +607,12 @@ class McpService:
         ):
             unsaved = self.unsaved.held(now=now)
             values = [value for held in unsaved.values() for value in held]
-            self._held_secrets = HeldSecrets(dict.fromkeys([*self.runtime.held_values(), *values]))
+            basic = _basic_credentials(self.runtime, self._kinds)
+            self._user_names = _user_names(self.runtime)
+            self._held_secrets = HeldSecrets(
+                dict.fromkeys([*self.runtime.held_values(), *basic, *values]),
+                watch=self._user_names,
+            )
             self._held_from = self.runtime
             self._held_revision = self.unsaved.revision
             self._held_ends = min(
@@ -538,6 +620,29 @@ class McpService:
             )
             hold_for_process(self._held_secrets)
         return self._held_secrets
+
+    def _note_user_names(self, held: HeldSecrets, runtime: Runtime) -> None:
+        """A warning for each instance whose user name ``held`` has found and masked in text
+        MCParr returned or logged (a tool's result or arguments, a line of its own log), until
+        the next reload (#300): a user name that is also an ordinary word, or part of a
+        container's or an image's name, is masked there too. It names the instance, never the
+        value; a short one has its own warning already. ``runtime`` is the one ``held`` was
+        built from: none is given once a reload has replaced it, as its warnings were cleared
+        then. A rebuild for a Test's values, from the same runtime, still gives them."""
+        if runtime is not self.runtime:
+            return
+        for value in tuple(held.seen):
+            if _short(value):
+                continue
+            for name in self._user_names.get(value, ()):
+                self._health.set(
+                    f"{USER_NAME_HEALTH_PREFIX}{name}",
+                    Severity.WARNING,
+                    f"instance {name}: its user name was found in text MCParr returned or "
+                    "logged, and is masked wherever it stands (a word, or part of a container's "
+                    "or an image's name); "
+                    "a user name used for nothing else keeps such text readable",
+                )
 
     def _hold_for_log(self) -> None:
         """This process's log removes the running configuration's values from now on (#134)."""
@@ -619,7 +724,7 @@ class McpService:
         self._track(ctx)
         started = time.monotonic()
         arguments = dict(params.arguments or {})
-        tool = _label(self._held.scrub(params.name))
+        tool = _held_label(self._held, params.name)
         spec = next((s for s in self.offered() if s.name == params.name), None)
         outcome = "error"
         result_bytes = 0
@@ -627,7 +732,7 @@ class McpService:
         try:
             if spec is None:
                 outcome = "refused"
-                result = _error_result(self._held.scrub(f"no tool named {tool!r} is offered"))
+                result = _error_result(f"no tool named {tool!r} is offered", self._held)
             else:
                 result, outcome, result_bytes = await self._run(spec, arguments, used)
             return result
@@ -641,22 +746,23 @@ class McpService:
                 # The instance the tool chose, when it read exactly one of its own service.
                 own = {name for kind, name in used if kind == spec.service}
                 instance = own.pop() if len(own) == 1 else None
+            transport, address = _transport(ctx, self.runtime)
             entry = ActivityEntry(
                 time=time.time(),
                 client=_client_name(ctx, self._held),
                 tool=tool,
                 instance=(
-                    _label(self._held.scrub(instance)) or None
-                    if isinstance(instance, str)
-                    else None
+                    _held_label(self._held, instance) or None if isinstance(instance, str) else None
                 ),
-                arguments=redact(self._held.scrub(_arguments_text(arguments)))[
-                    :MAX_ACTIVITY_ARGUMENTS
-                ],
+                arguments=_activity_arguments(self._held, arguments),
                 outcome=outcome,
                 duration_ms=round((time.monotonic() - started) * 1000),
                 result_bytes=result_bytes,
+                transport=transport,
+                address=address,
             )
+            # The arguments, a validation error and log lines are noted too (#300).
+            self._note_user_names(self._held, self.runtime)
             with anyio.CancelScope(shield=True):
                 await self._record(entry)
 
@@ -671,8 +777,8 @@ class McpService:
             # enumerations from their values.
             parsed = spec.input_model.model_validate_json(json.dumps(arguments))
         except ValidationError as error:
-            invalid = self._held.scrub(f"{spec.name}: {_validation_message(error)}")
-            return _error_result(invalid), "invalid", 0
+            invalid = f"{spec.name}: {_validation_message(error)}"
+            return _error_result(invalid, self._held), "invalid", 0
         context = _Context(
             self.runtime,
             self._db,
@@ -682,7 +788,7 @@ class McpService:
             self.login_locks,
             used,
         )
-        held = self._held
+        held, runtime = self._held, self.runtime
         output: ToolOutput | None = None
         message: str | None = None
         try:
@@ -700,8 +806,9 @@ class McpService:
         except Exception:  # noqa: BLE001 - the tool boundary: no exception text reaches a client
             _log.exception("%s failed", spec.name)
             message = f"{spec.name}: internal error; see MCParr's log"
+        self._note_user_names(held, runtime)
         if output is None:
-            return _error_result(held.scrub(message or f"{spec.name}: failed")), "error", 0
+            return _error_result(message or f"{spec.name}: failed", held), "error", 0
         structured = output.model_dump(mode="json")
         dumped = json.dumps(structured)
         # Every string looked at as scrub sees it, hidden characters taken out too (#167), when the
@@ -720,6 +827,7 @@ class McpService:
                 return _error_result(f"{spec.name}: the result could not be returned"), "error", 0
             structured = output.model_dump(mode="json")
             dumped = json.dumps(structured)
+            self._note_user_names(held, runtime)
         size = len(dumped)
         if size > MAX_RESULT_BYTES:
             fitted = _fit(output)

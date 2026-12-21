@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from typing import Any
 
@@ -19,7 +20,7 @@ from mcparr.kinds import autobrr as ab
 from mcparr.kinds.autobrr import AUTOBRR, MAX_NESTED, REQUESTS
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestNotAllowed
-from mcparr.safety.redact import REDACTED, HeldSecrets, holding, shows_more
+from mcparr.safety.redact import REDACTED, REDACTED_HOST, HeldSecrets, holding, shows_more
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -674,7 +675,7 @@ def test_many_host_labels_with_held_values_cost_time_linear_in_their_number() ->
 )
 def test_a_host_label_neither_starts_nor_ends_with_a_dash(name: str, masked: bool) -> None:
     [found] = ab._errors("network.error", [f"dial tcp: lookup {name}: no such host"], [])
-    assert (ab.REDACTED_HOST in found) is masked
+    assert (REDACTED_HOST in found) is masked
 
 
 async def test_a_short_nick_is_found_with_digits_after_it() -> None:
@@ -1055,6 +1056,15 @@ def test_an_error_shows_no_word_more_often_than_0_4_1(
     assert not shows_more(ab._unfenced(found, field), ab._unfenced(before, field))
 
 
+def test_a_marker_the_app_wrote_is_no_gap_between_words() -> None:
+    # #296: a marker the error held itself was read as one of MCParr's own, so its letters could
+    # show where 0.4.1 masked them; 0.4.1's error is given.
+    text = "eyJabcdefghij.abcdefghij.x[REDACTED]yAuthorization: [REDACTED-PW]"
+    [found] = ab._errors("network.error", [text], [])
+    assert "REDACTED-PW" not in found
+    assert found == ab._error_as_before("network.error", text, [])
+
+
 @pytest.mark.parametrize(
     ("text", "secrets", "held", "gone"),
     [
@@ -1195,14 +1205,38 @@ def test_a_value_that_is_part_of_the_mark_leaves_no_mark_letters() -> None:
     assert "server [REDACTED]" in found
 
 
+@pytest.mark.parametrize(
+    ("name", "responses"),
+    [("autobrr_irc", {"/api/irc": NETWORKS}), ("autobrr_releases", {"/api/release": RELEASES})],
+)
+async def test_errors_are_read_off_the_event_loop(
+    monkeypatch: pytest.MonkeyPatch, name: str, responses: dict[str, Any]
+) -> None:
+    # Each error is read twice against 0.4.1's held forms: a long one must not hold up the loop.
+    seen: list[int] = []
+    real = ab._error
+
+    def error(field: str, value: str, secrets: list[str]) -> str | None:
+        seen.append(threading.get_ident())
+        return real(field, value, secrets)
+
+    monkeypatch.setattr(ab, "_error", error)
+    await call(AUTOBRR, name, responses)
+    assert seen
+    assert threading.get_ident() not in seen
+
+
 # #311: network values of the same length that overlap in an error text, each with a held value
-# glued to the run; the first is the case where 0.4.1 showed the password under most seeds.
+# glued to the run; the first and the last are the two repros in #311, where 0.4.1 showed the
+# password under some seeds and not others.
 _OVERLAPPING_IN_ANY_SEED = (
     "import json; from mcparr.kinds import autobrr as ab;"
     "from mcparr.safety.redact import HeldSecrets, holding\n"
     "cases = [(['dm4b'], 'dial user:hunter2x@ppqvsdm4b@[2001:db8::1]; retry in 5s', "
     "['qvsd', 'ppqv']), (['jstrm'], 'user:hunter2x@ppqhdjstrm@irc.example.net; retry in 5s', "
-    "['qhdj', 'ppqh'])]\n"
+    "['qhdj', 'ppqh']), (['p2mkmg8'], 'user:hunter2x@ppqfvp2mkmg8@example.org', "
+    "['qfvp', 'ppqf']), ([], 'dial user:hunter2x@kcevzpqws@[2001:db8::1]', "
+    "['kcevzpqw', 'cevzpqws'])]\n"
     "found = []\n"
     "for held, text, secrets in cases:\n"
     "    with holding(HeldSecrets(held)):\n"
@@ -1220,6 +1254,8 @@ def test_overlapping_values_of_the_same_length_are_masked_alike_under_any_hash_s
             " retry in 5s<</>>"
         ],
         ["<<untrusted:autobrr.network.error>>user:[REDACTED]@[REDACTED-EMAIL]; retry in 5s<</>>"],
+        ["<<untrusted:autobrr.network.error>>user:[REDACTED]@[REDACTED-EMAIL]<</>>"],
+        ["<<untrusted:autobrr.network.error>>[REDACTED]<</>>"],
     ]
     for seed in ("0", "1", "2", "3", "4", "5", "6", "7"):
         env = {**os.environ, "PYTHONHASHSEED": seed}
@@ -1231,6 +1267,7 @@ def test_overlapping_values_of_the_same_length_are_masked_alike_under_any_hash_s
             check=True,
             timeout=120,
         )
+        assert "hunter2x" not in done.stdout, f"PYTHONHASHSEED={seed}"
         assert json.loads(done.stdout) == expected, f"PYTHONHASHSEED={seed}"
 
 
@@ -1254,12 +1291,21 @@ def test_overlapping_network_values_are_masked_as_one_run(secrets: list[str], ru
     assert found == ["<<untrusted:autobrr.network.error>>auth failed for [REDACTED] now<</>>"]
 
 
-def test_a_held_value_overlapping_a_network_value_is_masked_with_it() -> None:
+def test_a_held_value_overlapping_network_values_that_overlap_is_masked_with_them() -> None:
     # #311: a held value shorter than 8 characters is found only as a word, which it is not when
-    # glued to a network value; overlapping one, it is masked with it.
-    with holding(HeldSecrets(["gq7v"])):
-        found = ab._errors("network.error", ["auth failed for kqmvgq7v now"], ["kqmvg"])
+    # glued to network values; overlapping a run of them that overlap, it is masked with the run.
+    with holding(HeldSecrets(["trzz9"])):
+        found = ab._errors("network.error", ["auth failed for kqmvtrzz9 now"], ["kqmv", "mvtr"])
     assert found == ["<<untrusted:autobrr.network.error>>auth failed for [REDACTED] now<</>>"]
+
+
+def test_an_error_f2c9936_gave_with_a_password_this_one_hid_is_masked_whole() -> None:
+    # #311: masked as one run, the overlapping values leave the address's local part for its step,
+    # which leaves "user" as a word f2c9936's error does not show; f2c9936's error, with the
+    # values removed one after another, shows the password. Neither is given: the whole error is.
+    text = "dial user:hunter2x@kcevzpqws@[2001:db8::1]; retry in 5s"
+    found = ab._errors("network.error", [text], ["kcevzpqw", "cevzpqws"])
+    assert found == ["<<untrusted:autobrr.network.error>>[REDACTED]<</>>"]
 
 
 def test_a_short_value_right_after_a_masked_one_is_still_found() -> None:

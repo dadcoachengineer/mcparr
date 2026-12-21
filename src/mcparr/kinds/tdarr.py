@@ -58,6 +58,7 @@ library a worker's file is in, so the queue reports processing per instance, fro
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import json
 import math
@@ -76,21 +77,36 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validat
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
+    MESSAGE_LENGTH,
     InstanceInput,
     as_dict,
     as_list,
+    bounded_text,
     choose_instance,
     flag,
     get_json,
     message,
     number,
     text,
+    unfenced,
     word,
 )
 from mcparr.outbound.client import ResponseTooLarge, ServiceClient, ServiceError
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety.fence import fence, one_line
-from mcparr.safety.redact import cut_held, mark_room, redact, scrub_held
+from mcparr.safety.redact import (
+    HELD_MARK,
+    REDACTED,
+    cut_held,
+    held_bounded,
+    held_spans,
+    mark_room,
+    note_held,
+    redact,
+    scrub_held,
+    shows_other,
+    watches_held,
+)
 from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_MEMORY_VALUE,
@@ -363,7 +379,47 @@ def _file_name(value: object) -> str | None:
     """The last part of a worker's file path: its folders are never reported."""
     if not isinstance(value, str):
         return None
-    return text(KIND, "worker.file", re.split(r"[/\\]", scrub_held(value))[-1])
+    # Bounded as returned: the split after the mark is part of what is bounded (#134).
+    return bounded_text(
+        KIND, "worker.file", lambda: text(KIND, "worker.file", _last_part_held(value))
+    )
+
+
+# A path's separators, as a worker's file path is split for its last part.
+_SEPARATOR: Final = re.compile(r"[/\\]")
+
+
+def _last_part_held(value: str) -> str:
+    """``value``'s last part, after every held value in the whole path is removed, so none a
+    separator splits is left in it. A watched user name is noted only from the part kept, not
+    from a folder left out (#300)."""
+    if watches_held(value):
+        note_held(value[_last_separator(value, held_spans(value)) + 1 :])
+    return _SEPARATOR.split(scrub_held(value, note=False))[-1]
+
+
+def _last_separator(value: str, spans: list[tuple[int, int]]) -> int:
+    """Where ``value``'s last separator outside every one of ``spans`` is, or -1: found from
+    the end, stepping over a whole span at a time, so the time is linear in the path."""
+    merged: list[list[int]] = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    starts = [start for start, _ in merged]
+    # Each kind is searched again only once the span stepped over is before it.
+    slash, back = value.rfind("/"), value.rfind("\\")
+    while (at := max(slash, back)) != -1:
+        inside = bisect.bisect_right(starts, at) - 1
+        if inside < 0 or at >= merged[inside][1]:
+            return at
+        end = merged[inside][0]
+        if slash >= end:
+            slash = value.rfind("/", 0, end)
+        if back >= end:
+            back = value.rfind("\\", 0, end)
+    return -1
 
 
 # --- schedules (#268, #293)
@@ -585,11 +641,11 @@ def _library_schedule(slots: tuple[bool, ...], clock: Clock) -> LibrarySchedule:
 
 
 def _schedule_text(schedule: LibrarySchedule | None, note: str | None) -> str:
-    """A library's schedule, for its line in the queue's text: nothing when it is always on."""
+    """A library's schedule, for its line in the queue's text."""
     if schedule is None:
         return "; schedule not readable" if note else ""
     if schedule.off_slots == 0:
-        return ""
+        return "; schedule always on"
     if schedule.off_slots == WEEK_HOURS:
         return "; outside its schedule all week"
     if schedule.every_day is not None:
@@ -1287,7 +1343,20 @@ def _reduced(line: str) -> str:
     remain."""
     # A held credential the cut would split goes whole, and every held one goes before a path is
     # shortened, which could break one up (GHSA-g586-q6f4-wwfc).
-    line = scrub_held(cut_held(line, MAX_LINE_CHARS))
+    line = cut_held(line, MAX_LINE_CHARS)
+    # A watched user name is noted from what the line keeps, as written, not from a part left
+    # out (#300).
+    # The line as written is reduced again only when the reduction left out a held value.
+    scrubbed = scrub_held(line, note=False)
+    kept = _left(scrubbed)
+    if watches_held(line):
+        whole = kept.count(HELD_MARK) == scrubbed.count(HELD_MARK)
+        note_held(line if whole else _left(line))
+    return kept
+
+
+def _left(line: str) -> str:
+    """What :func:`_reduced` keeps of ``line``, once held values are removed."""
     line = _FILE_RECORD.sub("[Tdarr's file record left out]", line)
     line = _WRITER.sub("", line)
     line = _NAMED.sub(r"\1[]", line)
@@ -1309,11 +1378,6 @@ def _lines(report: dict[str, Any]) -> list[str]:
         return []
     lines = (_reduced(line).strip() for line in body.splitlines()[-MAX_SCANNED_LINES:])
     return [line for line in lines if line]
-
-
-async def _report_lines(report: dict[str, Any]) -> list[str]:
-    """:func:`_lines`, in a worker thread: a report can be megabytes of text to reduce."""
-    return await anyio.to_thread.run_sync(_lines, report)
 
 
 # ffmpeg's progress line, as a health check or transcode writes it to the report:
@@ -1366,6 +1430,15 @@ def _decoded(lines: list[str]) -> Decoded | None:
         held_up = any(_HELD_UP.search(earlier) for earlier in lines)
         return Decoded(int(record[1]), seconds, held_up)
     return None
+
+
+def _report_decoded(report: dict[str, Any]) -> Decoded | None:
+    """:func:`_decoded` of ``report``'s lines, bounded from the report to the numbers (#134)."""
+    return held_bounded(
+        lambda: _decoded(_lines(report)),
+        None,
+        shows=lambda decoded, before: shows_other(repr(decoded), repr(before)),
+    )
 
 
 def _error(lines: list[str]) -> str | None:
@@ -1484,7 +1557,12 @@ async def _error_of(client: ServiceClient, footprint: str, check: Check) -> str 
     outcome = word(_obj(report.get("jobRecord")).get("status"), max_length=60)
     if _no_error(outcome):
         return None
-    return _error(await _report_lines(report))
+    return await anyio.to_thread.run_sync(_report_error, report)
+
+
+def _report_error(report: dict[str, Any]) -> str | None:
+    """:func:`_error` of ``report``'s lines, bounded from the report to the line given (#134)."""
+    return bounded_text(KIND, "report.error", lambda: _error(_lines(report)), MESSAGE_LENGTH)
 
 
 async def failed(context: ToolContext, arguments: FailedInput) -> Failed:
@@ -1654,6 +1732,56 @@ def _job_report(
     )
 
 
+def _bounded_job_report(
+    name: ReportName, report: dict[str, Any], wanted: int, budget: list[int]
+) -> JobReport:
+    """:func:`_job_report` of ``report``'s lines, bounded from the report to the job given, the
+    lines picked and cut to ``budget`` included; ``budget`` is left as the job given leaves it
+    (#134)."""
+    left = budget[0]
+    # The budget a job leaves, never more than the job with f2c9936's forms alone leaves, so no
+    # job after it is given lines that the shorter text of this one made room for.
+    charged = [left]
+
+    def made() -> tuple[JobReport, int]:
+        within = [left]
+        return _job_report(name, report, _lines(report), wanted, within), within[0]
+
+    def shows(job: tuple[JobReport, int], before: tuple[JobReport, int]) -> bool:
+        charged[0] = before[1]
+        return shows_other(_job_text(job[0]), _job_text(before[0]))
+
+    masked = fence(KIND, "report.line", REDACTED)
+    fallback = JobReport(
+        job_id=name.job_id,
+        kind=word(name.kind),
+        outcome=word(_obj(report.get("jobRecord")).get("status"), max_length=60),
+        running=None,
+        started=None,
+        ended=None,
+        error=None,
+        frames=None,
+        decoded_seconds=None,
+        implied_fps=None,
+        lines=[],
+        lines_truncated=True,
+    )
+    cost = len(json.dumps(masked)) + 2
+    if cost <= left:
+        fallback.lines.append(masked)
+    job, given = held_bounded(made, (fallback, left - len(fallback.lines) * cost), shows=shows)
+    budget[0] = min(given, charged[0])
+    return job
+
+
+def _job_text(job: JobReport) -> str:
+    """The text of ``job`` that comes from its report, for a bound (#134)."""
+    numbers = (job.frames, job.decoded_seconds, job.implied_fps)
+    shown = (str(number) for number in numbers if number is not None)
+    texts = (unfenced(job.error), *map(unfenced, job.lines), *shown)
+    return "\n".join(texts)
+
+
 async def jobs(context: ToolContext, arguments: JobInput) -> Jobs:
     instance = choose_instance(context, KIND, arguments.instance)
     client = context.client(instance)
@@ -1663,8 +1791,9 @@ async def jobs(context: ToolContext, arguments: JobInput) -> Jobs:
         found = []
         for name in names[: arguments.jobs]:
             report = await _report(client, name.job_id)
-            lines = await _report_lines(report)
-            found.append(_job_report(name, report, lines, arguments.lines, budget))
+            wanted = arguments.lines
+            job = await anyio.to_thread.run_sync(_bounded_job_report, name, report, wanted, budget)
+            found.append(job)
     finally:
         await client.aclose()
     return Jobs(
@@ -1906,7 +2035,7 @@ def _stored_path(value: object) -> str | None:
     """A file's path to keep, only to ask Tdarr later whether it still has the file: never
     returned, and not kept when it holds a value MCParr hides."""
     path = _file_path(value)
-    return path if path is not None and scrub_held(path) == path else None
+    return path if path is not None and scrub_held(path, note=False) == path else None
 
 
 class _NotARecord(Exception):
@@ -1944,7 +2073,16 @@ def _stored_name(value: object) -> str | None:
     """A file's name to keep: its last part, held values removed, never a folder."""
     if not isinstance(value, str):
         return None
-    name = re.split(r"[/\\]", scrub_held(value))[-1][:MAX_STORED_NAME]
+    # Bounded as it is shown, a file's text, cut to its length (see _suspect, file) (#134).
+
+    def kept() -> tuple[str, str]:
+        name = _last_part_held(value)[:MAX_STORED_NAME]
+        return name, unfenced(text(KIND, "file", name))
+
+    def shows(name: tuple[str, str], before: tuple[str, str]) -> bool:
+        return shows_other(name[1], before[1])
+
+    name, _ = held_bounded(kept, (HELD_MARK, REDACTED), shows=shows)
     return name or None
 
 
@@ -1988,7 +2126,7 @@ async def _judged(
         outcome = word(_obj(report.get("jobRecord")).get("status"), max_length=60)
         if outcome is None or not _succeeded(outcome):
             continue
-        decoded = _decoded(await _report_lines(report))
+        decoded = await anyio.to_thread.run_sync(_report_decoded, report)
         if decoded is None:
             return name.job_id, None, Unjudged.NO_PROGRESS
         return name.job_id, decoded, None

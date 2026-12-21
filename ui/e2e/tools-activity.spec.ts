@@ -175,6 +175,8 @@ test("activity is listed as text, filtered and paged", async ({ page }) => {
             outcome: older ? "ok" : "error",
             duration_ms: 12,
             result_bytes: 2048,
+            transport: older ? null : "http",
+            address: older ? null : "192.0.2.40",
           },
         ],
         next_before: older ? null : 2,
@@ -188,9 +190,16 @@ test("activity is listed as text, filtered and paged", async ({ page }) => {
   await expect(page.getByText("<img src=x onerror=", { exact: false })).toBeVisible();
   await expect(page.locator("main img")).toHaveCount(0);
   await expect(page.getByRole("cell", { name: "2.0 KiB" })).toBeVisible();
+  // #324: the transport and the client's address, under the client's name.
+  const newest = page.locator("table.activity tbody tr").first();
+  await expect(newest.locator(".via")).toHaveText("http 192.0.2.40");
 
   await page.getByRole("button", { name: "Load older calls" }).click();
   await expect(page.getByRole("cell", { name: "{}" })).toBeVisible();
+  // A call recorded before the transport was kept shows only the client's name.
+  const older = page.locator("table.activity tbody tr").nth(1);
+  await expect(older.getByRole("cell", { name: "fake-client", exact: true })).toBeVisible();
+  await expect(older.locator(".via")).toHaveCount(0);
   expect(queries.at(-1)?.get("before")).toBe("2");
 
   await page.getByLabel("Outcome").selectOption("error");

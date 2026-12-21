@@ -248,6 +248,56 @@ def test_prune_by_retention(db: Database) -> None:
     assert [r.message for r in db.logs_after()] == ["new"]
 
 
+def test_retention_prunes_the_transport_and_address_with_their_row(db: Database) -> None:
+    # #324: the client address is kept only as long as the Activity row it belongs to.
+    day = 86400.0
+    now = 100 * day
+    for at, address in [(now - 31 * day, "192.0.2.31"), (now - 29 * day, "192.0.2.29")]:
+        entry = ActivityEntry(at, "c", "t", None, "{}", "ok", 1, 1, "http", address)
+        db.add_activity(entry)
+    db.prune(activity_days=30, log_days=14, now=now)
+    with sqlite3.connect(db.path) as conn:
+        rows = conn.execute("SELECT transport, address FROM activity").fetchall()
+    assert rows == [("http", "192.0.2.29")]
+
+
+def test_an_activity_database_from_before_324_gains_transport_and_address(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "mcparr.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        "PRAGMA journal_mode=WAL;"
+        "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+        "INSERT INTO meta VALUES ('schema_version', '2');"
+        "CREATE TABLE activity (id INTEGER PRIMARY KEY AUTOINCREMENT, time REAL NOT NULL,"
+        " client TEXT NOT NULL, tool TEXT NOT NULL, instance TEXT, arguments TEXT NOT NULL,"
+        " outcome TEXT NOT NULL, duration_ms INTEGER NOT NULL, result_bytes INTEGER NOT NULL);"
+        "INSERT INTO activity (time, client, tool, instance, arguments, outcome, duration_ms,"
+        " result_bytes) VALUES (1.0, 'claude', 'stack_health', NULL, '{}', 'ok', 3, 20);"
+    )
+    conn.commit()
+    conn.close()
+    db = Database(path)
+    Database(path)  # opened again: the columns are added once
+    [old] = db.recent_activity()
+    assert (old.tool, old.transport, old.address) == ("stack_health", None, None)
+    db.add_activity(ActivityEntry(2.0, "c", "t", None, "{}", "ok", 1, 1, "stdio", None))
+    db.add_activity(ActivityEntry(3.0, "c", "t", None, "{}", "ok", 1, 1, "http", "192.0.2.7"))
+    [http, stdio, _] = db.activity_page()
+    assert (http.entry.transport, http.entry.address) == ("http", "192.0.2.7")
+    assert (stdio.entry.transport, stdio.entry.address) == ("stdio", None)
+    # An older release names its columns when it writes, so its rows read as unknown too.
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "INSERT INTO activity (time, client, tool, instance, arguments, outcome, duration_ms,"
+            " result_bytes) VALUES (4.0, 'claude', 'stack_find', NULL, '{}', 'ok', 3, 20)"
+        )
+        version = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+    assert (db.recent_activity()[0].transport, db.recent_activity()[0].address) == (None, None)
+    assert version == ("2",)
+
+
 def _insert_twice(db: Database) -> None:
     with db._connect() as conn:
         conn.execute("INSERT INTO meta (key, value) VALUES ('x', '1')")

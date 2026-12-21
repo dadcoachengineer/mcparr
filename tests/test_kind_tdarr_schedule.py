@@ -377,15 +377,88 @@ async def test_a_day_with_two_off_ranges_and_days_that_differ(
     claims_no_hour(output.text())
 
 
-async def test_a_schedule_on_all_week_adds_nothing_to_the_text(
+async def test_a_schedule_on_all_week_says_so_in_the_text(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """#314: the text says the schedule was read and is always on, with no times to give."""
     output = await queue_of([library(schedule=slots(lambda d, h: False))], monkeypatch, CHICAGO)
     schedule = only(output).schedule
     assert schedule is not None
     assert (schedule.off_slots, schedule.off_hours, schedule.every_day) == (0, [], [])
     assert (schedule.on_now, schedule.next_change, schedule.next_change_utc) == (True, None, None)
-    assert "schedule" not in output.text().lower()
+    assert output.text().splitlines()[1:] == [
+        f"{SHOWS}: transcode 12 queued, 5 failed; health check 15 queued, 4 failed; "
+        "schedule always on",
+    ]
+
+
+# Sunday 20 December 2026, 17:11 in Chicago: the 0.4.2 field test's hour (#314).
+SUNDAY_EVENING = datetime(2026, 12, 20, 23, 11, tzinfo=UTC)
+SHOWS = fenced("library.name", "Shows")
+COUNTS = "transcode 12 queued, 5 failed; health check 15 queued, 4 failed"
+FOOTER = "Schedule times are Tdarr's server clock (America/Chicago)"
+
+
+@pytest.mark.parametrize(
+    ("fields", "options", "expected"),
+    [
+        # Always on, with or without the time zone: there is no hour to name.
+        ({"schedule": slots(lambda d, h: False)}, CHICAGO, ["; schedule always on"]),
+        ({"schedule": slots(lambda d, h: False)}, None, ["; schedule always on"]),
+        (
+            {"schedule": slots(lambda d, h: True)},
+            CHICAGO,
+            ["; outside its schedule all week", FOOTER],
+        ),
+        # Partly off: the text the 0.4.2 field test saw, unchanged by #314.
+        (
+            {},
+            CHICAGO,
+            [
+                "; outside its schedule now until Sun 23:00 (Mon 05:00 UTC); "
+                "schedule off 17:00-23:00 every day",
+                FOOTER,
+            ],
+        ),
+        # One hour off is not always on.
+        (
+            {"schedule": slots(lambda d, h: (d, h) == ("Thur", 23))},
+            CHICAGO,
+            [
+                "; in its schedule now until Thu 23:00 (Fri 05:00 UTC); "
+                "schedule off Thu 23:00-24:00",
+                FOOTER,
+            ],
+        ),
+        # Not readable is never read as always on.
+        ({"schedule": None}, CHICAGO, ["; schedule not readable"]),
+        ({"schedule": []}, CHICAGO, ["; schedule not readable"]),
+        # Process Library is its own clause, before the schedule's.
+        (
+            {"processLibrary": False, "schedule": slots(lambda d, h: False)},
+            CHICAGO,
+            ["; Process Library off; schedule always on"],
+        ),
+        (
+            {"processLibrary": False, "schedule": None},
+            CHICAGO,
+            ["; Process Library off; schedule not readable"],
+        ),
+    ],
+)
+async def test_each_kind_of_library_schedule_has_its_own_text(
+    monkeypatch: pytest.MonkeyPatch,
+    fields: dict[str, Any],
+    options: dict[str, Any] | None,
+    expected: list[str],
+) -> None:
+    output = await queue_of([library(**fields)], monkeypatch, options, SUNDAY_EVENING)
+    clause, *footer = expected
+    assert output.text().splitlines()[1:] == [f"{SHOWS}: {COUNTS}{clause}", *footer]
+
+
+def test_a_library_with_no_schedule_and_no_note_is_never_called_always_on() -> None:
+    assert td._schedule_text(None, None) == ""
 
 
 async def test_a_schedule_off_all_week(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -459,6 +532,7 @@ async def test_a_malformed_library_schedule_is_not_reported_with_why(
     assert found.schedule is None
     assert found.schedule_note == f"{td.LIBRARY_SCHEDULE_UNREADABLE}: {why}"
     assert output.text().splitlines()[1].endswith("; schedule not readable")
+    assert "always on" not in output.text()
     assert "Schedule times" not in output.text()
     assert "instructions" not in dumped(output)
 

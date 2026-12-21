@@ -5,6 +5,99 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Activity shows how each MCP call came, and from which address over HTTP:** each entry now
+  records its transport, `stdio` or `http`, and for `http` the client's address after
+  `server.trusted_proxies`, shown under the client's name. So behind a reverse proxy you can check
+  from MCParr itself that the setting works: the page shows the client's address, not the proxy's.
+  The address comes from the resolver the web interface already used for its login and Test limits,
+  so `X-Forwarded-For` is read only when the direct peer is a trusted proxy, and it decides no
+  access. It's kept in `mcparr.db` with its entry and removed with it after the activity retention
+  period. No MCP tool returns it, and log export doesn't send it. Entries recorded before this show
+  neither; the database gains the two columns at the first start, with no new schema version
+  ([#324](https://github.com/dadcoachengineer/mcparr/issues/324)).
+- **System and Status say when the running server isn't the MCParr installed:** a server upgraded
+  in place (`pip install --upgrade`, `uv tool upgrade`) and not restarted kept serving the old
+  release, and only `stack_health` said so. The server process now makes the same read of its
+  installed version when it starts and every 10 minutes after, and when it differs from the running
+  one, sets a health message worded as `stack_health`'s warning, so the web interface's System and
+  Status pages show it too. A later check that finds the two match, or can't read the install,
+  clears it. The read is the one `stack_health` makes, in a worker thread with a 2-second deadline,
+  and only one runs at a time across the check and `stack_health`; a read skipped because another
+  runs leaves the message as it was. Since `stack_health` reads at each call and the check every 10
+  minutes, System can lag a `stack_health` answer by up to 10 minutes. A `mcparr --stdio` process
+  makes no such read of its own ([#319](https://github.com/dadcoachengineer/mcparr/issues/319)).
+- **`stack_find` says which audio types OpenAudible's library lists for a book:** each book found in
+  `books.json` now comes back with `audio_types`, the distinct types its `files` list names for
+  entries of kind `audio` (such as AAX, M4B or MP3; sorted, each fenced), and its detail ends
+  "OpenAudible lists audio:" and the types. Of each entry only `kind` and `type` are read, never
+  `path`, and a type is kept only if it is 2 to 8 capital letters and digits. It is what the library
+  lists, not files checked on disk, and it is not taken to mean a book is downloaded or converted.
+  Only the books returned (at most 10) have their files looked at: a returned book that lists more
+  than 1,000 files (a real library's largest book held 65) or more than 8 distinct audio types makes
+  the file reported and not searched, and each entry looked at counts toward the search's budget. On
+  one fast machine, ten returned books at that cap added about 2 ms to the search of a 32 MiB
+  library (0.2 s either way) ([#310](https://github.com/dadcoachengineer/mcparr/issues/310)).
+- **OpenAudible file times before the year 1000 keep a four-digit year on Linux:** `status.changed`
+  and `library_saved` padded the year with `strftime`, which glibc does not pad, so year 5 showed as
+  `5-04-19T09:46:40Z` on Linux and `0005-04-19T09:46:40Z` on macOS. The year is now padded the way
+  log event times are ([#320](https://github.com/dadcoachengineer/mcparr/issues/320)).
+- **`stack_health` says when the running MCParr isn't the one installed:** after an upgrade in place
+  (`pip install --upgrade`, `uv tool upgrade`), a running server or `mcparr --stdio` process kept
+  answering as the release it started as, and only its `mcparr_version` told. `stack_health` now
+  reads the version installed on disk at each call, from the `METADATA` of MCParr's own `dist-info`
+  folder, and gives it as `installed_version`; when that differs from `mcparr_version`, its messages
+  start with a warning to restart MCParr or reconnect the MCP client that started it. The read runs
+  in a worker thread and is given up after 2 seconds, and only one runs at a time. An install it
+  can't read in that time gives a null `installed_version` and no warning, as does a call made while
+  another read is still running, and this check can never fail `stack_health`. A container's install
+  never changes under it, so there the two always match. The upgrade notes in
+  [docs/install.md](docs/install.md) now also say to recreate the container or restart the server,
+  and that checking `mcparr_version` applies over HTTP and stdio alike
+  ([#315](https://github.com/dadcoachengineer/mcparr/issues/315)).
+- **`openaudible_status` shows a library scan as one event:** OpenAudible logs a scan as two
+  records, its changes (new and updated books) and its totals (books not in library and metadata
+  errors). On one install the two were logged in the same second and came back as two events, each
+  with `?` for the other's counts. They are now one event when they are logged in the same second,
+  in either order and with only other events of that second between them, or when the totals come
+  right after the changes and at most a second later. Any other scan record stays an event of its
+  own, so a record whose other half was cut off at the start of the log read takes none from the
+  next scan: its missing counts are null, and its text leaves them out instead of showing `?`. What
+  the count of books not in library counts is not confirmed, so the description of the
+  `not_in_library` field no longer says what it counts
+  ([#309](https://github.com/dadcoachengineer/mcparr/issues/309)).
+- **OpenAudible's library search refuses a file no real library could be:** `stack_find` now reports
+  a `books.json` with more than 50,000 books, or with more title text than a search folds (3,000,000
+  characters, each title's counted before and after folding), as one it did not search, and stops
+  reading it there. It also matches the first 300 characters of a title (as much as it shows)
+  instead of 1,000. Matching titles, in every tool that does, now drops combining marks before
+  decomposing a title as well as after: the result is the same for every code point and for 250,000
+  mixed strings (checked on Unicode 15.0, 15.1 and 16.0), so a run of combining marks out of order
+  no longer costs a quadratic reordering (characters that decompose into marks, such as U+0F73,
+  still do, and the budget bounds them). A library of 4,800 books with 300-character titles, about
+  what 32 MiB holds at one install's size per book, is searched, and a generated library of 4,700
+  books (31.9 MiB, titles of 68 characters on average) uses a fifth of the budget and is searched in
+  0.14 s. On crafted 32 MiB files with no real book, on one fast machine, a search that took 10.3 s
+  (`[0,0,...]`), 5.4 s (`[{},{},...]`), 8.7 s (titles of 300 U+FDFA, which never match), 4.1 s
+  (titles of 300 combining marks out of order), 8.8 s (titles of U+0344 and U+0F73, each two marks
+  out of order), 3.6 s (titles of 300 U+0F73) or 5.4 s (titles of 120 U+0F75, 120 U+0F73 and 60
+  U+FF9E, the slowest measured) now stops in 0.03 s, 0.04 s, 0.14 s, 0.09 s, 0.46 s, 1.1 s and 1.6
+  s. A file that does not parse now says it "could not be read as OpenAudible's library (it may have
+  been saving); try again", as a read during OpenAudible's in-place save can end that way, not that
+  it "is not OpenAudible's". OpenAudible options that cannot be used no longer fail the whole
+  `stack_find` call: that instance's source says its options cannot be used
+  ([#312](https://github.com/dadcoachengineer/mcparr/issues/312)).
+- **`tdarr_queue` says when a library's schedule is always on:** a library whose schedule is on in
+  every hour of the week had a correct schedule (`off_slots: 0`, `on_now: true`) but nothing about
+  it in its line of text, so a reader couldn't tell whether the schedule was read at all. The line
+  now ends `; schedule always on`. A schedule that can't be read still says `; schedule not
+  readable`, and one off all week or part of it reads as before
+  ([#314](https://github.com/dadcoachengineer/mcparr/issues/314)).
+- **Reconnect stdio clients after an upgrade:** the upgrade notes in
+  [docs/install.md](docs/install.md) now say to restart or reconnect every MCP client that runs
+  `mcparr --stdio`, and to check `stack_health`'s `mcparr_version` afterwards. In the 0.4.2 field
+  test, a client kept the stdio process it started before the upgrade and went on answering as
+  0.3.0, with the old configuration's instances and without the Tdarr tools, until it reconnected
+  ([#315](https://github.com/dadcoachengineer/mcparr/issues/315)).
 - **`stack_find` searches OpenAudible's library:** where an OpenAudible instance names its
   `library_file` (`books.json`, at most 32 MiB), `stack_find` matches book titles in it, ignoring
   case and accents. Only each book's title, author, narrator, series and its number, release year
@@ -43,15 +136,23 @@ heading to the next, as the notes of that version's GitHub Release.
   from a masked address to another `@` is masked with it to the end of that run
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
 - **No word or character shows more often than in 0.4.1:** each text the redactor reads with a
-  held value's mark in it, and each autobrr error, is checked against what 0.4.1 gives for the
-  same text, and where the new output shows any word, or any character, more times than 0.4.1's
-  output does, 0.4.1's output is given instead. So every word, and every character outside
+  held value's mark in it or that a fix below can change, and each autobrr error, is checked
+  against what 0.4.1 gives for the same text, and where the new output shows any word, or any
+  character, more times than 0.4.1's output does, an output that shows no more is given instead
+  (the passes for text with no mark, or 0.4.1's own). So every word, and every character outside
   markers and whitespace, in the redactor's output and in an autobrr error appears at least as
   many times in what 0.4.1 gave for the same text, before any length cut a kind makes after
-  redacting. Each marker (`[REDACTED]`, `[REDACTED-EMAIL]` and the like) and each held value's
-  mark is read as whitespace (any Unicode whitespace). A word is a run of characters between
-  whitespace, less any of `` /:@.,;()[]<>"'=-?`{} `` at its ends, and every word left with any
-  character counts, at any length (`$$!!*~` and `+` too). A character is any one that is not
+  redacting. A held value found in a form 0.4.1 did not hold, or across a hidden character at a
+  cut, is the one exception for words: its mark can split a word 0.4.1 showed whole, the value in
+  it, into words 0.4.1 did not show on their own. Such output still shows no character more times
+  than 0.4.1's, and no run between whitespace and markers that 0.4.1's output does not hold
+  ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)). Each of MCParr's own markers
+  (`[REDACTED]`, `[REDACTED-URL]`, `[REDACTED-EMAIL]`, `[REDACTED-IP]` and `[REDACTED-HOST]`)
+  and each held value's mark is read as whitespace (any Unicode whitespace); a marker the app
+  wrote itself is not
+  ([#296](https://github.com/dadcoachengineer/mcparr/issues/296)). A word is a run of characters
+  between whitespace, less any of `` /:@.,;()[]<>"'=-?`{} `` at its ends, and every word left with
+  any character counts, at any length (`$$!!*~` and `+` too). A character is any one that is not
   whitespace, so punctuation that makes no word (`;;==;;`) is counted too. Words are compared
   whole, never as part of a longer word, and words and characters by count, not by where they
   appear. For autobrr the text inside the fence is compared, and 0.4.1's error is also given
@@ -59,18 +160,115 @@ heading to the next, as the notes of that version's GitHub Release.
   or percent-decoded (a value under 4 characters counts only as a word). Giving 0.4.1's output
   costs only the extra masking, never what 0.4.1 hid. A kind that cuts the redacted text to a
   length can keep words and characters that 0.4.1's cut dropped, since the new text can be
-  shorter; each is one 0.4.1's redactor showed. In generated text 0.4.1's output is given for
-  5.3% of autobrr errors built like real ones, 5.8% to 18% of fuzzed, token-built and adversarial
-  ones, and 2.5% of other texts on the mark path, mostly where the new masking splits a word that
-  0.4.1 showed glued to its neighbors
+  shorter; each is one 0.4.1's redactor showed. A list result cut to fit the 256 KiB limit
+  ([#106](https://github.com/dadcoachengineer/mcparr/issues/106)) can likewise keep items that
+  0.4.1's cut dropped, since its items can be shorter; each item shows no more than 0.4.1's for
+  the same item. In generated text, 0.4.1's output is given for
+  about 5% of autobrr errors built like real ones, and for 0% to about 24% of other autobrr
+  errors, depending on the corpus (attack-shaped, fuzzed, log-like, Unicode, token-built and
+  adversarial). On the mark path the passes for text with no mark are given for up to about 12% of
+  texts in log-like, fuzzed, Unicode and adversarial corpora, and for about 15% to 25% in corpora
+  built from the tokens the fixes read (`Bearer`, keys, tracker URLs, case variants). Mostly that
+  is where the new masking splits a word that 0.4.1 showed glued to its neighbors
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
 - **Text with no held value's mark is redacted as before:** the redactor every kind shares runs
   the passes above only on text that holds a held value's mark, which it writes where it removes
-  a held value, now or before a kind's own step. Text with none is redacted by it exactly as in
-  0.4.1, so these maskings do not apply to it. autobrr's own step for the local part of an address
-  is the exception: it masks a little more in any error, with a held value or not (`u_1@` in
+  a held value, now or before a kind's own step. Text with none is redacted by it as in 0.4.1,
+  so these maskings do not apply to it, but for the fixes below, each given only where the output
+  shows no word or character more often than 0.4.1's. In log-like, fuzzed, Unicode, attack-shaped
+  and adversarial generated text with no mark, the fixes change about 1% of outputs or less, and
+  the check gives 0.4.1's output for about a quarter of a percent or less; in text built from the
+  tokens the fixes read, they change about 20% to 36%, and the check gives 0.4.1's output for
+  about 12% to 20%. autobrr's own step for the local part of an address is the exception: it
+  masks a little more in any error, with a held value or not (`u_1@` in
   `SASL u_1@ops@example.com failed`, which 0.4.1 showed)
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
+- **Held values are found in more encodings:** besides the forms held before, each value MCParr
+  holds is also removed as Go, .NET and JavaScript write it: Go's JSON escapes for `<`, `>` and
+  `&`, .NET's JSON escapes (`\u00E9`, `\u002B`), percent-encoding in lower-case hex (.NET's
+  `HttpUtility.UrlEncode`), Go's `url.PathEscape`, `encodeURIComponent` and .NET's `UrlEncode`,
+  percent-encoded twice, the quote entities of Python, Go and .NET (`&quot;`, `&#34;`, `&#39;`),
+  .NET's `&#233;` for a character from 160 to 255, and Unicode's composed and decomposed forms.
+  Where the mark of such a form, glued to the text beside it, would keep a pass from masking what
+  the same text with 0.4.1's forms alone has masked (a hex run, an address, a token, an autobrr
+  network value), or a step after the mark (a Tdarr path's split at its last separator, a cut,
+  a trim) would show more, the whole output is masked instead. Each output is checked as it is
+  returned or kept, against the same steps with 0.4.1's forms alone: a kind's text and messages,
+  a Tdarr file name, a kept file name as its text shows it, a report error, job report and frame
+  count, a Docker log line and health output, an autobrr error, a tool's error result, the
+  client, tool and instance names and the arguments of an Activity entry, and MCParr's own log.
+  A Tdarr job takes no less of a result's room for report lines than with 0.4.1's forms alone,
+  and autobrr's errors are read in a worker thread. A user name in an output masked this way is
+  not noted ([#300](https://github.com/dadcoachengineer/mcparr/issues/300)).
+  The `Authorization: Basic` credentials MCParr sends each Calibre-Web and Uptime Kuma instance of
+  the running configuration are held too, not yet a Test's unsaved values or an old value
+  ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)).
+- **Held values are found faster:** a text is searched only for the values whose longest run of
+  letters and digits it holds, so 180 held values cost little more than the one a line holds (a
+  set of Tdarr report lines that each hold one value took 25 times as long before), and a long
+  run of the character a value is made of is masked in one pass
+  ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)).
+- **A cut leaves no part of a held value with a hidden character in it:** where MCParr cuts or
+  trims service text before the redactor (Docker log lines, Tdarr report lines), a held value is
+  found with the characters a fence removes taken out too, so a zero-width character inside one no
+  longer leaves its first part at the cut
+  ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)).
+- **An autobrr network value that overlaps a held value is masked whole:** a nick whose end runs
+  into a held value (`irc-nick` before `fakeuser01`), in any case, no longer leaves its first part.
+  Where the error 0.4.1's passes give is the one returned, it masks the overlap too, unless that
+  would show something 0.4.1's error hid; then the whole error is masked
+  ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)).
+- **A user name found in other text is named in a health warning:** when MCParr finds and masks an
+  instance's user name in text it returns or logs (a container's or an image's name, a log line),
+  the instance gets a health warning that names it, never the value, until the next reload. In a
+  Tdarr report line or path, a user name, or a held value beside it, holding `/`, `\`, a quote, a
+  bracket, a space or a JSON escape can be missed or noted from a part left out, and so can one
+  beside a held value that changes the line's structure; rarely, the warning is given for a name
+  only in a part left out. A user name used for nothing else keeps that text readable; see
+  docs/services.md
+  ([#300](https://github.com/dadcoachengineer/mcparr/issues/300)).
+- **A JSON Web Token right after a held value is masked whole:** with the run the value ends, as
+  the token pass masked it; the token's payload and signature showed before. Like each fix here,
+  it applies where the check above allows: a token glued to what follows it, as in
+  `<held value><token>&x=1`, is still given as 0.4.1 gave it, signature and all
+  ([#284](https://github.com/dadcoachengineer/mcparr/issues/284)).
+- **An unkeyed `Bearer` value is masked through `!` and `$`:** `Bearer abcdef123456!rest-of-token`
+  left `!rest-of-token` showing; a `!` or `$` that starts an address is still left for the email
+  pass. It applies where the check above allows: `Bearer abcdef123456!rest-of-token&x=1` is still
+  given as 0.4.1 gave it ([#285](https://github.com/dadcoachengineer/mcparr/issues/285)).
+- **A tracker URL nested in another after a keyed value and ` = ` is masked whole:** in
+  `apikey=k = https://t.example/announce?u=https://inner.example/a&u=jsmith`, `&u=jsmith` showed
+  ([#288](https://github.com/dadcoachengineer/mcparr/issues/288)).
+- **qBittorrent's session cookie is masked by its 5.2 name:** qBittorrent 5.2 names it for the
+  Web UI's port (`QBT_SID_8080`), a name that no longer ends in `SID`, so only the `Cookie:` and
+  `Set-Cookie:` header forms were masked. Unquoted (`QBT_SID_8080=x`) it is now masked with its
+  name, and as a quoted key with a space after the colon (`"QBT_SID_8080": "x"`) its value is;
+  compact JSON (`{"QBT_SID_8080":"x"}`) is still given as 0.4.1 gave it. This is new for any key
+  that ends in `sid_` and one to five digits, qBittorrent's or not: the value after `my_sid_42 = `
+  or `"session_sid_1": ` is now masked, where 0.4.1 showed it; glued to its key (`my_sid_42=x`) it
+  is still given as 0.4.1 gave it
+  ([qBittorrent#23228](https://github.com/qbittorrent/qBittorrent/pull/23228)).
+- **Keyed and `Bearer` values near 4 KiB are masked whole with a held value in them:** such a
+  value within its 4,096-character limit as written could be longer with a held value's mark in
+  place of the value, and its end was left; a quoted value right after its key's `=`
+  (`password="..."`), which 0.4.1 showed whole at that length, is still given as 0.4.1 gave it
+  ([#134](https://github.com/dadcoachengineer/mcparr/issues/134)).
+- **`recyclarr_last_run` no longer reports an older log's sync as the last one:** a v9 server
+  keeps writing health-check and request records between jobs, so a sync a day or two old can lie
+  more than 2 MiB before the end of its log. When a server log's end holds no sync, it is now
+  searched back for the last one, at most 32 MiB of logs in all and for at most 20 seconds (a
+  log's end read is shorter than 2 MiB when less of that is left). If none is found within that
+  bound and the log goes back further, or the log shrinks while it is read, or the records around
+  the line found back can't be read as a sync, the last sync is reported unknown
+  (`last_sync_known` false, `unknown_reason` says which) instead of an older log's, and the v7 and
+  v8 run logs are not read, since the server's sync could be later. An older server log is read
+  only when the newer ones were searched to their start and hold no sync
+  ([#298](https://github.com/dadcoachengineer/mcparr/issues/298)). A v7 or v8 run's log longer
+  than 2 MiB whose end holds no `Processing` record is searched back the same way, within the same
+  bound, for its last one, instead of the run before being reported; the records between the part
+  read around it and the end, if any, are not read, and `skipped_bytes` gives their length
+  ([#305](https://github.com/dadcoachengineer/mcparr/issues/305)). New fields: `last_sync_known`,
+  `unknown_reason`, `searched_bytes` and `skipped_bytes`.
 - **OpenAudible: mount its `tmp` folder for the log, not `log.txt` alone:** on one install,
   OpenAudible rewrites `status.json` in place, so mounting that one file works, but it creates
   `tmp/log.txt` anew each time it starts, so a single-file mount of the log goes stale after an
@@ -83,13 +281,17 @@ heading to the next, as the notes of that version's GitHub Release.
   and never returns those values. This was observed on one install, not documented by
   OpenAudible ([#297](https://github.com/dadcoachengineer/mcparr/issues/297)).
 - **autobrr masks overlapping network values the same way in every run:** when two of a
-  network's values of the same length overlapped in a connection error, they were taken out in the
-  order of a Python set, which changes with the hash seed from one process to the next. So which
-  part of one value showed changed between runs, and with it whether a password before an `@` was
-  masked. Values of the same length are now taken out in a fixed order, and every occurrence of
-  every value, overlapping ones and a held value glued to one included, is masked as one run.
-  Where the check against 0.4.1 gives 0.4.1's error, that error is now the one 0.4.1 gave with the
-  same fixed order, which is one of the errors 0.4.1 itself gave for that text
+  network's values overlapped in a connection error, they were taken out one after another, in an
+  order that for values of the same length came from a Python set and so changed with the hash
+  seed from one process to the next. Which part of one value showed changed between runs, and with
+  it whether a password before an `@` was masked. Values of the same length are now taken out in a
+  fixed order, and where values overlap, every occurrence of each, with a held value glued to one,
+  is masked as one run. Where the check against 0.4.1 would then give 0.4.1's error, that error is
+  given only if it shows no word or character this one hides; otherwise the whole error is masked.
+  In 3,000 generated errors with overlapping values, each run under 8 seeds, no error showed the
+  password or any form of a network or held value, and the output was the same under every seed;
+  the whole error was masked for about half of those with a password before the `@` and for none
+  of the others. Errors with no overlapping values are masked exactly as before
   ([#311](https://github.com/dadcoachengineer/mcparr/issues/311)).
 
 ## 0.4.2
