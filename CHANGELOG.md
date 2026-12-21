@@ -20,6 +20,19 @@ heading to the next, as the notes of that version's GitHub Release.
   and `library_saved` padded the year with `strftime`, which glibc does not pad, so year 5 showed as
   `5-04-19T09:46:40Z` on Linux and `0005-04-19T09:46:40Z` on macOS. The year is now padded the way
   log event times are ([#320](https://github.com/dadcoachengineer/mcparr/issues/320)).
+- **`stack_health` says when the running MCParr isn't the one installed:** after an upgrade in place
+  (`pip install --upgrade`, `uv tool upgrade`), a running server or `mcparr --stdio` process kept
+  answering as the release it started as, and only its `mcparr_version` told. `stack_health` now
+  reads the version installed on disk at each call, from the `METADATA` of MCParr's own `dist-info`
+  folder, and gives it as `installed_version`; when that differs from `mcparr_version`, its messages
+  start with a warning to restart MCParr or reconnect the MCP client that started it. The read runs
+  in a worker thread and is given up after 2 seconds, and only one runs at a time. An install it
+  can't read in that time gives a null `installed_version` and no warning, as does a call made while
+  another read is still running, and this check can never fail `stack_health`. A container's install
+  never changes under it, so there the two always match. The upgrade notes in
+  [docs/install.md](docs/install.md) now also say to recreate the container or restart the server,
+  and that checking `mcparr_version` applies over HTTP and stdio alike
+  ([#315](https://github.com/dadcoachengineer/mcparr/issues/315)).
 - **`openaudible_status` shows a library scan as one event:** OpenAudible logs a scan as two
   records, its changes (new and updated books) and its totals (books not in library and metadata
   errors). On one install the two were logged in the same second and came back as two events, each
