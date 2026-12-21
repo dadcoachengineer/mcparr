@@ -275,9 +275,58 @@ def fails() -> str | None:
     ids=["unreadable", "markup", "empty", "too-long", "raises"],
 )
 async def test_an_unknown_install_gives_no_warning_and_never_fails(
-    read: Callable[[], str | None],
+    read: Callable[[], str | None], caplog: pytest.LogCaptureFixture
 ) -> None:
-    result = await health(read)
+    with caplog.at_level("WARNING", logger="mcparr.tools.stack"):
+        result = await health(read)
     assert result.mcparr_version == RUNNING
     assert result.installed_version is None
     assert result.messages == []
+    logged = [(r.levelname, r.getMessage(), r.exc_info is not None) for r in caplog.records]
+    if read is fails:
+        assert logged == [("ERROR", "reading the installed MCParr version failed", True)]
+    else:
+        assert logged == []
+
+
+async def test_a_thread_that_starts_after_the_caller_gave_up_reads_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The worker thread starts only after the call has given up and freed the flag, and another
+    # call holds it by then: the late thread must not read, nor free that other call's hold.
+    monkeypatch.setattr(stack, "INSTALL_READ_SECONDS", 0.05)
+    go = threading.Event()
+    outcome: list[object] = []
+
+    async def late(fn: Callable[[], str | None]) -> str | None:
+        def body() -> None:
+            go.wait(5)
+            try:
+                outcome.append(fn())
+            except BaseException as error:  # noqa: BLE001 - recorded for the assertion below
+                outcome.append(error)
+
+        threading.Thread(target=body, daemon=True).start()
+        await anyio.sleep_forever()
+        raise AssertionError
+
+    monkeypatch.setattr(stack, "read_in_thread", late)
+    calls: list[int] = []
+
+    def read() -> str | None:
+        calls.append(1)
+        return NEWER
+
+    assert await stack._installed(read) is None
+    assert not stack._install_read.locked()
+    assert stack._install_read.acquire(blocking=False)
+    try:
+        go.set()
+        with anyio.fail_after(5):
+            while not outcome:
+                await anyio.sleep(0.01)
+        assert outcome == [None]
+        assert calls == []
+        assert stack._install_read.locked()
+    finally:
+        stack._install_read.release()
