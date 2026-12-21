@@ -9,6 +9,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -1212,6 +1213,31 @@ async def test_the_search_back_stops_at_its_time(
         "bound",
     )
     assert output.searched_bytes == rc.TAIL_BYTES
+
+
+async def test_the_search_back_time_is_shared_by_every_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each read takes 7.5 s on this clock: the newest log, with no job, takes 15 s to search to
+    # its start, so the older log's end read ends past the 20 s every log shares, and its job,
+    # found back with time to spare were the time each log's own, is not searched for.
+    files = {
+        SERVER_FILE: between_jobs(rc.TAIL_BYTES + 1000),
+        OLDER_SERVER_FILE: [*job(OTHER), *between_jobs(rc.TAIL_BYTES + 1000)],
+    }
+    folder = logs(tmp_path, server=files)
+    now = [0.0]
+    monkeypatch.setattr(rc, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    real = file_reads.read_at
+
+    def slow(fd: int, start: int, length: int) -> bytes:
+        now[0] += 7.5
+        return real(fd, start, length)
+
+    monkeypatch.setattr(rc, "read_at", slow)
+    output = await last_run(folder)
+    assert (output.last_sync, output.unknown_reason, output.files_read) == (None, "bound", 2)
+    assert now[0] == 22.5  # three reads: the newest log's two, the older log's end
 
 
 def ending_at(lines: list[str], size: int) -> list[str]:

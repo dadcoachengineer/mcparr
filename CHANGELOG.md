@@ -91,8 +91,8 @@ heading to the next, as the notes of that version's GitHub Release.
   bound and the log goes back further, or the log shrinks while it is read, or the records around
   the line found back can't be read as a sync, the last sync is reported unknown
   (`last_sync_known` false, `unknown_reason` says which) instead of an older log's, and the v7 and
-  v8 run logs are not read, since the server's sync could be later. An older server log is read only when the newer ones were searched to their
-  start and hold no sync
+  v8 run logs are not read, since the server's sync could be later. An older server log is read
+  only when the newer ones were searched to their start and hold no sync
   ([#298](https://github.com/dadcoachengineer/mcparr/issues/298)). A v7 or v8 run's log longer
   than 2 MiB whose end holds no `Processing` record is searched back the same way, within the same
   bound, for its last one, instead of the run before being reported; the records between the part
