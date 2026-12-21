@@ -138,7 +138,7 @@ heading to the next, as the notes of that version's GitHub Release.
   about 5% of autobrr errors built like real ones, and for 0% to about 24% of other autobrr
   errors, depending on the corpus (attack-shaped, fuzzed, log-like, Unicode, token-built and
   adversarial). On the mark path the passes for text with no mark are given for up to about 12% of
-  texts in log-like, fuzzed, Unicode and adversarial corpora, and for about 16% to 22% in corpora
+  texts in log-like, fuzzed, Unicode and adversarial corpora, and for about 15% to 25% in corpora
   built from the tokens the fixes read (`Bearer`, keys, tracker URLs, case variants). Mostly that
   is where the new masking splits a word that 0.4.1 showed glued to its neighbors
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
@@ -150,7 +150,7 @@ heading to the next, as the notes of that version's GitHub Release.
   and adversarial generated text with no mark, the fixes change about 1% of outputs or less, and
   the check gives 0.4.1's output for about a quarter of a percent or less; in text built from the
   tokens the fixes read, they change about 20% to 36%, and the check gives 0.4.1's output for
-  about 15% to 20%. autobrr's own step for the local part of an address is the exception: it
+  about 12% to 20%. autobrr's own step for the local part of an address is the exception: it
   masks a little more in any error, with a held value or not (`u_1@` in
   `SASL u_1@ops@example.com failed`, which 0.4.1 showed)
   ([#212](https://github.com/dadcoachengineer/mcparr/issues/212)).
@@ -171,7 +171,7 @@ heading to the next, as the notes of that version's GitHub Release.
   `Set-Cookie:` header forms were masked. Unquoted (`QBT_SID_8080=x`) it is now masked with its
   name, and as a quoted key with a space after the colon (`"QBT_SID_8080": "x"`) its value is;
   compact JSON (`{"QBT_SID_8080":"x"}`) is still given as 0.4.1 gave it. This is new for any key
-  that ends in `sid_` and up to five digits, qBittorrent's or not: the value after `my_sid_42 = `
+  that ends in `sid_` and one to five digits, qBittorrent's or not: the value after `my_sid_42 = `
   or `"session_sid_1": ` is now masked, where 0.4.1 showed it; glued to its key (`my_sid_42=x`) it
   is still given as 0.4.1 gave it
   ([qBittorrent#23228](https://github.com/qbittorrent/qBittorrent/pull/23228)).

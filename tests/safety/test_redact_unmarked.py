@@ -71,6 +71,7 @@ _SIDE_BY_SIDE = [
     f"auth {HELD_MARK}eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJlMTIz end",
     f"password={'x' * 4080}{HELD_MARK}tail99 end, {HELD_MARK.upper()} = x",
     "apikey=k = https://t.example/announce?u=https://inner.example/a&u=jsmith end",
+    "apikey=k = https://t.example/announce?passkey: fakeTokenValue01 end",
     "http://announce=" * 50,
     "token=abc = http%3A%2F%2Ft%2Fannounce%3Fn%3Dhttp%3A%2F%2Fx%3D&u=jsmith",
 ]

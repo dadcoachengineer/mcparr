@@ -342,6 +342,12 @@ def test_a_nested_tracker_url_after_a_keyed_value_is_masked_whole(text: str) -> 
         # Any key that ends in sid_ and a port-like number, qBittorrent's or not: its value.
         ("my_sid_42 = fakeSessIdValue01", f"my_sid_42 = {REDACTED}"),
         ("session_sid_1 = fakeSessIdValue01", f"session_sid_1 = {REDACTED}"),
+        # Six digits are past any port: f2c9936's output.
+        ("my_sid_123456 = fakeSessIdValue01", "my_sid_123456 = fakeSessIdValue01"),
+        (
+            "login ok, QBT_SID_123456=fakeSessIdValue01 set",
+            "login ok, QBT_SID_123456=fakeSessIdValue01 set",
+        ),
     ],
 )
 def test_qbittorrent_s_session_cookie_named_for_its_port_is_masked(
