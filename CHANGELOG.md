@@ -293,11 +293,10 @@ heading to the next, as the notes of that version's GitHub Release.
   `[REDACTED]` marker and show the password beside it. Now all the values are found at once and
   markers are written only at the end. If that would show anything the old one-at-a-time masking
   hid in any order, in 0.4.1 or in this release, or the check would take too long, the whole error
-  is masked instead. In 71,211 generated
-  errors run under 20 seeds, the output no longer changed with the seed (21,213 did before), and
-  the 29,000 realistic ones came out byte for byte as before. Errors built so values overlap are
-  masked whole more often. The PR lists the limits that mask an error whole
-  ([#311](https://github.com/dadcoachengineer/mcparr/issues/311)).
+  is masked instead. In 71,211 generated errors run under 20 seeds, the output no longer changed
+  with the seed (21,213 did before), and the 29,000 realistic ones came out byte for byte as
+  before. Errors built so values overlap are masked whole more often. The PR lists the limits that
+  mask an error whole ([#311](https://github.com/dadcoachengineer/mcparr/issues/311)).
 
 ## 0.4.2
 

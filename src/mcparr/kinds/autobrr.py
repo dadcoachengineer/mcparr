@@ -746,9 +746,11 @@ def _error(field: str, value: str, secrets: list[str]) -> str | None:
     # alone, the secrets read as they mark them included, which shows no more than f2c9936's did,
     # bounds this one too. It is never given itself, as it shows the form; the whole error is
     # masked instead (#134).
+    # Both errors, this one and its bound, read the tie orders within one budget (#311).
     masked: str | None = fence(KIND, field, REDACTED, max_length=MESSAGE_LENGTH)
+    budget = _TieBudget()
     return held_bounded(
-        lambda: _error_marked(field, value, secrets),
+        lambda: _error_marked(field, value, secrets, budget),
         masked,
         shows=lambda error, bound: _shows_other(
             error, bound, field, _with_forms([*held_values(), *secrets])
@@ -756,7 +758,7 @@ def _error(field: str, value: str, secrets: list[str]) -> str | None:
     )
 
 
-def _error_marked(field: str, value: str, secrets: list[str]) -> str | None:
+def _error_marked(field: str, value: str, secrets: list[str], budget: _TieBudget) -> str | None:
     # Each secret also as it reads once a held value in it is marked, so it is still found whole;
     # not one that is only marks, which the held values already cover and a host name may hold.
     # A secret read, not returned: a user name found in it is not noted as shown (#300).
@@ -768,7 +770,7 @@ def _error_marked(field: str, value: str, secrets: list[str]) -> str | None:
     # A secret that overlaps a held value is removed with it, in one piece, as the held values
     # are removed first and would otherwise leave the secret's other part (#134).
     overlapping = [_secret_pattern(s) for s in ordered if HELD_MARK not in s]
-    return _error_bounded(field, value, ordered, overlapping)
+    return _error_bounded(field, value, ordered, budget, overlapping)
 
 
 def _shows_other(
@@ -788,12 +790,15 @@ def _shows_other_than_any(
     values: Mapping[str, frozenset[str]],
 ) -> bool:
     """Whether ``error`` shows what any of ``bounds`` does not (see _shows_other), each bound
-    read once, without a marker the length limit cut (see _uncut)."""
+    read once, without a marker the length limit cut (see _uncut). The limit's own marker is read
+    as a space in each: its letters are MCParr's, so a bound that ends in it shows none of them,
+    and the error none of the bound's text that they spell."""
+    error = _untruncated(error)
     text = _unfenced(error, field)
     shown = _shown(error, values)
     read: set[str | None] = set()
     for bound in bounds:
-        uncut = _uncut(bound)
+        uncut = _untruncated(_uncut(bound))
         if uncut in read:
             continue
         read.add(uncut)
@@ -802,8 +807,17 @@ def _shows_other_than_any(
     return False
 
 
+def _untruncated(error: str | None) -> str | None:
+    # ``error`` with the length limit's marker read as a space (see _shows_other_than_any).
+    return None if error is None else error.replace(TRUNCATION_MARKER, " ")
+
+
 def _error_bounded(
-    field: str, value: str, secrets: list[str], overlapping: Sequence[re.Pattern[str]] = ()
+    field: str,
+    value: str,
+    secrets: list[str],
+    budget: _TieBudget,
+    overlapping: Sequence[re.Pattern[str]] = (),
 ) -> str | None:
     # A secret that may not be found in the text masks nothing, in any step or order (see
     # _may_be_found), so only those that may be are taken out; but the error is read for a form
@@ -837,7 +851,7 @@ def _error_bounded(
     # _uncut), and of the error given (#311).
     found = _uncut(found)
     bounds = _tie_bounds(
-        field, (plain, marked), taken, exact, values, overlapping=bool(overlapping)
+        field, (plain, marked), taken, exact, values, budget, overlapping=bool(overlapping)
     )
     if bounds is None or _shows_other_than_any(found, bounds, field, values):
         return whole
@@ -876,12 +890,22 @@ _TIE_SCRUB: Final = 8_000_000
 _TIE_READ: Final = 500_000
 
 
+class _TieBudget:
+    """What is left to read for the tie orders of one error (see _tie_bounds): its bound with
+    the forms f2c9936 held (see _error) reads them from the same budget, not a second one."""
+
+    def __init__(self) -> None:
+        self.scrub = _TIE_SCRUB
+        self.read = _TIE_READ
+
+
 def _tie_bounds(
     field: str,
     texts: tuple[str, str],
     secrets: list[str],
     exact: str | None,
     values: Mapping[str, frozenset[str]],
+    budget: _TieBudget,
     *,
     overlapping: bool,
 ) -> Iterator[str | None] | None:
@@ -889,17 +913,18 @@ def _tie_bounds(
     each order they may have been taken in (see _tie_groups), each once: f2c9936's, ``exact``
     first (that error for their order), then these steps' own, as _error_kept gives it. They are
     taken out of ``texts``: the error with the held values marked, without and with a secret
-    that overlaps one marked with it. None past _TIE_ORDERS orders, or past _TIE_SCRUB
-    characters a step that takes them out reads for those orders, or past _TIE_READ characters
-    the steps after it read for the texts they give (#311)."""
+    that overlaps one marked with it. None past _TIE_ORDERS orders, or past what ``budget`` has
+    left of _TIE_SCRUB characters a step that takes them out reads for those orders, or of
+    _TIE_READ characters the steps after it read for the texts they give (#311)."""
     plain, marked = texts
     groups = _tie_groups(secrets)
     if groups is None:
         return None
     orders = math.prod(math.factorial(len(group)) for group in groups)
     size = max(len(plain), len(marked))
-    if orders * size > _TIE_SCRUB:
+    if orders * size > budget.scrub:
         return None
+    budget.scrub -= orders * size
     # These steps took the secrets out of the text with a secret that overlaps a held value
     # marked with it, a mark read as a marker (see _scrub); f2c9936's out of the text without,
     # and with, for the error kept where those steps' error is looser.
@@ -908,8 +933,9 @@ def _tie_bounds(
     befores = {text[1]: None for text in scrubbed}
     read = len(befores) - 1 + len({text[0] for text in scrubbed})
     read += len({text[2] for text in scrubbed}) if len(starts) > 2 else 0
-    if read * size > _TIE_READ:
+    if read * size > budget.read:
         return None
+    budget.read -= read * size
     given = _scrub_as_before(plain, [secret for group in groups for secret in group])
     errors_before = {given: exact}
 

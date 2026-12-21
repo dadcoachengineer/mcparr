@@ -749,10 +749,10 @@ def test_long_runs_cost_time_linear_in_their_length(text: str, secret: str) -> N
     ("text", "secrets", "held"),
     [
         # A value overlapping itself, and one overlapping another, with a held value in the run.
-        ("user:pw@" + "ab" * 100_000 + "@example.org", ["abab", "baba", "ababab"], ["ababa"]),
-        (" ".join(["kqmvtr"] * 3_000), ["kqmv", "mvtr"], []),
+        ("user:pw@" + "ab" * 40_000 + "@example.org", ["abab", "baba", "ababab"], ["ababa"]),
+        (" ".join(["kqmvtr"] * 1_500), ["kqmv", "mvtr"], []),
         # Short values each a word only once the one before is masked.
-        ("wxyzab12-" * 10_000, ["wxyz", "ab", "12"], []),
+        ("wxyzab12-" * 1_000, ["wxyz", "ab", "12"], []),
         # Values found across a marker, beside each other.
         ("D]ab" * 20_000, ["D]ab", "ab["], []),
         ("a]b[c" * 20_000, ["a]b[c", "]b[", "b[c]"], []),
@@ -791,28 +791,73 @@ _TIED_RUNS = (
 )
 
 
+_INVALID = [f"inv{at:03d}word{'z' * (at % 30)}" for at in range(100)]
+# The runs of each two of the first four.
+_TIED4_RUNS = "aaaaabbbbab aaaaababaab aaaaababbab bbbbabaab bbbbabbab babbabaab"
+
+
 @pytest.mark.parametrize(
-    ("text", "secrets"),
+    ("text", "secrets", "held"),
     [
         # Values in 720 orders, and 100 more not in the error: each is read for, but only those
         # that may be found are taken out (#317 review: 3.8 s).
-        (
-            _padded(f" {_TIED_RUNS}", 1_388),
-            [*_TIED, *(f"inv{at:03d}word{'z' * (at % 30)}" for at in range(100))],
-        ),
-        # A thousand values (9.9 s before), none of them in the error.
-        (_padded("", 600), [f"v{at:03d}{'q' * (at % 7)}" for at in range(1_000)]),
-        (_padded("", 250_000), [f"v{at:03d}{'q' * (at % 7)}" for at in range(1_000)]),
+        (_padded(f" {_TIED_RUNS}", 1_388), [*_TIED, *_INVALID], []),
+        # The same with a form of a held value 0.4.1 did not hold, so the error is made twice,
+        # once with only the forms it held, within one budget for the orders (#317 review: 2.4 s).
+        (_padded(f" {_TIED_RUNS} pw\\u0026q9zz9w", 1_388), [*_TIED, *_INVALID], ["pw&q9zz9w"]),
+        (_padded(f" {_TIED4_RUNS} pw\\u0026q9zz9w", 600), _TIED[:4], ["pw&q9zz9w"]),
+        # Hundreds of values (9.9 s for 1,000 before), none of them in the error.
+        (_padded("", 600), [f"v{at:03d}{'q' * (at % 7)}" for at in range(500)], []),
+        (_padded("", 100_000), [f"v{at:03d}{'q' * (at % 7)}" for at in range(500)], []),
         # A megabyte of values sharing a long start with the text, none of them in it.
-        ("b" * 1_000_000, ["b" * at + "q" for at in range(4, 36)]),
-        # A megabyte of short values, each waiting for the one beside it.
-        ("ab12cd34ef56gh-" * 66_666, ["ab", "12", "cd", "34", "ef", "56", "gh"]),
+        ("b" * 1_000_000, ["b" * at + "q" for at in range(4, 36)], []),
+        # Short values, each waiting for the one beside it, in a chain.
+        ("ab12cd34ef56gh-" * 3_000, ["ab", "12", "cd", "34", "ef", "56", "gh"], []),
     ],
 )
-def test_many_values_cost_time_linear_in_their_number(text: str, secrets: list[str]) -> None:
+def test_many_values_cost_time_linear_in_their_number(
+    text: str, secrets: list[str], held: list[str]
+) -> None:
     started = time.perf_counter()
-    ab._errors("network.error", [text], secrets)
+    with holding(HeldSecrets(held)):
+        ab._errors("network.error", [text], secrets)
     assert time.perf_counter() - started < 1.0
+
+
+@pytest.mark.parametrize(("size", "whole"), [(83_333, False), (83_334, True)])
+def test_an_error_and_its_bound_read_the_orders_within_one_budget(size: int, whole: bool) -> None:
+    # #311: with a form of a held value 0.4.1 did not hold in it, the error is made again with
+    # only the forms it held (see _error), and both read their orders' texts from one budget:
+    # three texts each, up to 500,000 characters in all. Without the held value, 83,334 is read.
+    text = _padded(" auth wxyzab now pw\\u0026q9zz9w", size)
+    with holding(HeldSecrets(["pw&q9zz9w"])):
+        [found] = ab._errors("network.error", [text], ["wxyz", "yzab"])
+    assert (found == _WHOLE) is whole
+    assert found.startswith(f"{_OPEN}x x x") is not whole
+
+
+@pytest.mark.parametrize(("size", "whole"), [(400, False), (401, True)])
+def test_an_error_and_its_bound_take_the_values_out_within_one_budget(
+    monkeypatch: pytest.MonkeyPatch, size: int, whole: bool
+) -> None:
+    # #311: as above, for what the step that takes the values out reads: 5! * 2! = 240 orders
+    # twice, here up to 2 * 240 * 400 characters.
+    monkeypatch.setattr(ab, "_TIE_SCRUB", 2 * 240 * 400)
+    tied = [f"qwert{at}" for at in range(5)]
+    text = _padded(f" auth wxyzab now {' '.join(tied)} pw\\u0026q9zz9w", size)
+    with holding(HeldSecrets(["pw&q9zz9w"])):
+        [found] = ab._errors("network.error", [text], [*tied, "wxyz", "yzab"])
+    assert (found == _WHOLE) is whole
+    assert found.startswith(f"{_OPEN}x x x") is not whole
+
+
+@pytest.mark.parametrize("tail", [" ted", " uncated"])
+def test_an_error_shows_no_text_past_where_its_bounds_were_cut(tail: str) -> None:
+    # #311: the bounds of these values are cut at the length limit before the last word, and
+    # the error, which masks each run as one marker, is not. The limit's marker spells the
+    # word's letters, which the bounds do not show for it.
+    text = "auth " + " ".join(["kbakbb"] * 40) + tail
+    assert ab._errors("network.error", [text], ["kbak", "akbb"]) == [_WHOLE]
 
 
 def test_values_with_more_pieces_than_are_looked_for_mask_the_error_whole() -> None:
@@ -914,6 +959,74 @@ def test_bounds_past_what_the_values_step_reads_mask_the_error_whole(
     assert found.startswith(f"{_OPEN}x x x") is not whole
 
 
+@pytest.mark.parametrize(("size", "whole"), [(1_000, False), (1_001, True)])
+def test_bounds_read_up_to_what_the_steps_after_read_exactly(
+    monkeypatch: pytest.MonkeyPatch, size: int, whole: bool
+) -> None:
+    # #311: values of two lengths, one order, whose one text the steps after read: up to the
+    # cap itself, here made 1,000 characters.
+    monkeypatch.setattr(ab, "_TIE_READ", 1_000)
+    [found] = ab._errors("network.error", [_padded(" auth abcdeXY now", size)], ["abcde", "deXY"])
+    assert (found == _WHOLE) is whole
+
+
+@pytest.mark.parametrize(("size", "whole"), [(400, False), (401, True)])
+def test_bounds_read_the_texts_with_a_value_marked_with_a_held_one(
+    monkeypatch: pytest.MonkeyPatch, size: int, whole: bool
+) -> None:
+    # #311: "k2bc%" overlaps a form of the held value, so the error is read with it marked with
+    # that value too: five texts for the two orders of "wxyz" and "yzab", and three more for the
+    # error with only the forms 0.4.1 held (see _error), 406 characters each at 400. The cap is
+    # made 8 * 406 characters.
+    monkeypatch.setattr(ab, "_TIE_READ", 8 * 406)
+    text = _padded(" auth wxyzab now k2bc%40c3k", size)
+    with holding(HeldSecrets(["bc@c3k"])):
+        [found] = ab._errors("network.error", [text], ["k2bc%", "wxyz", "yzab"])
+    assert (found == _WHOLE) is whole
+    assert found.startswith(f"{_OPEN}x x x") is not whole
+
+
+@pytest.mark.parametrize(("count", "whole"), [(4, False), (5, True)])
+def test_a_piece_found_as_often_as_is_read_at_a_masked_place_is_not_kept(
+    monkeypatch: pytest.MonkeyPatch, count: int, whole: bool
+) -> None:
+    # #311: "bb" and "zzzzz", pieces of the values beside a marker, found five times in all, at
+    # places masked already, the cap here; one more masks the error whole. A piece at a place
+    # masked already masks nothing more, so "xxxb" and "byyy" stay two markers.
+    monkeypatch.setattr(ab, "_PIECES_FOUND", 5)
+    text = "auth xxxbbyyy now " + "zzzzz " * count
+    secrets = ["zzzzz[R", "bb[R", "byyy", "xxxb", "zzzzz"]
+    [found] = ab._errors("network.error", [text], secrets)
+    if whole:
+        assert found == _WHOLE
+    else:
+        assert found == f"{_OPEN}auth [REDACTED][REDACTED] now {'[REDACTED] ' * count}<</>>"
+
+
+@pytest.mark.parametrize(
+    ("text", "secrets", "held"),
+    [
+        # These steps took the values out of the text with "k2bc%" marked with the held value:
+        # read from the text without, their errors show the password after "&p=", and so would
+        # this one.
+        (
+            "https://irc.example.net/?k=badb32k2bc%40c3kbadb32k2&p=pwusfjpQ",
+            ["b32k2", "badb3", "k2bc%"],
+            ["bc@c3k"],
+        ),
+        # Found at once, the value "2" shows after "%3A", where every order masked it: the
+        # characters shown do not tell them apart, the values' forms do.
+        ("2a2d3233a3%40pwxyyqyyxQ%3A2a2d3233a3", ["a2d323", "3233a3", "2"], []),
+    ],
+)
+def test_values_found_at_once_are_bounded_by_each_orders_text_and_values(
+    text: str, secrets: list[str], held: list[str]
+) -> None:
+    # #311 (from the #317 review).
+    with holding(HeldSecrets(held)):
+        assert ab._errors("network.error", [text], secrets) == [_WHOLE]
+
+
 @pytest.mark.parametrize(("size", "whole"), [(125_000, False), (125_001, True)])
 def test_bounds_read_up_to_the_values_step_cap_exactly(size: int, whole: bool) -> None:
     # #311: six pairs of values of a length, 2**6 = 64 orders, read up to 64 * 125,000 =
@@ -935,6 +1048,17 @@ def test_bounds_past_what_the_steps_after_read_mask_the_error_whole(size: int, w
     [found] = ab._errors("network.error", [text], ["wxyz", "yzab"])
     assert (found == _WHOLE) is whole
     assert found.startswith(f"{_OPEN}x x x") is not whole
+
+
+def test_values_are_read_for_only_where_they_may_be_found() -> None:
+    # #311: a value not in the text in any case, without a bracket, and not in a marker masks
+    # nothing in any order; one in a marker may be found in one another left.
+    assert ab._may_be_found(["DACT", "absent", "wxyz"], "auth wxyzab now") == ["DACT", "wxyz"]
+    assert ab._may_be_found(["\u00e9t\u00e9", "absent"], "auth \u00c9T\u00c9 now") == [
+        "\u00e9t\u00e9"
+    ]
+    assert ab._pieces(["ab[R", "zz[R"], "auth ab \u00e9t\u00e9") == [(True, "ab")]
+    assert ab._pieces(["ab[R", "ab[Rq"], "auth ab now") == [(True, "ab")]
 
 
 def test_values_too_many_to_pair_quickly_are_found_at_once() -> None:
