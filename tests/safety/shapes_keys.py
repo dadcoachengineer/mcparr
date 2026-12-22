@@ -1,0 +1,152 @@
+"""Keys, tokens, cookies and headers, and ordinary text that looks like them (#360): plain data, a
+part of the list in ``shapes.py`` (read its docstring first). Rows are ``(kind, text)``."""
+
+from __future__ import annotations
+
+# --- tokens, keys, cookies and headers: what comes before the value ------------------------------
+# Spaced and not, quoted and not, in a query, a header, a cookie, a JSON key and a shell flag.
+PREFIXES = [
+    ("password=", "password="),
+    ("password: ", "password: "),
+    ("password = (spaced)", "Password = "),
+    ("PASSWORD= (upper case)", "PASSWORD="),
+    ("passwd=", "passwd="),
+    ("pass=", "pass="),
+    ("secret=", "secret="),
+    ("client_secret=", "client_secret="),
+    ("token=", "token="),
+    ("token = (two spaces)", "token  =  "),
+    ("access_token=", "access_token="),
+    ("apikey=", "apikey="),
+    ("api_key: ", "api_key: "),
+    ("authkey=", "authkey="),
+    ("sessionid=", "sessionid="),
+    ("a query ?apikey=", "?apikey="),
+    ("a query &token=", "&token="),
+    ("password%3D (encoded)", "password%3D"),
+    ("X-Plex-Token=", "X-Plex-Token="),
+    ("an environment variable", "SONARR__AUTH__APIKEY="),
+    ("Authorization: Bearer", "Authorization: Bearer "),
+    ("Authorization: Bearer (two spaces)", "Authorization: Bearer  "),
+    ("Authorization: Basic", "Authorization: Basic "),
+    ("Authorization: Token", "Authorization: Token "),
+    ("Proxy-Authorization: Basic", "Proxy-Authorization: Basic "),
+    ("Bearer alone", "Bearer "),
+    ("a Cookie header", "Cookie: a=1; sid="),
+    ("a Set-Cookie header", "Set-Cookie: session="),
+    ("a JSON key", '"password": "'),
+    ("a quoted dict key", "'apikey': '"),
+    ("a shell flag --password", "--password "),
+    ("a shell flag --token=", "--token="),
+    ("a shell flag -p", "-p"),
+    ("a tracker URL passkey", "tr=https://tracker.example.com/announce?passkey="),
+]
+# The headers the redactor knows by name, written with and without a space after the colon and as
+# a quoted key.
+HEADERS = [
+    "Authorization",
+    "Proxy-Authorization",
+    "Cookie",
+    "Set-Cookie",
+    "X-Api-Key",
+    "X-Plex-Token",
+    "X-Auth-Token",
+    "X-Emby-Authorization",
+    "X-Emby-Token",
+    "X-MediaBrowser-Token",
+]
+for _name in HEADERS:
+    PREFIXES += [
+        (f"{_name} header", f"{_name}: "),
+        (f"{_name} header, no space", f"{_name}:"),
+        (f"{_name} header, lower case", f"{_name.lower()}: "),
+        (f"{_name} as a quoted key", f'"{_name}": "'),
+    ]
+VALUES = [
+    ("with dashes", "fake-api-key-0000"),
+    ("random, mixed 24", "Zq7xW9pLmN2vB4kR8sT1uY3c"),
+    ("32 hex", "0123456789abcdef0123456789abcdef"),
+    ("a JWT", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl"),
+    ("percent-encoded", "p%21ss"),
+    ("base64 with padding", "ZmFrZS1rZXktMDAwMA=="),
+    ("letters and digits", "hunter2x"),
+]
+# A secret with no key before it: (kind, text).
+BARE_TOKENS = [
+    ("32 hex", "0123456789abcdef0123456789abcdef"),
+    ("40 hex", "0123456789abcdef0123456789abcdef01234567"),
+    ("random, mixed 24", "Zq7xW9pLmN2vB4kR8sT1uY3c"),
+    ("a JWT", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl"),
+    ("base64 with padding", "ZmFrZS1rZXktMDAwMA=="),
+]
+
+# --- ordinary text that looks like one of these and is not: (kind, text) -------------------------
+LOOKALIKES = [
+    ("prose with a key word", "Bearer authentication failed"),
+    ("prose with a key word", "Bearer token expired"),
+    ("prose with a key word", "password reset email sent"),
+    ("prose with a key word", "password must be at least 8 characters"),
+    ("prose with a key word", "token expired"),
+    ("prose with a key word", "invalid apikey"),
+    ("prose with a key word", "Authorization header missing"),
+    ("prose with a key word", "Cookie consent accepted"),
+    ("a key word with no value", "password:"),
+    ("a label and a name", "user: admin"),
+    ("a release name", "Spider-Man-No-Way-Home-2021-1080p-WEB-DL"),
+    ("a release name", "Release.Name.2160p.WEB-DL.DDP5.1.H.264-GROUP"),
+    ("a version", "4.0.20.3014"),
+    ("a version", "version 1.2.3"),
+    ("an address with a part over 255", "300.1.1.1"),
+    ("a long release name before @2x.png", "Release.Name." * 25 + "@2x.png"),
+    ("an IPv4-like run of five numbers", "1.2.3.4.5"),
+    ("an address and a number", "192.0.2.1.5"),
+    ("a time or a ratio", "Time: 10:30 Duration: 5:20"),
+    ("a time or a ratio", "ratio 1:2:3"),
+    ("a time or a ratio", "key frame at 1:30"),
+    ("a URL with no secret", "see https://example.com/docs/api"),
+    ("an error with colons", "Error: failed for item x (code 5): retry"),
+    ("an error with colons", "connect: connection refused"),
+    ("an error with colons", "i/o timeout"),
+    ("a header with no secret", "Content-Type: application/json"),
+    ("a header with no secret", "Host: example.com"),
+    ("a header with no secret", "User-Agent: curl/8.0"),
+    ("an at sign in prose", "see you @ noon"),
+    ("an at sign in prose", "cost 5%40 off"),
+    ("a short hash or id", "hash 0123456789abcdef"),
+    ("a short hash or id", "id=12345"),
+    ("a path", "/data/media/tv/Show Name/Season 01"),
+    ("plain prose", "user logged in"),
+]
+
+# --- text with line breaks, and text that holds a marker of its own: (kind, text, planted) ------
+MULTILINE = [
+    ("two lines", "connect failed\nuser:hunter2x@192.0.2.1", ("hunter2x", "192.0.2.1")),
+    ("a Windows line break", "retry\r\nhost 198.51.100.7 down", ("198.51.100.7",)),
+    ("a tab", "host\t192.0.2.1\tfailed", ("192.0.2.1",)),
+    (
+        "a header on its own line",
+        "Host: example.com\nAuthorization: Bearer fake-api-key-0000\nx",
+        ("fake-api-key-0000",),
+    ),
+    ("a password split across lines", "user:hunter2x@\n192.0.2.1", ("hunter2x", "192.0.2.1")),
+]
+# A header in quotes, then fields that are not secrets. Nothing is planted: what the redactor hides
+# beyond the header's own value shows up as "hides more".
+QUOTED_HEADERS = [
+    (
+        f"{name} as a quoted key, then more fields",
+        f'{{"{name}": "Bearer value one", "next": "visible"}}',
+        (),
+    )
+    for name in HEADERS
+] + [
+    ("a single-quoted header, then more", "{'Cookie': 'a=b', 'next': 'visible'}", ()),
+    ("a quoted header, no space", '{"Cookie":"a=b","next":"visible"}', ()),
+]
+MARKERS = [
+    ("a marker in prose", "the value [REDACTED] was removed", ()),
+    ("a marker for an address", "[REDACTED-IP] then 192.0.2.1 failed", ("192.0.2.1",)),
+    ("a marker as a login", "user:[REDACTED]@192.0.2.1", ("192.0.2.1",)),
+    ("a marker before a key", "[REDACTED]password=hunter2x", ("hunter2x",)),
+    ("a marker for an email", "[REDACTED-EMAIL]:hunter2x@2001:db8::1", ("hunter2x", "2001:db8::1")),
+]

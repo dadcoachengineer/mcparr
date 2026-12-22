@@ -97,6 +97,28 @@ adds a corpus of the adapter's realistic text with a snapshot of main's output f
 under several hash seeds, as `tests/masking_corpus.py` does for Kuma, and lists each difference
 from main with its reason.
 
+### Before you change how text is masked
+
+Read this before writing the code, and go through it again before the PR leaves draft. Each point
+is a mistake that has blocked more than one PR here.
+
+1. **Compare with main, not only with the goal.** Run `uv run python scripts/compare_masking.py`
+   before and after the change. Read "partly fixed" first: each line is a form the change fixes
+   and a neighbouring form it leaves showing. Finish each line, or say in the PR why not. Then
+   fix what is worse or explain it in the PR, look in "still shows" for relatives of what you
+   fix, and add a missing input to `tests/safety/shapes.py`. The tool does not fetch: bring
+   `origin/main` up to date first, or name the base with `--base`.
+2. **Two of a kind means change the approach.** When a second input of the same kind gets past a
+   fix, stop adding patterns, limits or cases. Find a form in which the rule holds for every
+   input: a parser, a union with the older output, a clock.
+3. **Name the yardstick.** Say what each result was compared with, in the words of the
+   requirement. An oracle built from the code under test, or from a changed copy of it, proves
+   nothing. List the kinds of input the test leaves out.
+4. **Break your own code first.** Break each new rule, each limit and each order of passes, one
+   at a time. A break that changes an output needs a test that fails.
+5. **Claim what was measured.** Give the number and what it covers. Don't write "every", "never"
+   or "by construction" in a PR, a docstring or the changelog unless it was shown.
+
 ## Git and pull requests
 
 - Work on a feature branch: `feat/...`, `fix/issue-N-...`, `docs/...`, `test/...`. Never commit to `main`;
@@ -137,6 +159,14 @@ from main with its reason.
   - P3: a nit or a suggestion.
 - **Any P0-P2 finding means `BLOCK`.** Fix it, then the new base and head pair is reviewed again. A change
   to the base or the head invalidates a verdict.
+- **A light re-review** is enough when the last review found the code correct and blocked only on
+  tests or wording, and only tests and docs have changed since the head it reviewed. Anything else
+  (`src/`, `ui/`, `scripts/`, `pyproject.toml`, the Dockerfile, CI), a comment there included, also
+  when it comes in by merging `main`, needs a full review. `tests/safety/shapes*.py` counts as code,
+  not as a test. The agent running the build decides that it is a light re-review, from the last
+  review's own words, and gives the reviewer that review and its head. A fresh reviewer confirms
+  both, and `git diff --stat` from that head, checks the fix and that each new test fails when its
+  rule is broken, and runs the full gate. A leak or a new defect it sees still blocks.
 - On `SHIP` and green CI, both on the same head, the PR is marked ready. The owner merges it, or the
   agent squash-merges it, pinned to the reviewed head (`--match-head-commit`), when the owner has
   authorized that in the agent's session, for that PR or as a standing grant for the build. Without
