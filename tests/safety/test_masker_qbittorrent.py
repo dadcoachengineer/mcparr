@@ -33,7 +33,7 @@ from mcparr.kinds.qbittorrent import QBITTORRENT, Categories, Torrents
 from mcparr.safety.fence import TRUNCATION_MARKER
 from mcparr.safety.masker import MARKERS, Category, Declared
 from mcparr.safety.redact import HeldSecrets, holding, shows_other
-from mcparr.safety.urls import url_literals
+from mcparr.safety.urls import Budget, url_literals
 from safety.test_masker import SEEDS, encoded
 
 SNAPSHOT = json.loads(masking_corpus.QBT_SNAPSHOT.read_text(encoding="utf-8"))
@@ -422,6 +422,12 @@ FILLER = " "
 SWEPT = ("Pk7vQ2xLm9TzB4nR", "k3Zq9Wm2", "pk\u00e9Zq9Wm2xLt4Bn7R")
 
 
+def _declared_of(listed: list[dict[str, Any]]) -> Declared:
+    declared = qb._declared(listed, qb.MAX_DECLARED)
+    assert declared is not None
+    return declared
+
+
 def _declared_for(passkey: str, *, magnet: bool) -> Declared:
     # In a path, as UTF-8 and as Latin-1 percent-encoded, as a tracker writes it.
     urls = [
@@ -429,8 +435,8 @@ def _declared_for(passkey: str, *, magnet: bool) -> Declared:
         f"https://tracker.example.org/{quote(passkey, encoding='latin-1')}/announce",
     ]
     if magnet:
-        return qb._declared([_torrent("x", magnet_uri=_magnet(*urls))])
-    return qb._declared([_torrent("x", tracker=url) for url in urls])
+        return _declared_of([_torrent("x", magnet_uri=_magnet(*urls))])
+    return _declared_of([_torrent("x", tracker=url) for url in urls])
 
 
 def _across_the_cut(form: str) -> Iterator[str]:
@@ -476,28 +482,28 @@ def _mixed() -> list[dict[str, Any]]:
 
 def test_the_declared_order_does_not_depend_on_the_answer_s_order() -> None:
     listed = _mixed()
-    expected = qb._declared(listed)
+    expected = _declared_of(listed)
     assert len(expected.literals) > 10
     for ordered in (
         listed[::-1],
         listed[1:] + listed[:1],
         [listed[2], listed[0], *listed[:0], listed[3], listed[1]],
     ):
-        assert qb._declared(ordered).literals == expected.literals
+        assert _declared_of(ordered).literals == expected.literals
     flipped = [
         {**t, "magnet_uri": _magnet(*reversed(_trackers_of(t)))}
         if t["magnet_uri"] != _torrent("")["magnet_uri"]
         else t
         for t in listed
     ]
-    assert qb._declared(flipped).literals == expected.literals
+    assert _declared_of(flipped).literals == expected.literals
     assert list(expected.literals) == sorted(
         expected.literals, key=lambda lit: (lit.value, lit.category)
     )
 
 
 def _trackers_of(torrent: dict[str, Any]) -> list[str]:
-    return [u for u in qb._tracker_urls({"magnet_uri": torrent["magnet_uri"]})]
+    return [u for u in qb._tracker_urls({"magnet_uri": torrent["magnet_uri"]}, Budget(10**12))]
 
 
 async def test_the_output_does_not_depend_on_the_answer_s_order() -> None:

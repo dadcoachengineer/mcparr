@@ -44,7 +44,15 @@ from pydantic import Field
 
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
-from mcparr.kinds.common import Paged, PagedInput, choose_instance, text, word
+from mcparr.kinds.common import (
+    Paged,
+    PagedInput,
+    check_cancelled,
+    choose_instance,
+    masking,
+    text,
+    word,
+)
 from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
@@ -53,6 +61,9 @@ from mcparr.safety.urls import url_literals
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolSpec
 
 KIND: Final = "kuma"
+# The threads that declare and mask a call's monitor names (#352): two, apart from every other
+# service's.
+POOL: Final = anyio.CapacityLimiter(2)
 
 SCHEMA: Final = KindSchema(
     name=KIND,
@@ -222,12 +233,11 @@ def _days(value: float | None) -> int | None:
 
 def _declared(samples: list[Sample]) -> masker.Declared:
     """The sensitive values of every monitor's URL in the call (#333)."""
-    found = {
-        literal
-        for _, labels, _ in samples
-        if (url := labels.get("monitor_url"))
-        for literal in url_literals(url)
-    }
+    found: set[masker.Literal] = set()
+    for _, labels, _ in samples:
+        if url := labels.get("monitor_url"):
+            check_cancelled()
+            found.update(url_literals(url))
     return masker.Declared(tuple(sorted(found, key=lambda lit: (lit.value, lit.category))))
 
 
@@ -241,6 +251,7 @@ def _monitors(samples: list[Sample]) -> list[Monitor]:
             values.setdefault(tuple(sorted(labels.items())), {}).setdefault(name, value)
     found: list[Monitor] = []
     for key, metrics in values.items():
+        check_cancelled()
         labels = dict(key)
         raw_id = labels.get("monitor_id", "")
         status = metrics.get("monitor_status")
@@ -273,7 +284,9 @@ async def monitors(context: ToolContext, arguments: MonitorsInput) -> Monitors:
         samples = await _fetch(client)
     finally:
         await client.aclose()
-    every = _monitors(samples)
+    # Declaring and masking every monitor's name is CPU work: off the event loop, as the parsing
+    # is. The thread sees the call's held values, and a user name it notes is noted for the call.
+    every = await masking(POOL, _monitors, samples)
     states = [m.status for m in every]
     counts = Counts(
         up=states.count("up"),

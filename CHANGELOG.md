@@ -5,6 +5,15 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **`qbittorrent_torrents` hides names it can't fully check:** masking names against tracker URLs
+  takes time, and a crafted torrent could make it take minutes, so one call has limits and works
+  for at most 10 seconds (a slow or busy machine hits them sooner). Past them, every torrent
+  name, category and tracker host is `[REDACTED]`, and the new `note` says why. States, sizes and
+  times still show, and a smaller `limit` or a category may avoid it. 500
+  torrents that share 400 trackers fit, and so do 500 with 20 tracker URLs of their own and 2
+  passkeys of up to 64 characters in each. This masking and Uptime Kuma's run in a worker thread,
+  so other requests don't wait for them
+  ([#352](https://github.com/dadcoachengineer/mcparr/issues/352)).
 - **qBittorrent's torrent names and categories move to the shared masker** (#333). A tracker URL
   holds a passkey, and a torrent's name or category that held one showed it. Now
   `qbittorrent_torrents` reads every torrent's tracker, and every `tr=` of its magnet link, in the

@@ -44,6 +44,7 @@ from mcparr.safety.masker import (
     Literal,
     Masker,
     Span,
+    _alternatives,
     _json,
     _json_text,
     _latin_1,
@@ -886,3 +887,26 @@ def test_a_listed_difference_shows_what_main_hid_but_no_held_value(
     assert main == fence("kuma", "monitor.name", REDACTED)
     assert shows_other(unfenced(now), unfenced(main))
     assert [f for v in values for f in written_forms(v) if f in unfenced(now)] == []
+
+
+def test_a_search_compiles_inside_its_lookahead_at_the_depth_where_it_just_fits() -> None:
+    # The search is compiled with a lookahead around it, deeper by a level or two than the trie
+    # alone: one that just fits alone must not be returned and then fail there (#352). The depth
+    # that is is found here, for the stack this runs at.
+    def forms(depth: int) -> list[str]:
+        return ["9" * n for n in range(4, depth)]
+
+    def fits(depth: int) -> bool:
+        try:
+            re.compile(_alternatives(forms(depth), lambda char: char, ""))
+        except RecursionError:
+            return False
+        return True
+
+    low, high = 100, 2000
+    while high - low > 1:
+        middle = (low + high) // 2
+        low, high = (middle, high) if fits(middle) else (low, middle)
+    for depth in range(low - 3, low + 2):
+        found = _search(forms(depth), lambda char: char, "", re.NOFLAG, "(?<![a-z])")
+        re.compile(f"(?=((?<![a-z]){found}))")
