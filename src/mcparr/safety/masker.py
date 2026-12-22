@@ -12,7 +12,8 @@ migration bar 2):
 - with JSON string escapes;
 - with HTML character references: decimal, hex, zero-padded, and named entities;
 - split by default-ignorable characters (Unicode's Default_Ignorable_Code_Point, variation
-  selectors included), or by the characters a fence removes.
+  selectors included), or by the characters a fence removes, also inside an escape: each escape
+  is read in the text as it stands and in the text with those characters taken out (#350).
 
 Each value is also looked for in each form :func:`~mcparr.safety.redact.written_forms` gives. The
 encodings are found in views of the text: the text with each escape decoded, or with those
@@ -25,7 +26,9 @@ after every value is found.
 
 A credential of 4 or more characters is masked wherever it stands, inside a longer word too. A
 shorter one, and any other value shorter than 8 characters, is masked only as a whole word, so it
-does not cut ordinary words apart.
+does not cut ordinary words apart. Whether it stands as a whole word is judged in each view of the
+text and also in the text as a fence shows it, where the default-ignorable characters it keeps
+(U+FE0E and U+FE0F) are neighbours too (#350).
 
 A value held only as a user name is found as the redactor finds it, until the operator's toggle
 for user names (#333): in the forms :func:`~mcparr.safety.redact.written_forms` gives (as written,
@@ -41,6 +44,16 @@ Until the redactor's shape passes move into the masker, the values found are rep
 value's mark, and :func:`~mcparr.safety.redact.redact_strict` then runs the shape passes and
 writes every marker. Where those passes would fall back to an older pass set's output, the whole
 text is masked instead: never an output that shows less of what a fix since masks.
+
+The masker never shows what the redactor hides (#353). A run of values glued to other letters and
+digits is one mark here, and the redactor, which marks each value, reads the run it is in as
+longer, so it can hide more of the characters around the values than the shape passes do on the
+marked text. So where a text holds a value, the redactor is also run on the text, holding the
+declared values that may be in it and the held ones, and each character it hides that the output
+above shows is masked too, with the spans (:func:`_as_much_as_redact`). Each other marker is as
+it was. The two outputs are laid over the text (:func:`hidden`), a run as wide as any way of
+laying one over the text makes it; where one cannot be laid over the text, the whole text is
+masked.
 """
 
 from __future__ import annotations
@@ -49,13 +62,14 @@ import codecs
 import html
 import json
 import re
-from bisect import bisect_right
+from array import array
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Final, NamedTuple
 
-from mcparr.safety.fence import one_line, removes
+from mcparr.safety.fence import one_line, removes, strip_invisible_map
 from mcparr.safety.redact import (
     HELD_MARK,
     REDACTED,
@@ -63,8 +77,11 @@ from mcparr.safety.redact import (
     REDACTED_HOST,
     REDACTED_IP,
     REDACTED_URL,
+    TRUNCATED,
     HeldSecrets,
     current_held,
+    holding,
+    redact,
     redact_strict,
     written_forms,
 )
@@ -429,16 +446,24 @@ def _all_views(text: str) -> Iterator[_Read]:
     yield _Read(plain, True, False)
     if (fenced := _without(plain, removes)) is not None:
         yield _Read(fenced, True, False)
-    views = [plain]
-    views += [v for p, read in _decoders(text) if (v := _decoded(plain, p, read)) is not None]
-    # In a form, "+" is a space, read before the percent escapes are.
-    if "+" in text and (spaced := _decoded(plain, _PLUS, _space)) is not None:
-        views.append(spaced)
-        views += [
-            v
-            for p, read in _decoders(text)
-            if p is _PERCENT and (v := _decoded(spaced, p, read)) is not None
-        ]
+    # An escape is decoded as the text stands and with the characters the masker reads as not
+    # there taken out first, so one of them inside an escape ("%2", U+FE0F, "D") does not keep it
+    # from being read (#350).
+    bases = [plain]
+    if (bare := _without(plain, ignorable)) is not None:
+        bases.append(bare)
+    views = list(bases)
+    for base in bases:
+        decoders = list(_decoders(base.text))
+        views += [v for p, read in decoders if (v := _decoded(base, p, read)) is not None]
+        # In a form, "+" is a space, read before the percent escapes are.
+        if "+" in base.text and (spaced := _decoded(base, _PLUS, _space)) is not None:
+            views.append(spaced)
+            views += [
+                v
+                for p, read in _decoders(spaced.text)
+                if p is _PERCENT and (v := _decoded(spaced, p, read)) is not None
+            ]
     for view in views:
         # Every other search ignores case, which reads each change of case but the one that
         # changes a character's length ("ß" and "SS"): so it reads the view with each such
@@ -482,6 +507,8 @@ def _decoders(text: str) -> Iterator[tuple[re.Pattern[str], _Decoder]]:
 
 
 # --- the search ---------------------------------------------------------------------------------
+
+_ALNUM_RUN: Final = re.compile(r"[A-Za-z0-9]+")
 
 # A trie of forms: each character to the forms that go on with it, "" where one ends.
 type _Trie = dict[str, _Trie]
@@ -557,6 +584,10 @@ class _Group:
         self.exact = exact
         self.anywhere: dict[str, bool] = {}
         self.searches: tuple[re.Pattern[str], ...] = ()
+        self.keyed: dict[str, list[str]] = {}
+        self._whole: list[str] = []
+        self._candidates: re.Pattern[str] | None = None
+        self._keys: frozenset[str] = frozenset()
 
     def add(self, value: str) -> None:
         # What the value is made of is what is left without the characters read as not there.
@@ -565,6 +596,10 @@ class _Group:
         anywhere = size >= WHOLE_WORD_BELOW or (
             self.category in LOCKED and size >= CREDENTIAL_ANYWHERE_FROM
         )
+        # A value's key, which each of its forms holds in any case: where one is found in a text,
+        # that text holds its key (see :meth:`Masker.near`).
+        runs = _ALNUM_RUN.findall(bare)
+        self.keyed.setdefault(max(runs, key=len).lower() if runs else "", []).append(value)
         forms = set(written_forms(value))
         if not self.exact:
             if bare:
@@ -583,6 +618,7 @@ class _Group:
         key, flags = (_same, re.NOFLAG) if self.exact else (_lower, re.IGNORECASE)
         anywhere = [f for f, long in self.anywhere.items() if long]
         whole = [f for f, long in self.anywhere.items() if not long]
+        self._whole = whole
         searches = []
         if anywhere:
             searches.append(f"(?=({_search(anywhere, key, '', flags)}))")
@@ -591,6 +627,43 @@ class _Group:
                 f"(?=({_WORD_BEFORE}{_search(whole, key, _WORD_AFTER, flags, _WORD_BEFORE)}))"
             )
         self.searches = tuple(re.compile(search, flags) for search in searches)
+
+    def whole_as_shown(self, view: _View, text: str, kept: array[int] | None) -> list[Span]:
+        """Each short form in ``view`` that stands as a whole word in ``text`` as a fence shows it
+        (with the characters it removes taken out, which leaves U+FE0E and U+FE0F), wherever
+        ``view`` has it: the neighbours of a form are judged there, not in ``view``, in which each
+        default-ignorable character is gone (#350). Found, with the forms' own search, only where
+        a form is, so all the forms at a place are looked at, not the longest alone."""
+        if not self._whole:
+            return []
+        if self._candidates is None:
+            search = _search(self._whole, _lower, "", re.IGNORECASE)
+            self._candidates = re.compile(f"(?=({search}))", re.IGNORECASE)
+            self._keys = frozenset("".join(map(_lower, f)) for f in self._whole)
+        found: list[Span] = []
+        for match in self._candidates.finditer(view.text):
+            start, longest = match.start(1), match.end(1) - match.start(1)
+            for size in range(longest, 0, -1):
+                if "".join(map(_lower, view.text[start : start + size])) in self._keys:
+                    first, end = view.span(start, start + size)
+                    if _whole_as_shown(text, kept, first, end):
+                        found.append(Span(first, end, self.category, self.watched))
+        return found
+
+
+def _whole_as_shown(text: str, kept: array[int] | None, start: int, end: int) -> bool:
+    """Whether no letter or digit stands next to ``text[start:end]`` in ``text`` as a fence shows
+    it: ``kept`` gives where each character it keeps stands (None: all of them)."""
+    if kept is None:
+        before, after = start - 1, end
+    else:
+        i = bisect_left(kept, start)
+        before = kept[i - 1] if i > 0 else -1
+        j = bisect_left(kept, end)
+        after = kept[j] if j < len(kept) else len(text)
+    return not (
+        (before >= 0 and text[before].isalnum()) or (after < len(text) and text[after].isalnum())
+    )
 
 
 class Masker:
@@ -621,12 +694,30 @@ class Masker:
             group.done()
         self._groups = [groups[key] for key in sorted(groups)]
 
+    def near(self, pieces: Iterable[str]) -> list[str]:
+        """The values declared, and not shown, that may be in ``pieces``: each one whose key
+        (its longest run of ASCII letters and digits, which each form of it holds) one of them
+        holds with the characters read as not there taken out, and each one with no key."""
+        blob = "\n".join("".join(c for c in piece if not ignorable(c)).lower() for piece in pieces)
+        return [
+            value
+            for group in self._groups
+            for key, values in group.keyed.items()
+            if not key or key in blob
+            for value in values
+        ]
+
     def spans(self, text: str) -> list[Span]:
         """Every value in ``text``, found as the module's docstring says, each as a span of
         ``text``."""
         found: list[Span] = []
         if not self._groups:
             return found
+        # U+FE0E and U+FE0F are the default-ignorable characters a fence keeps: only where the
+        # text has one does a short value's word boundary differ as the text is shown (#350).
+        shown = "\ufe0e" in text or "\ufe0f" in text
+        mapped = strip_invisible_map(text) if shown else None
+        kept = mapped[1] if mapped is not None else None
         for read in _views(text):
             view = read.view
             for group in self._groups:
@@ -636,6 +727,8 @@ class Masker:
                     for match in search.finditer(view.text):
                         start, end = view.span(*match.span(1))
                         found.append(Span(start, end, group.category, group.watched))
+                if shown and not group.exact:
+                    found += group.whole_as_shown(view, text, kept)
         return found
 
 
@@ -664,16 +757,164 @@ def marked(text: str, spans: Iterable[Span], mark: str) -> str:
     return "".join(shown)
 
 
+# --- what the redactor hides, in the text ---------------------------------------------------------
+
+_MARKER: Final = re.compile("|".join(re.escape(m) for m in sorted(MARKERS, key=len, reverse=True)))
+# The most declared values that the redactor is held to look for in one text (see
+# :func:`_redactor_output`).
+_MOST_VALUES: Final = 2_000
+
+type _Runs = list[tuple[int, int]]
+
+
+def hidden(text: str, shown: str) -> _Runs | None:
+    """The runs of ``text`` that ``shown``, a redactor's output for it, may hide. ``shown`` is
+    ``text`` with runs replaced by markers: the text between two markers is as it was, so the
+    runs lie between the places each piece can stand. Where a piece could stand in two places
+    (it is in the text twice), a run is as wide as any one of them makes it, so the result hides
+    at least what ``shown`` does. A text the redactor cut (it ends in the note of that) is read
+    as far as it goes: what is past the cut, which no fence shows, is in no run. None where
+    ``shown`` is no such text."""
+    cut = shown.endswith(TRUNCATED)
+    pieces = _MARKER.split(shown.removesuffix(TRUNCATED))
+    if len(pieces) == 1:
+        return [] if text.startswith(pieces[0]) and (cut or text == pieces[0]) else None
+    # Markers side by side are one marker that hides a character for each.
+    groups: list[tuple[int, str]] = [(0, pieces[0])]
+    for piece in pieces[1:]:
+        cover, before = groups[-1]
+        if before == "" and len(groups) > 1:
+            groups[-1] = (cover + 1, piece)
+        else:
+            groups.append((1, piece))
+    # The first piece starts the text and the last ends it (or, in a cut text, stands as early as
+    # it can). A piece between stands as early as it can after the one before it (from the front),
+    # and as late as it can before the one after it (from the back): a run starts at the earliest
+    # end of the piece before it, and ends at the latest start of the piece after it.
+    first, last = groups[0][1], groups[-1][1]
+    size = len(text)
+    if not text.startswith(first) or not (cut or text.endswith(last)):
+        return None
+    early = [(0, len(first))]
+    for index, (cover, piece) in enumerate(groups[1:], start=1):
+        ends = index == len(groups) - 1 and not cut
+        at = size - len(piece) if ends else text.find(piece, early[-1][1] + cover)
+        if at == -1 or at < early[-1][1] + cover:
+            return None
+        early.append((at, at + len(piece)))
+    # A piece fits the place the front gave it, so it is found there at the latest.
+    late = [early[-1]]
+    for index in range(len(groups) - 2, 0, -1):
+        at = text.rfind(piece := groups[index][1], 0, late[-1][0] - groups[index + 1][0])
+        late.append((at, at + len(piece)))
+    late.reverse()
+    return [(early[i][1], late[i][0]) for i in range(len(groups) - 1)]
+
+
+def _union(runs: Iterable[tuple[int, int]]) -> _Runs:
+    joined: _Runs = []
+    for start, end in sorted(runs):
+        if joined and start <= joined[-1][1]:
+            joined[-1] = (joined[-1][0], max(joined[-1][1], end))
+        else:
+            joined.append((start, end))
+    return joined
+
+
+def _not_in(runs: _Runs, inside: _Runs) -> _Runs:
+    """The parts of ``runs`` that no run of ``inside`` covers (each joined, in order)."""
+    left: _Runs = []
+    at = 0
+    for start, end in runs:
+        while at < len(inside) and inside[at][1] <= start:
+            at += 1
+        here, index = start, at
+        while index < len(inside) and inside[index][0] < end:
+            if inside[index][0] > here:
+                left.append((here, inside[index][0]))
+            here = max(here, inside[index][1])
+            index += 1
+        if here < end:
+            left.append((here, end))
+    return left
+
+
+def _redactor_output(
+    line: str, spans: list[Span], masker: Masker, held: HeldSecrets | None
+) -> str | None:
+    """What :func:`~mcparr.safety.redact.redact` gives ``line`` when it holds ``held``'s values
+    and the declared ones the line may hold (see :meth:`Masker.near`); None where that is more
+    than :data:`_MOST_VALUES` of them."""
+    pieces = {line[span.start : span.end] for span in spans}
+    near = masker.near(pieces)
+    # A value the masker found in a form no key shows is looked for as it stands in the line.
+    values = near if near else sorted(pieces)
+    if len(values) > _MOST_VALUES:
+        return None
+    held_values = held.values if held is not None else ()
+    user_names = held.user_names if held is not None else frozenset[str]()
+    with holding(HeldSecrets((*held_values, *values), user_names=user_names)):
+        return redact(line)
+
+
+def _in_line(runs: _Runs, where: array[int] | None) -> list[Span]:
+    """``runs`` of the text a fence leaves, as spans of the line it leaves them of."""
+    return [
+        Span(start, end, Category.CREDENTIAL)
+        if where is None
+        else Span(where[start], where[end - 1] + 1, Category.CREDENTIAL)
+        for start, end in runs
+    ]
+
+
+def _as_much_as_redact(
+    line: str, spans: list[Span], masked: str, masker: Masker, held: HeldSecrets | None
+) -> str | None:
+    """``masked``, which is the line with its ``spans`` masked and then its shapes: where the
+    redactor, holding each value the masker found in the line, hides a character of it that
+    ``masked`` shows, that character is masked too, so the masker never shows what the redactor
+    hides (#353). Each other marker stays as it was. None where the whole text is to be masked:
+    where the redactor's output, or this one, cannot be laid over the line, or where masking
+    those characters in turn shows one more."""
+    bare = strip_invisible_map(line)
+    text, where = (line, None) if bare is None else bare
+    other = _redactor_output(line, spans, masker, held)
+    if other is None or (hides := hidden(text, other)) is None:
+        return None
+    if (hid := hidden(text, masked)) is None:
+        return None
+    more = _not_in(_union(hides), _union(hid))
+    if not more:
+        return masked
+    # What is hidden before stays hidden. The shapes are read again with the marks that stand
+    # where the redactor hides more; then, if that shows a character that was hidden, with the
+    # marks of every character any of them hid.
+    both = _union([*hides, *hid])
+    for extra in (more, both):
+        again = redact_strict(marked(line, [*spans, *_in_line(extra, where)], HELD_MARK))
+        if (
+            again is not None
+            and (now := hidden(text, again)) is not None
+            and not _not_in(both, _union(now))
+        ):
+            return again
+    return None
+
+
 def mask(value: str, declared: Declared, *, shown: frozenset[Category] = frozenset()) -> str | None:
     """``value`` as the one line a fence shows, with every declared value and every held one
     masked in one pass, and then every secret-shaped value (see
     :func:`~mcparr.safety.redact.redact_strict`); None where the whole text is to be masked.
-    Each held user name it finds is noted (see :meth:`HeldSecrets.note_values`), as the redactor
-    notes it, unless the whole text is masked."""
+    Where the redactor would hide more of a text than that, the more is masked too (see
+    :func:`_as_much_as_redact`). Each held user name it finds is noted (see
+    :meth:`HeldSecrets.note_values`), as the redactor notes it, unless the whole text is masked."""
     line = one_line(value)
     held = current_held()
-    spans = declared.masker(shown, held).spans(line)
+    masker = declared.masker(shown, held)
+    spans = masker.spans(line)
     masked = redact_strict(marked(line, spans, HELD_MARK))
+    if masked is not None and spans:
+        masked = _as_much_as_redact(line, spans, masked, masker, held)
     if masked is not None and held is not None:
         held.note_values(span.watched for span in spans if span.watched)
     return masked

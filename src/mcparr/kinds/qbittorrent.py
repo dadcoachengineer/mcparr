@@ -397,8 +397,8 @@ MAX_SCAN: Final = 3_000_000_000
 # after the masker is built and between names), and no step between two checks runs long: reading
 # a URL (:data:`MAX_SCAN`), building the masker (the limits above) and masking one name, which is
 # at most MAX_NAME characters (a file name is at most 255 bytes), or one host, which is at most
-# _LONGEST_HOST. Measured at the worst answers:
-# the build under 5 seconds, a name under half a second.
+# _LONGEST_HOST. Measured at the worst answers: the build under 5 seconds, a name under half a
+# second.
 DEADLINE: Final = 10.0  # seconds
 MAX_NAME: Final = 1_000  # characters in one name or category
 POOL: Final = anyio.CapacityLimiter(2)  # the threads that declare and mask (#352)
@@ -595,8 +595,9 @@ TOOLS: Final = (
         description=(
             "Torrents, newest first: name, category, state, progress, ratio, size, seeding time, "
             "times and the tracker's host. The total is given only without a filter or category. "
-            "Never a tracker URL, magnet link, hash or path. An answer with more tracker values "
-            "than one call can mask hides every name, category and host, and says so in `note`."
+            "Never a tracker URL, magnet link, hash or path. An answer that is more than one call "
+            "can mask (many or long tracker values, a name or URL that is too long, or over 10 "
+            "seconds of work) hides every name, category and host, and says so in `note`."
         ),
         service=KIND,
         input_model=TorrentsInput,
