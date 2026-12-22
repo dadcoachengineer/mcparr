@@ -26,6 +26,7 @@ import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -180,11 +181,120 @@ def test_outputs_are_compared_in_every_way_they_are_laid_over_the_text(
     assert mask(value, Declared(tuple(Literal(v, C) for v in values))) == expected
 
 
-def test_the_older_output_hides_more_than_the_other_outputs_of_a_text_with_a_held_value() -> None:
-    # redact() and the passes hide "Bearer" and the run after it; the older output also "ab-".
+def test_a_text_with_a_held_value_the_passes_do_not_fall_back_on_is_masked_as_on_main() -> None:
+    # It does not fall back, so the output is redact()'s alone, as on main.
     value = 'Bearer b.c!Bearer\tab-"sid_8:-'
     with holding(HeldSecrets(["ab"])):
         assert mask(value, Declared()) == 'Bearer [REDACTED] [REDACTED]-"sid_8:[REDACTED]'
+
+
+# Texts that fall back with a value held, as realistic as the shapes allow. The output of each is
+# worked out from what the outputs hide. ``redact()`` and ``redact_as_before()`` run on the text
+# by itself, with the held values; the passes alone (``redact_strict_outputs``) run on it with no
+# value held, so they do not know the held host or user name and read an address as an email. The
+# masker hides what any of them hides, and what its own pass hides on the text marked.
+_HELD_FALLS = [
+    # redact() and redact_as_before(): ``sid_8:ytoken=[REDACTED] 2001:db8::1:[REDACTED]-`` (the
+    # bearer value, and ``ab``). The passes alone: ``sid_8:ytoken=[REDACTED] [REDACTED-IP]-`` and
+    # ``sid_8:[REDACTED] [REDACTED-IP]-``. Only the last hides the address, and "-" is hidden by
+    # none: the output is all of them together.
+    (
+        "sid_8:ytoken=xBearer 2001:db8::1:ab-",
+        ["ab", "jsmith", "nas.example.net"],
+        [],
+        "[REDACTED] [REDACTED-IP]-",
+    ),
+    # redact() and redact_as_before() know the held host: ``ssh jsmith@[REDACTED] backup
+    # sid_1=abc123``, which shows the cookie. The passes alone read ``jsmith@nas.example.net`` as
+    # an email: ``ssh [REDACTED-EMAIL] backup [REDACTED]`` (the second outcome). Together: the
+    # email whole, and the cookie.
+    (
+        "ssh jsmith@nas.example.net backup sid_1=abc123",
+        ["nas.example.net"],
+        [],
+        "ssh [REDACTED-EMAIL] backup [REDACTED]",
+    ),
+    # As above, with the user name and a password held: redact() hides ``jsmith`` and the host as
+    # two runs, the passes alone the email as one. The masker hides the email whole.
+    (
+        "ssh jsmith@nas.example.net backup sid_1=abc123",
+        ["jsmith", "nas.example.net", "Pa55w0rdFake"],
+        ["jsmith"],
+        "ssh [REDACTED-EMAIL] backup [REDACTED]",
+    ),
+    # redact() and redact_as_before(): ``ssh jsmith@[REDACTED] backup Bearer [REDACTED]!
+    # [REDACTED-IP]`` (the host, the bearer value, the address after the bang). The passes alone:
+    # the email whole, and the same bearer run (the second outcome ends it at the bang). The
+    # email is hidden whole, and the bearer value with the bang and the address.
+    (
+        "ssh jsmith@nas.example.net backup Bearer abcdef123!2001:db8::1",
+        ["nas.example.net"],
+        [],
+        "ssh [REDACTED-EMAIL] backup Bearer [REDACTED]",
+    ),
+    (
+        "ssh jsmith@nas.example.net backup Bearer abcdef123!2001:db8::1",
+        ["jsmith", "nas.example.net", "Pa55w0rdFake"],
+        ["jsmith"],
+        "ssh [REDACTED-EMAIL] backup Bearer [REDACTED]",
+    ),
+    # redact() shows ``abc123!def&``: only the host is hidden. The passes alone hide the email
+    # whole, and in their second outcome ``abc123!def`` as a bearer value. So both are hidden.
+    (
+        "ssh jsmith@nas.example.net backup Bearer abc123!def&",
+        ["nas.example.net"],
+        [],
+        "ssh [REDACTED-EMAIL] backup Bearer [REDACTED]",
+    ),
+    # A held password glued to a header name. redact() hides the password and the value after
+    # the colon, and the value runs to the end of the text, but it shows the header's name
+    # (``X-Plex-Token``); redact_as_before() hides the later password too. The passes alone do
+    # not know the password: they hide the name and the value but show the later password. The
+    # masker hides the password, the header's name and everything after the colon.
+    (
+        "reply Pa55w0rdFakeX-Plex-Token\u2003: Bearer abc12345 then sid_1=abc123 Pa55w0rdFake",
+        ["Pa55w0rdFake"],
+        [],
+        "reply [REDACTED]\u2003: [REDACTED]",
+    ),
+    (
+        "reply Pa55w0rdFakeSet-Cookie\t:\xa0x1y2z3 then Bearer abcdef123!2001:db8::1 Pa55w0rdFake",
+        ["Pa55w0rdFake"],
+        [],
+        "reply [REDACTED] :\xa0[REDACTED]",
+    ),
+    (
+        "reply Pa55w0rdFakeX-Api-Key :\xa0 k9k9k9 then Bearer abc123!def& Pa55w0rdFake",
+        ["Pa55w0rdFake"],
+        [],
+        "reply [REDACTED] :\xa0 [REDACTED]",
+    ),
+]
+
+
+@pytest.mark.parametrize(("value", "held", "users", "expected"), _HELD_FALLS)
+def test_a_text_that_falls_back_with_a_value_held_hides_what_every_output_hides(
+    value: str, held: list[str], users: list[str], expected: str
+) -> None:
+    with holding(HeldSecrets(held, user_names=users)):
+        assert mask(value, Declared()) == expected
+
+
+# Crafted texts, found by searching, where one outcome among the outputs is what hides a run: with
+# the redactor's output, its older output (f2c9936's) or the passes' own dropped from the outputs
+# laid over the text, each of these is masked differently. ``why`` says which.
+_CRAFTED = json.loads(
+    (Path(__file__).parent / "data" / "masker_fallback_held.json").read_text(encoding="utf-8")
+)
+
+
+@pytest.mark.parametrize("row", _CRAFTED, ids=[str(i) for i in range(len(_CRAFTED))])
+def test_a_crafted_text_that_falls_back_with_a_value_held_is_masked_by_every_output(
+    row: dict[str, Any],
+) -> None:
+    declared = Declared(tuple(Literal(v, C) for v in row["declared"]))
+    with holding(HeldSecrets(row["held"])):
+        assert mask(row["text"], declared) == row["expected"], row["why"]
 
 
 def test_the_third_output_of_the_passes_is_compared_with_the_first() -> None:
@@ -347,7 +457,7 @@ def test_only_white_space_beside_a_marker_is_let_go_in_laying_an_output() -> Non
     assert _laid("Cookie:x", "Cookie: x") is None
 
 
-def test_the_older_output_of_a_text_with_a_held_value_is_hidden_too() -> None:
+def test_a_held_value_in_a_text_the_passes_do_not_fall_back_on_is_hidden_as_on_main() -> None:
     value = "token=Bea\u200brer abc123 FAKE-BSGAZJ ="
     with holding(HeldSecrets(["fake-BsGaZJ"])):
         assert mask(value, Declared()) == "token=[REDACTED] [REDACTED] ="
@@ -521,14 +631,29 @@ class Result:
         self.counts: Counter[str] = Counter()
 
 
-def check(seed: int, result: Result) -> None:
+def _case(seed: int) -> tuple[str, list[tuple[int, int]], list[str], list[str]]:
+    """The text of a seed, where its values stand, the values held and the values declared."""
     rng = random.Random(seed)  # noqa: S311 - a repeatable test table, not a secret
     values = _values(rng)
     if rng.random() < 0.3:
         values.append("Secret99Q")
     text, stands = _words_text(rng, values)
     held = [v for v in values if rng.random() < 0.4]
-    declared = Declared(tuple(Literal(v, C) for v in values if v not in held))
+    if rng.random() < 0.5:
+        # A text that falls back with a value held: a shape the newest passes mask and the older
+        # output shows, and a held value (between spaces, so the oracle can lay it) either side.
+        held.append(rng.choice(values))
+        front = f"{rng.choice(held)} "
+        glued = rng.choice(held) + _header(rng, held)
+        text = f"{front}{text} {rng.choice([COOKIE, IPV6, BANG])} {glued} {rng.choice(held)}"
+        shift = len(strip_invisible(front))
+        stands = [(start + shift, end + shift) for start, end in stands]
+    return text, stands, held, [v for v in values if v not in held]
+
+
+def check(seed: int, result: Result) -> None:
+    text, stands, held, literals = _case(seed)
+    declared = Declared(tuple(Literal(v, C) for v in literals))
     line = one_line(text)
     with holding(HeldSecrets(held)):
         masked = mask(line, declared)

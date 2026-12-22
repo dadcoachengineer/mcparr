@@ -26,7 +26,8 @@ _ROWS: list[dict[str, Any]] = json.loads(
 
 
 def test_the_table_is_wide_enough() -> None:
-    assert len(_ROWS) >= 300
+    # 364 realistic lines, then six crafted headers.
+    assert len(_ROWS) == 370
     assert any(row["user_names"] for row in _ROWS)
     assert any(row["declared"] for row in _ROWS)
     assert any("%40" in row["text"] and row["held"] for row in _ROWS)
