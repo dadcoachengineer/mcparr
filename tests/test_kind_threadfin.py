@@ -15,8 +15,17 @@ from kind_harness import BASE_URL, FakeContext, call, dumped, tool
 from pydantic import ValidationError
 
 from mcparr.kinds import KINDS
-from mcparr.kinds.threadfin import REQUESTS, SENTENCES, THREADFIN, URL_NOTE, Finding
+from mcparr.kinds.threadfin import (
+    LOGIN,
+    REQUESTS,
+    SENTENCES,
+    THREADFIN,
+    URL_NOTE,
+    Finding,
+    Status,
+)
 from mcparr.outbound.client import ServiceClient, ServiceError
+from mcparr.outbound.login import LoginGate
 from mcparr.outbound.rules import RequestNotAllowed, build_request
 from mcparr.tools.registry import ToolError
 from mcparr.web.instances import kind_views
@@ -650,25 +659,102 @@ async def test_a_login_that_fails_otherwise_is_an_error_and_nothing_is_stored() 
         {"status": False},
         {"status": True, "token": "has space and \n"},
         {"status": True, "token": 7},
-        [],
     ],
 )
 async def test_an_odd_login_answer_gives_no_token_and_is_not_a_rejection(login: Any) -> None:
     refused = {"status": False, "err": "Login incorrect"}
     context = context_for(sign_in_answers(login=login, status=refused))
     output = await run(context)
-    assert output.model_dump()["api"] == "refused"
+    assert output.model_dump()["api"] == "refused_signed_in"
     assert not context.rejected
     assert bodies(context)[-1] == {"cmd": "status"}
 
 
-async def test_a_login_answer_that_is_not_json_gives_no_token() -> None:
-    def login(_: dict[str, Any]) -> httpx.Response:
-        return httpx.Response(200, text="<html>Login</html>")
+@pytest.mark.parametrize("login", [httpx.Response(200, text="<html>Login</html>"), None, "list"])
+async def test_a_login_answer_that_is_not_json_stores_and_clears_nothing(login: Any) -> None:
+    reply: list[Any] | None = [] if login == "list" else None
 
-    context = context_for(sign_in_answers(login=login, status={"status": False, "err": "x"}))
-    assert (await run(context)).model_dump()["api"] == "refused"
-    assert bodies(context)[-1] == {"cmd": "status"}
+    def answer(_: dict[str, Any]) -> httpx.Response:
+        if reply is not None:
+            return httpx.Response(200, json=reply)
+        return login or httpx.Response(200, content=b"\xff\xfe")
+
+    context = context_for(sign_in_answers(login=answer))
+    output = await run(context)
+    data = output.model_dump()
+    assert (data["api"], data["finding"]) == ("sign_in_unexpected", "counts_unknown")
+    assert data["version"] == "1.2.40"
+    assert not context.rejected
+    assert bodies(context) == [{"cmd": "login", **SIGN_IN}]  # no status without a login
+
+
+async def test_a_login_with_an_unexpected_answer_does_not_clear_earlier_rejections() -> None:
+    cleared: list[bool] = []
+    stored: list[bool] = []
+    gate = LoginGate(
+        form=LOGIN,
+        credentials=SIGN_IN,
+        is_rejected=lambda: False,
+        record_rejection=lambda: stored.append(True),
+        on_success=lambda: cleared.append(True),
+    )
+    html = httpx.Response(200, text="<html>Login</html>")
+    client = ServiceClient(
+        "main",
+        BASE_URL,
+        THREADFIN.narrowed(("api_status",)),
+        transport=httpx.MockTransport(lambda _: html),
+        login=gate,
+    )
+    with pytest.raises(ServiceError, match="unexpected login answer"):
+        await client.send("api_status")
+    assert (cleared, stored) == ([], [])
+
+
+@pytest.mark.parametrize("code", [401, 403])
+async def test_a_proxys_refusal_of_the_login_is_not_a_rejection(code: int) -> None:
+    context = context_for(sign_in_answers(login=lambda _: httpx.Response(code, text="no")))
+    for _ in range(2):
+        output = await run(context)
+        data = output.model_dump()
+        assert (data["api"], data["finding"]) == ("blocked", "counts_unknown")
+        assert (data["version"], data["tuner_setting"]) == ("1.2.40", 2)
+        assert "something in front of Threadfin" in output.text()
+    assert not context.rejected
+    # Nothing was withheld: the login was tried again, and the status command never went out.
+    assert bodies(context) == [{"cmd": "login", **SIGN_IN}] * 2
+
+
+@pytest.mark.parametrize("code", [401, 403])
+async def test_a_proxys_refusal_of_the_status_command_is_blocked_not_refused(code: int) -> None:
+    status = {"/api/": lambda _: httpx.Response(code, text="no")}
+    output, _ = await call(THREADFIN, "threadfin_status", {**answers(), **status}, credentials={})
+    assert output.model_dump()["api"] == "blocked"
+
+    def api_answer(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content)["cmd"] == "login":
+            return httpx.Response(200, json={"status": True, "token": TOKEN})
+        return httpx.Response(code)
+
+    context = context_for({**answers(), "/api/": api_answer})
+    after = await run(context)
+    assert after.model_dump()["api"] == "blocked"
+    assert not context.rejected
+
+
+async def test_a_refusal_after_a_sign_in_says_so_and_does_not_ask_for_a_user() -> None:
+    refused = {"status": False, "err": "Login incorrect"}
+    context = context_for(sign_in_answers(login={"status": True}, status=refused))
+    output = await run(context)
+    assert output.model_dump()["api"] == "refused_signed_in"
+    assert "accepted" in output.text()
+    assert "add a Threadfin user" not in output.text()
+
+
+def test_no_text_calls_the_xepg_count_mapped() -> None:
+    texts = [*SENTENCES.values(), type(Status).__name__]
+    texts.append(Status.model_fields["xepg_channels"].description or "")
+    assert not [t for t in texts if "mapped" in t]
 
 
 async def test_without_a_user_the_refused_text_says_where_to_add_one() -> None:

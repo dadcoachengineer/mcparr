@@ -4,7 +4,9 @@ Threadfin (MIT; ``src/webserver.go``, ``src/hdhr.go``, ``src/struct-hdhr.go``,
 ``src/struct-webserver.go``, ``src/system.go``, ``src/data.go``, ``src/xepg.go``, ``src/m3u.go``
 and ``src/buffer.go``, read 2026-12-22 at commit 6b9c0cc, version 1.2.40) is an M3U proxy
 that shows IPTV playlists to a media server as an HDHomeRun tuner. It has no API key. Three
-requests are on the list. None makes Threadfin fetch a playlist or a guide or write a file:
+requests are on the list. None makes Threadfin fetch a playlist or a guide, and none writes a
+file of its own, except that a login by a user whose record has no entry for the API right makes
+it write that record (``checkAuthorizationLevel``, ``WriteUserData``):
 
 - ``GET /discover.json`` (``Index`` and ``getDiscover``): the version and ``TunerCount``, which is
   the global Tuner setting: a playlist whose buffer is ``threadfin``, ``ffmpeg`` or ``vlc`` has a
@@ -20,10 +22,11 @@ requests are on the list. None makes Threadfin fetch a playlist or a guide or wr
   download playlists and guides, so the rule pins the body to ``status``. With "authentication for
   the API" on, Threadfin wants a login first: an instance may have a user name and a password,
   and MCParr then sends ``{"cmd":"login",...}`` and the status command with the token, and no
-  other command. The token is kept in memory for the call (each answer replaces it, and it lives
-  60 minutes). A wrong login answers 200 with ``status`` false and ``User authentication
-  failed``, a user without the API right ``No authorization``, and a login while the API sign-in
-  is off ``status`` true and no token (``API``, ``checkAuthorizationLevel``, ``createError``).
+  other command. The token is kept in memory for the call (each answer replaces it, and the last
+  one, unused, stays valid in Threadfin for 60 minutes). A wrong login answers 200 with ``status``
+  false and ``User authentication failed``, a user without the API right ``No authorization``,
+  and a login while the API sign-in is off ``status`` true and no token
+  (``API``, ``checkAuthorizationLevel``, ``createError``).
 
 ``Index`` and ``API`` call ``setGlobalDomain(r.Host)`` on each request, unless Threadfin's own
 domain setting (``HttpThreadfinDomain``) is set. That is in memory, but a rebuild Threadfin starts
@@ -76,7 +79,7 @@ from mcparr.kinds.common import (
 )
 from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import LoginWithheld, Response, ServiceClient, ServiceError
-from mcparr.outbound.login import LoginForm, LoginRejected
+from mcparr.outbound.login import LoginAnswerUnexpected, LoginForm, LoginRejected
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.tools.registry import ToolContext, ToolError, ToolOutput, ToolSpec
 
@@ -87,6 +90,9 @@ KIND: Final = "threadfin"
 APP_NAME: Final = "threadfin"
 # ``httpStatusError(w, r, 423)`` when ``Settings.API`` is false.
 API_OFF: Final = 423
+# Threadfin never answers these on /api/, so they come from something in front of it.
+IN_FRONT: Final = frozenset({401, 403})
+UNEXPECTED_LOGIN: Final = "unexpected login answer"
 SOURCES: Final = frozenset({"PMS", "XEPG"})
 # More than any playlist has: Threadfin's own counts are lengths of lists in memory.
 MAX_COUNT: Final = 10_000_000
@@ -152,9 +158,9 @@ def _session(response: Response) -> str | None:
     try:
         data = json.loads(response.content)
     except (UnicodeDecodeError, ValueError, RecursionError):
-        return None
+        raise LoginAnswerUnexpected from None
     if not isinstance(data, dict):
-        return None
+        raise LoginAnswerUnexpected
     if data.get("status") is False:
         error = data.get("err")
         if error == _WRONG_LOGIN:
@@ -171,6 +177,9 @@ LOGIN: Final = LoginForm(
     fields=lambda c: {"username": c["username"], "password": c["password"]},
     session=_session,
     parts=frozenset({"username", "password"}),
+    # Threadfin never answers 401 on /api/ (a refusal is a 200 with status false), so a 401 is from
+    # something in front of it, which did not judge the credential: not a rejection.
+    rejected_statuses=frozenset(),
     rules=frozenset({"api_status"}),
     body_key="token",
 )
@@ -204,6 +213,9 @@ class Api(StrEnum):
     read = "read"
     off = "off"
     refused = "refused"
+    refused_signed_in = "refused_signed_in"
+    blocked = "blocked"
+    sign_in_unexpected = "sign_in_unexpected"
     sign_in_rejected = "sign_in_rejected"
     no_api_right = "no_api_right"
 
@@ -229,7 +241,7 @@ SENTENCES: Final[dict[Finding, str]] = {
     Finding.all_filtered_out: "Its playlists hold streams but none passes its filters (Threadfin "
     "wants a filter for more than 480 streams).",
     Finding.no_xepg_channel: "Its guide source is XEPG and streams pass its filters, but no "
-    "channel is enabled and mapped, so the media server is given none.",
+    "channel is enabled, so the media server is given none.",
     Finding.nothing_seen: "Nothing wrong is seen in these counts. They do not show a playlist's "
     "age, the guide, a stream that fails to open, or who is watching.",
 }
@@ -239,6 +251,12 @@ NOTES: Final[dict[Api, str]] = {
     Api.off: "its API is off: turn it on in Threadfin's settings to show the counts",
     Api.refused: "its API wanted a sign-in or did not answer as expected: add a Threadfin user "
     "with the API right to the instance's user name and password",
+    Api.refused_signed_in: "its API refused the status command after the instance's sign-in was "
+    "accepted: check that the user has the API right and that Threadfin's API settings are on",
+    Api.blocked: "something in front of Threadfin (a proxy or a login page) refused the request; "
+    "no credential was judged or stored",
+    Api.sign_in_unexpected: "Threadfin's answer to the sign-in was not one it gives (something "
+    "in front of it may have answered); nothing was stored",
     Api.sign_in_rejected: "its user name or password was refused, and is not sent again until "
     "changed or retried from the instance's Test",
     Api.no_api_right: "the instance's Threadfin user lacks the API right",
@@ -262,7 +280,11 @@ class Status(ToolOutput):
         "refused: its API wanted a sign-in (add a user name and password to the instance), "
         "refused the command or did not answer in JSON; sign_in_rejected: its user name or "
         "password was refused, and MCParr will not send it again until it is changed or retried "
-        "from the instance's Test; no_api_right: the user lacks Threadfin's API right"
+        "from the instance's Test; no_api_right: the user lacks Threadfin's API right; "
+        "refused_signed_in: the sign-in was accepted but the status command was refused; "
+        "blocked: something in front of Threadfin answered 401 or 403, which Threadfin never "
+        "does on its API, so no credential was judged; sign_in_unexpected: the answer to the "
+        "sign-in was not one Threadfin gives"
     )
     playlist_streams: int | None = Field(
         description="Streams in all its playlists (None unless api is read). 0 means no playlist "
@@ -274,8 +296,8 @@ class Status(ToolOutput):
     )
     guide_source: str | None = Field(description="Its guide source: PMS (the default) or XEPG")
     xepg_channels: int | None = Field(
-        description="With guide source XEPG only: channels enabled, not hidden and mapped to its "
-        "guide, which are what the media server is given. None for any other source, where "
+        description="With guide source XEPG only: channels that are on and not hidden, which are "
+        "what the media server is given. None for any other source, where "
         "Threadfin does not keep this count current"
     )
     finding: Finding = Field(
@@ -337,6 +359,10 @@ async def _api(client: ServiceClient) -> tuple[Api, dict[str, object]]:
     except ServiceError as error:
         if error.status == API_OFF:
             return Api.off, {}
+        if error.status in IN_FRONT:
+            return Api.blocked, {}
+        if error.reason == UNEXPECTED_LOGIN:
+            return Api.sign_in_unexpected, {}
         if error.reason == WRONG_LOGIN_REASON:
             return Api.sign_in_rejected, {}
         if error.reason == NO_RIGHT_REASON:
@@ -345,7 +371,7 @@ async def _api(client: ServiceClient) -> tuple[Api, dict[str, object]]:
     except ToolError:
         return Api.refused, {}
     if flag(data.get("status")) is not True or "version.threadfin" not in data:
-        return Api.refused, {}
+        return (Api.refused_signed_in if client.signed_in else Api.refused), {}
     return Api.read, data
 
 

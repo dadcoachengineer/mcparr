@@ -744,3 +744,24 @@ test("the kind picker filters as you type, and Enter picks the only match", asyn
   await find.press("Enter");
   await expect(page.getByRole("dialog", { name: "Add Fake Plex" })).toBeVisible();
 });
+
+test("a kind's note about its address shows under the URL field", async ({ page }) => {
+  const fake = new FakeInstances();
+  const note = "Use the address your media server uses for this app";
+  fake.moreKinds = [
+    { ...KIND, name: "fakeplex", title: "Fake Plex", group: "Media", group_rank: 2, url_note: note },
+    { ...KIND, name: "fakebook", title: "Fake Books", group: "Books", group_rank: 3 },
+  ];
+  await open(page, fake);
+  await page.getByRole("button", { name: "Add instance" }).click();
+  await page.getByRole("dialog", { name: "Add instance" }).getByRole("button", { name: "Fake Plex" }).click();
+  const editor = page.getByRole("dialog", { name: "Add Fake Plex" });
+  await expect(editor.getByText(note)).toBeVisible();
+  // It is inside the URL field's label, so the field is read with it.
+  await expect(editor.locator("label", { hasText: "URL" }).getByText(note)).toBeVisible();
+  await editor.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Add instance" }).click();
+  await page.getByRole("dialog", { name: "Add instance" }).getByRole("button", { name: "Fake Books" }).click();
+  await expect(page.getByRole("dialog", { name: "Add Fake Books" })).toBeVisible();
+  await expect(page.getByText(note)).toHaveCount(0);
+});

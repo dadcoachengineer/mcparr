@@ -36,6 +36,11 @@ class LoginRejected(Exception):
         self.reason = reason
 
 
+class LoginAnswerUnexpected(Exception):
+    """The answer to a login is not one the service gives: neither a login nor a refusal, so
+    nothing is stored and no earlier rejection is cleared."""
+
+
 @dataclass(frozen=True)
 class LoginForm:
     """How a kind logs in.
@@ -43,9 +48,10 @@ class LoginForm:
     ``rule`` names the login request on the kind's request list. ``fields`` gives its form fields
     from the instance's credential. ``session`` reads a successful answer: the ``Cookie`` header
     value to send with every read (or None if the service sent no session), or raises
-    :class:`LoginRejected` if the answer refuses the credential. A refusal by HTTP status is given
-    by ``rejected_statuses``. ``parts`` are the credential parts the login sends: a credential
-    without them (qBittorrent's API key) is sent another way, and no login is made.
+    :class:`LoginRejected` if the answer refuses the credential, or :class:`LoginAnswerUnexpected`
+    if it is neither. A refusal by HTTP status is given by ``rejected_statuses``. ``parts`` are the
+    credential parts the login sends: a credential without them (qBittorrent's API key) is sent
+    another way, and no login is made.
 
     ``rules``, if given, are the only requests that log in first: a read of another rule is sent
     without one, so its answer is still had when the login fails. ``body_key``, if given, says that

@@ -20,7 +20,7 @@ import anyio
 import httpx
 
 from mcparr.outbound.jsonarray import ArrayReader, NotAnArray
-from mcparr.outbound.login import LoginGate, LoginRejected
+from mcparr.outbound.login import LoginAnswerUnexpected, LoginGate, LoginRejected
 from mcparr.outbound.rules import (
     ArgValue,
     RequestList,
@@ -229,6 +229,11 @@ class ServiceClient:
         # A token from the login, in memory only, for a kind whose login gives one (Threadfin).
         self._token: str | None = None
 
+    @property
+    def signed_in(self) -> bool:
+        """Whether a login of this client was accepted."""
+        return self._logged_in
+
     async def aclose(self) -> None:
         await self._client.aclose()
 
@@ -384,6 +389,8 @@ class ServiceClient:
                 cookie = gate.form.session(answer)
             except LoginRejected as refusal:
                 rejected, reason = True, refusal.reason
+            except LoginAnswerUnexpected:
+                raise ServiceError(self.kind, self.instance, "unexpected login answer") from None
         if rejected:
             # The service has counted a failed login: store it whatever happens next.
             with anyio.CancelScope(shield=True):
