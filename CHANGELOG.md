@@ -9,7 +9,9 @@ heading to the next, as the notes of that version's GitHub Release.
   kinds of value its results show (`address`, `email`, `user_name`, `irc_nick`, `file_path`,
   `tracker_name`, `display_name`; never a credential). An entry that can't be read masks the kind,
   or is ignored, and is one line in the application log. The masker will use it in a later
-  release ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
+  release ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)). An older MCParr refuses
+  a `config.yaml` that has a `masking` section (it does not know the key), so take the section out
+  before going back to an older release.
 - **A session cookie or a bearer token in an error no longer hides the whole text:** in an Uptime
   Kuma monitor name or a torrent name, a text with a cookie such as `sid_1=abc123`, or a bearer
   value glued to an address, was hidden whole. Now only the words that carry it are `[REDACTED]`

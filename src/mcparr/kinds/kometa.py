@@ -439,5 +439,13 @@ KOMETA: Final = ServiceKind(
     probe=None,
     tools=TOOLS,
     paths=paths,
-    values=frozenset({ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME}),
+    values=frozenset(
+        {
+            ValueKind.ADDRESS,
+            ValueKind.EMAIL,
+            ValueKind.USER_NAME,
+            ValueKind.FILE_PATH,
+            ValueKind.TRACKER_NAME,
+        }
+    ),
 )

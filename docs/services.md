@@ -73,19 +73,25 @@ and `display_name` are shown, and a credential is never shown. The rule for a ki
   also a credential anywhere is masked whatever a setting says.
 - `irc_nick`: autobrr, whose connection errors can hold the IRC values it read (nicks, NickServ
   account, proxy user, invite bot).
-- `file_path`, `tracker_name`, `display_name`: only a service that returns a field of that kind.
+- `file_path`, `tracker_name`, `display_name`, `irc_nick`: **a kind is listed wherever the
+  service's results can hold it**, in a field or in text the app wrote (health and queue messages,
+  log lines, error text). Where a kind appears only in free text, the setting reaches it once
+  MCParr can find it there: `file_path` by its shape (step 4b), the others where the adapter
+  returns the field or declares the value. It is best effort.
 
 | Service | Kinds beyond `address`, `email`, `user_name` | Where it comes from |
 |---|---|---|
-| Sonarr, Radarr, Prowlarr | `tracker_name` | the queue's indexer, an indexer's name |
+| Sonarr, Radarr, Prowlarr | `file_path`, `tracker_name` | health and queue messages (a missing root folder), the queue's indexer, an indexer's name |
 | Bazarr | `file_path` | a health issue's object, a root folder's path |
 | Plex, Tautulli, Seerr | `display_name` | a session's, play's or request's user, by display name |
 | qBittorrent | `tracker_name` | a tracker's host |
 | autobrr | `irc_nick`, `tracker_name` | errors that hold IRC values; channel, network and indexer names |
-| Tdarr | `file_path` | a file's name, cut from its path |
+| Tdarr | `file_path` | a file's name, cut from its path; report lines |
 | Calibre-Web | `file_path` | an ingest file's path inside the ingest folder |
-| Docker | `file_path` | a mount's destination |
-| qBit Manage, Maintainerr, Kometa, Recyclarr, Uptime Kuma, ReadMeABook, OpenAudible | none | free text only; no field is a path, a name or a tracker |
+| Docker | `irc_nick`, `file_path`, `tracker_name`, `display_name` | a mount's destination; container logs, which can hold any of them |
+| Kometa, Recyclarr | `file_path`, `tracker_name` | log lines, which can hold a path or an indexer named in an app's error |
+| OpenAudible | `file_path` | status and log text |
+| qBit Manage, Maintainerr, Uptime Kuma, ReadMeABook | none | titles and names only; no field is a path, a name or a tracker |
 | FlareSolverr, MouseHole, Shelfmark | no kinds at all | no free text |
 
 Only Uptime Kuma and qBittorrent are on the shared masker so far, so only they take a setting.

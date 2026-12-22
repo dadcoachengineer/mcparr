@@ -711,7 +711,15 @@ TOOLS: Final = (
 
 DOCKER: Final = ServiceKind(
     values=frozenset(
-        {ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME, ValueKind.FILE_PATH}
+        {
+            ValueKind.ADDRESS,
+            ValueKind.EMAIL,
+            ValueKind.USER_NAME,
+            ValueKind.IRC_NICK,
+            ValueKind.FILE_PATH,
+            ValueKind.TRACKER_NAME,
+            ValueKind.DISPLAY_NAME,
+        }
     ),
     schema=SCHEMA,
     request_list=REQUESTS,
