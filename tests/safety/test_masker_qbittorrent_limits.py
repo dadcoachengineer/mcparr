@@ -19,6 +19,7 @@ from mcparr.kinds import kuma as km
 from mcparr.kinds import qbittorrent as qb
 from mcparr.kinds.common import check_cancelled, masking
 from mcparr.kinds.kuma import KUMA
+from mcparr.safety import masker
 from mcparr.safety.masker import Category, Literal
 from safety.test_masker_qbittorrent import _N, _torrent
 
@@ -210,9 +211,9 @@ def test_the_check_is_between_urls_and_between_names(monkeypatch: pytest.MonkeyP
     calls.clear()
     monkeypatch.setattr(qb, "check_cancelled", stop_after(10**9))
     qb._project(listed, 10)
-    assert len(calls) == 10 + 10  # 10 URLs, 10 names
+    assert len(calls) == 10 + 10 + 1  # 10 URLs, 10 names, and the end
     calls.clear()
-    monkeypatch.setattr(qb, "check_cancelled", stop_after(13))
+    monkeypatch.setattr(qb, "check_cancelled", stop_after(14))
     with pytest.raises(Stop):  # after the URLs, in the middle of the names
         qb._project(listed, 10)
 
@@ -227,3 +228,173 @@ def test_kuma_checks_between_monitors_and_urls(monkeypatch: pytest.MonkeyPatch) 
     samples = km._samples(body)
     assert len(km._monitors(samples)) == 3
     assert len(calls) >= 6
+
+
+# --- the clock ----------------------------------------------------------------------------------
+
+
+class Clock:
+    """What ``qb._now`` reads: ``now``, moved by the test, and by ``tick`` at each read."""
+
+    def __init__(self, tick: float = 0.0) -> None:
+        self.now = 0.0
+        self.tick = tick
+
+    def __call__(self) -> float:
+        self.now += self.tick
+        return self.now
+
+    def late(self) -> None:
+        self.now += qb.DEADLINE + 1
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    found = Clock()
+    monkeypatch.setattr(qb, "_now", found)
+    return found
+
+
+def _library_of_urls(count: int) -> list[dict[str, Any]]:
+    return [_torrent(f"T{i}", tracker=f"https://h.example.org/{i}") for i in range(count)]
+
+
+def _all_hidden(projected: list[Any]) -> bool:
+    return bool(projected) and all(
+        t.name == HIDDEN and t.tracker is not None and "[REDACTED]" in t.tracker for t in projected
+    )
+
+
+def test_a_normal_answer_does_not_expire(clock: Clock) -> None:
+    projected, note = qb._project(_library_of_urls(5), 5)
+    assert note is None
+    assert [t.name for t in projected] == [f"{_N}T{i}<</>>" for i in range(5)]
+
+
+def test_time_up_while_reading_hides_everything_and_builds_nothing(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def literals(url: str, *args: Any, **kwargs: Any) -> Iterator[Literal]:
+        clock.late()  # the first URL's read takes the time
+        yield Literal("secret-value-1", Category.CREDENTIAL)
+
+    def built(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("the masker was built")
+
+    monkeypatch.setattr(qb, "url_literals", literals)
+    monkeypatch.setattr(masker.Declared, "masker", built)
+    projected, note = qb._project(_library_of_urls(4), 4)
+    assert note is not None
+    assert "10 seconds" in note
+    assert _all_hidden(projected)
+
+
+def test_time_up_in_the_build_hides_everything_and_masks_no_name(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = masker.Declared.masker
+
+    def slow(self: masker.Declared, *args: Any) -> Any:
+        clock.late()  # the build takes the time
+        return real(self, *args)
+
+    masked: list[bool] = []
+    real_torrent = qb._torrent
+
+    def torrent(item: Any, declared: Any) -> Any:
+        masked.append(declared is not None)
+        return real_torrent(item, declared)
+
+    monkeypatch.setattr(masker.Declared, "masker", slow)
+    monkeypatch.setattr(qb, "_torrent", torrent)
+    projected, note = qb._project(_with_values(3), 3)
+    assert note is not None
+    assert not any(masked)
+    assert _all_hidden(projected)
+
+
+def test_time_up_between_names_hides_everything_including_the_names_masked(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    masked: list[bool] = []
+    real_torrent = qb._torrent
+
+    def torrent(item: Any, declared: Any) -> Any:
+        masked.append(declared is not None)
+        if len(masked) == 1:
+            clock.late()  # the first name takes the time
+        return real_torrent(item, declared)
+
+    monkeypatch.setattr(qb, "_torrent", torrent)
+    projected, note = qb._project(_with_values(4), 4)
+    assert note is not None
+    assert masked[:2] == [True, False]  # one masked, the rest not: and all hidden after
+    assert _all_hidden(projected)
+
+
+def test_time_up_after_the_last_name_hides_everything(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_torrent = qb._torrent
+    seen = 0
+
+    def torrent(item: Any, declared: Any) -> Any:
+        nonlocal seen
+        seen += 1
+        if seen == 3:
+            clock.late()
+        return real_torrent(item, declared)
+
+    monkeypatch.setattr(qb, "_torrent", torrent)
+    projected, note = qb._project(_with_values(3), 3)
+    assert note is not None
+    assert _all_hidden(projected)
+
+
+def _with_values(count: int) -> list[dict[str, Any]]:
+    return [
+        _torrent(f"T{i}", tracker="https://h.example.org/announce?passkey=" + "k1" * 12)
+        for i in range(count)
+    ]
+
+
+def test_the_shape_of_nested_values_and_near_misses_hides_on_a_ticking_clock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Values ``a*n + "1"`` for many n, and names of near misses: at a small size and, with every
+    read of the clock a few seconds, the time is up and nothing is masked."""
+    values = [c * n + "1" for n in range(8, 40) for c in "abc"]
+    urls = {f"https://h.example.org/{i}": v for i, v in enumerate(values)}
+    monkeypatch.setattr(
+        qb, "url_literals", lambda url, *a, **k: iter([Literal(urls[url], Category.CREDENTIAL)])
+    )
+    names = ["a" * 30 + "2" + "b" * 30 + "2"] * 20
+    listed = [_torrent(n, tracker=u) for n, u in zip(names, urls, strict=False)]
+    projected, note = qb._project(listed, 20)
+    assert note is None  # the real clock: it fits, and the names are masked
+    monkeypatch.setattr(qb, "_now", Clock(tick=qb.DEADLINE / 6))
+    projected, note = qb._project(listed, 20)
+    assert note is not None
+    assert _all_hidden(projected)
+
+
+def test_one_long_name_of_one_letter_hides_on_a_ticking_clock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    values = ["a" * n + "1" for n in range(8, 40)]
+    urls = {f"https://h.example.org/{i}": v for i, v in enumerate(values)}
+    monkeypatch.setattr(
+        qb, "url_literals", lambda url, *a, **k: iter([Literal(urls[url], Category.CREDENTIAL)])
+    )
+    listed = [_torrent("a" * qb.MAX_NAME, tracker=next(iter(urls)))]
+    assert qb._project(listed, 1)[1] is None
+    monkeypatch.setattr(qb, "_now", Clock(tick=qb.DEADLINE / 2))
+    projected, note = qb._project(listed, 1)
+    assert note is not None
+    assert _all_hidden(projected)
+
+
+def test_the_reader_stops_at_the_cost_a_single_read_may_take() -> None:
+    """With no cost limit, a single URL takes minutes: it bounds the longest step of reading,
+    which the clock can not interrupt."""
+    assert qb.MAX_SCAN <= 3_000_000_000

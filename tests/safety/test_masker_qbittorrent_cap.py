@@ -338,37 +338,25 @@ def _named(length: int, count: int, **extra: Any) -> list[dict[str, Any]]:
     return [_torrent(f"{i:05d}" + "n" * (length - 5), **extra) for i in range(count)]
 
 
-def test_the_text_of_the_names_is_counted_before_any_masking(
+def test_a_name_or_category_over_the_longest_hides_everything_before_any_masking(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    longest = qb.MAX_NAME
+    for field in ("name", "category"):
+        fits = [{**t, field: "n" * longest} for t in _named(10, 3)]
+        assert qb._project(fits, 3)[1] is None
+        # One that is not shown is not counted.
+        assert qb._project([*fits, {**fits[0], field: "n" * (longest + 1)}], 3)[1] is None
+
     def never(*args: Any, **kwargs: Any) -> Any:
-        raise AssertionError("masking began")
+        raise AssertionError("declaring began")
 
-    monkeypatch.setattr(qb, "MAX_TEXT", 1000)
     monkeypatch.setattr(qb, "_declared", never)
-    over = _named(501, 2)  # 1,002 characters with the categories
-    over = [{**t, "category": ""} for t in over]
-    projected, note = qb._project(over, 50)
-    assert note is not None
-    assert [t.name for t in projected] == [f"{_N}{_HIDDEN}"] * 2
-    # A name that is not shown is not counted, and a category is.
-    monkeypatch.undo()
-    monkeypatch.setattr(qb, "MAX_TEXT", 1000)
-    under = [*_named(500, 2), *_named(100_000, 1)]
-    under = [{**t, "category": ""} for t in under]
-    assert qb._project(under, 2)[1] is None
-    withcat = [{**t, "category": "c"} for t in under[:2]]
-    assert qb._project(withcat, 2)[1] is not None
-
-
-def test_the_names_of_a_large_answer_are_hidden_before_they_are_masked() -> None:
-    # 500 names of 30,000 characters with the values of an answer to mask: the cost of masking each
-    # grows with the values, so it is refused at the names.
-    listed = [_torrent("x" * 30_000, tracker=f"https://h/?token={i:010d}") for i in range(500)]
-    started = time.perf_counter()
-    _, note = qb._project(listed, 500)
-    assert note is not None
-    assert time.perf_counter() - started < 1.0
+    for field in ("name", "category"):
+        over = [*_named(10, 2), {**_named(10, 1)[0], field: "n" * (longest + 1)}]
+        projected, note = qb._project(over, 3)
+        assert note is not None
+        assert [t.name for t in projected] == [f"{_N}{_HIDDEN}"] * 3
 
 
 def test_the_real_scan_budget_hides_the_names_of_a_crafted_url() -> None:

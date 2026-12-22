@@ -47,10 +47,11 @@ cancelled. One call declares at most :data:`MAX_DECLARED` values, of :data:`MAX_
 in all, :data:`MAX_VALUE` in one, of which at most :data:`MAX_ORDINARY` are punctuation and
 :data:`MAX_DEAR` are others that are not plain; it reads URLs of at most
 :data:`mcparr.safety.urls.MAX_URL` and at most :data:`MAX_SCAN` in cost
-(:class:`mcparr.safety.urls.Budget`), and masks names and categories of at most :data:`MAX_TEXT`
-characters. Past any, no name can be masked with every value, and one masked with only some would
-show the rest, so every torrent's name, category and tracker host in that call is the redaction
-marker alone, and the result says why (``note``). States, sizes and times are shown as before.
+(:class:`mcparr.safety.urls.Budget`); a name or category is at most :data:`MAX_NAME` characters;
+and it works at most :data:`DEADLINE` seconds. Past any, no name can be masked with every value,
+and one masked with only some would show the rest, so every torrent's name, category and tracker
+host in that call is the redaction marker alone, and the result says why (``note``). States,
+sizes and times are shown as before.
 """
 
 from __future__ import annotations
@@ -58,8 +59,10 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import math
 import re
 import secrets
+import time
 from collections.abc import Iterable, Iterator, Mapping
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -95,6 +98,7 @@ from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.login import LoginForm, LoginRejected
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety import masker
+from mcparr.safety.redact import current_held
 from mcparr.safety.urls import Budget, OverBudget, readings, url_literals
 from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput, ToolSpec
 
@@ -381,11 +385,18 @@ MAX_VALUE: Final = 512  # characters in one
 # of 20,000), and 500 of the second.
 MAX_ORDINARY: Final = 25_000
 MAX_DEAR: Final = 500
-# The most one read of the answer's URLs costs (see :class:`mcparr.safety.urls.Budget`), and the
-# most characters in the names and categories of the torrents shown: a long name is long work,
-# whatever is declared. A real answer of 500 torrents has about 50,000.
+# The most one read of the answer's URLs costs (see :class:`mcparr.safety.urls.Budget`): one URL
+# read can take minutes without it (measured), and the clock below can not stop one in the middle.
+# At this, the longest took 1.0 second.
 MAX_SCAN: Final = 3_000_000_000
-MAX_TEXT: Final = 500_000
+# The longest one call works at declaring and masking, from the thread's start. A thread can not
+# be stopped, so the work checks the clock where it checks for a cancelled call (between URLs,
+# after the masker is built and between names), and no step between two checks runs long: reading
+# a URL (:data:`MAX_SCAN`), building the masker (the limits above) and masking one name, which is
+# at most MAX_NAME characters (a file name is at most 255 bytes). Measured at the worst answers:
+# the build under 5 seconds, a name under half a second.
+DEADLINE: Final = 10.0  # seconds
+MAX_NAME: Final = 1_000  # characters in one name or category
 POOL: Final = anyio.CapacityLimiter(2)  # the threads that declare and mask (#352)
 
 _NOT_CHEAP: Final = re.compile(r"[^A-Za-z0-9._-]")
@@ -394,13 +405,29 @@ _DEAR: Final = re.compile(r"[^\x20-\x7e]|[\"'<>&]")
 _OVER: Final = (
     "Every torrent name, category and tracker host is hidden: the answer holds more than MCParr "
     "can mask in one call (over {cap} tracker values, or values, names or URLs too long or too "
-    "costly to read), and a name masked with only some of them could show the rest. A smaller "
-    "limit or a category may avoid this."
+    "costly to read, or more than {seconds} seconds of work, which a busy machine reaches "
+    "sooner), and a name masked with only some of them could show the rest. A smaller limit or "
+    "a category may avoid this."
 )
 
 
+class _Late(Exception):
+    """The call's time (:data:`DEADLINE`) is up."""
+
+
+def _now() -> float:
+    return time.monotonic()
+
+
+def _check(deadline: float) -> None:
+    """Stop if the call was cancelled, or its time is up."""
+    check_cancelled()
+    if _now() > deadline:
+        raise _Late
+
+
 def _declared(
-    listed: Iterable[Any], cap: int, *, scan: int | None = None
+    listed: Iterable[Any], cap: int, *, scan: int | None = None, deadline: float = math.inf
 ) -> masker.Declared | None:
     """The sensitive values of every tracker URL of every torrent in the answer, the one read
     past the limit too: each distinct URL is read once (#333). None once the values pass any of
@@ -420,7 +447,7 @@ def _declared(
                 if url in read:
                     continue
                 read.add(url)
-                check_cancelled()
+                _check(deadline)
                 for literal in url_literals(url, passkeys=True, budget=budget):
                     if literal in found:
                         continue
@@ -436,7 +463,7 @@ def _declared(
                         ordinary -= not_cheap - very
                     if len(found) > cap or min(chars, ordinary, dear) < 0:
                         return None
-    except OverBudget:
+    except (OverBudget, _Late):
         return None
     return masker.Declared(tuple(sorted(found, key=lambda lit: (lit.value, lit.category))))
 
@@ -469,20 +496,31 @@ def _text(field: str, value: object, declared: masker.Declared | None) -> str | 
 def _project(listed: list[Any], limit: int) -> tuple[list[Torrent], str | None]:
     """The torrents shown, and the note if they are hidden. Runs in a worker thread: the declaring
     and the masking are CPU work that no other request waits for (#352)."""
+    deadline = _now() + DEADLINE
     shown_items = [i for i in listed[:limit] if isinstance(i, dict)]
-    # Counted before any masking starts: past it nothing is declared, and every text is hidden.
-    long = sum(
-        len(v)
+    declared: masker.Declared | None = None
+    if not any(
+        isinstance(v, str) and len(v) > MAX_NAME
         for i in shown_items
         for v in (i.get("name"), i.get("category"))
-        if isinstance(v, str)
-    )
-    declared = None if long > MAX_TEXT else _declared(listed, MAX_DECLARED)
-    shown = []
-    for i in shown_items:
-        check_cancelled()
-        shown.append(_torrent(i, declared))
-    return shown, _OVER.format(cap=f"{MAX_DECLARED:,}") if declared is None else None
+    ):
+        declared = _declared(listed, MAX_DECLARED, deadline=deadline)
+    shown: list[Torrent] = []
+    if declared is not None:
+        try:
+            # The build is one step, and the first of the texts would make it: it is made and
+            # timed here.
+            declared.masker(frozenset(), current_held())
+            for i in shown_items:
+                _check(deadline)
+                shown.append(_torrent(i, declared))
+            _check(deadline)
+        except _Late:
+            declared = None
+    if declared is None:
+        shown = [_torrent(i, None) for i in shown_items]
+    note = _OVER.format(cap=f"{MAX_DECLARED:,}", seconds=f"{DEADLINE:g}")
+    return shown, note if declared is None else None
 
 
 async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:

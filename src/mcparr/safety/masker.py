@@ -519,12 +519,15 @@ def _alternatives(forms: Collection[str], key: Callable[[str], str], end: str) -
     return pattern(trie)
 
 
-def _search(forms: Collection[str], key: Callable[[str], str], end: str, flags: int) -> str:
+def _search(
+    forms: Collection[str], key: Callable[[str], str], end: str, flags: int, before: str = ""
+) -> str:
     """:func:`_alternatives`, or, for forms that branch deeper than a pattern can nest, each form
-    in turn, longest first."""
+    in turn, longest first. Tried inside the lookahead (and ``before``) it is compiled in, so that
+    a trie that just fits alone does not fail there, by the depth it is compiled at."""
     try:
         alternatives = _alternatives(forms, key, end)
-        re.compile(alternatives, flags)
+        re.compile(f"(?=({before}{alternatives}))", flags)
     except (RecursionError, re.error, OverflowError):
         ordered = sorted(forms, key=lambda f: (-len(f), f))
         alternatives = "|".join(re.escape(f) + end for f in ordered)
@@ -584,7 +587,9 @@ class _Group:
         if anywhere:
             searches.append(f"(?=({_search(anywhere, key, '', flags)}))")
         if whole:
-            searches.append(f"(?=({_WORD_BEFORE}{_search(whole, key, _WORD_AFTER, flags)}))")
+            searches.append(
+                f"(?=({_WORD_BEFORE}{_search(whole, key, _WORD_AFTER, flags, _WORD_BEFORE)}))"
+            )
         self.searches = tuple(re.compile(search, flags) for search in searches)
 
 
