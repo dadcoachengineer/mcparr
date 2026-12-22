@@ -17,11 +17,14 @@ from masking_judge import FUNCTIONS, Found, Result, cut, plainest
 from masking_partly import ABSENT, partly_fixed
 
 LINES = 25  # causes shown for each section, unless --all
+WORSE_LINES = 80  # for "worse", which no cause may hide behind a cap
 TITLES = {
     "worse": "WORSE (the base hides it, the new code shows it)",
     "slower": "SLOWER (a hostile text of 1 MB takes over twice the base's time)",
     "still": "STILL SHOWS (a planted secret shows in both), by what the texts share",
-    "maybe": "MAYBE WORSE (a character the base hides may show; which one is not certain)",
+    "maybe": (
+        'MAYBE WORSE (the output reads two ways; most are a ":" that could be either of two)'
+    ),
     "unjudged": "NOT JUDGED (the output changed and could not be laid over the text)",
     "hides": "HIDES MORE (ordinary text the base shows, the new code hides)",
 }
@@ -51,30 +54,47 @@ def causes(
     for i in eligible:
         for tag in tags_of(i):
             having[tag] = having.get(tag, 0) | 1 << i
+    # The share of texts that fail is read over the texts of one part alone: a glue or a frame
+    # brings in other parts, and their kinds blur it.
+    alone = 0
+    for i in eligible:
+        if not any(slot in ("glue", "frame") for slot, _ in tags_of(i)):
+            alone |= 1 << i
     failing = 0
     by_index = {f.index: f for f in found}
     for i in by_index:
         failing |= 1 << i
-    candidates: dict[tuple[Tag, ...], int] = {}
-    for i in by_index:
-        tags = sorted(t for t in set(tags_of(i)) if t[0] != "rows")  # not a part of a text
-        for combo in [*combinations(tags, 1), *combinations(tags, 2)]:
-            # A cause named only by an absence (no scheme, nothing between) hides the real one.
-            if combo not in candidates and any(kind not in ABSENT for _, kind in combo):
-                mask = having[combo[0]]
-                for tag in combo[1:]:
-                    mask &= having[tag]
-                candidates[combo] = mask
+
+    def candidates(sizes: tuple[int, ...], left: int) -> dict[tuple[Tag, ...], int]:
+        """The sets of kinds of the texts still left, each with the texts that have them all."""
+        found_combos: dict[tuple[Tag, ...], int] = {}
+        for i in by_index:
+            if not left >> i & 1:
+                continue
+            tags = sorted(t for t in set(tags_of(i)) if t[0] != "rows")  # not a part of a text
+            for combo in [c for n in sizes for c in combinations(tags, n)]:
+                # A cause named only by an absence (no scheme, nothing between) hides the real one.
+                if combo not in found_combos and any(kind not in ABSENT for _, kind in combo):
+                    mask = having[combo[0]]
+                    for tag in combo[1:]:
+                        mask &= having[tag]
+                    found_combos[combo] = mask
+        return found_combos
+
     result: list[Cause] = []
     left = failing
-    for least in (0.7, 0.5):  # widest first among kinds that most of whose texts fail
+    # Widest first among the kinds, then pairs, that most of whose texts fail; three kinds
+    # (a login, an "@" and a family of hosts) only for what no one or two kinds explain.
+    for sizes, least in (((1, 2), 0.7), ((1, 2), 0.5), ((1, 2), 0.35), ((3,), 0.7), ((3,), 0.3)):
+        options = candidates(sizes, left)
         while left:
             best = None
-            for combo, mask in candidates.items():
+            for combo, mask in options.items():
                 fails = mask & failing
                 gain = (fails & left).bit_count()
-                if gain and fails.bit_count() >= least * mask.bit_count():
-                    key = (gain, -len(combo), fails.bit_count() / mask.bit_count())
+                share = (mask & alone & failing).bit_count() / max(1, (mask & alone).bit_count())
+                if gain and share >= least:
+                    key = (gain, -len(combo), share)
                     if best is None or key > best[0]:
                         best = (key, combo, mask)
             if best is None:
@@ -125,10 +145,11 @@ def _section(
         f"{TITLES[name]}: {len(found) + sum(map(len, known.values()))} texts, "
         f"{len(shown) + len(known)} causes"
     ]
-    for cause in shown[: None if show_all else LINES]:
+    cap = WORSE_LINES if name == "worse" else LINES
+    for cause in shown[: None if show_all else cap]:
         lines += _lines(_name(cause.tags), cause)
-    if len(shown) > LINES and not show_all:
-        left = shown[LINES:]
+    if len(shown) > cap and not show_all:
+        left = shown[cap:]
         lines.append(
             f"  ... {len(left)} more causes, {sum(c.covers.bit_count() for c in left)} texts"
             " (--all shows them)"

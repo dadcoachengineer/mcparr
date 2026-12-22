@@ -12,13 +12,18 @@ secret counts as shown by an output that holds it, or, from 6 characters, half o
 from __future__ import annotations
 
 import re
-import time
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
 FUNCTIONS = ("redact", "text", "message", "masker")
 _FENCED = re.compile(r"<<untrusted:[a-z0-9_.]*>>(.*)<</>>", re.DOTALL)
+# A header the redactor knows by name, plain ("Name:value"): it writes "Name: [REDACTED]", a space
+# the text did not hold, so an output with it is laid over the text with that space added.
+_HEADER = re.compile(
+    r"(?i)(?<![\w-])((?:proxy-)?authorization|(?:set-)?cookie|x-api-key|x-plex-token|x-auth-token"
+    r"|x-emby-authorization|x-emby-token|x-mediabrowser-token):(?=\S)"
+)
 _ESCAPED = {"&amp;": "&", "&lt;": "<", "&gt;": ">"}
 
 
@@ -82,22 +87,24 @@ def judge(
     job: Any,
     outputs: dict[str, tuple[str | None, str | None]],
     result: Result,
-    deadline: float,
 ) -> None:
     """Add what ``job`` (a ``Text``) shows to ``result``; the first function to show it is kept."""
     from safety.test_masker_redactor import lay_over, token_places
 
-    from mcparr.safety.fence import clean_text
+    from mcparr.safety.fence import clean_text, strip_invisible
 
-    layouts: dict[tuple[str, str], tuple[Any, Any, list[set[int]]] | None] = {}
+    layouts: dict[tuple[str, str, str], tuple[Any, Any, list[set[int]]] | None] = {}
     found: dict[str, Found] = {}
-    # Every function removes invisible characters, so the text is read as the fence shows it.
-    reference = clean_text(job.text)
+    # Every function removes invisible characters. redact() keeps a line break (strip_invisible);
+    # text(), message() and the masker path make each one a space first (one_line, clean_text).
+    readings = {"redact": strip_invisible(job.text)}
+    other = clean_text(job.text)
     secrets = [clean_text(s) for s in job.secrets]
     base_any = new_any = False
     for function, (base, new) in outputs.items():
         if base is None or new is None:
             continue
+        reference = readings.get(function, other)
         if function != "redact":
             base, new = unfenced(base), unfenced(new)
         in_base = {s for s in secrets if shown(s, base)}
@@ -111,21 +118,22 @@ def judge(
             found.setdefault("still", item)
         if base == new:
             continue
-        if time.monotonic() > deadline:
-            found.setdefault("unjudged", item)
-            continue
-        if (base, new) not in layouts:
-            try:
-                b, n = lay_over(reference, base), lay_over(reference, new)
-                layouts[base, new] = (b, n, token_places(reference, new))
-            except AssertionError:  # an output that cannot be laid over the text
-                layouts[base, new] = None
-        laid = layouts[base, new]
+        if (reference, base, new) not in layouts:
+            layouts[reference, base, new] = None
+            for ground, spaced in ((reference, False), (_HEADER.sub(r"\1: ", reference), True)):
+                pair = [_HEADER.sub(r"\1: ", o) if spaced else o for o in (base, new)]
+                try:
+                    b, n = lay_over(ground, pair[0]), lay_over(ground, pair[1])
+                    layouts[reference, base, new] = (b, n, token_places(ground, pair[1]))
+                    break
+                except AssertionError:  # an output that cannot be laid over the text
+                    continue
+        laid = layouts[reference, base, new]
         if laid is None:
             found.setdefault("unjudged", item)
             continue
         (b_shows, b_hides), (n_shows, n_hides), places = laid
-        spots = range(len(reference))
+        spots = range(len(b_shows))
         if any(not b_shows[i] and n_shows[i] and not n_hides[i] for i in spots):
             found.setdefault("worse", item)
         else:

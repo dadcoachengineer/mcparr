@@ -40,7 +40,6 @@ SIDE = Path(__file__).resolve().parent / "masking_side.py"
 SLOWER_BY = 2.0  # a hostile text counts as slower when it takes over this many times the base's
 SLOWER_FLOOR = 0.2  # ...and over this many seconds, so noise on a fast text is not a finding
 HOSTILE_LIMIT = 12.0  # seconds one hostile text may take on one side
-JUDGE_LIMIT = 25.0  # seconds the oracle may take in all
 
 
 _CHILDREN: list[subprocess.Popen[str]] = []
@@ -159,11 +158,10 @@ def compare(
                     )
             sides = [json.loads(Path(path).read_text("utf-8")) for path in outs]
         result.errors = sum(side["errors"] for side in sides)
-        deadline = time.monotonic() + JUDGE_LIMIT
         for index, (job, b, n) in enumerate(
             zip(jobs, sides[0]["results"], sides[1]["results"], strict=True)
         ):
-            judge(index, job, {f: (b[f], n[f]) for f in FUNCTIONS}, result, deadline)
+            judge(index, job, {f: (b[f], n[f]) for f in FUNCTIONS}, result)
         for name, (part, count) in hostile.items():
             before, after = _seconds(base, new, part, count)
             if after > SLOWER_BY * before and after > slower_floor:

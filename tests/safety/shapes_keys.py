@@ -97,6 +97,7 @@ LOOKALIKES = [
     ("a version", "4.0.20.3014"),
     ("a version", "version 1.2.3"),
     ("an address with a part over 255", "300.1.1.1"),
+    ("a long release name before @2x.png", "Release.Name." * 25 + "@2x.png"),
     ("an IPv4-like run of five numbers", "1.2.3.4.5"),
     ("an address and a number", "192.0.2.1.5"),
     ("a time or a ratio", "Time: 10:30 Duration: 5:20"),

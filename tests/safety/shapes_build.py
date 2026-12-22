@@ -108,7 +108,8 @@ def texts() -> list[Text]:
         add(text, tuple(s for p in chosen for s in p.secrets), tags)
     result = []
     for text, (secrets, tags) in made.items():
-        for config in dict.fromkeys(["none", _config(text)]):
+        extra = ["short host"] if re.search(r"(?<![A-Za-z0-9])nas(?![A-Za-z0-9])", text) else []
+        for config in dict.fromkeys(["none", _config(text), *extra]):
             held = (("held", config),) if config != "none" else ()
             result.append(Text(text, config, _planted(text, config, secrets), (*tags, *held)))
     return result

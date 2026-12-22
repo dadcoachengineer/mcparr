@@ -15,6 +15,10 @@ not one unless it is held. All values are fake; addresses are documentation ones
 
 from __future__ import annotations
 
+from safety.shapes_frames import FRAMES as FRAMES
+from safety.shapes_frames import GLUES as GLUES
+from safety.shapes_frames import HOSTILE as HOSTILE
+
 # --- logins and passwords (an email as a login is a secret too, and so is each password) ---------
 LOGINS = [
     ("plain", "user"),
@@ -24,7 +28,15 @@ LOGINS = [
     ("two letters", "ab"),
     ("a release name", "Release.Name.2160p"),
     ("digits", "12345"),
+    ("64 characters", "x" * 64),
+    ("65 characters", "x" * 65),
     ("70 characters", "x" * 70),
+]
+# A login with no password: "name@host" (#356 broke an email before an IPv6 address).
+LOGINS_ONLY = [
+    ("a plain name", "john"),
+    ("a name with dots", "john.smith"),
+    ("an email", "john.smith@example.com"),
 ]
 PASSWORDS = [
     ("letters and digits", "hunter2x"),
@@ -66,11 +78,12 @@ HOSTS = [
         "2001:0db8:0000:0000:0000:0000:0000:0001",
     ),
     ("IPv6, bare, zero padded, compressed", "2001:0db8::0001", "2001:0db8::0001"),
+    ("IPv6, bare, :: for one group", "1:2:3:4:5:6::8", "1:2:3:4:5:6::8"),
     ("IPv6, bare, :: at the end", "2001:db8:1:2:3:4:5::", "2001:db8:1:2:3:4:5::"),
     ("IPv6, bare, several groups", "2001:db8:a::b:c", "2001:db8:a::b:c"),
     ("IPv6, bare, full with IPv4 tail", "2001:db8:0:0:0:0:192.0.2.1", "2001:db8:0:0:0:0:192.0.2.1"),
     ("a dotted name", "irc.example.net", ""),
-    ("a dotted name", "nas.example.com", ""),
+    ("a name whose first label is a held word", "nas.example.com", ""),
     ("a name with dashes", "my-nas.example.com", ""),
     ("an upper case name", "NAS.EXAMPLE.COM", ""),
     ("one word", "nas", ""),
@@ -81,6 +94,7 @@ HOSTS = [
 AFTER = [
     ("nothing", ""),
     ("a port", ":6697"),
+    ("a five-digit port", ":65535"),
     ("a slash", "/"),
     ("a path", "/path?x=1"),
     ("a full stop", "."),
@@ -141,13 +155,15 @@ EMAILS = [
 # value -> category (the masker's names). A held value is planted in each form it is written in.
 CONFIGS: dict[str, dict[str, str]] = {
     "none": {},
-    "password": {"hunter2x": "credential", "Tok3nValue9": "credential"},
+    "password": {"hunter2x": "credential", "Tok3nValue9": "credential", "xq7": "credential"},
     "user": {"jsmith": "user_name", "plex": "user_name"},
     "host": {"irc.example.net": "address", "nas.example.com": "address"},
 }
 CONFIGS["several"] = {
     value: kind for held in list(CONFIGS.values()) for value, kind in held.items()
 }
+# A held host that is only the first label of a longer name (#356): run besides the others.
+CONFIGS["short host"] = {"nas": "address", "hunter2x": "credential"}
 # value -> (kind of form, text) for each way it is written.
 HELD_FORMS = {
     "hunter2x": [
@@ -160,6 +176,12 @@ HELD_FORMS = {
         ("glued to letters", "xhunter2xy"),
         ("glued to digits", "1hunter2x2"),
         ("after a dash", "a-hunter2x"),
+        ("an escape split by an invisible character", "hunter%3\u200b2x"),
+    ],
+    "xq7": [  # under 4 characters: found only as a whole word (#350)
+        ("as written", "xq7"),
+        ("split by a zero-width space", "x\u200bq7"),
+        ("inside a word", "axq7b"),
     ],
     "Tok3nValue9": [("as written", "Tok3nValue9"), ("lower case", "tok3nvalue9")],
     "jsmith": [("as written", "jsmith"), ("upper case", "JSMITH"), ("capitalised", "J.Smith")],
@@ -170,55 +192,7 @@ HELD_FORMS = {
         ("percent-encoded", "irc%2eexample.net"),
     ],
     "nas.example.com": [("as written", "nas.example.com")],
-}
-
-# --- what comes before and after, in logs, errors, URLs, config files and shell commands ---------
-# "{}" is where a part goes.
-FRAMES = {
-    "log line": [
-        "2026-12-22 10:00:01 ERROR sync: {}",
-        "[WARN] could not reach {} (timeout)",
-        "level=error msg={} retry=3",
-    ],
-    "error text": [
-        'Get "{}": context deadline exceeded',
-        "dial tcp {}: connect: connection refused",
-        "ConnectionError: HTTPConnectionPool(host='{}', port=80)",
-        "Error: login failed for {}",
-    ],
-    "URL": ["GET {} HTTP/1.1", "{}/api/v3/system/status", "Location: {}"],
-    "config file": [
-        "remote = {}",
-        "  host: {}",
-        '{"url": "{}"}',
-        "export SERVICE_URL={}",
-        "{} # from config",
-    ],
-    "shell command": [
-        "curl -u {} https://example.com/",
-        "curl -H '{}' https://example.com/",
-        "rsync -e ssh {}:/data /backup",
-        "mysql -h {} -u root",
-    ],
-}
-# Between two parts of one line: (kind, text).
-GLUES = [
-    ("nothing", ""),
-    ("a space", " "),
-    ("a comma", ", "),
-    ("a semicolon", "; "),
-    ("a colon", ": "),
-    ("an arrow", " -> "),
-]
-# Texts of 1 MB that a change must not make much slower: name -> (repeated part, repeats).
-HOSTILE = {
-    "long word, then @": ("a", 1_000_000),
-    "colons": (":", 1_000_000),
-    "address groups": ("1:2:3:4:5:6:7:", 71_000),
-    "at signs": ("a@", 500_000),
-    "bearer": ("Bearer ", 140_000),
-    "user information": ("u:", 500_000),
-    "percent-encoded at": ("%40", 333_000),
+    "nas": [("as written", "nas")],  # the first label of a longer name too (#356)
 }
 
 # --- known gaps: causes that already have an issue go last in "still shows" ---------------------

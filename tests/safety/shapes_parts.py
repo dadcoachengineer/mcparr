@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import product
 
 from safety import shapes, shapes_keys
 
@@ -106,6 +107,23 @@ def _crossed() -> list[Part]:
     return [_userinfo(row, "", "user information, crossed") for row in rows]
 
 
+def _without_password() -> list[Part]:
+    """A login with no password, every "@" form, before every host form."""
+    found = []
+    for (name, login), at, host, after in product(
+        shapes.LOGINS_ONLY, shapes.AT, shapes.HOSTS, shapes.AFTER[:1] + shapes.AFTER[5:6]
+    ):
+        secrets = ([login] if "@" in login else []) + ([host[2]] if host[2] else [])
+        tags: tuple[Tag, ...] = (
+            ("login without a password", name),
+            ("at", at[0]),
+            ("host", host[0]),
+            ("ending", after[0]),
+        )
+        found.append(Part(f"{login}{at[1]}{host[1]}{after[1]}", tuple(secrets), "login only", tags))
+    return found
+
+
 def _addresses() -> list[Part]:
     """An address or a host alone, and one address, a "@", another address (a user and a host,
     or a run of two)."""
@@ -128,10 +146,25 @@ def _addresses() -> list[Part]:
     return found
 
 
+def _family(kind: str) -> str:
+    return "IPv6" if kind.startswith("IPv6") else "IPv4" if kind.startswith("IPv4") else "a name"
+
+
+def _with_family(found: list[Part]) -> list[Part]:
+    """Each part also tagged with the family of its host (IPv4, IPv6, a name), so a cause that
+    reaches every form of one family can be named."""
+    out = []
+    for part in found:
+        families = [("host family", _family(k)) for slot, k in part.tags if slot == "host"]
+        tags = tuple(dict.fromkeys([*part.tags, *families]))
+        out.append(Part(part.text, part.secrets, part.kind, tags))
+    return out
+
+
 def parts() -> list[Part]:
     """Every part: user information in all its shapes, keyed and bare secrets, addresses, emails,
     held values and lookalikes."""
-    found = _user_information() + _crossed() + _addresses()
+    found = _user_information() + _crossed() + _without_password() + _addresses()
     for kind, text in [*shapes.NOT_ADDRESSES, *shapes_keys.LOOKALIKES]:
         found.append(Part(text, (), "lookalike", (("lookalike", kind),)))
     for kind, text, planted in [
@@ -150,4 +183,4 @@ def parts() -> list[Part]:
         found.append(Part(token, (token,), "token", (("bare token", kind),)))
     for forms in shapes.HELD_FORMS.values():
         found += [Part(text, (), "held value", (("held value", kind),)) for kind, text in forms]
-    return found
+    return _with_family(found)

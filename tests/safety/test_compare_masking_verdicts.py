@@ -48,6 +48,16 @@ def redact(text, **kwargs):
         return text
     return _real_redact(text, **kwargs)
 """
+# #356's first version, on one text: the email login's own "@" and the name before it show.
+EMAIL_LOGIN = """
+_real_redact = redact
+
+
+def redact(text, **kwargs):
+    if text == "john.smith@example.com@2001:db8::1":
+        return "john.smith@[REDACTED-EMAIL]"
+    return _real_redact(text, **kwargs)
+"""
 JOBS = [
     shapes_build.Text("see 198.51.100.9 now", "none", (), (("host", "IPv4"),)),
     shapes_build.Text("Bearer authentication failed", "none", (), (("lookalike", "prose"),)),
@@ -60,6 +70,7 @@ def trees(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     made = {}
     for name, patch in (
         ("leaky", LEAK),
+        ("email", EMAIL_LOGIN),
         ("partial", PARTIAL),
         ("garbage", GARBAGE),
         ("wont", WONT_IMPORT),
@@ -75,7 +86,7 @@ def trees(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
 def _judged(text: str, base: str, new: str) -> Result:
     result = Result()
     job = shapes_build.Text(text, "none", (), (("host", "IPv4"),))
-    judge(0, job, {"redact": (base, new)}, result, float("inf"))
+    judge(0, job, {"redact": (base, new)}, result)
     return result
 
 
@@ -90,11 +101,7 @@ def test_where_the_base_shows_one_of_the_places_it_is_only_maybe_worse() -> None
     result = _judged("x:aqbqc@z", "x:a[REDACTED]bqc@z", "x:[REDACTED]q[REDACTED]@z")
     assert result.worse == []
     assert len(result.maybe) == 1
-    assert main_exit(result) == 0
-
-
-def main_exit(result: Result) -> int:
-    return masking_report.exit_code(result)
+    assert masking_report.exit_code(result) == 0
 
 
 def test_more_causes_counts_each_text_once(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -172,7 +179,6 @@ def _ending(kind: str, end: str, host: str = "198.51.100.9") -> shapes_build.Tex
 
 def test_partly_fixed_names_the_form_that_still_shows(trees: dict[str, Path]) -> None:
     ends = [("nothing", ""), ("a period", "."), ("a comma", ","), ("a colon", ":")]
-    # The colon is fixed after another address (the kind of host is what differs there).
     jobs = [*(_ending(kind, end) for kind, end in ends), _ending("a colon", ":", "198.51.100.8")]
     result = compare(trees["leaky"] / "src", trees["partial"] / "src", jobs, {}, shapes.CONFIGS)
     text = masking_report.report(result, "base", "new")
@@ -194,3 +200,51 @@ def test_a_cause_that_is_an_absence_is_never_named_alone(trees: dict[str, Path])
     text = masking_report.report(result, "base", "new")
     assert len(result.worse) == 3
     assert 'scheme "none":' not in text
+
+
+def test_text_with_a_line_break_is_judged(trees: dict[str, Path]) -> None:
+    # redact() keeps the line break, text() makes it a space: each is laid over its own reading.
+    job = shapes_build.Text(
+        "connect failed\nuser:hunter2x@198.51.100.9\r\nretry",
+        "none",
+        ("hunter2x", "198.51.100.9"),
+        (("text", "line breaks"),),
+    )
+    result = compare(SRC, trees["leaky"] / "src", [job], {}, shapes.CONFIGS, slower_floor=0.0)
+    assert result.unjudged == []
+    assert {f.function for f in result.worse} == {"redact"}  # the patch is on redact() alone
+
+
+def test_a_header_without_a_space_is_judged() -> None:
+    job = shapes_build.Text("Set-Cookie:abc123def", "none", (), (("text", "header"),))
+    result = Result()
+    judge(0, job, {"redact": ("Set-Cookie:abc123def", "Set-Cookie: [REDACTED]")}, result)
+    assert result.unjudged == []
+
+
+def test_an_email_login_before_an_address_is_worse_with_a_cause_of_its_own(
+    trees: dict[str, Path],
+) -> None:
+    login = (("login without a password", "an email"), ("at", "an at sign"))
+    jobs = [
+        shapes_build.Text(
+            f"john.smith@example.com@{host}",
+            "none",
+            ("john.smith@example.com", "2001:db8::1"),
+            (*login, ("host", "IPv6, bare"), ("host family", "IPv6")),
+        )
+        for host in ("2001:db8::1",)
+    ]
+    jobs.append(
+        shapes_build.Text(
+            "john@192.0.2.1",
+            "none",
+            ("192.0.2.1",),
+            (("login without a password", "a plain name"),),
+        )
+    )
+    result = compare(SRC, trees["email"] / "src", jobs, {}, shapes.CONFIGS, slower_floor=0.0)
+    assert [f.text for f in result.worse] == ["john.smith@example.com@2001:db8::1"]
+    text = masking_report.report(result, "b", "n")
+    assert "in  : john.smith@example.com@2001:db8::1" in text
+    assert "new : john.smith@[REDACTED-EMAIL]" in text
