@@ -60,7 +60,7 @@ def _text(service: str, value: str, max_length: int = 500) -> str | None:
     return common.text(service, "field", value, max_length=max_length)
 
 
-# --- 1. one masker for the values held -----------------------------------------------------------
+# --- 1. one masker for the values held ---
 
 
 def test_the_masker_for_the_held_values_is_built_once(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -100,7 +100,7 @@ def test_nothing_held_is_one_masker_that_finds_nothing() -> None:
     assert mask_text(f"a {KEY} b") == redact(f"a {KEY} b")
 
 
-# --- 2. lines ------------------------------------------------------------------------------------
+# --- 2. lines ---
 
 _TRACEBACK = (
     "Traceback (most recent call last):\n"
@@ -193,7 +193,7 @@ def test_a_held_value_the_window_would_cut_is_not_left_showing_in_part() -> None
             assert masked.endswith(TRUNCATED)
 
 
-# --- 3. the switch -------------------------------------------------------------------------------
+# --- 3. the switch ---
 
 
 def _every_kind() -> Iterator[str]:
@@ -290,7 +290,7 @@ def test_a_text_the_masker_cannot_read_is_masked_whole(moved: str) -> None:
     assert "abc123" not in shown
 
 
-# --- 4. the space after a header's colon ---------------------------------------------------------
+# --- 4. the space after a header's colon ---
 
 _HEADERS = [
     "Plex Media Server on nas.example.net: X-Plex-Token:abc123",
@@ -386,7 +386,7 @@ def test_a_header_text_shows_nothing_the_redactor_hides() -> None:
     assert whole < parted // 10
 
 
-# --- 5. the cost ---------------------------------------------------------------------------------
+# --- 5. the cost ---
 
 _TITLES = [
     "The Lost Harbor (2021)",
@@ -421,7 +421,7 @@ def test_1500_text_calls_with_5_held_values_cost_at_most_1_5_times_main(
     assert min(new) <= 1.5 * min(old), (old, new)
 
 
-# --- an ASCII text with a control character in it ------------------------------------------------
+# --- an ASCII text with a control character in it ---
 
 
 @pytest.mark.parametrize("control", ["\x01", "\x00", "\x7f"])
@@ -524,11 +524,11 @@ def test_not_running_the_redactor_again_gives_the_output_it_gives(
     assert skipped == 0
 
 
-# --- the widest form at the end of what is read -----------------------------------------------------
+# --- the widest form at the end of what is read ---
 
 
 def _widest(value: str) -> str:
-    """Each character as a hex reference padded to the 16 digits the masker reads (20 characters)."""
+    """Each character as a hex reference padded to 16 digits, as wide as the masker reads."""
     return "".join(f"&#x{ord(c):016x};" for c in value)
 
 
@@ -563,7 +563,7 @@ def test_no_form_of_a_character_is_longer_than_the_reach_allows(form: Any) -> No
     assert masker._LONGEST_FORM_OF_A_CHARACTER == 34
 
 
-# --- the redactor is run again only where the shortcut does not hold ---------------------------------
+# --- the redactor is run again only where the shortcut does not hold ---
 
 
 def test_the_redactor_is_run_again_where_it_marks_what_the_masker_does_not_and_only_there(
@@ -595,7 +595,7 @@ def test_the_redactor_is_run_again_where_it_marks_what_the_masker_does_not_and_o
             assert calls == [line], line
 
 
-# --- a held set that is not built yet, shared by threads ---------------------------------------------
+# --- a held set that is not built yet, shared by threads ---
 
 
 def test_threads_that_share_a_held_set_not_built_yet_build_one_masker(

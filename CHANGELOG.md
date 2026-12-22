@@ -27,6 +27,14 @@ heading to the next, as the notes of that version's GitHub Release.
   ([#335](https://github.com/dadcoachengineer/mcparr/issues/335),
   [#338](https://github.com/dadcoachengineer/mcparr/issues/338),
   [#339](https://github.com/dadcoachengineer/mcparr/issues/339)).
+- **A bare IPv6 address with a colon after it is masked, and so is a zone with punctuation in
+  brackets:** `dial tcp 2001:db8::1: i/o timeout`, `host 2001:db8:0:1:2:3:4:5: down` and
+  `mysql://user:password@2001:db8::1: refused` showed the address, and `[2001:db8::1%br-lan]` showed
+  `-lan]`. Now each address is `[REDACTED-IP]` and the colon stays. A colon that could belong to
+  the address (`2001:db8::1:8080`) is read as the longest address, so that port goes with it. Still
+  shown: an address followed by a port it can't take in (`2001:db8::1:65535`, or a port after an
+  address of 8 groups), and `2001:db8:1:2:3:4:5::`, which shows with or without a colon
+  ([#359](https://github.com/dadcoachengineer/mcparr/issues/359)).
 - **Names show nothing the redactor hides, and invisible characters hide less:** a torrent or
   monitor name with a declared value glued to other text could show a piece the redactor would
   have hidden; now it is hidden, and a name the masker can't line up with the redactor's output
