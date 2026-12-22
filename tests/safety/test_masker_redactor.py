@@ -412,7 +412,8 @@ def test_a_name_the_redactor_cannot_be_laid_over_is_masked_whole(
     """Fail closed (R6): where the redactor's output is not the text with runs replaced, the
     whole text is masked, never a guess at what it hides."""
     monkeypatch.setattr(masker, "redact", lambda _: "not the text")
-    assert mask("x" + PASSKEY + "y", Declared((Literal(PASSKEY, C),))) is None
+    with holding(HeldSecrets(["fake-held-0000"])):
+        assert mask("x" + PASSKEY + "y", Declared((Literal(PASSKEY, C),))) is None
 
 
 def test_overlapping_hidden_runs_are_one_marker_that_keeps_a_kind_only_one_wrote() -> None:
