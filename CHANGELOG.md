@@ -8,8 +8,8 @@ heading to the next, as the notes of that version's GitHub Release.
 - **A session cookie or a bearer token in an error no longer hides the whole text:** in an Uptime
   Kuma monitor name or a torrent name, a text with a cookie such as `sid_1=abc123`, or a bearer
   value glued to an address, was hidden whole. Now only the words that carry it are `[REDACTED]`
-  and the rest shows. The whole text is hidden only where it can't be checked: a `[REDACTED]`
-  already in it, or the same header twice with other secrets between
+  and the rest shows. The whole text is still hidden where it can't be checked, for example when
+  it already holds a `[REDACTED]`, or a header glued to another secret
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **Names show nothing the redactor hides, and invisible characters hide less:** a torrent or
   monitor name with a declared value glued to other text could show a piece the redactor would

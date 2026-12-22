@@ -232,6 +232,109 @@ def test_a_header_written_with_a_space_the_text_does_not_have_is_masked_in_part(
     assert held.seen == {"plex"}
 
 
+# Worked out by hand, with ``Secret99Q`` held. The redactor hides the value; a header hides what
+# follows its colon, so ``Cookie:`` (the first one) is shown by ``redact()``, ``redact_as_before()``
+# and the shape passes, which hide the text after it: ``Cookie: `` (the second one, and its space).
+# The masker hides at least all of that, and the value, and shows no more than the final space.
+_LEAKS = [
+    ("Secret99QCookie:Cookie: ", "[REDACTED] "),
+    ("Secret99Q\xa0Cookie:Cookie: ", "[REDACTED] "),
+    # A header with an empty value, after a mark: the marker the pass writes has a space the
+    # text has not, and the run it hides ends at the colon.
+    ("sid_1=Cookie: ", "[REDACTED] "),
+]
+
+
+@pytest.mark.parametrize(("value", "expected"), _LEAKS)
+def test_nothing_a_header_hides_is_shown_where_the_text_ends_in_its_white_space(
+    value: str, expected: str
+) -> None:
+    with holding(HeldSecrets(["Secret99Q"])):
+        masked = mask(value, Declared())
+    assert masked == expected
+    assert "Secret99Q" not in str(masked)
+    assert str(masked).count("Cookie") == 0
+
+
+# Headers with white space of each kind before and after the colon, with a value glued in front
+# (declared, or held), and with an empty value. In each, what a header's pass hides is hidden by
+# the masker, and white space beside a marker stays as the text has it, whether it is a space, a
+# tab, a no-break space, U+2003 or U+3000. A run the white space leaves empty is not written.
+_WHITE_SPACE = [
+    ("w1Xa1Cookie :Cookie:  ", ["w1Xa1"], [], "[REDACTED]Cookie :[REDACTED] [REDACTED]"),
+    (
+        "DaB5t6nfcookie :\u2003Cookie:  ",
+        ["9MvyF"],
+        ["DaB5t6nf", "d9f4pnv3"],
+        "[REDACTED]cookie :\u2003[REDACTED] [REDACTED]",
+    ),
+    (
+        "gvQ9pX-EMBY-TOKEN\u00a0:\u00a0Cookie: \u3000",
+        ["gvQ9p"],
+        [],
+        "[REDACTED]X-EMBY-TOKEN\u00a0:\u00a0[REDACTED] [REDACTED]",
+    ),
+    (
+        "d,B4RTRwhVarxqX-Api-Key:\u2003",
+        ["f99eab0ba1a85ea476466e675793646d"],
+        ["B4RTRwhVarxq"],
+        "d,[REDACTED]:\u2003",
+    ),
+    (
+        "ijWs2BMwX-Auth-Token\u2003:xjXoOBE - Movies\u00a0Bearer abc123!def&/",
+        ["o0ACa", "ijWs2BMw", "Qcsmf"],
+        [],
+        "[REDACTED]\u2003:[REDACTED]",
+    ),
+    (
+        "sid_1=abc123 Secret99Qx-api-key :\u3000xcKnw1v ",
+        ["Secret99Q"],
+        ["mRQaKBNo"],
+        "[REDACTED]x-api-key :\u3000[REDACTED] ",
+    ),
+    (
+        "jlb Secret99QSET-COOKIE\u00a0:a=b; c=dsid_1=abc123\u3000",
+        ["fx3ALV82EIVK", "Secret99Q"],
+        [],
+        "jlb [REDACTED]SET-COOKIE\u00a0[REDACTED]\u3000",
+    ),
+    (
+        "m0of8dH3X-PLEX-TOKEN\u2003:\u3000/",
+        ["84409e967abc31ed2348839da930000b"],
+        ["m0of8dH3"],
+        "[REDACTED]\u2003:\u3000[REDACTED]",
+    ),
+    (
+        "cC7o7x-api-key :\u00a0Cookie: \u3000",
+        ["LHxVE"],
+        ["cC7o7", "eY0h6JWcwToM", "Secret99Q"],
+        "[REDACTED]x-api-key :\u00a0[REDACTED] [REDACTED]",
+    ),
+    (
+        " &#x4a;&#x33;&#x41;&#x72;&#x5a;&#x6a;&#x4d;&#x6f; "
+        "&J%E2%80%8B3%E2%80%8BA%E2%80%8BR%E2%80%8BZ%E2%80%8BJ%E2%80%8BM%E2%80%8BO"
+        "j3arZJmOset-cookie\u00a0:\u3000&j3arZJmOset-cookie\u00a0:\u3000 ",
+        ["j3arZJmO"],
+        [],
+        " [REDACTED]\u3000 ",
+    ),
+    (
+        "8547ZXrvArPnX-Api-Key\u00a0: ",
+        ["ZXrvArPn"],
+        ["26742fca86421cffb821359f0cc8a76d"],
+        "[REDACTED]\u00a0: ",
+    ),
+]
+
+
+@pytest.mark.parametrize(("value", "declared", "held", "expected"), _WHITE_SPACE)
+def test_white_space_beside_a_marker_stays_as_the_text_has_it(
+    value: str, declared: list[str], held: list[str], expected: str
+) -> None:
+    with holding(HeldSecrets(held)):
+        assert mask(value, Declared(tuple(Literal(v, C) for v in declared))) == expected
+
+
 def test_only_white_space_beside_a_marker_is_let_go_in_laying_an_output() -> None:
     assert _laid("Cookie:x", "Cookie: [REDACTED]") == [(7, 8, ("[REDACTED]",))]
     assert _laid("ab c", "ab  [REDACTED]") == [(3, 4, ("[REDACTED]",))]
@@ -319,7 +422,40 @@ _SHAPE_LIST = [
 ]
 _REMOVED = ["\u200b", "\u00ad", "\U0001d173"]
 _PLAIN = ["failed", "to", "connect", "(retrying)", "in", "30", "s", "Movies", "-", "x264", "1080p"]
-_JOIN = [" ", " ", " ", "&", "=", ",", "/", "", ":", ")", "(", " - ", "; "]
+_JOIN = [
+    " ", " ", " ", "&", "=", ",", "/", "", ":", ")", "(", " - ", "; ",
+    "\t", "\xa0", "\u2003", "\u3000", "", "",
+]  # fmt: skip
+# Every header the redactor's header passes read, written with white space of each kind before
+# and after the colon, with a value or an empty one, glued to what is before it or not.
+_HEADER_NAMES = [
+    "Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie", "X-Api-Key", "X-Plex-Token",
+    "X-Auth-Token", "X-Emby-Authorization", "X-Emby-Token", "X-MediaBrowser-Token",
+]  # fmt: skip
+_SPACES = ["", " ", "\t", "\xa0", "\u2003", "\u3000"]
+
+
+def _header(rng: random.Random, values: list[str]) -> str:
+    name = rng.choice(_HEADER_NAMES)
+    name = rng.choice([name, name.lower(), name.upper()])
+    value = rng.choice(
+        [
+            "",
+            "",
+            f"x{_token(rng, 6)}",
+            f"Bearer {_token(rng, 8)}",
+            "a=b; c=d",
+            "Cookie:",
+            "Cookie: ",
+        ]
+    )
+    header = f"{name}{rng.choice(_SPACES)}:{rng.choice(_SPACES)}{value}"
+    # A value glued in front, and the header twice, with something between or nothing.
+    if rng.random() < 0.4:
+        header = rng.choice(values) + header
+    if rng.random() < 0.4:
+        header += rng.choice(["", " ", "\t", ";", "&"]) + header
+    return header
 
 
 def _words_text(rng: random.Random, values: list[str]) -> tuple[str, list[tuple[int, int]]]:
@@ -329,7 +465,9 @@ def _words_text(rng: random.Random, values: list[str]) -> tuple[str, list[tuple[
     stands: list[tuple[int, int]] = []
     for _ in range(rng.randrange(1, 7)):
         roll = rng.random()
-        if roll < 0.4:
+        if roll < 0.2:
+            part = _header(rng, values)
+        elif roll < 0.4:
             part = rng.choice(_SHAPE_LIST)
         elif roll < 0.55:
             part = _piece(rng)
@@ -355,7 +493,7 @@ def _words_text(rng: random.Random, values: list[str]) -> tuple[str, list[tuple[
         # A character a fence removes leaves the places of the values as they are.
         at = rng.randrange(len(text) + 1)
         text = text[:at] + rng.choice(_REMOVED) + text[at:]
-    return text.rstrip(), stands
+    return text, stands
 
 
 _BESIDE = re.compile(rf"\s*({_MARKS.pattern})\s*")
@@ -385,6 +523,8 @@ class Result:
 def check(seed: int, result: Result) -> None:
     rng = random.Random(seed)  # noqa: S311 - a repeatable test table, not a secret
     values = _values(rng)
+    if rng.random() < 0.3:
+        values.append("Secret99Q")
     text, stands = _words_text(rng, values)
     held = [v for v in values if rng.random() < 0.4]
     declared = Declared(tuple(Literal(v, C) for v in values if v not in held))
@@ -412,7 +552,10 @@ def check(seed: int, result: Result) -> None:
             if not by_it[at] and shown[at] and (exact or not here[at].isspace()):
                 result.found.append(f"{seed} {label} shows {here[at]!r} at {at}")
     # With white space beside a marker left out, a piece of the output can stand inside a value
-    # that is in fact hidden, so the values are checked only where the output is laid as it is.
+    # that is in fact hidden, so the values are checked only where the output is laid as it is
+    # (and where each piece of it stands in the text once, or it could be laid in another way).
+    pieces = [piece for piece in _MARKS.split(masked) if piece]
+    exact = exact and all(here.count(piece) == 1 for piece in pieces)
     result.counts["values checked"] += exact
     for start, end in stands if exact else []:
         for at in range(start, min(end, len(here))):

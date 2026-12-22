@@ -88,9 +88,10 @@ written, all uppercase or all lowercase, as a whole word if short); one held as 
 anywhere is a credential. Where the redactor's shape passes would fall back to the output of an
 older pass set (a session-cookie key, a bearer value glued to an address), the masker masks the
 words (runs between white space) that the outputs disagree on and keeps the rest; it masks the
-whole text only where the text holds a marker of its own, an output is not the text with runs
-replaced (white space beside a marker apart), or what it wrote could be read as showing something
-an output hides, as with a piece repeated between two runs. The move's PR adds a corpus of the
+whole text only where the text holds a marker of its own, an output cannot be matched to the text
+(white space beside a marker apart), or what it wrote could be read as showing something an output
+hides: as with the same header twice with other secrets between, or a header glued to a value or to
+another secret. The move's PR adds a corpus of the
 adapter's realistic text with a snapshot of main's output for it, compared under several hash
 seeds, as `tests/masking_corpus.py` does for Kuma, and lists each difference from main with its
 reason.
