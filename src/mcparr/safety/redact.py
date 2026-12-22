@@ -403,25 +403,43 @@ _WORD_GAP: Final = re.compile(
 # "^", "#", "&", "+", "|", "_", "%" and the rest).
 _WORD_EDGE: Final = "/:@.,;()[]<>\"'=-?`{}"
 
-_EMAIL: Final = re.compile(
-    rf"(?<![A-Za-z0-9._%+-]){mark_room('A-Za-z0-9._%+-', 1, 64)}@"
+# An address's "@" may be written ``%40``, as in a URL's user info (#338), and the host after it
+# may be an IPv6 address (#335). The local part is 64 characters at most, as ever, but up to 256
+# right after a ``:``, where it is a password (``name:password@host``), as long as a URL's user
+# info reads (#335).
+_LOCAL: Final = r"A-Za-z0-9._%+-"
+_AT: Final = r"(?:@|%40)"
+_LOCAL_PART: Final = (
+    rf"(?:(?<=:)({mark_room(_LOCAL, 1, 256)})|(?<![{_LOCAL}])({mark_room(_LOCAL, 1, 64)}))"
+)
+_HOST_NAME: Final = (
     rf"{mark_room('A-Za-z0-9-', 1, 63)}(?:\.{mark_room('A-Za-z0-9-', 1, 63)}){{1,8}}"
 )
+_EMAIL: Final = re.compile(rf"{_LOCAL_PART}(@|%40){_HOST_NAME}")
 _EMAIL_MARKED: Final = re.compile(
-    rf"(?<![A-Za-z0-9._%+-]){mark_room('A-Za-z0-9._%+-', 1, 64)}@"
-    rf"{mark_room('A-Za-z0-9-', 1, 63)}(?:\.{mark_room('A-Za-z0-9-', 1, 63)}){{1,8}}"
+    rf"{_LOCAL_PART}(@|%40){_HOST_NAME}"
     # A last label longer than its limit is masked to its end, with the run it ends in, so no
     # tail of it is left for a later pass to read too short (#212). Any other address ends as is.
     r"(?:(?=[A-Za-z0-9-])[A-Za-z0-9_.:%+@-]*+)?"
+)
+# The password of ``name:password@host`` where the host is a held value's mark alone (a held host,
+# written with or without brackets): masked with the host, in both pass sets, so the one for
+# marked text does not show more than the other (#335). Run after the email pass, which reads a
+# host of more labels, and a mark that goes on into another address. Only after a ``:``, so a
+# user name alone before a held host (``name@host``) shows as it did.
+_USERINFO_HELD_HOST: Final = re.compile(
+    rf"(?<=:)({mark_room(_LOCAL, 1, 256)}){_AT}"
+    rf"\[?(?=[A-Za-z0-9-]{{0,63}}{HELD_MARK})[A-Za-z0-9-]++\]?+"
 )
 # Then the rest of a run that goes on from a masked address into another address ("a@b.example
 # MARK-c@d.example", where a mark let the first take in the second's local part): masked with it,
 # so no part of the second is left (#212).
 _AFTER_EMAIL: Final = re.compile(
-    rf"(?<={re.escape(REDACTED_EMAIL)})(?=[A-Za-z0-9._%+-]*+@)[A-Za-z0-9_.:%+@-]++"
+    rf"(?<={re.escape(REDACTED_EMAIL)})"
+    r"(?=(?:[A-Za-z0-9._+-]|%(?!40))*+(?:@|%40))[A-Za-z0-9_.:%+@-]++"
 )
 _IPV6: Final = re.compile(
-    r"(?<![0-9A-Za-z:.])("
+    r"(?:(?<![0-9A-Za-z:.])|(?<=%40))("
     r"(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}"
     r"|(?:[0-9A-Fa-f]{0,4}:){2,6}\d{1,3}(?:\.\d{1,3}){3}"
     r")(?:%[0-9A-Za-z]{1,16})?(?![0-9A-Za-z:]|\.\d)"
@@ -430,6 +448,21 @@ _IPV6_CORE: Final = (
     r"(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}"
     r"|(?:[0-9A-Fa-f]{0,4}:){2,6}\d{1,3}(?:\.\d{1,3}){3}"
 )
+# A user name and password before an IPv6 address, bracketed or bare, as the email pass reads one
+# before a host name: the address ends the match, and it is one only if it is (``a@12:30:45`` is
+# not). The match is replaced as a whole, so no part of the password shows (#335, #338, #339).
+_EMAIL_V6: Final = re.compile(
+    rf"(?:(?<=:)({mark_room(_LOCAL, 1, 256)})|(?<![{_LOCAL}])({mark_room(_LOCAL, 1, 64)})){_AT}"
+)
+# What an IPv6 address is made of, as far as one can be written (45 characters, and one more to
+# see what follows it), and the most colons in one (``1:2:3:4:5:6:7::``), so that the ends of it
+# that are tried, and the work for each place, are bounded. A zone is an interface's name, which
+# may hold punctuation (``br-lan``, ``eth0.100``, ``wlan0_1``, and ``%25`` for its ``%`` in a URL)
+# but does not end in it: a full stop after one ends a sentence.
+_V6_RUN: Final = re.compile(r"[0-9A-Fa-f:.]{1,46}")
+_V6_ZONE: Final = re.compile(r"%[0-9A-Za-z](?:[0-9A-Za-z._~-]{0,30}[0-9A-Za-z])?")
+_V6_COLONS: Final = 8
+_HEX_COLONS: Final = re.compile(r"[0-9A-Fa-f:]{0,45}$")
 # Run after the token-like pass, on what it left: an address beside a held value's mark, which is
 # an edge as the marker it becomes is (#212). The runs around the mark were judged whole first,
 # so the mark cannot split one, and this pass can only remove more (see _ipv6_at_mark).
@@ -437,7 +470,7 @@ _IPV6_AT_MARK: Final = re.compile(
     rf"(?:(?<![0-9A-Za-z:.])|(?<={HELD_MARK}))({_IPV6_CORE})(?:%[0-9A-Za-z]{{1,16}})?"
     rf"(?:(?![0-9A-Za-z:]|\.\d)|(?={HELD_MARK}))"
 )
-_IPV4: Final = re.compile(r"(?<!\d)(?<!\d\.)(\d{1,3}(?:\.\d{1,3}){3})(?!\.?\d)")
+_IPV4: Final = re.compile(r"(?:(?<!\d)(?<!\d\.)|(?<=%40))(\d{1,3}(?:\.\d{1,3}){3})(?!\.?\d)")
 _LONG_HEX: Final = re.compile(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{32,}(?![0-9A-Za-z])")
 _HEX_RUN: Final = re.compile(r"[0-9A-Fa-f]{32,}")
 _TOKEN_LIKE: Final = re.compile(r"(?<![0-9A-Za-z_-])[0-9A-Za-z_-]{20,}(?![0-9A-Za-z_-])")
@@ -468,6 +501,98 @@ def _ipv6(match: re.Match[str]) -> str:
     except ValueError:
         return match.group(0)
     return REDACTED_IP
+
+
+def ipv6_end(text: str, start: int) -> int | None:
+    """Where the IPv6 address at ``text[start:]`` ends, or None where none starts there. The
+    address is written bare or in brackets, with an optional ``%zone``. Of a run of hex digits,
+    colons and dots, it is the longest prefix that ends at a group's edge, is followed by nothing
+    that goes on a name or a number, and that :mod:`ipaddress` reads as an address: a colon or a
+    dot that ends a sentence, a port and a service name after it are left out (``2001:db8::1:22``
+    is an address, ``2001:db8::1:65535`` is the address and a port). Bounded: a run of 46
+    characters, and at most 12 ends of it."""
+    bracket = text.startswith("[", start)
+    begin = start + 1 if bracket else start
+    run = _V6_RUN.match(text, begin)
+    if run is None:
+        return None
+    body = run.group(0)
+    if bracket:
+        ends = [len(body)]
+    else:
+        stripped = body.rstrip(":.")
+        edges = {
+            len(body),
+            len(body.rstrip(".")),
+            len(stripped),
+            *[i for i, char in enumerate(body) if char == ":"][: _V6_COLONS + 1],
+        }
+        ends = sorted(edges, reverse=True)
+    for length in ends:
+        if not _is_ipv6(body[:length]):
+            continue
+        end = begin + length
+        zone = _V6_ZONE.match(text, end)
+        after = zone.end() if zone else end
+        if bracket:
+            if text.startswith("]", after):
+                return after + 1
+            continue
+        following = text[end : end + 1]
+        if following.isascii() and following.isalnum():
+            continue
+        return after
+    return None
+
+
+def _ends_an_address(match: re.Match[str], local: str) -> bool:
+    # The local part is the end of an address (``1:2:3:4:5:6:7:8@...``): left to the pass for it.
+    lead = _HEX_COLONS.search(match.string, max(0, match.start() - 45), match.start())
+    if lead is None or not lead.group(0).endswith(":"):
+        return False
+    # The local part, or the hex digits it starts with, ends it (``...:7:8.ops@host``).
+    last = re.match(r"[0-9A-Fa-f]{1,4}(?![0-9A-Za-z])", local)
+    return last is not None and _is_ipv6(lead.group(0) + last.group(0))
+
+
+def _email(match: re.Match[str]) -> str:
+    # An address written with ``%40`` that is the end of an IPv6 address and what follows it is
+    # not one: the IPv6 pass reads it.
+    if match.group(3) == "%40" and _ends_an_address(match, match.group(1) or match.group(2)):
+        return match.group(0)
+    return REDACTED_EMAIL
+
+
+def _userinfo_held_host(match: re.Match[str]) -> str:
+    return match.group(0) if _ends_an_address(match, match.group(1)) else REDACTED_EMAIL
+
+
+def _email_v6(text: str) -> str:
+    """``text`` with each ``login@address`` or ``login%40address`` that ends in an IPv6 address
+    (see :func:`ipv6_end`) replaced by the email marker, whole, and what follows the address
+    left as it is."""
+    out: list[str] = []
+    done = 0
+    for match in _EMAIL_V6.finditer(text):
+        # No login is known to start inside the address before it and not be skipped below: this
+        # keeps the text from being written twice if one ever does.
+        if match.start() < done:
+            continue
+        end = ipv6_end(text, match.end())
+        local = match.group(1) or match.group(2)
+        if end is None or _ends_an_address(match, local):
+            continue
+        out += (text[done : match.start()], REDACTED_EMAIL)
+        done = end
+    return "".join(out) + text[done:] if out else text
+
+
+def _is_ipv6(candidate: str) -> bool:
+    try:
+        ipaddress.IPv6Address(candidate)
+    except ValueError:
+        return False
+    return True
 
 
 def _ipv6_at_mark(match: re.Match[str]) -> str:
@@ -1542,7 +1667,9 @@ def _redact_marked(text: str, *, keep_marks: bool) -> str:
     text = _SECRET_PARAM_WIDE.sub(_secret, text)
     text = _BEARER_MARKED.sub(rf"\1{REDACTED}", text)
     text = _BEARER_AT_MARK.sub(rf"\1{REDACTED}", text)
-    text = _EMAIL_MARKED.sub(REDACTED_EMAIL, text)
+    text = _EMAIL_MARKED.sub(_email, text)
+    text = _email_v6(text)
+    text = _USERINFO_HELD_HOST.sub(_userinfo_held_host, text)
     text = _AFTER_EMAIL.sub("", text)
     text = _IPV6.sub(_ipv6, text)
     text = _IPV4.sub(_ipv4, text)
@@ -1607,7 +1734,9 @@ _SAME: Final[tuple[_Pass, ...]] = (
     _sub(_TRACKER_URL_ENCODED, _tracker_url),
 )
 _TAIL: Final[tuple[_Pass, ...]] = (
-    _sub(_EMAIL, REDACTED_EMAIL),
+    _sub(_EMAIL, _email),
+    _email_v6,
+    _sub(_USERINFO_HELD_HOST, _userinfo_held_host),
     _sub(_IPV6, _ipv6),
     _sub(_IPV4, _ipv4),
     _sub(_LONG_HEX, REDACTED),
