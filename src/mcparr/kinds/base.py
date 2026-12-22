@@ -78,9 +78,6 @@ class ServiceKind:
     # The kinds of value a setting can show or mask in this kind's results (#333), rated from its
     # fields and docs/services.md. Never the credential, which no setting can show.
     values: frozenset[ValueKind] = frozenset()
-    # Whether the kind's text goes through the shared masker, the only path a setting reaches. A
-    # kind that has not moved masks every kind of value, whatever config.yaml says.
-    on_masker: bool = False
 
     def __post_init__(self) -> None:
         if self.request_list is not None and self.request_list.kind != self.schema.name:

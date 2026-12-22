@@ -73,13 +73,25 @@ class _Declares(Protocol):
     @property
     def values(self) -> frozenset[ValueKind]: ...
 
-    @property
-    def on_masker(self) -> bool: ...
+
+# The kinds that pass what they declare to the shared masker (``text(..., declared=...)``): Uptime
+# Kuma and qBittorrent. The kinds that moved to it with ``use_masker`` are in
+# ``kinds.common``. Together they are the one record of which kinds a setting reaches.
+DECLARING: Final = frozenset({"kuma", "qbittorrent"})
+
+
+def on_masker() -> frozenset[str]:
+    """The kinds whose text goes through the shared masker, the only path a setting reaches."""
+    from mcparr.kinds import common  # here: the kinds import this module
+
+    return DECLARING | frozenset(getattr(common, "_MASKER_KINDS", ()))
 
 
 def capabilities(kinds: Mapping[str, _Declares]) -> dict[str, KindMasking]:
-    """Each service kind's :class:`KindMasking`, from what the kind declares."""
-    return {name: KindMasking(kind.values, kind.on_masker) for name, kind in kinds.items()}
+    """Each service kind's :class:`KindMasking`, from what the kind declares and the record of
+    which kinds are on the masker."""
+    moved = on_masker()
+    return {name: KindMasking(kind.values, name in moved) for name, kind in kinds.items()}
 
 
 class Problem(StrEnum):

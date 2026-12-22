@@ -14,6 +14,7 @@ import yaml
 from mcparr.config import Config, KindSchema, parse_config
 from mcparr.kinds import KINDS
 from mcparr.masking_policy import (
+    DECLARING,
     DEFAULT_SHOWN,
     KindMasking,
     MaskPolicy,
@@ -21,6 +22,7 @@ from mcparr.masking_policy import (
     ValueKind,
     capabilities,
     log_reports,
+    on_masker,
     resolve,
 )
 from mcparr.runtime import load_runtime
@@ -197,7 +199,10 @@ def test_random_sections_never_show_a_credential_or_an_unreadable_entry() -> Non
 def test_every_shipped_kind_declares_values_and_no_credential() -> None:
     for name, kind in KINDS.items():
         assert V.CREDENTIAL not in kind.values, name
-    assert {name for name, kind in KINDS.items() if kind.on_masker} == {"kuma", "qbittorrent"}
+    assert {name for name, kind in capabilities(KINDS).items() if kind.on_masker} == {
+        "kuma",
+        "qbittorrent",
+    }
     assert {name for name, kind in KINDS.items() if not kind.values} == {
         "flaresolverr",
         "mousehole",
@@ -341,3 +346,20 @@ def test_a_problem_is_logged_once_for_each_change_of_the_section(
         log_reports((), None)  # fixed
         log_reports(resolve(bad, KINDS_FAKE).reports, bad)  # broken again
         assert len(caplog.records) == 3
+
+
+def uses_the_masker(module: str) -> bool:
+    """Whether the kind's module hands what it declares to the masker: a ``declared=`` keyword."""
+    tree = ast.parse(inspect.getsource(sys.modules[module]))
+    return any(isinstance(node, ast.keyword) and node.arg == "declared" for node in ast.walk(tree))
+
+
+def test_a_kind_whose_text_goes_through_the_masker_is_marked_and_the_others_are_not() -> None:
+    from mcparr.kinds import common
+
+    declaring = {name for name in KINDS if uses_the_masker(f"mcparr.kinds.{name}")}
+    assert declaring == DECLARING  # a kind that declares to the masker is in the record
+    recorded = frozenset(getattr(common, "_MASKER_KINDS", ()))
+    assert on_masker() == DECLARING | recorded  # and the record holds nothing else
+    for name in set(KINDS) - declaring - recorded:
+        assert not capabilities(KINDS)[name].on_masker, name
