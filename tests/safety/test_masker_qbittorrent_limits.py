@@ -394,6 +394,31 @@ def test_one_long_name_of_one_letter_hides_on_a_ticking_clock(
     assert _all_hidden(projected)
 
 
+def test_a_host_longer_than_a_host_name_can_be_is_not_masked_or_shown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Masking a host of a megabyte took 34 seconds in one step, which no clock can stop (#352).
+    masked: list[object] = []
+    text = qb._text
+
+    def recorded(field: str, value: object, declared: masker.Declared | None) -> str | None:
+        if field == "torrent.tracker":
+            masked.append(value)
+        return text(field, value, declared)
+
+    monkeypatch.setattr(qb, "_text", recorded)
+    longest = "a." * 126 + "a"
+    hosts = [longest, "b" + longest, "a." * 500_000 + "a"]
+    assert [len(h) for h in hosts] == [253, 254, 1_000_001]
+    shown, note = qb._project(
+        [_torrent("Some.Show.S01E01", tracker=f"https://{h}/announce") for h in hosts], 500
+    )
+    assert note is None
+    assert masked == [longest]
+    assert [t.tracker is None for t in shown] == [False, True, True]
+    assert all(t.name is not None and "Some.Show.S01E01" in t.name for t in shown)
+
+
 def test_the_reader_stops_at_the_cost_a_single_read_may_take() -> None:
     """With no cost limit, a single URL takes minutes: it bounds the longest step of reading,
     which the clock can not interrupt."""

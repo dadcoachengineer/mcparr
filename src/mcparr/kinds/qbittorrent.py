@@ -106,6 +106,7 @@ KIND: Final = "qbittorrent"
 _COOKIE_NAME: Final = re.compile(r"SID|QBT_SID_[0-9]{1,5}")
 _COOKIE_VALUE: Final = re.compile(r"[A-Za-z0-9+/=_.-]{1,256}")
 _HOST: Final = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9-]{1,63}")
+_LONGEST_HOST: Final = 253  # characters: DNS allows no longer name
 # 2000-01-01 to 2100-01-01: a Unix time outside these is not a real time (qBittorrent sends -1 or
 # 0 for never).
 _EARLIEST: Final = 946684800
@@ -214,14 +215,16 @@ def _time(value: object) -> str | None:
 
 
 def _tracker_host(value: object, declared: masker.Declared | None) -> str | None:
-    """Only the host of a tracker URL: its path or query can hold a passkey."""
+    """Only the host of a tracker URL: its path or query can hold a passkey. None for one that is
+    no host name, or is longer than one can be: masking it is one step, which the clock below can
+    not stop (#352)."""
     if not isinstance(value, str) or not value:
         return None
     try:
         host = urlsplit(value).hostname
     except ValueError:
         return None
-    if host is None or not _HOST.fullmatch(host):
+    if host is None or len(host) > _LONGEST_HOST or not _HOST.fullmatch(host):
         return None
     return _text("torrent.tracker", host, declared)
 
@@ -393,7 +396,8 @@ MAX_SCAN: Final = 3_000_000_000
 # be stopped, so the work checks the clock where it checks for a cancelled call (between URLs,
 # after the masker is built and between names), and no step between two checks runs long: reading
 # a URL (:data:`MAX_SCAN`), building the masker (the limits above) and masking one name, which is
-# at most MAX_NAME characters (a file name is at most 255 bytes). Measured at the worst answers:
+# at most MAX_NAME characters (a file name is at most 255 bytes), or one host, which is at most
+# _LONGEST_HOST. Measured at the worst answers:
 # the build under 5 seconds, a name under half a second.
 DEADLINE: Final = 10.0  # seconds
 MAX_NAME: Final = 1_000  # characters in one name or category
