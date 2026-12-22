@@ -299,6 +299,36 @@ def test_each_excluded_mark_ends_the_password_as_on_main(mark: str) -> None:
         assert output == _expected(path, f"x:a{mark}{EMAIL}"), path
 
 
+# --- with the fix for an IPv6 address followed by a colon (#359) --------------------------------
+
+_BOTH = [
+    # a bare address, then the colon that ends the clause
+    ("user:p!w@2001:db8::1: refused", f"user:{EMAIL}: refused"),
+    ("user:p!w@2001:db8::1:", f"user:{EMAIL}:"),
+    ("user:hunter/2x@2001:db8::1: refused", f"user:{EMAIL}: refused"),
+    ("dial tcp user:p!w@2001:db8::1:8080: i/o timeout", f"dial tcp user:{EMAIL}: i/o timeout"),
+    ("user:p!w%402001:db8::1: refused", f"user:{EMAIL}: refused"),
+    # a zone with punctuation, bracketed or not, with a port after it
+    ("user:p!w@[fe80::1%br-lan]:5432", f"user:{EMAIL}:5432"),
+    ("user:p!w@[2001:db8::1%br-lan]", f"user:{EMAIL}"),
+    ("user:p!w@fe80::1%br-lan: refused", f"user:{EMAIL}: refused"),
+    ("remote=user:p!w@[2001:db8::1]:6697", f"remote=user:{EMAIL}:6697"),
+    # an address of its own before a login
+    ("2001:db8::1: user:p!w@db.example.com", f"[REDACTED-IP]: user:{EMAIL}"),
+    # a name with :: twice is not an address: only the host is masked, as on main
+    ("name:Dead::Beef@host.example.net", f"name:Dead::{EMAIL}"),
+    ("name:Dead::Beef::Run@host.example.net", f"name:Dead::Beef::{EMAIL}"),
+]
+
+
+@pytest.mark.parametrize(("value", "now"), _BOTH)
+def test_both_fixes_together(value: str, now: str) -> None:
+    for path, output in _paths(value).items():
+        assert output == _expected(path, now), path
+    for path, output in _paths(value, "p!w").items():
+        assert output == _expected(path, now), path
+
+
 @pytest.mark.parametrize("space", ["\t", "\n", "\r", "\x0b", "\x0c", "\u00a0", "\u2003"])
 def test_any_white_space_ends_the_password(space: str) -> None:
     assert redact(f"x:a{space}b@example.com") == f"x:a{space}{EMAIL}"
