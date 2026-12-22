@@ -328,6 +328,26 @@ def test_both_fixes_together(value: str, now: str) -> None:
         assert output == _expected(path, now), path
 
 
+@pytest.mark.parametrize(
+    ("start", "masked"),
+    [
+        # 16 hex digits and dots then a slash is the end of an address or a port (as on main);
+        # 17 is a password.
+        ("a" * 16, False),
+        ("a" * 17, True),
+        ("1." * 8, False),
+        ("1." * 8 + "1", True),
+        ("A1." * 5 + "b", False),
+    ],
+    ids=["16 digits", "17 digits", "16 with dots", "17 with dots", "16 mixed"],
+)
+def test_a_path_like_start_is_16_characters_at_most(start: str, masked: bool) -> None:
+    value = f"name:{start}/x@db.example.com"
+    now = f"name:{EMAIL}" if masked else f"name:{start}/{EMAIL}"
+    for path, output in _paths(value).items():
+        assert output == _expected(path, now), path
+
+
 @pytest.mark.parametrize("space", ["\t", "\n", "\r", "\x0b", "\x0c", "\u00a0", "\u2003"])
 def test_any_white_space_ends_the_password(space: str) -> None:
     assert redact(f"x:a{space}b@example.com") == f"x:a{space}{EMAIL}"

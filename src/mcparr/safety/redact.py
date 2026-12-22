@@ -446,7 +446,9 @@ _USERINFO_HELD_HOST: Final = re.compile(
 _USERINFO_WORD_HOST: Final = re.compile(
     rf"{_LOGIN_SECRET}{_AT}"
     r"(?:(?i:localhost)(?![A-Za-z0-9_-]|\.[A-Za-z0-9])"
-    r"|(?!(?i:sha-?\d[0-9a-z_-]*|md\d|blake\d[0-9a-z]*):)(?=[0-9_-]{0,62}[A-Za-z])[A-Za-z0-9][A-Za-z0-9_-]{0,62}(?=:\d{1,5}(?![A-Za-z0-9])))"
+    r"|(?!(?i:sha-?\d[0-9a-z_-]*|md\d|blake\d[0-9a-z]*):)"
+    r"(?=[0-9_-]{0,62}[A-Za-z])[A-Za-z0-9][A-Za-z0-9_-]{0,62}"
+    r"(?=:\d{1,5}(?![A-Za-z0-9])))"
 )
 # Then the rest of a run that goes on from a masked address into another address ("a@b.example
 # MARK-c@d.example", where a mark let the first take in the second's local part): masked with it,
@@ -571,14 +573,31 @@ def ipv6_end(text: str, start: int) -> int | None:
     return None
 
 
-def _ends_an_address(match: re.Match[str], local: str) -> bool:
-    # The local part is the end of an address (``1:2:3:4:5:6:7:8@...``): left to the pass for it.
+def _address_tail(match: re.Match[str], local: str) -> int:
+    """The number of hex digits at the start of ``local`` that end an IPv6 address which the text
+    before the match begins (``1:2:3:4:5:6:7:8@...``), or 0."""
     lead = _HEX_COLONS.search(match.string, max(0, match.start() - 45), match.start())
     if lead is None or not lead.group(0).endswith(":"):
-        return False
+        return 0
     # The local part, or the hex digits it starts with, ends it (``...:7:8.ops@host``).
     last = re.match(r"[0-9A-Fa-f]{1,4}(?![0-9A-Za-z])", local)
-    return last is not None and _is_ipv6(lead.group(0) + last.group(0))
+    if last is None or not _is_ipv6(lead.group(0) + last.group(0)):
+        return 0
+    return len(last.group(0))
+
+
+def _ends_an_address(match: re.Match[str], local: str) -> bool:
+    # The local part is the end of an address (``1:2:3:4:5:6:7:8@...``): left to the pass for it.
+    # A password with a mark an address cannot hold is not: it is no end of one, and what the
+    # address pass reads of it is kept apart by _kept.
+    return not _WIDE.search(local) and _address_tail(match, local) > 0
+
+
+def _kept(match: re.Match[str], local: str) -> str:
+    # The start of a password with such a mark that ends the address before it (``abc::ab!x@host``,
+    # as ``1:2:3:4:5:6:7:8!x@host``): the address pass masks that, as it did when the password
+    # was only what follows the mark, so the masking of it leaves it be.
+    return local[: _address_tail(match, local)] if _WIDE.search(local) else ""
 
 
 _IPV4_HOST: Final = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")
@@ -606,13 +625,16 @@ def _email(match: re.Match[str]) -> str:
         return password[: len(password) - run] + REDACTED_EMAIL
     # An address written with ``%40`` that is the end of an IPv6 address and what follows it is
     # not one: the IPv6 pass reads it.
-    if match.group(3) == "%40" and _ends_an_address(match, match.group(1) or match.group(2)):
+    local = match.group(1) or match.group(2)
+    if match.group(3) == "%40" and _ends_an_address(match, local):
         return match.group(0)
-    return REDACTED_EMAIL
+    return _kept(match, local) + REDACTED_EMAIL
 
 
 def _userinfo_held_host(match: re.Match[str]) -> str:
-    return match.group(0) if _ends_an_address(match, match.group(1)) else REDACTED_EMAIL
+    if _ends_an_address(match, match.group(1)):
+        return match.group(0)
+    return _kept(match, match.group(1)) + REDACTED_EMAIL
 
 
 def _email_v6(text: str) -> str:
@@ -630,7 +652,7 @@ def _email_v6(text: str) -> str:
         local = match.group(1) or match.group(2)
         if end is None or _ends_an_address(match, local):
             continue
-        out += (text[done : match.start()], REDACTED_EMAIL)
+        out += (text[done : match.start() + len(_kept(match, local))], REDACTED_EMAIL)
         done = end
     return "".join(out) + text[done:] if out else text
 

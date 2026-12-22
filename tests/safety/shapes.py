@@ -31,6 +31,11 @@ LOGINS = [
     ("64 characters", "x" * 64),
     ("65 characters", "x" * 65),
     ("70 characters", "x" * 70),
+    # A name that ends in hex digits, before one colon and before two (``abc::pw``): with a
+    # password that starts with hex digits, the end of an IPv6 address (#357).
+    ("ends in hex digits", "svc-ab"),
+    ("ends in hex digits and ::", "abc:"),
+    ("ends in 4 hex digits and ::", "Z9svc:dead:"),
 ]
 # A login with no password: "name@host" (#356 broke an email before an IPv6 address).
 LOGINS_ONLY = [
@@ -52,6 +57,9 @@ PASSWORDS = [
     ("with a backslash", "hun\\ter2x"),
     ("mixed 14", "Zq7xW9pLmN2vB4"),
     ("100 characters", "q" * 100),
+    ("hex digits, then !", "ab!x"),
+    ("hex digits, then ^ and *", "cc^x*y"),
+    ("hex digits, then a dot", "ab.x"),
 ]
 
 # --- hosts and addresses as programs write them: (kind, written, planted) ----------------------

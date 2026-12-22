@@ -38,6 +38,8 @@ heading to the next, as the notes of that version's GitHub Release.
   letter, and otherwise the text reads as before. This keeps `pkg:npm/foo@1.0.0` as it was.
   A hash name before a port (`@sha256:0123`) is not a host either. Image references and
   `name:version@tag` read as before.
+  A name that ends in hex digits before the colon, and a password that starts with some
+  (`abc::ab!x@[2001:db8::1]`), still show no more than before: the address part is masked as it was.
   Tested against the output of 2871863 on 183 lines: 40 differ, 37 logins and 3 lines of the
   shape `word:word@word:port`
   ([#357](https://github.com/dadcoachengineer/mcparr/issues/357)).
