@@ -438,11 +438,23 @@ _AFTER_EMAIL: Final = re.compile(
     rf"(?<={re.escape(REDACTED_EMAIL)})"
     r"(?=(?:[A-Za-z0-9._+-]|%(?!40))*+(?:@|%40))[A-Za-z0-9_.:%+@-]++"
 )
+# A zone is an interface's name, which may hold punctuation (``br-lan``, ``eth0.100``, ``wlan0_1``,
+# and ``%25`` for its ``%`` in a URL) but does not end in it: a full stop after one ends a sentence.
+_V6_ZONE_TEXT: Final = r"%[0-9A-Za-z](?:[0-9A-Za-z._~-]{0,30}[0-9A-Za-z])?"
+# In the pass for an address, such a zone is read whole where a ``]`` closes it
+# (``[2001:db8::1%br-lan]``, #359). A bare address keeps the zone of letters and digits it had: the
+# word after it is not known to belong to it.
+_V6_ZONE_BRACKETED: Final = rf"(?:{_V6_ZONE_TEXT}(?=\])|%[0-9A-Za-z]{{1,16}})?"
+# What may follow an address: nothing that goes on a name, a group or a number, or one ``:`` that
+# ends the run (``dial 2001:db8::1: refused``), that is, one with no hex digit or ``:`` after it
+# (``2001:db8::1:8080`` is an address, read whole) (#359). Not after a colon the address took in
+# itself: ``Dead::Beef::Run`` is a name, whose ``::`` is no end of a run.
+_V6_AFTER: Final = r"(?:(?![0-9A-Za-z:]|\.\d)|(?<!:)(?=:(?![0-9A-Fa-f:])))"
 _IPV6: Final = re.compile(
     r"(?:(?<![0-9A-Za-z:.])|(?<=%40))("
     r"(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}"
     r"|(?:[0-9A-Fa-f]{0,4}:){2,6}\d{1,3}(?:\.\d{1,3}){3}"
-    r")(?:%[0-9A-Za-z]{1,16})?(?![0-9A-Za-z:]|\.\d)"
+    rf"){_V6_ZONE_BRACKETED}{_V6_AFTER}"
 )
 _IPV6_CORE: Final = (
     r"(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}"
@@ -456,19 +468,17 @@ _EMAIL_V6: Final = re.compile(
 )
 # What an IPv6 address is made of, as far as one can be written (45 characters, and one more to
 # see what follows it), and the most colons in one (``1:2:3:4:5:6:7::``), so that the ends of it
-# that are tried, and the work for each place, are bounded. A zone is an interface's name, which
-# may hold punctuation (``br-lan``, ``eth0.100``, ``wlan0_1``, and ``%25`` for its ``%`` in a URL)
-# but does not end in it: a full stop after one ends a sentence.
+# that are tried, and the work for each place, are bounded.
 _V6_RUN: Final = re.compile(r"[0-9A-Fa-f:.]{1,46}")
-_V6_ZONE: Final = re.compile(r"%[0-9A-Za-z](?:[0-9A-Za-z._~-]{0,30}[0-9A-Za-z])?")
+_V6_ZONE: Final = re.compile(_V6_ZONE_TEXT)
 _V6_COLONS: Final = 8
 _HEX_COLONS: Final = re.compile(r"[0-9A-Fa-f:]{0,45}$")
 # Run after the token-like pass, on what it left: an address beside a held value's mark, which is
 # an edge as the marker it becomes is (#212). The runs around the mark were judged whole first,
 # so the mark cannot split one, and this pass can only remove more (see _ipv6_at_mark).
 _IPV6_AT_MARK: Final = re.compile(
-    rf"(?:(?<![0-9A-Za-z:.])|(?<={HELD_MARK}))({_IPV6_CORE})(?:%[0-9A-Za-z]{{1,16}})?"
-    rf"(?:(?![0-9A-Za-z:]|\.\d)|(?={HELD_MARK}))"
+    rf"(?:(?<![0-9A-Za-z:.])|(?<={HELD_MARK}))({_IPV6_CORE}){_V6_ZONE_BRACKETED}"
+    rf"(?:{_V6_AFTER}|(?={HELD_MARK}))"
 )
 _IPV4: Final = re.compile(r"(?:(?<!\d)(?<!\d\.)|(?<=%40))(\d{1,3}(?:\.\d{1,3}){3})(?!\.?\d)")
 _LONG_HEX: Final = re.compile(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{32,}(?![0-9A-Za-z])")
@@ -496,11 +506,12 @@ def _ipv6(match: re.Match[str]) -> str:
     candidate = match.group(1)
     if candidate.strip(":") == "":
         return match.group(0)
-    try:
-        ipaddress.IPv6Address(candidate)
-    except ValueError:
-        return match.group(0)
-    return REDACTED_IP
+    if _is_ipv6(candidate):
+        return REDACTED_IP
+    # The run ends in the colon that ends the sentence (``dial 2001:db8::1: refused``) (#359).
+    if candidate.endswith(":") and _is_ipv6(candidate[:-1]):
+        return REDACTED_IP + match.group(0)[len(candidate) - 1 :]
+    return match.group(0)
 
 
 def ipv6_end(text: str, start: int) -> int | None:

@@ -585,7 +585,13 @@ TOOLS: Final = (
 
 SONARR: Final = ServiceKind(
     values=frozenset(
-        {ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME, ValueKind.TRACKER_NAME}
+        {
+            ValueKind.ADDRESS,
+            ValueKind.EMAIL,
+            ValueKind.USER_NAME,
+            ValueKind.FILE_PATH,
+            ValueKind.TRACKER_NAME,
+        }
     ),
     schema=SCHEMA,
     request_list=REQUESTS,

@@ -4,6 +4,12 @@ A setting is for one service and one kind of value, and says ``show`` or ``mask`
 entry follows its default, which comes from its rating (AGENTS.md, Sensitive fields): identifying
 kinds are masked, descriptive ones are shown. A credential can never be shown.
 
+A kind is listed for a service if its results can hold it and the masker can find it there: by its
+shape in any free text (``address``, ``email``, and ``file_path`` as step 4b does it), because
+MCParr holds it (``user_name``), or because the adapter returns it in a field it can declare
+(``tracker_name``, ``display_name``, ``irc_nick``, and ``file_path`` where a path is a field). A
+kind nothing can find in a service's text is not listed, as a setting for it would do nothing.
+
 This module resolves ``config.yaml``'s ``masking`` section to a :class:`MaskPolicy`. It never
 raises on what a person wrote there: an entry that cannot be read fails to the strict side (the
 kind is masked, or the entry is ignored), and each kind of problem is one line in the application
@@ -23,7 +29,6 @@ Nothing reads the policy yet: the masker takes it in a later step.
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import threading
 from collections import Counter
@@ -101,6 +106,7 @@ class Problem(StrEnum):
     NOT_HAD = "not_had"  # a kind of value the service does not have
     CREDENTIAL = "credential"  # an entry for the credential
     BAD_VALUE = "bad_value"  # a value that is neither show nor mask
+    UNREADABLE = "unreadable"  # MCParr failed on the section: the strict side
 
 
 @dataclass(frozen=True)
@@ -148,6 +154,18 @@ def defaults(kinds: Mapping[str, KindMasking]) -> dict[str, frozenset[ValueKind]
 
 
 def resolve(raw: object, kinds: Mapping[str, KindMasking]) -> Resolved:
+    """The policy ``raw`` gives for ``kinds``, and never an exception: a failure of MCParr's own
+    on a section it did not expect gives the strictest policy and an UNREADABLE report."""
+    try:
+        return _resolve(raw, kinds)
+    except Exception:  # noqa: BLE001 - nothing a person wrote may stop MCParr or widen a policy
+        return Resolved(
+            MaskPolicy({name: frozenset() for name, k in kinds.items() if k.on_masker}),
+            (Report(Problem.UNREADABLE, 1),),
+        )
+
+
+def _resolve(raw: object, kinds: Mapping[str, KindMasking]) -> Resolved:
     """The policy ``raw`` (the ``masking`` section as loaded) gives for ``kinds``.
 
     Never raises. A section that is not a mapping of services, or is too large, gives the
@@ -248,7 +266,10 @@ _LINES: Final = {
     ),
     Problem.BAD_VALUE: (
         "masking in config.yaml has {count} entries that are neither show nor mask "
-        "({services}): masked"
+        "({services}): masked. YAML reads yes and true as true, not as show: write show"
+    ),
+    Problem.UNREADABLE: (
+        "masking in config.yaml could not be read (an internal error): every service shows nothing"
     ),
 }
 
@@ -257,8 +278,14 @@ _logged_lock = threading.Lock()
 _logged_digest: str | None = None
 
 
-def _digest(raw: object) -> str:
-    return hashlib.sha256(json.dumps(raw, sort_keys=True, default=repr).encode()).hexdigest()
+def _digest(raw: object) -> str | None:
+    """A fingerprint of the section as loaded, for any structure YAML can give (mixed key types,
+    dates, bytes, deep nesting). ``repr`` follows the file's own order, and a section that cannot
+    be fingerprinted gives None, which is logged each time rather than raised."""
+    try:
+        return hashlib.sha256(repr(raw).encode("utf-8", "backslashreplace")).hexdigest()
+    except (RecursionError, MemoryError, ValueError):
+        return None
 
 
 def log_reports(reports: tuple[Report, ...], raw: object) -> None:
@@ -268,7 +295,7 @@ def log_reports(reports: tuple[Report, ...], raw: object) -> None:
     global _logged_digest
     digest = _digest(raw)
     with _logged_lock:
-        if digest == _logged_digest:
+        if digest is not None and digest == _logged_digest:
             return
         _logged_digest = digest
     for report in reports:

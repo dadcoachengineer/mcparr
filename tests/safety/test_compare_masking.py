@@ -131,16 +131,18 @@ def test_texts_that_fail_for_one_kind_of_part_are_one_line(trees: dict[str, Path
 def test_a_known_gap_is_marked_with_its_issue_and_goes_last() -> None:
     one_word = (("host", "one word"), ("scheme", "none"), ("login", "plain"))
     assert shapes_build.known_gap(one_word) == ("#357", shapes.KNOWN_GAPS[0][1])
-    alone = (("host", "IPv6, bare"), ("ending", "a colon"))
-    gap = shapes_build.known_gap(alone)
+    punctuated = (("password", "with !"), ("scheme", "none"))
+    gap = shapes_build.known_gap(punctuated)
     assert gap is not None
-    assert gap[0] == "#359"
-    assert shapes_build.known_gap((*alone, ("login", "plain"))) is None
-    found = Found(0, alone, "2001:db8::1:", "redact", "none", "2001:db8::1:", "2001:db8::1:")
-    job = shapes_build.Text("2001:db8::1:", "none", ("2001:db8::1",), alone)
+    assert gap[0] == "#357"
+    assert shapes_build.known_gap((("password", "with !"), ("scheme", "https"))) is None
+    found = Found(
+        0, punctuated, "ab:hunter2x!tail@nas", "redact", "none", "ab:hunter2x!tail@nas", "x"
+    )
+    job = shapes_build.Text("ab:hunter2x!tail@nas", "none", ("hunter2x",), punctuated)
     still = Result(still=[found], jobs=[job])
     text = report(still, "base", "new")
-    assert "known gap #359" in text.splitlines()[2]
+    assert "known gap #357" in text.splitlines()[2]
 
 
 def test_a_base_is_taken_from_git_and_removed_again() -> None:

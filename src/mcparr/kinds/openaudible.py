@@ -911,7 +911,14 @@ TOOLS: Final = (
 )
 
 OPENAUDIBLE: Final = ServiceKind(
-    values=frozenset({ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME}),
+    values=frozenset(
+        {
+            ValueKind.ADDRESS,
+            ValueKind.EMAIL,
+            ValueKind.USER_NAME,
+            ValueKind.FILE_PATH,
+        }
+    ),
     schema=SCHEMA,
     request_list=None,
     probe=None,
