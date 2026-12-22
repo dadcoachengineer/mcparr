@@ -719,7 +719,7 @@ async def test_proxy_hosts_project_each_field() -> None:
         ],
         "enabled": True,
         "forward_scheme": "http",
-        "forward_host": fenced("proxy_host.forward_host", "[REDACTED]"),
+        "forward_host": fenced("proxy_host.forward_host", "[REDACTED-IP]"),
         "forward_port": 8989,
         "ssl_forced": True,
         "websockets": True,
@@ -748,77 +748,111 @@ async def test_no_secret_in_a_field_the_tool_does_not_return_shows_anywhere() ->
         assert left_out not in output.model_dump(mode="json")["hosts"][0]
 
 
-async def test_the_upstream_address_is_hidden_but_its_scheme_and_port_show() -> None:
+async def test_the_upstream_name_shows_and_an_ip_address_does_not() -> None:
     output, _ = await call(NPM, "npm_proxy_hosts", answers(), credentials=CREDENTIALS)
     shown = dumped(output) + output.text()
     assert "192.0.2.50" not in shown
-    assert "fileserver.internal" not in shown
-    assert (
-        output.text()
-        .splitlines()[1]
-        .endswith(
-            "-> http://<<untrusted:npm.proxy_host.forward_host>>[REDACTED]<</>>:8989, "
-            "certificate 3, access list 2"
-        )
+    lines = output.text().splitlines()
+    assert lines[1].endswith(
+        "-> http://<<untrusted:npm.proxy_host.forward_host>>[REDACTED-IP]<</>>:8989, "
+        "certificate 3, access list 2"
+    )
+    assert lines[2].endswith(
+        "-> https://<<untrusted:npm.proxy_host.forward_host>>fileserver.internal<</>>:443, "
+        "certificate None, access list None"
     )
 
 
-async def test_an_address_is_declared_with_its_category_so_the_setting_can_show_it() -> None:
-    shown, found = npm._upstream("192.0.2.50", "http")
-    assert shown == "192.0.2.50"
-    assert found == [masker.Literal("192.0.2.50", masker.Category.ADDRESS)]
-    shown, found = npm._upstream("fileserver.internal/app", "https")
-    assert shown == "fileserver.internal/app"
-    assert found == [
-        masker.Literal("fileserver.internal/app", masker.Category.ADDRESS),
-        masker.Literal("fileserver.internal", masker.Category.ADDRESS),
-    ]
-
-
-async def test_a_name_declared_as_an_address_shows_once_the_setting_shows_addresses() -> None:
-    declared = masker.Declared((masker.Literal("fileserver.internal", masker.Category.ADDRESS),))
-    assert masker.mask("fileserver.internal", declared) == "[REDACTED]"
-    shown = frozenset({masker.Category.ADDRESS})
-    assert masker.mask("fileserver.internal", declared, shown=shown) == "fileserver.internal"
-    # An IP address is hidden by PRD R4 whatever the setting says, until that rule changes.
-    ip = masker.Declared((masker.Literal("192.0.2.50", masker.Category.ADDRESS),))
-    assert masker.mask("192.0.2.50", ip, shown=shown) == "[REDACTED-IP]"
-
-
-async def test_an_upstream_name_is_hidden_wherever_it_stands_in_the_call() -> None:
-    rows = [
-        host(1, ["plex.example.com"], forward_host="plex", forward_port=32400),
-        host(2, ["other.example.com"], forward_host="192.0.2.77"),
-        host(3, ["192.0.2.77.nip.example.com", "mine-192.0.2.77"], forward_host="192.0.2.88"),
-    ]
+@pytest.mark.parametrize(
+    ("forward", "expected"),
+    [
+        ("sonarr", "sonarr"),
+        ("nas.example.com", "nas.example.com"),
+        ("my_host-1.lan", "my_host-1.lan"),
+        ("cafe", "cafe"),
+        ("192.0.2.5", "[REDACTED-IP]"),
+        ("192.0.2.05", "[REDACTED-IP]"),
+        ("2001:db8::5", "[REDACTED-IP]"),
+        ("[2001:db8::5]", "[REDACTED-IP]"),
+        ("2001:DB8:0:0:0:0:0:5", "[REDACTED-IP]"),
+        ("::ffff:192.0.2.5", "[REDACTED-IP]"),
+        ("192.0.2.5.nip.example", "[REDACTED-IP].nip.example"),
+        ("192.0.2.5/fake-path-secret-0000", "[REDACTED-IP]"),
+        ("sonarr/fake-path-secret-0000", "sonarr"),
+        # Numbers the shape passes do not read as an address are declared an address.
+        ("3232235777", "[REDACTED]"),
+        ("0x7f.1", "[REDACTED]"),
+        ("1.2.3", "[REDACTED]"),
+    ],
+)
+async def test_each_way_an_upstream_is_written_shows_a_name_and_hides_an_address(
+    forward: str, expected: str
+) -> None:
+    rows = [host(1, ["a.example.com"], forward_host=forward)]
     output, _ = await call(
         NPM, "npm_proxy_hosts", answers(**{HOSTS: rows}), credentials=CREDENTIALS
     )
-    first, second, third = output.model_dump(mode="json")["hosts"]
-    # The same word in a domain name is hidden too: a name shown beside its own hiding would not
-    # hide it. The rest of the domain shows.
-    assert first["domain_names"] == [fenced("proxy_host.domain", "[REDACTED].example.com")]
-    assert second["domain_names"] == [fenced("proxy_host.domain", "other.example.com")]
-    assert "192.0.2.77" not in dumped(output)
-    assert "192.0.2.88" not in dumped(output)
-    assert third["forward_host"] == fenced("proxy_host.forward_host", "[REDACTED]")
+    [shown] = output.model_dump(mode="json")["hosts"]
+    assert shown["forward_host"] == fenced("proxy_host.forward_host", expected)
+    assert "fake-path-secret-0000" not in dumped(output)
+    for address in ("192.0.2.5", "2001:db8", "3232235777", "0x7f"):
+        assert address not in dumped(output)
 
 
-async def test_a_host_past_the_limit_still_has_its_upstream_hidden_in_those_shown() -> None:
-    rows = [
-        host(1, ["alpha.example.com", "files-nas01.example.com"], forward_host="192.0.2.1"),
-        host(2, ["beta.example.com"], forward_host="files-nas01"),
-    ]
+@pytest.mark.parametrize(
+    "forward", ["bad host", "a b", "host;rm", "x\ny", "ex ample.com", "\u0430.com"]
+)
+async def test_an_upstream_that_is_not_a_name_or_an_address_is_not_shown(forward: str) -> None:
+    rows = [host(1, ["a.example.com"], forward_host=forward)]
     output, _ = await call(
-        NPM,
-        "npm_proxy_hosts",
-        answers(**{HOSTS: rows}),
-        arguments={"limit": 1},
-        credentials=CREDENTIALS,
+        NPM, "npm_proxy_hosts", answers(**{HOSTS: rows}), credentials=CREDENTIALS
     )
-    data = output.model_dump(mode="json")
-    assert (data["total"], data["returned"], data["truncated"]) == (2, 1, True)
-    assert "files-nas01" not in dumped(output)
+    assert output.model_dump(mode="json")["hosts"][0]["forward_host"] is None
+
+
+def test_what_is_declared_of_an_upstream() -> None:
+    # A name and an address the shape passes find are not declared; a number they do not find is.
+    assert npm._upstream("sonarr", "http") == ("sonarr", [])
+    assert npm._upstream("192.0.2.50", "http") == ("192.0.2.50", [])
+    assert npm._upstream("[2001:db8::5]", "http") == ("2001:db8::5", [])
+    assert npm._upstream("3232235777", "http") == (
+        "3232235777",
+        [masker.Literal("3232235777", masker.Category.ADDRESS)],
+    )
+    shown, found = npm._upstream("user:fake-upstream-pass-0000@192.0.2.9", "https")
+    assert shown is None
+    assert any(
+        lit.value == "fake-upstream-pass-0000" and lit.category is masker.Category.CREDENTIAL
+        for lit in found
+    )
+
+
+async def test_a_domain_name_keeps_the_word_an_upstream_has() -> None:
+    rows = [host(1, ["plex.example.com"], forward_host="plex", forward_port=32400)]
+    output, _ = await call(
+        NPM, "npm_proxy_hosts", answers(**{HOSTS: rows}), credentials=CREDENTIALS
+    )
+    [shown] = output.model_dump(mode="json")["hosts"]
+    assert shown["domain_names"] == [fenced("proxy_host.domain", "plex.example.com")]
+    assert shown["forward_host"] == fenced("proxy_host.forward_host", "plex")
+
+
+async def test_an_ip_address_inside_a_domain_name_is_hidden_there_too() -> None:
+    rows = [host(1, ["192.0.2.77.nip.example.com", "mine-192.0.2.77"], forward_host="192.0.2.88")]
+    output, _ = await call(
+        NPM, "npm_proxy_hosts", answers(**{HOSTS: rows}), credentials=CREDENTIALS
+    )
+    assert "192.0.2" not in dumped(output)
+
+
+async def test_an_upstream_that_is_a_held_value_is_not_shown() -> None:
+    rows = [host(1, ["a.example.com"], forward_host="fake-held-name-0000")]
+    held = HeldSecrets(["fake-held-name-0000"])
+    with holding(held):
+        output, _ = await call(
+            NPM, "npm_proxy_hosts", answers(**{HOSTS: rows}), credentials=CREDENTIALS
+        )
+    assert "fake-held-name-0000" not in dumped(output)
 
 
 @pytest.mark.parametrize(
@@ -843,19 +877,6 @@ async def test_an_upstream_written_with_a_login_is_not_returned_and_its_password
         assert shown["domain_names"][0] == fenced("proxy_host.domain", "[REDACTED].example.com")
     for address in ("192.0.2.9", "2001:db8::9"):
         assert address not in dumped(output)
-
-
-async def test_an_ipv6_upstream_and_one_with_a_path_are_hidden() -> None:
-    rows = [
-        host(1, ["a.example.com"], forward_host="2001:db8::5"),
-        host(2, ["b.example.com"], forward_host="192.0.2.6/fake-path-secret-0000"),
-    ]
-    output, _ = await call(
-        NPM, "npm_proxy_hosts", answers(**{HOSTS: rows}), credentials=CREDENTIALS
-    )
-    shown = dumped(output)
-    for hidden in ("2001:db8", "192.0.2.6", "fake-path-secret-0000"):
-        assert hidden not in shown
 
 
 async def test_text_from_npm_is_fenced_and_cannot_close_its_fence() -> None:

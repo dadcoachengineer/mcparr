@@ -57,16 +57,16 @@ list's items (user names, ``password``, ``hint``) and client rules (addresses), 
 ``meta`` and PEM, and the token.
 
 What each tool may show of addresses (PRD R4, AGENTS.md "Sensitive fields"): a proxy host's domain
-names, which are what it is asked about, and its upstream's scheme and port. Its upstream host, an
-IP address or a name inside the network, is declared to the shared masker as an address
-(:data:`mcparr.safety.masker.Category.ADDRESS`), so it is ``[REDACTED]`` until the operator's
-setting for addresses exists (#333), and wherever the same value stands in a name of the call. An
-upstream written with a user name and password (``user:pass@host``, which NPM's pattern allows) is
-not returned at all, and its password is declared as a credential.
+names, which are what it is asked about, its upstream's scheme and port, and its upstream's host
+name (``sonarr``), so a person can tell which service a name goes to. An upstream written as an IP
+address is ``[REDACTED-IP]`` (R4 as written), in every form NPM takes. An upstream written with a
+user name and password (``user:pass@host``, which NPM's pattern allows) is not returned at all,
+and its password is declared as a credential. See :func:`_upstream` for what is declared as what.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import math
 import re
@@ -301,8 +301,8 @@ class ProxyHost(ToolItem):
     enabled: bool | None
     forward_scheme: Literal["http", "https"] | None
     forward_host: str | None = Field(
-        description="Where the host forwards to: the address is masked until MCParr's address "
-        "setting exists"
+        description="The upstream's host name, so you can tell which service a name goes to; "
+        "an IP address shows as [REDACTED-IP]"
     )
     forward_port: int | None
     ssl_forced: bool | None
@@ -335,22 +335,59 @@ class ProxyHosts(Paged):
         return "\n".join(lines)
 
 
+_HOST_NAME: Final = re.compile(
+    r"(?:[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)(?:\.[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}"
+    r"[A-Za-z0-9_])?)*\.?"
+)
+
+
 def _upstream(value: object, scheme: object) -> tuple[str | None, list[masker.Literal]]:
-    """A forward host to show (masked as an address by the caller), and what to declare of it.
-    One with a user name or password in it (``user:pass@host``, which NPM allows) is not shown, and
-    its password is declared as a credential."""
+    """The upstream host to show, and what to declare of it.
+
+    What is declared as what:
+
+    - A host name (``sonarr``, ``nas.example.com``) is shown, fenced as outside text. It is not
+      declared, so a domain name that has the same word keeps it.
+    - An IP address (IPv4 or IPv6, with or without brackets, or one inside a longer name such as
+      ``192.0.2.5.nip.example``) is masked by its shape as ``[REDACTED-IP]``, as PRD R4 says. One
+      the shape passes do not find (a decimal number, ``0x`` or zero-padded parts) is declared
+      ``Category.ADDRESS``, so it is ``[REDACTED]`` now and the address setting of #333 step 4
+      can act on it. Brackets and a path after a ``/`` are dropped.
+    - Anything that is neither a host name nor an address (a user name and password in it, which
+      NPM's pattern allows, white space, other characters) is not shown. A password in it is
+      declared ``Category.CREDENTIAL`` through :func:`url_literals`.
+    """
     if not isinstance(value, str) or not value or len(value) > MAX_HOST:
         return None, []
-    found: list[masker.Literal] = [masker.Literal(value, masker.Category.ADDRESS)]
     host = value.partition("/")[0]
-    if host != value:
-        found.append(masker.Literal(host, masker.Category.ADDRESS))
-    shown: str | None = value
     if "@" in host:
-        shown = None
-        found.append(masker.Literal(host.rpartition("@")[2], masker.Category.ADDRESS))
-        found.extend(url_literals(f"{scheme if scheme in ('http', 'https') else 'http'}://{value}"))
-    return shown, found
+        scheme_name = scheme if scheme in ("http", "https") else "http"
+        return None, list(url_literals(f"{scheme_name}://{value}"))
+    bare = host[1:-1] if host.startswith("[") and host.endswith("]") else host
+    if not _is_address(bare) and not (_HOST_NAME.fullmatch(host) and len(host) <= 253):
+        return None, []
+    # The shape passes hide the forms they know; any other that is a number is declared.
+    if _numeric(bare) and masker.mask(bare, masker.Declared(())) == bare:
+        return bare, [masker.Literal(bare, masker.Category.ADDRESS)]
+    return bare, []
+
+
+def _is_address(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _numeric(host: str) -> bool:
+    """A host that is only numbers (``3232235777``, ``192.0.2.05``, ``0x7f.1``) or an IPv6
+    address: a name has a letter beyond the ``0x`` digits."""
+    return (
+        ":" in host
+        or re.fullmatch(r"(?:[0-9]+|0[xX][0-9A-Fa-f]+)(?:\.(?:[0-9]+|0[xX][0-9A-Fa-f]+))*", host)
+        is not None
+    )
 
 
 def _hosts(rows: list[Any], tokens: tuple[str, ...], limit: int) -> list[ProxyHost]:

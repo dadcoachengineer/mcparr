@@ -10,7 +10,7 @@ heading to the next, as the notes of that version's GitHub Release.
   `npm_access_lists` (counts only). MCParr logs in with an NPM user's email and password and keeps
   the token in memory for its day; a rejected login is stored and not sent again, as for
   qBittorrent, and an account with two-factor sign-in is reported as a configuration error. The
-  address a host forwards to is `[REDACTED]` until the address setting exists, and no access list
+  host name a proxy host forwards to shows, an IP address reads `[REDACTED-IP]`, and no access list
   login, certificate key or custom nginx config is returned
   ([#330](https://github.com/dadcoachengineer/mcparr/issues/330)).
 - **A session cookie or a bearer token in an error no longer hides the whole text:** in an Uptime
