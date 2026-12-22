@@ -24,12 +24,15 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
 from mcparr.kinds.common import message, text
+from mcparr.safety import redact as redact_module
 from mcparr.safety.masker import Category, Declared, Literal
 from mcparr.safety.redact import (
+    TRUNCATED,
     HeldSecrets,
     _characters,
     holding,
@@ -119,9 +122,30 @@ _NEXT_PARAMETER = [
     ),
     ("password=a&b=c", f"password={_REDACTED}&b=c"),  # a known limit: a next parameter
     ("password=a&b&c=d", f"password={_REDACTED}&c=d"),
-    # A name of 64 characters is a name; a longer run is not, so it is part of the value.
-    ("password=a&" + "n" * 64 + "=c", f"password={_REDACTED}&" + "n" * 64 + "=c"),
-    ("password=a&" + "n" * 65 + "=c", f"password={_REDACTED}"),
+    # A name of 128 characters is a name; a longer run is not, so it is part of the value.
+    ("password=a&" + "n" * 128 + "=c", f"password={_REDACTED}&" + "n" * 128 + "=c"),
+    ("password=a&" + "n" * 129 + "=c", f"password={_REDACTED}"),
+    # A name is any run that holds no value character or separator: brackets, a dollar sign,
+    # a percent-encoded bracket, a slash, another script.
+    ("password=a&filter[x]=1", f"password={_REDACTED}&filter[x]=1"),
+    ("password=a&b&columns[0][data]=1", f"password={_REDACTED}&columns[0][data]=1"),
+    ("password=a&items[]=1", f"password={_REDACTED}&items[]=1"),
+    ("password=a&$filter=x", f"password={_REDACTED}&$filter=x"),
+    ("password=a&user%5Bname%5D=x", f"password={_REDACTED}&user%5Bname%5D=x"),
+    ("password=a&A/B=1", f"password={_REDACTED}&A/B=1"),
+    ("password=a&\u540d\u524d=1", f"password={_REDACTED}&\u540d\u524d=1"),
+    # A word that a later pass reads past the value's end ends the value.
+    (
+        "token=k1&Bearer abc123def password=Tr0ub4dor&3xyz",
+        f"token={_REDACTED}&Bearer {_REDACTED} password={_REDACTED}",
+    ),
+    ("password=a&&Bearer abc123def", f"password={_REDACTED}&Bearer {_REDACTED}"),
+    ("password=a&Authorization: x", f"password={_REDACTED}&Authorization: {_REDACTED}"),
+    # A reference with 7 digits ends the value, one with 8 does not; hex 6 digits, 7 digits.
+    ("password=a&#1234567;b", f"password={_REDACTED}&#1234567;b"),
+    ("password=a&#12345678;b", f"password={_REDACTED}#12345678;b"),
+    ("password=a&#x10FFFF;b", f"password={_REDACTED}&#x10FFFF;b"),
+    ("password=a&#x1234567;b", f"password={_REDACTED}#x1234567;b"),
     # A next parameter that is a secret is masked as one.
     ("password=a&b&token=c&d", f"password={_REDACTED}&token={_REDACTED}"),
     ("password=a&b&token=c", f"password={_REDACTED}&token={_REDACTED}"),
@@ -215,13 +239,16 @@ def test_the_older_output_still_ends_the_value_at_every_ampersand() -> None:
 
 # --- a session cookie, a held value, and what a later pass masks -------------------------------
 def test_a_session_cookie_with_an_ampersand_is_masked_with_its_name() -> None:
-    assert redact("QBT_SID_8080=fake&pass0000&user=alice") == f"{_REDACTED}&user=alice"
-    assert redact("QBT_SID_8080=a&&b") == _REDACTED
+    # redact() leaves this cookie as main does (a known gap: the masker hides it, below).
+    assert (
+        redact("QBT_SID_8080=fake&pass0000&user=alice") == "QBT_SID_8080=fake&pass0000&user=alice"
+    )
+    assert redact("QBT_SID_8080=a&&b") == "QBT_SID_8080=a&&b"
 
 
 def test_a_value_that_runs_into_a_held_value_is_masked_to_its_end() -> None:
     with holding(HeldSecrets(list(_HELD), user_names=["alice"])):
-        assert redact("token=a&fake&heldpass9999") == f"token={_REDACTED}"
+        assert redact("token=a&fake&heldpass9999") == f"token={_REDACTED}&{_REDACTED}"
         assert redact("fake&heldpass9999&password=a&b") == f"{_REDACTED}&password={_REDACTED}"
         assert redact("password=a&b&user=alice&x=1") == f"password={_REDACTED}&user={_REDACTED}&x=1"
 
@@ -321,11 +348,11 @@ def _best(line: str) -> float:
     [
         "password=" + "a&",
         "password=" + "&",
-        "password=a" + "&" + "n" * 64,
-        "password=a" + "&" + "n" * 65,
+        "password=a" + "&" + "n" * 128,
+        "password=a" + "&" + "n" * 129,
         "password=a&b&c=d ",
         "token=a&amp;b ",
-        "&" * 64 + "=",
+        "&" * 128 + "=",
     ],
 )
 def test_the_time_is_linear_in_the_length(part: str) -> None:
@@ -337,3 +364,63 @@ def test_the_time_is_linear_in_the_length(part: str) -> None:
 def test_an_ampersand_costs_a_bounded_look_ahead() -> None:
     line = "password=a" + "&" + "n" * 64 + "&" + "n" * 64 + "&" * 3000
     assert redact(line, max_length=len(line) + 1) == f"password={_REDACTED}"
+
+
+def test_a_value_that_reaches_the_cut_leaves_the_truncation_notice_whole() -> None:
+    text = "password=" + "a&b" * 30
+    assert redact(text, max_length=len(text) - 5) == f"password={_REDACTED}{TRUNCATED}"
+
+
+def test_the_second_reading_runs_only_where_a_value_runs_past_an_ampersand() -> None:
+    calls: list[bool] = []
+    real = redact_module._outputs_of
+
+    def counting(*args: Any, **kwargs: Any) -> Any:
+        calls.append(redact_module._AMP_AS_BEFORE.get())
+        return real(*args, **kwargs)
+
+    with patch.object(redact_module, "_outputs_of", counting):
+        redact("GET /a?x=1&y=2 HTTP/1.1 password=abc&amp;def")
+        assert calls == [False]
+        calls.clear()
+        redact("password=a&b&c")
+        assert calls == [False, True]
+
+
+# A value that would run past an "&" into a word that a later pass masks is read as on main, where
+# no "&" stands right before that word, so the look ahead of the pattern does not end it.
+_RUNS_INTO_A_WORD = [
+    "password=&ab/Bearer [REDACTED]",
+    "apikey: [REDACTED]&[REDACTED-EMAIL]/Bearer [REDACTED]",
+    "password=[REDACTED]&b/Bearer abc!def-",
+    "token=&a/Authorization: [REDACTED]",
+    "password=[REDACTED]&b&/Basic dXNlcjpwYXNz-",
+    "password=&&b/MediaBrowser Token=[REDACTED] z-",
+]
+_RUNS_INTO_A_WORD_TEXTS = [
+    "password=&ab/Bearer 198.51.100.7-",
+    "apikey: a&b@c.example/Bearer 198.51.100.7-",
+    "password=a&b/Bearer abc!def-",
+    "token=&a/Authorization: x y",
+    "password=a&b&/Basic dXNlcjpwYXNz-",
+    'password=&&b/MediaBrowser Token="x" z-',
+]
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"), list(zip(_RUNS_INTO_A_WORD_TEXTS, _RUNS_INTO_A_WORD, strict=True))
+)
+def test_a_value_that_runs_into_a_later_word_is_read_as_on_main(given: str, expected: str) -> None:
+    assert redact(given) == expected
+
+
+def test_a_value_that_takes_in_the_start_of_an_address_gives_the_older_output() -> None:
+    # The value would end inside an address that a later pass masks, and leave its end showing.
+    given = (
+        "Error: login failed for SONARR__AUTH__APIKEY=&fake00002001:db8::1%25br-lan"
+        "\\u0040[2001:db8::1%br-lan]:6697Set-Cookie: fake-key-0000&"
+    )
+    assert redact(given) == (
+        "Error: login failed for SONARR__AUTH__APIKEY=&fake00002001:db8::1%25br-lan"
+        "\\u0040[[REDACTED-IP]]:6697Set-Cookie: [REDACTED]&"
+    )

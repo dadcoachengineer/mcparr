@@ -156,13 +156,12 @@ _LAID = [
         ["o8YmvVPD9PbRhuvP"],
         "token=[REDACTED],[REDACTED]; [REDACTED-IP] - [REDACTED]=[REDACTED];",
     ),
-    # The same with an "&" in the token, which is masked with it now (#364): the value is one
-    # run, and the text hides every character that the reading with a comma hides.
+    # The same with an "&", as on main: the value ends there, since a Bearer pass reads on (#364).
     (
         "token=Bearer abc123&O8YmVvPd9pBrHuVp; 2001:db8:1::e85 - "
         "o8YmvVPD9PbRhuvP=qbt_sid_1=abc123;",
         ["o8YmvVPD9PbRhuvP"],
-        "token=[REDACTED]; [REDACTED-IP] - [REDACTED];",
+        "token=[REDACTED]&[REDACTED]; [REDACTED-IP] - [REDACTED]=[REDACTED];",
     ),
     # Two runs with one space between them, which could be laid on any space of the text: the
     # text written would show what an output hides, so it is masked whole.
