@@ -41,15 +41,21 @@ credential is never shown (R4). Until the policy can be set (#333), nothing is s
 the redactor's shapes leave, so each adapter's output stays as main gives it.
 
 Until the redactor's shape passes move into the masker, the values found are replaced by the held
-value's mark, and :func:`~mcparr.safety.redact.redact_strict` then runs the shape passes and
-writes every marker. Where those passes would fall back to an older pass set's output, the whole
-text is masked instead: never an output that shows less of what a fix since masks.
+value's mark, and :func:`~mcparr.safety.redact.redact_strict_outputs` then runs the shape passes
+and writes every marker. Where those passes would fall back to an older pass set's output, which
+can show what a fix since masks, the text is masked by words (:func:`_by_words`): each outcome of
+the passes is laid over the text, each word (a run of characters between white space) that they
+disagree on is masked, and the rest is kept. The whole text is masked only where what is written
+could still be read as showing something that any of them hides, or the text holds a marker of
+its own, which no layout tells from a hidden run.
 
 The masker never shows what the redactor hides (#353). A run of values glued to other letters and
 digits is one mark here, and the redactor, which reads the text with no declared value, can hide
 more of the characters around the values than the shape passes do on the marked text. So where a
-text holds a value, the redactor is also run on the text by itself (with what the call holds), and
-each character it hides that the output above shows is masked too (:func:`_as_much_as_redact`).
+text holds a value, the redactor, its older output (``redact_as_before``) and each outcome of the
+shape passes are also run on the text by itself (with what the call holds), and each character
+any of them hides that the output above shows is masked too (:func:`_as_much_as_redact`); and
+where the passes gave more than one output on a text with no value, the same is done with them.
 Each output is laid over the text as a text with runs replaced by markers, which can be done in
 more than one way where a piece of it is in the text twice. The masker's output is kept only if
 every way hides all that any way of laying the redactor's does; otherwise the widest runs of both
@@ -86,7 +92,8 @@ from mcparr.safety.redact import (
     HeldSecrets,
     current_held,
     redact,
-    redact_strict,
+    redact_as_before,
+    redact_strict_outputs,
     written_forms,
 )
 
@@ -892,59 +899,128 @@ def _written(text: str, found: _Hidden, limit: int | None = None) -> str:
     return "".join(shown) + TRUNCATED
 
 
-def _as_much_as_redact(line: str, masked: str) -> str | None:
-    """``masked``, the line with its values masked and then its shapes, or, where
-    :func:`~mcparr.safety.redact.redact` on the line by itself (with what the call holds, and no
-    declared value) hides a character that ``masked`` shows, both outputs' hidden runs written
-    as one marker each: the masker never shows what the redactor hides (#353).
+def _as_much_as_redact(line: str, masked: str, outputs: tuple[str, ...]) -> str | None:
+    """``masked``, the line with its values masked and then its shapes, or, where one of
+    ``outputs`` (:func:`~mcparr.safety.redact.redact` on the line by itself, with what the call
+    holds and no declared value, first, then the others: the older output, and each outcome of the
+    shape passes) hides a character that ``masked`` shows, every output's hidden runs written as
+    one marker each: the masker never shows what the redactor hides (#353).
 
     An output can be laid over the line in more than one way when a piece of it is in the line
-    twice: what the masker hid is what it hid in every way, and what the redactor hid is what it
+    twice: what the masker hid is what it hid in every way, and what an output hid is what it
     hid in any way, and ``masked`` is kept only if the second is within the first. What is
-    written is checked the same way: it must hide, in every way it can be laid, the whole of both
+    written is checked the same way: it must hide, in every way it can be laid, the whole of the
     outputs' runs. A text one output cut (as the redactor does past its length) is written as far
     as the shorter of them reaches, and cut there. None where the whole text is to be masked:
     where an output cannot be laid over the line, or the line holds a marker of its own, which no
     layout tells from a hidden run, or what is written can be read as showing a character."""
-    if (shown := redact(line)) == masked:
-        return masked
     text = strip_invisible(line)
     if "[REDACTED" in text:
-        return None
+        # No layout tells a marker of the text's own from a hidden run: the redactor's output
+        # (the first) is kept only where it is the same.
+        return masked if outputs[0] == masked else None
+    # An output that is the line hides nothing.
+    shown = tuple(output for output in outputs if output not in (masked, text))
+    if not shown:
+        return masked
     reach: list[int] = []
-    if (other := _laid(text, shown, reach=reach)) is None:
-        return None
+    other: _Hidden = []
+    for output in shown:
+        if (laid := _laid(text, output, reach=reach)) is None:
+            return None
+        other += laid
     if (own := _laid(text, masked, reach=reach)) is None:
         return None
     sure = _laid(text, masked, certain=True) or []
     if not _not_in(_union((s, e) for s, e, _ in other), _union((s, e) for s, e, _ in sure)):
         return masked
-    limit = min(reach) if reach else None
-    written = _written(text, [*other, *own], limit)
-    # What is written is the text with runs replaced, which can be laid over it in more than one
-    # way too: it stands only if every way hides all that either output hid.
+    return _written_over(text, [*other, *own], min(reach) if reach else None)
+
+
+def _written_over(
+    text: str, found: _Hidden, limit: int | None, must: _Hidden | None = None
+) -> str | None:
+    """``text`` with the runs of ``found`` written as markers (see :func:`_written`), or None
+    where that can be laid over the text so as to show a character of a run of ``must`` (the
+    runs of ``found``, unless given): it is the text with runs replaced, which can be laid over
+    it in more than one way too, and stands only if every way hides all that was to be hidden."""
+    written = _written(text, found, limit)
     bound = len(text) if limit is None else limit
-    union = _union((s, min(e, bound)) for s, e, _ in [*other, *own] if s < bound)
+    union = _union((s, min(e, bound)) for s, e, _ in (found if must is None else must) if s < bound)
     certain = _laid(text, written, certain=True) or []
     if _not_in(union, _union((s, e) for s, e, _ in certain)):
         return None
     return written
 
 
+_WORD: Final = re.compile(r"\S+")
+
+
+def _symmetric(first: _Runs, second: _Runs) -> _Runs:
+    """The parts of the text that exactly one of two lists of runs covers (each a union)."""
+    return _union([*_not_in(first, second), *_not_in(second, first)])
+
+
+def _by_words(line: str, outputs: tuple[str, ...]) -> str | None:
+    """``line`` with, for several outputs the shape passes gave it (see
+    :func:`~mcparr.safety.redact.redact_strict_outputs`), what any of them hides, and each word
+    (a run of characters between white space) that they disagree on, hidden whole: a place where
+    one output hides a character that another shows, in some way either can be laid over the
+    line, makes the word it is in a disagreement. None where the whole line is to be masked: an
+    output cannot be laid over the line, or the line holds a marker of its own, or what is
+    written can be read as showing a character that any output hides (see
+    :func:`_as_much_as_redact`)."""
+    text = strip_invisible(line)
+    if "[REDACTED" in text:
+        return None
+    reach: list[int] = []
+    wide: list[_Hidden] = []
+    differ: _Runs = []
+    first: _Runs = []
+    for index, output in enumerate(outputs):
+        if (laid := _laid(text, output, reach=reach)) is None:
+            return None
+        some = _union((s, e) for s, e, _ in laid)
+        if index == 0:
+            first = some
+        else:
+            differ += _symmetric(some, first)
+        wide.append(laid)
+    words = [match.span() for match in _WORD.finditer(text)]
+    ends = [end for _, end in words]
+    starts = [start for start, _ in words]
+    masked: set[int] = set()
+    for start, end in _union(differ):
+        masked.update(range(bisect_right(ends, start), bisect_left(starts, end)))
+    found = [run for laid in wide for run in laid]
+    found += [(*words[word], (REDACTED,)) for word in sorted(masked)]
+    return _written_over(text, found, min(reach) if reach else None, [r for w in wide for r in w])
+
+
 def mask(value: str, declared: Declared, *, shown: frozenset[Category] = frozenset()) -> str | None:
     """``value`` as the one line a fence shows, with every declared value and every held one
     masked in one pass, and then every secret-shaped value (see
-    :func:`~mcparr.safety.redact.redact_strict`); None where the whole text is to be masked.
-    Where the redactor would hide more of a text than that, the more is masked too (see
+    :func:`~mcparr.safety.redact.redact_strict_outputs`); where those fall back to older output,
+    each word they disagree on is masked (see :func:`_by_words`). None where the whole text is to
+    be masked. Where the redactor would hide more of a text than that, the more is masked too (see
     :func:`_as_much_as_redact`). Each held user name it finds is noted (see
     :meth:`HeldSecrets.note_values`), as the redactor notes it, unless the whole text is masked."""
     line = one_line(value)
     held = current_held()
     masker = declared.masker(shown, held)
     spans = masker.spans(line)
-    masked = redact_strict(marked(line, spans, HELD_MARK))
-    if masked is not None and spans:
-        masked = _as_much_as_redact(line, masked)
+    outputs, weaker = redact_strict_outputs(marked(line, spans, HELD_MARK))
+    masked = _by_words(line, outputs) if weaker else outputs[0]
+    if masked is not None:
+        # With a value found, the passes ran on a text that is not the line: the redactor, and
+        # the passes alone, are run on the line too (see _as_much_as_redact).
+        if spans:
+            raw = redact_strict_outputs(line)[0]
+            if held is None or not held.values:
+                outputs = raw  # nothing is held: the redactor's output is the passes'
+            else:
+                outputs = (redact(line), redact_as_before(line), *raw)
+        masked = _as_much_as_redact(line, masked, outputs)
     if masked is not None and held is not None:
         held.note_values(span.watched for span in spans if span.watched)
     return masked

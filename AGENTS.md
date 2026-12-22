@@ -85,7 +85,11 @@ per-service `user_name` setting lands, and a value MCParr holds only as a user n
 instance, enabled or disabled, whatever its source, now or as an old value after it changed (the
 credential file marks such an entry `"user_name": true`), is found as the redactor finds it (as
 written, all uppercase or all lowercase, as a whole word if short); one held as a credential
-anywhere is a credential. The move's PR adds a corpus of the adapter's realistic text with a
+anywhere is a credential. Where the redactor's shape passes would fall back to the output of an
+older pass set (a session-cookie key, a bearer value glued to an address), the masker masks the
+words (runs between white space) that the outputs disagree on and keeps the rest; it masks the
+whole text only where what it wrote would still show something any output hides, or the text holds
+a marker of its own. The move's PR adds a corpus of the adapter's realistic text with a
 snapshot of main's output for it, compared under several hash seeds, as `tests/masking_corpus.py`
 does for Kuma, and lists each difference from main with its reason.
 

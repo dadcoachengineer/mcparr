@@ -1,0 +1,393 @@
+"""The masker's fallback by words (#333, step 3, PR 2).
+
+Where the redactor's newest shape passes would show something an older pass set hid (a session
+cookie's key, a bearer value glued to an address), ``redact()`` gives the older output, which can
+show what a later fix masks. The masker used to mask the whole text there. Now it masks each word
+(a run of characters between white space) the outputs disagree on, keeps the rest, and masks the
+whole text only where what it wrote would still show something that any output hides.
+
+1. Exact rows for each shape that falls back today.
+2. A property: the output shows nothing that ``redact_as_before``, the shape passes or ``redact``
+   hide, and no declared or held value in any encoding #333 pins. A character counts as hidden by
+   an output only if every way the output can be laid over the text hides it; the oracle is the
+   one of ``test_masker_redactor`` and does not use the masker. ``SEEDS`` texts run in the suite;
+   ``MCPARR_WORD_SEEDS`` runs more.
+3. Order and hash seed do not change the output.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import random
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+
+import pytest
+
+from mcparr.safety import masker
+from mcparr.safety.fence import one_line, strip_invisible
+from mcparr.safety.masker import Category, Declared, Literal, marked, mask
+from mcparr.safety.redact import (
+    HELD_MARK,
+    HeldSecrets,
+    current_held,
+    holding,
+    redact,
+    redact_as_before,
+    redact_strict,
+    redact_strict_outputs,
+)
+from safety.test_masker import encoded
+from safety.test_masker_redactor import (
+    _piece,
+    _token,
+    _values,
+    lay_over,
+)
+
+C = Category.CREDENTIAL
+SEEDS = 600
+COOKIE, IPV6, BANG = "sid_1=abc123", "Bearer abcdef123!2001:db8::1", "Bearer abc123!def&"
+SHAPES = {"cookie": COOKIE, "ipv6": IPV6, "bang": BANG}
+
+# Where each shape stands: the text, and what the masker gives. A shape that falls back is
+# hidden as the word it is in.
+_AT = {
+    "alone": "{s}",
+    "twice": "{s} {s}",
+    "start": "{s} failed to connect",
+    "end": "failed to connect {s}",
+    "sentence": "Request to the indexer failed ({s}), retrying in 30 s",
+}
+_WORDS = {
+    ("cookie", "alone"): "[REDACTED]",
+    ("cookie", "twice"): "[REDACTED] [REDACTED]",
+    ("cookie", "start"): "[REDACTED] failed to connect",
+    ("cookie", "end"): "failed to connect [REDACTED]",
+    ("cookie", "sentence"): "Request to the indexer failed [REDACTED] retrying in 30 s",
+    ("ipv6", "alone"): "Bearer [REDACTED]",
+    ("ipv6", "twice"): "Bearer [REDACTED] Bearer [REDACTED]",
+    ("ipv6", "start"): "Bearer [REDACTED] failed to connect",
+    ("ipv6", "end"): "failed to connect Bearer [REDACTED]",
+    ("ipv6", "sentence"): "Request to the indexer failed (Bearer [REDACTED] retrying in 30 s",
+    ("bang", "alone"): "Bearer [REDACTED]",
+    ("bang", "twice"): "Bearer [REDACTED] Bearer [REDACTED]",
+    ("bang", "start"): "Bearer [REDACTED] failed to connect",
+    ("bang", "end"): "failed to connect Bearer [REDACTED]",
+    ("bang", "sentence"): "Request to the indexer failed (Bearer [REDACTED] retrying in 30 s",
+}
+
+
+@pytest.mark.parametrize(("shape", "where"), list(_WORDS))
+def test_a_shape_that_falls_back_loses_its_word_and_nothing_else(shape: str, where: str) -> None:
+    value = _AT[where].format(s=SHAPES[shape])
+    assert redact_strict(value) is None
+    assert mask(value, Declared()) == _WORDS[shape, where]
+
+
+# A shape glued to other text, a declared value beside it, and a held one.
+_GLUED = [
+    ("xsid_1=abc123y", "[REDACTED]"),
+    ("sid_1=abc123fake-pass-0000 ok", "[REDACTED] ok"),
+    ("login fake-pass-0000 sid_1=abc123 ok", "login [REDACTED] [REDACTED] ok"),
+    ("Bearer abcdef123!2001:db8::1fake-pass-0000 ok", "Bearer [REDACTED] ok"),
+    (
+        "login fake-pass-0000 Bearer abcdef123!2001:db8::1 ok",
+        "login [REDACTED] Bearer [REDACTED] ok",
+    ),
+    ("Bearer abc123!def&fake-pass-0000 ok", "Bearer [REDACTED] ok"),
+    ("login fake-pass-0000 Bearer abc123!def& ok", "login [REDACTED] Bearer [REDACTED] ok"),
+    # A shape another pass hides, in the same text as one that falls back.
+    ("sid_1=abc123 password=hunter2x", "[REDACTED] password=[REDACTED]"),
+    ("Bearer abc123!def&password=hunter2x ok", "Bearer [REDACTED] ok"),
+    # The shape twice, one of them in a form the older passes show whole.
+    (
+        "Bearer abcdef123!2001:db8::1 A.I. Example=Bearer abcdef123!2001:db8::1: Plex Error",
+        "Bearer [REDACTED] A.I. Example=Bearer [REDACTED] Plex Error",
+    ),
+]
+
+
+@pytest.mark.parametrize(("value", "expected"), _GLUED)
+def test_a_shape_glued_to_text_and_beside_a_declared_value(value: str, expected: str) -> None:
+    assert mask(value, Declared((Literal("fake-pass-0000", C),))) == expected
+    # A held value is the same as a declared one.
+    with holding(HeldSecrets(["fake-pass-0000"])):
+        assert mask(value, Declared()) == expected
+
+
+def test_the_one_text_in_522_that_a_per_word_comparison_left_showing() -> None:
+    """The prototype compared each word of the newest output with the whole older one, so a
+    piece of an address that the older output showed in a second place let it stay."""
+    value = (
+        "123e4567-e89b-12d3-a456-426614174000) Anime.Name.-.01.(BD.1080p.FLAC).[GroupName].mkv "
+        "Bearer abcdef123!2001:db8::1\nA.I. Artificial Example=Bearer abcdef123!2001:db8::1: "
+        "Plex Error: Plex Library 'Movies' not found: Movies, TV Shows, Anime, "
+    )
+    masked = mask(value, Declared())
+    assert masked is not None
+    assert "db8" not in masked
+    assert masked.startswith("123e4567-e89b-12d3-a456-426614174000) Anime.Name.-.01.(BD.1080p")
+    assert masked.endswith("Plex Error: Plex Library 'Movies' not found: Movies, TV Shows, Anime, ")
+
+
+# Texts where the redactor's output, laid over the text, is hidden where the shape passes' is
+# not, or the other way: the outputs are compared in every way they can be laid over the text.
+_LAID = [
+    # The first word is a cookie, in the newest passes only; the redactor's older output hides
+    # the tail, and a lone space between two markers could be any space of the text.
+    (
+        "QBT_SID_8080=fakeSessIdValue01:Authorization: Bearer abcDEF1234567890token=Bearer abc123"
+        "[2001:db8::15]:7878(",
+        [],
+        "[REDACTED]",
+    ),
+    (
+        "token=Bearer abc123&O8YmVvPd9pBrHuVp; 2001:db8:1::e85 - "
+        "o8YmvVPD9PbRhuvP=qbt_sid_1=abc123;",
+        ["o8YmvVPD9PbRhuvP"],
+        "token=[REDACTED]&[REDACTED]; [REDACTED-IP] - [REDACTED];",
+    ),
+    # Two runs with one space between them, which could be laid on any space of the text: the
+    # text written would show what an output hides, so it is masked whole.
+    ("Bearer abcdef123!2001:db8::1,Authorization: Bearer abcDEF1234567890 -", [], None),
+    # A word is masked whole, from its first character to its last, where an output ends or
+    # starts a run inside it; a word beside it is not.
+    ("sid_1=abc123(token=Bearer abc123&", [], "[REDACTED]"),
+    ("sid_1=abc123 =Y ", [], "[REDACTED] [REDACTED] "),
+    (
+        "qbt_sid_1=abc123 = a, Bearer abcdef123!2001:db8::1 ",
+        [],
+        "[REDACTED] = [REDACTED] Bearer [REDACTED] ",
+    ),
+    # A word ends at any white space, not only at a space.
+    ("sid_1=abc123\u00a0failed to connect", [], "[REDACTED]\u00a0failed to connect"),
+    ("sid_1=abc123\u2003failed", [], "[REDACTED]\u2003failed"),
+]
+
+
+@pytest.mark.parametrize(("value", "values", "expected"), _LAID)
+def test_outputs_are_compared_in_every_way_they_are_laid_over_the_text(
+    value: str, values: list[str], expected: str | None
+) -> None:
+    assert mask(value, Declared(tuple(Literal(v, C) for v in values))) == expected
+
+
+def test_the_older_output_of_a_text_with_a_held_value_is_hidden_too() -> None:
+    value = "token=Bea\u200brer abc123 FAKE-BSGAZJ ="
+    with holding(HeldSecrets(["fake-BsGaZJ"])):
+        assert mask(value, Declared()) == "token=[REDACTED] ="
+
+
+# The words of realistic errors and log lines that a shape does not touch stay.
+_LINES = [
+    "Request to http://indexer.example.net/api failed: {s} (HTTP 401) after 3 retries",
+    "[2026-12-21 17:30:02] WARN  qbittorrent: login rejected, sent {s} to host qb.example.net",
+    "Error: unable to reach the download client at dl.example.net: {s}; falling back to the queue",
+    "Sonarr health check: indexer Example Tracker is unavailable ({s}) for 4 hours",
+    "Radarr could not import Movie.Name.2021.1080p.BluRay.x264-GRP: reply held {s} in the body",
+    "autobrr filter 'TV 1080p' rejected release Show.Name.S02E05.720p.WEB-GRP, said {s}",
+    "Tdarr node Node-2 stopped transcoding /media/tv/Show Name/Season 02/Show.mkv: {s}",
+    "{s} was in the response for request GET /api/v2/torrents/info from client.example.net",
+    "Uptime check Home Router (router.example.net) is DOWN, body began with {s} then ended",
+]
+
+
+@pytest.mark.parametrize("shape", [COOKIE, IPV6, BANG])
+@pytest.mark.parametrize("line", _LINES)
+def test_the_words_a_shape_does_not_touch_stay_in_a_realistic_line(line: str, shape: str) -> None:
+    masked = mask(line.format(s=shape), Declared())
+    assert masked is not None
+    kept = Counter(masked.split())
+    wanted = Counter(word for word in line.split() if "{s}" not in word)
+    assert not wanted - kept
+    assert not any(part in masked for part in ("abc123", "db8", "abcdef123"))
+
+
+def test_the_text_is_masked_whole_where_what_is_written_would_show_what_an_output_hides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A marker of the text's own cannot be told from a hidden run, so it is masked whole.
+    assert mask("[REDACTED] sid_1=abc123", Declared()) is None
+    # An output that cannot be laid over the text is no output to compare.
+    monkeypatch.setattr(masker, "redact_strict_outputs", lambda _: (("a", "b"), True))
+    assert mask("sid_1=abc123", Declared()) is None
+
+
+def test_a_watched_held_value_in_a_text_that_falls_back_is_noted() -> None:
+    held = HeldSecrets(["dashboard"], watch=["dashboard"])
+    with holding(held):
+        assert mask("dashboard x sid_1=abc123 y", Declared()) == "[REDACTED] x [REDACTED] y"
+    assert held.seen == {"dashboard"}
+
+
+# --- the property -------------------------------------------------------------------------------
+
+_SHAPE_LIST = [
+    COOKIE,
+    "qbt_sid_1=abc123",
+    "Cookie: a=b; sid_2=zz",
+    "QBT_SID_8080=fakeSessIdValue01",
+    IPV6,
+    BANG,
+    "Bearer x!y&z",
+    "Bearer x!2001:db8::1",
+    "Bearer abc123!def=2001:db8::1",
+    "Bearer abcDEF123xyz",
+    "token=Bearer abc123",
+    "Authorization: Bearer abcDEF1234567890",
+    "[2001:db8::15]:7878",
+    "ops@mail.example.org",
+    "https://u:pw@t.example.org/announce?passkey=0123456789abcdef",
+]
+_REMOVED = ["\u200b", "\u00ad", "\U0001d173"]
+_PLAIN = ["failed", "to", "connect", "(retrying)", "in", "30", "s", "Movies", "-", "x264", "1080p"]
+_JOIN = [" ", " ", " ", "&", "=", ",", "/", "", ":", ")", "(", " - ", "; "]
+
+
+def _words_text(rng: random.Random, values: list[str]) -> tuple[str, list[tuple[int, int]]]:
+    """A text of shapes, other pieces and values in their encoded forms, and where each value
+    stands in the text as a fence shows it."""
+    parts: list[str] = []
+    stands: list[tuple[int, int]] = []
+    for _ in range(rng.randrange(1, 7)):
+        roll = rng.random()
+        if roll < 0.4:
+            part = rng.choice(_SHAPE_LIST)
+        elif roll < 0.55:
+            part = _piece(rng)
+        elif roll < 0.7:
+            part = rng.choice(_PLAIN)
+        elif roll < 0.8:
+            part = _token(rng, rng.randrange(1, 10))
+        else:
+            form = rng.choice(encoded(rng.choice(values)))
+            if rng.random() < 0.7:
+                # Between spaces, an output can be laid over the value in one way only, so
+                # the oracle can tell what it hides; glued to other text it cannot, and the
+                # form is only compared with the outputs.
+                parts.append(" ")
+                start = len(strip_invisible("".join(parts)))
+                stands.append((start, start + len(strip_invisible(form))))
+                form = form + " "
+            part = form
+        parts.append(part)
+        parts.append(rng.choice(_JOIN))
+    text = "".join(parts)
+    if rng.random() < 0.1:
+        # A character a fence removes leaves the places of the values as they are.
+        at = rng.randrange(len(text) + 1)
+        text = text[:at] + rng.choice(_REMOVED) + text[at:]
+    return text.rstrip(), stands
+
+
+class Result:
+    """What one seed gave: where the output shows what an output hides, and what it was."""
+
+    def __init__(self) -> None:
+        self.found: list[str] = []
+        self.counts: Counter[str] = Counter()
+
+
+def check(seed: int, result: Result) -> None:
+    rng = random.Random(seed)  # noqa: S311 - a repeatable test table, not a secret
+    values = _values(rng)
+    text, stands = _words_text(rng, values)
+    held = [v for v in values if rng.random() < 0.4]
+    declared = Declared(tuple(Literal(v, C) for v in values if v not in held))
+    line = one_line(text)
+    with holding(HeldSecrets(held)):
+        masked = mask(line, declared)
+        outputs = {
+            "as_before": redact_as_before(line),
+            "redact": redact(line),
+        }
+        shapes = redact_strict_outputs(line)[0]
+        spans = declared.masker(frozenset(), current_held()).spans(line)
+        fell = redact_strict_outputs(marked(line, spans, HELD_MARK))[1]
+    result.counts["texts"] += 1
+    result.counts["fell back"] += fell
+    if masked is None:
+        result.counts["whole"] += 1
+        result.counts["whole after a fallback"] += fell
+        return
+    here = strip_invisible(line)
+    shown = lay_over(here, masked)[0]
+    for label, output in [*outputs.items(), *((f"shape {i}", o) for i, o in enumerate(shapes))]:
+        by_it, _ = lay_over(here, output)
+        for at in range(len(here)):
+            if not by_it[at] and shown[at]:
+                result.found.append(f"{seed} {label} shows {here[at]!r} at {at}")
+    for start, end in stands:
+        for at in range(start, min(end, len(here))):
+            if shown[at]:
+                result.found.append(f"{seed} value shows {here[at]!r} at {at}")
+
+
+def run(seeds: range) -> Result:
+    result = Result()
+    for seed in seeds:
+        try:
+            check(seed, result)
+        except AssertionError as error:
+            result.found.append(f"{seed} {error}")
+    return result
+
+
+def test_the_output_shows_nothing_the_outputs_or_the_values_hide() -> None:
+    count = int(os.environ.get("MCPARR_WORD_SEEDS", SEEDS))
+    result = run(range(count))
+    assert result.found == []
+    # The run is of texts that fall back, not only of texts that do not.
+    assert result.counts["fell back"] > count // 20
+
+
+# --- order and hash seed ------------------------------------------------------------------------
+
+_TABLE = [
+    "login fake-pass-0000 sid_1=abc123 Bearer abcdef123!2001:db8::1 ok",
+    "fake-pass-0001Bearer abc123!def&fake-pass-0000 sid_1=abc123",
+    "x sid_1=abc123 y Bearer abc123!def& fake-pass-0002 sid_1=abc123",
+]
+_LITERALS = [Literal(f"fake-pass-000{i}", C) for i in range(3)]
+
+
+def _table(literals: list[Literal]) -> list[str | None]:
+    return [mask(value, Declared(tuple(literals))) for value in _TABLE]
+
+
+def test_the_order_of_the_values_does_not_change_the_output() -> None:
+    expected = _table(_LITERALS)
+    assert None not in expected
+    rng = random.Random(20261222)  # noqa: S311 - a repeatable test table, not a secret
+    for _ in range(12):
+        shuffled = _LITERALS[:]
+        rng.shuffle(shuffled)
+        assert _table(shuffled) == expected
+
+
+def test_the_hash_seed_does_not_change_the_output() -> None:
+    runs = {
+        seed: subprocess.run(
+            [sys.executable, str(Path(__file__)), "--table"],
+            env={
+                **os.environ,
+                "PYTHONHASHSEED": seed,
+                "PYTHONPATH": str(Path(__file__).parent.parent),
+            },
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=300,
+        ).stdout
+        for seed in ("0", "1", "42", "4294967295")
+    }
+    assert len(set(runs.values())) == 1
+    assert json.loads(runs["0"]) == _table(_LITERALS)
+
+
+if __name__ == "__main__" and "--table" in sys.argv:
+    sys.stdout.write(json.dumps(_table(_LITERALS)))
