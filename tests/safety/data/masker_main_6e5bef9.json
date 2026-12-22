@@ -1,0 +1,3765 @@
+[
+ {
+  "text": "Request to http://nas.example.net/api/v3/system/status failed: connection refused (jsmith@nas.example.net)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Request to http://nas.example.net/api/v3/system/status failed: connection refused ([REDACTED-EMAIL])"
+ },
+ {
+  "text": "Request to http://qb.example.org/api/v3/system/status failed: connection refused (login jsmith:Pa55w0rdFake)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Request to http://qb.example.org/api/v3/system/status failed: connection refused (login jsmith:Pa55w0rdFake)"
+ },
+ {
+  "text": "Request to http://198.51.100.7/api/v3/system/status failed: connection refused (jsmith@example.com)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Request to http://[REDACTED-IP]/api/v3/system/status failed: connection refused ([REDACTED-EMAIL])"
+ },
+ {
+  "text": "Request to http://[2001:db8::7]/api/v3/system/status failed: connection refused (jsmith@example.com:8080)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Request to http://[[REDACTED-IP]]/api/v3/system/status failed: connection refused ([REDACTED-EMAIL]:8080)"
+ },
+ {
+  "text": "Request to http://media.example.com/api/v3/system/status failed: connection refused (203.0.113.45:9090)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Request to http://media.example.com/api/v3/system/status failed: connection refused ([REDACTED-IP]:9090)"
+ },
+ {
+  "text": "Request to http://nas.example.net/api/v3/system/status failed: connection refused (2001:db8::45)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Request to http://nas.example.net/api/v3/system/status failed: connection refused ([REDACTED-IP])"
+ },
+ {
+  "text": "Request to http://qb.example.org/api/v3/system/status failed: connection refused (nas.example.net)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Request to http://qb.example.org/api/v3/system/status failed: connection refused (nas.example.net)"
+ },
+ {
+  "text": "Request to http://198.51.100.7/api/v3/system/status failed: connection refused (jsmith%40nas.example.net)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Request to http://[REDACTED-IP]/api/v3/system/status failed: connection refused ([REDACTED-EMAIL])"
+ },
+ {
+  "text": "Request to http://[2001:db8::7]/api/v3/system/status failed: connection refused (jsmith%40example.com)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Request to http://[[REDACTED-IP]]/api/v3/system/status failed: connection refused ([REDACTED-EMAIL])"
+ },
+ {
+  "text": "Request to http://media.example.com/api/v3/system/status failed: connection refused (http://jsmith:Pa55w0rdFake@nas.example.net/api)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Request to http://media.example.com/api/v3/system/status failed: connection refused (http://[REDACTED]@nas.example.net/api)"
+ },
+ {
+  "text": "Request to http://nas.example.net/api/v3/system/status failed: connection refused (plain text)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Request to http://nas.example.net/api/v3/system/status failed: connection refused (plain text)"
+ },
+ {
+  "text": "Request to http://qb.example.org/api/v3/system/status failed: connection refused (nas.example.net)",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Request to http://qb.example.org/api/v3/system/status failed: connection refused ([REDACTED])"
+ },
+ {
+  "text": "Request to http://198.51.100.7/api/v3/system/status failed: connection refused (jsmith%40nas.example.net)",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Request to http://[REDACTED-IP]/api/v3/system/status failed: connection refused (jsmith%40[REDACTED])"
+ },
+ {
+  "text": "Request to http://[2001:db8::7]/api/v3/system/status failed: connection refused (jsmith@nas.example.net)",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Request to http://[[REDACTED-IP]]/api/v3/system/status failed: connection refused (jsmith@[REDACTED])"
+ },
+ {
+  "text": "Request to http://media.example.com/api/v3/system/status failed: connection refused (bob@qb.example.org)",
+  "declared": [],
+  "held": [
+   "qb.example.org"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Request to http://media.example.com/api/v3/system/status failed: connection refused (bob@[REDACTED])"
+ },
+ {
+  "text": "Request to http://nas.example.net/api/v3/system/status failed: connection refused (login jsmith:Pa55w0rdFake)",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Request to http://nas.example.net/api/v3/system/status failed: connection refused (login jsmith:[REDACTED])"
+ },
+ {
+  "text": "Request to http://qb.example.org/api/v3/system/status failed: connection refused (token Pa55w0rdFake rejected)",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Request to http://qb.example.org/api/v3/system/status failed: connection refused (token [REDACTED] rejected)"
+ },
+ {
+  "text": "Request to http://198.51.100.7/api/v3/system/status failed: connection refused (http://jsmith:Pa55w0rdFake@nas.example.net/api)",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Request to http://[REDACTED-IP]/api/v3/system/status failed: connection refused (http://[REDACTED]@nas.example.net/api)"
+ },
+ {
+  "text": "Request to http://[2001:db8::7]/api/v3/system/status failed: connection refused (Pa55w0rdFake@example.com)",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Request to http://[[REDACTED-IP]]/api/v3/system/status failed: connection refused ([REDACTED-EMAIL])"
+ },
+ {
+  "text": "Request to http://media.example.com/api/v3/system/status failed: connection refused (jsmith)",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Request to http://media.example.com/api/v3/system/status failed: connection refused ([REDACTED])"
+ },
+ {
+  "text": "Request to http://nas.example.net/api/v3/system/status failed: connection refused (jsmith@example.com)",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Request to http://nas.example.net/api/v3/system/status failed: connection refused ([REDACTED-EMAIL])"
+ },
+ {
+  "text": "Request to http://qb.example.org/api/v3/system/status failed: connection refused (jsmith@nas.example.net)",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Request to http://qb.example.org/api/v3/system/status failed: connection refused ([REDACTED]@[REDACTED])"
+ },
+ {
+  "text": "Request to http://198.51.100.7/api/v3/system/status failed: connection refused (jsmith%40nas.example.net)",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Request to http://[REDACTED-IP]/api/v3/system/status failed: connection refused ([REDACTED]%40[REDACTED])"
+ },
+ {
+  "text": "Request to http://[2001:db8::7]/api/v3/system/status failed: connection refused (login jsmith:Pa55w0rdFake)",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "Pa55w0rdFake"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Request to http://[[REDACTED-IP]]/api/v3/system/status failed: connection refused (login [REDACTED]:[REDACTED])"
+ },
+ {
+  "text": "Request to http://media.example.com/api/v3/system/status failed: connection refused (jsmith)",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [],
+  "expected": "Request to http://media.example.com/api/v3/system/status failed: connection refused ([REDACTED])"
+ },
+ {
+  "text": "Request to http://nas.example.net/api/v3/system/status failed: connection refused (Pa55w0rdFake)",
+  "declared": [
+   "Pa55w0rdFake"
+  ],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Request to http://nas.example.net/api/v3/system/status failed: connection refused ([REDACTED])"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for jsmith@nas.example.net at qb.example.org",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for [REDACTED-EMAIL] at qb.example.org"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for login jsmith:Pa55w0rdFake at 198.51.100.7",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for login jsmith:Pa55w0rdFake at [REDACTED-IP]"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for jsmith@example.com at [2001:db8::7]",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for [REDACTED-EMAIL] at [[REDACTED-IP]]"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for jsmith@example.com:8080 at media.example.com",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for [REDACTED-EMAIL]:8080 at media.example.com"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for 203.0.113.45:9090 at nas.example.net",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for [REDACTED-IP]:9090 at nas.example.net"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for 2001:db8::45 at qb.example.org",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for [REDACTED-IP] at qb.example.org"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for nas.example.net at 198.51.100.7",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for nas.example.net at [REDACTED-IP]"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for jsmith%40nas.example.net at [2001:db8::7]",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for [REDACTED-EMAIL] at [[REDACTED-IP]]"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for jsmith%40example.com at media.example.com",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for [REDACTED-EMAIL] at media.example.com"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for http://jsmith:Pa55w0rdFake@nas.example.net/api at nas.example.net",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for http://[REDACTED]@nas.example.net/api at nas.example.net"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for plain text at qb.example.org",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for plain text at qb.example.org"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for nas.example.net at 198.51.100.7",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for [REDACTED] at [REDACTED-IP]"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for jsmith%40nas.example.net at [2001:db8::7]",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for jsmith%40[REDACTED] at [[REDACTED-IP]]"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for jsmith@nas.example.net at media.example.com",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for jsmith@[REDACTED] at media.example.com"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for bob@qb.example.org at nas.example.net",
+  "declared": [],
+  "held": [
+   "qb.example.org"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for bob@[REDACTED] at nas.example.net"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for login jsmith:Pa55w0rdFake at qb.example.org",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for login jsmith:[REDACTED] at qb.example.org"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for token Pa55w0rdFake rejected at 198.51.100.7",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for token [REDACTED] rejected at [REDACTED-IP]"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for http://jsmith:Pa55w0rdFake@nas.example.net/api at [2001:db8::7]",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for http://[REDACTED]@nas.example.net/api at [[REDACTED-IP]]"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for Pa55w0rdFake@example.com at media.example.com",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for [REDACTED-EMAIL] at media.example.com"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for jsmith at nas.example.net",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for [REDACTED] at nas.example.net"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for jsmith@example.com at qb.example.org",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for [REDACTED-EMAIL] at qb.example.org"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for jsmith@nas.example.net at 198.51.100.7",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for [REDACTED]@[REDACTED] at [REDACTED-IP]"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for jsmith%40nas.example.net at [2001:db8::7]",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for [REDACTED]%40[REDACTED] at [[REDACTED-IP]]"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for login jsmith:Pa55w0rdFake at media.example.com",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "Pa55w0rdFake"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for login [REDACTED]:[REDACTED] at media.example.com"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for jsmith at nas.example.net",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for [REDACTED] at nas.example.net"
+ },
+ {
+  "text": "[2026-12-21 17:30:02] WARN  download client: login rejected for Pa55w0rdFake at qb.example.org",
+  "declared": [
+   "Pa55w0rdFake"
+  ],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "[2026-12-21 17:30:02] WARN  download client: login rejected for [REDACTED] at qb.example.org"
+ },
+ {
+  "text": "Error: unable to reach 198.51.100.7:8080 (jsmith@nas.example.net) after 3 retries",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Error: unable to reach [REDACTED-IP]:8080 ([REDACTED-EMAIL]) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach [2001:db8::7]:8080 (login jsmith:Pa55w0rdFake) after 3 retries",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Error: unable to reach [[REDACTED-IP]]:8080 (login jsmith:Pa55w0rdFake) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach media.example.com:8080 (jsmith@example.com) after 3 retries",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Error: unable to reach media.example.com:8080 ([REDACTED-EMAIL]) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach nas.example.net:8080 (jsmith@example.com:8080) after 3 retries",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Error: unable to reach nas.example.net:8080 ([REDACTED-EMAIL]:8080) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach qb.example.org:8080 (203.0.113.45:9090) after 3 retries",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Error: unable to reach qb.example.org:8080 ([REDACTED-IP]:9090) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach 198.51.100.7:8080 (2001:db8::45) after 3 retries",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Error: unable to reach [REDACTED-IP]:8080 ([REDACTED-IP]) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach [2001:db8::7]:8080 (nas.example.net) after 3 retries",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Error: unable to reach [[REDACTED-IP]]:8080 (nas.example.net) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach media.example.com:8080 (jsmith%40nas.example.net) after 3 retries",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Error: unable to reach media.example.com:8080 ([REDACTED-EMAIL]) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach nas.example.net:8080 (jsmith%40example.com) after 3 retries",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Error: unable to reach nas.example.net:8080 ([REDACTED-EMAIL]) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach qb.example.org:8080 (http://jsmith:Pa55w0rdFake@nas.example.net/api) after 3 retries",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Error: unable to reach qb.example.org:8080 (http://[REDACTED]@nas.example.net/api) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach 198.51.100.7:8080 (plain text) after 3 retries",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Error: unable to reach [REDACTED-IP]:8080 (plain text) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach [2001:db8::7]:8080 (nas.example.net) after 3 retries",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Error: unable to reach [[REDACTED-IP]]:8080 ([REDACTED]) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach media.example.com:8080 (jsmith%40nas.example.net) after 3 retries",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Error: unable to reach media.example.com:8080 (jsmith%40[REDACTED]) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach nas.example.net:8080 (jsmith@nas.example.net) after 3 retries",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Error: unable to reach [REDACTED]:8080 (jsmith@[REDACTED]) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach qb.example.org:8080 (bob@qb.example.org) after 3 retries",
+  "declared": [],
+  "held": [
+   "qb.example.org"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Error: unable to reach [REDACTED]:8080 (bob@[REDACTED]) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach 198.51.100.7:8080 (login jsmith:Pa55w0rdFake) after 3 retries",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Error: unable to reach [REDACTED-IP]:8080 (login jsmith:[REDACTED]) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach [2001:db8::7]:8080 (token Pa55w0rdFake rejected) after 3 retries",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Error: unable to reach [[REDACTED-IP]]:8080 (token [REDACTED] rejected) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach media.example.com:8080 (http://jsmith:Pa55w0rdFake@nas.example.net/api) after 3 retries",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Error: unable to reach media.example.com:8080 (http://[REDACTED]@nas.example.net/api) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach nas.example.net:8080 (Pa55w0rdFake@example.com) after 3 retries",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Error: unable to reach nas.example.net:8080 ([REDACTED-EMAIL]) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach qb.example.org:8080 (jsmith) after 3 retries",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Error: unable to reach qb.example.org:8080 ([REDACTED]) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach 198.51.100.7:8080 (jsmith@example.com) after 3 retries",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Error: unable to reach [REDACTED-IP]:8080 ([REDACTED-EMAIL]) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach [2001:db8::7]:8080 (jsmith@nas.example.net) after 3 retries",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Error: unable to reach [[REDACTED-IP]]:8080 ([REDACTED]@[REDACTED]) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach media.example.com:8080 (jsmith%40nas.example.net) after 3 retries",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Error: unable to reach media.example.com:8080 ([REDACTED]%40[REDACTED]) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach nas.example.net:8080 (login jsmith:Pa55w0rdFake) after 3 retries",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "Pa55w0rdFake"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Error: unable to reach nas.example.net:8080 (login [REDACTED]:[REDACTED]) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach qb.example.org:8080 (jsmith) after 3 retries",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [],
+  "expected": "Error: unable to reach qb.example.org:8080 ([REDACTED]) after 3 retries"
+ },
+ {
+  "text": "Error: unable to reach 198.51.100.7:8080 (Pa55w0rdFake) after 3 retries",
+  "declared": [
+   "Pa55w0rdFake"
+  ],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Error: unable to reach [REDACTED-IP]:8080 ([REDACTED]) after 3 retries"
+ },
+ {
+  "text": "Sonarr health check: indexer jsmith@nas.example.net is unavailable for 4 hours",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Sonarr health check: indexer [REDACTED-EMAIL] is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer login jsmith:Pa55w0rdFake is unavailable for 4 hours",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Sonarr health check: indexer login jsmith:Pa55w0rdFake is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer jsmith@example.com is unavailable for 4 hours",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Sonarr health check: indexer [REDACTED-EMAIL] is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer jsmith@example.com:8080 is unavailable for 4 hours",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Sonarr health check: indexer [REDACTED-EMAIL]:8080 is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer 203.0.113.45:9090 is unavailable for 4 hours",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Sonarr health check: indexer [REDACTED-IP]:9090 is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer 2001:db8::45 is unavailable for 4 hours",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Sonarr health check: indexer [REDACTED-IP] is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer nas.example.net is unavailable for 4 hours",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Sonarr health check: indexer nas.example.net is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer jsmith%40nas.example.net is unavailable for 4 hours",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Sonarr health check: indexer [REDACTED-EMAIL] is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer jsmith%40example.com is unavailable for 4 hours",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Sonarr health check: indexer [REDACTED-EMAIL] is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer http://jsmith:Pa55w0rdFake@nas.example.net/api is unavailable for 4 hours",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Sonarr health check: indexer http://[REDACTED]@nas.example.net/api is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer plain text is unavailable for 4 hours",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Sonarr health check: indexer plain text is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer nas.example.net is unavailable for 4 hours",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Sonarr health check: indexer [REDACTED] is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer jsmith%40nas.example.net is unavailable for 4 hours",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Sonarr health check: indexer jsmith%40[REDACTED] is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer jsmith@nas.example.net is unavailable for 4 hours",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Sonarr health check: indexer jsmith@[REDACTED] is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer bob@qb.example.org is unavailable for 4 hours",
+  "declared": [],
+  "held": [
+   "qb.example.org"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Sonarr health check: indexer bob@[REDACTED] is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer login jsmith:Pa55w0rdFake is unavailable for 4 hours",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Sonarr health check: indexer login jsmith:[REDACTED] is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer token Pa55w0rdFake rejected is unavailable for 4 hours",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Sonarr health check: indexer token [REDACTED] rejected is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer http://jsmith:Pa55w0rdFake@nas.example.net/api is unavailable for 4 hours",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Sonarr health check: indexer http://[REDACTED]@nas.example.net/api is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer Pa55w0rdFake@example.com is unavailable for 4 hours",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Sonarr health check: indexer [REDACTED-EMAIL] is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer jsmith is unavailable for 4 hours",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Sonarr health check: indexer [REDACTED] is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer jsmith@example.com is unavailable for 4 hours",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Sonarr health check: indexer [REDACTED-EMAIL] is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer jsmith@nas.example.net is unavailable for 4 hours",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Sonarr health check: indexer [REDACTED]@[REDACTED] is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer jsmith%40nas.example.net is unavailable for 4 hours",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Sonarr health check: indexer [REDACTED]%40[REDACTED] is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer login jsmith:Pa55w0rdFake is unavailable for 4 hours",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "Pa55w0rdFake"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Sonarr health check: indexer login [REDACTED]:[REDACTED] is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer jsmith is unavailable for 4 hours",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [],
+  "expected": "Sonarr health check: indexer [REDACTED] is unavailable for 4 hours"
+ },
+ {
+  "text": "Sonarr health check: indexer Pa55w0rdFake is unavailable for 4 hours",
+  "declared": [
+   "Pa55w0rdFake"
+  ],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Sonarr health check: indexer [REDACTED] is unavailable for 4 hours"
+ },
+ {
+  "text": "ssh jsmith@nas.example.net backup --dest /volume1/backup",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "ssh [REDACTED-EMAIL] backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh login jsmith:Pa55w0rdFake backup --dest /volume1/backup",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "ssh login jsmith:Pa55w0rdFake backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh jsmith@example.com backup --dest /volume1/backup",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "ssh [REDACTED-EMAIL] backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh jsmith@example.com:8080 backup --dest /volume1/backup",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "ssh [REDACTED-EMAIL]:8080 backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh 203.0.113.45:9090 backup --dest /volume1/backup",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "ssh [REDACTED-IP]:9090 backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh 2001:db8::45 backup --dest /volume1/backup",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "ssh [REDACTED-IP] backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh nas.example.net backup --dest /volume1/backup",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "ssh nas.example.net backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh jsmith%40nas.example.net backup --dest /volume1/backup",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "ssh [REDACTED-EMAIL] backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh jsmith%40example.com backup --dest /volume1/backup",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "ssh [REDACTED-EMAIL] backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh http://jsmith:Pa55w0rdFake@nas.example.net/api backup --dest /volume1/backup",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "ssh http://[REDACTED]@nas.example.net/api backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh plain text backup --dest /volume1/backup",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "ssh plain text backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh nas.example.net backup --dest /volume1/backup",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "ssh [REDACTED] backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh jsmith%40nas.example.net backup --dest /volume1/backup",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "ssh jsmith%40[REDACTED] backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh jsmith@nas.example.net backup --dest /volume1/backup",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "ssh jsmith@[REDACTED] backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh bob@qb.example.org backup --dest /volume1/backup",
+  "declared": [],
+  "held": [
+   "qb.example.org"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "ssh bob@[REDACTED] backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh login jsmith:Pa55w0rdFake backup --dest /volume1/backup",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "ssh login jsmith:[REDACTED] backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh token Pa55w0rdFake rejected backup --dest /volume1/backup",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "ssh token [REDACTED] rejected backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh http://jsmith:Pa55w0rdFake@nas.example.net/api backup --dest /volume1/backup",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "ssh http://[REDACTED]@nas.example.net/api backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh Pa55w0rdFake@example.com backup --dest /volume1/backup",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "ssh [REDACTED-EMAIL] backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh jsmith backup --dest /volume1/backup",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "ssh [REDACTED] backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh jsmith@example.com backup --dest /volume1/backup",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "ssh [REDACTED-EMAIL] backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh jsmith@nas.example.net backup --dest /volume1/backup",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "ssh [REDACTED]@[REDACTED] backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh jsmith%40nas.example.net backup --dest /volume1/backup",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "ssh [REDACTED]%40[REDACTED] backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh login jsmith:Pa55w0rdFake backup --dest /volume1/backup",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "Pa55w0rdFake"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "ssh login [REDACTED]:[REDACTED] backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh jsmith backup --dest /volume1/backup",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [],
+  "expected": "ssh [REDACTED] backup --dest /volume1/backup"
+ },
+ {
+  "text": "ssh Pa55w0rdFake backup --dest /volume1/backup",
+  "declared": [
+   "Pa55w0rdFake"
+  ],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "ssh [REDACTED] backup --dest /volume1/backup"
+ },
+ {
+  "text": "Failed to authenticate jsmith@nas.example.net against ldap://nas.example.net:389: invalid credentials",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Failed to authenticate [REDACTED-EMAIL] against ldap://nas.example.net:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate login jsmith:Pa55w0rdFake against ldap://qb.example.org:389: invalid credentials",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Failed to authenticate login jsmith:Pa55w0rdFake against ldap://qb.example.org:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate jsmith@example.com against ldap://198.51.100.7:389: invalid credentials",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Failed to authenticate [REDACTED-EMAIL] against ldap://[REDACTED-IP]:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate jsmith@example.com:8080 against ldap://[2001:db8::7]:389: invalid credentials",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Failed to authenticate [REDACTED-EMAIL]:8080 against ldap://[[REDACTED-IP]]:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate 203.0.113.45:9090 against ldap://media.example.com:389: invalid credentials",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Failed to authenticate [REDACTED-IP]:9090 against ldap://media.example.com:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate 2001:db8::45 against ldap://nas.example.net:389: invalid credentials",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Failed to authenticate [REDACTED-IP] against ldap://nas.example.net:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate nas.example.net against ldap://qb.example.org:389: invalid credentials",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Failed to authenticate nas.example.net against ldap://qb.example.org:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate jsmith%40nas.example.net against ldap://198.51.100.7:389: invalid credentials",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Failed to authenticate [REDACTED-EMAIL] against ldap://[REDACTED-IP]:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate jsmith%40example.com against ldap://[2001:db8::7]:389: invalid credentials",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Failed to authenticate [REDACTED-EMAIL] against ldap://[[REDACTED-IP]]:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate http://jsmith:Pa55w0rdFake@nas.example.net/api against ldap://media.example.com:389: invalid credentials",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Failed to authenticate http://[REDACTED]@nas.example.net/api against ldap://media.example.com:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate plain text against ldap://nas.example.net:389: invalid credentials",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Failed to authenticate plain text against ldap://nas.example.net:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate nas.example.net against ldap://qb.example.org:389: invalid credentials",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Failed to authenticate [REDACTED] against ldap://qb.example.org:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate jsmith%40nas.example.net against ldap://198.51.100.7:389: invalid credentials",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Failed to authenticate jsmith%40[REDACTED] against ldap://[REDACTED-IP]:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate jsmith@nas.example.net against ldap://[2001:db8::7]:389: invalid credentials",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Failed to authenticate jsmith@[REDACTED] against ldap://[[REDACTED-IP]]:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate bob@qb.example.org against ldap://media.example.com:389: invalid credentials",
+  "declared": [],
+  "held": [
+   "qb.example.org"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Failed to authenticate bob@[REDACTED] against ldap://media.example.com:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate login jsmith:Pa55w0rdFake against ldap://nas.example.net:389: invalid credentials",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Failed to authenticate login jsmith:[REDACTED] against ldap://nas.example.net:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate token Pa55w0rdFake rejected against ldap://qb.example.org:389: invalid credentials",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Failed to authenticate token [REDACTED] rejected against ldap://qb.example.org:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate http://jsmith:Pa55w0rdFake@nas.example.net/api against ldap://198.51.100.7:389: invalid credentials",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Failed to authenticate http://[REDACTED]@nas.example.net/api against ldap://[REDACTED-IP]:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate Pa55w0rdFake@example.com against ldap://[2001:db8::7]:389: invalid credentials",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Failed to authenticate [REDACTED-EMAIL] against ldap://[[REDACTED-IP]]:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate jsmith against ldap://media.example.com:389: invalid credentials",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Failed to authenticate [REDACTED] against ldap://media.example.com:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate jsmith@example.com against ldap://nas.example.net:389: invalid credentials",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Failed to authenticate [REDACTED-EMAIL] against ldap://nas.example.net:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate jsmith@nas.example.net against ldap://qb.example.org:389: invalid credentials",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Failed to authenticate [REDACTED]@[REDACTED] against ldap://qb.example.org:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate jsmith%40nas.example.net against ldap://198.51.100.7:389: invalid credentials",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Failed to authenticate [REDACTED]%40[REDACTED] against ldap://[REDACTED-IP]:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate login jsmith:Pa55w0rdFake against ldap://[2001:db8::7]:389: invalid credentials",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "Pa55w0rdFake"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Failed to authenticate login [REDACTED]:[REDACTED] against ldap://[[REDACTED-IP]]:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate jsmith against ldap://media.example.com:389: invalid credentials",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [],
+  "expected": "Failed to authenticate [REDACTED] against ldap://media.example.com:389: invalid credentials"
+ },
+ {
+  "text": "Failed to authenticate Pa55w0rdFake against ldap://nas.example.net:389: invalid credentials",
+  "declared": [
+   "Pa55w0rdFake"
+  ],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Failed to authenticate [REDACTED] against ldap://nas.example.net:389: invalid credentials"
+ },
+ {
+  "text": "HTTP 401 from https://qb.example.org/login?next=%2Fdashboard (jsmith@nas.example.net)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "HTTP 401 from https://qb.example.org/login?next=%2Fdashboard ([REDACTED-EMAIL])"
+ },
+ {
+  "text": "HTTP 401 from https://198.51.100.7/login?next=%2Fdashboard (login jsmith:Pa55w0rdFake)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "HTTP 401 from https://[REDACTED-IP]/login?next=%2Fdashboard (login jsmith:Pa55w0rdFake)"
+ },
+ {
+  "text": "HTTP 401 from https://[2001:db8::7]/login?next=%2Fdashboard (jsmith@example.com)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "HTTP 401 from https://[[REDACTED-IP]]/login?next=%2Fdashboard ([REDACTED-EMAIL])"
+ },
+ {
+  "text": "HTTP 401 from https://media.example.com/login?next=%2Fdashboard (jsmith@example.com:8080)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "HTTP 401 from https://media.example.com/login?next=%2Fdashboard ([REDACTED-EMAIL]:8080)"
+ },
+ {
+  "text": "HTTP 401 from https://nas.example.net/login?next=%2Fdashboard (203.0.113.45:9090)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "HTTP 401 from https://nas.example.net/login?next=%2Fdashboard ([REDACTED-IP]:9090)"
+ },
+ {
+  "text": "HTTP 401 from https://qb.example.org/login?next=%2Fdashboard (2001:db8::45)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "HTTP 401 from https://qb.example.org/login?next=%2Fdashboard ([REDACTED-IP])"
+ },
+ {
+  "text": "HTTP 401 from https://198.51.100.7/login?next=%2Fdashboard (nas.example.net)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "HTTP 401 from https://[REDACTED-IP]/login?next=%2Fdashboard (nas.example.net)"
+ },
+ {
+  "text": "HTTP 401 from https://[2001:db8::7]/login?next=%2Fdashboard (jsmith%40nas.example.net)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "HTTP 401 from https://[[REDACTED-IP]]/login?next=%2Fdashboard ([REDACTED-EMAIL])"
+ },
+ {
+  "text": "HTTP 401 from https://media.example.com/login?next=%2Fdashboard (jsmith%40example.com)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "HTTP 401 from https://media.example.com/login?next=%2Fdashboard ([REDACTED-EMAIL])"
+ },
+ {
+  "text": "HTTP 401 from https://nas.example.net/login?next=%2Fdashboard (http://jsmith:Pa55w0rdFake@nas.example.net/api)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "HTTP 401 from https://nas.example.net/login?next=%2Fdashboard (http://[REDACTED]@nas.example.net/api)"
+ },
+ {
+  "text": "HTTP 401 from https://qb.example.org/login?next=%2Fdashboard (plain text)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "HTTP 401 from https://qb.example.org/login?next=%2Fdashboard (plain text)"
+ },
+ {
+  "text": "HTTP 401 from https://198.51.100.7/login?next=%2Fdashboard (nas.example.net)",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "HTTP 401 from https://[REDACTED-IP]/login?next=%2Fdashboard ([REDACTED])"
+ },
+ {
+  "text": "HTTP 401 from https://[2001:db8::7]/login?next=%2Fdashboard (jsmith%40nas.example.net)",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "HTTP 401 from https://[[REDACTED-IP]]/login?next=%2Fdashboard (jsmith%40[REDACTED])"
+ },
+ {
+  "text": "HTTP 401 from https://media.example.com/login?next=%2Fdashboard (jsmith@nas.example.net)",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "HTTP 401 from https://media.example.com/login?next=%2Fdashboard (jsmith@[REDACTED])"
+ },
+ {
+  "text": "HTTP 401 from https://nas.example.net/login?next=%2Fdashboard (bob@qb.example.org)",
+  "declared": [],
+  "held": [
+   "qb.example.org"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "HTTP 401 from https://nas.example.net/login?next=%2Fdashboard (bob@[REDACTED])"
+ },
+ {
+  "text": "HTTP 401 from https://qb.example.org/login?next=%2Fdashboard (login jsmith:Pa55w0rdFake)",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "HTTP 401 from https://qb.example.org/login?next=%2Fdashboard (login jsmith:[REDACTED])"
+ },
+ {
+  "text": "HTTP 401 from https://198.51.100.7/login?next=%2Fdashboard (token Pa55w0rdFake rejected)",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "HTTP 401 from https://[REDACTED-IP]/login?next=%2Fdashboard (token [REDACTED] rejected)"
+ },
+ {
+  "text": "HTTP 401 from https://[2001:db8::7]/login?next=%2Fdashboard (http://jsmith:Pa55w0rdFake@nas.example.net/api)",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "HTTP 401 from https://[[REDACTED-IP]]/login?next=%2Fdashboard (http://[REDACTED]@nas.example.net/api)"
+ },
+ {
+  "text": "HTTP 401 from https://media.example.com/login?next=%2Fdashboard (Pa55w0rdFake@example.com)",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "HTTP 401 from https://media.example.com/login?next=%2Fdashboard ([REDACTED-EMAIL])"
+ },
+ {
+  "text": "HTTP 401 from https://nas.example.net/login?next=%2Fdashboard (jsmith)",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "HTTP 401 from https://nas.example.net/login?next=%2Fdashboard ([REDACTED])"
+ },
+ {
+  "text": "HTTP 401 from https://qb.example.org/login?next=%2Fdashboard (jsmith@example.com)",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "HTTP 401 from https://qb.example.org/login?next=%2Fdashboard ([REDACTED-EMAIL])"
+ },
+ {
+  "text": "HTTP 401 from https://198.51.100.7/login?next=%2Fdashboard (jsmith@nas.example.net)",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "HTTP 401 from https://[REDACTED-IP]/login?next=%2Fdashboard ([REDACTED]@[REDACTED])"
+ },
+ {
+  "text": "HTTP 401 from https://[2001:db8::7]/login?next=%2Fdashboard (jsmith%40nas.example.net)",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "HTTP 401 from https://[[REDACTED-IP]]/login?next=%2Fdashboard ([REDACTED]%40[REDACTED])"
+ },
+ {
+  "text": "HTTP 401 from https://media.example.com/login?next=%2Fdashboard (login jsmith:Pa55w0rdFake)",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "Pa55w0rdFake"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "HTTP 401 from https://media.example.com/login?next=%2Fdashboard (login [REDACTED]:[REDACTED])"
+ },
+ {
+  "text": "HTTP 401 from https://nas.example.net/login?next=%2Fdashboard (jsmith)",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [],
+  "expected": "HTTP 401 from https://nas.example.net/login?next=%2Fdashboard ([REDACTED])"
+ },
+ {
+  "text": "HTTP 401 from https://qb.example.org/login?next=%2Fdashboard (Pa55w0rdFake)",
+  "declared": [
+   "Pa55w0rdFake"
+  ],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "HTTP 401 from https://qb.example.org/login?next=%2Fdashboard ([REDACTED])"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for jsmith@nas.example.net",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Plex Error: library 'Movies' not found for [REDACTED-EMAIL]"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for login jsmith:Pa55w0rdFake",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Plex Error: library 'Movies' not found for login jsmith:Pa55w0rdFake"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for jsmith@example.com",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Plex Error: library 'Movies' not found for [REDACTED-EMAIL]"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for jsmith@example.com:8080",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Plex Error: library 'Movies' not found for [REDACTED-EMAIL]:8080"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for 203.0.113.45:9090",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Plex Error: library 'Movies' not found for [REDACTED-IP]:9090"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for 2001:db8::45",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Plex Error: library 'Movies' not found for [REDACTED-IP]"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for nas.example.net",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Plex Error: library 'Movies' not found for nas.example.net"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for jsmith%40nas.example.net",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Plex Error: library 'Movies' not found for [REDACTED-EMAIL]"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for jsmith%40example.com",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Plex Error: library 'Movies' not found for [REDACTED-EMAIL]"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for http://jsmith:Pa55w0rdFake@nas.example.net/api",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Plex Error: library 'Movies' not found for http://[REDACTED]@nas.example.net/api"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for plain text",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Plex Error: library 'Movies' not found for plain text"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for nas.example.net",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Plex Error: library 'Movies' not found for [REDACTED]"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for jsmith%40nas.example.net",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Plex Error: library 'Movies' not found for jsmith%40[REDACTED]"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for jsmith@nas.example.net",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Plex Error: library 'Movies' not found for jsmith@[REDACTED]"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for bob@qb.example.org",
+  "declared": [],
+  "held": [
+   "qb.example.org"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Plex Error: library 'Movies' not found for bob@[REDACTED]"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for login jsmith:Pa55w0rdFake",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Plex Error: library 'Movies' not found for login jsmith:[REDACTED]"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for token Pa55w0rdFake rejected",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Plex Error: library 'Movies' not found for token [REDACTED] rejected"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for http://jsmith:Pa55w0rdFake@nas.example.net/api",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Plex Error: library 'Movies' not found for http://[REDACTED]@nas.example.net/api"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for Pa55w0rdFake@example.com",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Plex Error: library 'Movies' not found for [REDACTED-EMAIL]"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for jsmith",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Plex Error: library 'Movies' not found for [REDACTED]"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for jsmith@example.com",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Plex Error: library 'Movies' not found for [REDACTED-EMAIL]"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for jsmith@nas.example.net",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Plex Error: library 'Movies' not found for [REDACTED]@[REDACTED]"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for jsmith%40nas.example.net",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Plex Error: library 'Movies' not found for [REDACTED]%40[REDACTED]"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for login jsmith:Pa55w0rdFake",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "Pa55w0rdFake"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Plex Error: library 'Movies' not found for login [REDACTED]:[REDACTED]"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for jsmith",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [],
+  "expected": "Plex Error: library 'Movies' not found for [REDACTED]"
+ },
+ {
+  "text": "Plex Error: library 'Movies' not found for Pa55w0rdFake",
+  "declared": [
+   "Pa55w0rdFake"
+  ],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Plex Error: library 'Movies' not found for [REDACTED]"
+ },
+ {
+  "text": "mount.cifs //[2001:db8::7]/media failed for jsmith@nas.example.net: permission denied",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "mount.cifs //[[REDACTED-IP]]/media failed for [REDACTED-EMAIL]: permission denied"
+ },
+ {
+  "text": "mount.cifs //media.example.com/media failed for login jsmith:Pa55w0rdFake: permission denied",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "mount.cifs //media.example.com/media failed for login jsmith:Pa55w0rdFake: permission denied"
+ },
+ {
+  "text": "mount.cifs //nas.example.net/media failed for jsmith@example.com: permission denied",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "mount.cifs //nas.example.net/media failed for [REDACTED-EMAIL]: permission denied"
+ },
+ {
+  "text": "mount.cifs //qb.example.org/media failed for jsmith@example.com:8080: permission denied",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "mount.cifs //qb.example.org/media failed for [REDACTED-EMAIL]:8080: permission denied"
+ },
+ {
+  "text": "mount.cifs //198.51.100.7/media failed for 203.0.113.45:9090: permission denied",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "mount.cifs //[REDACTED-IP]/media failed for [REDACTED-IP]:9090: permission denied"
+ },
+ {
+  "text": "mount.cifs //[2001:db8::7]/media failed for 2001:db8::45: permission denied",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "mount.cifs //[[REDACTED-IP]]/media failed for 2001:db8::45: permission denied"
+ },
+ {
+  "text": "mount.cifs //media.example.com/media failed for nas.example.net: permission denied",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "mount.cifs //media.example.com/media failed for nas.example.net: permission denied"
+ },
+ {
+  "text": "mount.cifs //nas.example.net/media failed for jsmith%40nas.example.net: permission denied",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "mount.cifs //nas.example.net/media failed for [REDACTED-EMAIL]: permission denied"
+ },
+ {
+  "text": "mount.cifs //qb.example.org/media failed for jsmith%40example.com: permission denied",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "mount.cifs //qb.example.org/media failed for [REDACTED-EMAIL]: permission denied"
+ },
+ {
+  "text": "mount.cifs //198.51.100.7/media failed for http://jsmith:Pa55w0rdFake@nas.example.net/api: permission denied",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "mount.cifs //[REDACTED-IP]/media failed for http://[REDACTED]@nas.example.net/api: permission denied"
+ },
+ {
+  "text": "mount.cifs //[2001:db8::7]/media failed for plain text: permission denied",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "mount.cifs //[[REDACTED-IP]]/media failed for plain text: permission denied"
+ },
+ {
+  "text": "mount.cifs //media.example.com/media failed for nas.example.net: permission denied",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "mount.cifs //media.example.com/media failed for [REDACTED]: permission denied"
+ },
+ {
+  "text": "mount.cifs //nas.example.net/media failed for jsmith%40nas.example.net: permission denied",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "mount.cifs //[REDACTED]/media failed for jsmith%40[REDACTED]: permission denied"
+ },
+ {
+  "text": "mount.cifs //qb.example.org/media failed for jsmith@nas.example.net: permission denied",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "mount.cifs //qb.example.org/media failed for jsmith@[REDACTED]: permission denied"
+ },
+ {
+  "text": "mount.cifs //198.51.100.7/media failed for bob@qb.example.org: permission denied",
+  "declared": [],
+  "held": [
+   "qb.example.org"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "mount.cifs //[REDACTED-IP]/media failed for bob@[REDACTED]: permission denied"
+ },
+ {
+  "text": "mount.cifs //[2001:db8::7]/media failed for login jsmith:Pa55w0rdFake: permission denied",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "mount.cifs //[[REDACTED-IP]]/media failed for login jsmith:[REDACTED]: permission denied"
+ },
+ {
+  "text": "mount.cifs //media.example.com/media failed for token Pa55w0rdFake rejected: permission denied",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "mount.cifs //media.example.com/media failed for token [REDACTED] rejected: permission denied"
+ },
+ {
+  "text": "mount.cifs //nas.example.net/media failed for http://jsmith:Pa55w0rdFake@nas.example.net/api: permission denied",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "mount.cifs //nas.example.net/media failed for http://[REDACTED]@nas.example.net/api: permission denied"
+ },
+ {
+  "text": "mount.cifs //qb.example.org/media failed for Pa55w0rdFake@example.com: permission denied",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "mount.cifs //qb.example.org/media failed for [REDACTED-EMAIL]: permission denied"
+ },
+ {
+  "text": "mount.cifs //198.51.100.7/media failed for jsmith: permission denied",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "mount.cifs //[REDACTED-IP]/media failed for [REDACTED]: permission denied"
+ },
+ {
+  "text": "mount.cifs //[2001:db8::7]/media failed for jsmith@example.com: permission denied",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "mount.cifs //[[REDACTED-IP]]/media failed for [REDACTED-EMAIL]: permission denied"
+ },
+ {
+  "text": "mount.cifs //media.example.com/media failed for jsmith@nas.example.net: permission denied",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "mount.cifs //media.example.com/media failed for [REDACTED]@[REDACTED]: permission denied"
+ },
+ {
+  "text": "mount.cifs //nas.example.net/media failed for jsmith%40nas.example.net: permission denied",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "mount.cifs //[REDACTED]/media failed for [REDACTED]%40[REDACTED]: permission denied"
+ },
+ {
+  "text": "mount.cifs //qb.example.org/media failed for login jsmith:Pa55w0rdFake: permission denied",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "Pa55w0rdFake"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "mount.cifs //qb.example.org/media failed for login [REDACTED]:[REDACTED]: permission denied"
+ },
+ {
+  "text": "mount.cifs //198.51.100.7/media failed for jsmith: permission denied",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [],
+  "expected": "mount.cifs //[REDACTED-IP]/media failed for [REDACTED]: permission denied"
+ },
+ {
+  "text": "mount.cifs //[2001:db8::7]/media failed for Pa55w0rdFake: permission denied",
+  "declared": [
+   "Pa55w0rdFake"
+  ],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "mount.cifs //[[REDACTED-IP]]/media failed for [REDACTED]: permission denied"
+ },
+ {
+  "text": "User jsmith@nas.example.net logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "User [REDACTED-EMAIL] logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User login jsmith:Pa55w0rdFake logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "User login jsmith:Pa55w0rdFake logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User jsmith@example.com logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "User [REDACTED-EMAIL] logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User jsmith@example.com:8080 logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "User [REDACTED-EMAIL]:8080 logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User 203.0.113.45:9090 logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "User [REDACTED-IP]:9090 logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User 2001:db8::45 logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "User [REDACTED-IP] logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User nas.example.net logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "User nas.example.net logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User jsmith%40nas.example.net logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "User [REDACTED-EMAIL] logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User jsmith%40example.com logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "User [REDACTED-EMAIL] logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User http://jsmith:Pa55w0rdFake@nas.example.net/api logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "User http://[REDACTED]@nas.example.net/api logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User plain text logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "User plain text logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User nas.example.net logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "User [REDACTED] logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User jsmith%40nas.example.net logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "User jsmith%40[REDACTED] logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User jsmith@nas.example.net logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "User jsmith@[REDACTED] logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User bob@qb.example.org logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [
+   "qb.example.org"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "User bob@[REDACTED] logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User login jsmith:Pa55w0rdFake logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "User login jsmith:[REDACTED] logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User token Pa55w0rdFake rejected logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "User token [REDACTED] rejected logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User http://jsmith:Pa55w0rdFake@nas.example.net/api logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "User http://[REDACTED]@nas.example.net/api logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User Pa55w0rdFake@example.com logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "User [REDACTED-EMAIL] logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User jsmith logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "User [REDACTED] logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User jsmith@example.com logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "User [REDACTED-EMAIL] logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User jsmith@nas.example.net logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "User [REDACTED]@[REDACTED] logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User jsmith%40nas.example.net logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "User [REDACTED]%40[REDACTED] logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User login jsmith:Pa55w0rdFake logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "Pa55w0rdFake"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "User login [REDACTED]:[REDACTED] logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User jsmith logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [],
+  "expected": "User [REDACTED] logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "User Pa55w0rdFake logged in from 198.51.100.23 using client Example/1.0",
+  "declared": [
+   "Pa55w0rdFake"
+  ],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "User [REDACTED] logged in from [REDACTED-IP] using client Example/1.0"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for jsmith@nas.example.net from nas.example.net",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "qBittorrent: WebUI login failure for [REDACTED-EMAIL] from nas.example.net"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for login jsmith:Pa55w0rdFake from qb.example.org",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "qBittorrent: WebUI login failure for login jsmith:Pa55w0rdFake from qb.example.org"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for jsmith@example.com from 198.51.100.7",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "qBittorrent: WebUI login failure for [REDACTED-EMAIL] from [REDACTED-IP]"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for jsmith@example.com:8080 from [2001:db8::7]",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "qBittorrent: WebUI login failure for [REDACTED-EMAIL]:8080 from [[REDACTED-IP]]"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for 203.0.113.45:9090 from media.example.com",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "qBittorrent: WebUI login failure for [REDACTED-IP]:9090 from media.example.com"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for 2001:db8::45 from nas.example.net",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "qBittorrent: WebUI login failure for [REDACTED-IP] from nas.example.net"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for nas.example.net from qb.example.org",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "qBittorrent: WebUI login failure for nas.example.net from qb.example.org"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for jsmith%40nas.example.net from 198.51.100.7",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "qBittorrent: WebUI login failure for [REDACTED-EMAIL] from [REDACTED-IP]"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for jsmith%40example.com from [2001:db8::7]",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "qBittorrent: WebUI login failure for [REDACTED-EMAIL] from [[REDACTED-IP]]"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for http://jsmith:Pa55w0rdFake@nas.example.net/api from media.example.com",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "qBittorrent: WebUI login failure for http://[REDACTED]@nas.example.net/api from media.example.com"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for plain text from nas.example.net",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "qBittorrent: WebUI login failure for plain text from nas.example.net"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for nas.example.net from qb.example.org",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "qBittorrent: WebUI login failure for [REDACTED] from qb.example.org"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for jsmith%40nas.example.net from 198.51.100.7",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "qBittorrent: WebUI login failure for jsmith%40[REDACTED] from [REDACTED-IP]"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for jsmith@nas.example.net from [2001:db8::7]",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "qBittorrent: WebUI login failure for jsmith@[REDACTED] from [[REDACTED-IP]]"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for bob@qb.example.org from media.example.com",
+  "declared": [],
+  "held": [
+   "qb.example.org"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "qBittorrent: WebUI login failure for bob@[REDACTED] from media.example.com"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for login jsmith:Pa55w0rdFake from nas.example.net",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "qBittorrent: WebUI login failure for login jsmith:[REDACTED] from nas.example.net"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for token Pa55w0rdFake rejected from qb.example.org",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "qBittorrent: WebUI login failure for token [REDACTED] rejected from qb.example.org"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for http://jsmith:Pa55w0rdFake@nas.example.net/api from 198.51.100.7",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "qBittorrent: WebUI login failure for http://[REDACTED]@nas.example.net/api from [REDACTED-IP]"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for Pa55w0rdFake@example.com from [2001:db8::7]",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "qBittorrent: WebUI login failure for [REDACTED-EMAIL] from [[REDACTED-IP]]"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for jsmith from media.example.com",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "qBittorrent: WebUI login failure for [REDACTED] from media.example.com"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for jsmith@example.com from nas.example.net",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "qBittorrent: WebUI login failure for [REDACTED-EMAIL] from nas.example.net"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for jsmith@nas.example.net from qb.example.org",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "qBittorrent: WebUI login failure for [REDACTED]@[REDACTED] from qb.example.org"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for jsmith%40nas.example.net from 198.51.100.7",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "qBittorrent: WebUI login failure for [REDACTED]%40[REDACTED] from [REDACTED-IP]"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for login jsmith:Pa55w0rdFake from [2001:db8::7]",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "Pa55w0rdFake"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "qBittorrent: WebUI login failure for login [REDACTED]:[REDACTED] from [[REDACTED-IP]]"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for jsmith from media.example.com",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [],
+  "expected": "qBittorrent: WebUI login failure for [REDACTED] from media.example.com"
+ },
+ {
+  "text": "qBittorrent: WebUI login failure for Pa55w0rdFake from nas.example.net",
+  "declared": [
+   "Pa55w0rdFake"
+  ],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "qBittorrent: WebUI login failure for [REDACTED] from nas.example.net"
+ },
+ {
+  "text": "Radarr: Unable to connect to qb.example.org: jsmith@nas.example.net",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Radarr: Unable to connect to qb.example.org: [REDACTED-EMAIL]"
+ },
+ {
+  "text": "Radarr: Unable to connect to 198.51.100.7: login jsmith:Pa55w0rdFake",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Radarr: Unable to connect to [REDACTED-IP]: login jsmith:Pa55w0rdFake"
+ },
+ {
+  "text": "Radarr: Unable to connect to [2001:db8::7]: jsmith@example.com",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Radarr: Unable to connect to [[REDACTED-IP]]: [REDACTED-EMAIL]"
+ },
+ {
+  "text": "Radarr: Unable to connect to media.example.com: jsmith@example.com:8080",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Radarr: Unable to connect to media.example.com: [REDACTED-EMAIL]:8080"
+ },
+ {
+  "text": "Radarr: Unable to connect to nas.example.net: 203.0.113.45:9090",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Radarr: Unable to connect to nas.example.net: [REDACTED-IP]:9090"
+ },
+ {
+  "text": "Radarr: Unable to connect to qb.example.org: 2001:db8::45",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Radarr: Unable to connect to qb.example.org: [REDACTED-IP]"
+ },
+ {
+  "text": "Radarr: Unable to connect to 198.51.100.7: nas.example.net",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Radarr: Unable to connect to [REDACTED-IP]: nas.example.net"
+ },
+ {
+  "text": "Radarr: Unable to connect to [2001:db8::7]: jsmith%40nas.example.net",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Radarr: Unable to connect to [[REDACTED-IP]]: [REDACTED-EMAIL]"
+ },
+ {
+  "text": "Radarr: Unable to connect to media.example.com: jsmith%40example.com",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Radarr: Unable to connect to media.example.com: [REDACTED-EMAIL]"
+ },
+ {
+  "text": "Radarr: Unable to connect to nas.example.net: http://jsmith:Pa55w0rdFake@nas.example.net/api",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Radarr: Unable to connect to nas.example.net: http://[REDACTED]@nas.example.net/api"
+ },
+ {
+  "text": "Radarr: Unable to connect to qb.example.org: plain text",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Radarr: Unable to connect to qb.example.org: plain text"
+ },
+ {
+  "text": "Radarr: Unable to connect to 198.51.100.7: nas.example.net",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Radarr: Unable to connect to [REDACTED-IP]: [REDACTED]"
+ },
+ {
+  "text": "Radarr: Unable to connect to [2001:db8::7]: jsmith%40nas.example.net",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Radarr: Unable to connect to [[REDACTED-IP]]: jsmith%40[REDACTED]"
+ },
+ {
+  "text": "Radarr: Unable to connect to media.example.com: jsmith@nas.example.net",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Radarr: Unable to connect to media.example.com: jsmith@[REDACTED]"
+ },
+ {
+  "text": "Radarr: Unable to connect to nas.example.net: bob@qb.example.org",
+  "declared": [],
+  "held": [
+   "qb.example.org"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Radarr: Unable to connect to nas.example.net: bob@[REDACTED]"
+ },
+ {
+  "text": "Radarr: Unable to connect to qb.example.org: login jsmith:Pa55w0rdFake",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Radarr: Unable to connect to qb.example.org: login jsmith:[REDACTED]"
+ },
+ {
+  "text": "Radarr: Unable to connect to 198.51.100.7: token Pa55w0rdFake rejected",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Radarr: Unable to connect to [REDACTED-IP]: token [REDACTED] rejected"
+ },
+ {
+  "text": "Radarr: Unable to connect to [2001:db8::7]: http://jsmith:Pa55w0rdFake@nas.example.net/api",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Radarr: Unable to connect to [[REDACTED-IP]]: http://[REDACTED]@nas.example.net/api"
+ },
+ {
+  "text": "Radarr: Unable to connect to media.example.com: Pa55w0rdFake@example.com",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Radarr: Unable to connect to media.example.com: [REDACTED-EMAIL]"
+ },
+ {
+  "text": "Radarr: Unable to connect to nas.example.net: jsmith",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Radarr: Unable to connect to nas.example.net: [REDACTED]"
+ },
+ {
+  "text": "Radarr: Unable to connect to qb.example.org: jsmith@example.com",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Radarr: Unable to connect to qb.example.org: [REDACTED-EMAIL]"
+ },
+ {
+  "text": "Radarr: Unable to connect to 198.51.100.7: jsmith@nas.example.net",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Radarr: Unable to connect to [REDACTED-IP]: [REDACTED]@[REDACTED]"
+ },
+ {
+  "text": "Radarr: Unable to connect to [2001:db8::7]: jsmith%40nas.example.net",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Radarr: Unable to connect to [[REDACTED-IP]]: [REDACTED]%40[REDACTED]"
+ },
+ {
+  "text": "Radarr: Unable to connect to media.example.com: login jsmith:Pa55w0rdFake",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "Pa55w0rdFake"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Radarr: Unable to connect to media.example.com: login [REDACTED]:[REDACTED]"
+ },
+ {
+  "text": "Radarr: Unable to connect to nas.example.net: jsmith",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [],
+  "expected": "Radarr: Unable to connect to nas.example.net: [REDACTED]"
+ },
+ {
+  "text": "Radarr: Unable to connect to qb.example.org: Pa55w0rdFake",
+  "declared": [
+   "Pa55w0rdFake"
+  ],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Radarr: Unable to connect to qb.example.org: [REDACTED]"
+ },
+ {
+  "text": "Tautulli: notification to jsmith@nas.example.net was not delivered (198.51.100.7)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Tautulli: notification to [REDACTED-EMAIL] was not delivered ([REDACTED-IP])"
+ },
+ {
+  "text": "Tautulli: notification to login jsmith:Pa55w0rdFake was not delivered ([2001:db8::7])",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Tautulli: notification to login jsmith:Pa55w0rdFake was not delivered ([[REDACTED-IP]])"
+ },
+ {
+  "text": "Tautulli: notification to jsmith@example.com was not delivered (media.example.com)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Tautulli: notification to [REDACTED-EMAIL] was not delivered (media.example.com)"
+ },
+ {
+  "text": "Tautulli: notification to jsmith@example.com:8080 was not delivered (nas.example.net)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Tautulli: notification to [REDACTED-EMAIL]:8080 was not delivered (nas.example.net)"
+ },
+ {
+  "text": "Tautulli: notification to 203.0.113.45:9090 was not delivered (qb.example.org)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Tautulli: notification to [REDACTED-IP]:9090 was not delivered (qb.example.org)"
+ },
+ {
+  "text": "Tautulli: notification to 2001:db8::45 was not delivered (198.51.100.7)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Tautulli: notification to [REDACTED-IP] was not delivered ([REDACTED-IP])"
+ },
+ {
+  "text": "Tautulli: notification to nas.example.net was not delivered ([2001:db8::7])",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Tautulli: notification to nas.example.net was not delivered ([[REDACTED-IP]])"
+ },
+ {
+  "text": "Tautulli: notification to jsmith%40nas.example.net was not delivered (media.example.com)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Tautulli: notification to [REDACTED-EMAIL] was not delivered (media.example.com)"
+ },
+ {
+  "text": "Tautulli: notification to jsmith%40example.com was not delivered (nas.example.net)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Tautulli: notification to [REDACTED-EMAIL] was not delivered (nas.example.net)"
+ },
+ {
+  "text": "Tautulli: notification to http://jsmith:Pa55w0rdFake@nas.example.net/api was not delivered (qb.example.org)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Tautulli: notification to http://[REDACTED]@nas.example.net/api was not delivered (qb.example.org)"
+ },
+ {
+  "text": "Tautulli: notification to plain text was not delivered (198.51.100.7)",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Tautulli: notification to plain text was not delivered ([REDACTED-IP])"
+ },
+ {
+  "text": "Tautulli: notification to nas.example.net was not delivered ([2001:db8::7])",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Tautulli: notification to [REDACTED] was not delivered ([[REDACTED-IP]])"
+ },
+ {
+  "text": "Tautulli: notification to jsmith%40nas.example.net was not delivered (media.example.com)",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Tautulli: notification to jsmith%40[REDACTED] was not delivered (media.example.com)"
+ },
+ {
+  "text": "Tautulli: notification to jsmith@nas.example.net was not delivered (nas.example.net)",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Tautulli: notification to jsmith@[REDACTED] was not delivered ([REDACTED])"
+ },
+ {
+  "text": "Tautulli: notification to bob@qb.example.org was not delivered (qb.example.org)",
+  "declared": [],
+  "held": [
+   "qb.example.org"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Tautulli: notification to bob@[REDACTED] was not delivered ([REDACTED])"
+ },
+ {
+  "text": "Tautulli: notification to login jsmith:Pa55w0rdFake was not delivered (198.51.100.7)",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Tautulli: notification to login jsmith:[REDACTED] was not delivered ([REDACTED-IP])"
+ },
+ {
+  "text": "Tautulli: notification to token Pa55w0rdFake rejected was not delivered ([2001:db8::7])",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Tautulli: notification to token [REDACTED] rejected was not delivered ([[REDACTED-IP]])"
+ },
+ {
+  "text": "Tautulli: notification to http://jsmith:Pa55w0rdFake@nas.example.net/api was not delivered (media.example.com)",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Tautulli: notification to http://[REDACTED]@nas.example.net/api was not delivered (media.example.com)"
+ },
+ {
+  "text": "Tautulli: notification to Pa55w0rdFake@example.com was not delivered (nas.example.net)",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Tautulli: notification to [REDACTED-EMAIL] was not delivered (nas.example.net)"
+ },
+ {
+  "text": "Tautulli: notification to jsmith was not delivered (qb.example.org)",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Tautulli: notification to [REDACTED] was not delivered (qb.example.org)"
+ },
+ {
+  "text": "Tautulli: notification to jsmith@example.com was not delivered (198.51.100.7)",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Tautulli: notification to [REDACTED-EMAIL] was not delivered ([REDACTED-IP])"
+ },
+ {
+  "text": "Tautulli: notification to jsmith@nas.example.net was not delivered ([2001:db8::7])",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Tautulli: notification to [REDACTED]@[REDACTED] was not delivered ([[REDACTED-IP]])"
+ },
+ {
+  "text": "Tautulli: notification to jsmith%40nas.example.net was not delivered (media.example.com)",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Tautulli: notification to [REDACTED]%40[REDACTED] was not delivered (media.example.com)"
+ },
+ {
+  "text": "Tautulli: notification to login jsmith:Pa55w0rdFake was not delivered (nas.example.net)",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "Pa55w0rdFake"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Tautulli: notification to login [REDACTED]:[REDACTED] was not delivered (nas.example.net)"
+ },
+ {
+  "text": "Tautulli: notification to jsmith was not delivered (qb.example.org)",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [],
+  "expected": "Tautulli: notification to [REDACTED] was not delivered (qb.example.org)"
+ },
+ {
+  "text": "Tautulli: notification to Pa55w0rdFake was not delivered (198.51.100.7)",
+  "declared": [
+   "Pa55w0rdFake"
+  ],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Tautulli: notification to [REDACTED] was not delivered ([REDACTED-IP])"
+ },
+ {
+  "text": "Uptime check [2001:db8::7] returned 503 for jsmith@nas.example.net",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Uptime check [[REDACTED-IP]] returned 503 for [REDACTED-EMAIL]"
+ },
+ {
+  "text": "Uptime check media.example.com returned 503 for login jsmith:Pa55w0rdFake",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Uptime check media.example.com returned 503 for login jsmith:Pa55w0rdFake"
+ },
+ {
+  "text": "Uptime check nas.example.net returned 503 for jsmith@example.com",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Uptime check nas.example.net returned 503 for [REDACTED-EMAIL]"
+ },
+ {
+  "text": "Uptime check qb.example.org returned 503 for jsmith@example.com:8080",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Uptime check qb.example.org returned 503 for [REDACTED-EMAIL]:8080"
+ },
+ {
+  "text": "Uptime check 198.51.100.7 returned 503 for 203.0.113.45:9090",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Uptime check [REDACTED-IP] returned 503 for [REDACTED-IP]:9090"
+ },
+ {
+  "text": "Uptime check [2001:db8::7] returned 503 for 2001:db8::45",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Uptime check [[REDACTED-IP]] returned 503 for [REDACTED-IP]"
+ },
+ {
+  "text": "Uptime check media.example.com returned 503 for nas.example.net",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Uptime check media.example.com returned 503 for nas.example.net"
+ },
+ {
+  "text": "Uptime check nas.example.net returned 503 for jsmith%40nas.example.net",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Uptime check nas.example.net returned 503 for [REDACTED-EMAIL]"
+ },
+ {
+  "text": "Uptime check qb.example.org returned 503 for jsmith%40example.com",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Uptime check qb.example.org returned 503 for [REDACTED-EMAIL]"
+ },
+ {
+  "text": "Uptime check 198.51.100.7 returned 503 for http://jsmith:Pa55w0rdFake@nas.example.net/api",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Uptime check [REDACTED-IP] returned 503 for http://[REDACTED]@nas.example.net/api"
+ },
+ {
+  "text": "Uptime check [2001:db8::7] returned 503 for plain text",
+  "declared": [],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Uptime check [[REDACTED-IP]] returned 503 for plain text"
+ },
+ {
+  "text": "Uptime check media.example.com returned 503 for nas.example.net",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Uptime check media.example.com returned 503 for [REDACTED]"
+ },
+ {
+  "text": "Uptime check nas.example.net returned 503 for jsmith%40nas.example.net",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Uptime check [REDACTED] returned 503 for jsmith%40[REDACTED]"
+ },
+ {
+  "text": "Uptime check qb.example.org returned 503 for jsmith@nas.example.net",
+  "declared": [],
+  "held": [
+   "nas.example.net"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Uptime check qb.example.org returned 503 for jsmith@[REDACTED]"
+ },
+ {
+  "text": "Uptime check 198.51.100.7 returned 503 for bob@qb.example.org",
+  "declared": [],
+  "held": [
+   "qb.example.org"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Uptime check [REDACTED-IP] returned 503 for bob@[REDACTED]"
+ },
+ {
+  "text": "Uptime check [2001:db8::7] returned 503 for login jsmith:Pa55w0rdFake",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Uptime check [[REDACTED-IP]] returned 503 for login jsmith:[REDACTED]"
+ },
+ {
+  "text": "Uptime check media.example.com returned 503 for token Pa55w0rdFake rejected",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Uptime check media.example.com returned 503 for token [REDACTED] rejected"
+ },
+ {
+  "text": "Uptime check nas.example.net returned 503 for http://jsmith:Pa55w0rdFake@nas.example.net/api",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Uptime check nas.example.net returned 503 for http://[REDACTED]@nas.example.net/api"
+ },
+ {
+  "text": "Uptime check qb.example.org returned 503 for Pa55w0rdFake@example.com",
+  "declared": [],
+  "held": [
+   "Pa55w0rdFake"
+  ],
+  "user_names": [],
+  "watch": [],
+  "expected": "Uptime check qb.example.org returned 503 for [REDACTED-EMAIL]"
+ },
+ {
+  "text": "Uptime check 198.51.100.7 returned 503 for jsmith",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Uptime check [REDACTED-IP] returned 503 for [REDACTED]"
+ },
+ {
+  "text": "Uptime check [2001:db8::7] returned 503 for jsmith@example.com",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Uptime check [[REDACTED-IP]] returned 503 for [REDACTED-EMAIL]"
+ },
+ {
+  "text": "Uptime check media.example.com returned 503 for jsmith@nas.example.net",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Uptime check media.example.com returned 503 for [REDACTED]@[REDACTED]"
+ },
+ {
+  "text": "Uptime check nas.example.net returned 503 for jsmith%40nas.example.net",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "nas.example.net"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Uptime check [REDACTED] returned 503 for [REDACTED]%40[REDACTED]"
+ },
+ {
+  "text": "Uptime check qb.example.org returned 503 for login jsmith:Pa55w0rdFake",
+  "declared": [],
+  "held": [
+   "jsmith",
+   "Pa55w0rdFake"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [
+   "jsmith"
+  ],
+  "expected": "Uptime check qb.example.org returned 503 for login [REDACTED]:[REDACTED]"
+ },
+ {
+  "text": "Uptime check 198.51.100.7 returned 503 for jsmith",
+  "declared": [],
+  "held": [
+   "jsmith"
+  ],
+  "user_names": [
+   "jsmith"
+  ],
+  "watch": [],
+  "expected": "Uptime check [REDACTED-IP] returned 503 for [REDACTED]"
+ },
+ {
+  "text": "Uptime check [2001:db8::7] returned 503 for Pa55w0rdFake",
+  "declared": [
+   "Pa55w0rdFake"
+  ],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": "Uptime check [[REDACTED-IP]] returned 503 for [REDACTED]"
+ },
+ {
+  "text": "tAvYACookie : ",
+  "declared": [
+   "bASatxc8XK1BlIQiC6H1oXR3IX1Sy4cPVDqHX2poFn3gTVJXY43OAKoXF5wYI8WT"
+  ],
+  "held": [
+   "tAvYA",
+   "aOiuA93g",
+   "Secret99Q"
+  ],
+  "user_names": [
+   "aOiuA93g",
+   "Secret99Q"
+  ],
+  "watch": [
+   "tAvYA"
+  ],
+  "expected": null
+ },
+ {
+  "text": "15H2VX-Api-Key : ",
+  "declared": [
+   "15H2V"
+  ],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": null
+ },
+ {
+  "text": "n7KjjX-Api-Key ::",
+  "declared": [
+   "3897fc246aebba83055cc7342b042863"
+  ],
+  "held": [
+   "n7Kjj",
+   "46s7cptpyW1y"
+  ],
+  "user_names": [
+   "46s7cptpyW1y"
+  ],
+  "watch": [
+   "n7Kjj"
+  ],
+  "expected": null
+ },
+ {
+  "text": "a0EReSet-Cookie : ",
+  "declared": [
+   "a0ERe"
+  ],
+  "held": [
+   "af296d07f725f8dbe9f972ecebf697e3"
+  ],
+  "user_names": [],
+  "watch": [
+   "af296d07f725f8dbe9f972ecebf697e3"
+  ],
+  "expected": null
+ },
+ {
+  "text": "NTq5ObEmx-api-key:  ",
+  "declared": [
+   "NTq5ObEm"
+  ],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": null
+ },
+ {
+  "text": "eyrx68FTX-Api-Key\t:　",
+  "declared": [
+   "aA1zF",
+   "eyrx68FT"
+  ],
+  "held": [],
+  "user_names": [],
+  "watch": [],
+  "expected": null
+ }
+]

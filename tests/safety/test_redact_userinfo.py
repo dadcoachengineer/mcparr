@@ -308,8 +308,7 @@ def test_what_is_not_an_ipv6_address_after_an_at_sign_is_left_to_the_other_passe
 def test_what_main_masks_is_masked_as_it_is(value: str, held: list[str], main: str) -> None:
     with holding(HeldSecrets(held)):
         assert redact(value) == main
-        masked = unfenced(text("s", "f", value, declared=Declared()))
-    assert masked == (_expected(value, "masker text", _shown(main)) if held else _shown(main))
+        assert unfenced(text("s", "f", value, declared=Declared())) == _shown(main)
 
 
 def test_a_held_host_label_of_any_length_is_masked_with_its_password() -> None:
@@ -543,22 +542,6 @@ def test_text_that_is_not_an_address_after_an_at_sign_is_as_main_shows_it(value:
 # --- held values ---------------------------------------------------------------------------------
 
 
-# What the shared masker gives where it hides more than the redactor: it also masks what the shapes
-# find in the text as written, before a held value in it is a mark (#333). So a login or an email
-# around a held host or user name is one email, and shows no part of itself.
-MASKER_MORE = {
-    "mail ops@irc.example.net": "mail [REDACTED-EMAIL]",
-    "ops%40irc.example.net": "[REDACTED-EMAIL]",
-    "jsmith:hunter2x@2001:db8::1": "[REDACTED]",
-    "jsmith:hunter2x@[2001:db8::1]:6697 x": "[REDACTED]:6697 x",
-    "1:2:3:4:5:6:7:8.ops@irc.example.net": "[REDACTED]",
-}
-
-
-def _expected(value: str, path: str, output: str) -> str:
-    return MASKER_MORE.get(value, output) if path.startswith("masker") else output
-
-
 def _held_paths(value: str, held: HeldSecrets) -> dict[str, str]:
     with holding(held):
         paths = _paths(value)
@@ -644,7 +627,7 @@ def test_a_held_value_beside_the_shape_gives_the_same_output_in_both_pass_sets(
 ) -> None:
     secrets = HeldSecrets(held, user_names=user_names)
     for path, output in _held_paths(value, secrets).items():
-        assert output == _expected(value, path, now), path
+        assert output == now, path
 
 
 @pytest.mark.parametrize(

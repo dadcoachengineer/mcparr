@@ -56,20 +56,21 @@ between two runs does (the same header twice in a text, or a header glued to the
 The masker never shows what the redactor hides (#353). A run of values glued to other letters and
 digits is one mark here, and the redactor, which reads the text with no declared value, can hide
 more of the characters around the values than the shape passes do on the marked text. So where a
-text holds a value, the redactor, its older output (``redact_as_before``) and each outcome of the
-shape passes are also run on the text by itself (with what the call holds), and each character
-any of them hides that the output above shows is masked too (:func:`_as_much_as_redact`); and
-where the passes gave more than one output on a text with no value, the same is done with them.
-Each output is laid over the text as a text with runs replaced by markers, which can be done in
-more than one way where a piece of it is in the text twice. The masker's output is kept only if
-every way hides all that any way of laying the redactor's does; otherwise the widest runs of both
-are written, and that text is laid over the text again and must hide all of them in every way, or
-the whole text is masked. So a character the redactor hides is hidden in what the masker gives,
-however it is read, except in a text with a marker of its own, which is masked whole where the two
-outputs differ, and in a text the redactor cuts (past 65,536 characters). There the two are
-compared as far as the redactor's reaches: the masker's own output is kept, with what follows
-masked by its own passes, or what is written is cut where the shorter of the two reaches.
-"""
+text holds a value, the redactor is also run on the text by itself (with what the call holds), and
+each character it hides that the output above shows is masked too (:func:`_as_much_as_redact`).
+Where the passes fell back, its older output (``redact_as_before``) and each outcome of the shape
+passes alone are run on the text too, and each character any of them hides is masked. A text the
+passes do not fall back on is masked as on main: the redactor's output is the only one it is
+compared with, and is laid over the text as it always was. Each output is laid over the text as a
+text with runs replaced by markers, which can be done in more than one way where a piece of it is
+in the text twice. The masker's output is kept only if every way hides all that any way of laying
+the redactor's does; otherwise the widest runs of both are written, and that text is laid over the
+text again and must hide all of them in every way, or the whole text is masked. So a character the
+redactor hides is hidden in what the masker gives, however it is read, except in a text with a
+marker of its own, which is masked whole where the two outputs differ, and in a text the redactor
+cuts (past 65,536 characters). There the two are compared as far as the redactor's reaches: the
+masker's own output is kept, with what follows masked by its own passes, or what is written is cut
+where the shorter of the two reaches."""
 
 from __future__ import annotations
 
@@ -772,9 +773,15 @@ _PADDED: Final = re.compile(r"\s*(" + _MARKER.pattern + r")\s*")
 
 
 def _laid(
-    text: str, shown: str, *, certain: bool = False, reach: list[int] | None = None
+    text: str,
+    shown: str,
+    *,
+    certain: bool = False,
+    reach: list[int] | None = None,
+    padded: bool = True,
 ) -> _Hidden | None:
-    """:func:`_lay`; and, where ``shown`` is not the text with runs replaced only because of
+    """:func:`_lay`; and, unless ``padded`` is False (a text the passes do not fall back on),
+    where ``shown`` is not the text with runs replaced only because of
     white space it has beside a marker that the text does not (a pass writes ``Cookie:x`` as
     ``Cookie: [REDACTED]``), :func:`_lay` of it with that white space taken out and each run
     starting and ending at its first and last character that is not white space: which white
@@ -783,10 +790,10 @@ def _laid(
     text's is not laid."""
     tried: list[int] = []
     if (laid := _lay(text, shown, certain=certain, reach=tried)) is None:
-        if (padded := _PADDED.sub(r"\1", shown)) == shown:
+        if not padded or (spaced := _PADDED.sub(r"\1", shown)) == shown:
             return None
         tried = []
-        if (laid := _lay(text, padded, certain=certain, reach=tried)) is None:
+        if (laid := _lay(text, spaced, certain=certain, reach=tried)) is None:
             return None
         laid = _trimmed(text, laid)
     if reach is not None:
@@ -872,7 +879,7 @@ def _lay(
 
 def hidden(text: str, shown: str) -> _Runs | None:
     """:func:`_laid`'s runs of ``text``, without their markers."""
-    laid = _laid(text, shown)
+    laid = _laid(text, shown, padded=False)
     return None if laid is None else [(start, end) for start, end, _ in laid]
 
 
@@ -940,12 +947,16 @@ def _written(text: str, found: _Hidden, limit: int | None = None) -> str:
     return "".join(shown) + TRUNCATED
 
 
-def _as_much_as_redact(line: str, masked: str, outputs: tuple[str, ...]) -> str | None:
+def _as_much_as_redact(
+    line: str, masked: str, outputs: tuple[str, ...], *, padded: bool = True
+) -> str | None:
     """``masked``, the line with its values masked and then its shapes, or, where one of
     ``outputs`` (:func:`~mcparr.safety.redact.redact` on the line by itself, with what the call
-    holds and no declared value, first, then the others: the older output, and each outcome of the
-    shape passes) hides a character that ``masked`` shows, every output's hidden runs written as
-    one marker each: the masker never shows what the redactor hides (#353).
+    holds and no declared value, first, then, where the passes fell back, the older output and
+    each outcome of the shape passes) hides a character that ``masked`` shows, every output's
+    hidden runs written as one marker each: the masker never shows what the redactor hides (#353).
+    With ``padded`` False (the passes did not fall back) the outputs are laid over the line as
+    on main: no white space beside a marker is let go.
 
     An output can be laid over the line in more than one way when a piece of it is in the line
     twice: what the masker hid is what it hid in every way, and what an output hid is what it
@@ -960,26 +971,34 @@ def _as_much_as_redact(line: str, masked: str, outputs: tuple[str, ...]) -> str 
         # No layout tells a marker of the text's own from a hidden run: the redactor's output
         # (the first) is kept only where it is the same.
         return masked if outputs[0] == masked else None
-    # An output that is the line hides nothing.
-    shown = tuple(output for output in outputs if output not in (masked, text))
+    # An output that is the line hides nothing (but where nothing falls back, it is laid as it
+    # always was: an output that is the line leaves ``masked`` to be laid over it).
+    shown = tuple(
+        output for output in outputs if output != masked and (not padded or output != text)
+    )
     if not shown:
         return masked
     reach: list[int] = []
     other: _Hidden = []
     for output in shown:
-        if (laid := _laid(text, output, reach=reach)) is None:
+        if (laid := _laid(text, output, reach=reach, padded=padded)) is None:
             return None
         other += laid
-    if (own := _laid(text, masked, reach=reach)) is None:
+    if (own := _laid(text, masked, reach=reach, padded=padded)) is None:
         return None
-    sure = _laid(text, masked, certain=True) or []
+    sure = _laid(text, masked, certain=True, padded=padded) or []
     if not _not_in(_union((s, e) for s, e, _ in other), _union((s, e) for s, e, _ in sure)):
         return masked
-    return _written_over(text, [*other, *own], min(reach) if reach else None)
+    return _written_over(text, [*other, *own], min(reach) if reach else None, padded=padded)
 
 
 def _written_over(
-    text: str, found: _Hidden, limit: int | None, must: _Hidden | None = None
+    text: str,
+    found: _Hidden,
+    limit: int | None,
+    must: _Hidden | None = None,
+    *,
+    padded: bool = True,
 ) -> str | None:
     """``text`` with the runs of ``found`` written as markers (see :func:`_written`), or None
     where that can be laid over the text so as to show a character of a run of ``must`` (the
@@ -988,7 +1007,7 @@ def _written_over(
     written = _written(text, found, limit)
     bound = len(text) if limit is None else limit
     union = _union((s, min(e, bound)) for s, e, _ in (found if must is None else must) if s < bound)
-    certain = _laid(text, written, certain=True) or []
+    certain = _laid(text, written, certain=True, padded=padded) or []
     if _not_in(union, _union((s, e) for s, e, _ in certain)):
         return None
     return written
@@ -1052,16 +1071,20 @@ def mask(value: str, declared: Declared, *, shown: frozenset[Category] = frozens
     spans = masker.spans(line)
     outputs, weaker = redact_strict_outputs(marked(line, spans, HELD_MARK))
     masked = _by_words(line, outputs) if weaker else outputs[0]
-    if masked is not None:
-        # With a value found, the passes ran on a text that is not the line: the redactor, and
-        # the passes alone, are run on the line too (see _as_much_as_redact).
-        if spans:
+    if masked is not None and spans:
+        if not weaker:
+            # Nothing falls back: the redactor's output on the line by itself, and no other, laid
+            # over the line as on main (no white space is let go beside a marker).
+            masked = _as_much_as_redact(line, masked, (redact(line),), padded=False)
+        else:
+            # The passes ran on a line with its values marked, and fell back: the redactor, its
+            # older output and the passes alone are run on the line too.
             raw = redact_strict_outputs(line)[0]
             if held is None or not held.values:
                 outputs = raw  # nothing is held: the redactor's output is the passes'
             else:
                 outputs = (redact(line), redact_as_before(line), *raw)
-        masked = _as_much_as_redact(line, masked, outputs)
+            masked = _as_much_as_redact(line, masked, outputs)
     if masked is not None and held is not None:
         held.note_values(span.watched for span in spans if span.watched)
     return masked

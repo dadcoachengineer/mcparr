@@ -7,10 +7,11 @@ show what a later fix masks. The masker used to mask the whole text there. Now i
 whole text only where what it wrote would still show something that any output hides.
 
 1. Exact rows for each shape that falls back today.
-2. A property: the output shows nothing that ``redact_as_before``, the shape passes or ``redact``
-   hide, and no declared or held value in any encoding #333 pins. A character counts as hidden by
-   an output only if every way the output can be laid over the text hides it; the oracle is the
-   one of ``test_masker_redactor`` and does not use the masker. ``SEEDS`` texts run in the suite;
+2. A property: where the text falls back, the output shows nothing that ``redact_as_before``, the
+   shape passes or ``redact`` hide (elsewhere, nothing that ``redact`` hides), and no declared or
+   held value in any encoding #333 pins. A character counts as hidden by an output only if every
+   way the output can be laid over the text hides it; the oracle is the one of
+   ``test_masker_redactor`` and does not use the masker. ``SEEDS`` texts run in the suite;
    ``MCPARR_WORD_SEEDS`` runs more.
 3. Order and hash seed do not change the output.
 """
@@ -146,13 +147,13 @@ _LAID = [
         "QBT_SID_8080=fakeSessIdValue01:Authorization: Bearer abcDEF1234567890token=Bearer abc123"
         "[2001:db8::15]:7878(",
         [],
-        "[REDACTED]",
+        "[REDACTED] [REDACTED]",
     ),
     (
         "token=Bearer abc123&O8YmVvPd9pBrHuVp; 2001:db8:1::e85 - "
         "o8YmvVPD9PbRhuvP=qbt_sid_1=abc123;",
         ["o8YmvVPD9PbRhuvP"],
-        "token=[REDACTED]&[REDACTED]; [REDACTED-IP] - [REDACTED];",
+        "token=[REDACTED]&[REDACTED]; [REDACTED-IP] - [REDACTED]=[REDACTED];",
     ),
     # Two runs with one space between them, which could be laid on any space of the text: the
     # text written would show what an output hides, so it is masked whole.
@@ -183,7 +184,7 @@ def test_the_older_output_hides_more_than_the_other_outputs_of_a_text_with_a_hel
     # redact() and the passes hide "Bearer" and the run after it; the older output also "ab-".
     value = 'Bearer b.c!Bearer\tab-"sid_8:-'
     with holding(HeldSecrets(["ab"])):
-        assert mask(value, Declared()) == 'Bearer [REDACTED] [REDACTED]"sid_8:[REDACTED]'
+        assert mask(value, Declared()) == 'Bearer [REDACTED] [REDACTED]-"sid_8:[REDACTED]'
 
 
 def test_the_third_output_of_the_passes_is_compared_with_the_first() -> None:
@@ -217,7 +218,7 @@ _HEADERS = [
         "plex Proxy-Authorization:Basic dXNlcjpwYXNz ok",
         "[REDACTED] Proxy-Authorization: [REDACTED]",
     ),
-    ("plex x-plex-token:abc ok", "[REDACTED] x-[REDACTED]-token:[REDACTED]"),
+    ("plex x-plex-token:abc ok", "[REDACTED] x-[REDACTED]-token:[REDACTED] ok"),
     ("plex Cookie : a=b ok", "[REDACTED] Cookie : [REDACTED]"),
 ]
 
@@ -232,13 +233,12 @@ def test_a_header_written_with_a_space_the_text_does_not_have_is_masked_in_part(
     assert held.seen == {"plex"}
 
 
-# Worked out by hand, with ``Secret99Q`` held. The redactor hides the value; a header hides what
-# follows its colon, so ``Cookie:`` (the first one) is shown by ``redact()``, ``redact_as_before()``
-# and the shape passes, which hide the text after it: ``Cookie: `` (the second one, and its space).
-# The masker hides at least all of that, and the value, and shows no more than the final space.
+# With ``Secret99Q`` held. The first two do not fall back, so the output is the one on main: the
+# redactor's, which hides the value and what follows the second colon. The third falls back, and
+# the masker hides at least all of what the redactor and the shape passes hide.
 _LEAKS = [
-    ("Secret99QCookie:Cookie: ", "[REDACTED] "),
-    ("Secret99Q\xa0Cookie:Cookie: ", "[REDACTED] "),
+    ("Secret99QCookie:Cookie: ", "[REDACTED]Cookie: [REDACTED]"),
+    ("Secret99Q\xa0Cookie:Cookie: ", "[REDACTED]\xa0Cookie: [REDACTED]"),
     # A header with an empty value, after a mark: the marker the pass writes has a space the
     # text has not, and the run it hides ends at the colon.
     ("sid_1=Cookie: ", "[REDACTED] "),
@@ -253,32 +253,33 @@ def test_nothing_a_header_hides_is_shown_where_the_text_ends_in_its_white_space(
         masked = mask(value, Declared())
     assert masked == expected
     assert "Secret99Q" not in str(masked)
-    assert str(masked).count("Cookie") == 0
 
 
 # Headers with white space of each kind before and after the colon, with a value glued in front
-# (declared, or held), and with an empty value. In each, what a header's pass hides is hidden by
-# the masker, and white space beside a marker stays as the text has it, whether it is a space, a
-# tab, a no-break space, U+2003 or U+3000. A run the white space leaves empty is not written.
+# (declared, or held), and with an empty value. Where the text falls back, what a header's pass
+# hides is hidden by the masker, and white space beside a marker stays as the text has it, whether
+# it is a space, a tab, a no-break space, U+2003 or U+3000; a run the white space leaves empty is
+# not written. Where it does not (``None`` here), the text is masked as on main, which hides it
+# whole.
 _WHITE_SPACE = [
-    ("w1Xa1Cookie :Cookie:  ", ["w1Xa1"], [], "[REDACTED]Cookie :[REDACTED] [REDACTED]"),
+    ("w1Xa1Cookie :Cookie:  ", ["w1Xa1"], [], None),
     (
         "DaB5t6nfcookie :\u2003Cookie:  ",
         ["9MvyF"],
         ["DaB5t6nf", "d9f4pnv3"],
-        "[REDACTED]cookie :\u2003[REDACTED] [REDACTED]",
+        "[REDACTED]cookie : [REDACTED]",
     ),
     (
         "gvQ9pX-EMBY-TOKEN\u00a0:\u00a0Cookie: \u3000",
         ["gvQ9p"],
         [],
-        "[REDACTED]X-EMBY-TOKEN\u00a0:\u00a0[REDACTED] [REDACTED]",
+        None,
     ),
     (
         "d,B4RTRwhVarxqX-Api-Key:\u2003",
         ["f99eab0ba1a85ea476466e675793646d"],
         ["B4RTRwhVarxq"],
-        "d,[REDACTED]:\u2003",
+        "d,[REDACTED]X-Api-Key: [REDACTED]",
     ),
     (
         "ijWs2BMwX-Auth-Token\u2003:xjXoOBE - Movies\u00a0Bearer abc123!def&/",
@@ -302,13 +303,13 @@ _WHITE_SPACE = [
         "m0of8dH3X-PLEX-TOKEN\u2003:\u3000/",
         ["84409e967abc31ed2348839da930000b"],
         ["m0of8dH3"],
-        "[REDACTED]\u2003:\u3000[REDACTED]",
+        "[REDACTED]X-PLEX-TOKEN\u2003: [REDACTED]",
     ),
     (
         "cC7o7x-api-key :\u00a0Cookie: \u3000",
         ["LHxVE"],
         ["cC7o7", "eY0h6JWcwToM", "Secret99Q"],
-        "[REDACTED]x-api-key :\u00a0[REDACTED] [REDACTED]",
+        None,
     ),
     (
         " &#x4a;&#x33;&#x41;&#x72;&#x5a;&#x6a;&#x4d;&#x6f; "
@@ -316,20 +317,20 @@ _WHITE_SPACE = [
         "j3arZJmOset-cookie\u00a0:\u3000&j3arZJmOset-cookie\u00a0:\u3000 ",
         ["j3arZJmO"],
         [],
-        " [REDACTED]\u3000 ",
+        None,
     ),
     (
         "8547ZXrvArPnX-Api-Key\u00a0: ",
         ["ZXrvArPn"],
         ["26742fca86421cffb821359f0cc8a76d"],
-        "[REDACTED]\u00a0: ",
+        None,
     ),
 ]
 
 
 @pytest.mark.parametrize(("value", "declared", "held", "expected"), _WHITE_SPACE)
 def test_white_space_beside_a_marker_stays_as_the_text_has_it(
-    value: str, declared: list[str], held: list[str], expected: str
+    value: str, declared: list[str], held: list[str], expected: str | None
 ) -> None:
     with holding(HeldSecrets(held)):
         assert mask(value, Declared(tuple(Literal(v, C) for v in declared))) == expected
@@ -349,7 +350,7 @@ def test_only_white_space_beside_a_marker_is_let_go_in_laying_an_output() -> Non
 def test_the_older_output_of_a_text_with_a_held_value_is_hidden_too() -> None:
     value = "token=Bea\u200brer abc123 FAKE-BSGAZJ ="
     with holding(HeldSecrets(["fake-BsGaZJ"])):
-        assert mask(value, Declared()) == "token=[REDACTED] ="
+        assert mask(value, Declared()) == "token=[REDACTED] [REDACTED] ="
 
 
 # The words of realistic errors and log lines that a shape does not touch stay.
@@ -546,7 +547,9 @@ def check(seed: int, result: Result) -> None:
         return
     here = strip_invisible(line)
     shown, exact = lay(here, masked)
-    for label, output in [*outputs.items(), *((f"shape {i}", o) for i, o in enumerate(shapes))]:
+    # A text that does not fall back is compared with ``redact()`` alone, as on main.
+    compared = [*outputs.items(), *((f"shape {i}", o) for i, o in enumerate(shapes))]
+    for label, output in compared if fell else [("redact", outputs["redact"])]:
         by_it, _ = lay(here, output)
         for at in range(len(here)):
             if not by_it[at] and shown[at] and (exact or not here[at].isspace()):
