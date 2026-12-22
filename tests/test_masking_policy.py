@@ -442,9 +442,9 @@ def test_the_table_in_the_docs_is_the_values_each_kind_declares() -> None:
         if set(cells[0]) <= {"-"}:
             continue
         found = {V(w.strip("` ")) for w in cells[1].split(",") if w.strip("` ") in set(V)}
-        for kind in found & {V.TRACKER_NAME, V.DISPLAY_NAME, V.IRC_NICK}:
+        for field_kind in found & {V.TRACKER_NAME, V.DISPLAY_NAME, V.IRC_NICK}:
             # These are found only in a field the adapter declares, and the row names it.
-            assert "field" in cells[2], (cells[0], kind)
+            assert "field" in cells[2], (cells[0], field_kind)
         for name in cells[0].split(", "):
             documented[DOC_NAMES[name]] = found
         if cells[1] == "no kinds at all":
