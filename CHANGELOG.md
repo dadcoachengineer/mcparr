@@ -5,6 +5,15 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A password before an address is masked in more shapes:** error text and names that held
+  `user:password@` before an IPv6 address (bracketed or not), after a `%40` in place of the `@`,
+  or glued to a key (`remote=user:password@...`) showed the password, and an IPv4 address after
+  `%40` showed too. Now the password and the address are masked, up to 256 characters of
+  password. A name or path with `%40` before a dotted name now reads as an address, as one with
+  `@` does
+  ([#335](https://github.com/dadcoachengineer/mcparr/issues/335),
+  [#338](https://github.com/dadcoachengineer/mcparr/issues/338),
+  [#339](https://github.com/dadcoachengineer/mcparr/issues/339)).
 - **Names show nothing the redactor hides, and invisible characters hide less:** a torrent or
   monitor name with a declared value glued to other text could show a piece the redactor would
   have hidden; now it is hidden, and a name the masker can't line up with the redactor's output

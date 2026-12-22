@@ -1,0 +1,754 @@
+{
+ "commit": "91c1a08",
+ "note": "rows: input -> redact() at 91c1a08 (main) and now. lines: input -> redact() at 91c1a08.",
+ "rows": {
+  "user:hunter2x@192.0.2.1": {
+   "main": "user:[REDACTED-EMAIL]",
+   "now": "user:[REDACTED-EMAIL]"
+  },
+  "user:hunter2x@192.0.2.1:6697": {
+   "main": "user:[REDACTED-EMAIL]:6697",
+   "now": "user:[REDACTED-EMAIL]:6697"
+  },
+  "user:hunter2x@192.0.2.1/": {
+   "main": "user:[REDACTED-EMAIL]/",
+   "now": "user:[REDACTED-EMAIL]/"
+  },
+  "user:hunter2x@192.0.2.1:6697/path": {
+   "main": "user:[REDACTED-EMAIL]:6697/path",
+   "now": "user:[REDACTED-EMAIL]:6697/path"
+  },
+  "user:hunter2x@192.0.2.1.": {
+   "main": "user:[REDACTED-EMAIL].",
+   "now": "user:[REDACTED-EMAIL]."
+  },
+  "https://user:hunter2x@192.0.2.1": {
+   "main": "https://[REDACTED]@[REDACTED-IP]",
+   "now": "https://[REDACTED]@[REDACTED-IP]"
+  },
+  "https://user:hunter2x@192.0.2.1:6697": {
+   "main": "https://[REDACTED]@[REDACTED-IP]:6697",
+   "now": "https://[REDACTED]@[REDACTED-IP]:6697"
+  },
+  "https://user:hunter2x@192.0.2.1/": {
+   "main": "https://[REDACTED]@[REDACTED-IP]/",
+   "now": "https://[REDACTED]@[REDACTED-IP]/"
+  },
+  "https://user:hunter2x@192.0.2.1:6697/path": {
+   "main": "https://[REDACTED]@[REDACTED-IP]:6697/path",
+   "now": "https://[REDACTED]@[REDACTED-IP]:6697/path"
+  },
+  "https://user:hunter2x@192.0.2.1.": {
+   "main": "https://[REDACTED]@[REDACTED-IP].",
+   "now": "https://[REDACTED]@[REDACTED-IP]."
+  },
+  "remote=user:hunter2x@192.0.2.1": {
+   "main": "remote=user:[REDACTED-EMAIL]",
+   "now": "remote=user:[REDACTED-EMAIL]"
+  },
+  "remote=user:hunter2x@192.0.2.1:6697": {
+   "main": "remote=user:[REDACTED-EMAIL]:6697",
+   "now": "remote=user:[REDACTED-EMAIL]:6697"
+  },
+  "remote=user:hunter2x@192.0.2.1/": {
+   "main": "remote=user:[REDACTED-EMAIL]/",
+   "now": "remote=user:[REDACTED-EMAIL]/"
+  },
+  "remote=user:hunter2x@192.0.2.1:6697/path": {
+   "main": "remote=user:[REDACTED-EMAIL]:6697/path",
+   "now": "remote=user:[REDACTED-EMAIL]:6697/path"
+  },
+  "remote=user:hunter2x@192.0.2.1.": {
+   "main": "remote=user:[REDACTED-EMAIL].",
+   "now": "remote=user:[REDACTED-EMAIL]."
+  },
+  "remote=https://user:hunter2x@192.0.2.1": {
+   "main": "remote=https://[REDACTED]@[REDACTED-IP]",
+   "now": "remote=https://[REDACTED]@[REDACTED-IP]"
+  },
+  "remote=https://user:hunter2x@192.0.2.1:6697": {
+   "main": "remote=https://[REDACTED]@[REDACTED-IP]:6697",
+   "now": "remote=https://[REDACTED]@[REDACTED-IP]:6697"
+  },
+  "remote=https://user:hunter2x@192.0.2.1/": {
+   "main": "remote=https://[REDACTED]@[REDACTED-IP]/",
+   "now": "remote=https://[REDACTED]@[REDACTED-IP]/"
+  },
+  "remote=https://user:hunter2x@192.0.2.1:6697/path": {
+   "main": "remote=https://[REDACTED]@[REDACTED-IP]:6697/path",
+   "now": "remote=https://[REDACTED]@[REDACTED-IP]:6697/path"
+  },
+  "remote=https://user:hunter2x@192.0.2.1.": {
+   "main": "remote=https://[REDACTED]@[REDACTED-IP].",
+   "now": "remote=https://[REDACTED]@[REDACTED-IP]."
+  },
+  "user:hunter2x%40192.0.2.1": {
+   "main": "user:hunter2x%40192.0.2.1",
+   "now": "user:[REDACTED-EMAIL]"
+  },
+  "user:hunter2x%40192.0.2.1:6697": {
+   "main": "user:hunter2x%40192.0.2.1:6697",
+   "now": "user:[REDACTED-EMAIL]:6697"
+  },
+  "user:hunter2x%40192.0.2.1/": {
+   "main": "user:hunter2x%40192.0.2.1/",
+   "now": "user:[REDACTED-EMAIL]/"
+  },
+  "user:hunter2x%40192.0.2.1:6697/path": {
+   "main": "user:hunter2x%40192.0.2.1:6697/path",
+   "now": "user:[REDACTED-EMAIL]:6697/path"
+  },
+  "user:hunter2x%40192.0.2.1.": {
+   "main": "user:hunter2x%40192.0.2.1.",
+   "now": "user:[REDACTED-EMAIL]."
+  },
+  "https://user:hunter2x%40192.0.2.1": {
+   "main": "https://user:hunter2x%40192.0.2.1",
+   "now": "https://user:[REDACTED-EMAIL]"
+  },
+  "https://user:hunter2x%40192.0.2.1:6697": {
+   "main": "https://user:hunter2x%40192.0.2.1:6697",
+   "now": "https://user:[REDACTED-EMAIL]:6697"
+  },
+  "https://user:hunter2x%40192.0.2.1/": {
+   "main": "https://user:hunter2x%40192.0.2.1/",
+   "now": "https://user:[REDACTED-EMAIL]/"
+  },
+  "https://user:hunter2x%40192.0.2.1:6697/path": {
+   "main": "https://user:hunter2x%40192.0.2.1:6697/path",
+   "now": "https://user:[REDACTED-EMAIL]:6697/path"
+  },
+  "https://user:hunter2x%40192.0.2.1.": {
+   "main": "https://user:hunter2x%40192.0.2.1.",
+   "now": "https://user:[REDACTED-EMAIL]."
+  },
+  "remote=user:hunter2x%40192.0.2.1": {
+   "main": "remote=user:hunter2x%40192.0.2.1",
+   "now": "remote=user:[REDACTED-EMAIL]"
+  },
+  "remote=user:hunter2x%40192.0.2.1:6697": {
+   "main": "remote=user:hunter2x%40192.0.2.1:6697",
+   "now": "remote=user:[REDACTED-EMAIL]:6697"
+  },
+  "remote=user:hunter2x%40192.0.2.1/": {
+   "main": "remote=user:hunter2x%40192.0.2.1/",
+   "now": "remote=user:[REDACTED-EMAIL]/"
+  },
+  "remote=user:hunter2x%40192.0.2.1:6697/path": {
+   "main": "remote=user:hunter2x%40192.0.2.1:6697/path",
+   "now": "remote=user:[REDACTED-EMAIL]:6697/path"
+  },
+  "remote=user:hunter2x%40192.0.2.1.": {
+   "main": "remote=user:hunter2x%40192.0.2.1.",
+   "now": "remote=user:[REDACTED-EMAIL]."
+  },
+  "remote=https://user:hunter2x%40192.0.2.1": {
+   "main": "remote=https://user:hunter2x%40192.0.2.1",
+   "now": "remote=https://user:[REDACTED-EMAIL]"
+  },
+  "remote=https://user:hunter2x%40192.0.2.1:6697": {
+   "main": "remote=https://user:hunter2x%40192.0.2.1:6697",
+   "now": "remote=https://user:[REDACTED-EMAIL]:6697"
+  },
+  "remote=https://user:hunter2x%40192.0.2.1/": {
+   "main": "remote=https://user:hunter2x%40192.0.2.1/",
+   "now": "remote=https://user:[REDACTED-EMAIL]/"
+  },
+  "remote=https://user:hunter2x%40192.0.2.1:6697/path": {
+   "main": "remote=https://user:hunter2x%40192.0.2.1:6697/path",
+   "now": "remote=https://user:[REDACTED-EMAIL]:6697/path"
+  },
+  "remote=https://user:hunter2x%40192.0.2.1.": {
+   "main": "remote=https://user:hunter2x%40192.0.2.1.",
+   "now": "remote=https://user:[REDACTED-EMAIL]."
+  },
+  "user:hunter2x@irc.example.net": {
+   "main": "user:[REDACTED-EMAIL]",
+   "now": "user:[REDACTED-EMAIL]"
+  },
+  "user:hunter2x@irc.example.net:6697": {
+   "main": "user:[REDACTED-EMAIL]:6697",
+   "now": "user:[REDACTED-EMAIL]:6697"
+  },
+  "user:hunter2x@irc.example.net/": {
+   "main": "user:[REDACTED-EMAIL]/",
+   "now": "user:[REDACTED-EMAIL]/"
+  },
+  "user:hunter2x@irc.example.net:6697/path": {
+   "main": "user:[REDACTED-EMAIL]:6697/path",
+   "now": "user:[REDACTED-EMAIL]:6697/path"
+  },
+  "user:hunter2x@irc.example.net.": {
+   "main": "user:[REDACTED-EMAIL].",
+   "now": "user:[REDACTED-EMAIL]."
+  },
+  "https://user:hunter2x@irc.example.net": {
+   "main": "https://[REDACTED]@irc.example.net",
+   "now": "https://[REDACTED]@irc.example.net"
+  },
+  "https://user:hunter2x@irc.example.net:6697": {
+   "main": "https://[REDACTED]@irc.example.net:6697",
+   "now": "https://[REDACTED]@irc.example.net:6697"
+  },
+  "https://user:hunter2x@irc.example.net/": {
+   "main": "https://[REDACTED]@irc.example.net/",
+   "now": "https://[REDACTED]@irc.example.net/"
+  },
+  "https://user:hunter2x@irc.example.net:6697/path": {
+   "main": "https://[REDACTED]@irc.example.net:6697/path",
+   "now": "https://[REDACTED]@irc.example.net:6697/path"
+  },
+  "https://user:hunter2x@irc.example.net.": {
+   "main": "https://[REDACTED]@irc.example.net.",
+   "now": "https://[REDACTED]@irc.example.net."
+  },
+  "remote=user:hunter2x@irc.example.net": {
+   "main": "remote=user:[REDACTED-EMAIL]",
+   "now": "remote=user:[REDACTED-EMAIL]"
+  },
+  "remote=user:hunter2x@irc.example.net:6697": {
+   "main": "remote=user:[REDACTED-EMAIL]:6697",
+   "now": "remote=user:[REDACTED-EMAIL]:6697"
+  },
+  "remote=user:hunter2x@irc.example.net/": {
+   "main": "remote=user:[REDACTED-EMAIL]/",
+   "now": "remote=user:[REDACTED-EMAIL]/"
+  },
+  "remote=user:hunter2x@irc.example.net:6697/path": {
+   "main": "remote=user:[REDACTED-EMAIL]:6697/path",
+   "now": "remote=user:[REDACTED-EMAIL]:6697/path"
+  },
+  "remote=user:hunter2x@irc.example.net.": {
+   "main": "remote=user:[REDACTED-EMAIL].",
+   "now": "remote=user:[REDACTED-EMAIL]."
+  },
+  "remote=https://user:hunter2x@irc.example.net": {
+   "main": "remote=https://[REDACTED]@irc.example.net",
+   "now": "remote=https://[REDACTED]@irc.example.net"
+  },
+  "remote=https://user:hunter2x@irc.example.net:6697": {
+   "main": "remote=https://[REDACTED]@irc.example.net:6697",
+   "now": "remote=https://[REDACTED]@irc.example.net:6697"
+  },
+  "remote=https://user:hunter2x@irc.example.net/": {
+   "main": "remote=https://[REDACTED]@irc.example.net/",
+   "now": "remote=https://[REDACTED]@irc.example.net/"
+  },
+  "remote=https://user:hunter2x@irc.example.net:6697/path": {
+   "main": "remote=https://[REDACTED]@irc.example.net:6697/path",
+   "now": "remote=https://[REDACTED]@irc.example.net:6697/path"
+  },
+  "remote=https://user:hunter2x@irc.example.net.": {
+   "main": "remote=https://[REDACTED]@irc.example.net.",
+   "now": "remote=https://[REDACTED]@irc.example.net."
+  },
+  "user:hunter2x%40irc.example.net": {
+   "main": "user:hunter2x%40irc.example.net",
+   "now": "user:[REDACTED-EMAIL]"
+  },
+  "user:hunter2x%40irc.example.net:6697": {
+   "main": "user:hunter2x%40irc.example.net:6697",
+   "now": "user:[REDACTED-EMAIL]:6697"
+  },
+  "user:hunter2x%40irc.example.net/": {
+   "main": "user:hunter2x%40irc.example.net/",
+   "now": "user:[REDACTED-EMAIL]/"
+  },
+  "user:hunter2x%40irc.example.net:6697/path": {
+   "main": "user:hunter2x%40irc.example.net:6697/path",
+   "now": "user:[REDACTED-EMAIL]:6697/path"
+  },
+  "user:hunter2x%40irc.example.net.": {
+   "main": "user:hunter2x%40irc.example.net.",
+   "now": "user:[REDACTED-EMAIL]."
+  },
+  "https://user:hunter2x%40irc.example.net": {
+   "main": "https://user:hunter2x%40irc.example.net",
+   "now": "https://user:[REDACTED-EMAIL]"
+  },
+  "https://user:hunter2x%40irc.example.net:6697": {
+   "main": "https://user:hunter2x%40irc.example.net:6697",
+   "now": "https://user:[REDACTED-EMAIL]:6697"
+  },
+  "https://user:hunter2x%40irc.example.net/": {
+   "main": "https://user:hunter2x%40irc.example.net/",
+   "now": "https://user:[REDACTED-EMAIL]/"
+  },
+  "https://user:hunter2x%40irc.example.net:6697/path": {
+   "main": "https://user:hunter2x%40irc.example.net:6697/path",
+   "now": "https://user:[REDACTED-EMAIL]:6697/path"
+  },
+  "https://user:hunter2x%40irc.example.net.": {
+   "main": "https://user:hunter2x%40irc.example.net.",
+   "now": "https://user:[REDACTED-EMAIL]."
+  },
+  "remote=user:hunter2x%40irc.example.net": {
+   "main": "remote=user:hunter2x%40irc.example.net",
+   "now": "remote=user:[REDACTED-EMAIL]"
+  },
+  "remote=user:hunter2x%40irc.example.net:6697": {
+   "main": "remote=user:hunter2x%40irc.example.net:6697",
+   "now": "remote=user:[REDACTED-EMAIL]:6697"
+  },
+  "remote=user:hunter2x%40irc.example.net/": {
+   "main": "remote=user:hunter2x%40irc.example.net/",
+   "now": "remote=user:[REDACTED-EMAIL]/"
+  },
+  "remote=user:hunter2x%40irc.example.net:6697/path": {
+   "main": "remote=user:hunter2x%40irc.example.net:6697/path",
+   "now": "remote=user:[REDACTED-EMAIL]:6697/path"
+  },
+  "remote=user:hunter2x%40irc.example.net.": {
+   "main": "remote=user:hunter2x%40irc.example.net.",
+   "now": "remote=user:[REDACTED-EMAIL]."
+  },
+  "remote=https://user:hunter2x%40irc.example.net": {
+   "main": "remote=https://user:hunter2x%40irc.example.net",
+   "now": "remote=https://user:[REDACTED-EMAIL]"
+  },
+  "remote=https://user:hunter2x%40irc.example.net:6697": {
+   "main": "remote=https://user:hunter2x%40irc.example.net:6697",
+   "now": "remote=https://user:[REDACTED-EMAIL]:6697"
+  },
+  "remote=https://user:hunter2x%40irc.example.net/": {
+   "main": "remote=https://user:hunter2x%40irc.example.net/",
+   "now": "remote=https://user:[REDACTED-EMAIL]/"
+  },
+  "remote=https://user:hunter2x%40irc.example.net:6697/path": {
+   "main": "remote=https://user:hunter2x%40irc.example.net:6697/path",
+   "now": "remote=https://user:[REDACTED-EMAIL]:6697/path"
+  },
+  "remote=https://user:hunter2x%40irc.example.net.": {
+   "main": "remote=https://user:hunter2x%40irc.example.net.",
+   "now": "remote=https://user:[REDACTED-EMAIL]."
+  },
+  "user:hunter2x@[2001:db8::1]": {
+   "main": "user:hunter2x@[[REDACTED-IP]]",
+   "now": "user:[REDACTED-EMAIL]"
+  },
+  "user:hunter2x@[2001:db8::1]:6697": {
+   "main": "user:hunter2x@[[REDACTED-IP]]:6697",
+   "now": "user:[REDACTED-EMAIL]:6697"
+  },
+  "user:hunter2x@[2001:db8::1]/": {
+   "main": "user:hunter2x@[[REDACTED-IP]]/",
+   "now": "user:[REDACTED-EMAIL]/"
+  },
+  "user:hunter2x@[2001:db8::1]:6697/path": {
+   "main": "user:hunter2x@[[REDACTED-IP]]:6697/path",
+   "now": "user:[REDACTED-EMAIL]:6697/path"
+  },
+  "user:hunter2x@[2001:db8::1].": {
+   "main": "user:hunter2x@[[REDACTED-IP]].",
+   "now": "user:[REDACTED-EMAIL]."
+  },
+  "https://user:hunter2x@[2001:db8::1]": {
+   "main": "https://[REDACTED]@[[REDACTED-IP]]",
+   "now": "https://[REDACTED]@[[REDACTED-IP]]"
+  },
+  "https://user:hunter2x@[2001:db8::1]:6697": {
+   "main": "https://[REDACTED]@[[REDACTED-IP]]:6697",
+   "now": "https://[REDACTED]@[[REDACTED-IP]]:6697"
+  },
+  "https://user:hunter2x@[2001:db8::1]/": {
+   "main": "https://[REDACTED]@[[REDACTED-IP]]/",
+   "now": "https://[REDACTED]@[[REDACTED-IP]]/"
+  },
+  "https://user:hunter2x@[2001:db8::1]:6697/path": {
+   "main": "https://[REDACTED]@[[REDACTED-IP]]:6697/path",
+   "now": "https://[REDACTED]@[[REDACTED-IP]]:6697/path"
+  },
+  "https://user:hunter2x@[2001:db8::1].": {
+   "main": "https://[REDACTED]@[[REDACTED-IP]].",
+   "now": "https://[REDACTED]@[[REDACTED-IP]]."
+  },
+  "remote=user:hunter2x@[2001:db8::1]": {
+   "main": "remote=user:hunter2x@[[REDACTED-IP]]",
+   "now": "remote=user:[REDACTED-EMAIL]"
+  },
+  "remote=user:hunter2x@[2001:db8::1]:6697": {
+   "main": "remote=user:hunter2x@[[REDACTED-IP]]:6697",
+   "now": "remote=user:[REDACTED-EMAIL]:6697"
+  },
+  "remote=user:hunter2x@[2001:db8::1]/": {
+   "main": "remote=user:hunter2x@[[REDACTED-IP]]/",
+   "now": "remote=user:[REDACTED-EMAIL]/"
+  },
+  "remote=user:hunter2x@[2001:db8::1]:6697/path": {
+   "main": "remote=user:hunter2x@[[REDACTED-IP]]:6697/path",
+   "now": "remote=user:[REDACTED-EMAIL]:6697/path"
+  },
+  "remote=user:hunter2x@[2001:db8::1].": {
+   "main": "remote=user:hunter2x@[[REDACTED-IP]].",
+   "now": "remote=user:[REDACTED-EMAIL]."
+  },
+  "remote=https://user:hunter2x@[2001:db8::1]": {
+   "main": "remote=https://[REDACTED]@[[REDACTED-IP]]",
+   "now": "remote=https://[REDACTED]@[[REDACTED-IP]]"
+  },
+  "remote=https://user:hunter2x@[2001:db8::1]:6697": {
+   "main": "remote=https://[REDACTED]@[[REDACTED-IP]]:6697",
+   "now": "remote=https://[REDACTED]@[[REDACTED-IP]]:6697"
+  },
+  "remote=https://user:hunter2x@[2001:db8::1]/": {
+   "main": "remote=https://[REDACTED]@[[REDACTED-IP]]/",
+   "now": "remote=https://[REDACTED]@[[REDACTED-IP]]/"
+  },
+  "remote=https://user:hunter2x@[2001:db8::1]:6697/path": {
+   "main": "remote=https://[REDACTED]@[[REDACTED-IP]]:6697/path",
+   "now": "remote=https://[REDACTED]@[[REDACTED-IP]]:6697/path"
+  },
+  "remote=https://user:hunter2x@[2001:db8::1].": {
+   "main": "remote=https://[REDACTED]@[[REDACTED-IP]].",
+   "now": "remote=https://[REDACTED]@[[REDACTED-IP]]."
+  },
+  "user:hunter2x%40[2001:db8::1]": {
+   "main": "user:hunter2x%40[[REDACTED-IP]]",
+   "now": "user:[REDACTED-EMAIL]"
+  },
+  "user:hunter2x%40[2001:db8::1]:6697": {
+   "main": "user:hunter2x%40[[REDACTED-IP]]:6697",
+   "now": "user:[REDACTED-EMAIL]:6697"
+  },
+  "user:hunter2x%40[2001:db8::1]/": {
+   "main": "user:hunter2x%40[[REDACTED-IP]]/",
+   "now": "user:[REDACTED-EMAIL]/"
+  },
+  "user:hunter2x%40[2001:db8::1]:6697/path": {
+   "main": "user:hunter2x%40[[REDACTED-IP]]:6697/path",
+   "now": "user:[REDACTED-EMAIL]:6697/path"
+  },
+  "user:hunter2x%40[2001:db8::1].": {
+   "main": "user:hunter2x%40[[REDACTED-IP]].",
+   "now": "user:[REDACTED-EMAIL]."
+  },
+  "https://user:hunter2x%40[2001:db8::1]": {
+   "main": "https://user:hunter2x%40[[REDACTED-IP]]",
+   "now": "https://user:[REDACTED-EMAIL]"
+  },
+  "https://user:hunter2x%40[2001:db8::1]:6697": {
+   "main": "https://user:hunter2x%40[[REDACTED-IP]]:6697",
+   "now": "https://user:[REDACTED-EMAIL]:6697"
+  },
+  "https://user:hunter2x%40[2001:db8::1]/": {
+   "main": "https://user:hunter2x%40[[REDACTED-IP]]/",
+   "now": "https://user:[REDACTED-EMAIL]/"
+  },
+  "https://user:hunter2x%40[2001:db8::1]:6697/path": {
+   "main": "https://user:hunter2x%40[[REDACTED-IP]]:6697/path",
+   "now": "https://user:[REDACTED-EMAIL]:6697/path"
+  },
+  "https://user:hunter2x%40[2001:db8::1].": {
+   "main": "https://user:hunter2x%40[[REDACTED-IP]].",
+   "now": "https://user:[REDACTED-EMAIL]."
+  },
+  "remote=user:hunter2x%40[2001:db8::1]": {
+   "main": "remote=user:hunter2x%40[[REDACTED-IP]]",
+   "now": "remote=user:[REDACTED-EMAIL]"
+  },
+  "remote=user:hunter2x%40[2001:db8::1]:6697": {
+   "main": "remote=user:hunter2x%40[[REDACTED-IP]]:6697",
+   "now": "remote=user:[REDACTED-EMAIL]:6697"
+  },
+  "remote=user:hunter2x%40[2001:db8::1]/": {
+   "main": "remote=user:hunter2x%40[[REDACTED-IP]]/",
+   "now": "remote=user:[REDACTED-EMAIL]/"
+  },
+  "remote=user:hunter2x%40[2001:db8::1]:6697/path": {
+   "main": "remote=user:hunter2x%40[[REDACTED-IP]]:6697/path",
+   "now": "remote=user:[REDACTED-EMAIL]:6697/path"
+  },
+  "remote=user:hunter2x%40[2001:db8::1].": {
+   "main": "remote=user:hunter2x%40[[REDACTED-IP]].",
+   "now": "remote=user:[REDACTED-EMAIL]."
+  },
+  "remote=https://user:hunter2x%40[2001:db8::1]": {
+   "main": "remote=https://user:hunter2x%40[[REDACTED-IP]]",
+   "now": "remote=https://user:[REDACTED-EMAIL]"
+  },
+  "remote=https://user:hunter2x%40[2001:db8::1]:6697": {
+   "main": "remote=https://user:hunter2x%40[[REDACTED-IP]]:6697",
+   "now": "remote=https://user:[REDACTED-EMAIL]:6697"
+  },
+  "remote=https://user:hunter2x%40[2001:db8::1]/": {
+   "main": "remote=https://user:hunter2x%40[[REDACTED-IP]]/",
+   "now": "remote=https://user:[REDACTED-EMAIL]/"
+  },
+  "remote=https://user:hunter2x%40[2001:db8::1]:6697/path": {
+   "main": "remote=https://user:hunter2x%40[[REDACTED-IP]]:6697/path",
+   "now": "remote=https://user:[REDACTED-EMAIL]:6697/path"
+  },
+  "remote=https://user:hunter2x%40[2001:db8::1].": {
+   "main": "remote=https://user:hunter2x%40[[REDACTED-IP]].",
+   "now": "remote=https://user:[REDACTED-EMAIL]."
+  },
+  "user:hunter2x@2001:db8::1": {
+   "main": "user:hunter2x@[REDACTED-IP]",
+   "now": "user:[REDACTED-EMAIL]"
+  },
+  "user:hunter2x@2001:db8::1/": {
+   "main": "user:hunter2x@[REDACTED-IP]/",
+   "now": "user:[REDACTED-EMAIL]/"
+  },
+  "user:hunter2x@2001:db8::1:6697/path": {
+   "main": "user:hunter2x@[REDACTED-IP]/path",
+   "now": "user:[REDACTED-EMAIL]/path"
+  },
+  "user:hunter2x@2001:db8::1.": {
+   "main": "user:hunter2x@[REDACTED-IP].",
+   "now": "user:[REDACTED-EMAIL]."
+  },
+  "https://user:hunter2x@2001:db8::1": {
+   "main": "https://[REDACTED]@[REDACTED-IP]",
+   "now": "https://[REDACTED]@[REDACTED-IP]"
+  },
+  "https://user:hunter2x@2001:db8::1/": {
+   "main": "https://[REDACTED]@[REDACTED-IP]/",
+   "now": "https://[REDACTED]@[REDACTED-IP]/"
+  },
+  "https://user:hunter2x@2001:db8::1:6697/path": {
+   "main": "https://[REDACTED]@[REDACTED-IP]/path",
+   "now": "https://[REDACTED]@[REDACTED-IP]/path"
+  },
+  "https://user:hunter2x@2001:db8::1.": {
+   "main": "https://[REDACTED]@[REDACTED-IP].",
+   "now": "https://[REDACTED]@[REDACTED-IP]."
+  },
+  "remote=user:hunter2x@2001:db8::1": {
+   "main": "remote=user:hunter2x@[REDACTED-IP]",
+   "now": "remote=user:[REDACTED-EMAIL]"
+  },
+  "remote=user:hunter2x@2001:db8::1/": {
+   "main": "remote=user:hunter2x@[REDACTED-IP]/",
+   "now": "remote=user:[REDACTED-EMAIL]/"
+  },
+  "remote=user:hunter2x@2001:db8::1:6697/path": {
+   "main": "remote=user:hunter2x@[REDACTED-IP]/path",
+   "now": "remote=user:[REDACTED-EMAIL]/path"
+  },
+  "remote=user:hunter2x@2001:db8::1.": {
+   "main": "remote=user:hunter2x@[REDACTED-IP].",
+   "now": "remote=user:[REDACTED-EMAIL]."
+  },
+  "remote=https://user:hunter2x@2001:db8::1": {
+   "main": "remote=https://[REDACTED]@[REDACTED-IP]",
+   "now": "remote=https://[REDACTED]@[REDACTED-IP]"
+  },
+  "remote=https://user:hunter2x@2001:db8::1/": {
+   "main": "remote=https://[REDACTED]@[REDACTED-IP]/",
+   "now": "remote=https://[REDACTED]@[REDACTED-IP]/"
+  },
+  "remote=https://user:hunter2x@2001:db8::1:6697/path": {
+   "main": "remote=https://[REDACTED]@[REDACTED-IP]/path",
+   "now": "remote=https://[REDACTED]@[REDACTED-IP]/path"
+  },
+  "remote=https://user:hunter2x@2001:db8::1.": {
+   "main": "remote=https://[REDACTED]@[REDACTED-IP].",
+   "now": "remote=https://[REDACTED]@[REDACTED-IP]."
+  },
+  "user:hunter2x%402001:db8::1": {
+   "main": "user:hunter2x%402001:db8::1",
+   "now": "user:[REDACTED-EMAIL]"
+  },
+  "user:hunter2x%402001:db8::1/": {
+   "main": "user:hunter2x%402001:db8::1/",
+   "now": "user:[REDACTED-EMAIL]/"
+  },
+  "user:hunter2x%402001:db8::1:6697/path": {
+   "main": "user:hunter2x%402001:db8::1:6697/path",
+   "now": "user:[REDACTED-EMAIL]/path"
+  },
+  "user:hunter2x%402001:db8::1.": {
+   "main": "user:hunter2x%402001:db8::1.",
+   "now": "user:[REDACTED-EMAIL]."
+  },
+  "https://user:hunter2x%402001:db8::1": {
+   "main": "https://user:hunter2x%402001:db8::1",
+   "now": "https://user:[REDACTED-EMAIL]"
+  },
+  "https://user:hunter2x%402001:db8::1/": {
+   "main": "https://user:hunter2x%402001:db8::1/",
+   "now": "https://user:[REDACTED-EMAIL]/"
+  },
+  "https://user:hunter2x%402001:db8::1:6697/path": {
+   "main": "https://user:hunter2x%402001:db8::1:6697/path",
+   "now": "https://user:[REDACTED-EMAIL]/path"
+  },
+  "https://user:hunter2x%402001:db8::1.": {
+   "main": "https://user:hunter2x%402001:db8::1.",
+   "now": "https://user:[REDACTED-EMAIL]."
+  },
+  "remote=user:hunter2x%402001:db8::1": {
+   "main": "remote=user:hunter2x%402001:db8::1",
+   "now": "remote=user:[REDACTED-EMAIL]"
+  },
+  "remote=user:hunter2x%402001:db8::1/": {
+   "main": "remote=user:hunter2x%402001:db8::1/",
+   "now": "remote=user:[REDACTED-EMAIL]/"
+  },
+  "remote=user:hunter2x%402001:db8::1:6697/path": {
+   "main": "remote=user:hunter2x%402001:db8::1:6697/path",
+   "now": "remote=user:[REDACTED-EMAIL]/path"
+  },
+  "remote=user:hunter2x%402001:db8::1.": {
+   "main": "remote=user:hunter2x%402001:db8::1.",
+   "now": "remote=user:[REDACTED-EMAIL]."
+  },
+  "remote=https://user:hunter2x%402001:db8::1": {
+   "main": "remote=https://user:hunter2x%402001:db8::1",
+   "now": "remote=https://user:[REDACTED-EMAIL]"
+  },
+  "remote=https://user:hunter2x%402001:db8::1/": {
+   "main": "remote=https://user:hunter2x%402001:db8::1/",
+   "now": "remote=https://user:[REDACTED-EMAIL]/"
+  },
+  "remote=https://user:hunter2x%402001:db8::1:6697/path": {
+   "main": "remote=https://user:hunter2x%402001:db8::1:6697/path",
+   "now": "remote=https://user:[REDACTED-EMAIL]/path"
+  },
+  "remote=https://user:hunter2x%402001:db8::1.": {
+   "main": "remote=https://user:hunter2x%402001:db8::1.",
+   "now": "remote=https://user:[REDACTED-EMAIL]."
+  },
+  "see %40192.0.2.1 now": {
+   "main": "see %40192.0.2.1 now",
+   "now": "see %40[REDACTED-IP] now"
+  },
+  "see %402001:db8::1 now": {
+   "main": "see %402001:db8::1 now",
+   "now": "see %40[REDACTED-IP] now"
+  },
+  "x:%40192.0.2.1": {
+   "main": "x:%40192.0.2.1",
+   "now": "x:%40[REDACTED-IP]"
+  },
+  "dial user:hunter2x@[2001:db8::1]:6697 refused": {
+   "main": "dial user:hunter2x@[[REDACTED-IP]]:6697 refused",
+   "now": "dial user:[REDACTED-EMAIL]:6697 refused"
+  },
+  "see user:hunter2x@2001:db8::1. ok": {
+   "main": "see user:hunter2x@[REDACTED-IP]. ok",
+   "now": "see user:[REDACTED-EMAIL]. ok"
+  }
+ },
+ "lines": {
+  "Contact support@example.com for help": "Contact [REDACTED-EMAIL] for help",
+  "Mail sent to admin@example.org from noreply@example.net": "Mail sent to [REDACTED-EMAIL] from [REDACTED-EMAIL]",
+  "Posted by @someuser on 2026-12-21": "Posted by @someuser on 2026-12-21",
+  "Reply to @alice and @bob": "Reply to @alice and @bob",
+  "Tag @here before the release": "Tag @here before the release",
+  "git config user.email dev@example.com": "git config user.email [REDACTED-EMAIL]",
+  "ssh deploy@192.0.2.10 -p 2222": "ssh [REDACTED-EMAIL] -p 2222",
+  "ssh deploy@host.example": "ssh [REDACTED-EMAIL]",
+  "scp file.txt backup@nas.example:/data/": "scp file.txt [REDACTED-EMAIL]:/data/",
+  "Logged in as admin@example.com (id 12)": "Logged in as [REDACTED-EMAIL] (id 12)",
+  "From: Jane Doe <jane@example.com>": "From: Jane Doe <[REDACTED-EMAIL]>",
+  "CC: a@example.com, b@example.org": "CC: [REDACTED-EMAIL], [REDACTED-EMAIL]",
+  "foo@bar": "foo@bar",
+  "a@b": "a@b",
+  "Release.Name@720p.WEB-DL.example": "[REDACTED-EMAIL]",
+  "Movie Title (2020) @ 1080p": "Movie Title (2020) @ 1080p",
+  "Show S01E02 @ 2160p HDR": "Show S01E02 @ 2160p HDR",
+  "user@localhost": "user@localhost",
+  "mailto:help@example.com?subject=hi": "mailto:[REDACTED-EMAIL]?subject=hi",
+  "Meeting@12:30:45 in room 4": "Meeting@12:30:45 in room 4",
+  "Scheduled@12:30:45": "Scheduled@12:30:45",
+  "alice@12:30": "alice@12:30",
+  "build@1:2:3": "build@1:2:3",
+  "https://example.com/@user/posts": "https://example.com/@user/posts",
+  "https://example.com/path?email=a%40example.com": "https://example.com/path?email=a%40example.com",
+  "email=someone%40example.com&x=1": "email=someone%40example.com&x=1",
+  "q=100%40example": "q=100%40example",
+  "Price: 5 items %40 3.50 each": "Price: 5 items %40 3.50 each",
+  "100%40": "100%40",
+  "width=100%40height=20": "width=100%40height=20",
+  "progress 45%40 done": "progress 45%40 done",
+  "%40": "%40",
+  "see %40home": "see %40home",
+  "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Show.S01E01.1080p&tr=udp%3A%2F%2Ftracker.example%3A6969%2Fannounce": "magnet:?xt=urn:btih:[REDACTED]&dn=Show.S01E01.1080p&tr=[REDACTED-URL]",
+  "dn=Some%40Name.Release.mkv": "dn=Some%40Name.Release.mkv",
+  "dn=Group%40Name": "dn=Group%40Name",
+  "https://api.example.com/v1/items?filter=a%40b&sort=asc": "https://api.example.com/v1/items?filter=a%40b&sort=asc",
+  "user%40example.com logged in": "user%40example.com logged in",
+  "Contact user%40example.com": "Contact user%40example.com",
+  "path/to%40file.txt": "path/to%40file.txt",
+  "Started at 12:30:45 and ended at 13:00:01": "Started at 12:30:45 and ended at 13:00:01",
+  "Duration 00:01:23.456": "Duration 00:01:23.456",
+  "Time 1:2:3": "Time 1:2:3",
+  "at 12:30:45.123Z": "at 12:30:45.123Z",
+  "MAC aa:bb:cc:dd:ee:ff seen": "MAC aa:bb:cc:dd:ee:ff seen",
+  "MAC 00:1A:2B:3C:4D:5E and 00-1A-2B-3C-4D-5F": "MAC 00:1A:2B:3C:4D:5E and 00-1A-2B-3C-4D-5F",
+  "ratio 16:9 and 4:3": "ratio 16:9 and 4:3",
+  "score 3:2:1": "score 3:2:1",
+  "version 1.2.3:4.5.6": "version 1.2.3:4.5.6",
+  "v10.0.2:rc1": "v10.0.2:rc1",
+  "libfoo 2.3.4-5:6": "libfoo 2.3.4-5:6",
+  "std::vector<int> v;": "std::vector<int> v;",
+  "use std::collections::HashMap;": "use std::collections::HashMap;",
+  "Foo::bar::baz()": "Foo::bar::baz()",
+  "a::b": "[REDACTED-IP]",
+  "::": "::",
+  ":::": ":::",
+  "Namespace::Class::method called": "Namespace::Class::method called",
+  "crate::module::function": "crate::module::function",
+  "ns::x@host.example": "ns::[REDACTED-EMAIL]",
+  "listening on :8080": "listening on :8080",
+  "bind [::]:8080": "bind [::]:8080",
+  "bind [::1]:8080": "bind [[REDACTED-IP]]:8080",
+  "localhost:3000/path": "localhost:3000/path",
+  "IPv6 ::1 and 2001:db8::1%eth0": "IPv6 [REDACTED-IP] and [REDACTED-IP]",
+  "addr 2001:db8::1 up": "addr [REDACTED-IP] up",
+  "[2001:db8::1]:8443 up": "[[REDACTED-IP]]:8443 up",
+  "docker image repo/name:tag@sha256:0123456789abcdef": "docker image repo/name:tag@sha256:0123456789abcdef",
+  "image:tag@sha256:abc": "image:tag@sha256:abc",
+  "key:value@something": "key:[REDACTED]",
+  "label:name@12:30": "label:name@12:30",
+  "id:abc@1:2": "id:abc@1:2",
+  "cache:ab@cd:ef::01": "cache:ab@[REDACTED-IP]",
+  "user@2001:db8::1 failed": "user@[REDACTED-IP] failed",
+  "user@[2001:db8::1]:22 failed": "user@[[REDACTED-IP]]:22 failed",
+  "root@2001:db8::1%eth0": "root@[REDACTED-IP]",
+  "tag@v1.2.3": "[REDACTED-EMAIL]",
+  "pkg@1.2.3": "[REDACTED-EMAIL]",
+  "@types/node@20.1.0": "@types/[REDACTED-EMAIL]",
+  "lodash@4.17.21": "[REDACTED-EMAIL]",
+  "package@1.2.3": "[REDACTED-EMAIL]",
+  "ver@198.51.100.7x": "[REDACTED-EMAIL]",
+  "build@3.14.15": "[REDACTED-EMAIL]",
+  "John Smith@Work": "John Smith@Work",
+  "O'Brien@Home": "O'Brien@Home",
+  "Foo Bar @ Baz": "Foo Bar @ Baz",
+  "title @ 20:00": "title @ 20:00",
+  "email me at john.doe+tag@sub.example.org today": "email me at [REDACTED-EMAIL] today",
+  "Radarr: movie.2020@1080p failed: connection refused to 192.0.2.5:7878": "Radarr: movie.2020@1080p failed: connection refused to [REDACTED-IP]:7878",
+  "Sonarr error: Unable to connect to http://192.0.2.5:8989/api": "Sonarr error: Unable to connect to http://[REDACTED-IP]:8989/api",
+  "Torrent Ubuntu 24.04 desktop amd64.iso 5.7 GiB ratio 1.02": "Torrent Ubuntu 24.04 desktop amd64.iso 5.7 GiB ratio 1.02",
+  "tracker https://tracker.example/announce?passkey=0123456789abcdef0123456789abcdef": "tracker [REDACTED-URL]",
+  "plex: user@example.com requested 'Movie (2020)'": "plex: [REDACTED-EMAIL] requested 'Movie (2020)'",
+  "Request by jane.doe@example.com approved": "Request by [REDACTED-EMAIL] approved",
+  "Library scan 12:30:45 -> done": "Library scan 12:30:45 -> done",
+  "updated 2026-12-21T12:30:45+00:00": "updated 2026-12-21T12:30:45+00:00",
+  "ts=12:30:45 lvl=info": "ts=12:30:45 lvl=info",
+  "epoch 1700000000:1700000100": "epoch 1700000000:1700000100",
+  "range 10:20:30:40:50:60": "range 10:20:30:40:50:60",
+  "hex dead:beef:cafe": "hex dead:beef:cafe",
+  "0:0:0:0:0:0:0:1": "[REDACTED-IP]",
+  "path C:\\Users\\bob@home\\file.txt": "path C:\\Users\\bob@home\\file.txt",
+  "C:\\data\\x@y.z": "C:\\data\\[REDACTED-EMAIL]",
+  "https://user@example.com/path": "https://[REDACTED]@example.com/path",
+  "ftp://anon:anon@ftp.example.com/pub": "ftp://[REDACTED]@ftp.example.com/pub",
+  "http://[2001:db8::1]:8080/x": "http://[[REDACTED-IP]]:8080/x",
+  "http://user:pw@[2001:db8::1]/": "http://[REDACTED]@[[REDACTED-IP]]/",
+  "key=a%40b.example": "key=[REDACTED]",
+  "Tom%40Jerry.Cartoon": "Tom%40Jerry.Cartoon",
+  "Name%40Release.1080p": "Name%40Release.1080p",
+  "Season 1 %40 Episode 2.5 stuff": "Season 1 %40 Episode 2.5 stuff",
+  "nohost %40": "nohost %40",
+  "end@": "end@",
+  "dated@2026.12.21": "[REDACTED-EMAIL]",
+  "foo@198.51.100.4": "[REDACTED-EMAIL]",
+  "foo%40198.51.100.4": "foo%40198.51.100.4",
+  "x%40300.1.1.1": "x%40300.1.1.1",
+  "x@300.1.1.1": "[REDACTED-EMAIL]"
+ }
+}
