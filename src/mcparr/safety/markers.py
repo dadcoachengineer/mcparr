@@ -20,8 +20,14 @@ Two stages, so that the numbers do not depend on which thread finished first:
 A length limit is applied to the sentinel form, which is longer than any number's marker, so a
 numbered result is never longer than the one the limits were applied to and a cut never splits a
 marker. At most :data:`CALL_CAP` distinct values of a kind are numbered in one call; the rest keep
-the marker they had. Text from outside that is written like a marker is made to read as text
-(:data:`LOOKALIKE`).
+the marker they had, and the text of the result says so (:data:`CAP_NOTE`). Text from outside
+that is written like a marker is made to read as text (:data:`LOOKALIKE`).
+
+A number holds for as long as the process runs and its value stays in the table. The table keeps
+at most :data:`TABLE_CAP` values of a kind and drops the one seen longest ago, so someone who can
+put many distinct addresses into results (text from outside, 16 new ones a call) can push an older
+value out; it then gets a new number when it comes back, never an old one. Do not rely on a
+number across many calls without checking the value is still the same one.
 """
 
 from __future__ import annotations
@@ -59,6 +65,12 @@ KINDS: Final = ("IP", "EMAIL", "HOST", "USER")
 CALL_CAP: Final = 16
 # The most values of one kind the table keeps. 4,096 entries took 0.9 MB in the prototype.
 TABLE_CAP: Final = 4096
+# The line a result's text gets where a value past the cap has no number.
+CAP_NOTE: Final = (
+    f"Note: more than {CALL_CAP} distinct values of one kind were masked in this result. "
+    "Those after the first 16 have no number and read [REDACTED-IP], [REDACTED-EMAIL] or "
+    "[REDACTED]."
+)
 # A value longer than this is not numbered (the longest email address is 254 characters).
 MAX_KEY: Final = 320
 
@@ -493,6 +505,8 @@ class Finisher:
         self._cap = cap
         self._given: dict[tuple[str, str], int | None] = {}
         self._count = dict.fromkeys(KINDS, 0)
+        # Whether a value past the cap kept its plain marker: the result then says so.
+        self.capped = False
 
     def _marker(self, token: str) -> str | None:
         found = self._call.value_of(token)
@@ -502,6 +516,7 @@ class Finisher:
         if (kind, key) not in self._given:
             if self._count[kind] >= self._cap:
                 self._given[(kind, key)] = None
+                self.capped = True
             else:
                 self._count[kind] += 1
                 self._given[(kind, key)] = self._call.table.number(

@@ -500,6 +500,10 @@ def _numbered(
             else block
             for block in result.content
         ]
+        if finish.capped and content and isinstance(content[-1], types.TextContent):
+            content[-1] = types.TextContent(
+                type="text", text=f"{content[-1].text}\n\n{markers.CAP_NOTE}"
+            )
         numbered = result.model_copy(update={"content": content, "structured_content": structured})
         return numbered, len(json.dumps(structured)) if structured is not None else size
     except Exception:  # noqa: BLE001 - numbers are an addition: the result is returned without

@@ -124,8 +124,10 @@ async def test_at_most_16_values_of_a_kind_are_numbered_in_a_call_errors_include
     error = await ms.call(
         service, ms.Case(error="x " + " ".join(f"203.0.113.{n}" for n in range(1, 21)))
     )
-    assert len(numbered(ms.text_of(error))) == 16
-    assert ms.text_of(error).count("[REDACTED-IP]") == 4
+    body, _, note = ms.text_of(error).partition("\n\n")
+    assert len(numbered(body)) == 16
+    assert body.count("[REDACTED-IP]") == 4
+    assert note == markers.CAP_NOTE
 
 
 async def test_a_credential_a_host_and_a_user_name_each_read_as_they_should(
@@ -323,3 +325,14 @@ async def test_a_held_value_that_is_part_of_a_sentinels_tag_does_not_unnumber_th
     result = await ms.call(service, ms.Case(texts=["192.0.2.5"]))
     assert result.structured_content is not None
     assert result.structured_content["items"] == ["<<untrusted:fakenum.item>>[REDACTED-IP-1]<</>>"]
+
+
+async def test_a_result_with_a_value_past_the_16th_says_those_have_no_number(
+    service: McpService,
+) -> None:
+    ips = [f"198.51.100.{n}" for n in range(1, 18)]
+    few = await ms.call(service, ms.Case(texts=[" ".join(ips[:16])], max_length=2000))
+    assert markers.CAP_NOTE not in ms.text_of(few)
+    many = await ms.call(service, ms.Case(texts=[" ".join(ips)], max_length=2000))
+    assert ms.text_of(many).endswith(markers.CAP_NOTE)
+    assert markers.CAP_NOTE not in json.dumps(many.structured_content)

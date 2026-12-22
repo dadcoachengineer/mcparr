@@ -261,7 +261,10 @@ Each must be proven by a test.
   written like a numbered marker is made to read as text (its brackets become parentheses). Over
   stdio, in the log, in Activity and in the log export a marker has no number. The table behind
   the numbers is in memory, keeps at most 4,096 values of a kind, and forgets a value that a
-  credential comes to equal.
+  credential comes to equal. A value pushed out (someone who can put many distinct addresses
+  into results can do it, 16 new ones a call) gets a new number when it returns, never an old one,
+  so check a number across calls before relying on it. A result with a value past the 16th ends
+  its text with a line that says those have no number.
 - R5. **Untrusted text is data.** Every free-text value from a service (titles, release names, torrent
   names, announces, log lines) is fenced as `<<untrusted:SERVICE.FIELD>>…<</>>`, its own angle brackets
   escaped, control, zero-width and bidi characters stripped, and its length capped.
