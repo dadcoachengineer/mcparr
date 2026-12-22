@@ -345,6 +345,11 @@ FORMS = {
     "zero padded, compressed": "2001:0db8::0001",
     "zone": "2001:db8::7%eth0",
     "zone, a name": "2001:db8::1%en0",
+    "zone, a bridge": "2001:db8::1%br-lan",
+    "zone, a VLAN": "2001:db8::1%eth0.100",
+    "zone, an underscore": "2001:db8::1%wlan0_1",
+    "zone, in a URL": "2001:db8::1%25br-lan",
+    "zone, long": "2001:db8::1%enx001122334455-long.4000",
     "longest": "2001:0db8:0000:0000:0000:ffff:192.0.2.100",
     "two groups": "1::2",
     "upper case IPv4": "::FFFF:192.0.2.1",
@@ -386,7 +391,8 @@ def test_the_grid_is_the_size_asked_for() -> None:
 def test_a_login_before_each_form_hides_the_password_and_the_address(form: str) -> None:
     address = FORMS[form]
     # What must not show: the password, and each group of the address of 2 characters or more.
-    groups = [g for g in re.split(r"[:.]", address.split("%")[0]) if len(g) >= 2]
+    # And each part of a zone's name.
+    groups = [g for g in re.split(r"[:.%_-]", address) if len(g) >= 2]
     for value, built, key, suffix in GRID:
         if built != address:
             continue
@@ -459,16 +465,24 @@ def test_ipv6_end_tries_a_bounded_number_of_ends(monkeypatch: pytest.MonkeyPatch
         return original(candidate)
 
     monkeypatch.setattr(redact_module, "_is_ipv6", counted)
-    assert ipv6_end("1:" * 23, 0) is None
+    # Too long to be one address: its first eight groups are.
+    assert ipv6_end("1:" * 23, 0) == len("1:1:1:1:1:1:1:1")
     assert 0 < len(calls) <= 12
     assert max(len(call) for call in calls) <= 46
 
 
+def test_an_address_is_found_at_the_start_of_a_long_run_of_groups() -> None:
+    # The ends tried are those an address can have, not the last ones of the run.
+    assert ipv6_end("::1" + ":1" * 21, 0) == len("::1" + ":1" * 6)
+    assert ipv6_end("1:2:3:4:5:6:7::" + ":9" * 10, 0) == len("1:2:3:4:5:6:7::")
+    assert PASSWORD not in redact(f"user:{PASSWORD}@::1" + ":1" * 21)
+
+
 def test_ipv6_end_does_not_read_past_what_an_address_can_be() -> None:
-    # No address is more than 45 characters: a run of 46 or more, and a run of colons, is not
-    # searched past that, and the work for one place is the same however long the text is.
-    assert ipv6_end("1:" * 200, 0) is None
-    assert ipv6_end(":" * 200, 0) is None
+    # No address is more than 45 characters or 8 colons: a longer run is not searched past that,
+    # and the work for one place is the same however long the text is.
+    assert ipv6_end("1:" * 200, 0) == len("1:1:1:1:1:1:1:1")
+    assert ipv6_end(":" * 200, 0) == len("::")
     assert ipv6_end("a" * 100, 0) is None
     assert ipv6_end("2001:db8::1" + "0" * 100, 0) is None
 

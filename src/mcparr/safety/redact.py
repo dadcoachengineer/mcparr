@@ -455,10 +455,13 @@ _EMAIL_V6: Final = re.compile(
     rf"(?:(?<=:)({mark_room(_LOCAL, 1, 256)})|(?<![{_LOCAL}])({mark_room(_LOCAL, 1, 64)})){_AT}"
 )
 # What an IPv6 address is made of, as far as one can be written (45 characters, and one more to
-# see what follows it), and how many ends of it are tried: the work for each place is bounded.
+# see what follows it), and the most colons in one (``1:2:3:4:5:6:7::``), so that the ends of it
+# that are tried, and the work for each place, are bounded. A zone is an interface's name, which
+# may hold punctuation (``br-lan``, ``eth0.100``, ``wlan0_1``, and ``%25`` for its ``%`` in a URL)
+# but does not end in it: a full stop after one ends a sentence.
 _V6_RUN: Final = re.compile(r"[0-9A-Fa-f:.]{1,46}")
-_V6_ZONE: Final = re.compile(r"%[0-9A-Za-z]{1,16}")
-_V6_TRIES: Final = 12
+_V6_ZONE: Final = re.compile(r"%[0-9A-Za-z](?:[0-9A-Za-z._~-]{0,30}[0-9A-Za-z])?")
+_V6_COLONS: Final = 8
 _HEX_COLONS: Final = re.compile(r"[0-9A-Fa-f:]{0,45}$")
 # Run after the token-like pass, on what it left: an address beside a held value's mark, which is
 # an edge as the marker it becomes is (#212). The runs around the mark were judged whole first,
@@ -507,7 +510,7 @@ def ipv6_end(text: str, start: int) -> int | None:
     that goes on a name or a number, and that :mod:`ipaddress` reads as an address: a colon or a
     dot that ends a sentence, a port and a service name after it are left out (``2001:db8::1:22``
     is an address, ``2001:db8::1:65535`` is the address and a port). Bounded: a run of 46
-    characters, and the 12 longest ends of it."""
+    characters, and at most 12 ends of it."""
     bracket = text.startswith("[", start)
     begin = start + 1 if bracket else start
     run = _V6_RUN.match(text, begin)
@@ -522,9 +525,9 @@ def ipv6_end(text: str, start: int) -> int | None:
             len(body),
             len(body.rstrip(".")),
             len(stripped),
-            *(i for i, char in enumerate(body) if char == ":"),
+            *[i for i, char in enumerate(body) if char == ":"][: _V6_COLONS + 1],
         }
-        ends = sorted(edges, reverse=True)[:_V6_TRIES]
+        ends = sorted(edges, reverse=True)
     for length in ends:
         if not _is_ipv6(body[:length]):
             continue
@@ -571,6 +574,8 @@ def _email_v6(text: str) -> str:
     out: list[str] = []
     done = 0
     for match in _EMAIL_V6.finditer(text):
+        # No login is known to start inside the address before it and not be skipped below: this
+        # keeps the text from being written twice if one ever does.
         if match.start() < done:
             continue
         end = ipv6_end(text, match.end())
