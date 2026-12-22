@@ -796,7 +796,7 @@ def test_a_value_that_is_part_of_a_marker_masks_its_own_occurrences() -> None:
     declared = Declared((Literal("REDACTED", C), Literal("mcparrheld", C)))
     shown = name(f"REDACTED x {HELD_MARK} y mcparrheld at 192.0.2.1", declared)
     assert shown == fence(
-        "kuma", "monitor.name", "[REDACTED] x zq[REDACTED]zq y [REDACTED] at [REDACTED-IP]"
+        "kuma", "monitor.name", "[REDACTED] x [REDACTED] y [REDACTED] at [REDACTED-IP]"
     )
 
 

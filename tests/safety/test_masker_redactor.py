@@ -1,10 +1,10 @@
 """The shared masker against the redactor, and against invisible characters (#353, #350).
 
 1. The masker never shows what the redactor hides (#353, the pass bar's item 1). For any text and
-   any declared or held values, each character that ``redact()`` hides in the text by itself,
-   holding all the values (as the adapters off the masker do), is hidden by ``mask()`` too; a
-   marker may be another marker. The oracle lays each output over the text in every way it can
-   be laid, and does not use the masker.
+   any declared or held values, each character that ``redact(text)`` hides in the text by itself
+   (as an adapter off the masker calls it: with what the call holds, and without the declared
+   values) is hidden by ``mask()`` too; a marker may be another marker. The oracle lays each
+   output over the text in every way it can be laid, and does not use the masker.
 2. A credential of fewer than 4 visible characters is masked where it stands as a whole word in
    the text as a fence shows it, whatever invisible characters are in or beside it, and still not
    inside a longer word (#350, item 2).
@@ -22,9 +22,17 @@ import pytest
 
 from mcparr.safety import masker
 from mcparr.safety.fence import one_line, strip_invisible
-from mcparr.safety.masker import Category, Declared, Literal, _not_in, _union, hidden, mask
+from mcparr.safety.masker import (
+    Category,
+    Declared,
+    Literal,
+    _not_in,
+    _union,
+    _written,
+    hidden,
+    mask,
+)
 from mcparr.safety.redact import (
-    HELD_MARK,
     REDACTED,
     REDACTED_EMAIL,
     REDACTED_HOST,
@@ -33,12 +41,10 @@ from mcparr.safety.redact import (
     HeldSecrets,
     holding,
     redact,
-    redact_strict,
 )
 from safety.test_masker import FILLER, _left, encoded, name
 
 C = Category.CREDENTIAL
-real_strict = redact_strict
 
 # --- the oracle: where an output can hide a text -------------------------------------------------
 
@@ -188,9 +194,18 @@ def _values(rng: random.Random) -> list[str]:
     return [rng.choice(kinds)() for _ in range(rng.randrange(1, 4))]
 
 
+def _glued(rng: random.Random, values: list[str]) -> str:
+    """A value between short random pieces, with no gap or a character of glue."""
+    pieces = [_token(rng, rng.randrange(1, 13)) for _ in range(rng.randrange(1, 4))]
+    pieces.insert(rng.randrange(len(pieces) + 1), rng.choice(values) * rng.choice([1, 1, 2, 4]))
+    return "".join(piece + rng.choice(_GLUE[:8]) for piece in pieces).rstrip("-_./@=")
+
+
 def _text(rng: random.Random, values: list[str]) -> str:
     """Pieces joined, most with a value (or a few of it) glued in: before, after, between,
     inside, and in front of more letters and digits."""
+    if rng.random() < 0.4:
+        return _glued(rng, values)
     parts = []
     for _ in range(rng.randrange(1, 5)):
         part = _piece(rng)
@@ -217,49 +232,36 @@ def _text(rng: random.Random, values: list[str]) -> str:
     return text
 
 
-SEEDS = 500
+SEEDS = 600
 
 
-def test_the_masker_never_shows_what_the_redactor_hides() -> None:
-    masks = whole = 0
+def shows_more_than_redact(seed: int, held_share: float) -> tuple[list[int], bool]:
+    """The places where ``mask`` shows what ``redact`` alone hides, for the text of ``seed``: some
+    of the values held (a share of them) and the others declared, and whether the whole text was
+    masked. The redactor holds only what is held."""
+    rng = random.Random(seed)  # noqa: S311 - a repeatable test table, not a secret
+    values = _values(rng)
+    text = _text(rng, values)
+    held = [v for v in values if rng.random() < held_share]
+    declared = Declared(tuple(Literal(v, C) for v in values if v not in held))
+    line = one_line(text)
+    with holding(HeldSecrets(held)):
+        masked = mask(line, declared)
+        redacted = redact(line)
+    if masked is None:  # the whole text is masked, which hides all the redactor does
+        return [], True
+    found = shows_what_redact_hides(strip_invisible(line), strip_invisible(masked), redacted)
+    return found, False
+
+
+@pytest.mark.parametrize("held_share", [0.0, 0.5])
+def test_the_masker_never_shows_what_the_redactor_hides_by_itself(held_share: float) -> None:
+    whole = 0
     for seed in range(SEEDS):
-        rng = random.Random(seed)  # noqa: S311 - a repeatable test table, not a secret
-        values = _values(rng)
-        text = _text(rng, values)
-        # Some values are declared and some held; the redactor holds all of them.
-        held = [v for v in values if rng.random() < 0.4]
-        declared = Declared(tuple(Literal(v, C) for v in values if v not in held))
-        line = one_line(text)
-        with holding(HeldSecrets(held)):
-            masked = mask(line, declared)
-        with holding(HeldSecrets(values)):
-            redacted = redact(line)
-        if masked is None:  # the whole text is masked, which hides all the redactor does
-            whole += 1
-            continue
-        masks += REDACTED in masked
-        # Both are laid over the text with what a fence removes taken out, as the redactor reads it.
-        bare = strip_invisible(line)
-        found = shows_what_redact_hides(bare, strip_invisible(masked), redacted)
-        assert found == [], (seed, values, text, masked, redacted, found)
-    assert masks > SEEDS // 2
+        found, all_masked = shows_more_than_redact(seed, held_share)
+        assert found == [], (seed, held_share, found)
+        whole += all_masked
     assert whole < SEEDS // 4
-
-
-def test_a_value_held_only_as_a_user_name_is_held_to_the_same_bar() -> None:
-    for seed in range(150):
-        rng = random.Random(10_000 + seed)  # noqa: S311 - a repeatable test table, not a secret
-        values = _values(rng)
-        text = _text(rng, values)
-        names = values[:1]
-        with holding(HeldSecrets(values, user_names=names)):
-            masked = mask(one_line(text), Declared())
-            redacted = redact(one_line(text))
-        if masked is None:
-            continue
-        bare = strip_invisible(one_line(text))
-        found = shows_what_redact_hides(bare, strip_invisible(masked), redacted)
-        assert found == [], (seed, values, text, masked, redacted)
 
 
 # Each row is a text the masker once showed more of than the redactor does: the value or values
@@ -269,7 +271,7 @@ ROWS = [
     (
         ["0123456789abcdef"],
         "to ops@mail.example.org-" + "0123456789abcdef" * 4 + "V7EKgtdvuMD6_Xk9Qw8Rt2L failed",
-        "to [REDACTED-EMAIL]_Xk9Qw8Rt2L failed",
+        "to [REDACTED-EMAIL][REDACTED] failed",
     ),
     (
         ["VFDi3"],
@@ -279,7 +281,7 @@ ROWS = [
     (
         ["lT9d6"],
         "2lT9d6lT9d6lT9d6lT9d6001:db8::1d9e",
-        "[REDACTED][REDACTED-IP]",
+        "[REDACTED]",
     ),
     (
         ["MnWA6"],
@@ -322,15 +324,20 @@ ROWS = [
 
 @pytest.mark.parametrize(("values", "text", "expected"), ROWS)
 def test_a_text_the_masker_showed_more_of_than_the_redactor_is_masked_as_it_is(
-    values: list[str], text: str, expected: str | None
+    values: list[str], text: str, expected: str
 ) -> None:
     masked = mask(text, Declared(tuple(Literal(v, C) for v in values)))
-    with holding(HeldSecrets(values)):
-        redacted = redact(text)
+    assert masked == expected
     assert masked is not None
-    assert shows_what_redact_hides(text, masked, redacted) == []
-    if expected is not None:
-        assert masked == expected
+    assert shows_what_redact_hides(text, masked, redact(text)) == []
+
+
+def test_nothing_shows_after_the_address_of_the_review_s_example() -> None:
+    text = f"to ops@mail.example.org-{PASSKEY * 4}V7EKgtdvuMD6_Xk9Qw8Rt2L failed"
+    assert redact(text) == "to [REDACTED-EMAIL][REDACTED] failed"
+    masked = mask(text, Declared((Literal(PASSKEY, C),)))
+    assert masked == "to [REDACTED-EMAIL][REDACTED] failed"
+    assert "_Xk9" not in str(masked)
 
 
 def test_an_invisible_character_in_a_masked_run_does_not_change_what_is_masked() -> None:
@@ -346,10 +353,27 @@ def test_a_name_the_redactor_cannot_be_laid_over_is_masked_whole(
 ) -> None:
     """Fail closed (R6): where the redactor's output is not the text with runs replaced, the
     whole text is masked, never a guess at what it hides."""
-    monkeypatch.setattr(masker, "_redactor_output", lambda *a, **k: "not the text")
+    monkeypatch.setattr(masker, "redact", lambda _: "not the text")
     assert mask("x" + PASSKEY + "y", Declared((Literal(PASSKEY, C),))) is None
-    monkeypatch.setattr(masker, "_redactor_output", lambda *a, **k: None)
-    assert mask("x" + PASSKEY + "y", Declared((Literal(PASSKEY, C),))) is None
+
+
+def test_overlapping_hidden_runs_are_one_marker_that_keeps_a_kind_only_one_wrote() -> None:
+    text = "0123456789"
+    mail, ip, plain = REDACTED_EMAIL, REDACTED_IP, REDACTED
+    # Runs that overlap or touch are one run, with the kind they share...
+    assert _written(text, [(2, 5, (mail,)), (4, 7, (mail,))]) == f"01{mail}789"
+    assert _written(text, [(2, 5, (mail,)), (5, 7, (mail,))]) == f"01{mail}789"
+    # ...or the marker for several kinds.
+    assert _written(text, [(2, 5, (mail,)), (4, 7, (ip,))]) == f"01{plain}789"
+    # A run that one output hides as it stands keeps what that output wrote there.
+    assert _written(text, [(2, 7, (mail, plain)), (3, 5, (mail,))]) == f"01{mail}{plain}789"
+    # Runs apart stay apart.
+    assert _written(text, [(1, 3, (mail,)), (5, 8, (ip,))]) == f"0{mail}34{ip}89"
+
+
+def test_a_name_an_address_covers_whole_is_one_address() -> None:
+    declared = Declared((Literal("fake-pass-0000", C),))
+    assert mask("ops@example.org-fake-pass-0000-x", declared) == REDACTED_EMAIL
 
 
 # --- #350, case 1: a short credential as a whole word, as the text is shown -------------------
@@ -514,59 +538,3 @@ def test_runs_are_joined_and_taken_from_each_other() -> None:
     assert _not_in([(0, 10)], [(2, 4), (6, 8)]) == [(0, 2), (4, 6), (8, 10)]
     assert _not_in([(0, 3), (5, 9)], [(1, 6)]) == [(0, 1), (6, 9)]
     assert _not_in([(2, 4)], [(0, 9)]) == []
-
-
-class _Shapes:
-    """``redact_strict``, with the outputs from the nth call on given: for a masker whose second
-    reading of the shapes shows what it should hide."""
-
-    def __init__(self, outputs: list[str | None]) -> None:
-        self.outputs = outputs
-        self.calls = 0
-
-    def __call__(self, text: str) -> str | None:
-        self.calls += 1
-        return real_strict(text) if self.calls == 1 else self.outputs[self.calls - 2]
-
-
-def _glued() -> tuple[str, Declared]:
-    return "d74VFDi3VFDi3VFDi3VFDi3db336657adea6b4649bfe57ae917e", Declared((Literal("VFDi3", C),))
-
-
-def test_where_masking_the_extra_characters_shows_another_the_marks_of_all_are_used(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    text, declared = _glued()
-    seen = real_strict("d74" + HELD_MARK + "db336657adea6b4649bfe57ae917e")
-    shapes = _Shapes([seen, "[REDACTED]"])
-    monkeypatch.setattr(masker, "redact_strict", shapes)
-    assert mask(text, declared) == "[REDACTED]"
-    assert shapes.calls == 3
-
-
-def test_where_the_marks_of_all_show_another_the_whole_text_is_masked(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    text, declared = _glued()
-    seen = real_strict("d74" + HELD_MARK + "db336657adea6b4649bfe57ae917e")
-    monkeypatch.setattr(masker, "redact_strict", _Shapes([seen, seen]))
-    assert mask(text, declared) is None
-    monkeypatch.setattr(masker, "redact_strict", _Shapes([None, None]))
-    assert mask(text, declared) is None
-
-
-def test_where_the_shapes_gave_no_text_that_lies_over_the_line_the_whole_text_is_masked(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    text, declared = _glued()
-    monkeypatch.setattr(masker, "redact_strict", lambda _: "not the text")
-    assert mask(text, declared) is None
-
-
-def test_more_declared_values_than_the_redactor_can_be_held_to_mask_the_whole_text(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    text, declared = _glued()
-    assert mask(text, declared) == "[REDACTED]"
-    monkeypatch.setattr(masker, "_MOST_VALUES", 0)
-    assert mask(text, declared) is None

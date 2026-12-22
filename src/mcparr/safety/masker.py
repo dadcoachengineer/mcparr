@@ -80,7 +80,6 @@ from mcparr.safety.redact import (
     TRUNCATED,
     HeldSecrets,
     current_held,
-    holding,
     redact,
     redact_strict,
     written_forms,
@@ -508,8 +507,6 @@ def _decoders(text: str) -> Iterator[tuple[re.Pattern[str], _Decoder]]:
 
 # --- the search ---------------------------------------------------------------------------------
 
-_ALNUM_RUN: Final = re.compile(r"[A-Za-z0-9]+")
-
 # A trie of forms: each character to the forms that go on with it, "" where one ends.
 type _Trie = dict[str, _Trie]
 
@@ -584,7 +581,6 @@ class _Group:
         self.exact = exact
         self.anywhere: dict[str, bool] = {}
         self.searches: tuple[re.Pattern[str], ...] = ()
-        self.keyed: dict[str, list[str]] = {}
         self._whole: list[str] = []
         self._candidates: re.Pattern[str] | None = None
         self._keys: frozenset[str] = frozenset()
@@ -596,10 +592,6 @@ class _Group:
         anywhere = size >= WHOLE_WORD_BELOW or (
             self.category in LOCKED and size >= CREDENTIAL_ANYWHERE_FROM
         )
-        # A value's key, which each of its forms holds in any case: where one is found in a text,
-        # that text holds its key (see :meth:`Masker.near`).
-        runs = _ALNUM_RUN.findall(bare)
-        self.keyed.setdefault(max(runs, key=len).lower() if runs else "", []).append(value)
         forms = set(written_forms(value))
         if not self.exact:
             if bare:
@@ -694,19 +686,6 @@ class Masker:
             group.done()
         self._groups = [groups[key] for key in sorted(groups)]
 
-    def near(self, pieces: Iterable[str]) -> list[str]:
-        """The values declared, and not shown, that may be in ``pieces``: each one whose key
-        (its longest run of ASCII letters and digits, which each form of it holds) one of them
-        holds with the characters read as not there taken out, and each one with no key."""
-        blob = "\n".join("".join(c for c in piece if not ignorable(c)).lower() for piece in pieces)
-        return [
-            value
-            for group in self._groups
-            for key, values in group.keyed.items()
-            if not key or key in blob
-            for value in values
-        ]
-
     def spans(self, text: str) -> list[Span]:
         """Every value in ``text``, found as the module's docstring says, each as a span of
         ``text``."""
@@ -760,14 +739,13 @@ def marked(text: str, spans: Iterable[Span], mark: str) -> str:
 # --- what the redactor hides, in the text ---------------------------------------------------------
 
 _MARKER: Final = re.compile("|".join(re.escape(m) for m in sorted(MARKERS, key=len, reverse=True)))
-# The most declared values that the redactor is held to look for in one text (see
-# :func:`_redactor_output`).
-_MOST_VALUES: Final = 2_000
 
 type _Runs = list[tuple[int, int]]
+# A run of the text that an output hides, with the markers it writes there.
+type _Hidden = list[tuple[int, int, tuple[str, ...]]]
 
 
-def hidden(text: str, shown: str) -> _Runs | None:
+def _laid(text: str, shown: str) -> _Hidden | None:
     """The runs of ``text`` that ``shown``, a redactor's output for it, may hide. ``shown`` is
     ``text`` with runs replaced by markers: the text between two markers is as it was, so the
     runs lie between the places each piece can stand. Where a piece could stand in two places
@@ -776,17 +754,19 @@ def hidden(text: str, shown: str) -> _Runs | None:
     as far as it goes: what is past the cut, which no fence shows, is in no run. None where
     ``shown`` is no such text."""
     cut = shown.endswith(TRUNCATED)
-    pieces = _MARKER.split(shown.removesuffix(TRUNCATED))
+    body = shown.removesuffix(TRUNCATED)
+    pieces = _MARKER.split(body)
+    marks = _MARKER.findall(body)
     if len(pieces) == 1:
         return [] if text.startswith(pieces[0]) and (cut or text == pieces[0]) else None
     # Markers side by side are one marker that hides a character for each.
-    groups: list[tuple[int, str]] = [(0, pieces[0])]
-    for piece in pieces[1:]:
-        cover, before = groups[-1]
+    groups: list[tuple[int, str, tuple[str, ...]]] = [(0, pieces[0], ())]
+    for piece, mark in zip(pieces[1:], marks, strict=True):
+        cover, before, kinds = groups[-1]
         if before == "" and len(groups) > 1:
-            groups[-1] = (cover + 1, piece)
+            groups[-1] = (cover + 1, piece, (*kinds, mark))
         else:
-            groups.append((1, piece))
+            groups.append((1, piece, (mark,)))
     # The first piece starts the text and the last ends it (or, in a cut text, stands as early as
     # it can). A piece between stands as early as it can after the one before it (from the front),
     # and as late as it can before the one after it (from the back): a run starts at the earliest
@@ -796,7 +776,7 @@ def hidden(text: str, shown: str) -> _Runs | None:
     if not text.startswith(first) or not (cut or text.endswith(last)):
         return None
     early = [(0, len(first))]
-    for index, (cover, piece) in enumerate(groups[1:], start=1):
+    for index, (cover, piece, _) in enumerate(groups[1:], start=1):
         ends = index == len(groups) - 1 and not cut
         at = size - len(piece) if ends else text.find(piece, early[-1][1] + cover)
         if at == -1 or at < early[-1][1] + cover:
@@ -808,7 +788,13 @@ def hidden(text: str, shown: str) -> _Runs | None:
         at = text.rfind(piece := groups[index][1], 0, late[-1][0] - groups[index + 1][0])
         late.append((at, at + len(piece)))
     late.reverse()
-    return [(early[i][1], late[i][0]) for i in range(len(groups) - 1)]
+    return [(early[i][1], late[i][0], groups[i + 1][2]) for i in range(len(groups) - 1)]
+
+
+def hidden(text: str, shown: str) -> _Runs | None:
+    """:func:`_laid`'s runs of ``text``, without their markers."""
+    laid = _laid(text, shown)
+    return None if laid is None else [(start, end) for start, end, _ in laid]
 
 
 def _union(runs: Iterable[tuple[int, int]]) -> _Runs:
@@ -839,66 +825,46 @@ def _not_in(runs: _Runs, inside: _Runs) -> _Runs:
     return left
 
 
-def _redactor_output(
-    line: str, spans: list[Span], masker: Masker, held: HeldSecrets | None
-) -> str | None:
-    """What :func:`~mcparr.safety.redact.redact` gives ``line`` when it holds ``held``'s values
-    and the declared ones the line may hold (see :meth:`Masker.near`); None where that is more
-    than :data:`_MOST_VALUES` of them."""
-    pieces = {line[span.start : span.end] for span in spans}
-    near = masker.near(pieces)
-    # A value the masker found in a form no key shows is looked for as it stands in the line.
-    values = near if near else sorted(pieces)
-    if len(values) > _MOST_VALUES:
-        return None
-    held_values = held.values if held is not None else ()
-    user_names = held.user_names if held is not None else frozenset[str]()
-    with holding(HeldSecrets((*held_values, *values), user_names=user_names)):
-        return redact(line)
+def _written(text: str, found: _Hidden) -> str:
+    """``text`` with each run of ``found`` (the runs of two outputs) replaced by markers, where
+    runs that overlap or touch are one run. A run that one output hides as it stands keeps the
+    markers that output wrote there; where none does, the marker is the kind every output wrote
+    in it, or :data:`REDACTED` where they wrote more than one."""
+    runs: list[tuple[int, int, list[tuple[int, int, tuple[str, ...]]]]] = []
+    for run in sorted(found, key=lambda run: run[:2]):
+        if runs and run[0] <= runs[-1][1]:
+            last = runs[-1]
+            runs[-1] = (last[0], max(last[1], run[1]), [*last[2], run])
+        else:
+            runs.append((run[0], run[1], [run]))
+    shown: list[str] = []
+    done = 0
+    for start, end, entries in runs:
+        whole = {marks for s, e, marks in entries if (s, e) == (start, end)}
+        kinds = {mark for _, _, marks in entries for mark in marks}
+        if len(whole) == 1:
+            marks = next(iter(whole))
+        else:
+            marks = (next(iter(kinds)) if len(kinds) == 1 else REDACTED,)
+        shown += (text[done:start], *marks)
+        done = end
+    shown.append(text[done:])
+    return "".join(shown)
 
 
-def _in_line(runs: _Runs, where: array[int] | None) -> list[Span]:
-    """``runs`` of the text a fence leaves, as spans of the line it leaves them of."""
-    return [
-        Span(start, end, Category.CREDENTIAL)
-        if where is None
-        else Span(where[start], where[end - 1] + 1, Category.CREDENTIAL)
-        for start, end in runs
-    ]
-
-
-def _as_much_as_redact(
-    line: str, spans: list[Span], masked: str, masker: Masker, held: HeldSecrets | None
-) -> str | None:
-    """``masked``, which is the line with its ``spans`` masked and then its shapes: where the
-    redactor, holding each value the masker found in the line, hides a character of it that
-    ``masked`` shows, that character is masked too, so the masker never shows what the redactor
-    hides (#353). Each other marker stays as it was. None where the whole text is to be masked:
-    where the redactor's output, or this one, cannot be laid over the line, or where masking
-    those characters in turn shows one more."""
+def _as_much_as_redact(line: str, masked: str) -> str | None:
+    """``masked``, the line with its values masked and then its shapes, or, where
+    :func:`~mcparr.safety.redact.redact` on the line by itself (with what the call holds, and no
+    declared value) hides a character that ``masked`` shows, both outputs' hidden runs
+    written as one marker each: the masker never shows what the redactor hides (#353). None where
+    the whole text is to be masked: where an output cannot be laid over the line."""
     bare = strip_invisible_map(line)
-    text, where = (line, None) if bare is None else bare
-    other = _redactor_output(line, spans, masker, held)
-    if other is None or (hides := hidden(text, other)) is None:
+    text = line if bare is None else bare[0]
+    if (other := _laid(text, redact(line))) is None or (own := _laid(text, masked)) is None:
         return None
-    if (hid := hidden(text, masked)) is None:
-        return None
-    more = _not_in(_union(hides), _union(hid))
-    if not more:
+    if not _not_in(_union((s, e) for s, e, _ in other), _union((s, e) for s, e, _ in own)):
         return masked
-    # What is hidden before stays hidden. The shapes are read again with the marks that stand
-    # where the redactor hides more; then, if that shows a character that was hidden, with the
-    # marks of every character any of them hid.
-    both = _union([*hides, *hid])
-    for extra in (more, both):
-        again = redact_strict(marked(line, [*spans, *_in_line(extra, where)], HELD_MARK))
-        if (
-            again is not None
-            and (now := hidden(text, again)) is not None
-            and not _not_in(both, _union(now))
-        ):
-            return again
-    return None
+    return _written(text, [*other, *own])
 
 
 def mask(value: str, declared: Declared, *, shown: frozenset[Category] = frozenset()) -> str | None:
@@ -914,7 +880,7 @@ def mask(value: str, declared: Declared, *, shown: frozenset[Category] = frozens
     spans = masker.spans(line)
     masked = redact_strict(marked(line, spans, HELD_MARK))
     if masked is not None and spans:
-        masked = _as_much_as_redact(line, spans, masked, masker, held)
+        masked = _as_much_as_redact(line, masked)
     if masked is not None and held is not None:
         held.note_values(span.watched for span in spans if span.watched)
     return masked

@@ -265,7 +265,7 @@ async def test_a_passkey_is_masked_in_every_torrent_s_name_and_category(
     first, second, third = output.items
     assert first.name == f"{_N}Other.Show.S01E01<</>>"
     assert second.name == f"{_N}Show.[REDACTED].S01E01<</>>"
-    assert second.category == f"{_C}cat-[REDACTED]<</>>"
+    assert second.category == f"{_C}[REDACTED]<</>>"
     assert third.name == f"{_N}Film.[REDACTED].2024<</>>"
     assert third.category == f"{_C}[REDACTED]<</>>"
     assert PASSKEY.lower() not in json.dumps(output.model_dump(mode="json")).lower()
@@ -333,17 +333,17 @@ GLUED = [
     (
         f"Movie.Title.2022.contact.ops@example.org-{CORPUS_PASSKEY * 4}"
         "V7EKgtdvuMD6_Xk9Qw8Rt2L.1080p",
-        "[REDACTED-EMAIL]_Xk9Qw8Rt2L.1080p",
+        "[REDACTED-EMAIL][REDACTED].1080p",
     ),
     (f"Show.Name.S01E01.{CORPUS_SEGMENT * 4}9001:db8::1d9e.mkv", "[REDACTED]"),
     (
         f"192.0.2.31,{CORPUS_SEGMENT} {CORPUS_SEGMENT * 4}"
         "-81d20eab35dcf22aeff55490ef3fd362b219475a",
-        "[REDACTED-IP],[REDACTED] [REDACTED]-[REDACTED]",
+        "[REDACTED-IP],[REDACTED] [REDACTED][REDACTED]",
     ),
     (
         f"d74{CORPUS_PASSKEY * 4}db336657adea6b4649bfe57ae917e",
-        "d74[REDACTED]db336657adea6b4649bfe57ae917e",
+        "[REDACTED]",
     ),
 ]
 
@@ -362,8 +362,7 @@ async def test_a_passkey_glued_to_other_text_masks_what_the_redactor_masks(
     ]
     output = await _torrents(listed)
     assert output.items[1].name == f"{_N}{masked}<</>>"
-    with holding(HeldSecrets((CORPUS_PASSKEY, CORPUS_SEGMENT))):
-        assert not shows_other(unfenced(output.items[1].name), redact(name))
+    assert not shows_other(unfenced(output.items[1].name), redact(name))
 
 
 async def test_categories_are_masked_with_nothing_declared() -> None:
