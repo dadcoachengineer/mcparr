@@ -15,12 +15,14 @@ The login's answers, each from ``internal/token.js``:
 - 400 ``Invalid email or password``: refused (``AuthError``, ``lib/error.js`` 34-42, status 400 from
   v2.13.0; v2.12.6 and earlier answered 401). The same answer for an unknown, disabled or
   passwordless account (51). MCParr stores it and never sends that credential again by itself, as
-  for qBittorrent (PRD R1), and treats 401 the same, but only where the body is NPM's own text
-  (``Invalid email or password``; at v2.9.22 ``Invalid password`` or ``No relevant user found``).
-  Any other 400 (a validation error, or nginx's answer to a plain request on a TLS port) or 401
-  (a proxy in front) is an error with the 60 second pause, and the credential is not stored.
-  A body that cannot be read is no rejection either: it can cost a wrong credential one more
-  login each minute, which NPM's limit allows, and never a right one a withheld login.
+  for qBittorrent (PRD R1). Its own texts are ``Invalid email or password``; at v2.9.22
+  ``Invalid password`` or ``No relevant user found``.
+  A 401 is a rejection whatever its body. A 400 with a body that is surely not about the credential
+  (nginx's "plain HTTP request was sent to HTTPS port", or NPM's schema-validation text, which
+  begins ``data``, ``lib/validator/api.js``) is an error with the 60 second pause, stored as
+  nothing, and says what to check. Any other 400, including one whose body cannot be read, is held
+  back like a rejection, since a later version may word its answer another way and a refused login
+  is never sent again on its own (PRD R1): it says so, and waits for a person's retry.
 - 200 with ``requires_2fa`` and a ``challenge_token`` (60-77, from v2.14.0): the password was right
   and the account has two-factor sign-in. MCParr cannot finish it, and reports a clear
   configuration error, stores no rejection (nothing was refused) and reads nothing.
@@ -205,6 +207,27 @@ def _is_wrong_login(body: bytes) -> bool:
     return isinstance(message, str) and message in _WRONG_LOGIN
 
 
+def _not_a_refusal(body: bytes) -> str | None:
+    """A fixed reason for a 400 whose body is surely not about the credential: nginx's answer to a
+    plain request sent to a TLS port (the instance's URL has the wrong scheme), or NPM's own
+    validation error (``lib/validator/api.js`` 38-41 at v2.17.1: ajv's text, which begins
+    ``data``), so the request is not what NPM expects. Any other body is None."""
+    if b"plain HTTP request was sent to HTTPS port" in body:
+        return "the login got a web server's answer that it wants https: check the instance's URL"
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return None
+    error = data.get("error") if isinstance(data, dict) else None
+    message = error.get("message") if isinstance(error, dict) else None
+    if isinstance(message, str) and message.startswith("data"):
+        return (
+            "NPM refused the login request as malformed, which is not about the credential: "
+            "check the instance's URL leads to NPM's own API and that NPM is a supported version"
+        )
+    return None
+
+
 LOGIN: Final = LoginForm(
     rule=LOGIN_RULE,
     fields=lambda c: {"identity": c["username"], "secret": c["password"]},
@@ -212,6 +235,12 @@ LOGIN: Final = LoginForm(
     # 400 from v2.13.0, 401 before it (internal/token.js, lib/error.js).
     rejected_statuses=frozenset({400, 401}),
     rejected_body=_is_wrong_login,
+    checked_statuses=frozenset({400}),
+    not_a_refusal=_not_a_refusal,
+    unrecognized_reason=(
+        "login refused with HTTP 400 for a reason MCParr does not recognize; "
+        "it is not sent again until a person retries it"
+    ),
     parts=frozenset({"username", "password"}),
     header="Authorization",
     # An ended token answers 400, a revoked one 401 (models/token.js, lib/access.js).
@@ -329,7 +358,8 @@ class ProxyHost(ToolItem):
     forward_scheme: Literal["http", "https"] | None
     forward_host: str | None = Field(
         description="The upstream's host name, so you can tell which service a name goes to; "
-        "an IP address shows as [REDACTED-IP]"
+        "an IP address shows as [REDACTED-IP]. null means it is not shown: it is written with a "
+        "login, or is neither a host name nor an address, so it can be neither shown nor masked"
     )
     forward_port: int | None
     ssl_forced: bool | None
@@ -353,9 +383,15 @@ class ProxyHosts(Paged):
         lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} proxy hosts"]
         for h in self.hosts:
             state = "on" if h.enabled else "off" if h.enabled is False else "?"
+            where = (
+                f"{h.forward_scheme}://{h.forward_host}:{h.forward_port}"
+                if h.forward_host is not None
+                else f"upstream not shown (it holds a login or is not a plain host name), "
+                f"{h.forward_scheme} port {h.forward_port}"
+            )
             lines.append(
-                f"{', '.join(h.domain_names)} [{state}] -> {h.forward_scheme}://{h.forward_host}"
-                f":{h.forward_port}, certificate {h.certificate_id}, access list {h.access_list_id}"
+                f"{', '.join(h.domain_names)} [{state}] -> {where}, "
+                f"certificate {h.certificate_id}, access list {h.access_list_id}"
             )
         if self.truncated:
             lines.append(f"(showing {self.returned} of {self.total})")

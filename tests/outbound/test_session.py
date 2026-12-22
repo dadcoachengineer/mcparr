@@ -238,7 +238,13 @@ async def test_a_login_error_body_is_asked_of_the_form_and_shown_nowhere() -> No
         return body.startswith(b"WRONG")
 
     form = LoginForm(
-        **{**FORM.__dict__, "rejected_body": asked, "rejected_statuses": frozenset({400})}
+        **{
+            **FORM.__dict__,
+            "rejected_body": asked,
+            "rejected_statuses": frozenset({400}),
+            "checked_statuses": frozenset({400}),
+            "unrecognized_reason": "refused, unknown",
+        }
     )
     stored: list[int] = []
     gate = LoginGate(
@@ -268,8 +274,8 @@ async def test_a_login_error_body_is_asked_of_the_form_and_shown_nowhere() -> No
         await again.send("status")
     await client.aclose()
     await again.aclose()
-    assert plain.value.reason == "request failed"
-    assert stored == [1]
+    assert plain.value.reason == "refused, unknown"
+    assert stored == [1, 1]
     for error in (raised.value, plain.value):
         assert "WRONG" not in str(error) + repr(error)
         assert "other" not in str(error)

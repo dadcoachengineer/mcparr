@@ -67,10 +67,15 @@ class LoginForm:
     sent for each call. ``ended_statuses`` are the statuses of a read that mean the session is no
     longer good: it is forgotten, and the next call logs in (the read is not sent again).
     ``rejected_body``, if given, is asked of the first bytes of an error answer whose status is in
-    ``rejected_statuses``: only where it says yes is the credential rejected (and stored); any
-    other such answer is an error like any other. It sees the bytes and returns a bool, so none of
-    the body is shown or kept. A kind whose refusal status is also used for other failures (HTTP
-    400 for a validation error, or for a plain request sent to a TLS port) gives it.
+    ``checked_statuses`` (a subset of ``rejected_statuses``; any other status there is a rejection
+    whatever the body). Where it says yes the credential is rejected, as the service's own answer
+    for a wrong login. Else ``not_a_refusal`` is asked: a fixed reason text for a body that is
+    surely about something else (the service's validation error, a web server's answer to a plain
+    request on a TLS port) makes the answer an error with the pause, nothing stored. Any other
+    body is held back like a rejection (a later version may word its answer another way, and a
+    refused login is never sent again on its own), with ``unrecognized_reason`` as its message.
+    The functions see the bytes and return a bool or a fixed text, so none of the body is shown
+    or kept.
     ``session_required`` makes an answer with no session an error. ``backoff_seconds`` is how long
     no login is sent after one that ended in an HTTP error that is not a rejection (a rate limit,
     say), so a loop of calls cannot become a loop of logins.
@@ -81,6 +86,9 @@ class LoginForm:
     session: Callable[[Response], str | Session | None]
     rejected_statuses: frozenset[int] = frozenset({401})
     rejected_body: Callable[[bytes], bool] | None = None
+    checked_statuses: frozenset[int] = frozenset()
+    not_a_refusal: Callable[[bytes], str | None] = lambda _: None
+    unrecognized_reason: str = "login rejected"
     parts: frozenset[str] = frozenset()
     header: str = "Cookie"
     ended_statuses: frozenset[int] = frozenset()

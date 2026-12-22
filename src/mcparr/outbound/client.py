@@ -380,6 +380,7 @@ class ServiceClient:
             raise ServiceError(self.kind, self.instance, "timed out")
         key = self._session_key(gate)
         rejected = False
+        reason = "login rejected"
         session: str | Session | None = None
         if isinstance(answer, ServiceError):
             if answer.status == 403:
@@ -387,14 +388,22 @@ class ServiceClient:
                 raise ServiceError(
                     self.kind, self.instance, "login refused; the address may be banned", 403
                 )
-            asked = gate.form.rejected_body
-            if answer.status not in gate.form.rejected_statuses or (
-                asked is not None and not asked(answer.answer_body)
-            ):
+            form = gate.form
+            if answer.status not in form.rejected_statuses:
                 if answer.status is not None:
                     self._pause(gate, key)
                 raise answer
-            rejected, status = True, answer.status
+            status = answer.status
+            if form.rejected_body is not None and status in form.checked_statuses:
+                if form.rejected_body(answer.answer_body):
+                    rejected = True
+                elif (why := form.not_a_refusal(answer.answer_body)) is not None:
+                    self._pause(gate, key)
+                    raise ServiceError(self.kind, self.instance, why, status)
+                else:
+                    rejected, reason = True, form.unrecognized_reason
+            else:
+                rejected = True
         else:
             status = answer.status
             try:
@@ -409,7 +418,7 @@ class ServiceClient:
             # The service has counted a failed login: store it whatever happens next.
             with anyio.CancelScope(shield=True):
                 await anyio.to_thread.run_sync(gate.record_rejection)
-            raise ServiceError(self.kind, self.instance, "login rejected", status)
+            raise ServiceError(self.kind, self.instance, reason, status)
         value = session.value if isinstance(session, Session) else session
         if value is None and gate.form.session_required:
             self._pause(gate, key)

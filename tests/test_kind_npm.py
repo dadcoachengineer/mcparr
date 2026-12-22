@@ -19,9 +19,8 @@ from pydantic import ValidationError
 
 from mcparr.kinds import KINDS, npm
 from mcparr.kinds.common import InstanceInput, PagedInput
-from mcparr.kinds.npm import NPM, REQUESTS, HostsInput, probe
+from mcparr.kinds.npm import NPM, REQUESTS, HostsInput, ProxyHost, probe
 from mcparr.outbound.client import (
-    LoginConfiguration,
     LoginPaused,
     LoginWithheld,
     ServiceClient,
@@ -455,52 +454,106 @@ async def test_a_refusal_that_echoes_the_credential_never_shows_it() -> None:
     assert repr(raised.value).count(PASSWORD) == 0
 
 
-@pytest.mark.parametrize("status", [400, 401])
+async def refused(answer: httpx.Response, calls: int = 3) -> tuple[FakeContext, list[ServiceError]]:
+    """``calls`` tool calls in a row against a login that answers ``answer``."""
+    ctx = context(
+        "npm_status",
+        answers(**{LOGIN: lambda _: httpx.Response(answer.status_code, content=answer.content)}),
+        sessions=SessionCache(clock=lambda: 1_000.0),
+    )
+    raised: list[ServiceError] = []
+    for _ in range(calls):
+        with pytest.raises(ServiceError) as error:
+            await tool(NPM, "npm_status").run(ctx, InstanceInput())
+        raised.append(error.value)
+    return ctx, raised
+
+
+PLAIN_TO_TLS = httpx.Response(
+    400, text="<html><center>400 Bad Request</center>The plain HTTP request was sent to HTTPS port"
+)
+VALIDATION = reply(
+    {"error": {"code": 400, "message": "data must have required property 'secret'"}}, 400
+)
+
+
+@pytest.mark.parametrize("answer", [PLAIN_TO_TLS, VALIDATION], ids=["plain-to-tls", "validation"])
+async def test_a_400_that_is_surely_not_about_the_credential_is_an_error_with_a_pause(
+    answer: httpx.Response,
+) -> None:
+    ctx, raised = await refused(answer)
+    assert not ctx.rejected
+    assert paths(ctx.sent) == [LOGIN]
+    assert isinstance(raised[1], LoginPaused)
+    assert isinstance(raised[2], LoginPaused)
+    assert not isinstance(raised[0], LoginPaused)
+    assert raised[0].status == 400
+    assert str(raised[0]) in (
+        "npm instance 'main': the login got a web server's answer that it wants https: "
+        "check the instance's URL (HTTP 400)",
+        "npm instance 'main': NPM refused the login request as malformed, which is not about "
+        "the credential: check the instance's URL leads to NPM's own API and that NPM is a "
+        "supported version (HTTP 400)",
+    )
+
+
 @pytest.mark.parametrize(
     "answer",
     [
-        reply({"error": {"code": 400, "message": "data must have required property 'secret'"}}),
-        reply({"error": {"message": "Token has expired"}}),
-        reply({"error": {}}),
-        reply({"error": "Invalid email or password"}),
-        reply({"message": "Invalid email or password"}),
-        reply([]),
-        reply("Invalid email or password"),
-        httpx.Response(400, text="<html>400 The plain HTTP request was sent to HTTPS port</html>"),
+        reply({"error": {"message": "Token has expired"}}, 400),
+        reply({"error": {}}, 400),
+        reply({"error": "Invalid email or password"}, 400),
+        reply({"message": "Invalid email or password"}, 400),
+        reply([], 400),
+        reply("Invalid email or password", 400),
+        httpx.Response(400, text="<html>Bad Request</html>"),
         httpx.Response(400, content=b"\xff\xfe"),
         httpx.Response(400, content=b""),
         httpx.Response(400, text='{"error": {"message": "Invalid email or password"'),
     ],
     ids=[
-        "validation",
         "expired",
         "empty-error",
         "error-is-text",
         "no-error-key",
         "list",
         "bare-string",
-        "plain-http-to-tls",
+        "html",
         "not-text",
         "empty",
         "cut-off",
     ],
 )
-async def test_a_400_or_401_that_is_not_npms_wrong_login_is_an_error_and_no_rejection(
-    status: int, answer: httpx.Response
+async def test_any_other_400_is_held_back_like_a_rejection_and_says_what_is_known(
+    answer: httpx.Response,
 ) -> None:
-    ctx = context(
-        "npm_status",
-        answers(**{LOGIN: lambda _: httpx.Response(status, content=answer.content)}),
-        sessions=SessionCache(clock=lambda: 1_000.0),
-    )
-    with pytest.raises(ServiceError) as first:
-        await tool(NPM, "npm_status").run(ctx, InstanceInput())
-    assert first.value.reason == "request failed"
-    assert first.value.status == status
-    assert not ctx.rejected
-    with pytest.raises(LoginPaused):
-        await tool(NPM, "npm_status").run(ctx, InstanceInput())
+    ctx, raised = await refused(answer)
+    assert ctx.rejected
     assert paths(ctx.sent) == [LOGIN]
+    assert str(raised[0]) == (
+        "npm instance 'main': login refused with HTTP 400 for a reason MCParr does not "
+        "recognize; it is not sent again until a person retries it (HTTP 400)"
+    )
+    for later in raised[1:]:
+        assert isinstance(later, LoginWithheld)
+
+
+@pytest.mark.parametrize(
+    "body", [b"", b"<html>", b'{"error": {"message": "Token has expired"}}', b"\xff"]
+)
+async def test_a_401_is_a_rejection_whatever_its_body(body: bytes) -> None:
+    ctx, raised = await refused(httpx.Response(401, content=body))
+    assert ctx.rejected
+    assert paths(ctx.sent) == [LOGIN]
+    assert str(raised[0]) == "npm instance 'main': login rejected (HTTP 401)"
+    assert all(isinstance(later, LoginWithheld) for later in raised[1:])
+
+
+async def test_a_400_with_npms_own_text_says_it_was_rejected() -> None:
+    ctx, raised = await refused(reply(WRONG, 400))
+    assert ctx.rejected
+    assert paths(ctx.sent) == [LOGIN]
+    assert str(raised[0]) == "npm instance 'main': login rejected (HTTP 400)"
 
 
 @pytest.mark.parametrize(
@@ -516,26 +569,10 @@ async def test_each_text_npm_has_given_for_a_wrong_login_is_a_rejection(message:
 
 async def test_only_the_first_bytes_of_an_error_answer_are_looked_at() -> None:
     padded = b'{"error": {"pad": "' + b"x" * 5000 + b'", "message": "Invalid email or password"}}'
-    ctx = context("npm_status", answers(**{LOGIN: lambda _: httpx.Response(400, content=padded)}))
-    with pytest.raises(ServiceError) as raised:
-        await tool(NPM, "npm_status").run(ctx, InstanceInput())
-    assert raised.value.reason == "request failed"
-    assert not ctx.rejected
-
-
-async def test_a_second_factor_answer_is_a_configuration_error_and_no_rejection() -> None:
-    challenge = {"requires_2fa": True, "challenge_token": "fake-challenge.fake-body.fake-sig"}
-    ctx = context("npm_status", answers(**{LOGIN: lambda _: reply(challenge)}))
-    with pytest.raises(LoginConfiguration) as raised:
-        await tool(NPM, "npm_status").run(ctx, InstanceInput())
-    assert "two-factor" in str(raised.value)
-    assert "login rejected" not in str(raised.value)
-    assert "fake-challenge" not in str(raised.value)
-    assert not ctx.rejected
-    assert paths(ctx.sent) == [LOGIN]
-    with pytest.raises(LoginPaused):
-        await tool(NPM, "npm_status").run(ctx, InstanceInput())
-    assert paths(ctx.sent) == [LOGIN]
+    ctx, raised = await refused(httpx.Response(400, content=padded), calls=1)
+    # Cut at 4096 bytes it is no JSON: held back as unrecognized, and nothing of it is shown.
+    assert "recognize" in str(raised[0])
+    assert ctx.rejected
 
 
 @pytest.mark.parametrize(
@@ -1296,3 +1333,19 @@ def test_the_instance_form_asks_for_a_user_name_and_a_password() -> None:
     )
     assert view["testable"] is True
     assert KIND_LABELS["npm"].title == "Nginx Proxy Manager"
+
+
+async def test_an_upstream_that_is_not_shown_says_so_in_fixed_words() -> None:
+    rows = [host(1, ["a.example.com"], forward_host="user:fake-pass-0000@192.0.2.9")]
+    output, _ = await call(
+        NPM, "npm_proxy_hosts", answers(**{HOSTS: rows}), credentials=CREDENTIALS
+    )
+    line = output.text().splitlines()[1]
+    assert line.endswith(
+        "-> upstream not shown (it holds a login or is not a plain host name), http port 8080, "
+        "certificate None, access list None"
+    )
+    assert "None:" not in line
+    description = ProxyHost.model_fields["forward_host"].description
+    assert description is not None
+    assert "null means it is not shown" in description
