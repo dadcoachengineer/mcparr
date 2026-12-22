@@ -5,6 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **ReadMeABook, Calibre-Web, OpenAudible and qbit_manage mask their text with the shared
+  masker:** a held key written percent-encoded or as HTML character references now shows as
+  `[REDACTED]`, a held short password (`plex`) is masked in any case and inside a longer word
+  (`Plexiglass`), and a cut at the length limit no longer ends inside a marker. Nothing else
+  changes on 959 realistic cases
+  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **A header glued to a value is hidden in part, not whole:** in an Uptime Kuma monitor name or a
   torrent name with a held credential in it, a header with no space after its colon
   (`X-Plex-Token:abc123`) hid the whole text where the redactor hides only the value. Now only

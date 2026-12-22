@@ -180,9 +180,9 @@ def _every_kind() -> Iterator[str]:
         yield module.name
 
 
-def test_no_kind_has_moved() -> None:
+def test_only_a_kind_that_exists_has_moved() -> None:
     assert list(_every_kind())
-    assert not common._MASKER_KINDS
+    assert set(_every_kind()) >= common._MASKER_KINDS
 
 
 def test_use_masker_moves_a_kind_and_only_that_kind(monkeypatch: pytest.MonkeyPatch) -> None:
