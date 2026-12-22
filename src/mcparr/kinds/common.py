@@ -16,6 +16,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Annotated, Any, Final
 
+import anyio.to_thread
 from pydantic import Field
 
 from mcparr.outbound.client import Response, ServiceClient
@@ -192,6 +193,20 @@ def text(
         lambda: fence(service, field, redact(one_line(value)), max_length=max_length),
         max_length,
     )
+
+
+# The threads that mask a call's text (#352). A thread can not be cancelled, so the number that may
+# run at once is small and apart from anyio's default 40, which logging and the other tools
+# share: a call that waits here can still be cancelled by the call deadline.
+MASKING: Final = anyio.CapacityLimiter(2)
+
+
+async def masking[**P, T](func: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+    """``func(*args)`` in a worker thread, one of :data:`MASKING`'s, in a copy of this call's
+    context: it sees the values held for the call, and a user name it notes is noted for it."""
+    if kwargs:
+        raise TypeError("no keyword arguments")
+    return await anyio.to_thread.run_sync(func, *args, limiter=MASKING)
 
 
 def redacted(service: str, field: str, value: object, *, max_length: int = 300) -> str | None:

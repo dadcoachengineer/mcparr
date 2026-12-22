@@ -44,7 +44,7 @@ from pydantic import Field
 
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
-from mcparr.kinds.common import Paged, PagedInput, choose_instance, text, word
+from mcparr.kinds.common import Paged, PagedInput, choose_instance, masking, text, word
 from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
@@ -275,7 +275,7 @@ async def monitors(context: ToolContext, arguments: MonitorsInput) -> Monitors:
         await client.aclose()
     # Declaring and masking every monitor's name is CPU work: off the event loop, as the parsing
     # is. The thread sees the call's held values, and a user name it notes is noted for the call.
-    every = await anyio.to_thread.run_sync(_monitors, samples)
+    every = await masking(_monitors, samples)
     states = [m.status for m in every]
     counts = Counts(
         up=states.count("up"),

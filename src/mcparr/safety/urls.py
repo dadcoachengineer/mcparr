@@ -36,9 +36,10 @@ _NESTED_URLS: Final = 4
 _PIECE: Final = re.compile(r"[^&;?#]+")
 # What may not stand in the user name before the password's colon.
 _NOT_IN_USER: Final = re.compile(r"[/?#]")
-# What reading costs, in nanoseconds about (measured on one machine, and only as good as that):
-# a character scanned by the regex engine, a Python step (a pair, a segment, an ``@``), a
-# character decoded, and a character the masker tests one by one.
+# What reading costs, in units that are weights, not seconds: a character scanned by the regex
+# engine is 1, and the others are set from one machine's measurements, so that about 3 billion
+# units take 1 to 3 seconds there. A Python step (a pair, a segment, an ``@``), a character
+# decoded, and a character the masker tests one by one.
 _SCAN: Final = 1
 _STEP: Final = 500
 _DECODE: Final = 10
@@ -46,7 +47,7 @@ _PER_CHAR: Final = 1500
 # The longest URL read for a caller with a budget: a tracker's URL is not this long, and decoding
 # one longer takes memory many times its length.
 MAX_URL: Final = 1 << 20
-# What a read for passkeys may cost when its caller sets no budget: about three seconds.
+# What a read for passkeys may cost when its caller sets no budget (1 to 3 seconds, see _SCAN).
 DEFAULT_BUDGET: Final = 3_000_000_000
 _CHUNK: Final = 1024
 
@@ -57,8 +58,8 @@ class OverBudget(Exception):
 
 
 class Budget:
-    """What one call may spend reading URLs, in nanoseconds about. A caller that
-    reads text of another's making gives one to :func:`url_literals` and treats
+    """What one call may spend reading URLs, in units of cost (weights, see ``_SCAN``). A
+    caller that reads text of another's making gives one to :func:`url_literals` and treats
     :class:`OverBudget` as an answer it can not mask, so that the time and memory of a read are
     bounded whatever the URLs hold (#352). Spent by the characters read, each step of the reader,
     and the characters of each value declared."""
@@ -128,7 +129,6 @@ def url_literals(
             yield masker.Literal(value, masker.Category.CREDENTIAL)
     for found in _PIECE.finditer(rest):
         pair = found.group()
-        charge(budget, _SCAN * len(pair) + _STEP)
         name, _, raw = pair.partition("=")
         if not raw:
             continue

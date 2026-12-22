@@ -42,10 +42,12 @@ hostname: it is shown, masked only as any text is. Category names go through the
 nothing declared.
 
 The declaring and the masking run in a worker thread, so a large answer does not hold up the
-server's other requests (#352). One call declares at most :data:`MAX_DECLARED` values, of at most
-:data:`MAX_MASK_WORK` work and :data:`MAX_VALUE` characters each, and reading the URLs costs at
-most :data:`MAX_SCAN` (:class:`mcparr.safety.urls.Budget`): reading stops when any is passed. Past
-it no name can be masked with every value, and one masked with only some would show the rest, so
+server's other requests (#352), in a pool of two (:data:`mcparr.kinds.common.MASKING`). One call
+declares at most :data:`MAX_DECLARED` values, of at most :data:`MAX_MASK_WORK` work in all and
+:data:`MAX_VALUE` characters each, reads URLs of at most :data:`mcparr.safety.urls.MAX_URL` and
+at most :data:`MAX_SCAN` in cost (:class:`mcparr.safety.urls.Budget`), and masks names and
+categories of at most :data:`MAX_TEXT` characters: reading stops when any is passed. Past it no
+name can be masked with every value, and one masked with only some would show the rest, so
 every torrent's name, category and tracker host in that call is the redaction marker alone, and
 the result says why (``note``). States, sizes and times are shown as before.
 """
@@ -64,7 +66,6 @@ from functools import lru_cache
 from typing import Any, Final
 from urllib.parse import unquote, urlsplit
 
-import anyio.to_thread
 from pydantic import Field
 
 from mcparr.config import KindSchema
@@ -77,6 +78,7 @@ from mcparr.kinds.common import (
     choose_instance,
     flag,
     get_json,
+    masking,
     number,
     read,
     redacted,
@@ -350,7 +352,6 @@ def _tracker_urls(item: Mapping[str, Any], budget: Budget) -> Iterator[str]:
     if not isinstance(magnet, str):
         return
     _, _, query = magnet.partition("?")
-    budget.charge(len(magnet))
     for found in _MAGNET_PAIR.finditer(query):
         budget.charge(len(found.group()) + 500)
         name, _, raw = found.group().partition("=")
@@ -366,20 +367,24 @@ def _tracker_urls(item: Mapping[str, Any], budget: Budget) -> Iterator[str]:
 # declare millions, and masking costs time in proportion to the values and to the text. Past it the
 # call hides every name instead (#352).
 MAX_DECLARED: Final = 40_000
-# The most work in masking them (see :func:`_weight`: 20,000 passkeys of 32 characters weigh
-# 640,000), and the most one read of the answer's URLs costs (see
+# The most work in masking them (see :func:`_weight`: 20,000 passkeys of 64 characters weigh
+# 1,280,000), and the most one read of the answer's URLs costs (see
 # :class:`mcparr.safety.urls.Budget`). A URL can declare few values and be long, or be read many
 # times over, and each costs time and memory too.
-MAX_MASK_WORK: Final = 960_000
+MAX_MASK_WORK: Final = 2_000_000
 # The longest value one URL may declare: a passkey, a token or a password is far shorter.
 MAX_VALUE: Final = 4096
 MAX_SCAN: Final = 3_000_000_000
+# The most characters in the names and categories of the torrents shown: masking each costs time
+# in proportion to the values declared, so a long name is long work. A real answer of 500 torrents
+# has about 50,000.
+MAX_TEXT: Final = 1_000_000
 
 _OVER: Final = (
-    "Every torrent name, category and tracker host is hidden: the tracker URLs in the answer hold "
-    "more than MCParr can mask in one call (over {cap} values, or values too long or too costly "
-    "to read), and a name masked with only some of them could show the rest. A smaller limit or "
-    "a category may avoid this."
+    "Every torrent name, category and tracker host is hidden: the answer holds more than MCParr "
+    "can mask in one call (over {cap} tracker values, or values, names or URLs too long or too "
+    "costly to read), and a name masked with only some of them could show the rest. A smaller "
+    "limit or a category may avoid this."
 )
 
 
@@ -416,7 +421,6 @@ def _declared(
             if not isinstance(item, dict):
                 continue
             for url in _tracker_urls(item, budget):
-                budget.charge(len(url))
                 if url in read:
                     continue
                 read.add(url)
@@ -462,8 +466,16 @@ def _text(field: str, value: object, declared: masker.Declared | None) -> str | 
 def _project(listed: list[Any], limit: int) -> tuple[list[Torrent], str | None]:
     """The torrents shown, and the note if they are hidden. Runs in a worker thread: the declaring
     and the masking are CPU work that no other request waits for (#352)."""
-    declared = _declared(listed, MAX_DECLARED)
-    shown = [_torrent(i, declared) for i in listed[:limit] if isinstance(i, dict)]
+    shown_items = [i for i in listed[:limit] if isinstance(i, dict)]
+    # Counted before any masking starts: past it nothing is declared, and every text is hidden.
+    long = sum(
+        len(v)
+        for i in shown_items
+        for v in (i.get("name"), i.get("category"))
+        if isinstance(v, str)
+    )
+    declared = None if long > MAX_TEXT else _declared(listed, MAX_DECLARED)
+    shown = [_torrent(i, declared) for i in shown_items]
     return shown, _OVER.format(cap=f"{MAX_DECLARED:,}") if declared is None else None
 
 
@@ -482,7 +494,7 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
         await client.aclose()
     # The thread runs in a copy of this task's context, so it sees the values held for the call,
     # and a user name it notes is noted in the same set (#300).
-    projected, note = await anyio.to_thread.run_sync(_project, listed, arguments.limit)
+    projected, note = await masking(_project, listed, arguments.limit)
     return Torrents(
         instance=instance,
         total=whole(counted),

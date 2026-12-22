@@ -10,15 +10,19 @@ from collections.abc import Iterator
 from typing import Any
 from urllib.parse import quote
 
+import anyio
+import anyio.to_thread
 import pytest
 from kind_harness import call
 
 from mcparr.kinds import kuma as km
 from mcparr.kinds import qbittorrent as qb
+from mcparr.kinds.common import MASKING, masking
 from mcparr.kinds.kuma import KUMA
 from mcparr.kinds.qbittorrent import QBITTORRENT, Torrents
 from mcparr.safety.masker import Category, Literal
 from mcparr.safety.redact import HeldSecrets, current_held, holding
+from mcparr.safety.urls import MAX_URL
 from safety.test_masker_qbittorrent import (
     _C,
     _N,
@@ -44,9 +48,12 @@ async def test_the_declaring_and_masking_run_in_a_worker_thread_with_the_call_s_
     loop_thread = threading.get_ident()
     seen: list[tuple[int, HeldSecrets | None]] = []
     real = qb._project
+    default = anyio.to_thread.current_default_thread_limiter()
 
     def spy(listed: list[Any], limit: int) -> Any:
         seen.append((threading.get_ident(), current_held()))
+        assert MASKING.borrowed_tokens >= 1
+        assert default.borrowed_tokens == 0
         return real(listed, limit)
 
     monkeypatch.setattr(qb, "_project", spy)
@@ -78,6 +85,7 @@ async def test_uptime_kuma_s_masking_runs_in_a_worker_thread_with_the_held_value
 
     def spy(samples: list[km.Sample]) -> Any:
         seen.append((threading.get_ident(), current_held()))
+        assert MASKING.borrowed_tokens >= 1
         return real(samples)
 
     monkeypatch.setattr(km, "_monitors", spy)
@@ -156,7 +164,7 @@ async def test_the_note_is_in_the_structured_result_and_the_text(
     assert isinstance(output, Torrents)
     note = output.model_dump(mode="json")["note"]
     assert note is not None
-    assert "more than MCParr can mask in one call (over 2 values" in note
+    assert "more than MCParr can mask in one call (over 2 tracker values" in note
     assert "smaller limit or a category" in note
     assert note in output.text()
     assert output.text().splitlines()[1] == note
@@ -231,13 +239,13 @@ def test_a_call_just_under_the_cap_is_masked_within_the_time_a_call_takes(
 
 
 def test_a_large_real_library_is_under_every_cap() -> None:
-    # 500 torrents with 20 tracker URLs each and 2 passkeys of 32 characters in each URL.
+    # 500 torrents with 20 tracker URLs each and 2 passkeys of 64 characters in each URL.
     listed = [
         _torrent(
             f"Show {t}",
             magnet_uri="magnet:?xt=urn:btih:8c21"
             + "".join(
-                "&tr=" + quote(f"https://t{u}.example.org/{t:016d}{u:016d}/{u:015d}z{t:016d}/x", "")
+                "&tr=" + quote(f"https://t{u}.example.org/{t:032d}{u:032d}/{u:031d}z{t:032d}/x", "")
                 for u in range(20)
             ),
         )
@@ -248,7 +256,7 @@ def test_a_large_real_library_is_under_every_cap() -> None:
     assert len(declared.literals) == 20_000
     assert 2 * len(declared.literals) <= qb.MAX_DECLARED
     work = sum(qb._weight(lit.value) for lit in declared.literals)
-    assert work == 640_000
+    assert work == 1_280_000
     assert 1.5 * work <= qb.MAX_MASK_WORK
 
 
@@ -306,3 +314,112 @@ async def test_a_passkey_s_length_is_counted_without_invisible_characters(
     long = f"https://tracker.example.org/{PASSKEY[:8]}%E2%80%8B{PASSKEY[8:]}/announce"
     output = await _torrents([_torrent(f"A {PASSKEY} B", tracker=long)])
     assert output.items[0].name == f"{_N}A [REDACTED] B<</>>"
+
+
+# --- the other limits, each with a test that fails without it ---------------------------------
+
+
+def _named(length: int, count: int, **extra: Any) -> list[dict[str, Any]]:
+    return [_torrent(f"{i:05d}" + "n" * (length - 5), **extra) for i in range(count)]
+
+
+def test_the_text_of_the_names_is_counted_before_any_masking(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def never(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("masking began")
+
+    monkeypatch.setattr(qb, "MAX_TEXT", 1000)
+    monkeypatch.setattr(qb, "_declared", never)
+    over = _named(501, 2)  # 1,002 characters with the categories
+    over = [{**t, "category": ""} for t in over]
+    projected, note = qb._project(over, 50)
+    assert note is not None
+    assert [t.name for t in projected] == [f"{_N}{_HIDDEN}"] * 2
+    # A name that is not shown is not counted, and a category is.
+    monkeypatch.undo()
+    monkeypatch.setattr(qb, "MAX_TEXT", 1000)
+    under = [*_named(500, 2), *_named(100_000, 1)]
+    under = [{**t, "category": ""} for t in under]
+    assert qb._project(under, 2)[1] is None
+    withcat = [{**t, "category": "c"} for t in under[:2]]
+    assert qb._project(withcat, 2)[1] is not None
+
+
+def test_the_names_of_a_large_answer_are_hidden_before_they_are_masked() -> None:
+    # 500 names of 30,000 characters with the values of an answer to mask: the cost of masking each
+    # grows with the values, so it is refused at the names.
+    listed = [_torrent("x" * 30_000, tracker=f"https://h/?token={i:010d}") for i in range(500)]
+    started = time.perf_counter()
+    _, note = qb._project(listed, 500)
+    assert note is not None
+    assert time.perf_counter() - started < 1.0
+
+
+def test_the_real_scan_budget_hides_the_names_of_a_crafted_url() -> None:
+    # No time is asserted: with the budget raised past this URL's cost, it is read whole (about a
+    # second) and no name is hidden.
+    assert qb.MAX_SCAN == 3_000_000_000
+    listed = [_torrent("Other", tracker=f"https://h.example.org/{'a/@' * 6000}"), _torrent("P")]
+    projected, note = qb._project(listed, 50)
+    assert note is not None
+    assert [t.name for t in projected] == [f"{_N}{_HIDDEN}"] * 2
+
+
+def test_a_tracker_parameter_over_the_longest_url_is_refused_before_it_is_decoded() -> None:
+    raw = "%41" * (MAX_URL // 3 + 1)
+    assert len(raw) > MAX_URL
+    listed = [_torrent("Other", magnet_uri=f"magnet:?xt=a&tr={raw}")]
+    projected, note = qb._project(listed, 50)
+    assert note is not None
+    assert projected[0].name == f"{_N}{_HIDDEN}"
+
+
+def test_the_shared_trackers_of_a_large_library_are_declared_and_not_hidden() -> None:
+    # 500 torrents, each with the same 400 tracker URLs, one 32-character passkey in each.
+    trackers = [f"https://t{u}.example.org/{u:032d}/announce" for u in range(400)]
+    magnet = "magnet:?xt=urn:btih:8c21" + "".join(f"&tr={quote(t, safe='')}" for t in trackers)
+    listed = [
+        _torrent(f"Show {t}", magnet_uri=magnet, tracker=trackers[t % 400]) for t in range(500)
+    ]
+    declared = qb._declared(listed, qb.MAX_DECLARED)
+    assert declared is not None
+    assert len(declared.literals) == 400
+
+
+# --- the masking threads --------------------------------------------------------------------------
+
+
+async def test_masking_runs_in_its_own_small_limiter_not_anyio_s_default() -> None:
+    assert MASKING.total_tokens == 2
+    default = anyio.to_thread.current_default_thread_limiter()
+    assert MASKING is not default
+    inside: list[tuple[int, int]] = []
+
+    def work() -> None:
+        inside.append((MASKING.borrowed_tokens, default.borrowed_tokens))
+
+    await masking(work)
+    assert inside == [(1, 0)]
+
+
+async def test_a_call_past_the_limiter_waits_for_its_turn_and_can_be_cancelled() -> None:
+    ran: list[int] = []
+    holders = [object(), object()]
+    for holder in holders:
+        await MASKING.acquire_on_behalf_of(holder)
+    try:
+        with anyio.move_on_after(0.05) as scope:
+            await masking(lambda: ran.append(1))
+        assert scope.cancelled_caught
+        assert ran == []
+        async with anyio.create_task_group() as group:
+            group.start_soon(masking, lambda: ran.append(2))
+            await anyio.sleep(0.05)
+            assert ran == []
+            MASKING.release_on_behalf_of(holders.pop())
+        assert ran == [2]
+    finally:
+        for holder in holders:
+            MASKING.release_on_behalf_of(holder)
+    assert MASKING.borrowed_tokens == 0
