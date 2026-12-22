@@ -94,9 +94,10 @@ does for Kuma, and lists each difference from main with its reason.
 Read this before writing the code, and go through it again before the PR leaves draft. Each point is a
 mistake that has blocked more than one PR here.
 
-1. **Compare with main, not only with the goal.** Run `uv run python scripts/compare_masking.py` before
-   and after the change and read all of its report. Fix what is worse, or explain it in the PR; look in
-   "still shows" for relatives of what you fix, and add a missing input to `tests/safety/shapes.py`.
+1. **Compare with main, not only with the goal.** Run `uv run python scripts/compare_masking.py`
+   before and after the change and read all of its report. Fix what is worse, or explain it in the
+   PR; look in "still shows" for relatives of what you fix, and add a missing input to
+   `tests/safety/shapes.py`.
 2. **Two of a kind means change the approach.** When a second input of the same kind gets past a fix,
    stop adding patterns, limits or cases. Find a form in which the rule holds for every input: a parser,
    a union with the older output, a clock.
