@@ -942,7 +942,6 @@ RECYCLARR: Final = ServiceKind(
             ValueKind.EMAIL,
             ValueKind.USER_NAME,
             ValueKind.FILE_PATH,
-            ValueKind.TRACKER_NAME,
         }
     ),
     schema=SCHEMA,

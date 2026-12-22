@@ -715,10 +715,7 @@ DOCKER: Final = ServiceKind(
             ValueKind.ADDRESS,
             ValueKind.EMAIL,
             ValueKind.USER_NAME,
-            ValueKind.IRC_NICK,
             ValueKind.FILE_PATH,
-            ValueKind.TRACKER_NAME,
-            ValueKind.DISPLAY_NAME,
         }
     ),
     schema=SCHEMA,

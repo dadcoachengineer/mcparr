@@ -4,6 +4,12 @@ A setting is for one service and one kind of value, and says ``show`` or ``mask`
 entry follows its default, which comes from its rating (AGENTS.md, Sensitive fields): identifying
 kinds are masked, descriptive ones are shown. A credential can never be shown.
 
+A kind is listed for a service if its results can hold it and the masker can find it there: by its
+shape in any free text (``address``, ``email``, and ``file_path`` as step 4b does it), because
+MCParr holds it (``user_name``), or because the adapter returns it in a field it can declare
+(``tracker_name``, ``display_name``, ``irc_nick``, and ``file_path`` where a path is a field). A
+kind nothing can find in a service's text is not listed, as a setting for it would do nothing.
+
 This module resolves ``config.yaml``'s ``masking`` section to a :class:`MaskPolicy`. It never
 raises on what a person wrote there: an entry that cannot be read fails to the strict side (the
 kind is masked, or the entry is ignored), and each kind of problem is one line in the application

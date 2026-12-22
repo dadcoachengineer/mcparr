@@ -408,14 +408,14 @@ def test_the_kinds_only_some_services_have() -> None:
         v: {n for n, k in KINDS.items() if v in k.values}
         for v in (V.IRC_NICK, V.DISPLAY_NAME, V.FILE_PATH, V.TRACKER_NAME)
     }
-    assert having[V.IRC_NICK] == {"autobrr", "docker"}
-    assert having[V.DISPLAY_NAME] == {"plex", "tautulli", "seerr", "docker"}
+    assert having[V.IRC_NICK] == {"autobrr"}
+    assert having[V.DISPLAY_NAME] == {"plex", "tautulli", "seerr"}
     assert having[V.FILE_PATH] == {
         "sonarr", "radarr", "prowlarr", "bazarr", "tdarr", "calibreweb", "docker", "kometa",
         "recyclarr", "openaudible",
     }  # fmt: skip
     assert having[V.TRACKER_NAME] == {
-        "sonarr", "radarr", "prowlarr", "qbittorrent", "autobrr", "kometa", "recyclarr", "docker",
+        "sonarr", "radarr", "prowlarr", "qbittorrent", "autobrr",
     }  # fmt: skip
 
 
@@ -442,6 +442,9 @@ def test_the_table_in_the_docs_is_the_values_each_kind_declares() -> None:
         if set(cells[0]) <= {"-"}:
             continue
         found = {V(w.strip("` ")) for w in cells[1].split(",") if w.strip("` ") in set(V)}
+        for kind in found & {V.TRACKER_NAME, V.DISPLAY_NAME, V.IRC_NICK}:
+            # These are found only in a field the adapter declares, and the row names it.
+            assert "field" in cells[2], (cells[0], kind)
         for name in cells[0].split(", "):
             documented[DOC_NAMES[name]] = found
         if cells[1] == "no kinds at all":
