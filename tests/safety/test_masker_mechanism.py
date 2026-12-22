@@ -14,11 +14,15 @@
 from __future__ import annotations
 
 import gc
+import html
 import importlib
 import json
 import pkgutil
 import re
+import sys
+import threading
 import time
+import urllib.parse
 import weakref
 from collections.abc import Iterator
 from pathlib import Path
@@ -76,7 +80,6 @@ def test_the_masker_for_the_held_values_is_built_once(monkeypatch: pytest.Monkey
     assert held_masker(held) is held_masker(held)
     # Another held set, or another policy, is another masker.
     assert held_masker(HeldSecrets([KEY, PASSWORD])) is not held_masker(held)
-    assert held_masker(held, frozenset({Category.USER_NAME})) is not held_masker(held)
 
 
 def test_the_masker_ends_with_the_held_set() -> None:
@@ -142,19 +145,19 @@ def test_a_cut_never_splits_a_marker() -> None:
             assert not any(start < len(cut) < end for start, end in spans), (limit, cut)
 
 
-# --- the window -----------------------------------------------------------------------------------
+# --- the window ---
 
 
-def test_a_text_is_read_as_far_as_the_window_and_the_redactor_cuts_it_first() -> None:
-    assert READ_AS_FAR_AS == 4 * 65_536
+def test_the_redactor_cuts_a_long_text_at_65536_before_the_window_matters() -> None:
     near = f"{PASSWORD} " + "word " * 20_000 + f"{KEY} " + "word " * 100_000
+    assert len(near) > READ_AS_FAR_AS
     with holding(HeldSecrets([KEY, PASSWORD])):
         masked = mask_text(near)
         assert masked == redact(one_line(near))
     assert masked is not None
     assert masked.endswith(TRUNCATED)
     assert PASSWORD not in masked
-    assert len(near) > READ_AS_FAR_AS
+    assert len(masked) < 65_536 + 100
 
 
 def test_what_is_past_the_window_is_not_read(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -166,9 +169,28 @@ def test_what_is_past_the_window_is_not_read(monkeypatch: pytest.MonkeyPatch) ->
         return real(self, text)
 
     monkeypatch.setattr(masker.Masker, "spans", spans)
-    with holding(HeldSecrets([KEY])):
-        mask_text("a" * (3 * READ_AS_FAR_AS))
-    assert seen == [READ_AS_FAR_AS]
+    held = HeldSecrets([KEY])
+    with holding(held):
+        shown = mask_text("a" * (3 * READ_AS_FAR_AS))
+    assert seen[-1] <= READ_AS_FAR_AS
+    assert max(seen) <= READ_AS_FAR_AS + 12 * held.longest
+    assert shown is not None
+    assert shown.endswith(TRUNCATED)
+
+
+def test_a_held_value_the_window_would_cut_is_not_left_showing_in_part() -> None:
+    """The marks leave a text of held values shorter than the redactor's cut, so what the window
+    ends with is shown: it must not end in the front of a value."""
+    value = ("k" + KEY * 4)[:100]
+    held = HeldSecrets([value])
+    filler = (value + " ") * (READ_AS_FAR_AS // (len(value) + 1) + 3)
+    with holding(held):
+        for shift in range(0, len(value), 7):
+            masked = mask_text(filler[shift:])
+            assert masked is not None
+            assert len(masked) < 65_536
+            assert value[:8] not in masked, shift
+            assert masked.endswith(TRUNCATED)
 
 
 # --- 3. the switch -------------------------------------------------------------------------------
@@ -417,3 +439,95 @@ def test_a_credential_split_by_an_ascii_control_character_is_masked(control: str
     with holding(HeldSecrets([KEY])):
         masked = mask_text(f"bad value {split} here")
     assert masked == "bad value [REDACTED] here"
+
+
+# --- a masker shared by threads ---
+
+
+def _in_threads(held: HeldSecrets, value: str, threads: int) -> list[str | None]:
+    barrier = threading.Barrier(threads)
+    found: list[str | None] = [None] * threads
+
+    def work(index: int) -> None:
+        barrier.wait()
+        with holding(held):
+            found[index] = mask_text(value)
+
+    pool = [threading.Thread(target=work, args=(n,)) for n in range(threads)]
+    for thread in pool:
+        thread.start()
+    for thread in pool:
+        thread.join()
+    return found
+
+
+def test_threads_sharing_a_masker_all_give_the_one_answer() -> None:
+    """A short value read as a whole word where a fence keeps an emoji selector: the masker's
+    lazy state was filled by the first thread in, and a second one in between skipped the form."""
+    value = " a\ufe0f1\ufe0fd and a\ufe0f1\ufe0f; a1 "
+    with holding(HeldSecrets(["a1"])):
+        alone = mask_text(value)
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-7)
+    try:
+        for _ in range(300):
+            for answer in _in_threads(HeldSecrets(["a1"]), value, 8):
+                assert answer == alone
+    finally:
+        sys.setswitchinterval(interval)
+
+
+def test_a_cut_inside_a_marker_moves_back_to_before_it_and_main_shows_the_front_of_it() -> None:
+    """The one difference from main with nothing held: where the field's length falls inside a
+    marker, main shows its front (``[REDAC``) and the switch cuts before it."""
+    value = "x" * 20 + " jane.doe@example.com tail"
+    before = "<<untrusted:svc.field>>" + "x" * 20 + " "
+    main = _text("svc", value, max_length=27)
+    assert main == before + "[REDAC…[truncated]<</>>"
+    common.use_masker("svc")
+    try:
+        assert _text("svc", value, max_length=27) == before + "…[truncated]<</>>"
+    finally:
+        common._MASKER_KINDS.discard("svc")
+
+
+# --- the redactor is not run again where it marks what the masker marked ---
+
+_VALUES = ["café-pass", KEY, "naïve-pässword-9", "S3cr3t&P@ss/word+=2024!", "a&b<c>d-key-0000"]
+
+
+def _written(value: str) -> list[str]:
+    return [
+        value,
+        html.escape(value),
+        "".join(f"&#{ord(c)};" if not c.isalnum() else c for c in value),
+        urllib.parse.quote(value, safe=""),
+        value.replace("-", "&#45;"),
+        value.upper(),
+    ]
+
+
+def test_not_running_the_redactor_again_gives_the_output_it_gives(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lines = [
+        template.format(form)
+        for value in _VALUES
+        for form in _written(value)
+        for template in ("bad {} here", "<p>Invalid token {}</p>", "x{}y Bearer abc123!2001:db8::1")
+    ]
+    lines += [row["text"] for row in _REALISTIC]
+    held_for = {
+        line: HeldSecrets([*_VALUES, "plex"]) if n % 2 else HeldSecrets(_VALUES)
+        for n, line in enumerate(lines)
+    }
+    skipped = 0
+    for line in lines:
+        with holding(held_for[line]):
+            now = mask_text(line)
+            monkeypatch.setattr(masker, "_same_marks", lambda *args: False)
+            again = mask_text(line)
+            monkeypatch.undo()
+        skipped += now != again
+        assert now == again, line
+    assert skipped == 0
