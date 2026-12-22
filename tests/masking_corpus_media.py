@@ -180,20 +180,26 @@ _LIBRARIES = (
     "L" * 150,
 )
 
-# Kometa's problem messages, from its summary rows (one record each, so one line): the texts its
-# documentation shows for a failed connection, a missing item and a bad setting, with the
-# addresses and headers a request's error carries.
+# Kometa's problem messages, from its summary rows (one record each, so one line): the texts of
+# its public source (modules/plex.py, MIT) for a failed connection and a missing library, with the
+# addresses and headers a request's error carries. Kometa itself writes `(redacted)` for the
+# secrets it knows and `HTTPConnectionPool(redacted)`.
 _KOMETA = (
     "Plex Error: no items found",
     "Convert Warning: No TVDb ID Found for Old Show",
     "Config Error: something critical",
     "Some warning",
     "Overlay Error: not counted",
-    "Plex Error: Plex Url or Token Invalid: HTTPConnectionPool(host='192.0.2.10', port=32400): "
-    "Max retries exceeded with url: /library/sections (Caused by NewConnectionError)",
-    "Plex Error: Plex Url or Token Invalid: HTTPSConnectionPool(host='plex.example.net', "
-    "port=443): Read timed out.",
-    "Plex Error: Plex Url or Token Invalid: http://192.0.2.10:32400/?X-Plex-Token=" + PLEX_TOKEN,
+    "Plex Error: Plex URL is probably invalid",
+    "Plex Error: Plex token is invalid",
+    "Plex Error: Plex connection attempt returned 'Unauthorized'",
+    "Plex Error: Plex did not respond within the 60-second timeout.",
+    "Plex Error: Plex Token is read only. Please get a new token",
+    "Plex Error: Unable to reach plex.tv to sync playlist for user alice: "
+    "HTTPSConnectionPool(host='plex.tv', port=443): Max retries exceeded with url: /api/v2/user",
+    "Plex Error: HTTPConnectionPool(redacted): Max retries exceeded with url: "
+    "/library/sections?X-Plex-Token=(redacted) (Caused by NewConnectionError)",
+    "Plex Error: Plex URL is probably invalid: http://192.0.2.10:32400/?X-Plex-Token=" + PLEX_TOKEN,
     "Plex Error: 401 Unauthorized: http://192.0.2.10:32400/library/sections?X-Plex-Token="
     + PLEX_TOKEN,
     "Plex Media Server on nas.example.net: X-Plex-Token:abc123",
@@ -211,8 +217,8 @@ _KOMETA = (
     "Cookie:SID=fake-session-0000 rejected by 198.51.100.4",
     "Cookie: SID=fake-session-0000; other=1",
     "Plex Error: Collection Movies not found in library Movies",
-    "Plex Error: Library: plex not found",
-    "Plex Error: Library: Movies not found, options are: TV Shows, Movies",
+    "Plex Error: Plex Library 'plex' not found. Options: TV Shows, Movies",
+    "Plex Error: Plex Library 'Movies' not found. Options: TV Shows, Movies",
     "Convert Warning: No TMDb ID Found for movies/Example Film (2020)/Example Film (2020).mkv",
     "Convert Warning: /data/media/movies/Example Film (2020) not found",
     "Convert Warning: D:\\Media\\Movies\\Example Film not found",

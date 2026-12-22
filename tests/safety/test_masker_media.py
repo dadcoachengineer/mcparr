@@ -1,7 +1,7 @@
 # ruff: noqa: E501  (the table holds texts as the apps write them, one row each)
 """Plex, Tautulli, Seerr, Maintainerr and Kometa on the shared masker (#333, step 3, PR 4).
 
-1. Realistic text is as main (``2871863``) gave it: ``masking_corpus_media`` holds 632 texts a
+1. Realistic text is as main (``2871863``) gave it: ``masking_corpus_media`` holds 637 texts a
    tool of these services passes to ``text()``, under four sets of held values and three hash
    seeds. Each text that now reads otherwise is in a table below with what it reads and why, and
    every difference hides more than main did. The kinds of difference are the ones the working
@@ -112,18 +112,6 @@ SHORT: Table = {
     "Leaving soon: Movies": ("Leaving soon: [REDACTED]", (CASE,)),
     "Movies not watched since 2020": ("[REDACTED] not watched since 2020", (CASE,)),
     "Plex Error: no items found": ("[REDACTED] Error: no items found", (CASE,)),
-    "Plex Error: Plex Url or Token Invalid: HTTPConnectionPool(host='192.0.2.10', port=32400): Max retries exceeded with url: /library/sections (Caused by NewConnectionError)": (
-        "[REDACTED] Error: [REDACTED] Url or Token Invalid: HTTPConnectionPool(host='[REDACTED-IP]', port=32400): Max retries exceeded with url: /library/sections (Caused by NewConnectionError)",
-        (CASE,),
-    ),
-    "Plex Error: Plex Url or Token Invalid: HTTPSConnectionPool(host='plex.example.net', port=443): Read timed out.": (
-        "[REDACTED] Error: [REDACTED] Url or Token Invalid: HTTPSConnectionPool(host='[REDACTED].example.net', port=443): Read timed out.",
-        (CASE,),
-    ),
-    "Plex Error: Plex Url or Token Invalid: http://192.0.2.10:32400/?X-Plex-Token=fakePlexToken0000abcd": (
-        "[REDACTED] Error: [REDACTED] Url or Token Invalid: http://[REDACTED-IP]:32400/?X-[REDACTED]-Token=[REDACTED]",
-        (CASE,),
-    ),
     "Plex Error: 401 Unauthorized: http://192.0.2.10:32400/library/sections?X-Plex-Token=fakePlexToken0000abcd": (
         "[REDACTED] Error: 401 Unauthorized: http://[REDACTED-IP]:32400/library/sections?X-[REDACTED]-Token=[REDACTED]",
         (CASE,),
@@ -146,14 +134,6 @@ SHORT: Table = {
     ),
     "Plex Error: Collection Movies not found in library Movies": (
         "[REDACTED] Error: Collection [REDACTED] not found in library [REDACTED]",
-        (CASE,),
-    ),
-    "Plex Error: Library: plex not found": (
-        "[REDACTED] Error: Library: [REDACTED] not found",
-        (CASE,),
-    ),
-    "Plex Error: Library: Movies not found, options are: TV Shows, Movies": (
-        "[REDACTED] Error: Library: [REDACTED] not found, options are: TV Shows, [REDACTED]",
         (CASE,),
     ),
     "Convert Warning: D:\\Media\\Movies\\Example Film not found": (
@@ -190,6 +170,43 @@ SHORT: Table = {
         "[REDACTED] Error: [REDACTED] library is empty",
         (CASE,),
     ),
+    "Plex Error: Plex URL is probably invalid": (
+        "[REDACTED] Error: [REDACTED] URL is probably invalid",
+        (CASE,),
+    ),
+    "Plex Error: Plex token is invalid": ("[REDACTED] Error: [REDACTED] token is invalid", (CASE,)),
+    "Plex Error: Plex connection attempt returned 'Unauthorized'": (
+        "[REDACTED] Error: [REDACTED] connection attempt returned 'Unauthorized'",
+        (CASE,),
+    ),
+    "Plex Error: Plex did not respond within the 60-second timeout.": (
+        "[REDACTED] Error: [REDACTED] did not respond within the 60-second timeout.",
+        (CASE,),
+    ),
+    "Plex Error: Plex Token is read only. Please get a new token": (
+        "[REDACTED] Error: [REDACTED] Token is read only. Please get a new token",
+        (CASE,),
+    ),
+    "Plex Error: Unable to reach plex.tv to sync playlist for user alice: HTTPSConnectionPool(host='plex.tv', port=443): Max retries exceeded with url: /api/v2/user": (
+        "[REDACTED] Error: Unable to reach [REDACTED].tv to sync playlist for user alice: HTTPSConnectionPool(host='[REDACTED].tv', port=443): Max retries exceeded with url: /api/v2/user",
+        (CASE,),
+    ),
+    "Plex Error: HTTPConnectionPool(redacted): Max retries exceeded with url: /library/sections?X-Plex-Token=(redacted) (Caused by NewConnectionError)": (
+        "[REDACTED] Error: HTTPConnectionPool(redacted): Max retries exceeded with url: /library/sections?X-[REDACTED]-Token=[REDACTED] (Caused by NewConnectionError)",
+        (CASE,),
+    ),
+    "Plex Error: Plex URL is probably invalid: http://192.0.2.10:32400/?X-Plex-Token=fakePlexToken0000abcd": (
+        "[REDACTED] Error: [REDACTED] URL is probably invalid: http://[REDACTED-IP]:32400/?X-[REDACTED]-Token=[REDACTED]",
+        (CASE,),
+    ),
+    "Plex Error: Plex Library 'plex' not found. Options: TV Shows, Movies": (
+        "[REDACTED] Error: [REDACTED] Library '[REDACTED]' not found. Options: TV Shows, [REDACTED]",
+        (CASE,),
+    ),
+    "Plex Error: Plex Library 'Movies' not found. Options: TV Shows, Movies": (
+        "[REDACTED] Error: [REDACTED] Library '[REDACTED]' not found. Options: TV Shows, [REDACTED]",
+        (CASE,),
+    ),
     "Plex Error: " + "x" * 400: ("[REDACTED] Error: " + "x" * 282 + TRUNCATION_MARKER, (CASE,)),
 }
 USERS: Table = {
@@ -216,10 +233,6 @@ USERS: Table = {
         "Plex Error: Collection [REDACTED] not found in library [REDACTED]",
         (CASE,),
     ),
-    "Plex Error: Library: Movies not found, options are: TV Shows, Movies": (
-        "Plex Error: Library: [REDACTED] not found, options are: TV Shows, [REDACTED]",
-        (CASE,),
-    ),
     "Convert Warning: D:\\Media\\Movies\\Example Film not found": (
         "Convert Warning: D:\\Media\\[REDACTED]\\Example Film not found",
         (CASE,),
@@ -229,11 +242,19 @@ USERS: Table = {
         (CASE,),
     ),
     "Plex Error: fake%2Dpassword%2D0000 refused": ("Plex Error: [REDACTED] refused", (ENCODED,)),
+    "Plex Error: Plex Library 'plex' not found. Options: TV Shows, Movies": (
+        "Plex Error: Plex Library '[REDACTED]' not found. Options: TV Shows, [REDACTED]",
+        (CASE,),
+    ),
+    "Plex Error: Plex Library 'Movies' not found. Options: TV Shows, Movies": (
+        "Plex Error: Plex Library '[REDACTED]' not found. Options: TV Shows, [REDACTED]",
+        (CASE,),
+    ),
 }
 
 TABLES: dict[str, Table] = {"nothing": {}, "keys": KEYS, "short": SHORT, "users": USERS}
 # How many of the corpus's lines (an entry is one field's text) differ from main, per set.
-CHANGED = {"nothing": 0, "keys": 7, "short": 178, "users": 72}
+CHANGED = {"nothing": 0, "keys": 7, "short": 183, "users": 73}
 
 
 @pytest.fixture(scope="module")
@@ -283,7 +304,7 @@ def test_the_snapshot_is_main_s() -> None:
     assert SNAPSHOT["scenarios"] == {
         k: [list(v[0]), list(v[1])] for k, v in corpus.SCENARIOS.items()
     }
-    assert len(SNAPSHOT["entries"]) == 632
+    assert len(SNAPSHOT["entries"]) == 637
     assert {e[0] for e in SNAPSHOT["entries"]} == set(SERVICES)
 
 
