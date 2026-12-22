@@ -560,7 +560,9 @@ async def test_the_output_does_not_depend_on_the_answer_s_order() -> None:
     last = {t.name: t for t in forward.items}[
         f"{_N}x [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED] y<</>>"
     ]
-    assert last.category == f"{_C}[REDACTED]-[REDACTED]-[REDACTED]-[REDACTED]-[REDACTED]<</>>"
+    # One of the names holds a "-", so each "-" of the output may be that one: the redactor's
+    # one run is the part of it that the masker is not sure of, and all of it is hidden.
+    assert last.category == f"{_C}[REDACTED]<</>>"
     assert sorted(forward.items, key=lambda t: t.name or "") == sorted(
         backward.items, key=lambda t: t.name or ""
     )

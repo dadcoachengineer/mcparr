@@ -26,6 +26,7 @@ from mcparr.safety.masker import (
     Category,
     Declared,
     Literal,
+    _laid,
     _not_in,
     _union,
     _written,
@@ -201,10 +202,38 @@ def _glued(rng: random.Random, values: list[str]) -> str:
     return "".join(piece + rng.choice(_GLUE[:8]) for piece in pieces).rstrip("-_./@=")
 
 
+_BITS = [
+    "-", "_", ".", "=", "@", ":", "/", " ", ",", "&", "%", "+", "?", ";",
+    "secret=", "token=", "key=", "password=", "passkey=", "user=", "Bearer ", "secret",
+    "[REDACTED]", "[REDACTED-EMAIL]", "[REDACTED-IP]", "[REDACTED-URL]", "[REDACTED-HOST]",
+    "[REDACTED", "REDACTED]", "ACTED]", "[RED", "-EMAIL]", "EMAIL]", "zqmcparrheldzq", "zq",
+    "ops@mail.example.org", "198.51.100.7", "2001:db8::7", "https://t.example.net/a",
+]  # fmt: skip
+
+
+def _crafted(rng: random.Random, values: list[str]) -> str:
+    """Values, repeated and touching, with literal markers and pieces of them, words that take a
+    value (``key=``), punctuation, addresses and short words, in any order, with nothing
+    between most of them."""
+    parts = []
+    for _ in range(rng.randrange(2, 8)):
+        roll = rng.random()
+        if roll < 0.4:
+            parts.append(rng.choice(values) * rng.choice([1, 1, 2, 3]))
+        elif roll < 0.8:
+            parts.append(rng.choice(_BITS))
+        else:
+            parts.append(_token(rng, rng.randrange(1, 14)))
+    return "".join(parts)
+
+
 def _text(rng: random.Random, values: list[str]) -> str:
     """Pieces joined, most with a value (or a few of it) glued in: before, after, between,
     inside, and in front of more letters and digits."""
-    if rng.random() < 0.4:
+    roll = rng.random()
+    if roll < 0.35:
+        return _crafted(rng, values)
+    if roll < 0.55:
         return _glued(rng, values)
     parts = []
     for _ in range(rng.randrange(1, 5)):
@@ -232,7 +261,7 @@ def _text(rng: random.Random, values: list[str]) -> str:
     return text
 
 
-SEEDS = 600
+SEEDS = 1500
 
 
 def shows_more_than_redact(seed: int, held_share: float) -> tuple[list[int], bool]:
@@ -251,7 +280,15 @@ def shows_more_than_redact(seed: int, held_share: float) -> tuple[list[int], boo
     if masked is None:  # the whole text is masked, which hides all the redactor does
         return [], True
     found = shows_what_redact_hides(strip_invisible(line), strip_invisible(masked), redacted)
+    # What the masker shows, with its markers taken out, is some of what the redactor shows.
+    if not _subsequence(_MARKS.sub("", strip_invisible(masked)), _MARKS.sub("", redacted)):
+        found = [*found, -1]
     return found, False
+
+
+def _subsequence(part: str, whole: str) -> bool:
+    chars = iter(whole)
+    return all(char in chars for char in part)
 
 
 @pytest.mark.parametrize("held_share", [0.0, 0.5])
@@ -267,7 +304,7 @@ def test_the_masker_never_shows_what_the_redactor_hides_by_itself(held_share: fl
 # Each row is a text the masker once showed more of than the redactor does: the value or values
 # declared, the text, and what the masker gives.
 PASSKEY = "0123456789abcdef"
-ROWS = [
+ROWS: list[tuple[list[str], str, str | None]] = [
     (
         ["0123456789abcdef"],
         "to ops@mail.example.org-" + "0123456789abcdef" * 4 + "V7EKgtdvuMD6_Xk9Qw8Rt2L failed",
@@ -322,14 +359,27 @@ ROWS = [
 ]
 
 
+# Texts an output could be laid over in more than one way: the masker's hidden runs count as
+# hidden only where every way hides them, and the redactor's where any way does.
+CREDENTIAL = "LKoPhuL2OapnQXRSVDbmEXkCLXcMOzs9"
+LAID = [
+    ([CREDENTIAL], CREDENTIAL + "-[REDACTED-EMAIL]", None),
+    ([CREDENTIAL], CREDENTIAL + "secret=secret=B", "[REDACTED]"),
+    (["fake-HHj5U"], "198.51.100.189-fake-HHj5Ufake-HHj5U", "[REDACTED-IP][REDACTED]"),
+]
+ROWS += LAID
+
+
 @pytest.mark.parametrize(("values", "text", "expected"), ROWS)
 def test_a_text_the_masker_showed_more_of_than_the_redactor_is_masked_as_it_is(
     values: list[str], text: str, expected: str
 ) -> None:
     masked = mask(text, Declared(tuple(Literal(v, C) for v in values)))
     assert masked == expected
-    assert masked is not None
-    assert shows_what_redact_hides(text, masked, redact(text)) == []
+    if masked is not None:
+        assert shows_what_redact_hides(text, masked, redact(text)) == []
+    # Nothing of the text that follows an address or a value the redactor hides is shown.
+    assert masked is None or "_Xk9" not in masked
 
 
 def test_nothing_shows_after_the_address_of_the_review_s_example() -> None:
@@ -396,6 +446,14 @@ ZW, VS = "\u200b", "\ufe0f"
         ("ab1", f"ab{ZW}1c", "ab1c"),
         ("ab1", f"ab{ZW}1{ZW}{VS}c", f"[REDACTED]{VS}c"),
         ("ab1", f"ab{ZW}1{ZW}c", "ab1c"),
+        # A digit is a neighbour as a letter is, and either selector is kept (U+FE0E and U+FE0F).
+        ("ab1", f"5ab{ZW}1 {VS}", f"5ab1 {VS}"),
+        ("ab1", f"ab{ZW}15 {VS}", f"ab15 {VS}"),
+        ("ab1", f"5ab{ZW}1 \ufe0e", "5ab1 \ufe0e"),
+        ("ab1", f"ab{ZW}15 \ufe0e", "ab15 \ufe0e"),
+        ("ab1", f"ab{ZW}1\ufe0ea", "[REDACTED]\ufe0ea"),
+        ("ab1", f"a{ZW}b1\ufe0ea", "[REDACTED]\ufe0ea"),
+        ("ab1", f"\ufe0ea{ZW}b1", "\ufe0e[REDACTED]"),
         ("ab1", f"1ab{ZW}1", "1ab1"),
         # A letter behind a character a fence removes is a neighbour as the text is shown.
         ("ab1", f"a{ZW}b1{ZW}c{VS}", f"ab1c{VS}"),
@@ -538,3 +596,22 @@ def test_runs_are_joined_and_taken_from_each_other() -> None:
     assert _not_in([(0, 10)], [(2, 4), (6, 8)]) == [(0, 2), (4, 6), (8, 10)]
     assert _not_in([(0, 3), (5, 9)], [(1, 6)]) == [(0, 1), (6, 9)]
     assert _not_in([(2, 4)], [(0, 9)]) == []
+
+
+def test_markers_side_by_side_hide_a_character_each_where_the_next_piece_is_placed() -> None:
+    # The two markers hide at least two characters, so the "y" at 2 is not where the piece
+    # after them stands: the one at 4 is.
+    assert hidden("x1y2y33", f"x{REDACTED}{REDACTED_IP}y{REDACTED}3") == [(1, 4), (5, 6)]
+    assert hidden("x12y3y44", f"x{REDACTED}{REDACTED_IP}y{REDACTED}4") == [(1, 5), (4, 7)]
+
+
+def test_a_piece_in_the_text_twice_makes_the_certain_runs_narrow_and_the_possible_ones_wide() -> (
+    None
+):
+    text, shown = "a1x2x3z", f"a{REDACTED}x{REDACTED}z"
+    # The "x" may be either: only what is hidden whichever it is, is certain.
+    assert _laid(text, shown, certain=True) == [(1, 2, (REDACTED,)), (5, 6, (REDACTED,))]
+    assert _laid(text, shown) == [(1, 4, (REDACTED,)), (3, 6, (REDACTED,))]
+    # A run that no way hides all of is left out.
+    assert _laid("axxxz", f"ax{REDACTED}xz", certain=True) == [(2, 3, (REDACTED,))]
+    assert _laid("axbxz", f"a{REDACTED}xz", certain=True) == [(1, 3, (REDACTED,))]

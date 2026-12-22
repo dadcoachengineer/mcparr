@@ -69,7 +69,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Final, NamedTuple
 
-from mcparr.safety.fence import one_line, removes, strip_invisible_map
+from mcparr.safety.fence import one_line, removes, strip_invisible, strip_invisible_map
 from mcparr.safety.redact import (
     HELD_MARK,
     REDACTED,
@@ -438,6 +438,13 @@ def _views(text: str) -> Iterator[_Read]:
 _PAST_ASCII: Final = re.compile(r"%[89A-Fa-f][0-9A-Fa-f]")
 
 
+def _splits_an_escape(text: str) -> bool:
+    """Whether a character read as not there stands inside what may be an escape: after the
+    "%", "&" or "\\" that starts one and the letters, digits and "#" that follow it."""
+    gone = "".join(sorted(c for c in set(text) if ignorable(c)))
+    return bool(gone) and re.search(rf"[%&\\][A-Za-z0-9#]*[{re.escape(gone)}]", text) is not None
+
+
 def _all_views(text: str) -> Iterator[_Read]:
     plain = _View(text)
     # As the redactor looks for a held value: in the text, and in the text with only the
@@ -449,7 +456,8 @@ def _all_views(text: str) -> Iterator[_Read]:
     # there taken out first, so one of them inside an escape ("%2", U+FE0F, "D") does not keep it
     # from being read (#350).
     bases = [plain]
-    if (bare := _without(plain, ignorable)) is not None:
+    bare = _without(plain, ignorable)
+    if bare is not None and _splits_an_escape(text):
         bases.append(bare)
     views = list(bases)
     for base in bases:
@@ -471,7 +479,8 @@ def _all_views(text: str) -> Iterator[_Read]:
         folded = _folded(view)
         read = folded or view
         yield _Read(read, False, True)
-        if (stripped := _without(read, ignorable)) is not None:
+        stripped = bare if read is plain else _without(read, ignorable)
+        if stripped is not None:
             yield _Read(stripped, False, True)
 
 
@@ -745,14 +754,16 @@ type _Runs = list[tuple[int, int]]
 type _Hidden = list[tuple[int, int, tuple[str, ...]]]
 
 
-def _laid(text: str, shown: str) -> _Hidden | None:
-    """The runs of ``text`` that ``shown``, a redactor's output for it, may hide. ``shown`` is
-    ``text`` with runs replaced by markers: the text between two markers is as it was, so the
-    runs lie between the places each piece can stand. Where a piece could stand in two places
-    (it is in the text twice), a run is as wide as any one of them makes it, so the result hides
-    at least what ``shown`` does. A text the redactor cut (it ends in the note of that) is read
-    as far as it goes: what is past the cut, which no fence shows, is in no run. None where
-    ``shown`` is no such text."""
+def _laid(text: str, shown: str, *, certain: bool = False) -> _Hidden | None:
+    """The runs of ``text`` that ``shown``, an output for it, may hide. ``shown`` is ``text``
+    with runs replaced by markers: the text between two markers is as it was, so the runs lie
+    between the places each piece can stand. Where a piece could stand in more than one place
+    (it is in the text twice) the output can be laid over the text in more than one way: the
+    runs are as wide as any way makes them, so the result hides at least what ``shown`` does; or,
+    with ``certain``, as narrow as every way makes them (a run may be empty, and is left out), so
+    the result is what ``shown`` hides however it is laid. A text the redactor cut (it ends in
+    the note of that) is read as far as it goes: what is past the cut, which no fence shows, is
+    in no run. None where ``shown`` is no such text."""
     cut = shown.endswith(TRUNCATED)
     body = shown.removesuffix(TRUNCATED)
     pieces = _MARKER.split(body)
@@ -788,7 +799,15 @@ def _laid(text: str, shown: str) -> _Hidden | None:
         at = text.rfind(piece := groups[index][1], 0, late[-1][0] - groups[index + 1][0])
         late.append((at, at + len(piece)))
     late.reverse()
-    return [(early[i][1], late[i][0], groups[i + 1][2]) for i in range(len(groups) - 1)]
+    late.insert(0, early[0])
+    found: _Hidden = []
+    for i in range(len(groups) - 1):
+        # The piece before the run ends at the latest at late[i], and the one after it starts
+        # at the earliest at early[i + 1]: that much is hidden however it is laid.
+        start, end = (late[i][1], early[i + 1][0]) if certain else (early[i][1], late[i + 1][0])
+        if start < end:
+            found.append((start, end, groups[i + 1][2]))
+    return found
 
 
 def hidden(text: str, shown: str) -> _Runs | None:
@@ -855,14 +874,23 @@ def _written(text: str, found: _Hidden) -> str:
 def _as_much_as_redact(line: str, masked: str) -> str | None:
     """``masked``, the line with its values masked and then its shapes, or, where
     :func:`~mcparr.safety.redact.redact` on the line by itself (with what the call holds, and no
-    declared value) hides a character that ``masked`` shows, both outputs' hidden runs
-    written as one marker each: the masker never shows what the redactor hides (#353). None where
-    the whole text is to be masked: where an output cannot be laid over the line."""
-    bare = strip_invisible_map(line)
-    text = line if bare is None else bare[0]
-    if (other := _laid(text, redact(line))) is None or (own := _laid(text, masked)) is None:
+    declared value) hides a character that ``masked`` shows, both outputs' hidden runs written
+    as one marker each: the masker never shows what the redactor hides (#353). An output can be
+    laid over the line in more than one way when a piece of it is in the line twice: what the
+    masker hid is what it hid in every way, and what the redactor hid is what it hid in any way,
+    and ``masked`` is kept only if the second is within the first. None where the whole text is
+    to be masked: where an output cannot be laid over the line, or the line holds a marker of
+    its own, which no layout tells from a hidden run."""
+    text = strip_invisible(line)
+    shown = redact(line)
+    if shown == masked:
+        return masked
+    if "[REDACTED" in text:
         return None
-    if not _not_in(_union((s, e) for s, e, _ in other), _union((s, e) for s, e, _ in own)):
+    if (other := _laid(text, shown)) is None or (own := _laid(text, masked)) is None:
+        return None
+    sure = _laid(text, masked, certain=True) or []
+    if not _not_in(_union((s, e) for s, e, _ in other), _union((s, e) for s, e, _ in sure)):
         return masked
     return _written(text, [*other, *own])
 
