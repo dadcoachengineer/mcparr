@@ -252,6 +252,16 @@ Each must be proven by a test.
   a part of one (#167), at a cut too (#134). A result that is no longer valid once cleaned is not
   returned.
   Errors carry the service, instance and HTTP status, never the URL.
+  **Numbered markers (#333).** In a result or an error sent over HTTP by a kind on the shared masker,
+  an address, host name, email or user name reads `[REDACTED-IP-1]`, `[REDACTED-HOST-1]`,
+  `[REDACTED-EMAIL-1]` or `[REDACTED-USER-1]`: one number for each value, the same in the structured
+  data, the text and every call until MCParr restarts, and no way back to the value. A credential
+  keeps `[REDACTED]`, also a user name that is held as one. At most 16 values of a kind are
+  numbered in a call; a later one keeps the marker it has without numbers. Text from outside that is
+  written like a numbered marker is made to read as text (its brackets become parentheses). Over
+  stdio, in the log, in Activity and in the log export a marker has no number. The table behind
+  the numbers is in memory, keeps at most 4,096 values of a kind, and forgets a value that a
+  credential comes to equal.
 - R5. **Untrusted text is data.** Every free-text value from a service (titles, release names, torrent
   names, announces, log lines) is fenced as `<<untrusted:SERVICE.FIELD>>…<</>>`, its own angle brackets
   escaped, control, zero-width and bidi characters stripped, and its length capped.

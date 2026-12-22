@@ -14,6 +14,7 @@ handshake-era clients as a notification on their session, and to 2026-07-28 clie
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import logging
@@ -48,6 +49,7 @@ from mcparr.logins import LoginLocks, login_gate
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import USER_NAME_PARTS, Runtime, UnsavedValues
+from mcparr.safety import markers
 from mcparr.safety.fence import clean_text
 from mcparr.safety.redact import (
     REDACTED,
@@ -464,14 +466,46 @@ def _fit(output: ToolOutput) -> tuple[ToolOutput, dict[str, Any], int] | None:
     return best
 
 
-def _error_result(message: str, held: HeldSecrets | None = None) -> types.CallToolResult:
+def _error_result(
+    message: str, held: HeldSecrets | None = None, service: str = ""
+) -> types.CallToolResult:
     """An error result of ``message``, redacted; with ``held``, its values removed first, bounded
-    from the message to the text returned (#134)."""
+    from the message to the text returned (#134). Where the call is numbered, an address or an
+    email in it is too, with the numbers of the call's results (#333)."""
     if held is None:
         shown = redact(message)
     else:
         shown = bounded(held, lambda using: redact(using.scrub(message)), REDACTED)
+    shown = markers.mark_runs(message, shown, None, service, lines=True)
     return types.CallToolResult(content=[types.TextContent(type="text", text=shown)], is_error=True)
+
+
+def _numbered(
+    call: markers.Call, result: types.CallToolResult, size: int
+) -> tuple[types.CallToolResult, int]:
+    """``result`` with its markers numbered (see :mod:`mcparr.safety.markers`), and its size as
+    the client gets it. The structured content is read first, then each text, so the numbers
+    follow the result's own order. A failure here gives the markers the call wrote, never
+    a sentinel and never a failed call."""
+    try:
+        finish = markers.Finisher(call)
+        structured = (
+            finish.tree(result.structured_content)
+            if result.structured_content is not None
+            else None
+        )
+        content = [
+            types.TextContent(type="text", text=finish.rewrite(block.text))
+            if isinstance(block, types.TextContent)
+            else block
+            for block in result.content
+        ]
+        numbered = result.model_copy(update={"content": content, "structured_content": structured})
+        return numbered, len(json.dumps(structured)) if structured is not None else size
+    except Exception:  # noqa: BLE001 - numbers are an addition: the result is returned without
+        _log.exception("numbering a result failed; its markers are returned as they were")
+        plain = markers.plain_result(call, result)
+        return plain, size
 
 
 class McpService:
@@ -500,6 +534,8 @@ class McpService:
         self._db = db
         self._health = health
         self._transport = transport
+        # What each number of a numbered marker stands for, in memory, for this process (#333).
+        self.markers = markers.Table()
         # Shared with the interface's Test in a process that serves both (cli.web_state).
         self.login_locks = LoginLocks()
         self.registry = build_registry(
@@ -646,8 +682,11 @@ class McpService:
                 )
 
     def _hold_for_log(self) -> None:
-        """This process's log removes the running configuration's values from now on (#134)."""
-        hold_for_process(self._held)
+        """This process's log removes the running configuration's values from now on (#134), and
+        the table of numbered markers forgets each value that a credential now equals (#333)."""
+        held = self._held
+        hold_for_process(held)
+        self.markers.drop_equal(markers.credentials_of(held))
 
     def hold_tested(self, instance: str, values: Iterable[str]) -> None:
         """Hold the values the interface's Test uses for ``instance``, saved or not, after the
@@ -731,11 +770,20 @@ class McpService:
         result_bytes = 0
         used: set[tuple[str, str]] = set()
         try:
-            if spec is None:
-                outcome = "refused"
-                result = _error_result(f"no tool named {tool!r} is offered", self._held)
-            else:
-                result, outcome, result_bytes = await self._run(spec, arguments, used)
+            # Numbered markers are for a result a client reads over HTTP: a stdio process has
+            # numbers of its own, which no page of the server could look up (#333).
+            with (
+                markers.numbering(self.markers)
+                if isinstance(ctx.request, HTTPConnection)
+                else contextlib.nullcontext()
+            ) as numbered:
+                if spec is None:
+                    outcome = "refused"
+                    result = _error_result(f"no tool named {tool!r} is offered", self._held)
+                else:
+                    result, outcome, result_bytes = await self._run(spec, arguments, used)
+                if numbered is not None:
+                    result, result_bytes = _numbered(numbered, result, result_bytes)
             return result
         except anyio.get_cancelled_exc_class():
             outcome = "cancelled"
@@ -809,19 +857,25 @@ class McpService:
             message = f"{spec.name}: internal error; see MCParr's log"
         self._note_user_names(held, runtime)
         if output is None:
-            return _error_result(message or f"{spec.name}: failed", held), "error", 0
+            return _error_result(message or f"{spec.name}: failed", held, spec.service), "error", 0
         structured = output.model_dump(mode="json")
         dumped = json.dumps(structured)
+        # A numbered result is looked at as it will be written, its sentinels as the markers they
+        # stand for: what a held value looks for is the text, not a call's random tags (#333).
+        call = markers.active()
+        checked, looked = structured, dumped
+        if call is not None and call.wrote:
+            checked = markers.demote_tree(call, structured)
+            looked = json.dumps(checked)
         # Every string looked at as scrub sees it, hidden characters taken out too (#167), when the
         # dump shows one: it escapes them, so a value they split would not be seen there.
         if held and (
-            held.appears_in(dumped)
-            or (may_hide(dumped) and held.scrub_json(structured) != structured)
+            held.appears_in(looked) or (may_hide(looked) and held.scrub_json(checked) != checked)
         ):
             # A value that reached the result without passing the redactor: removed from the
             # whole result, which must still be a valid result of its tool, or none is returned.
             try:
-                cleaned = clean_result(spec.output_model, structured, held)
+                cleaned = clean_result(spec.output_model, checked, held)
                 output = spec.output_model.model_validate_json(json.dumps(cleaned))
             except ValidationError:
                 _log.warning("%s: a result that held a credential could not be cleaned", spec.name)

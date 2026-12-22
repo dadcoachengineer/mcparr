@@ -5,6 +5,13 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Masked addresses, host names, emails and user names have numbers over HTTP:** for a service on
+  the shared masker, `[REDACTED-IP-1]` in one result and in another is the same address, and
+  `[REDACTED-IP-2]` another, so an assistant can tell that two services name one machine without
+  seeing it. The numbers start again when MCParr restarts and are not stored: stdio, the log,
+  Activity and the log export keep `[REDACTED-IP]`. At most 16 values of a kind are numbered in
+  one call. Text from a service that is written like a numbered marker now reads as text
+  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **`masking` in `config.yaml` is read, and does nothing yet:** the file may hold, per service, which
   kinds of value its results show (`address`, `email`, `user_name`, `irc_nick`, `file_path`,
   `tracker_name`, `display_name`; never a credential). An entry that can't be read masks the kind,

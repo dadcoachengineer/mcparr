@@ -126,13 +126,14 @@ def fence(
     value: str,
     *,
     max_length: int = DEFAULT_MAX_LENGTH,
-    whole: Collection[str] = (),
+    whole: Collection[str | re.Pattern[str]] = (),
 ) -> str:
     """Return ``value`` cleaned, capped, escaped and wrapped in an untrusted-text fence.
 
     ``service`` and ``field`` are names chosen by MCParr's code, never by a service: a name that
     does not fit the label pattern is a programming error and raises ``ValueError``. The cap
-    never splits one of ``whole`` (the redactor's markers): the text is cut before it instead.
+    never splits one of ``whole`` (the redactor's markers, as texts or as patterns): the text is
+    cut before it instead.
     """
     if not _LABEL.fullmatch(service):
         raise ValueError(f"invalid fence service label: {service!r}")
@@ -147,16 +148,29 @@ def fence(
     return f"<<untrusted:{service}.{field}>>{text.translate(MARKUP_ESCAPES)}{FENCE_CLOSE}"
 
 
-def _cut(text: str, limit: int, whole: Collection[str]) -> int:
+def _cut(text: str, limit: int, whole: Collection[str | re.Pattern[str]]) -> int:
     """Where ``text`` is cut to ``limit`` characters: at ``limit``, or at the start of one of
-    ``whole`` that a cut there would split, and so on back while a cut splits one (#333)."""
+    ``whole`` that a cut there would split, and so on back while a cut splits one (#333). A
+    pattern is read as far back as ``_PATTERN_REACH`` characters before the cut."""
     cut = limit
     moved = True
     while moved:
         moved = False
         for mark in whole:
+            if isinstance(mark, re.Pattern):
+                for found in mark.finditer(text, max(0, cut - _PATTERN_REACH)):
+                    if found.start() >= cut:
+                        break
+                    if found.end() > cut:
+                        cut, moved = found.start(), True
+                        break
+                continue
             # Only an occurrence that starts before the cut and ends after it fits this window.
             start = text.find(mark, max(0, cut - len(mark) + 1), cut + len(mark) - 1)
             if start != -1:
                 cut, moved = start, True
     return cut
+
+
+# The longest a marker written as a pattern may be (a marker with a number, or a sentinel).
+_PATTERN_REACH = 64

@@ -23,6 +23,7 @@ from pydantic import Field
 from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.rules import ArgValue, Scalar
 from mcparr.safety.fence import FENCE_CLOSE, fence, one_line
+from mcparr.safety.markers import MARKER_FORMS, mark_runs
 from mcparr.safety.masker import MARKERS, Declared, mask
 from mcparr.safety.redact import REDACTED, held_bounded, redact, shows_other
 from mcparr.tools.registry import ToolContext, ToolError, ToolInput, ToolOutput
@@ -177,14 +178,16 @@ def text(
 
     With ``declared``, the values a kind declares sensitive for the call, the text takes the
     shared masker's path (:func:`mcparr.safety.masker.mask`), and the cut to ``max_length`` never
-    splits a marker (#333).
+    splits a marker (#333). Where a call is numbered (:mod:`mcparr.safety.markers`), a masked
+    address, host name, email or user name is written so that the call's last step gives it its
+    number, and the cut is made before that, on the longer form.
     """
     if not isinstance(value, str) or value == "":
         return None
     if declared is not None:
         masked = mask(value, declared)
-        shown = REDACTED if masked is None else masked
-        return fence(service, field, shown, max_length=max_length, whole=MARKERS)
+        shown = REDACTED if masked is None else mark_runs(value, masked, declared, service)
+        return fence(service, field, shown, max_length=max_length, whole=(*MARKERS, MARKER_FORMS))
     # Redacted as one line, as the fence shows it: a line break the fence turns into a space must
     # not hide a secret's shape or a held value from the redactor (#167). Bounded as fenced, after
     # the cut to length (#134).
