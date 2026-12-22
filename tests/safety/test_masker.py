@@ -428,17 +428,17 @@ def test_a_long_text_with_many_declared_values_is_masked_in_linear_time() -> Non
 
 
 def test_a_long_encoded_text_is_masked_in_linear_time() -> None:
-    # 250 KB with a percent escape (UTF-8 and Latin-1), an HTML or JSON one, a "+", a
+    # 125 KB with a percent escape (UTF-8 and Latin-1), an HTML or JSON one, a "+", a
     # default-ignorable character, and a character that case-folds to more than one ("ß", "ﬁ"),
     # so every view of the text is built, and a thousand declared values and a held one, written
-    # so at its start. A megabyte takes about 0.55 s, and 0.8 s measured for coverage, with
-    # branches: too near the limit for a slow run, so the text is a quarter of that.
+    # so at its start. It takes about 0.35 s measured for coverage, with branches; 250 KB took
+    # 0.47 s, too near the limit for a slow run. A search that is not linear takes over 10 s.
     declared = Declared(tuple(Literal(f"fake-value-{i:04d}", C) for i in range(1000)))
     start = (
         "fake%2Dheld%2D0000 fake&#45;value&#x2d;0999 fake\\u002dvalue-0998 fake-\u200bvalue-0997 "
     )
     words = "word%2D0 word&#45;1 word\\u002d2 word-\u200b3 stra\u00dfe%E9 \ufb01ne+x "
-    value = start + words * (250_000 // len(words))
+    value = start + words * (125_000 // len(words))
     with holding(HeldSecrets(["fake-held-0000"])):
         masked = within(1, lambda: mask(value, declared))
     assert masked is not None
