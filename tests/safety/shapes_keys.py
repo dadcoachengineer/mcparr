@@ -1,0 +1,97 @@
+"""Keys, tokens, cookies and headers, and ordinary text that looks like them (#360): plain data, a
+part of the list in ``shapes.py`` (read its docstring first). Rows are ``(kind, text)``."""
+
+from __future__ import annotations
+
+# --- tokens, keys, cookies and headers: what comes before the value ------------------------------
+# Spaced and not, quoted and not, in a query, a header, a cookie, a JSON key and a shell flag.
+PREFIXES = [
+    ("password=", "password="),
+    ("password: ", "password: "),
+    ("password = (spaced)", "Password = "),
+    ("PASSWORD= (upper case)", "PASSWORD="),
+    ("passwd=", "passwd="),
+    ("pass=", "pass="),
+    ("secret=", "secret="),
+    ("client_secret=", "client_secret="),
+    ("token=", "token="),
+    ("token = (two spaces)", "token  =  "),
+    ("access_token=", "access_token="),
+    ("apikey=", "apikey="),
+    ("api_key: ", "api_key: "),
+    ("authkey=", "authkey="),
+    ("sessionid=", "sessionid="),
+    ("a query ?apikey=", "?apikey="),
+    ("a query &token=", "&token="),
+    ("password%3D (encoded)", "password%3D"),
+    ("X-Api-Key header", "X-Api-Key: "),
+    ("X-Auth-Token header", "X-Auth-Token: "),
+    ("X-Plex-Token=", "X-Plex-Token="),
+    ("an environment variable", "SONARR__AUTH__APIKEY="),
+    ("Authorization: Bearer", "Authorization: Bearer "),
+    ("Authorization: Bearer (two spaces)", "Authorization: Bearer  "),
+    ("Authorization: Basic", "Authorization: Basic "),
+    ("Authorization: Token", "Authorization: Token "),
+    ("Proxy-Authorization: Basic", "Proxy-Authorization: Basic "),
+    ("Bearer alone", "Bearer "),
+    ("a Cookie header", "Cookie: a=1; sid="),
+    ("a Set-Cookie header", "Set-Cookie: session="),
+    ("a JSON key", '"password": "'),
+    ("a quoted dict key", "'apikey': '"),
+    ("a shell flag --password", "--password "),
+    ("a shell flag --token=", "--token="),
+    ("a shell flag -p", "-p"),
+    ("a tracker URL passkey", "tr=https://tracker.example.com/announce?passkey="),
+]
+VALUES = [
+    ("with dashes", "fake-api-key-0000"),
+    ("random, mixed 24", "Zq7xW9pLmN2vB4kR8sT1uY3c"),
+    ("32 hex", "0123456789abcdef0123456789abcdef"),
+    ("a JWT", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl"),
+    ("percent-encoded", "p%21ss"),
+    ("base64 with padding", "ZmFrZS1rZXktMDAwMA=="),
+    ("letters and digits", "hunter2x"),
+]
+# A secret with no key before it: (kind, text).
+BARE_TOKENS = [
+    ("32 hex", "0123456789abcdef0123456789abcdef"),
+    ("40 hex", "0123456789abcdef0123456789abcdef01234567"),
+    ("random, mixed 24", "Zq7xW9pLmN2vB4kR8sT1uY3c"),
+    ("a JWT", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl"),
+    ("base64 with padding", "ZmFrZS1rZXktMDAwMA=="),
+]
+
+# --- ordinary text that looks like one of these and is not: (kind, text) -------------------------
+LOOKALIKES = [
+    ("prose with a key word", "Bearer authentication failed"),
+    ("prose with a key word", "Bearer token expired"),
+    ("prose with a key word", "password reset email sent"),
+    ("prose with a key word", "password must be at least 8 characters"),
+    ("prose with a key word", "token expired"),
+    ("prose with a key word", "invalid apikey"),
+    ("prose with a key word", "Authorization header missing"),
+    ("prose with a key word", "Cookie consent accepted"),
+    ("a key word with no value", "password:"),
+    ("a key word with no value", "user: admin"),
+    ("a release name", "Spider-Man-No-Way-Home-2021-1080p-WEB-DL"),
+    ("a release name", "Release.Name.2160p.WEB-DL.DDP5.1.H.264-GROUP"),
+    ("a version", "4.0.20.3014"),
+    ("a version", "version 1.2.3"),
+    ("a version", "300.1.1.1"),
+    ("a time or a ratio", "Time: 10:30 Duration: 5:20"),
+    ("a time or a ratio", "ratio 1:2:3"),
+    ("a time or a ratio", "key frame at 1:30"),
+    ("a URL with no secret", "see https://example.com/docs/api"),
+    ("an error with colons", "Error: failed for item x (code 5): retry"),
+    ("an error with colons", "connect: connection refused"),
+    ("an error with colons", "i/o timeout"),
+    ("a header with no secret", "Content-Type: application/json"),
+    ("a header with no secret", "Host: example.com"),
+    ("a header with no secret", "User-Agent: curl/8.0"),
+    ("an at sign in prose", "see you @ noon"),
+    ("an at sign in prose", "cost 5%40 off"),
+    ("a short hash or id", "hash 0123456789abcdef"),
+    ("a short hash or id", "id=12345"),
+    ("a path", "/data/media/tv/Show Name/Season 01"),
+    ("plain prose", "user logged in"),
+]

@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from compare_masking import Found, Result, compare, report, source
 
-from safety import shapes
+from safety import shapes, shapes_build
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
@@ -45,10 +45,12 @@ def redact(text, **kwargs):
 """
 )
 
-LEAKED = shapes.Text("user:hunter2x@192.0.2.1", "none", ("hunter2x", "192.0.2.1"), "userinfo")
+LEAKED = shapes_build.Text(
+    "user:hunter2x@192.0.2.1", "none", ("hunter2x", "192.0.2.1"), (("host", "IPv4"),)
+)
 # No planted secret: only the oracle's reading of each character can tell it is worse.
-ADDRESS = shapes.Text("see 198.51.100.9 now", "none", (), "address")
-ORDINARY = shapes.Text("Bearer authentication failed", "none", (), "lookalike")
+ADDRESS = shapes_build.Text("see 198.51.100.9 now", "none", (), (("host", "IPv4"),))
+ORDINARY = shapes_build.Text("Bearer authentication failed", "none", (), (("lookalike", "prose"),))
 JOBS = [LEAKED, ADDRESS, ORDINARY]
 HOSTILE = {"big": ("x", 600_000)}
 
@@ -65,7 +67,9 @@ def trees(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     return made
 
 
-def run(base: Path, new: Path, jobs: list[shapes.Text] = JOBS, hostile: bool = False) -> Result:
+def run(
+    base: Path, new: Path, jobs: list[shapes_build.Text] = JOBS, hostile: bool = False
+) -> Result:
     return compare(base, new, jobs, HOSTILE if hostile else {}, shapes.CONFIGS)
 
 
@@ -108,13 +112,35 @@ def test_a_secret_that_shows_in_both_still_shows_and_one_that_no_longer_does_is_
     assert fixed.fixed["redact"] >= 2
 
 
-def test_the_report_fits_two_screens_however_much_is_found(trees: dict[str, Path]) -> None:
+def test_texts_that_fail_for_one_kind_of_part_are_one_line(trees: dict[str, Path]) -> None:
+    ends = [f"end{n}" for n in range(40)]
     many = [
-        shapes.Text(f"{n}:hunter2x@192.0.2.1", "none", ("hunter2x",), f"kind{n}") for n in range(40)
+        shapes_build.Text(
+            f"{n}:hunter2x@192.0.2.1", "none", ("hunter2x",), (("host", "IPv4"), ("ending", n))
+        )
+        for n in ends
     ]
-    text = report(run(trees["real"], trees["broken"], many), "base", "new")
-    assert len(text.splitlines()) <= 62
-    assert max(len(line) for line in text.splitlines()) <= 100
+    other = shapes_build.Text("x@198.51.100.9", "none", ("198.51.100.9",), (("host", "IPv6"),))
+    result = run(trees["real"], trees["broken"], [*many, other])
+    lines = report(result, "base", "new").splitlines()
+    assert 'host "IPv4": all 40 texts' in "\n".join(lines)
+    assert max(len(line) for line in lines) <= 100
+    assert len([line for line in lines if line.startswith("  ")]) <= 3 * 4
+
+
+def test_a_known_gap_is_marked_with_its_issue_and_goes_last() -> None:
+    one_word = (("host", "one word"), ("scheme", "none"), ("login", "plain"))
+    assert shapes_build.known_gap(one_word) == ("#357", shapes.KNOWN_GAPS[0][1])
+    alone = (("host", "IPv6, bare"), ("ending", "a colon"))
+    gap = shapes_build.known_gap(alone)
+    assert gap is not None
+    assert gap[0] == "#359"
+    assert shapes_build.known_gap((*alone, ("login", "plain"))) is None
+    found = Found(0, alone, "2001:db8::1:", "redact", "none", "2001:db8::1:", "2001:db8::1:")
+    job = shapes_build.Text("2001:db8::1:", "none", ("2001:db8::1",), alone)
+    still = Result(still=[found], jobs=[job])
+    text = report(still, "base", "new")
+    assert "known gap #359" in text.splitlines()[2]
 
 
 def test_a_base_is_taken_from_git_and_removed_again() -> None:
@@ -124,14 +150,14 @@ def test_a_base_is_taken_from_git_and_removed_again() -> None:
     assert not kept.exists()
 
 
-def _digest(texts: list[shapes.Text]) -> str:
+def _digest(texts: list[shapes_build.Text]) -> str:
     return hashlib.sha256(repr(texts).encode()).hexdigest()
 
 
 def test_the_texts_are_the_same_on_every_run_and_every_hash_seed() -> None:
-    here = _digest(shapes.texts())
-    assert here == _digest(shapes.texts())
-    code = "import safety.shapes as s; print(repr(s.texts()))"
+    here = _digest(shapes_build.texts())
+    assert here == _digest(shapes_build.texts())
+    code = "import safety.shapes_build as s; print(repr(s.texts()))"
     for seed in ("0", "1", "12345"):
         done = subprocess.run(
             [sys.executable, "-c", code],
@@ -145,9 +171,9 @@ def test_the_texts_are_the_same_on_every_run_and_every_hash_seed() -> None:
 
 
 def test_each_planted_secret_stands_in_its_text() -> None:
-    everything = shapes.texts()
+    everything = shapes_build.texts()
     assert len(everything) > 5_000
-    assert len({t.kind for t in everything}) > 20
+    assert len({tag for t in everything for tag in t.tags}) > 100
     assert {t.config for t in everything} == set(shapes.CONFIGS)
     for item in everything:
         assert all(secret in item.text for secret in item.secrets), item
