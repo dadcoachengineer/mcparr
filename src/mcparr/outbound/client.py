@@ -226,6 +226,8 @@ class ServiceClient:
         self._client = make_client(base_url, request_list, timeout=timeout, transport=transport)
         self._login = login
         self._logged_in = False
+        # A token from the login, in memory only, for a kind whose login gives one (Threadfin).
+        self._token: str | None = None
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -242,11 +244,45 @@ class ServiceClient:
             self._request_list, rule_name, self._base_url, path=path, query=query, body=body
         )
         with anyio.move_on_after(self._deadline):
-            if self._login is not None and not self._logged_in:
+            if (
+                self._login is not None
+                and not self._logged_in
+                and self._login.form.logs_in_before(rule_name)
+            ):
                 await self._log_in(self._login)
+            if self._token is not None and self._login is not None:
+                request = self._with_token(
+                    self._login, rule_name, path=path, query=query, body=body
+                )
             request.headers.update(self._headers)
             return await self._exchange(request)
         raise ServiceError(self.kind, self.instance, "timed out")
+
+    def _with_token(
+        self,
+        gate: LoginGate,
+        rule_name: str,
+        *,
+        path: Mapping[str, ArgValue] | None,
+        query: Mapping[str, Scalar] | None,
+        body: Mapping[str, Scalar] | None,
+    ) -> httpx.Request:
+        """The request again, with the login's token as its body key, if its rule takes one. The
+        rule still decides: a request that would not match it is refused as any other (R1)."""
+        key = gate.form.body_key
+        rule = self._request_list.rule(rule_name)
+        if key is None or key not in rule.free_body:
+            return build_request(
+                self._request_list, rule_name, self._base_url, path=path, query=query, body=body
+            )
+        return build_request(
+            self._request_list,
+            rule_name,
+            self._base_url,
+            path=path,
+            query=query,
+            body={**(body or {}), key: self._token},
+        )
 
     async def send_each(
         self,
@@ -268,7 +304,11 @@ class ServiceClient:
         )
         reader = ArrayReader(on_element)
         with anyio.move_on_after(self._deadline):
-            if self._login is not None and not self._logged_in:
+            if (
+                self._login is not None
+                and not self._logged_in
+                and self._login.form.logs_in_before(rule_name)
+            ):
                 await self._log_in(self._login)
             request.headers.update(self._headers)
             malformed = False
@@ -329,6 +369,7 @@ class ServiceClient:
         if answer is None:
             raise ServiceError(self.kind, self.instance, "timed out")
         rejected = False
+        reason = "login rejected"
         if isinstance(answer, ServiceError):
             if answer.status == 403:
                 raise ServiceError(
@@ -341,17 +382,20 @@ class ServiceClient:
             status = answer.status
             try:
                 cookie = gate.form.session(answer)
-            except LoginRejected:
-                rejected = True
+            except LoginRejected as refusal:
+                rejected, reason = True, refusal.reason
         if rejected:
             # The service has counted a failed login: store it whatever happens next.
             with anyio.CancelScope(shield=True):
                 await anyio.to_thread.run_sync(gate.record_rejection)
-            raise ServiceError(self.kind, self.instance, "login rejected", status)
+            raise ServiceError(self.kind, self.instance, reason, status)
         if cookie is not None:
             if not _HEADER_VALUE.fullmatch(cookie):
                 raise ServiceError(self.kind, self.instance, "unexpected login answer")
-            self._headers["Cookie"] = cookie
+            if gate.form.body_key is None:
+                self._headers["Cookie"] = cookie
+            else:
+                self._token = cookie
         # The login worked: a retry's claimed rejections are cleared whatever happens next.
         with anyio.CancelScope(shield=True):
             await anyio.to_thread.run_sync(gate.on_success)

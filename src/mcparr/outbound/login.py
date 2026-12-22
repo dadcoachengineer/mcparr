@@ -27,7 +27,13 @@ if TYPE_CHECKING:
 
 
 class LoginRejected(Exception):
-    """The service answered the login, and refused the credential."""
+    """The service answered the login, and refused the credential. ``reason`` is a fixed phrase
+    the failure carries (never the service's text): a kind that tells a wrong credential from one
+    that lacks a right gives each its own."""
+
+    def __init__(self, reason: str = "login rejected") -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -40,6 +46,12 @@ class LoginForm:
     :class:`LoginRejected` if the answer refuses the credential. A refusal by HTTP status is given
     by ``rejected_statuses``. ``parts`` are the credential parts the login sends: a credential
     without them (qBittorrent's API key) is sent another way, and no login is made.
+
+    ``rules``, if given, are the only requests that log in first: a read of another rule is sent
+    without one, so its answer is still had when the login fails. ``body_key``, if given, says that
+    what ``session`` returns is not a cookie but a token that is sent as this key of the JSON body
+    of each request whose rule takes that key (Threadfin's API); it is kept in memory for the
+    client's life and never stored. ``session`` may return None for an answer that gives none.
     """
 
     rule: str
@@ -47,6 +59,12 @@ class LoginForm:
     session: Callable[[Response], str | None]
     rejected_statuses: frozenset[int] = frozenset({401})
     parts: frozenset[str] = frozenset()
+    rules: frozenset[str] = frozenset()
+    body_key: str | None = None
+
+    def logs_in_before(self, rule: str) -> bool:
+        """Whether a request of ``rule`` is sent only after the login."""
+        return not self.rules or rule in self.rules
 
     def applies_to(self, credentials: Mapping[str, str]) -> bool:
         """Whether a client holding ``credentials`` logs in."""

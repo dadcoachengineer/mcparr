@@ -13,6 +13,11 @@ heading to the next, as the notes of that version's GitHub Release.
   writes the host it is asked at into the addresses it builds next. No address is returned and no
   playlist or guide is fetched. Request rules may now end in one `/`, which Threadfin's `/api/`
   needs.
+- **Threadfin's API sign-in:** a Threadfin instance may have a user name and a password. When
+  Threadfin's API wants a sign-in, MCParr logs in, sends the status command with the token, and
+  keeps the token in memory only. It sends no other command. A rejected login is stored and not
+  sent again, as for qBittorrent. Use a Threadfin user of its own with the API right alone:
+  Threadfin has no read-only right.
 - **A session cookie or a bearer token in an error no longer hides the whole text:** in an Uptime
   Kuma monitor name or a torrent name, a text with a cookie such as `sid_1=abc123`, or a bearer
   value glued to an address, was hidden whole. Now only the words that carry it are `[REDACTED]`

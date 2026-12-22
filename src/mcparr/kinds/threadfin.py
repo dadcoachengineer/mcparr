@@ -18,7 +18,12 @@ requests are on the list. None makes Threadfin fetch a playlist or a guide or wr
   off by default (``defaults["api"] = false``) and answers 423 then, which is reported as ``off``.
   Its other ``cmd`` values (``update.m3u``, ``update.hdhr``, ``update.xmltv``, ``update.xepg``)
   download playlists and guides, so the rule pins the body to ``status``. With "authentication for
-  the API" on, Threadfin wants a login first: MCParr never logs in, and says the API refused it.
+  the API" on, Threadfin wants a login first: an instance may have a user name and a password,
+  and MCParr then sends ``{"cmd":"login",...}`` and the status command with the token, and no
+  other command. The token is kept in memory for the call (each answer replaces it, and it lives
+  60 minutes). A wrong login answers 200 with ``status`` false and ``User authentication
+  failed``, a user without the API right ``No authorization``, and a login while the API sign-in
+  is off ``status`` true and no token (``API``, ``checkAuthorizationLevel``, ``createError``).
 
 ``Index`` and ``API`` call ``setGlobalDomain(r.Host)`` on each request, unless Threadfin's own
 domain setting (``HttpThreadfinDomain``) is set. That is in memory, but a rebuild Threadfin starts
@@ -52,6 +57,8 @@ reported by a fixed word, never by its ``err`` text.
 
 from __future__ import annotations
 
+import json
+import re
 from enum import StrEnum
 from typing import Final
 
@@ -66,10 +73,10 @@ from mcparr.kinds.common import (
     flag,
     get_json,
     whole,
-    word,
 )
 from mcparr.kinds.servarr import NoOptions
-from mcparr.outbound.client import ServiceClient, ServiceError
+from mcparr.outbound.client import LoginWithheld, Response, ServiceClient, ServiceError
+from mcparr.outbound.login import LoginForm, LoginRejected
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.tools.registry import ToolContext, ToolError, ToolOutput, ToolSpec
 
@@ -80,12 +87,17 @@ KIND: Final = "threadfin"
 APP_NAME: Final = "threadfin"
 # ``httpStatusError(w, r, 423)`` when ``Settings.API`` is false.
 API_OFF: Final = 423
+SOURCES: Final = frozenset({"PMS", "XEPG"})
 # More than any playlist has: Threadfin's own counts are lengths of lists in memory.
 MAX_COUNT: Final = 10_000_000
 
 
 SCHEMA: Final = KindSchema(
-    name=KIND, credential_parts=frozenset(), required_parts=frozenset(), options=NoOptions
+    name=KIND,
+    credential_parts=frozenset({"username", "password"}),
+    required_parts=frozenset(),
+    options=NoOptions,
+    together_parts=frozenset({"username", "password"}),
 )
 
 # What the instance form shows under the URL: Threadfin keeps the host of each request.
@@ -100,20 +112,78 @@ REQUESTS: Final = RequestList(
     rules=(
         RequestRule("discover", "GET", "/discover.json"),
         RequestRule("lineup_status", "GET", "/lineup_status.json"),
+        # The only two commands that are ever sent to /api/. ``cmd`` is pinned in each, and the
+        # login's two credential keys and the status's token are the only keys that are free.
+        RequestRule(
+            "login",
+            "POST",
+            "/api/",
+            body=BodyKind.JSON,
+            fixed_body={"cmd": "login"},
+            free_body=frozenset({"username", "password"}),
+        ),
         RequestRule(
             "api_status",
             "POST",
             "/api/",
             body=BodyKind.JSON,
             fixed_body={"cmd": "status"},
+            free_body=frozenset({"token"}),
         ),
     ),
+)
+
+# ``randomString`` in Threadfin's internal/authentication: 40 letters, digits, ``-`` and ``_``.
+_TOKEN: Final = re.compile(r"[A-Za-z0-9_-]{8,128}")
+# ``createError(010)`` and ``errors.New("No authorization")`` (``checkAuthorizationLevel``): the
+# answer to a login is ``{"status":false,"err":...}`` with one of these, and the text is only
+# compared, never shown.
+_WRONG_LOGIN: Final = "User authentication failed"
+_NO_RIGHT: Final = "No authorization"
+WRONG_LOGIN_REASON: Final = "login rejected"
+NO_RIGHT_REASON: Final = "login lacks the API right"
+
+
+def _session(response: Response) -> str | None:
+    """The token of a login's answer; None if there is none (Threadfin's API sign-in is off, and
+    the login answers ``{"status":true}``); LoginRejected for a wrong user name or password, or
+    for a user without the API right. Any other answer is no token, and the status then reports
+    what the API makes of it."""
+    try:
+        data = json.loads(response.content)
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    if data.get("status") is False:
+        error = data.get("err")
+        if error == _WRONG_LOGIN:
+            raise LoginRejected(WRONG_LOGIN_REASON)
+        if error == _NO_RIGHT:
+            raise LoginRejected(NO_RIGHT_REASON)
+        return None
+    token = data.get("token")
+    return token if isinstance(token, str) and _TOKEN.fullmatch(token) else None
+
+
+LOGIN: Final = LoginForm(
+    rule="login",
+    fields=lambda c: {"username": c["username"], "password": c["password"]},
+    session=_session,
+    parts=frozenset({"username", "password"}),
+    rules=frozenset({"api_status"}),
+    body_key="token",
 )
 
 
 def _count(value: object) -> int | None:
     number = whole(value)
     return number if number is not None and 0 <= number <= MAX_COUNT else None
+
+
+def _source(value: object) -> str | None:
+    """The guide source, if it is one of the two Threadfin has (``EpgSource``: PMS or XEPG)."""
+    return value if value in SOURCES else None
 
 
 def _tuner(data: dict[str, object], instance: str) -> tuple[str | None, int | None]:
@@ -134,6 +204,8 @@ class Api(StrEnum):
     read = "read"
     off = "off"
     refused = "refused"
+    sign_in_rejected = "sign_in_rejected"
+    no_api_right = "no_api_right"
 
 
 class Finding(StrEnum):
@@ -163,6 +235,16 @@ SENTENCES: Final[dict[Finding, str]] = {
 }
 
 
+NOTES: Final[dict[Api, str]] = {
+    Api.off: "its API is off: turn it on in Threadfin's settings to show the counts",
+    Api.refused: "its API wanted a sign-in or did not answer as expected: add a Threadfin user "
+    "with the API right to the instance's user name and password",
+    Api.sign_in_rejected: "its user name or password was refused, and is not sent again until "
+    "changed or retried from the instance's Test",
+    Api.no_api_right: "the instance's Threadfin user lacks the API right",
+}
+
+
 class Status(ToolOutput):
     instance: str
     version: str | None
@@ -177,7 +259,10 @@ class Status(ToolOutput):
     )
     api: Api = Field(
         description="read: the counts below are Threadfin's; off: its API is off in its settings; "
-        "refused: its API wanted a sign-in, refused the command or did not answer in JSON"
+        "refused: its API wanted a sign-in (add a user name and password to the instance), "
+        "refused the command or did not answer in JSON; sign_in_rejected: its user name or "
+        "password was refused, and MCParr will not send it again until it is changed or retried "
+        "from the instance's Test; no_api_right: the user lacks Threadfin's API right"
     )
     playlist_streams: int | None = Field(
         description="Streams in all its playlists (None unless api is read). 0 means no playlist "
@@ -216,12 +301,7 @@ class Status(ToolOutput):
                 f"server is given the {given}"
             )
         else:
-            note = (
-                "its API is off: turn it on in Threadfin's settings, with its sign-in off, to "
-                "show the counts"
-                if self.api is Api.off
-                else "its API wanted a sign-in or did not answer as expected"
-            )
+            note = NOTES[self.api]
             line += f"; stream counts unavailable: {note}"
         return f"{line}. {SENTENCES[self.finding]}"
 
@@ -252,9 +332,15 @@ async def _api(client: ServiceClient) -> tuple[Api, dict[str, object]]:
     API is off: expected, not a failure."""
     try:
         data = as_dict(await get_json(client, "api_status"), KIND, client.instance)
+    except LoginWithheld:
+        return Api.sign_in_rejected, {}
     except ServiceError as error:
         if error.status == API_OFF:
             return Api.off, {}
+        if error.reason == WRONG_LOGIN_REASON:
+            return Api.sign_in_rejected, {}
+        if error.reason == NO_RIGHT_REASON:
+            return Api.no_api_right, {}
         raise
     except ToolError:
         return Api.refused, {}
@@ -280,7 +366,7 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
     read = api is Api.read
     streams = _count(counts.get("streams.all", 0)) if read else None
     filtered = _count(counts.get("streams.active", 0)) if read else None
-    source = word(counts.get("epg.source")) if read else None
+    source = _source(counts.get("epg.source")) if read else None
     xepg = _count(counts.get("streams.xepg", 0)) if read and source == "XEPG" else None
     return Status(
         instance=instance,
@@ -307,7 +393,8 @@ TOOLS: Final = (
             "how many streams its playlists hold, how many pass its filters, its guide source and, "
             "for XEPG, how many channels are enabled. A finding says what the numbers show: no "
             "playlist loaded, all filtered out, no XEPG channel, a rebuild running, or nothing "
-            "wrong seen; with its API off or refused the counts are unknown, not fine. It does "
+            "wrong seen; with its API off or refused the counts are unknown, not fine (if its API "
+            "wants a sign-in, the instance needs a Threadfin user name and password). It does "
             "not show who is watching, how many tuners are in use, a playlist's or the guide's "
             "age, or a stream that fails to open. When live TV fails, pair it with plex_sessions "
             "or tautulli_activity (what the media server is streaming now), docker_containers "
@@ -329,4 +416,5 @@ THREADFIN: Final = ServiceKind(
     probe=probe,
     probe_requests=("discover",),
     tools=TOOLS,
+    login=LOGIN,
 )

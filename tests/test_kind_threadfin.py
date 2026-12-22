@@ -11,7 +11,7 @@ from typing import Any
 
 import httpx
 import pytest
-from kind_harness import BASE_URL, call, dumped
+from kind_harness import BASE_URL, FakeContext, call, dumped, tool
 from pydantic import ValidationError
 
 from mcparr.kinds import KINDS
@@ -77,9 +77,11 @@ def answers(
     }
 
 
-def test_the_kind_is_registered_with_no_credential() -> None:
+def test_the_kind_is_registered_with_an_optional_user_name_and_password() -> None:
     assert KINDS["threadfin"] is THREADFIN
-    assert THREADFIN.schema.credential_parts == frozenset()
+    assert THREADFIN.schema.credential_parts == frozenset({"username", "password"})
+    assert not THREADFIN.schema.required_parts
+    assert THREADFIN.schema.together_parts == frozenset({"username", "password"})
     assert THREADFIN.schema.url_required
 
 
@@ -87,12 +89,17 @@ def test_the_request_list_is_the_two_reads_and_the_one_pinned_command() -> None:
     assert {(r.name, r.method, r.path) for r in REQUESTS.rules} == {
         ("discover", "GET", "/discover.json"),
         ("lineup_status", "GET", "/lineup_status.json"),
+        ("login", "POST", "/api/"),
         ("api_status", "POST", "/api/"),
     }
     [rule] = [r for r in REQUESTS.rules if r.name == "api_status"]
     assert dict(rule.fixed_body) == {"cmd": "status"}
-    assert not rule.free_body
+    assert rule.free_body == frozenset({"token"})
+    [sign_in] = [r for r in REQUESTS.rules if r.name == "login"]
+    assert dict(sign_in.fixed_body) == {"cmd": "login"}
+    assert sign_in.free_body == frozenset({"username", "password"})
     assert not rule.free_query
+    assert not sign_in.free_query
 
 
 def test_the_status_command_is_sent_as_exactly_this_request() -> None:
@@ -104,9 +111,13 @@ def test_the_status_command_is_sent_as_exactly_this_request() -> None:
 
 
 @pytest.mark.parametrize(
-    "cmd", ["update.m3u", "update.hdhr", "update.xmltv", "update.xepg", "login", "", "Status"]
+    "cmd", ["update.m3u", "update.hdhr", "update.xmltv", "update.xepg", "", "Status", "LOGIN"]
 )
 def test_every_other_api_command_is_refused(cmd: str) -> None:
+    for extra in ({}, {"username": "fake-user", "password": "fake-password-0000"}, {"token": "t"}):
+        request = httpx.Request("POST", BASE + "/api/", json={"cmd": cmd, **extra})
+        with pytest.raises(RequestNotAllowed):
+            REQUESTS.match(request)
     request = httpx.Request("POST", BASE + "/api/", json={"cmd": cmd})
     with pytest.raises(RequestNotAllowed):
         REQUESTS.match(request)
@@ -116,8 +127,11 @@ def test_every_other_api_command_is_refused(cmd: str) -> None:
     "body",
     [
         {},
-        {"cmd": "status", "token": "fake-token-0000"},
+        {"cmd": "status", "token": "fake-token-0000", "x": 1},
         {"cmd": "status", "username": "fake-user", "password": "fake-password-0000"},
+        {"cmd": "login", "token": "fake-token-0000"},
+        {"cmd": "login", "username": "fake-user", "password": "fake-password-0000", "x": 1},
+        {"cmd": "login", "username": "fake-user", "password": "fake-password-0000", "cmd2": "x"},
         {"cmd": ["status"]},
         {"cmd": {"status": 1}},
         {"cmd": "status", "cmd2": "update.m3u"},
@@ -199,12 +213,13 @@ FIELDS = {
 
 
 async def status_of(**kwargs: Any) -> Any:
-    output, _ = await call(THREADFIN, "threadfin_status", answers(**kwargs))
+    """The tool's answer for an instance with no user name and password."""
+    output, _ = await call(THREADFIN, "threadfin_status", answers(**kwargs), credentials={})
     return output
 
 
 async def test_the_status_reads_the_two_reads_and_the_command_in_order() -> None:
-    output, context = await call(THREADFIN, "threadfin_status", answers())
+    output, context = await call(THREADFIN, "threadfin_status", answers(), credentials={})
     assert [(r.method, r.url.path) for r in context.sent] == [
         ("GET", "/discover.json"),
         ("GET", "/lineup_status.json"),
@@ -253,7 +268,7 @@ async def test_a_pms_count_of_xepg_channels_is_never_returned_whatever_it_holds(
 async def test_the_tuner_setting_is_described_as_the_global_one() -> None:
     output = await status_of()
     assert "a buffered playlist has its own" in output.text()
-    assert "own limit" in type(output).model_fields["tuner_setting"].description  # type: ignore[operator]
+    assert "own limit" in type(output).model_fields["tuner_setting"].description
 
 
 async def test_a_count_threadfin_leaves_out_is_zero() -> None:
@@ -329,7 +344,9 @@ async def test_an_odd_scan_flag_is_unknown(value: object) -> None:
 
 async def test_an_api_that_is_off_is_expected_and_the_tool_still_answers() -> None:
     off = {"/api/": lambda _: httpx.Response(423, text="Locked [423]\n")}
-    output, context = await call(THREADFIN, "threadfin_status", {**answers(), **off})
+    output, context = await call(
+        THREADFIN, "threadfin_status", {**answers(), **off}, credentials={}
+    )
     data = output.model_dump()
     assert (data["api"], data["version"], data["tuner_setting"]) == ("off", "1.2.40", 2)
     assert data["finding"] == "counts_unknown"
@@ -339,7 +356,7 @@ async def test_an_api_that_is_off_is_expected_and_the_tool_still_answers() -> No
 
 async def test_an_api_answer_that_is_not_json_is_refused_and_the_tuner_is_kept() -> None:
     page = {"/api/": lambda _: httpx.Response(200, text="<html>Login</html>")}
-    output, _ = await call(THREADFIN, "threadfin_status", {**answers(), **page})
+    output, _ = await call(THREADFIN, "threadfin_status", {**answers(), **page}, credentials={})
     data = output.model_dump()
     assert (data["api"], data["version"], data["tuner_setting"]) == ("refused", "1.2.40", 2)
     assert data["finding"] == "counts_unknown"
@@ -362,19 +379,26 @@ async def test_an_api_that_wants_a_sign_in_is_refused_and_its_text_is_not_shown(
 async def test_another_api_failure_is_an_error_not_a_reading() -> None:
     broken = {"/api/": lambda _: httpx.Response(500, text="boom")}
     with pytest.raises(ServiceError):
-        await call(THREADFIN, "threadfin_status", {**answers(), **broken})
+        await call(THREADFIN, "threadfin_status", {**answers(), **broken}, credentials={})
 
 
 async def test_an_answer_that_is_not_threadfins_is_refused() -> None:
     for other in ("xteve", "", None, 7):
         with pytest.raises(ToolError, match="not Threadfin's"):
-            await call(THREADFIN, "threadfin_status", answers(tuner=discover(DeviceAuth=other)))
+            await call(
+                THREADFIN,
+                "threadfin_status",
+                answers(tuner=discover(DeviceAuth=other)),
+                credentials={},
+            )
 
 
 @pytest.mark.parametrize("body", [[], "ok", 3, [{"DeviceAuth": "threadfin"}]])
 async def test_an_answer_that_is_not_an_object_is_refused(body: object) -> None:
     with pytest.raises(ToolError):
-        await call(THREADFIN, "threadfin_status", {**answers(), "/discover.json": body})
+        await call(
+            THREADFIN, "threadfin_status", {**answers(), "/discover.json": body}, credentials={}
+        )
 
 
 async def test_odd_values_are_dropped_not_shown() -> None:
@@ -479,3 +503,222 @@ async def test_the_probe_refuses_another_tuner() -> None:
         await THREADFIN.probe(
             client_for(lambda _: httpx.Response(200, json=discover(DeviceAuth="xteve")))
         )
+
+
+# --- the API sign-in ----------------------------------------------------------------------------
+
+USER = "fake-user"
+SECRET = "fake-password-0000"
+TOKEN = "fake-token-0000-AbCdEfGh"
+NEXT_TOKEN = "fake-token-1111-IjKlMnOp"
+SIGN_IN = {"username": USER, "password": SECRET}
+
+
+def sign_in_answers(
+    *, login: Any, status: Any | None = None, tuner: Any | None = None
+) -> dict[str, Any]:
+    """The API answers by the command in the body, as Threadfin does."""
+
+    def api_answer(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if body["cmd"] == "login":
+            return login(body) if callable(login) else httpx.Response(200, json=login)
+        reply = status(body) if callable(status) else (status if status is not None else api())
+        return httpx.Response(200, json=reply)
+
+    return {**answers(tuner=tuner), "/api/": api_answer}
+
+
+def with_sign_in() -> FakeContext:
+    return FakeContext(
+        THREADFIN,
+        tool(THREADFIN, "threadfin_status"),
+        {},
+        credentials=SIGN_IN,
+    )
+
+
+def bodies(context: FakeContext) -> list[dict[str, Any]]:
+    return [json.loads(r.content) for r in context.sent if r.method == "POST"]
+
+
+async def run(context: FakeContext) -> Any:
+    spec = THREADFIN.tools[0]
+    return await spec.run(context, spec.input_model())
+
+
+def context_for(answered: dict[str, Any]) -> FakeContext:
+    context = with_sign_in()
+    context._answers = answered  # the harness answers by path; the API's answer reads the body
+    return context
+
+
+async def test_a_login_gets_a_token_and_the_status_carries_it() -> None:
+    def login(_: dict[str, Any]) -> httpx.Response:
+        return httpx.Response(200, json={"status": True, "token": TOKEN})
+
+    def status(body: dict[str, Any]) -> dict[str, Any]:
+        assert body == {"cmd": "status", "token": TOKEN}
+        return api(token=NEXT_TOKEN)
+
+    context = context_for(sign_in_answers(login=login, status=status))
+    output = await run(context)
+    assert [(r.method, r.url.path) for r in context.sent] == [
+        ("GET", "/discover.json"),
+        ("GET", "/lineup_status.json"),
+        ("POST", "/api/"),
+        ("POST", "/api/"),
+    ]
+    assert bodies(context) == [
+        {"cmd": "login", **SIGN_IN},
+        {"cmd": "status", "token": TOKEN},
+    ]
+    assert output.model_dump()["api"] == "read"
+    shown = dumped(output) + output.text()
+    for held in (USER, SECRET, TOKEN, NEXT_TOKEN):
+        assert held not in shown
+    assert not context.rejected
+
+
+async def test_the_reads_that_need_no_login_are_sent_before_any_login() -> None:
+    context = context_for(
+        sign_in_answers(login={"status": False, "err": "User authentication failed"})
+    )
+    await run(context)
+    assert [r.url.path for r in context.sent][:2] == ["/discover.json", "/lineup_status.json"]
+
+
+async def test_a_wrong_password_is_rejected_stored_and_not_sent_again() -> None:
+    wrong = {"status": False, "err": "User authentication failed"}
+    context = context_for(sign_in_answers(login=wrong))
+    output = await run(context)
+    data = output.model_dump()
+    assert (data["api"], data["finding"]) == ("sign_in_rejected", "counts_unknown")
+    # The tuner's data is still returned when only the login fails.
+    assert data["version"] == "1.2.40"
+    assert data["tuner_setting"] == 2
+    assert context.rejected
+    assert bodies(context) == [{"cmd": "login", **SIGN_IN}]
+    assert "not sent again" in output.text()
+    assert "User authentication failed" not in dumped(output) + output.text()
+    for _ in range(3):
+        again = await run(context)
+        assert again.model_dump()["api"] == "sign_in_rejected"
+    assert bodies(context) == [{"cmd": "login", **SIGN_IN}]  # no second login, no status
+
+
+async def test_a_user_without_the_api_right_is_told_apart_and_not_sent_again() -> None:
+    context = context_for(sign_in_answers(login={"status": False, "err": "No authorization"}))
+    output = await run(context)
+    assert output.model_dump()["api"] == "no_api_right"
+    assert context.rejected
+    assert "lacks the API right" in output.text()
+    await run(context)
+    assert bodies(context) == [{"cmd": "login", **SIGN_IN}]
+
+
+async def test_a_login_while_the_api_sign_in_is_off_answers_no_token_and_the_status_goes_on() -> (
+    None
+):
+    context = context_for(sign_in_answers(login={"status": True}))
+    output = await run(context)
+    assert output.model_dump()["api"] == "read"
+    assert bodies(context) == [{"cmd": "login", **SIGN_IN}, {"cmd": "status"}]
+
+
+async def test_an_api_that_is_off_answers_the_login_with_423_and_nothing_is_stored() -> None:
+    context = context_for(sign_in_answers(login=lambda _: httpx.Response(423, text="Locked [423]")))
+    output = await run(context)
+    assert output.model_dump()["api"] == "off"
+    assert not context.rejected
+    assert bodies(context) == [{"cmd": "login", **SIGN_IN}]
+
+
+async def test_a_login_that_fails_otherwise_is_an_error_and_nothing_is_stored() -> None:
+    context = context_for(sign_in_answers(login=lambda _: httpx.Response(500, text="boom")))
+    with pytest.raises(ServiceError) as raised:
+        await run(context)
+    assert not context.rejected
+    for held in (USER, SECRET):
+        assert held not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "login",
+    [
+        {"status": False, "err": "something else"},
+        {"status": False},
+        {"status": True, "token": "has space and \n"},
+        {"status": True, "token": 7},
+        [],
+    ],
+)
+async def test_an_odd_login_answer_gives_no_token_and_is_not_a_rejection(login: Any) -> None:
+    refused = {"status": False, "err": "Login incorrect"}
+    context = context_for(sign_in_answers(login=login, status=refused))
+    output = await run(context)
+    assert output.model_dump()["api"] == "refused"
+    assert not context.rejected
+    assert bodies(context)[-1] == {"cmd": "status"}
+
+
+async def test_a_login_answer_that_is_not_json_gives_no_token() -> None:
+    def login(_: dict[str, Any]) -> httpx.Response:
+        return httpx.Response(200, text="<html>Login</html>")
+
+    context = context_for(sign_in_answers(login=login, status={"status": False, "err": "x"}))
+    assert (await run(context)).model_dump()["api"] == "refused"
+    assert bodies(context)[-1] == {"cmd": "status"}
+
+
+async def test_without_a_user_the_refused_text_says_where_to_add_one() -> None:
+    refused = {"status": False, "err": "Login incorrect"}
+    output = await status_of(status=refused)
+    assert output.model_dump()["api"] == "refused"
+    assert "add a Threadfin user with the API right" in output.text()
+
+
+async def test_without_a_user_no_login_is_ever_sent() -> None:
+    _, context = await call(THREADFIN, "threadfin_status", answers(), credentials={})
+    assert [b["cmd"] for b in bodies(context)] == ["status"]
+
+
+async def test_the_token_goes_nowhere_but_the_status_body() -> None:
+    def login(_: dict[str, Any]) -> httpx.Response:
+        return httpx.Response(200, json={"status": True, "token": TOKEN})
+
+    echo = api(err=f"{TOKEN} {SECRET} {USER}", **{"epg.source": TOKEN})
+    context = context_for(sign_in_answers(login=login, status=echo))
+    output = await run(context)
+    shown = dumped(output) + output.text()
+    for held in (USER, SECRET, TOKEN):
+        assert held not in shown
+    for request in context.sent:
+        assert TOKEN not in str(request.url)
+        assert TOKEN not in str(request.headers)
+        assert SECRET not in str(request.url) + str(request.headers)
+        assert "cookie" not in request.headers
+
+
+def test_the_user_name_and_password_come_together_or_not_at_all() -> None:
+    from mcparr.config import ConfigError, parse_config
+
+    def parse(credential: dict[str, Any]) -> Any:
+        instance = {
+            "kind": "threadfin",
+            "name": "tf",
+            "url": "http://192.0.2.10:34400",
+            "credential": credential,
+        }
+        return parse_config(
+            {"instances": [instance]},
+            kinds={"threadfin": THREADFIN.schema},
+            tools=frozenset({"threadfin_status"}),
+        )
+
+    stored = {"stored": True}
+    parse({})
+    parse({"username": stored, "password": stored})
+    for half in ({"username": stored}, {"password": stored}):
+        with pytest.raises(ConfigError, match="all of"):
+            parse(half)
