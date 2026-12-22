@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { FakeInstances, KIND, logIn, PASSWORD } from "./fake-api";
+import { FakeInstances, KIND, logIn } from "./fake-api";
 
 const SECRET = "fake-api-key-0000";
 const URL = "http://192.0.2.10:8989";
@@ -39,7 +39,7 @@ function sent(fake: FakeInstances, index: number): Record<string, unknown> {
   return fake.writes()[index]?.body?.["instance"] as Record<string, unknown>;
 }
 
-test("adding an instance asks for the password, and the form follows the kind", async ({
+test("adding an instance names the address, saves with no password, and follows the kind", async ({
   page,
 }) => {
   const violations: string[] = [];
@@ -64,19 +64,17 @@ test("adding an instance asks for the password, and the form follows the kind", 
   await dialog.getByLabel("Value").fill(SECRET);
   await dialog.getByLabel("Timeout (optional)").fill("45");
   await dialog.getByLabel("Mode (optional)").selectOption("slow");
-  await dialog.getByRole("button", { name: "Save" }).click();
-
-  await expect(dialog.getByText("needs your password")).toBeVisible();
-  await dialog.getByLabel("Your password").fill("e2e-wrong-password-00");
-  await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(dialog.getByText("the password is wrong")).toBeVisible();
-  await dialog.getByLabel("Your password").fill(PASSWORD);
+  // Where the credential goes is named before either button is pressed.
+  await expect(dialog.getByRole("note")).toHaveText(
+    `Test sends the credential to ${URL}. Save confirms that address for it.`,
+  );
+  await expect(dialog.getByLabel("Your password")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole("button", { name: /main/ })).toBeVisible();
 
-  const [first, wrong, saved] = fake.writes();
-  expect(first?.body).toEqual({
+  expect(fake.writes()).toHaveLength(1);
+  expect(fake.writes()[0]?.body).toEqual({
     revision: "r1",
     instance: {
       kind: "fakearr",
@@ -88,8 +86,6 @@ test("adding an instance asks for the password, and the form follows the kind", 
       options: { timeout: 45, mode: "slow" },
     },
   });
-  expect(wrong?.body?.["password"]).toBe("e2e-wrong-password-00");
-  expect(saved?.body?.["password"]).toBe(PASSWORD);
   expect(violations).toEqual([]);
 });
 
@@ -101,6 +97,9 @@ test("editing keeps a stored value it never shows, and Test results are text", a
   fake.testDetail = '<img src=x onerror="document.title=1">';
   await open(page, fake);
   const dialog = await edit(page);
+  // The address is confirmed and unchanged, so there is nothing new to name.
+  await expect(dialog.getByRole("note")).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: /Confirm address/ })).toHaveCount(0);
   const value = dialog.getByLabel("Value");
   await expect(value).toHaveValue("");
   await expect(value).toHaveAttribute("placeholder", "set; type to replace it");
@@ -167,10 +166,7 @@ test("a credential can name an environment variable or a file instead", async ({
   const fake = new FakeInstances();
   fake.instances = [SAVED];
   await open(page, fake);
-  // A new source is a credential not yet confirmed for this address, so each asks again.
-  async function saveWithPassword(): Promise<void> {
-    await dialog.getByRole("button", { name: "Save" }).click();
-    await dialog.getByLabel("Your password").fill(PASSWORD);
+  async function saveIt(): Promise<void> {
     await dialog.getByRole("button", { name: "Save" }).click();
     await expect(dialog).toBeHidden();
   }
@@ -178,23 +174,22 @@ test("a credential can name an environment variable or a file instead", async ({
   const apiKey = dialog.getByRole("group", { name: "API key" });
   await apiKey.getByLabel("Source").selectOption("env");
   await apiKey.getByLabel("Variable name").fill("ARR_KEY");
-  await saveWithPassword();
+  await saveIt();
 
   dialog = await edit(page);
   await apiKey.getByLabel("Source").selectOption("file");
   await apiKey.getByLabel("File path").fill("/run/secrets/arr.env");
   await apiKey.getByLabel("Format").selectOption("dotenv");
   await apiKey.getByLabel("Key", { exact: true }).fill("ARR_KEY");
-  await saveWithPassword();
+  await saveIt();
 
   // A key typed for a dotenv file is not sent once the whole file is chosen instead.
   dialog = await edit(page);
   await apiKey.getByLabel("File path").fill("/run/secrets/arr.key");
   await apiKey.getByLabel("Format").selectOption("raw");
-  await saveWithPassword();
+  await saveIt();
 
-  const saves = fake.writes().filter((call) => call.body?.["password"] === PASSWORD);
-  const credentials = saves.map(
+  const credentials = fake.writes().map(
     (call) => (call.body?.["instance"] as Record<string, unknown>)["credential"],
   );
   expect(credentials).toEqual([
@@ -204,27 +199,20 @@ test("a credential can name an environment variable or a file instead", async ({
   ]);
 });
 
-test("a new URL needs the password; a rate limit and a stale page are explained", async ({
-  page,
-}) => {
+test("a new URL is named beside the buttons; a stale page is explained", async ({ page }) => {
   const fake = new FakeInstances();
   fake.instances = [SAVED];
   await open(page, fake);
   const dialog = await edit(page);
   await dialog.getByLabel("URL").fill("http://198.51.100.9:8989");
-  await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(dialog.getByText("needs your password")).toBeVisible();
-
-  fake.rateLimited = true;
-  await dialog.getByLabel("Your password").fill(PASSWORD);
-  await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(dialog.getByRole("alert")).toHaveText(
-    "too many failed logins; try again later (in 2 min)",
+  await expect(dialog.getByRole("note")).toHaveText(
+    "Test sends the credential to http://198.51.100.9:8989. Save confirms that address for it.",
   );
-
-  fake.rateLimited = false;
+  // Back to the saved address, the line goes.
+  await dialog.getByLabel("URL").fill(URL);
+  await expect(dialog.getByRole("note")).toHaveCount(0);
+  await dialog.getByLabel("URL").fill("http://198.51.100.9:8989");
   fake.revision = "r9";
-  await dialog.getByLabel("Your password").fill(PASSWORD);
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog.getByRole("alert")).toHaveText(
     "config.yaml changed since this page loaded. Close this form and refresh the page.",
@@ -232,86 +220,75 @@ test("a new URL needs the password; a rate limit and a stale page are explained"
   expect(fake.instances).toEqual([SAVED]);
 });
 
-test("a withheld login is tried again only with the password, and once", async ({ page }) => {
+test("a withheld login is tried again only by its own button, and once", async ({ page }) => {
   const fake = new FakeInstances();
   fake.instances = [SAVED];
   fake.loginWithheld = true;
+  fake.retryDelayMs = 500;
   fake.testDetail = "a login with this credential was rejected";
   await open(page, fake);
   const dialog = await edit(page);
   const retry = dialog.getByRole("button", { name: "Send one login again" });
   await expect(retry).toHaveCount(0);
+  // A plain Test, pressed again, never asks for a retry.
   await dialog.getByRole("button", { name: "Test" }).click();
   await expect(dialog.getByText("MCParr sends it no more")).toBeVisible();
-  await retry.click();
-  await expect(dialog.getByText("trying a rejected login again needs your password")).toBeVisible();
-  await dialog.getByLabel("Your password").fill(PASSWORD);
-  // Enter repeats the retry, not a plain Test.
-  await dialog.getByLabel("Your password").press("Enter");
+  await dialog.getByRole("button", { name: "Test" }).click();
+  await expect(retry).toBeVisible();
+  await retry.dblclick();
   await expect(dialog.getByRole("status")).toHaveText("Test: ok, version 1.0");
   await expect(retry).toHaveCount(0);
-  expect(
-    fake.writes().map((call) => [call.body?.["retry_login"], call.body?.["password"]]),
-  ).toEqual([
-    [undefined, undefined],
-    [true, undefined],
-    [true, PASSWORD],
+  expect(fake.writes().map((call) => call.body?.["retry_login"])).toEqual([
+    undefined,
+    undefined,
+    true,
   ]);
 });
 
-test("Enter pressed twice or held sends one retry", async ({ page }) => {
+test("a Test of a changed address names it first, and confirms nothing", async ({ page }) => {
   const fake = new FakeInstances();
   fake.instances = [SAVED];
-  fake.loginWithheld = true;
-  fake.retryDelayMs = 500;
   await open(page, fake);
   const dialog = await edit(page);
+  await dialog.getByLabel("URL").fill("http://198.51.100.9:8989");
+  await expect(dialog.getByRole("note")).toContainText("http://198.51.100.9:8989");
   await dialog.getByRole("button", { name: "Test" }).click();
-  await dialog.getByRole("button", { name: "Send one login again" }).click();
-  const input = dialog.getByLabel("Your password");
-  await input.fill(PASSWORD);
-  await input.press("Enter");
-  await page.keyboard.press("Enter");
-  await page.keyboard.down("Enter");
-  await page.keyboard.down("Enter");
-  await page.keyboard.up("Enter");
-  await expect(dialog.getByRole("status")).toHaveText("Test: ok, version 1.0");
-  const retries = fake.writes().filter((call) => call.body?.["password"] === PASSWORD);
-  expect(retries).toHaveLength(1);
-  expect(retries[0]?.body?.["retry_login"]).toBe(true);
-});
-
-test("Enter in the password prompt repeats Test, and never saves", async ({ page }) => {
-  const fake = new FakeInstances();
-  fake.instances = [{ ...SAVED, confirmed: false }];
-  await open(page, fake);
-  const dialog = await edit(page);
-  await dialog.getByRole("button", { name: "Test" }).click();
-  await expect(dialog.getByText("needs your password")).toBeVisible();
-  await dialog.getByLabel("Your password").fill(PASSWORD);
-  await dialog.getByLabel("Your password").press("Enter");
   await expect(dialog.getByRole("status")).toHaveText("Test: error: unreachable");
-  expect(fake.writes().map((call) => [call.path, call.body?.["password"]])).toEqual([
-    ["instances/test", undefined],
-    ["instances/test", PASSWORD],
+  expect(fake.writes().map((call) => [call.method, call.path])).toEqual([
+    ["POST", "instances/test"],
   ]);
+  expect(fake.instances).toEqual([SAVED]);
 });
 
-test("a click on Save after a Test's password prompt saves, and tests nothing more", async ({
+test("an address changed by hand is confirmed by its own button, never by a Save", async ({
   page,
 }) => {
   const fake = new FakeInstances();
   fake.instances = [{ ...SAVED, confirmed: false }];
   await open(page, fake);
-  const dialog = await edit(page);
-  await dialog.getByRole("button", { name: "Test" }).click();
-  await expect(dialog.getByText("needs your password")).toBeVisible();
-  await dialog.getByLabel("Your password").fill(PASSWORD);
+  const card = page.getByRole("button", { name: /main/ });
+  await expect(card.getByText("not confirmed")).toBeVisible();
+  let dialog = await edit(page);
+  await expect(dialog.getByRole("note")).toHaveText(
+    `Test sends the credential to ${URL}, which is not confirmed. Save does not confirm it.`,
+  );
+  // Changing something else and saving leaves it unconfirmed.
+  await dialog.getByLabel("Timeout (optional)").fill("60");
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toBeHidden();
-  expect(fake.writes().map((call) => [call.method, call.path, call.body?.["password"]])).toEqual([
-    ["POST", "instances/test", undefined],
-    ["PUT", "instances/main", PASSWORD],
+  await expect(card.getByText("not confirmed")).toBeVisible();
+  expect(fake.writes().map((call) => call.path)).toEqual(["instances/main"]);
+
+  dialog = await edit(page);
+  const confirm = dialog.getByRole("button", { name: `Confirm address ${URL}` });
+  await expect(confirm).toBeVisible();
+  await expect(dialog.getByLabel("Your password")).toHaveCount(0);
+  await confirm.click();
+  await expect(dialog).toBeHidden();
+  await expect(card.getByText("not confirmed")).toHaveCount(0);
+  expect(fake.writes().map((call) => [call.method, call.path, call.body])).toEqual([
+    ["PUT", "instances/main", expect.anything()],
+    ["POST", "instances/main/confirm", { revision: "r2" }],
   ]);
 });
 
@@ -353,18 +330,6 @@ test("a kind with one credential shows no choice", async ({ page }) => {
   const dialog = page.getByRole("dialog", { name: "Add fakearr" });
   await expect(dialog.getByLabel("Name")).toBeVisible();
   await expect(dialog.getByText("Give one credential")).toHaveCount(0);
-});
-
-test("an empty password is never sent", async ({ page }) => {
-  const fake = new FakeInstances();
-  fake.instances = [{ ...SAVED, confirmed: false }];
-  await open(page, fake);
-  const dialog = await edit(page);
-  await dialog.getByRole("button", { name: "Test" }).click();
-  await expect(dialog.getByText("needs your password")).toBeVisible();
-  await dialog.getByRole("button", { name: "Test" }).click();
-  await expect(dialog.getByRole("alert")).toHaveText("Enter your password");
-  expect(fake.writes()).toHaveLength(1);
 });
 
 test("a nullable option keeps an explicit none apart from its default", async ({ page }) => {
@@ -457,17 +422,6 @@ test("Escape asks before it discards an edit", async ({ page }) => {
   expect(fake.writes()).toEqual([]);
 });
 
-test("the password a Test asks for is not an edit, so Escape closes at once", async ({ page }) => {
-  const fake = new FakeInstances();
-  fake.instances = [{ ...SAVED, confirmed: false }];
-  await open(page, fake);
-  const dialog = await edit(page);
-  await dialog.getByRole("button", { name: "Test" }).click();
-  await dialog.getByLabel("Your password").fill("half-typed");
-  await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
-});
-
 test("an editor opened from the kind picker gives focus back to Add instance", async ({
   page,
 }) => {
@@ -526,27 +480,6 @@ test("a user name is shown as typed and listed before the key", async ({ page })
   await expect(key.getByLabel("Value")).toHaveAttribute("type", "password");
 });
 
-test("a Save after a Test the password confirmed, with the same values, asks no more", async ({
-  page,
-}) => {
-  const fake = new FakeInstances();
-  fake.instances = [{ ...SAVED, confirmed: false }];
-  await open(page, fake);
-  const dialog = await edit(page);
-  await dialog.getByRole("button", { name: "Test" }).click();
-  await dialog.getByLabel("Your password").fill(PASSWORD);
-  await dialog.getByRole("button", { name: "Test" }).click();
-  await expect(dialog.getByRole("status")).toHaveText("Test: error: unreachable");
-  await expect(dialog.getByLabel("Your password")).toBeHidden();
-  await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(dialog).toBeHidden();
-  expect(fake.writes().map((call) => [call.method, call.path, call.body?.["password"]])).toEqual([
-    ["POST", "instances/test", undefined],
-    ["POST", "instances/test", PASSWORD],
-    ["PUT", "instances/main", undefined],
-  ]);
-});
-
 // --- Basic and Advanced (#108) -------------------------------------------------------------------
 
 test("Basic mode shows each credential as a labelled field and stores what is typed", async ({
@@ -569,8 +502,6 @@ test("Basic mode shows each credential as a labelled field and stores what is ty
   // Typed and cleared, an optional part never set stays not set.
   await dialog.getByLabel("User name (optional)").fill("someone");
   await dialog.getByLabel("User name (optional)").fill("");
-  await dialog.getByRole("button", { name: "Save" }).click();
-  await dialog.getByLabel("Your password").fill(PASSWORD);
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toBeHidden();
   const saved = fake.writes().at(-1)?.body?.["instance"] as Record<string, unknown>;

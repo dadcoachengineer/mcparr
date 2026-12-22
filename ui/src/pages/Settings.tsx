@@ -18,8 +18,8 @@ import { ErrorNote, PageToolbar } from "../components/Layout";
 import { type DateFormat, formatTime, type Theme, type TimeFormat, useFormats } from "../hooks";
 
 // Settings (PRD section 7). General edits config.yaml's server section, makes the HTTP transport's
-// bearer token and changes the login; each needs the administrator's password again. UI holds
-// this browser's own preferences.
+// bearer token and changes the login. Only changing the username or the password asks for the
+// password again. UI holds this browser's own preferences.
 
 const LOG_LEVELS: readonly LogLevel[] = ["debug", "info", "warning", "error"];
 
@@ -248,7 +248,6 @@ function ServerForm({
   const server = settings.server as ServerSettings;
   const [initial] = useState<Draft>(() => draftOf(server));
   const [draft, setDraft] = useState<Draft>(initial);
-  const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const heading = useId();
@@ -275,10 +274,6 @@ function ServerForm({
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
-    if (password === "") {
-      setError("Enter your password");
-      return;
-    }
     let next: ServerSettings;
     try {
       next = serverOf(server, initial, draft);
@@ -296,11 +291,9 @@ function ServerForm({
     setBusy(true);
     setError(null);
     try {
-      const saved = await saveGeneralSettings(settings.revision as string, next, password);
-      setPassword("");
+      const saved = await saveGeneralSettings(settings.revision as string, next);
       onSaved(saved, needsRestart);
     } catch (caught) {
-      setPassword("");
       setError(refusal(caught));
     } finally {
       setBusy(false);
@@ -454,7 +447,6 @@ function ServerForm({
           </span>
         </label>
       </fieldset>
-      <PasswordField value={password} onChange={setPassword} />
       <ErrorNote message={error} />
       <div className="form-actions">
         <button type="submit" className="primary" disabled={!dirty || busy}>
@@ -467,7 +459,6 @@ function ServerForm({
 }
 
 function TokenForm({ tokenSet }: { tokenSet: boolean }): ReactNode {
-  const [password, setPassword] = useState("");
   const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<"no" | "yes" | "failed">("no");
@@ -476,19 +467,14 @@ function TokenForm({ tokenSet }: { tokenSet: boolean }): ReactNode {
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
-    if (password === "") {
-      setError("Enter your password");
-      return;
-    }
     setBusy(true);
     setError(null);
     try {
-      setToken((await newBearerToken(password)).token);
+      setToken((await newBearerToken()).token);
       setCopied("no");
     } catch (caught) {
       setError(refusal(caught));
     } finally {
-      setPassword("");
       setBusy(false);
     }
   }
@@ -522,7 +508,6 @@ function TokenForm({ tokenSet }: { tokenSet: boolean }): ReactNode {
           )}
         </div>
       )}
-      <PasswordField value={password} onChange={setPassword} />
       <ErrorNote message={error} />
       <div className="form-actions">
         <button type="submit" disabled={busy}>

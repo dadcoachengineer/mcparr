@@ -205,51 +205,70 @@ async def test_the_instance_routes_need_a_session(site: Site) -> None:
 # --- saving -------------------------------------------------------------------------------------
 
 
-async def test_a_new_instance_needs_the_password_to_bind_its_credential(
-    site: Site, caplog: pytest.LogCaptureFixture
+async def test_a_save_confirms_the_credential_for_its_address_with_no_password(
+    site: Site,
 ) -> None:
-    caplog.set_level(logging.WARNING, logger="mcparr.web")
     async with site.client() as c:
-        refused = await create(c, arr())
-        assert refused.status_code == 403
-        assert refused.json()["password_required"] is True
-        wrong = await create(c, arr(), password="not-the-password")
-        assert wrong.status_code == 403
-        # #12: a refused confirmation is logged through the once-a-minute log.
-        again = await create(c, arr(), password="not-the-password")
-        assert again.status_code == 403
-        assert not (site.data_dir / CONFIG_FILE).exists()
-        saved = await create(c, arr(), password=PASSWORD)
+        saved = await create(c, arr())
         assert saved.status_code == 201
         listed = (await c.get("/api/v1/instances")).json()
-    for text in (refused.text, wrong.text, saved.text, json.dumps(listed)):
+    for text in (saved.text, json.dumps(listed)):
         assert SECRET not in text
     assert listed["instances"][0]["credential"] == {"api_key": {"source": "stored", "set": True}}
     assert listed["instances"][0]["confirmed"] is True
     assert site.config()["instances"][0]["credential"] == {"api_key": {"stored": True}}
-    refusals = [r.getMessage() for r in caplog.records if "confirmation refused" in r.getMessage()]
-    assert refusals == ["password confirmation refused"]
     assert SECRET not in (site.data_dir / CONFIG_FILE).read_text()
     assert site.stored() == {"main": {"api_key": SECRET}}
+    assert site.db.is_bound("stored:main.api_key", "http://192.0.2.10:8989")
     runtime = site.runtime()
     assert runtime.credentials_for("main", site.db) == {"api_key": SECRET}
 
 
-async def test_a_wrong_password_counts_as_a_failed_login(site: Site) -> None:
+@pytest.mark.parametrize("password", ["not-the-password", PASSWORD])
+async def test_a_password_sent_with_a_change_is_an_unknown_field(site: Site, password: str) -> None:
+    # Bar 1 of #369: only the change of the username or the password reads a password.
+    async with site.client() as c:
+        current = await revision(c)
+        body: dict[str, Any] = {"revision": current, "password": password}
+        responses = [
+            await c.post("/api/v1/instances", json={**body, "instance": arr()}),
+            await c.put("/api/v1/instances/main", json={**body, "instance": arr()}),
+            await c.post("/api/v1/instances/test", json={"instance": arr(), "password": password}),
+            await c.post("/api/v1/instances/main/confirm", json=body),
+            await c.request("DELETE", "/api/v1/instances/main", json=body),
+            await c.put("/api/v1/tools", json={**body, "tools": {}}),
+            await c.put("/api/v1/settings/general", json={**body, "server": {}}),
+            await c.post("/api/v1/settings/token", json={"password": password}),
+            await c.put("/api/v1/settings/logging", json={**body, "destinations": []}),
+            await c.post(
+                "/api/v1/settings/logging/test",
+                json={"destination": {"name": "x", "host": "192.0.2.5"}, "password": password},
+            ),
+        ]
+    assert [r.status_code for r in responses] == [400] * len(responses)
+    assert site.net.requests == []
+    assert not (site.data_dir / CONFIG_FILE).exists()
+
+
+async def test_a_wrong_password_for_the_login_change_counts_as_a_failed_login(
+    site: Site,
+) -> None:
     site.state.logins = auth.RateLimiter(per_client=2)
+    body = {"username": "owner", "password": "wrong-password-00"}
     async with site.client() as c:
         for _ in range(2):
-            assert (await create(c, arr(), password="wrong-password-00")).status_code == 403
-        assert (await create(c, arr(), password=PASSWORD)).status_code == 429
+            assert (await c.put("/api/v1/settings/login", json=body)).status_code == 403
+        right = {"username": "owner", "password": PASSWORD}
+        assert (await c.put("/api/v1/settings/login", json=right)).status_code == 429
 
 
 async def test_a_stale_revision_is_refused(site: Site) -> None:
     async with site.client() as c:
         stale = await revision(c)
-        assert (await create(c, arr(), password=PASSWORD)).status_code == 201
+        assert (await create(c, arr())).status_code == 201
         response = await c.post(
             "/api/v1/instances",
-            json={"revision": stale, "instance": arr("second"), "password": PASSWORD},
+            json={"revision": stale, "instance": arr("second")},
         )
     assert response.status_code == 409
     assert [i["name"] for i in site.config()["instances"]] == ["main"]
@@ -257,7 +276,7 @@ async def test_a_stale_revision_is_refused(site: Site) -> None:
 
 async def test_editing_keeps_a_stored_value_and_its_binding(site: Site) -> None:
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         edited = await c.put(
             "/api/v1/instances/main",
             json={"revision": await revision(c), "instance": arr(value=None, enabled=False)},
@@ -269,44 +288,37 @@ async def test_editing_keeps_a_stored_value_and_its_binding(site: Site) -> None:
     assert (site.data_dir / CONFIG_FILE).read_text().startswith("# Written by MCParr")
 
 
-async def test_a_new_url_needs_the_password_again(site: Site) -> None:
+async def test_a_new_url_is_confirmed_by_the_save_that_writes_it(site: Site) -> None:
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         moved = arr(url="http://192.0.2.99:8989", value=None)
-        refused = await c.put(
+        saved = await c.put(
             "/api/v1/instances/main", json={"revision": await revision(c), "instance": moved}
         )
-        assert refused.status_code == 403
-        assert site.config()["instances"][0]["url"] == URL
-        saved = await c.put(
-            "/api/v1/instances/main",
-            json={"revision": await revision(c), "instance": moved, "password": PASSWORD},
-        )
     assert saved.status_code == 200
+    assert saved.json()["instance"]["confirmed"] is True
+    assert site.db.is_bound("stored:main.api_key", "http://192.0.2.99:8989")
+    assert not site.db.is_bound("stored:main.api_key", "http://192.0.2.10:8989")
     assert site.runtime().credentials_for("main", site.db) == {"api_key": SECRET}
 
 
-async def test_a_rename_moves_the_stored_value_and_needs_the_password(site: Site) -> None:
+async def test_a_rename_moves_the_stored_value_and_its_binding(site: Site) -> None:
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         renamed = arr("renamed", value=None)
-        refused = await c.put(
-            "/api/v1/instances/main", json={"revision": await revision(c), "instance": renamed}
-        )
-        assert refused.status_code == 403
         saved = await c.put(
-            "/api/v1/instances/main",
-            json={"revision": await revision(c), "instance": renamed, "password": PASSWORD},
+            "/api/v1/instances/main", json={"revision": await revision(c), "instance": renamed}
         )
     assert saved.status_code == 200
     assert site.stored() == {"renamed": {"api_key": SECRET}}
     assert not site.db.is_bound("stored:main.api_key", "http://192.0.2.10:8989")
+    assert site.db.is_bound("stored:renamed.api_key", "http://192.0.2.10:8989")
     assert site.runtime().credentials_for("renamed", site.db) == {"api_key": SECRET}
 
 
 async def test_deleting_removes_the_instance_its_value_and_bindings(site: Site) -> None:
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         response = await c.request(
             "DELETE", "/api/v1/instances/main", json={"revision": await revision(c)}
         )
@@ -339,7 +351,7 @@ async def test_an_invalid_instance_is_refused_and_nothing_is_written(
     site: Site, instance: dict[str, Any], message: str
 ) -> None:
     async with site.client() as c:
-        response = await create(c, instance, password=PASSWORD)
+        response = await create(c, instance)
     assert response.status_code == 400
     assert message in response.json()["error"]
     assert not (site.data_dir / CONFIG_FILE).exists()
@@ -349,7 +361,7 @@ async def test_an_env_reference_is_saved_as_a_reference(tmp_path: Path) -> None:
     site = Site(tmp_path, env={"ARR_KEY": SECRET})
     instance = {**arr(), "credential": {"api_key": {"source": "env", "env": "ARR_KEY"}}}
     async with site.client() as c:
-        assert (await create(c, instance, password=PASSWORD)).status_code == 201
+        assert (await create(c, instance)).status_code == 201
         listed = (await c.get("/api/v1/instances")).json()
     assert site.config()["instances"][0]["credential"] == {"api_key": {"env": "ARR_KEY"}}
     assert listed["instances"][0]["credential"]["api_key"] == {"source": "env", "env": "ARR_KEY"}
@@ -360,9 +372,7 @@ async def test_a_broken_config_file_is_not_overwritten(site: Site) -> None:
     (site.data_dir / CONFIG_FILE).write_text("instances: [unclosed\n")
     async with site.client() as c:
         listed = (await c.get("/api/v1/instances")).json()
-        response = await c.post(
-            "/api/v1/instances", json={"revision": None, "instance": arr(), "password": PASSWORD}
-        )
+        response = await c.post("/api/v1/instances", json={"revision": None, "instance": arr()})
     assert "fix config.yaml first" in listed["error"]
     assert response.status_code == 409
     assert (site.data_dir / CONFIG_FILE).read_text() == "instances: [unclosed\n"
@@ -373,7 +383,7 @@ async def test_the_written_file_keeps_its_mode_and_other_settings(site: Site) ->
     path.write_text("server:\n  log_level: debug\n  port: 9999\n")
     path.chmod(0o640)
     async with site.client() as c:
-        assert (await create(c, arr(), password=PASSWORD)).status_code == 201
+        assert (await create(c, arr())).status_code == 201
     assert path.stat().st_mode & 0o777 == 0o640
     assert site.config()["server"] == {"log_level": "debug", "port": 9999}
     assert (site.data_dir / inst.BACKUP_FILE).read_text().startswith("server:")
@@ -384,13 +394,7 @@ async def test_the_written_file_keeps_its_mode_and_other_settings(site: Site) ->
 
 async def test_test_sends_only_the_status_request_and_records_no_binding(site: Site) -> None:
     async with site.client() as c:
-        refused = await c.post("/api/v1/instances/test", json={"instance": arr()})
-        assert refused.status_code == 403
-        assert refused.json()["password_required"] is True
-        assert site.net.requests == []
-        result = await c.post(
-            "/api/v1/instances/test", json={"instance": arr(), "password": PASSWORD}
-        )
+        result = await c.post("/api/v1/instances/test", json={"instance": arr()})
     assert result.json() == {
         "state": "ok",
         "version": "4.0.1.0",
@@ -406,7 +410,7 @@ async def test_test_sends_only_the_status_request_and_records_no_binding(site: S
 
 async def test_test_of_a_saved_instance_uses_its_stored_value(site: Site) -> None:
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         result = await c.post(
             "/api/v1/instances/test", json={"instance": arr(value=None), "original": "main"}
         )
@@ -420,9 +424,7 @@ async def test_test_reports_an_unreachable_instance(site: Site) -> None:
 
     site.state.transport = httpx.MockTransport(down)
     async with site.client() as c:
-        result = await c.post(
-            "/api/v1/instances/test", json={"instance": arr(), "password": PASSWORD}
-        )
+        result = await c.post("/api/v1/instances/test", json={"instance": arr()})
     assert result.json()["state"] == "unreachable"
 
 
@@ -435,9 +437,7 @@ async def test_a_failed_test_is_logged_with_its_reason(
     site.state.transport = httpx.MockTransport(refuse)
     with caplog.at_level(logging.INFO, logger="mcparr"):
         async with site.client() as c:
-            result = await c.post(
-                "/api/v1/instances/test", json={"instance": arr(), "password": PASSWORD}
-            )
+            result = await c.post("/api/v1/instances/test", json={"instance": arr()})
     assert result.json()["detail"] == "request failed (HTTP 401)"
     logged = [r.getMessage() for r in caplog.records if "tested:" in r.getMessage()]
     assert logged == ["instance main tested: error (request failed (HTTP 401))"]
@@ -514,9 +514,7 @@ async def test_test_of_a_kind_read_both_ways_ends_its_path_check_in_time(
     try:
         with anyio.fail_after(5):
             async with site.client() as c:
-                result = await c.post(
-                    "/api/v1/instances/test", json={"instance": arr(), "password": PASSWORD}
-                )
+                result = await c.post("/api/v1/instances/test", json={"instance": arr()})
     finally:
         mount.set()
     assert [(r.method, r.url.path) for r in site.net.requests] == [("GET", "/api/v3/system/status")]
@@ -565,7 +563,7 @@ async def test_a_refused_draft_uses_no_test(site: Site) -> None:
     site.state.tests = auth.RateLimiter(per_client=1, overall=100, window_seconds=600)
     async with site.client() as c:
         bad = await c.post("/api/v1/instances/test", json={"instance": {**arr(), "kind": "nope"}})
-        ok = await c.post("/api/v1/instances/test", json={"instance": arr(), "password": PASSWORD})
+        ok = await c.post("/api/v1/instances/test", json={"instance": arr()})
     assert bad.status_code == 400
     assert ok.json()["state"] == "ok"
 
@@ -580,7 +578,7 @@ async def test_only_a_few_tests_run_at_once_and_a_finished_one_frees_its_slot(si
         return httpx.Response(200, json={"version": "4.0.1.0"})
 
     site.state.transport = httpx.MockTransport(held)
-    body = {"instance": arr(), "password": PASSWORD}
+    body = {"instance": arr()}
     answers: list[httpx.Response] = []
     async with site.client() as c:
         async with anyio.create_task_group() as group:
@@ -611,7 +609,7 @@ async def test_a_busy_refusal_uses_no_attempt(site: Site) -> None:
         return httpx.Response(200, json={"version": "4.0.1.0"})
 
     site.state.transport = httpx.MockTransport(held)
-    body = {"instance": arr(), "password": PASSWORD}
+    body = {"instance": arr()}
     async with site.client() as c:
         async with anyio.create_task_group() as group:
             group.start_soon(lambda: c.post("/api/v1/instances/test", json=body))
@@ -639,7 +637,6 @@ async def test_a_busy_log_export_test_uses_no_attempt(
     monkeypatch.setattr(api, "send_probe", probe)
     body = {
         "destination": {"name": "collector", "host": "192.0.2.9", "port": 514, "transport": "tcp"},
-        "password": PASSWORD,
     }
     async with site.client() as c:
         assert site.state.test_slots.take()
@@ -681,7 +678,7 @@ async def test_a_failed_test_frees_its_slot(site: Site, monkeypatch: pytest.Monk
         raise RuntimeError("the test broke")
 
     monkeypatch.setattr(inst, "run_test", broken)
-    body = {"instance": arr(), "password": PASSWORD}
+    body = {"instance": arr()}
     async with site.client() as c:
         with pytest.raises(RuntimeError, match="the test broke"):
             await c.post("/api/v1/instances/test", json=body)
@@ -724,7 +721,7 @@ async def test_a_hand_edit_during_a_save_writes_nothing(
     # The edit lands after the save read config.yaml and before it writes: no credential file
     # is written either, so no stored value is left without its config (#20, #23).
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         stored = site.stored()
         rev = await revision(c)
         edited = (site.data_dir / CONFIG_FILE).read_text() + "# a hand edit\n"
@@ -740,7 +737,6 @@ async def test_a_hand_edit_during_a_save_writes_nothing(
             json={
                 "revision": rev,
                 "instance": arr("second", value="fake-second-0004"),
-                "password": PASSWORD,
             },
         )
     assert response.status_code == 409
@@ -803,7 +799,7 @@ async def test_a_file_reference_is_listed_without_its_contents(tmp_path: Path) -
     site = Site(tmp_path / "data")
     instance = {**arr(), "credential": {"api_key": {"source": "file", "file": str(key_file)}}}
     async with site.client() as c:
-        assert (await create(c, instance, password=PASSWORD)).status_code == 201
+        assert (await create(c, instance)).status_code == 201
         listed = (await c.get("/api/v1/instances")).text
     assert SECRET not in listed
     assert json.loads(listed)["instances"][0]["credential"]["api_key"] == {
@@ -818,7 +814,7 @@ async def test_an_unknown_instance_cannot_be_edited_or_tested(site: Site) -> Non
     async with site.client() as c:
         edited = await c.put(
             "/api/v1/instances/ghost",
-            json={"revision": await revision(c), "instance": arr("ghost"), "password": PASSWORD},
+            json={"revision": await revision(c), "instance": arr("ghost")},
         )
         tested = await c.post(
             "/api/v1/instances/test", json={"instance": arr(), "original": "ghost"}
@@ -836,64 +832,59 @@ async def test_an_unknown_instance_cannot_be_edited_or_tested(site: Site) -> Non
 VICTIM = "http://198.51.100.9:8989"
 
 
-async def test_a_stale_binding_of_a_hand_deleted_instance_is_never_reused(site: Site) -> None:
+async def test_a_save_replaces_the_stale_binding_of_a_hand_deleted_instance(site: Site) -> None:
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
-        await create(c, arr("victim", url=VICTIM, value="fake-victim-key-0002"), password=PASSWORD)
+        await create(c, arr())
+        await create(c, arr("victim", url=VICTIM, value="fake-victim-key-0002"))
         # A hand edit deletes victim; its binding stays in the database.
         document = site.config()
         document["instances"] = [i for i in document["instances"] if i["name"] != "victim"]
         (site.data_dir / CONFIG_FILE).write_text(yaml.safe_dump(document))
         assert site.db.is_bound("stored:victim.api_key", "http://198.51.100.9:8989")
-        stolen = arr("victim", url=VICTIM, value=None)
+        # A rename to that name is a new binding the save writes, never the old one reused: the
+        # old one is dropped, and main's binding goes with main's name.
         renamed = await c.put(
-            "/api/v1/instances/main", json={"revision": await revision(c), "instance": stolen}
+            "/api/v1/instances/main",
+            json={"revision": await revision(c), "instance": arr("victim", url=VICTIM, value=None)},
         )
-        tested = await c.post(
-            "/api/v1/instances/test", json={"instance": stolen, "original": "main"}
-        )
-        created = await create(c, arr("victim", url=VICTIM, value="attacker-chosen-0003"))
-    assert renamed.status_code == 403
-    assert tested.status_code == 403
-    assert created.status_code == 403
-    assert site.net.requests == []
-    assert [i["name"] for i in site.config()["instances"]] == ["main"]
+    assert renamed.status_code == 200
+    assert site.db.is_bound("stored:victim.api_key", "http://198.51.100.9:8989")
+    assert not site.db.is_bound("stored:main.api_key", "http://192.0.2.10:8989")
+    assert site.runtime().credentials_for("victim", site.db) == {"api_key": SECRET}
 
 
 async def test_a_stored_value_is_bound_to_one_origin_only(site: Site) -> None:
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         moved = arr(url=VICTIM, value=None)
         await c.put(
             "/api/v1/instances/main",
-            json={"revision": await revision(c), "instance": moved, "password": PASSWORD},
+            json={"revision": await revision(c), "instance": moved},
         )
-        # Moving back needs the password again: the old origin's binding is gone.
+        assert not site.db.is_bound("stored:main.api_key", "http://192.0.2.10:8989")
+        assert site.db.is_bound("stored:main.api_key", "http://198.51.100.9:8989")
+        # Moving back is a new confirmation by the save: the other address's binding is gone.
         back = await c.put(
             "/api/v1/instances/main",
             json={"revision": await revision(c), "instance": arr(value=None)},
         )
-    assert back.status_code == 403
-    assert not site.db.is_bound("stored:main.api_key", "http://192.0.2.10:8989")
-    assert site.db.is_bound("stored:main.api_key", "http://198.51.100.9:8989")
+    assert back.status_code == 200
+    assert site.db.is_bound("stored:main.api_key", "http://192.0.2.10:8989")
+    assert not site.db.is_bound("stored:main.api_key", "http://198.51.100.9:8989")
 
 
 async def test_a_source_swap_drops_the_stored_value_and_its_binding(tmp_path: Path) -> None:
     site = Site(tmp_path, env={"ARR_KEY": SECRET})
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         swapped = {**arr(), "credential": {"api_key": {"source": "env", "env": "ARR_KEY"}}}
         response = await c.put(
             "/api/v1/instances/main",
-            json={"revision": await revision(c), "instance": swapped, "password": PASSWORD},
-        )
-        back = await c.put(
-            "/api/v1/instances/main", json={"revision": await revision(c), "instance": arr()}
+            json={"revision": await revision(c), "instance": swapped},
         )
     assert response.status_code == 200
     assert site.stored() == {}
     assert not site.db.is_bound("stored:main.api_key", "http://192.0.2.10:8989")
-    assert back.status_code == 403
 
 
 def retired(site: Site) -> dict[str, Any]:
@@ -906,14 +897,13 @@ def retired(site: Site) -> dict[str, Any]:
 async def test_a_replaced_stored_value_is_still_held_but_never_sent(site: Site) -> None:
     # #148: an app's log can still hold the value it replaced.
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         before = time.time()
         saved = await c.put(
             "/api/v1/instances/main",
             json={
                 "revision": await revision(c),
                 "instance": arr(value="fake-new-key-0005"),
-                "password": PASSWORD,
             },
         )
         after = time.time()
@@ -936,13 +926,12 @@ async def test_a_replaced_stored_value_is_still_held_but_never_sent(site: Site) 
 
 async def test_old_values_follow_a_rename_and_go_with_the_instance(site: Site) -> None:
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         await c.put(
             "/api/v1/instances/main",
             json={
                 "revision": await revision(c),
                 "instance": arr(value="fake-new-key-0005"),
-                "password": PASSWORD,
             },
         )
         await c.put(
@@ -950,7 +939,6 @@ async def test_old_values_follow_a_rename_and_go_with_the_instance(site: Site) -
             json={
                 "revision": await revision(c),
                 "instance": arr("renamed", value=None),
-                "password": PASSWORD,
             },
         )
         assert [e["value"] for e in retired(site)["renamed"]] == [SECRET]
@@ -965,13 +953,12 @@ async def test_old_values_follow_a_rename_and_go_with_the_instance(site: Site) -
 
 async def test_a_rename_with_a_new_value_holds_the_old_one_under_the_new_name(site: Site) -> None:
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         saved = await c.put(
             "/api/v1/instances/main",
             json={
                 "revision": await revision(c),
                 "instance": arr("renamed", value="fake-new-key-0005"),
-                "password": PASSWORD,
             },
         )
     assert saved.status_code == 200
@@ -1005,7 +992,7 @@ async def test_a_stored_user_name_changed_in_the_interface_stays_a_user_name(
     )
     site = Site(tmp_path, kinds={**FAKE_SERVICE_KINDS, "fakelogin": fakelogin})
     async with site.client() as c:
-        created = await create(c, login("admin", "fake-r-pass-0001"), password=PASSWORD)
+        created = await create(c, login("admin", "fake-r-pass-0001"))
         assert created.status_code == 201, created.text
         if fails:
             # The interim file, left when a second credential write fails, marks it the same way
@@ -1024,7 +1011,6 @@ async def test_a_stored_user_name_changed_in_the_interface_stays_a_user_name(
             json={
                 "revision": await revision(c),
                 "instance": login("operator", "fake-r-pass-0002"),
-                "password": PASSWORD,
             },
         )
     assert saved.status_code == 200
@@ -1036,11 +1022,11 @@ async def test_a_stored_user_name_changed_in_the_interface_stays_a_user_name(
 async def test_a_source_swap_holds_the_dropped_stored_value(tmp_path: Path) -> None:
     site = Site(tmp_path, env={"ARR_KEY": "fake-env-key-0006"})
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         swapped = {**arr(), "credential": {"api_key": {"source": "env", "env": "ARR_KEY"}}}
         await c.put(
             "/api/v1/instances/main",
-            json={"revision": await revision(c), "instance": swapped, "password": PASSWORD},
+            json={"revision": await revision(c), "instance": swapped},
         )
     assert [e["value"] for e in retired(site)["main"]] == [SECRET]
     assert sorted(site.runtime().held_values()) == sorted([SECRET, "fake-env-key-0006"])
@@ -1051,27 +1037,27 @@ async def test_zero_days_keeps_no_old_value(site: Site) -> None:
         yaml.safe_dump({"server": {"changed_credentials_held_days": 0}}), encoding="utf-8"
     )
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         await c.put(
             "/api/v1/instances/main",
             json={
                 "revision": await revision(c),
                 "instance": arr(value="fake-new-key-0005"),
-                "password": PASSWORD,
             },
         )
     assert retired(site) == {}
 
 
-async def test_file_errors_are_not_shown_before_the_password(site: Site, tmp_path: Path) -> None:
+async def test_a_file_reference_that_cannot_be_read_is_refused_and_writes_nothing(
+    site: Site,
+) -> None:
     probe = {**arr(), "credential": {"api_key": {"source": "file", "file": "/nonexistent/key"}}}
     async with site.client() as c:
         saved = await create(c, probe)
         tested = await c.post("/api/v1/instances/test", json={"instance": probe})
     for response in (saved, tested):
-        assert response.status_code == 403
-        assert response.json()["password_required"] is True
-        assert "FileNotFound" not in response.text
+        assert response.status_code == 400
+    assert not (site.data_dir / CONFIG_FILE).exists()
 
 
 @pytest.mark.parametrize("step", ["create", "rename", "delete"])
@@ -1079,7 +1065,7 @@ async def test_a_failed_write_leaves_files_a_reload_accepts(
     site: Site, monkeypatch: pytest.MonkeyPatch, step: str
 ) -> None:
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         before = (site.data_dir / CONFIG_FILE).read_text()
 
         def fail(*args: Any, **kwargs: Any) -> bytes:
@@ -1087,14 +1073,13 @@ async def test_a_failed_write_leaves_files_a_reload_accepts(
 
         monkeypatch.setattr(inst, "write_config", fail)
         if step == "create":
-            response = await create(c, arr("second", value="fake-second-0004"), password=PASSWORD)
+            response = await create(c, arr("second", value="fake-second-0004"))
         elif step == "rename":
             response = await c.put(
                 "/api/v1/instances/main",
                 json={
                     "revision": await revision(c),
                     "instance": arr("renamed", value=None),
-                    "password": PASSWORD,
                 },
             )
         else:
@@ -1134,7 +1119,7 @@ async def test_a_symlinked_config_is_written_through(site: Site, tmp_path: Path)
     real.write_text("server:\n  port: 9999\n")
     (site.data_dir / CONFIG_FILE).symlink_to(real)
     async with site.client() as c:
-        assert (await create(c, arr(), password=PASSWORD)).status_code == 201
+        assert (await create(c, arr())).status_code == 201
     assert (site.data_dir / CONFIG_FILE).is_symlink()
     assert "main" in real.read_text()
 
@@ -1142,129 +1127,141 @@ async def test_a_symlinked_config_is_written_through(site: Site, tmp_path: Path)
 # --- a confirmed Test counts for the Save that follows it (#102) ---------------------------------
 
 
-async def confirmed_test(c: httpx.AsyncClient, instance: dict[str, Any]) -> None:
-    result = await c.post(
-        "/api/v1/instances/test", json={"instance": instance, "password": PASSWORD}
+# --- an address changed by hand ------------------------------------------------------------------
+
+
+def hand_edit(site: Site, **changes: Any) -> None:
+    """Change the saved instance in config.yaml as a person with a text editor would."""
+    document = site.config()
+    document["instances"][0].update(changes)
+    (site.data_dir / CONFIG_FILE).write_text(yaml.safe_dump(document))
+
+
+async def confirm(c: httpx.AsyncClient, name: str = "main", **body: Any) -> httpx.Response:
+    return await c.post(
+        f"/api/v1/instances/{name}/confirm", json={"revision": await revision(c), **body}
     )
-    assert result.json()["state"] == "ok"
 
 
-async def test_a_save_of_the_values_a_confirmed_test_sent_needs_no_second_password(
+async def listed(c: httpx.AsyncClient) -> dict[str, Any]:
+    instances: list[dict[str, Any]] = (await c.get("/api/v1/instances")).json()["instances"]
+    return instances[0]
+
+
+async def test_an_address_changed_by_hand_gets_no_credential_until_it_is_confirmed(
     site: Site,
 ) -> None:
     async with site.client() as c:
-        await confirmed_test(c, arr())
-        saved = await create(c, arr())
-        assert saved.status_code == 201
-        # Used once: a second instance at the same origin, with the same value, still asks.
-        again = await create(c, arr(name="second"))
-    assert site.db.is_bound("stored:main.api_key", "http://192.0.2.10:8989")
-    assert again.status_code == 403
-    assert again.json()["password_required"] is True
+        await create(c, arr())
+        hand_edit(site, url=VICTIM)
+        assert (await listed(c))["confirmed"] is False
+        assert site.runtime().credentials_for("main", site.db) is None
+        confirmed = await confirm(c)
+        assert confirmed.status_code == 200
+        assert confirmed.json()["instance"]["confirmed"] is True
+        assert (await listed(c))["confirmed"] is True
+    assert site.db.is_bound("stored:main.api_key", "http://198.51.100.9:8989")
+    assert not site.db.is_bound("stored:main.api_key", "http://192.0.2.10:8989")
+    assert site.runtime().credentials_for("main", site.db) == {"api_key": SECRET}
+    assert SECRET not in confirmed.text
 
 
-@pytest.mark.parametrize(
-    "changed",
-    [
-        {"value": "other-fake-key-0000"},
-        {"url": "http://192.0.2.11:8989"},
-        {"name": "other"},
-    ],
-)
-async def test_a_save_of_other_values_still_needs_the_password(
-    site: Site, changed: dict[str, Any]
+async def test_a_save_that_changes_something_else_does_not_confirm_a_hand_edited_address(
+    site: Site,
 ) -> None:
     async with site.client() as c:
-        await confirmed_test(c, arr())
-        response = await create(c, arr(**changed))
-    assert response.status_code == 403
-    assert response.json()["password_required"] is True
-    assert not (site.data_dir / CONFIG_FILE).exists()
-
-
-async def test_another_session_cannot_use_a_confirmed_test(site: Site) -> None:
-    async with site.client() as c, site.client() as other:
-        await confirmed_test(c, arr())
-        response = await create(other, arr())
-    assert response.status_code == 403
-    assert response.json()["password_required"] is True
-
-
-async def test_a_confirmed_test_expires(site: Site) -> None:
-    now = [1000.0]
-    site.state.test_confirmations = inst.TestConfirmations(clock=lambda: now[0])
-    async with site.client() as c:
-        await confirmed_test(c, arr())
-        now[0] += inst.TEST_CONFIRMATION_SECONDS
-        response = await create(c, arr())
-    assert response.status_code == 403
-
-
-def test_confirmations_are_kept_per_session_and_bounded() -> None:
-    now = [0.0]
-    confirmations = inst.TestConfirmations(clock=lambda: now[0])
-    confirmations.record("a", "d1")
-    confirmations.record("a", "d2")  # a session's later Test replaces its earlier one
-    assert not confirmations.take("a", "d1")
-    assert confirmations.take("a", "d2")
-    assert not confirmations.take("a", "d2")
-    for i in range(inst.MAX_TEST_CONFIRMATIONS + 1):
-        confirmations.record(f"s{i}", "d")
-    assert not confirmations.take("s0", "d")  # the oldest made room
-    assert confirmations.take(f"s{inst.MAX_TEST_CONFIRMATIONS}", "d")
-    confirmations.record("late", "d")
-    now[0] += inst.TEST_CONFIRMATION_SECONDS - 1
-    assert confirmations.take("late", "d")
-
-
-@pytest.mark.parametrize("password", [None, "wrong-password-0000"])
-async def test_a_test_the_password_did_not_confirm_lets_no_save_skip_it(
-    site: Site, password: str | None
-) -> None:
-    # A stolen session, without the password, cannot use Test to skip it at Save.
-    body: dict[str, Any] = {"instance": arr()}
-    if password is not None:
-        body["password"] = password
-    async with site.client() as c:
-        refused = await c.post("/api/v1/instances/test", json=body)
-        response = await create(c, arr())
-    assert refused.status_code == 403
-    assert refused.json()["password_required"] is True
-    assert response.status_code == 403
-    assert response.json()["password_required"] is True
-    assert not (site.data_dir / CONFIG_FILE).exists()
-    assert site.net.requests == []
-
-
-async def test_a_test_of_a_confirmed_address_records_nothing(site: Site) -> None:
-    async with site.client() as c:
-        assert (await create(c, arr(), password=PASSWORD)).status_code == 201
-        # Bound already: Test needs no password, and so confirms nothing for later.
-        await c.post(
-            "/api/v1/instances/test", json={"instance": arr(value=None), "original": "main"}
+        await create(c, arr())
+        hand_edit(site, url=VICTIM)
+        saved = await c.put(
+            "/api/v1/instances/main",
+            json={
+                "revision": await revision(c),
+                "instance": arr(url=VICTIM, value=None, enabled=False),
+            },
         )
+        assert saved.status_code == 200
+        assert saved.json()["instance"]["confirmed"] is False
+        assert (await listed(c))["confirmed"] is False
+        assert site.runtime().credentials_for("main", site.db) is None
+        # The form that names a different address is a change of address: that save confirms it.
         moved = await c.put(
             "/api/v1/instances/main",
             json={
                 "revision": await revision(c),
-                "instance": arr(value=None, url="http://192.0.2.11:8989"),
+                "instance": arr(url="http://192.0.2.77:8989", value=None),
             },
         )
-    assert moved.status_code == 403
-    assert moved.json()["password_required"] is True
+    assert moved.json()["instance"]["confirmed"] is True
+    assert site.db.is_bound("stored:main.api_key", "http://192.0.2.77:8989")
+
+
+async def test_confirming_names_the_revision_it_was_shown(site: Site) -> None:
+    async with site.client() as c:
+        await create(c, arr())
+        shown = await revision(c)
+        hand_edit(site, url=VICTIM)  # the file changed after the page was loaded
+        late = await c.post("/api/v1/instances/main/confirm", json={"revision": shown})
+        unknown = await confirm(c, "nobody")
+    assert late.status_code == 409
+    assert unknown.status_code == 404
+    assert not site.db.is_bound("stored:main.api_key", "http://198.51.100.9:8989")
+
+
+async def test_confirming_a_confirmed_instance_changes_nothing(site: Site) -> None:
+    async with site.client() as c:
+        await create(c, arr())
+        again = await confirm(c)
+    assert again.status_code == 200
+    assert again.json()["instance"]["confirmed"] is True
+    assert site.db.is_bound("stored:main.api_key", "http://192.0.2.10:8989")
+
+
+async def test_an_env_reference_changed_by_hand_is_confirmed_by_the_click(tmp_path: Path) -> None:
+    site = Site(tmp_path, env={"ARR_KEY": SECRET})
+    async with site.client() as c:
+        await create(c, {**arr(), "credential": {"api_key": {"source": "env", "env": "ARR_KEY"}}})
+        hand_edit(site, url=VICTIM)
+        assert site.runtime().credentials_for("main", site.db) is None
+        assert (await confirm(c)).status_code == 200
+    assert site.runtime().credentials_for("main", site.db) == {"api_key": SECRET}
+
+
+async def test_test_sends_the_credential_to_an_unsaved_address_and_confirms_nothing(
+    site: Site,
+) -> None:
+    async with site.client() as c:
+        await create(c, arr())
+        result = await c.post(
+            "/api/v1/instances/test",
+            json={"instance": arr(url=VICTIM, value=None), "original": "main"},
+        )
+        hand_edit(site, url="http://192.0.2.88:8989")
+        await c.post(
+            "/api/v1/instances/test",
+            json={"instance": arr(url="http://192.0.2.88:8989", value=None), "original": "main"},
+        )
+        shown = await listed(c)
+    assert result.json()["state"] == "ok"
+    assert [str(r.url) for r in site.net.requests] == [
+        f"{VICTIM}/api/v3/system/status",
+        "http://192.0.2.88:8989/api/v3/system/status",
+    ]
+    assert {r.headers["x-api-key"] for r in site.net.requests} == {SECRET}
+    assert shown["confirmed"] is False
+    assert not site.db.is_bound("stored:main.api_key", "http://198.51.100.9:8989")
+    assert not site.db.is_bound("stored:main.api_key", "http://192.0.2.88:8989")
 
 
 async def test_long_values_changed_again_keep_the_credential_file_readable(site: Site) -> None:
     values = [f"fake{i:02d}" + "é" * 4090 for i in range(3)]
     async with site.client() as c:
-        await create(c, arr(value=values[0]), password=PASSWORD)
+        await create(c, arr(value=values[0]))
         for value in values[1:]:
             saved = await c.put(
                 "/api/v1/instances/main",
                 json={
                     "revision": await revision(c),
                     "instance": arr(value=value),
-                    "password": PASSWORD,
                 },
             )
             assert saved.status_code == 200
@@ -1278,14 +1275,13 @@ async def test_long_values_changed_again_keep_the_credential_file_readable(site:
 async def test_a_value_too_long_for_the_credential_file_is_refused(site: Site) -> None:
     async with site.client() as c:
         for name in ("one", "two"):
-            await create(c, arr(name, value="é" * 4096), password=PASSWORD)
+            await create(c, arr(name, value="é" * 4096))
         before = (site.data_dir / CREDENTIAL_FILE).read_bytes()
         refused = await c.post(
             "/api/v1/instances",
             json={
                 "revision": await revision(c),
                 "instance": arr("three", value="é" * 4096),
-                "password": PASSWORD,
             },
         )
     assert refused.status_code == 422
@@ -1295,7 +1291,7 @@ async def test_a_value_too_long_for_the_credential_file_is_refused(site: Site) -
 
 async def test_a_save_that_changes_nothing_leaves_the_credential_file(site: Site) -> None:
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         path = site.data_dir / CREDENTIAL_FILE
         before = path.stat().st_mtime_ns
         saved = await c.put(
@@ -1309,15 +1305,14 @@ async def test_a_save_that_changes_nothing_leaves_the_credential_file(site: Site
 async def test_a_rename_too_long_to_write_beside_the_old_name_is_refused(site: Site) -> None:
     # A rename writes the new name's values beside the old name's before config.yaml changes.
     async with site.client() as c:
-        await create(c, arr("one", value="é" * 4096), password=PASSWORD)
-        await create(c, arr(value="è" * 4096), password=PASSWORD)
+        await create(c, arr("one", value="é" * 4096))
+        await create(c, arr(value="è" * 4096))
         before = (site.data_dir / CREDENTIAL_FILE).read_bytes()
         refused = await c.put(
             "/api/v1/instances/main",
             json={
                 "revision": await revision(c),
                 "instance": arr("renamed", value="ê" * 4096),
-                "password": PASSWORD,
             },
         )
     assert refused.status_code == 422
@@ -1335,10 +1330,10 @@ async def test_a_failed_create_leaves_no_stored_value_behind(
     # #20: the credential file is written first; when config.yaml then cannot be, it is put
     # back, so the new value is not kept with no instance.
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         before = (site.data_dir / CREDENTIAL_FILE).read_bytes()
         monkeypatch.setattr(inst, "write_config", _fail)
-        failed = await create(c, arr("ghost", value="fake-ghost-0005"), password=PASSWORD)
+        failed = await create(c, arr("ghost", value="fake-ghost-0005"))
     assert failed.status_code == 500
     assert (site.data_dir / CREDENTIAL_FILE).read_bytes() == before
 
@@ -1349,7 +1344,7 @@ async def test_a_hand_edit_during_the_write_leaves_no_stored_value_behind(
     # The edit lands after the credential file is written and before config.yaml is replaced:
     # write_config's own check refuses it, and the credential file is put back (#20, #23).
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         before = (site.data_dir / CREDENTIAL_FILE).read_bytes()
         edited = (site.data_dir / CONFIG_FILE).read_text() + "# a hand edit\n"
         saved = save_credential_file
@@ -1359,7 +1354,7 @@ async def test_a_hand_edit_during_the_write_leaves_no_stored_value_behind(
             (site.data_dir / CONFIG_FILE).write_text(edited)
 
         monkeypatch.setattr(api, "save_credential_file", save_then_edit)
-        response = await create(c, arr("ghost", value="fake-ghost-0005"), password=PASSWORD)
+        response = await create(c, arr("ghost", value="fake-ghost-0005"))
     assert response.status_code == 409
     assert (site.data_dir / CONFIG_FILE).read_text() == edited
     assert (site.data_dir / CREDENTIAL_FILE).read_bytes() == before
@@ -1371,7 +1366,7 @@ async def test_a_replaced_value_is_held_whatever_step_fails(
     # R4: the interim file holds the value it replaces, so when config.yaml cannot be written
     # and the credential file cannot be put back either, the old value is still removed.
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         saved = save_credential_file
         calls: list[int] = []
 
@@ -1388,7 +1383,6 @@ async def test_a_replaced_value_is_held_whatever_step_fails(
             json={
                 "revision": await revision(c),
                 "instance": arr(value="fake-new-key-0005"),
-                "password": PASSWORD,
             },
         )
     assert response.status_code == 500
@@ -1400,8 +1394,8 @@ async def test_a_replaced_value_is_held_whatever_step_fails(
 async def test_an_instance_removed_by_hand_keeps_its_stored_value(site: Site) -> None:
     # A save of another instance leaves it alone: restoring the entry brings the instance back.
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
-        await create(c, arr("other", value="fake-other-0006"), password=PASSWORD)
+        await create(c, arr())
+        await create(c, arr("other", value="fake-other-0006"))
         full = (site.data_dir / CONFIG_FILE).read_text()
         config = site.config()
         config["instances"] = [i for i in config["instances"] if i["name"] != "other"]
@@ -1419,13 +1413,12 @@ async def test_an_instance_removed_by_hand_keeps_its_stored_value(site: Site) ->
 async def test_a_save_that_stores_nothing_new_still_drops_expired_values(site: Site) -> None:
     # #148: a save writes the credential file when only its old values change.
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         await c.put(
             "/api/v1/instances/main",
             json={
                 "revision": await revision(c),
                 "instance": arr(value="fake-new-key-0005"),
-                "password": PASSWORD,
             },
         )
         path = site.data_dir / CREDENTIAL_FILE
@@ -1446,7 +1439,7 @@ async def test_a_failure_after_the_config_is_written_keeps_both_values(
     # A rename with a new value whose last credential write fails: the config names the new
     # instance, which resolves; the old value is still stored, so still removed from answers.
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         rev = await revision(c)
         calls: list[int] = []
 
@@ -1462,7 +1455,6 @@ async def test_a_failure_after_the_config_is_written_keeps_both_values(
             json={
                 "revision": rev,
                 "instance": arr("renamed", value="fake-new-key-0005"),
-                "password": PASSWORD,
             },
         )
     assert response.status_code == 500
@@ -1475,7 +1467,7 @@ async def test_a_failure_after_the_config_is_written_keeps_both_values(
 async def test_a_test_refused_as_over_the_limit_frees_its_slot(site: Site) -> None:
     site.state.tests = auth.RateLimiter(per_client=1, overall=100, window_seconds=600)
     site.state.test_slots = InstanceTestSlots(1)
-    body = {"instance": arr(), "password": PASSWORD}
+    body = {"instance": arr()}
     async with site.client() as c:
         ok = await c.post("/api/v1/instances/test", json=body)
         refused = [await c.post("/api/v1/instances/test", json=body) for _ in range(3)]

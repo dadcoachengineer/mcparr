@@ -5,6 +5,15 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The web interface asks for your password again only to change the username or the password:**
+  saving settings, making a bearer token, adding or changing a log destination, saving or testing an
+  instance's address, and trying a rejected login again no longer ask. A line above the buttons names
+  the address a credential is about to go to. An address changed by hand in `config.yaml` is
+  confirmed by its own **Confirm address** button, not by a Save. What this gives up: a signed-in
+  browser, or anyone who holds its session, can point a stored credential at another server. The
+  client still sends a credential only to a confirmed address, a rejected login is still sent again
+  only by its own button, and a `password` sent with any other change is refused
+  ([#369](https://github.com/dadcoachengineer/mcparr/issues/369)).
 - **A session cookie or a bearer token in an error no longer hides the whole text:** in an Uptime
   Kuma monitor name or a torrent name, a text with a cookie such as `sid_1=abc123`, or a bearer
   value glued to an address, was hidden whole. Now only the words that carry it are `[REDACTED]`
