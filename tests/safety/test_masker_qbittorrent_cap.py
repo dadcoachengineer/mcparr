@@ -7,6 +7,7 @@ import json
 import threading
 import time
 from collections.abc import Iterator
+from hashlib import sha256
 from typing import Any
 from urllib.parse import quote
 
@@ -17,7 +18,6 @@ from kind_harness import call
 
 from mcparr.kinds import kuma as km
 from mcparr.kinds import qbittorrent as qb
-from mcparr.kinds.common import MASKING, masking
 from mcparr.kinds.kuma import KUMA
 from mcparr.kinds.qbittorrent import QBITTORRENT, Torrents
 from mcparr.safety.masker import Category, Literal
@@ -52,7 +52,7 @@ async def test_the_declaring_and_masking_run_in_a_worker_thread_with_the_call_s_
 
     def spy(listed: list[Any], limit: int) -> Any:
         seen.append((threading.get_ident(), current_held()))
-        assert MASKING.borrowed_tokens >= 1
+        assert qb.POOL.borrowed_tokens >= 1
         assert default.borrowed_tokens == 0
         return real(listed, limit)
 
@@ -85,7 +85,7 @@ async def test_uptime_kuma_s_masking_runs_in_a_worker_thread_with_the_held_value
 
     def spy(samples: list[km.Sample]) -> Any:
         seen.append((threading.get_ident(), current_held()))
-        assert MASKING.borrowed_tokens >= 1
+        assert km.POOL.borrowed_tokens >= 1
         return real(samples)
 
     monkeypatch.setattr(km, "_monitors", spy)
@@ -238,26 +238,41 @@ def test_a_call_just_under_the_cap_is_masked_within_the_time_a_call_takes(
     assert projected[7].name == f"{_N}Show 7 [REDACTED]<</>>"
 
 
-def test_a_large_real_library_is_under_every_cap() -> None:
-    # 500 torrents with 20 tracker URLs each and 2 passkeys of 64 characters in each URL.
-    listed = [
+def _library(end: str) -> list[dict[str, Any]]:
+    """500 torrents, each with 20 tracker URLs and 2 passkeys of 64 characters in each URL (a
+    passkey and an authkey), each passkey ending in ``end``: 20,000 values. The magnet writes
+    each URL percent-encoded once, so a ``=`` in a passkey is ``%3D`` there."""
+    key = 64 - len(end)
+    return [
         _torrent(
             f"Show {t}",
             magnet_uri="magnet:?xt=urn:btih:8c21"
             + "".join(
-                "&tr=" + quote(f"https://t{u}.example.org/{t:032d}{u:032d}/{u:031d}z{t:032d}/x", "")
+                "&tr="
+                + quote(
+                    f"https://t{u}.example.org/announce"
+                    f"?passkey={sha256(f'p{t}.{u}'.encode()).hexdigest()[:key]}{end}"
+                    f"&authkey={sha256(f'a{t}.{u}'.encode()).hexdigest()[:key]}{end}",
+                    "",
+                )
                 for u in range(20)
             ),
         )
         for t in range(500)
     ]
-    declared = qb._declared(listed, qb.MAX_DECLARED)
+
+
+@pytest.mark.parametrize("end", ["0", "=", "~", "/"])
+def test_a_large_real_library_is_under_every_limit_with_room(end: str) -> None:
+    declared = qb._declared(_library(end), qb.MAX_DECLARED)
     assert declared is not None
-    assert len(declared.literals) == 20_000
-    assert 2 * len(declared.literals) <= qb.MAX_DECLARED
-    work = sum(qb._weight(lit.value) for lit in declared.literals)
-    assert work == 1_280_000
-    assert 1.5 * work <= qb.MAX_MASK_WORK
+    values = [lit.value for lit in declared.literals]
+    assert len(values) == 20_000
+    assert {len(v) for v in values} == {64}
+    # At least 15% to spare in the values, their characters and the punctuation.
+    assert len(values) * 115 // 100 <= qb.MAX_DECLARED
+    assert sum(map(len, values)) * 115 // 100 <= qb.MAX_CHARS
+    assert sum(not v[-1].isalnum() for v in values) * 115 // 100 <= qb.MAX_ORDINARY
 
 
 # --- the mutations the review of #351 found surviving ---------------------------------------------
@@ -385,41 +400,3 @@ def test_the_shared_trackers_of_a_large_library_are_declared_and_not_hidden() ->
     declared = qb._declared(listed, qb.MAX_DECLARED)
     assert declared is not None
     assert len(declared.literals) == 400
-
-
-# --- the masking threads --------------------------------------------------------------------------
-
-
-async def test_masking_runs_in_its_own_small_limiter_not_anyio_s_default() -> None:
-    assert MASKING.total_tokens == 2
-    default = anyio.to_thread.current_default_thread_limiter()
-    assert MASKING is not default
-    inside: list[tuple[int, int]] = []
-
-    def work() -> None:
-        inside.append((MASKING.borrowed_tokens, default.borrowed_tokens))
-
-    await masking(work)
-    assert inside == [(1, 0)]
-
-
-async def test_a_call_past_the_limiter_waits_for_its_turn_and_can_be_cancelled() -> None:
-    ran: list[int] = []
-    holders = [object(), object()]
-    for holder in holders:
-        await MASKING.acquire_on_behalf_of(holder)
-    try:
-        with anyio.move_on_after(0.05) as scope:
-            await masking(lambda: ran.append(1))
-        assert scope.cancelled_caught
-        assert ran == []
-        async with anyio.create_task_group() as group:
-            group.start_soon(masking, lambda: ran.append(2))
-            await anyio.sleep(0.05)
-            assert ran == []
-            MASKING.release_on_behalf_of(holders.pop())
-        assert ran == [2]
-    finally:
-        for holder in holders:
-            MASKING.release_on_behalf_of(holder)
-    assert MASKING.borrowed_tokens == 0

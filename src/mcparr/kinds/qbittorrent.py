@@ -41,15 +41,16 @@ pinned on #333, in every torrent's name and category. A tracker's host is a trac
 hostname: it is shown, masked only as any text is. Category names go through the masker with
 nothing declared.
 
-The declaring and the masking run in a worker thread, so a large answer does not hold up the
-server's other requests (#352), in a pool of two (:data:`mcparr.kinds.common.MASKING`). One call
-declares at most :data:`MAX_DECLARED` values, of at most :data:`MAX_MASK_WORK` work in all and
-:data:`MAX_VALUE` characters each, reads URLs of at most :data:`mcparr.safety.urls.MAX_URL` and
-at most :data:`MAX_SCAN` in cost (:class:`mcparr.safety.urls.Budget`), and masks names and
-categories of at most :data:`MAX_TEXT` characters: reading stops when any is passed. Past it no
-name can be masked with every value, and one masked with only some would show the rest, so
-every torrent's name, category and tracker host in that call is the redaction marker alone, and
-the result says why (``note``). States, sizes and times are shown as before.
+The declaring and the masking run in a worker thread of :data:`POOL`, so a large answer does not
+hold up the server's other requests (#352), and stop at the next URL or name when the call is
+cancelled. One call declares at most :data:`MAX_DECLARED` values, of :data:`MAX_CHARS` characters
+in all, :data:`MAX_VALUE` in one, of which at most :data:`MAX_ORDINARY` are punctuation and
+:data:`MAX_DEAR` are others that are not plain; it reads URLs of at most
+:data:`mcparr.safety.urls.MAX_URL` and at most :data:`MAX_SCAN` in cost
+(:class:`mcparr.safety.urls.Budget`), and masks names and categories of at most :data:`MAX_TEXT`
+characters. Past any, no name can be masked with every value, and one masked with only some would
+show the rest, so every torrent's name, category and tracker host in that call is the redaction
+marker alone, and the result says why (``note``). States, sizes and times are shown as before.
 """
 
 from __future__ import annotations
@@ -66,6 +67,7 @@ from functools import lru_cache
 from typing import Any, Final
 from urllib.parse import unquote, urlsplit
 
+import anyio
 from pydantic import Field
 
 from mcparr.config import KindSchema
@@ -75,6 +77,7 @@ from mcparr.kinds.common import (
     PagedInput,
     as_dict,
     as_list,
+    check_cancelled,
     choose_instance,
     flag,
     get_json,
@@ -362,23 +365,31 @@ def _tracker_urls(item: Mapping[str, Any], budget: Budget) -> Iterator[str]:
             yield from forms[1:] or forms
 
 
-# The most values one call declares. A real library is far below it: 500 torrents with 20 tracker
-# URLs each and 2 passkeys in each (20,000 values) fit with room to spare. A crafted answer can
-# declare millions, and masking costs time in proportion to the values and to the text. Past it the
-# call hides every name instead (#352).
-MAX_DECLARED: Final = 40_000
-# The most work in masking them (see :func:`_weight`: 20,000 passkeys of 64 characters weigh
-# 1,280,000), and the most one read of the answer's URLs costs (see
-# :class:`mcparr.safety.urls.Budget`). A URL can declare few values and be long, or be read many
-# times over, and each costs time and memory too.
-MAX_MASK_WORK: Final = 2_000_000
-# The longest value one URL may declare: a passkey, a token or a password is far shorter.
-MAX_VALUE: Final = 4096
+# What one call may declare and mask. Masking costs time and memory in proportion to the values
+# declared, to the characters in them (unevenly: see below) and to the text it is done in, and a
+# crafted answer can make each large. Past any one of these, the call hides every name (#352).
+# A library of 500 torrents with 20 tracker URLs each and 2 passkeys of 64 characters in each URL
+# declares 20,000 values of 1,280,000 characters.
+MAX_DECLARED: Final = 25_000  # values
+MAX_CHARS: Final = 1_500_000  # characters in all of them
+MAX_VALUE: Final = 512  # characters in one
+# The masker reads a letter, a digit and ``.``, ``_`` and ``-`` in about 3 microseconds; any other
+# ASCII character in 10 to 80 (``=``, ``/``, ``%`` and ``+`` in 20 to 35), unless it is one of
+# ``"'<>&``, a control or a character past ASCII, which in a mix of a few costs 100 to 800, for
+# each character of the values. So there are two more limits, each on the characters in all the
+# values that are not plain: 25,000 of the first kind (a passkey ending in ``=`` or ``%3D`` in each
+# of 20,000), and 500 of the second.
+MAX_ORDINARY: Final = 25_000
+MAX_DEAR: Final = 500
+# The most one read of the answer's URLs costs (see :class:`mcparr.safety.urls.Budget`), and the
+# most characters in the names and categories of the torrents shown: a long name is long work,
+# whatever is declared. A real answer of 500 torrents has about 50,000.
 MAX_SCAN: Final = 3_000_000_000
-# The most characters in the names and categories of the torrents shown: masking each costs time
-# in proportion to the values declared, so a long name is long work. A real answer of 500 torrents
-# has about 50,000.
-MAX_TEXT: Final = 1_000_000
+MAX_TEXT: Final = 500_000
+POOL: Final = anyio.CapacityLimiter(2)  # the threads that declare and mask (#352)
+
+_NOT_CHEAP: Final = re.compile(r"[^A-Za-z0-9._-]")
+_DEAR: Final = re.compile(r"[^\x20-\x7e]|[\"'<>&]")
 
 _OVER: Final = (
     "Every torrent name, category and tracker host is hidden: the answer holds more than MCParr "
@@ -388,32 +399,17 @@ _OVER: Final = (
 )
 
 
-# A character the masker handles cheaply (about 2 microseconds each, measured): the ones a
-# passkey, a token or a host is made of. Any other costs it up to 70 times as much (an invisible
-# or non-ASCII one, an escape, a markup character: 14 to 140 microseconds each).
-_PLAIN: Final = re.compile(r"[^A-Za-z0-9._-]")
-_DEAR: Final = 60
-
-
-def _weight(value: str) -> int:
-    """What a declared value adds to the masker's work, in its plain characters."""
-    return len(value) + (_DEAR - 1) * _PLAIN.subn("", value)[1]
-
-
 def _declared(
-    listed: Iterable[Any],
-    cap: int,
-    *,
-    work: int | None = None,
-    scan: int | None = None,
+    listed: Iterable[Any], cap: int, *, scan: int | None = None
 ) -> masker.Declared | None:
     """The sensitive values of every tracker URL of every torrent in the answer, the one read
-    past the limit too: each distinct URL is read once (#333). None once there are more than
-    ``cap`` values, or their weight (:func:`_weight`) is more than ``work``, or reading has cost
-    more than ``scan`` (:data:`MAX_SCAN`): reading stops there, so no work depends on what a
-    crafted URL holds (#352)."""
+    past the limit too: each distinct URL is read once (#333). None once the values pass any of
+    the limits above (``cap`` of them, :data:`MAX_CHARS`, :data:`MAX_VALUE`, :data:`MAX_ORDINARY`
+    and :data:`MAX_DEAR`), or reading costs more than ``scan`` (:data:`MAX_SCAN`): reading stops
+    there, so no work depends on what a crafted URL holds (#352). Checks that the call is still
+    wanted between URLs."""
     budget = Budget(MAX_SCAN if scan is None else scan)
-    room = MAX_MASK_WORK if work is None else work
+    chars, ordinary, dear = MAX_CHARS, MAX_ORDINARY, MAX_DEAR
     found: set[masker.Literal] = set()
     read: set[str] = set()
     try:
@@ -424,14 +420,21 @@ def _declared(
                 if url in read:
                     continue
                 read.add(url)
+                check_cancelled()
                 for literal in url_literals(url, passkeys=True, budget=budget):
                     if literal in found:
                         continue
-                    if len(literal.value) > MAX_VALUE:
+                    value = literal.value
+                    if len(value) > MAX_VALUE:
                         return None
                     found.add(literal)
-                    room -= _weight(literal.value)
-                    if len(found) > cap or room < 0:
+                    chars -= len(value)
+                    if not (value.isascii() and value.isalnum()):
+                        not_cheap = _NOT_CHEAP.subn("", value)[1]
+                        very = _DEAR.subn("", value)[1]
+                        dear -= very
+                        ordinary -= not_cheap - very
+                    if len(found) > cap or min(chars, ordinary, dear) < 0:
                         return None
     except OverBudget:
         return None
@@ -475,7 +478,10 @@ def _project(listed: list[Any], limit: int) -> tuple[list[Torrent], str | None]:
         if isinstance(v, str)
     )
     declared = None if long > MAX_TEXT else _declared(listed, MAX_DECLARED)
-    shown = [_torrent(i, declared) for i in shown_items]
+    shown = []
+    for i in shown_items:
+        check_cancelled()
+        shown.append(_torrent(i, declared))
     return shown, _OVER.format(cap=f"{MAX_DECLARED:,}") if declared is None else None
 
 
@@ -494,7 +500,7 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
         await client.aclose()
     # The thread runs in a copy of this task's context, so it sees the values held for the call,
     # and a user name it notes is noted in the same set (#300).
-    projected, note = await masking(_project, listed, arguments.limit)
+    projected, note = await masking(POOL, _project, listed, arguments.limit)
     return Torrents(
         instance=instance,
         total=whole(counted),

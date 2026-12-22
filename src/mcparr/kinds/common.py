@@ -16,6 +16,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Annotated, Any, Final
 
+import anyio.from_thread
 import anyio.to_thread
 from pydantic import Field
 
@@ -195,18 +196,27 @@ def text(
     )
 
 
-# The threads that mask a call's text (#352). A thread can not be cancelled, so the number that may
-# run at once is small and apart from anyio's default 40, which logging and the other tools
-# share: a call that waits here can still be cancelled by the call deadline.
-MASKING: Final = anyio.CapacityLimiter(2)
-
-
-async def masking[**P, T](func: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
-    """``func(*args)`` in a worker thread, one of :data:`MASKING`'s, in a copy of this call's
-    context: it sees the values held for the call, and a user name it notes is noted for it."""
+async def masking[**P, T](
+    pool: anyio.CapacityLimiter, func: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+) -> T:
+    """``func(*args)`` in a worker thread of ``pool``, in a copy of this call's context: it sees
+    the values held for the call, and a user name it notes is noted for it. Each service that
+    masks has a pool of its own, of two: a thread can not be stopped, so how many may run is
+    small, and one service's calls never wait behind another's. A call that waits for a thread
+    is cancelled by the call deadline; one that has a thread stops at its next
+    :func:`check_cancelled` (#352)."""
     if kwargs:
         raise TypeError("no keyword arguments")
-    return await anyio.to_thread.run_sync(func, *args, limiter=MASKING)
+    return await anyio.to_thread.run_sync(func, *args, limiter=pool)
+
+
+def check_cancelled() -> None:
+    """In a worker thread of :func:`masking`, raise if the call that started it was cancelled, so
+    that the thread ends and its slot is free; elsewhere, nothing."""
+    try:
+        anyio.from_thread.check_cancelled()
+    except anyio.NoEventLoopError:
+        return
 
 
 def redacted(service: str, field: str, value: object, *, max_length: int = 300) -> str | None:

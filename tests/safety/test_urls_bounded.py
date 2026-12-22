@@ -221,16 +221,6 @@ def test_many_separators_cost_nothing_to_read() -> None:
     assert projected[0].name == f"{_N}Show<</>>"
 
 
-def test_a_declared_value_of_work_past_the_cap_hides_the_names() -> None:
-    listed = [_torrent("Show", tracker=f"https://h/{'a' * 32}/x"), _torrent("Two")]
-    declared = qb._declared(listed, 100, work=32)
-    assert declared is not None
-    assert qb._declared(listed, 100, work=31) is None
-    # A character the masker handles dearly counts as many.
-    assert qb._weight("a" * 32) == 32
-    assert qb._weight("a%41\u200b") == 5 + 59 * 2
-
-
 def test_a_value_longer_than_a_credential_hides_the_names() -> None:
     listed = [_torrent("Show", tracker=f"https://u:{'a' * (qb.MAX_VALUE + 1)}@h/")]
     assert qb._declared(listed, 100) is None
