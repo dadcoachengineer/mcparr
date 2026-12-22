@@ -1,0 +1,2933 @@
+[
+ {
+  "scenario": "none",
+  "row": 517,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "none",
+  "row": 581,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "none",
+  "row": 708,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "none",
+  "row": 836,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "none",
+  "row": 963,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "none",
+  "row": 1027,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 45,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 46,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 80,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.history.source_title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 81,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.history.source_title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 196,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 197,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 231,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 232,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 339,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.grab_title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 340,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.grab_title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 489,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 490,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 491,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 492,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 493,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 494,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 517,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 553,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 554,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 555,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 556,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 557,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 558,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 581,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 617,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 618,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 619,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 620,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 621,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 622,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 680,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 681,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 682,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 683,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 684,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 685,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 708,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 744,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 745,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 746,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 747,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 748,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 749,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 808,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 809,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 810,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 811,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 812,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 813,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 836,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 872,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 873,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 874,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 875,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 876,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 877,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 935,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 936,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 937,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 938,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 939,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 940,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 963,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 999,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 1000,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 1001,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 1002,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 1003,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 1004,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 1027,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 1062,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 1063,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 1064,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 1065,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 1066,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 1067,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 1126,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 1127,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 1128,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 1129,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 1130,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "keys",
+  "row": 1131,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 7,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.series.title>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 8,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.series.title>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 36,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>[REDACTED].Title.2021.1080p.WEB-DL-[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 37,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>[REDACTED].Release.Group.Presents.Movie.Title.2021.720p<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 45,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 46,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 71,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.history.source_title>>[REDACTED].Title.2021.1080p.WEB-DL-[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 72,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.history.source_title>>[REDACTED].Release.Group.Presents.Movie.Title.2021.720p<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 80,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.history.source_title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 81,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.history.source_title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 93,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.queue.download_client>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 103,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.queue.indexer>>[REDACTED] Indexer<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 104,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.queue.indexer>>[REDACTED] Indexer<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 136,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.episode.title>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 137,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.episode.title>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 149,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.series.network>>[REDACTED] Channel<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 150,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.series.network>>[REDACTED] Now<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 158,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:radarr.movie.title>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 159,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:radarr.movie.title>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 187,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:radarr.queue.title>>[REDACTED].Title.2021.1080p.WEB-DL-[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 188,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:radarr.queue.title>>[REDACTED].Release.Group.Presents.Movie.Title.2021.720p<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 196,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 197,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 222,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>[REDACTED].Title.2021.1080p.WEB-DL-[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 223,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>[REDACTED].Release.Group.Presents.Movie.Title.2021.720p<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 231,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 232,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 244,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:radarr.queue.download_client>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 254,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:radarr.queue.indexer>>[REDACTED] Indexer<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 255,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:radarr.queue.indexer>>[REDACTED] Indexer<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 283,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:radarr.movie.studio>>[REDACTED] Channel<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 284,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:radarr.movie.studio>>[REDACTED] Now<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 291,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:prowlarr.indexer.name>>[REDACTED] Indexer<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 292,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:prowlarr.indexer.name>>[REDACTED] Indexer<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 330,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:prowlarr.history.grab_title>>[REDACTED].Title.2021.1080p.WEB-DL-[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 331,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:prowlarr.history.grab_title>>[REDACTED].Release.Group.Presents.Movie.Title.2021.720p<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 339,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.grab_title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 340,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.grab_title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 362,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:bazarr.movie.title>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 363,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:bazarr.movie.title>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 379,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:bazarr.series.title>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 380,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:bazarr.series.title>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 396,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:bazarr.episode.title>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 397,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:bazarr.episode.title>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 408,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:bazarr.health.object>>/mnt/media/[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 450,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>Skipping QualityProfile: dependency CustomFormat failed for '[REDACTED] HD'<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 473,
+  "kinds": [
+   "short",
+   "header space"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token:[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 474,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token: [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 481,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>Cannot write to \\\\nas\\media\\[REDACTED]\\Movie Title (2021)<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 489,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 490,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 491,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 492,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 493,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 494,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 503,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>[REDACTED] Media Server is not reachable<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 505,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 506,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>[REDACTED] library<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 510,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>The media[REDACTED] service and the [REDACTED]ite<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 517,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 536,
+  "kinds": [
+   "short",
+   "header space"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token:[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 537,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token: [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 545,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>Cannot write to \\\\nas\\media\\[REDACTED]\\Movie Title (2021)<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 553,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 554,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 555,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 556,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 557,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 558,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 567,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>[REDACTED] Media Server is not reachable<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 569,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 570,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>[REDACTED] library<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 574,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>The media[REDACTED] service and the [REDACTED]ite<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 581,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 600,
+  "kinds": [
+   "short",
+   "header space"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token:[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 601,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token: [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 609,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>Cannot write to \\\\nas\\media\\[REDACTED]\\Movie Title (2021)<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 617,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 618,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 619,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 620,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 621,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 622,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 631,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>[REDACTED] Media Server is not reachable<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 633,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 634,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>[REDACTED] library<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 638,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>The media[REDACTED] service and the [REDACTED]ite<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 664,
+  "kinds": [
+   "short",
+   "header space"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token:[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 665,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token: [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 672,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>Cannot write to \\\\nas\\media\\[REDACTED]\\Movie Title (2021)<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 680,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 681,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 682,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 683,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 684,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 685,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 694,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>[REDACTED] Media Server is not reachable<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 696,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 697,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>[REDACTED] library<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 701,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>The media[REDACTED] service and the [REDACTED]ite<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 708,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 727,
+  "kinds": [
+   "short",
+   "header space"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token:[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 728,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token: [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 736,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>Cannot write to \\\\nas\\media\\[REDACTED]\\Movie Title (2021)<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 744,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 745,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 746,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 747,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 748,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 749,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 758,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>[REDACTED] Media Server is not reachable<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 760,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 761,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>[REDACTED] library<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 765,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>The media[REDACTED] service and the [REDACTED]ite<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 791,
+  "kinds": [
+   "short",
+   "header space"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token:[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 792,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token: [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 800,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>Cannot write to \\\\nas\\media\\[REDACTED]\\Movie Title (2021)<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 808,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 809,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 810,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 811,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 812,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 813,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 822,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>[REDACTED] Media Server is not reachable<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 824,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 825,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>[REDACTED] library<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 829,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>The media[REDACTED] service and the [REDACTED]ite<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 836,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 855,
+  "kinds": [
+   "short",
+   "header space"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token:[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 856,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token: [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 864,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>Cannot write to \\\\nas\\media\\[REDACTED]\\Movie Title (2021)<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 872,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 873,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 874,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 875,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 876,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 877,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 886,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>[REDACTED] Media Server is not reachable<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 887,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 888,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>[REDACTED] library<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 892,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>The media[REDACTED] service and the [REDACTED]ite<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 918,
+  "kinds": [
+   "short",
+   "header space"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token:[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 919,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token: [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 927,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>Cannot write to \\\\nas\\media\\[REDACTED]\\Movie Title (2021)<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 935,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 936,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 937,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 938,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 939,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 940,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 949,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>[REDACTED] Media Server is not reachable<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 951,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 952,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>[REDACTED] library<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 956,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>The media[REDACTED] service and the [REDACTED]ite<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 963,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 982,
+  "kinds": [
+   "short",
+   "header space"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token:[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 983,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token: [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 991,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>Cannot write to \\\\nas\\media\\[REDACTED]\\Movie Title (2021)<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 999,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1000,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1001,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1002,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1003,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1004,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1013,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>[REDACTED] Media Server is not reachable<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1015,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1016,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>[REDACTED] library<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1020,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>The media[REDACTED] service and the [REDACTED]ite<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1027,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1045,
+  "kinds": [
+   "short",
+   "header space"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token:[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1046,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token: [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1054,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>Cannot write to \\\\nas\\media\\[REDACTED]\\Movie Title (2021)<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1062,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1063,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1064,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1065,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1066,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1067,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1076,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>[REDACTED] Media Server is not reachable<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1078,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1079,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>[REDACTED] library<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1083,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>The media[REDACTED] service and the [REDACTED]ite<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1109,
+  "kinds": [
+   "short",
+   "header space"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token:[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1110,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token: [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1118,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>Cannot write to \\\\nas\\media\\[REDACTED]\\Movie Title (2021)<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1126,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1127,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1128,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1129,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1130,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1131,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1140,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>[REDACTED] Media Server is not reachable<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1141,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>[REDACTED]<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1142,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>[REDACTED] library<</>>"
+ },
+ {
+  "scenario": "short",
+  "row": 1146,
+  "kinds": [
+   "short"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>The media[REDACTED] service and the [REDACTED]ite<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 45,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 46,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 80,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.history.source_title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 81,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.history.source_title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 196,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 197,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 231,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 232,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 339,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.grab_title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 340,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.grab_title>>Movie.Title.2021.[REDACTED].1080p<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 489,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 490,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 491,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 492,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 493,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 494,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 517,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:sonarr.queue.message>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 553,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 554,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 555,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 556,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 557,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 558,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 581,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:sonarr.queue.error>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 617,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 618,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 619,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 620,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 621,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 622,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:sonarr.queue.title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 680,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 681,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 682,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 683,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 684,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 685,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 708,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:radarr.queue.message>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 744,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 745,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 746,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 747,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 748,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 749,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:radarr.history.source_title>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 808,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 809,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 810,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 811,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 812,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 813,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 836,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:prowlarr.health.message>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 872,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 873,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 874,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 875,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 876,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 877,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:prowlarr.history.query>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 935,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 936,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 937,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 938,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 939,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 940,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 963,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:bazarr.history.description>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 999,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 1000,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 1001,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 1002,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 1003,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 1004,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 1027,
+  "kinds": [
+   "cut"
+  ],
+  "now": "<<untrusted:bazarr.health.issue>>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx http://…[truncated]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 1062,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 1063,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 1064,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 1065,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 1066,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 1067,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.problem.message>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 1126,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 1127,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 1128,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 1129,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 1130,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>The key is [REDACTED]<</>>"
+ },
+ {
+  "scenario": "users",
+  "row": 1131,
+  "kinds": [
+   "encoded"
+  ],
+  "now": "<<untrusted:recyclarr.instance.name>>The key is [REDACTED]<</>>"
+ }
+]

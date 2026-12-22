@@ -5,6 +5,13 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Sonarr, Radarr, Prowlarr, Bazarr and Recyclarr use the shared masker:** the text they return
+  (release names, queue, health and subtitle messages, indexer and instance names, log records)
+  is masked as before, with two more things hidden: a held key written as a percent escape, a
+  JSON escape or an HTML reference, and a held password of 4 to 7 characters inside a longer word
+  or in another case. A cut to length no longer leaves half a marker. In 1,153 lines of
+  realistic text, nothing held changed 6 lines (the cut), and with keys held 82
+  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **A header glued to a value is hidden in part, not whole:** in an Uptime Kuma monitor name or a
   torrent name with a held credential in it, a header with no space after its colon
   (`X-Plex-Token:abc123`) hid the whole text where the redactor hides only the value. Now only
