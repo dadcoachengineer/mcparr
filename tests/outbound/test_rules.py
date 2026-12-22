@@ -936,3 +936,21 @@ def test_a_strict_utf_8_json_body_still_matches() -> None:
         headers={"content-type": "application/json"},
     )
     assert TDARR.match(request).name == "file"
+
+
+def test_a_path_may_end_in_one_slash_and_then_only_that_path_matches() -> None:
+    rule = RequestRule("r", "POST", "/api/", body=BodyKind.JSON, fixed_body={"cmd": "status"})
+    requests = RequestList(kind="svc", rules=(rule,))
+    built = build_request(requests, "r", "http://192.0.2.10:1")
+    assert built.url.raw_path == b"/api/"
+    assert requests.match(built) is rule
+    for path in ("/api", "/api//", "/api/x", "/"):
+        other = httpx.Request("POST", f"http://192.0.2.10:1{path}", json={"cmd": "status"})
+        with pytest.raises(RequestNotAllowed):
+            requests.match(other)
+
+
+@pytest.mark.parametrize("path", ["/", "//", "/a//", "/a///", "/a//b", "//a"])
+def test_any_other_empty_segment_in_a_rule_path_is_refused(path: str) -> None:
+    with pytest.raises(ValueError, match="bad path segment"):
+        RequestRule("r", "GET", path)

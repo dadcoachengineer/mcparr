@@ -5,6 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Threadfin:** one new tool, `threadfin_status`: its version, tuner count and whether it is
+  rebuilding its channels, from two reads that need no login. With the new `api_status` instance
+  option on, also how many streams its playlists hold, how many pass its filters and how many
+  channels are mapped to its guide, from its status command alone. No address is returned and no
+  playlist or guide is fetched. Request rules may now end in one `/`, which Threadfin's `/api/`
+  needs.
 - **A session cookie or a bearer token in an error no longer hides the whole text:** in an Uptime
   Kuma monitor name or a torrent name, a text with a cookie such as `sid_1=abc123`, or a bearer
   value glued to an address, was hidden whole. Now only the words that carry it are `[REDACTED]`

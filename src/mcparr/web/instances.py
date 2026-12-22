@@ -212,6 +212,7 @@ KIND_LABELS: Final[Mapping[str, KindLabel]] = {
     "autobrr": KindLabel("autobrr", "Downloads"),
     "flaresolverr": KindLabel("FlareSolverr", "Downloads"),
     "mousehole": KindLabel("MouseHole", "Downloads"),
+    "threadfin": KindLabel("Threadfin", "Media"),
     "plex": KindLabel("Plex", "Media"),
     "tautulli": KindLabel("Tautulli", "Media"),
     "seerr": KindLabel("Seerr", "Media", ("Overseerr", "Jellyseerr")),

@@ -48,7 +48,7 @@ registers no tools. A kind can have several instances (for example a second Rada
 | Indexers and grabs | Prowlarr, autobrr |
 | Download | qBittorrent, qbit_manage, FlareSolverr, MouseHole |
 | Requests and cleanup | Seerr (also Overseerr and Jellyseerr), Maintainerr |
-| Media server and stats | Plex, Tautulli, Kometa |
+| Media server and stats | Plex, Tautulli, Kometa, Threadfin |
 | Transcoding | Tdarr |
 | Books | ReadMeABook, Shelfmark, Calibre-Web Automated (and Calibre-Web), OpenAudible |
 | Platform (optional) | containers and their logs through a read-only Docker socket proxy; Uptime Kuma |
@@ -88,6 +88,7 @@ the server's size limit is cut from the end to fit, and marked truncated, rather
 | OpenAudible | `openaudible_status` (its status fields, library count, last library save time, and the parsed fields of recent log records of known kinds, never a record's text; from read-only mounts of only the files it reads: the status file, the log file and, optionally, the library file, of which `openaudible_status` reads only the modified time; never `OpenAudible/` itself, which on one install held its sign-in, license and web-password files; the log file's `tmp` folder may be mounted instead of the file alone. `stack_find` searches the library file by title and keeps only each book's title, author, narrator, series, release year (when written YYYY-MM-DD) and length, and, of the books it returns, the audio types the library lists for each (each file's kind and type only, not checked on disk, #310); never the Audible account id, download links, file names or paths (#249)) |
 | Docker (optional) | `docker_containers`, `docker_container` (never its environment), `docker_logs` (an allowlist of containers; redacted and fenced) |
 | Uptime Kuma (optional) | `kuma_status` (each monitor's name, type, status, response time, certificate days left; never its URL or host; named so since a tool name cannot be the verb "monitor", which in the arr apps is a write), from `GET /metrics` with a Kuma API key; no socket.io client, since that interface can change monitors |
+| Threadfin | `threadfin_status` (its version, tuner count and whether it is rebuilding its channels, from `GET /discover.json` and `/lineup_status.json`; with the instance's `api_status` option on, also its stream, filtered stream and mapped channel counts, from `POST /api/` with the body `{"cmd":"status"}` alone; no address, no playlist or guide fetched, never its update commands) |
 
 For each service the builder confirms the read endpoints and the least-privileged credential the app
 accepts, and lists both in `docs/services.md`. Where an app has no read-only credential, it says so there.
