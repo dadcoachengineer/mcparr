@@ -494,6 +494,27 @@ def test_a_bare_zone_ends_at_its_last_letter_or_digit(zone: str, after: str) -> 
     assert redact(text) == f"user:{EMAIL}{after}"
 
 
+@pytest.mark.parametrize("name", ["root", "administrator", "first.middle.last", "a" * 64])
+def test_a_name_of_any_usual_length_before_an_ipv6_address_goes_with_it(name: str) -> None:
+    assert redact(f"ssh {name}@2001:db8::1 failed") == f"ssh {EMAIL} failed"
+
+
+@pytest.mark.parametrize("group", ["8", "ab", "abc", "abcd"])
+def test_an_address_that_an_at_follows_is_masked_as_an_address(group: str) -> None:
+    # The end of the first address is not a name before the second.
+    text = f"1:2:3:4:5:6:7:{group}@2001:db8::1"
+    assert redact(text) == "[REDACTED-IP]@[REDACTED-IP]"
+
+
+def test_a_held_value_elsewhere_changes_nothing_for_an_address_before_an_encoded_at() -> None:
+    # The passes for a text with a held value read "%40" after an address as the others do.
+    address = "2001:db8::1%40example.com"
+    assert redact(address) == "[REDACTED-IP].com"
+    with holding(HeldSecrets(["fake-held-0000"])):
+        for path, output in _paths(f"{address} fake-held-0000").items():
+            assert output == "[REDACTED-IP].com [REDACTED]", path
+
+
 def test_an_address_is_found_at_the_start_of_a_long_run_of_groups() -> None:
     # The ends tried are those an address can have, not the last ones of the run.
     assert ipv6_end("::1" + ":1" * 21, 0) == len("::1" + ":1" * 6)
