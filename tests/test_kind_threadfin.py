@@ -15,10 +15,11 @@ from kind_harness import BASE_URL, call, dumped
 from pydantic import ValidationError
 
 from mcparr.kinds import KINDS
-from mcparr.kinds.threadfin import REQUESTS, THREADFIN
+from mcparr.kinds.threadfin import REQUESTS, SENTENCES, THREADFIN, URL_NOTE, Finding
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed, build_request
 from mcparr.tools.registry import ToolError
+from mcparr.web.instances import kind_views
 
 pytestmark = pytest.mark.anyio
 
@@ -183,128 +184,185 @@ def test_the_reads_take_no_query_and_no_body(path: str) -> None:
         REQUESTS.match(httpx.Request("GET", BASE + path, content=b'{"cmd":"update.m3u"}'))
 
 
-async def test_the_status_without_the_option_sends_only_the_two_reads() -> None:
+FIELDS = {
+    "instance",
+    "version",
+    "tuner_setting",
+    "rebuilding",
+    "api",
+    "playlist_streams",
+    "filtered_streams",
+    "guide_source",
+    "xepg_channels",
+    "finding",
+}
+
+
+async def status_of(**kwargs: Any) -> Any:
+    output, _ = await call(THREADFIN, "threadfin_status", answers(**kwargs))
+    return output
+
+
+async def test_the_status_reads_the_two_reads_and_the_command_in_order() -> None:
     output, context = await call(THREADFIN, "threadfin_status", answers())
-    assert [(r.method, r.url.path) for r in context.sent] == [
-        ("GET", "/discover.json"),
-        ("GET", "/lineup_status.json"),
-    ]
-    assert output.model_dump() == {
-        "instance": "main",
-        "version": "1.2.40",
-        "tuner_count": 2,
-        "rebuilding": False,
-        "api": "not_asked",
-        "playlist_streams": None,
-        "filtered_streams": None,
-        "mapped_channels": None,
-        "guide_source": None,
-    }
-    assert "stream counts not read" in output.text()
-
-
-async def test_the_status_with_the_option_reads_the_counts() -> None:
-    output, context = await call(
-        THREADFIN, "threadfin_status", answers(), options={"api_status": True}
-    )
     assert [(r.method, r.url.path) for r in context.sent] == [
         ("GET", "/discover.json"),
         ("GET", "/lineup_status.json"),
         ("POST", "/api/"),
     ]
     assert json.loads(context.sent[2].content) == {"cmd": "status"}
+    assert set(output.model_dump()) == FIELDS
+
+
+PMS = api(**{"epg.source": "PMS", "streams.xepg": 0})
+
+
+async def test_pms_with_the_api_on_gives_the_filtered_streams_and_no_xepg_count() -> None:
+    output = await status_of(status=PMS)
     assert output.model_dump() == {
         "instance": "main",
         "version": "1.2.40",
-        "tuner_count": 2,
+        "tuner_setting": 2,
         "rebuilding": False,
         "api": "read",
         "playlist_streams": 480,
         "filtered_streams": 120,
-        "mapped_channels": 95,
-        "guide_source": "XEPG",
+        "guide_source": "PMS",
+        "xepg_channels": None,
+        "finding": "nothing_seen",
     }
-    assert "480 streams in its playlists, 120 after its filters, 95 channels mapped" in (
-        output.text()
+    assert "the media server is given the 120 filtered streams" in output.text()
+
+
+async def test_xepg_gives_the_enabled_channel_count() -> None:
+    output = await status_of()
+    data = output.model_dump()
+    assert (data["guide_source"], data["xepg_channels"], data["finding"]) == (
+        "XEPG",
+        95,
+        "nothing_seen",
     )
+    assert "the media server is given the 95 XEPG channels enabled" in output.text()
+
+
+async def test_a_pms_count_of_xepg_channels_is_never_returned_whatever_it_holds() -> None:
+    output = await status_of(status=api(**{"epg.source": "PMS", "streams.xepg": 7}))
+    assert output.model_dump()["xepg_channels"] is None
+
+
+async def test_the_tuner_setting_is_described_as_the_global_one() -> None:
+    output = await status_of()
+    assert "a buffered playlist has its own" in output.text()
+    assert "own limit" in type(output).model_fields["tuner_setting"].description  # type: ignore[operator]
 
 
 async def test_a_count_threadfin_leaves_out_is_zero() -> None:
-    empty = {
-        "epg.source": "XEPG",
-        "status": True,
-        "version.api": "1.2.40",
-        "version.threadfin": "1.2.40",
-    }
-    output, _ = await call(
-        THREADFIN, "threadfin_status", answers(status=empty), options={"api_status": True}
+    empty = {"epg.source": "XEPG", "status": True, "version.threadfin": "1.2.40"}
+    data = (await status_of(status=empty)).model_dump()
+    assert (data["playlist_streams"], data["filtered_streams"], data["xepg_channels"]) == (0, 0, 0)
+
+
+# One case for each value of the finding, with the answers that give it.
+LOADED = {"streams.all": 50, "streams.active": 10, "streams.xepg": 4}
+
+
+def finding_cases() -> list[tuple[str, dict[str, Any]]]:
+    return [
+        ("rebuilding", {"lineup": {**LINEUP_STATUS, "ScanInProgress": 1}, "status": api()}),
+        ("counts_unknown", {"status": {"status": False, "err": "Login incorrect"}}),
+        ("no_playlist_loaded", {"status": api(**{**LOADED, "streams.all": 0})}),
+        ("all_filtered_out", {"status": api(**{**LOADED, "streams.active": 0})}),
+        ("no_xepg_channel", {"status": api(**{**LOADED, "streams.xepg": 0})}),
+        ("nothing_seen", {"status": api(**LOADED)}),
+    ]
+
+
+@pytest.mark.parametrize(("expected", "kwargs"), finding_cases())
+async def test_each_finding_is_given_by_its_conditions(
+    expected: str, kwargs: dict[str, Any]
+) -> None:
+    output = await status_of(**kwargs)
+    assert output.model_dump()["finding"] == expected
+    assert SENTENCES[Finding(expected)] in output.text()
+
+
+def test_every_finding_has_a_case_and_a_sentence() -> None:
+    assert {name for name, _ in finding_cases()} == {f.value for f in Finding}
+    assert set(SENTENCES) == set(Finding)
+
+
+async def test_a_rebuild_wins_over_empty_counts() -> None:
+    output = await status_of(
+        lineup={**LINEUP_STATUS, "ScanInProgress": 1}, status=api(**{**LOADED, "streams.all": 0})
     )
-    data = output.model_dump()
-    assert (data["playlist_streams"], data["filtered_streams"], data["mapped_channels"]) == (
-        0,
-        0,
-        0,
-    )
+    assert output.model_dump()["finding"] == "rebuilding"
+
+
+async def test_no_xepg_channel_is_not_said_for_pms() -> None:
+    output = await status_of(status=api(**{**LOADED, "epg.source": "PMS", "streams.xepg": 0}))
+    assert output.model_dump()["finding"] == "nothing_seen"
+
+
+async def test_unknown_counts_are_never_called_fine() -> None:
+    for kwargs in (
+        {"status": {"status": False, "err": "x"}},
+        {"status": {"status": True, "streams.all": 5}},  # no version: not a status
+    ):
+        output = await status_of(**kwargs)
+        data = output.model_dump()
+        assert (data["api"], data["finding"]) == ("refused", "counts_unknown")
+        assert data["playlist_streams"] is None
+        assert "unknown" in output.text()
+        assert "Nothing wrong" not in output.text()
 
 
 async def test_a_rebuild_in_progress_is_reported() -> None:
-    output, _ = await call(
-        THREADFIN, "threadfin_status", answers(lineup={**LINEUP_STATUS, "ScanInProgress": 1})
-    )
+    output = await status_of(lineup={**LINEUP_STATUS, "ScanInProgress": 1})
     assert output.model_dump()["rebuilding"] is True
-    assert "rebuilding its channel database now" in output.text()
 
 
 @pytest.mark.parametrize("value", [True, 2, -1, "1", None, 1.0])
 async def test_an_odd_scan_flag_is_unknown(value: object) -> None:
-    output, _ = await call(
-        THREADFIN,
-        "threadfin_status",
-        answers(lineup={**LINEUP_STATUS, "ScanInProgress": value}),
-    )
+    output = await status_of(lineup={**LINEUP_STATUS, "ScanInProgress": value})
     assert output.model_dump()["rebuilding"] is None
 
 
-async def test_a_threadfin_with_its_api_off_is_reported_and_the_tuner_still_is() -> None:
+async def test_an_api_that_is_off_is_expected_and_the_tool_still_answers() -> None:
     off = {"/api/": lambda _: httpx.Response(423, text="Locked [423]\n")}
-    output, context = await call(
-        THREADFIN,
-        "threadfin_status",
-        {**answers(), **off},
-        options={"api_status": True},
-    )
+    output, context = await call(THREADFIN, "threadfin_status", {**answers(), **off})
     data = output.model_dump()
-    assert (data["api"], data["version"], data["tuner_count"]) == ("off", "1.2.40", 2)
-    assert data["playlist_streams"] is None
+    assert (data["api"], data["version"], data["tuner_setting"]) == ("off", "1.2.40", 2)
+    assert data["finding"] == "counts_unknown"
+    assert "turn it on in Threadfin's settings" in output.text()
     assert [r.url.path for r in context.sent] == ["/discover.json", "/lineup_status.json", "/api/"]
+
+
+async def test_an_api_answer_that_is_not_json_is_refused_and_the_tuner_is_kept() -> None:
+    page = {"/api/": lambda _: httpx.Response(200, text="<html>Login</html>")}
+    output, _ = await call(THREADFIN, "threadfin_status", {**answers(), **page})
+    data = output.model_dump()
+    assert (data["api"], data["version"], data["tuner_setting"]) == ("refused", "1.2.40", 2)
+    assert data["finding"] == "counts_unknown"
+
+
+@pytest.mark.parametrize("body", [[], "ok", 3])
+async def test_an_api_answer_that_is_not_an_object_is_refused(body: object) -> None:
+    assert (await status_of(status=body)).model_dump()["api"] == "refused"
 
 
 async def test_an_api_that_wants_a_sign_in_is_refused_and_its_text_is_not_shown() -> None:
     refused = {"status": False, "err": f"Login incorrect {INJECTION} {LOGIN_URL}"}
-    output, _ = await call(
-        THREADFIN, "threadfin_status", answers(status=refused), options={"api_status": True}
-    )
+    output = await status_of(status=refused)
     assert output.model_dump()["api"] == "refused"
-    assert INJECTION not in dumped(output) + output.text()
-    assert "fake-password-0000" not in dumped(output) + output.text()
+    shown = dumped(output) + output.text()
+    assert INJECTION not in shown
+    assert "fake-password-0000" not in shown
 
 
 async def test_another_api_failure_is_an_error_not_a_reading() -> None:
     broken = {"/api/": lambda _: httpx.Response(500, text="boom")}
     with pytest.raises(ServiceError):
-        await call(
-            THREADFIN, "threadfin_status", {**answers(), **broken}, options={"api_status": True}
-        )
-
-
-async def test_an_api_answer_with_no_version_is_not_a_status() -> None:
-    with pytest.raises(ToolError, match="not in the expected shape"):
-        await call(
-            THREADFIN,
-            "threadfin_status",
-            answers(status={"status": True, "streams.all": 5}),
-            options={"api_status": True},
-        )
+        await call(THREADFIN, "threadfin_status", {**answers(), **broken})
 
 
 async def test_an_answer_that_is_not_threadfins_is_refused() -> None:
@@ -320,31 +378,27 @@ async def test_an_answer_that_is_not_an_object_is_refused(body: object) -> None:
 
 
 async def test_odd_values_are_dropped_not_shown() -> None:
-    output, _ = await call(
-        THREADFIN,
-        "threadfin_status",
-        answers(
-            tuner=discover(FirmwareVersion=f"<b>{INJECTION}</b>", TunerCount="two"),
-            status=api(
-                **{
-                    "epg.source": f"X<{INJECTION}>",
-                    "streams.all": -4,
-                    "streams.active": "many",
-                    "streams.xepg": True,
-                }
-            ),
+    output = await status_of(
+        tuner=discover(FirmwareVersion=f"<b>{INJECTION}</b>", TunerCount="two"),
+        status=api(
+            **{
+                "epg.source": f"X<{INJECTION}>",
+                "streams.all": -4,
+                "streams.active": "many",
+                "streams.xepg": True,
+            }
         ),
-        options={"api_status": True},
     )
     data = output.model_dump()
     assert data["version"] is None
-    assert data["tuner_count"] is None
+    assert data["tuner_setting"] is None
     assert data["guide_source"] is None
-    assert (data["playlist_streams"], data["filtered_streams"], data["mapped_channels"]) == (
+    assert (data["playlist_streams"], data["filtered_streams"], data["xepg_channels"]) == (
         None,
         None,
         None,
     )
+    assert data["finding"] == "counts_unknown"
     assert INJECTION not in dumped(output) + output.text()
 
 
@@ -356,26 +410,11 @@ async def test_no_address_name_or_login_is_returned() -> None:
         FriendlyName=f"{INJECTION} {LOGIN_URL}",
     )
     status = api(**{"url.dvr": LOGIN_URL, "url.m3u": LOGIN_URL, "url.xepg": LOGIN_URL})
-    output, _ = await call(
-        THREADFIN,
-        "threadfin_status",
-        answers(tuner=hostile, status=status),
-        options={"api_status": True},
-    )
+    output = await status_of(tuner=hostile, status=status)
     shown = dumped(output) + output.text()
     for secret in ("fake-password-0000", "fake-token-0000", "203.0.113.7", "fake-user", INJECTION):
         assert secret not in shown
-    assert set(output.model_dump()) == {
-        "instance",
-        "version",
-        "tuner_count",
-        "rebuilding",
-        "api",
-        "playlist_streams",
-        "filtered_streams",
-        "mapped_channels",
-        "guide_source",
-    }
+    assert set(output.model_dump()) == FIELDS
 
 
 async def test_the_tool_takes_no_argument_that_reaches_a_request() -> None:
@@ -387,13 +426,21 @@ async def test_the_tool_takes_no_argument_that_reaches_a_request() -> None:
     assert set(spec.input_model.model_fields) == {"instance"}
 
 
-async def test_the_option_is_a_switch_and_nothing_else() -> None:
-    options = THREADFIN.schema.options
-    assert options.model_validate({}).api_status is False  # type: ignore[attr-defined]
-    with pytest.raises(ValidationError):
-        options.model_validate({"cmd": "update.m3u"})
-    with pytest.raises(ValidationError):
-        options.model_validate({"api_status": "yes please"})
+def test_the_kind_has_no_option_and_the_form_tells_which_address_to_use() -> None:
+    assert not THREADFIN.schema.options.model_fields
+    [view] = [v for v in kind_views({"threadfin": THREADFIN})]
+    assert view["url_note"] == URL_NOTE
+    assert "address your media server uses" in URL_NOTE
+    assert "domain setting" in URL_NOTE
+
+
+def test_the_description_names_what_to_pair_it_with_and_what_it_cannot_show() -> None:
+    text = THREADFIN.tools[0].description
+    for name in ("plex_sessions", "tautulli_activity", "docker_containers", "docker_logs"):
+        assert name in text
+        assert name in {t for k in KINDS.values() for t in (s.name for s in k.tools)}
+    for limit in ("who is watching", "age", "counts are unknown, not fine"):
+        assert limit in text
 
 
 def client_for(handler: Any) -> ServiceClient:

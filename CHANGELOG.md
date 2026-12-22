@@ -5,10 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
-- **Threadfin:** one new tool, `threadfin_status`: its version, tuner count and whether it is
-  rebuilding its channels, from two reads that need no login. With the new `api_status` instance
-  option on, also how many streams its playlists hold, how many pass its filters and how many
-  channels are mapped to its guide, from its status command alone. No address is returned and no
+- **Threadfin:** one new tool, `threadfin_status`: its version, global Tuner setting and whether
+  it is rebuilding its channels, and, when its API is on in its settings, how many streams its
+  playlists hold, how many pass its filters, its guide source and, for XEPG, how many channels are
+  enabled, with a finding such as `no_playlist_loaded` or `all_filtered_out` (never "fine" when
+  the counts are unknown). Add it with the address your media server uses for Threadfin: Threadfin
+  writes the host it is asked at into the addresses it builds next. No address is returned and no
   playlist or guide is fetched. Request rules may now end in one `/`, which Threadfin's `/api/`
   needs.
 - **A session cookie or a bearer token in an error no longer hides the whole text:** in an Uptime

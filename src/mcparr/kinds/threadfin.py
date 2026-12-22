@@ -1,45 +1,61 @@
 """Threadfin (PRD sections 4 and 5): whether its tuner answers, and what its playlists hold now.
 
 Threadfin (MIT; ``src/webserver.go``, ``src/hdhr.go``, ``src/struct-hdhr.go``,
-``src/struct-webserver.go``, ``src/system.go`` and ``src/data.go``, read 2026-12-22 at commit
-6b9c0cc, version 1.2.40) is an M3U proxy that shows IPTV playlists to a media server as an
-HDHomeRun tuner. It has no API key. Three requests are on the list, none of which makes Threadfin
-fetch a playlist or a guide or change anything it stores:
+``src/struct-webserver.go``, ``src/system.go``, ``src/data.go``, ``src/xepg.go``, ``src/m3u.go``
+and ``src/buffer.go``, read 2026-12-22 at commit 6b9c0cc, version 1.2.40) is an M3U proxy
+that shows IPTV playlists to a media server as an HDHomeRun tuner. It has no API key. Three
+requests are on the list. None makes Threadfin fetch a playlist or a guide or write a file:
 
-- ``GET /discover.json`` (``Index`` and ``getDiscover``): the tuner's version and ``TunerCount``.
-  It needs no setting and no login. ``DeviceAuth`` is Threadfin's lower-case app name.
-- ``GET /lineup_status.json`` (``getLineupStatus``): ``ScanInProgress``, which Threadfin sets to 1
-  while it rebuilds its channel database from the playlists it has already stored.
+- ``GET /discover.json`` (``Index`` and ``getDiscover``): the version and ``TunerCount``, which is
+  the global Tuner setting: a playlist whose buffer is ``threadfin``, ``ffmpeg`` or ``vlc`` has a
+  limit of its own (``getTuner`` in ``buffer.go``). It needs no setting and no login.
+  ``DeviceAuth`` is Threadfin's lower-case app name.
+- ``GET /lineup_status.json`` (``getLineupStatus``): ``ScanInProgress``, 1 while Threadfin
+  rebuilds its channel database from the playlists it has stored, and also while it saves a
+  channel mapping and writes its guide and playlist files.
 - ``POST /api/`` with the body ``{"cmd":"status"}`` (``API``): the number of streams in its
-  playlists, of those that pass its filters, and of channels mapped to its guide, and its guide
-  source. The API is off by default (``defaults["api"] = false``): the instance's ``api_status``
-  option says the operator turned it on. Its other ``cmd`` values (``update.m3u``,
-  ``update.hdhr``, ``update.xmltv``, ``update.xepg``) download playlists and guides, so the rule
-  pins the body to ``cmd`` alone, to ``status``. With "authentication for the API" on, Threadfin
-  wants a login first: MCParr never logs in, and says the API refused it.
+  playlists, of those that pass its filters, and of XEPG channels, and its guide source. The API is
+  off by default (``defaults["api"] = false``) and answers 423 then, which is reported as ``off``.
+  Its other ``cmd`` values (``update.m3u``, ``update.hdhr``, ``update.xmltv``, ``update.xepg``)
+  download playlists and guides, so the rule pins the body to ``status``. With "authentication for
+  the API" on, Threadfin wants a login first: MCParr never logs in, and says the API refused it.
 
-Not on the list: ``GET /lineup.json`` (it writes Threadfin's streaming-URL cache file, and its
-stream URLs are built from the playlists' own), ``/m3u/`` and ``/xmltv/`` (the generated playlist
-and guide, with every channel and its address), ``/stream/`` (it opens a stream), and ``/data/``,
-the web interface's socket: its ``getServerConfig`` answer holds the settings, with each
-playlist's source address, which can carry an account's login. That answer alone holds the number
-of clients streaming now, so MCParr cannot say how many of the tuners are in use, and no read
-gives the time of a playlist's or guide's last update.
+``Index`` and ``API`` call ``setGlobalDomain(r.Host)`` on each request, unless Threadfin's own
+domain setting (``HttpThreadfinDomain``) is set. That is in memory, but a rebuild Threadfin starts
+afterwards writes that host into its streaming URLs, its playlist file's guide address and its
+image addresses (``createStreamingURL``, ``buildM3U`` in ``m3u.go``, ``buildXEPG`` in
+``xepg.go``). So an instance must use the address the media server uses for Threadfin, or
+Threadfin's domain setting must be set. An answer cannot show the problem: ``BaseURL`` always
+names the host the request named, unless the domain setting is set, and MCParr cannot tell which
+host the media server uses.
+When Threadfin's source is not XEPG it also logs a line (``setGlobalDomain``) on each request.
 
-Returned: the version, the tuner count, whether a rebuild is running, and from the API the three
-counts and the guide source, each parsed as a number or a word. ``BaseURL``, ``LineupURL``,
-``DeviceID`` and ``FriendlyName`` of ``/discover.json`` and ``url.dvr``, ``url.m3u`` and
-``url.xepg`` of the API are never returned: they hold the host the request named, and nothing a
-person asks. No text of Threadfin's reaches the model, so there is nothing to fence: an API answer
-that is not the expected one is reported by a fixed word, never by its ``err`` text.
+``streams.xepg`` is counted only by ``cleanupXEPG``, which runs only when the guide source is
+``XEPG``; the default source is ``PMS`` (``defaults["epgSource"]``), where the media server's
+lineup is the filtered streams (``getLineup``). So the count is returned only for XEPG.
+
+Not on the list: ``GET /lineup.json`` (it writes Threadfin's streaming-URL cache file), ``/m3u/``
+and ``/xmltv/`` (the generated playlist and guide, with every channel and its address),
+``/stream/`` (it opens a stream), and ``/data/``, the web interface's socket: its
+``getServerConfig`` answer holds the settings, with each playlist's source address, which can
+carry an account's login. That answer alone holds the number of clients streaming now, so MCParr
+cannot say how many tuners are in use, and no read gives the time of a playlist's or guide's last
+update.
+
+Returned: the version, the tuner setting, whether a rebuild is running, and from the API the
+counts and the guide source, each parsed as a number or a word, and a finding from them.
+``BaseURL``, ``LineupURL``, ``DeviceID`` and ``FriendlyName`` of ``/discover.json`` and
+``url.dvr``, ``url.m3u`` and ``url.xepg`` of the API are never returned. No text of Threadfin's
+reaches the model, so there is nothing to fence: an API answer that is not the expected one is
+reported by a fixed word, never by its ``err`` text.
 """
 
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Annotated, Final
+from typing import Final
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
@@ -49,10 +65,10 @@ from mcparr.kinds.common import (
     choose_instance,
     flag,
     get_json,
-    unexpected,
     whole,
     word,
 )
+from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.tools.registry import ToolContext, ToolError, ToolOutput, ToolSpec
@@ -68,24 +84,15 @@ API_OFF: Final = 423
 MAX_COUNT: Final = 10_000_000
 
 
-class Options(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    api_status: Annotated[
-        bool,
-        Field(
-            title="Read Threadfin's status API",
-            description=(
-                "Turn on only if the API is on in Threadfin's settings and its API sign-in is "
-                "off: MCParr then also reads the number of streams and channels (it sends the "
-                "status command and no other). With it off, MCParr reads the tuner alone"
-            ),
-        ),
-    ] = False
-
-
 SCHEMA: Final = KindSchema(
-    name=KIND, credential_parts=frozenset(), required_parts=frozenset(), options=Options
+    name=KIND, credential_parts=frozenset(), required_parts=frozenset(), options=NoOptions
+)
+
+# What the instance form shows under the URL: Threadfin keeps the host of each request.
+URL_NOTE: Final = (
+    "Use the address your media server uses for Threadfin. Threadfin writes the host it is asked "
+    "at into the stream, guide and image addresses it builds next, unless its own domain setting "
+    "is set"
 )
 
 REQUESTS: Final = RequestList(
@@ -124,99 +131,168 @@ async def probe(client: ServiceClient) -> Probe:
 
 
 class Api(StrEnum):
-    not_asked = "not_asked"
     read = "read"
     off = "off"
     refused = "refused"
 
 
+class Finding(StrEnum):
+    """What the numbers show, from the first condition that holds, in this order."""
+
+    rebuilding = "rebuilding"  # ScanInProgress is 1: the counts may be partial
+    counts_unknown = "counts_unknown"  # the API was not read
+    no_playlist_loaded = "no_playlist_loaded"  # streams.all is 0
+    all_filtered_out = "all_filtered_out"  # streams in playlists, none passes the filters
+    no_xepg_channel = "no_xepg_channel"  # source XEPG, streams pass, no channel enabled
+    nothing_seen = "nothing_seen"
+
+
+SENTENCES: Final[dict[Finding, str]] = {
+    Finding.rebuilding: "Threadfin is rebuilding its channels now (or saving a mapping), so "
+    "its counts can be partial: read again in a minute.",
+    Finding.counts_unknown: "The stream counts are unknown, so nothing can be said about its "
+    "playlists or channels from here.",
+    Finding.no_playlist_loaded: "No stream is in any playlist: none has loaded, or its source "
+    "sent none.",
+    Finding.all_filtered_out: "Its playlists hold streams but none passes its filters (Threadfin "
+    "wants a filter for more than 480 streams).",
+    Finding.no_xepg_channel: "Its guide source is XEPG and streams pass its filters, but no "
+    "channel is enabled and mapped, so the media server is given none.",
+    Finding.nothing_seen: "Nothing wrong is seen in these counts. They do not show a playlist's "
+    "age, the guide, a stream that fails to open, or who is watching.",
+}
+
+
 class Status(ToolOutput):
     instance: str
     version: str | None
-    tuner_count: int | None = Field(
-        description="How many streams Threadfin lets the media server open at once (its Tuner "
-        "setting)"
+    tuner_setting: int | None = Field(
+        description="Threadfin's global Tuner setting, how many streams it allows at once for a "
+        "playlist with no buffer of its own. A playlist buffered by Threadfin, ffmpeg or vlc has "
+        "its own limit, which is not shown"
     )
     rebuilding: bool | None = Field(
-        description="Whether Threadfin is rebuilding its channel database from its playlists now"
+        description="Whether Threadfin is rebuilding its channel database from its playlists now; "
+        "it is also true while it saves a channel mapping"
     )
     api: Api = Field(
-        description="not_asked: the instance's api_status option is off; read: the counts below "
-        "are Threadfin's; off: its API is off in its settings; refused: its API wanted a sign-in "
-        "or refused the status command"
+        description="read: the counts below are Threadfin's; off: its API is off in its settings; "
+        "refused: its API wanted a sign-in, refused the command or did not answer in JSON"
     )
     playlist_streams: int | None = Field(
         description="Streams in all its playlists (None unless api is read). 0 means no playlist "
         "has loaded"
     )
     filtered_streams: int | None = Field(
-        description="Of those, streams that pass its filters. Not viewers"
+        description="Of those, streams that pass its filters. Not viewers. With its guide source "
+        "PMS (the default) these are what the media server is given"
     )
-    mapped_channels: int | None = Field(
-        description="Channels that are on, not hidden and mapped to its guide: the ones the "
-        "media server is given. 0 with streams in its playlists means none is mapped"
+    guide_source: str | None = Field(description="Its guide source: PMS (the default) or XEPG")
+    xepg_channels: int | None = Field(
+        description="With guide source XEPG only: channels enabled, not hidden and mapped to its "
+        "guide, which are what the media server is given. None for any other source, where "
+        "Threadfin does not keep this count current"
     )
-    guide_source: str | None = Field(description="Its guide source, such as XEPG or PMS")
+    finding: Finding = Field(
+        description="What the numbers show: rebuilding, counts_unknown (the API was not read: "
+        "never read it as nothing wrong), no_playlist_loaded, all_filtered_out, no_xepg_channel "
+        "or nothing_seen"
+    )
 
     def text(self) -> str:
         parts = [f"{KIND} {self.instance}: tuner {self.version or 'version unknown'}"]
-        if self.tuner_count is not None:
-            parts.append(f"{self.tuner_count} tuner slot(s)")
-        if self.rebuilding:
-            parts.append("rebuilding its channel database now")
+        if self.tuner_setting is not None:
+            parts.append(f"Tuner setting {self.tuner_setting} (a buffered playlist has its own)")
         line = ", ".join(parts)
         if self.api is Api.read:
-            return (
-                f"{line}; {self.playlist_streams} streams in its playlists, "
-                f"{self.filtered_streams} after its filters, {self.mapped_channels} channels "
-                f"mapped to its guide (source {self.guide_source or 'unknown'})"
+            given = (
+                f"{self.xepg_channels} XEPG channels enabled"
+                if self.guide_source == "XEPG"
+                else f"{self.filtered_streams} filtered streams"
             )
-        notes = {
-            Api.not_asked: "stream counts not read (the api_status option is off)",
-            Api.off: "stream counts unavailable: its API is off in its settings",
-            Api.refused: "stream counts unavailable: its API wanted a sign-in",
-        }
-        return f"{line}; {notes[self.api]}"
+            line += (
+                f"; {self.playlist_streams} streams in its playlists, {self.filtered_streams} "
+                f"after its filters, guide source {self.guide_source or 'unknown'}: the media "
+                f"server is given the {given}"
+            )
+        else:
+            note = (
+                "its API is off: turn it on in Threadfin's settings, with its sign-in off, to "
+                "show the counts"
+                if self.api is Api.off
+                else "its API wanted a sign-in or did not answer as expected"
+            )
+            line += f"; stream counts unavailable: {note}"
+        return f"{line}. {SENTENCES[self.finding]}"
+
+
+def _finding(
+    rebuilding: bool | None,
+    api: Api,
+    streams: int | None,
+    filtered: int | None,
+    source: str | None,
+    xepg: int | None,
+) -> Finding:
+    if rebuilding:
+        return Finding.rebuilding
+    if api is not Api.read or streams is None or filtered is None:
+        return Finding.counts_unknown
+    if streams == 0:
+        return Finding.no_playlist_loaded
+    if filtered == 0:
+        return Finding.all_filtered_out
+    if source == "XEPG" and xepg == 0:
+        return Finding.no_xepg_channel
+    return Finding.nothing_seen
 
 
 async def _api(client: ServiceClient) -> tuple[Api, dict[str, object]]:
-    """The status answer of Threadfin's API, or why there is none."""
+    """The status answer of Threadfin's API, or why there is none. A 423 is how Threadfin says its
+    API is off: expected, not a failure."""
     try:
         data = as_dict(await get_json(client, "api_status"), KIND, client.instance)
     except ServiceError as error:
         if error.status == API_OFF:
             return Api.off, {}
         raise
-    return (Api.read, data) if flag(data.get("status")) is True else (Api.refused, {})
+    except ToolError:
+        return Api.refused, {}
+    if flag(data.get("status")) is not True or "version.threadfin" not in data:
+        return Api.refused, {}
+    return Api.read, data
 
 
 async def status(context: ToolContext, arguments: InstanceInput) -> Status:
     instance = choose_instance(context, KIND, arguments.instance)
-    options = context.options(instance)
-    wants_api = isinstance(options, Options) and options.api_status
     client = context.client(instance)
     try:
         tuner = as_dict(await get_json(client, "discover"), KIND, instance)
         lineup = as_dict(await get_json(client, "lineup_status"), KIND, instance)
-        api, counts = await _api(client) if wants_api else (Api.not_asked, {})
+        api, counts = await _api(client)
     finally:
         await client.aclose()
-    version, tuner_count = _tuner(tuner, instance)
+    version, tuner_setting = _tuner(tuner, instance)
     scanning = whole(lineup.get("ScanInProgress"))
-    # Threadfin leaves a count of 0 out of its answer (``omitempty``), so a count that is not there
-    # is 0. Every answer to a status command holds its version, so one without is not a status.
-    if api is Api.read and "version.threadfin" not in counts:
-        raise unexpected(KIND, instance)
+    rebuilding = scanning == 1 if scanning in (0, 1) else None
+    # Threadfin leaves a count of 0 out of its answer (``omitempty``), so a count that is not
+    # there is 0.
+    read = api is Api.read
+    streams = _count(counts.get("streams.all", 0)) if read else None
+    filtered = _count(counts.get("streams.active", 0)) if read else None
+    source = word(counts.get("epg.source")) if read else None
+    xepg = _count(counts.get("streams.xepg", 0)) if read and source == "XEPG" else None
     return Status(
         instance=instance,
         version=version,
-        tuner_count=tuner_count,
-        rebuilding=scanning == 1 if scanning in (0, 1) else None,
+        tuner_setting=tuner_setting,
+        rebuilding=rebuilding,
         api=api,
-        playlist_streams=(_count(counts.get("streams.all", 0)) if api is Api.read else None),
-        filtered_streams=(_count(counts.get("streams.active", 0)) if api is Api.read else None),
-        mapped_channels=(_count(counts.get("streams.xepg", 0)) if api is Api.read else None),
-        guide_source=word(counts.get("epg.source")) if api is Api.read else None,
+        playlist_streams=streams,
+        filtered_streams=filtered,
+        guide_source=source,
+        xepg_channels=xepg,
+        finding=_finding(rebuilding, api, streams, filtered, source, xepg),
     )
 
 
@@ -225,14 +301,19 @@ TOOLS: Final = (
         name="threadfin_status",
         title="Threadfin status",
         description=(
-            "Whether Threadfin's tuner answers, its version, how many streams it lets the media "
-            "server open at once, and whether it is rebuilding its channel database now. If the "
-            "instance's api_status option is on, also how many streams are in its playlists, how "
-            "many pass its filters and how many channels are mapped to its guide (0 streams "
-            "means no playlist loaded; streams with 0 mapped channels means the media server has "
-            "none to tune). Not how many are watching now, and not when a playlist or guide was "
-            "last updated: Threadfin gives neither to a read that is safe to send. No playlist "
-            "or guide is fetched and no address is returned."
+            "Threadfin, the live TV proxy between IPTV playlists and the media server: its "
+            "version, its global Tuner setting (a playlist with its own buffer has its own limit), "
+            "whether it is rebuilding its channels now, and, if its API is on in its settings, "
+            "how many streams its playlists hold, how many pass its filters, its guide source and, "
+            "for XEPG, how many channels are enabled. A finding says what the numbers show: no "
+            "playlist loaded, all filtered out, no XEPG channel, a rebuild running, or nothing "
+            "wrong seen; with its API off or refused the counts are unknown, not fine. It does "
+            "not show who is watching, how many tuners are in use, a playlist's or the guide's "
+            "age, or a stream that fails to open. When live TV fails, pair it with plex_sessions "
+            "or tautulli_activity (what the media server is streaming now), docker_containers "
+            "(whether Threadfin's container is up or restarting) and docker_logs (its log, if "
+            "its container is listed in the Docker instance). No playlist or guide is fetched and "
+            "no address is returned."
         ),
         service=KIND,
         input_model=InstanceInput,
