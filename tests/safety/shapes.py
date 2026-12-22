@@ -46,6 +46,10 @@ PASSWORDS = [
     ("with $", "hun$ter2x"),
     ("with /", "hunter/2x"),
     ("with a colon", "hun:ter2x"),
+    ("with #", "hun#ter2x"),
+    ("with ? and *", "hun?ter2*x"),
+    ("with ~ and ^", "hun~ter2x^9"),
+    ("with a backslash", "hun\\ter2x"),
     ("mixed 14", "Zq7xW9pLmN2vB4"),
     ("100 characters", "q" * 100),
 ]
@@ -87,7 +91,9 @@ HOSTS = [
     ("a name with dashes", "my-nas.example.com", ""),
     ("an upper case name", "NAS.EXAMPLE.COM", ""),
     ("one word", "nas", ""),
-    ("one word", "localhost", ""),
+    ("localhost", "localhost", ""),
+    ("one word with an underscore", "postgres_db", ""),
+    ("one word with a digit", "db1", ""),
     ("a name that holds an address", "192.0.2.1.nip.example", ""),
 ]
 # What follows an address or a host in a log, an error or a URL: (kind, text).
@@ -212,16 +218,21 @@ HELD_FORMS = {
 # (a kind of None: the text has no part of that slot).
 # Fixing one removes its line: delete the row when its issue is closed.
 _BARE_V6 = [kind for kind, _, planted in HOSTS if kind.startswith("IPv6, bare") and planted]
+_ONE_WORD = ["one word", "one word with an underscore", "one word with a digit"]
+_NO_PORT = [kind for kind, _ in AFTER if "port" not in kind]
+_ONE_WORD_HOSTS = [
+    *((kind, after) for kind in _ONE_WORD for after in _NO_PORT),
+    ("localhost", "a word glued on"),
+    ("localhost", "a long run glued on"),
+]
+_ONE_WORD_GAPS: list[dict[str, str | None]] = [
+    {"host": kind, "ending": after, "scheme": "none"} for kind, after in _ONE_WORD_HOSTS
+]
 KNOWN_GAPS: list[tuple[str, str, list[dict[str, str | None]]]] = [
     (
         "#357",
-        "a password before an @ and a one-word host, with no scheme",
-        [{"host": "one word", "scheme": "none"}],
-    ),
-    (
-        "#357",
-        "a password with punctuation before an @, with no scheme",
-        [{"password": kind, "scheme": "none"} for kind in ("with !", "with $", "with /")],
+        "a password before an @ and one word with no port as a host, with no scheme",
+        _ONE_WORD_GAPS,
     ),
     (
         "#359",

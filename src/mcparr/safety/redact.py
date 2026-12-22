@@ -406,12 +406,17 @@ _WORD_EDGE: Final = "/:@.,;()[]<>\"'=-?`{}"
 # An address's "@" may be written ``%40``, as in a URL's user info (#338), and the host after it
 # may be an IPv6 address (#335). The local part is 64 characters at most, as ever, but up to 256
 # right after a ``:``, where it is a password (``name:password@host``), as long as a URL's user
-# info reads (#335).
+# info reads (#335). There it may hold any punctuation (#357) but white space, a quote, and the
+# marks that end a word in a list, a query string, a JSON text or an address in angle brackets
+# (``: , ; & = | < > ( ) [ ] { }``), which stay as they were: ``cc:alice,bob@example.com`` and
+# ``FROM:<bob@example.com>`` show what they showed. It does not start with ``/`` or a backslash
+# (``scheme://``, ``C:\data``), or with hex digits and dots, then ``/``: the end of an address, or
+# a port (``2001:db8::1/name@host``, ``host:8080/path@host``).
 _LOCAL: Final = r"A-Za-z0-9._%+-"
+_LOGIN_CHARS: Final = r"^\s\"'`@:,;&=|<>()\[\]{}"
 _AT: Final = r"(?:@|%40)"
-_LOCAL_PART: Final = (
-    rf"(?:(?<=:)({mark_room(_LOCAL, 1, 256)})|(?<![{_LOCAL}])({mark_room(_LOCAL, 1, 64)}))"
-)
+_LOGIN_SECRET: Final = rf"(?<=:)(?![/\\]|[0-9A-Fa-f.]{{1,16}}/)({mark_room(_LOGIN_CHARS, 1, 256)})"
+_LOCAL_PART: Final = rf"(?:{_LOGIN_SECRET}|(?<![{_LOCAL}])({mark_room(_LOCAL, 1, 64)}))"
 _HOST_NAME: Final = (
     rf"{mark_room('A-Za-z0-9-', 1, 63)}(?:\.{mark_room('A-Za-z0-9-', 1, 63)}){{1,8}}"
 )
@@ -428,8 +433,19 @@ _EMAIL_MARKED: Final = re.compile(
 # host of more labels, and a mark that goes on into another address. Only after a ``:``, so a
 # user name alone before a held host (``name@host``) shows as it did.
 _USERINFO_HELD_HOST: Final = re.compile(
-    rf"(?<=:)({mark_room(_LOCAL, 1, 256)}){_AT}"
+    rf"{_LOGIN_SECRET}{_AT}"
     rf"\[?(?=[A-Za-z0-9-]{{0,63}}{HELD_MARK})[A-Za-z0-9-]++\]?+"
+)
+# The password of ``name:password@host`` where the host is ``localhost``, or one word with a port
+# (``postgres:5432``, as a Docker service is named): masked with the host, as the email pass
+# masks a host with a dot, and the port stays (#357). Only after a ``:``, and only for these
+# hosts, so ``name@host``, ``name:version@tag`` and ``image:tag@sha256:...`` show as they did. The
+# word has a letter in it (``12:30`` and ``1:2`` are not hosts), and the port is 1 to 5 digits and
+# ends there: ``sha256:3f1e...`` is not one.
+_USERINFO_WORD_HOST: Final = re.compile(
+    rf"{_LOGIN_SECRET}{_AT}"
+    r"(?:(?i:localhost)(?![A-Za-z0-9_-]|\.[A-Za-z0-9])"
+    r"|(?=[0-9_-]{0,62}[A-Za-z])[A-Za-z0-9][A-Za-z0-9_-]{0,62}(?=:\d{1,5}(?![A-Za-z0-9])))"
 )
 # Then the rest of a run that goes on from a masked address into another address ("a@b.example
 # MARK-c@d.example", where a mark let the first take in the second's local part): masked with it,
@@ -451,9 +467,7 @@ _IPV6_CORE: Final = (
 # A user name and password before an IPv6 address, bracketed or bare, as the email pass reads one
 # before a host name: the address ends the match, and it is one only if it is (``a@12:30:45`` is
 # not). The match is replaced as a whole, so no part of the password shows (#335, #338, #339).
-_EMAIL_V6: Final = re.compile(
-    rf"(?:(?<=:)({mark_room(_LOCAL, 1, 256)})|(?<![{_LOCAL}])({mark_room(_LOCAL, 1, 64)})){_AT}"
-)
+_EMAIL_V6: Final = re.compile(rf"{_LOCAL_PART}{_AT}")
 # What an IPv6 address is made of, as far as one can be written (45 characters, and one more to
 # see what follows it), and the most colons in one (``1:2:3:4:5:6:7::``), so that the ends of it
 # that are tried, and the work for each place, are bounded. A zone is an interface's name, which
@@ -1687,6 +1701,7 @@ def _redact_marked(text: str, *, keep_marks: bool) -> str:
     text = _email_v6(text)
     text = _USERINFO_HELD_HOST.sub(_userinfo_held_host, text)
     text = _AFTER_EMAIL.sub("", text)
+    text = _USERINFO_WORD_HOST.sub(_userinfo_held_host, text)
     text = _IPV6.sub(_ipv6, text)
     text = _IPV4.sub(_ipv4, text)
     text = _LONG_HEX.sub(REDACTED, text)
@@ -1753,6 +1768,7 @@ _TAIL: Final[tuple[_Pass, ...]] = (
     _sub(_EMAIL, _email),
     _email_v6,
     _sub(_USERINFO_HELD_HOST, _userinfo_held_host),
+    _sub(_USERINFO_WORD_HOST, _userinfo_held_host),
     _sub(_IPV6, _ipv6),
     _sub(_IPV4, _ipv4),
     _sub(_LONG_HEX, REDACTED),

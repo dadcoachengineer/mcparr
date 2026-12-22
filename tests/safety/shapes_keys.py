@@ -116,6 +116,30 @@ LOOKALIKES = [
     ("a short hash or id", "id=12345"),
     ("a path", "/data/media/tv/Show Name/Season 01"),
     ("plain prose", "user logged in"),
+    # Lines with ``word:word@word`` and no login (#357).
+    ("an image with a digest", "image: postgres:16@sha256:" + "3f1e9a8b7c6d5e4f" * 4),
+    ("an image with a digest", "registry:5000@sha256:" + "3f1e9a8b7c6d5e4f" * 4),
+    (
+        "an image with a digest",
+        "registry.example.com:5000/app:1.2@sha256:" + "3f1e9a8b7c6d5e4f" * 4,
+    ),
+    ("a package", "npm:@scope/name@latest"),
+    ("a package", "pkg:npm/foo@1.0.0"),
+    ("a name, a version and a tag", "name:version@tag"),
+    ("a name, a version and a tag", "cache:key@latest"),
+    ("a list of addresses", "cc:alice,bob@example.com"),
+    ("compact JSON", '{"to":"a@example.com","cc":"b@example.com"}'),
+    ("compact JSON", "{from:a,to:b@example.com}"),
+    ("a query string", "/search?q=a:b&mail=x@example.com"),
+    ("a file name and a line number", "main.py:42:john@example.com"),
+    ("a mail envelope", "MAIL FROM:<bob@example.com>"),
+    ("a port, then a path with an at sign", "http://example.com:8080/a/b@c.example"),
+    ("a Windows path", "C:\\data\\x@y.z"),
+    ("an address, then a path with an at sign", "2001:db8::1/john@example.com"),
+    ("a path after a scheme-less colon", "file:/srv/backup@host.example.com"),
+    ("a node name", "rabbit@rabbitmq:5672"),
+    ("a login with no password", "postgres@localhost:5432"),
+    ("a time as a host and a port", "label:name@12:30"),
 ]
 
 # --- text with line breaks, and text that holds a marker of its own: (kind, text, planted) ------

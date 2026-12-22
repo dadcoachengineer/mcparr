@@ -129,7 +129,7 @@ def test_texts_that_fail_for_one_kind_of_part_are_one_line(trees: dict[str, Path
 
 
 def test_a_known_gap_is_marked_with_its_issue_and_goes_last() -> None:
-    one_word = (("host", "one word"), ("scheme", "none"), ("login", "plain"))
+    one_word = (("host", "one word"), ("ending", "a path"), ("scheme", "none"), ("login", "plain"))
     assert shapes_build.known_gap(one_word) == ("#357", shapes.KNOWN_GAPS[0][1])
     alone = (("host", "IPv6, bare"), ("ending", "a colon"))
     gap = shapes_build.known_gap(alone)

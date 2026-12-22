@@ -56,9 +56,14 @@ _SHAPE = (
     "and a digit): an accepted difference, the definition on #333 lists it"
 )
 _FORMS = "a passkey in a form main did not look for (bar 2): other case, percent-encoded, split"
+_PASSWORD = "a password with punctuation before an @ and a host, masked whole (#357)"
 # Each corpus name ``qbittorrent_torrents`` now returns otherwise than main, with and without held
 # values: what it returns, and why. Every one masks more.
 DIFFERENCES: dict[str, tuple[str, str]] = {
+    "%%a.bx@3-1.com_.@db4.example.org:F2TUmv!byazcyy@4xe1y2b.y5d1xyc.example.org": (
+        f"{_N}[REDACTED-EMAIL]_.@db4.example.org:[REDACTED-EMAIL]<</>>",
+        _PASSWORD,
+    ),
     "Backups fake-password-0000": (f"{_N}Backups [REDACTED]<</>>", _USERINFO),
     "Push fake-token-0000": (f"{_N}Push [REDACTED]<</>>", _PARAM),
     "Long " * 39 + "fake-password-0000 end": (f"{_N}{'Long ' * 39}[REDACTED] end<</>>", _USERINFO),

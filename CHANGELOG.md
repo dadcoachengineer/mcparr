@@ -20,6 +20,22 @@ heading to the next, as the notes of that version's GitHub Release.
   ([#335](https://github.com/dadcoachengineer/mcparr/issues/335),
   [#338](https://github.com/dadcoachengineer/mcparr/issues/338),
   [#339](https://github.com/dadcoachengineer/mcparr/issues/339)).
+- **A password with punctuation, or before a one-word host, is masked in `name:password@host`:**
+  with no scheme, `user:hunter2x!tail@192.0.2.1`, `user:hun$ter2x@irc.example.net` and
+  `user:hunter/2x@irc.example.net` showed the password up to its last `!`, `$` or `/`, and
+  `user:hunter2x@localhost` and `app:hunter2x@postgres:5432` (how Docker service names are
+  written) showed it whole. Now the password and the host are one `[REDACTED-EMAIL]`, and the name
+  before the colon and a port stay. The password may hold any mark but white space, a quote and
+  `: , ; & = | < > ( ) [ ] { }`, which end a word in a list, a query string, compact JSON or an
+  address in angle brackets, so a password with one of those is still masked only up to it. It
+  does not start with `/` or `\`, or with hex digits, dots and a `/` (the end of an address or a
+  port, then a path). The host is a name with a dot, an IPv4 or IPv6 address, `localhost`, or one
+  word with a letter in it and a port of 1 to 5 digits. One word with no port
+  (`user:hunter2x@nas`) still shows. Image references, package names such as
+  `npm:@scope/name@latest`, and `name:version@tag` read as before, but `pkg:npm/foo@1.0.0` now
+  shows `pkg:[REDACTED-EMAIL]` (it showed `pkg:npm/[REDACTED-EMAIL]`). Tested against the output of
+  2871863 on 170 lines: 39 differ, each a login or a `pkg:` name, and listed in the test data
+  ([#357](https://github.com/dadcoachengineer/mcparr/issues/357)).
 - **Names show nothing the redactor hides, and invisible characters hide less:** a torrent or
   monitor name with a declared value glued to other text could show a piece the redactor would
   have hidden; now it is hidden, and a name the masker can't line up with the redactor's output
