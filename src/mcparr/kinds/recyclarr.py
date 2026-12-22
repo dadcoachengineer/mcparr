@@ -127,6 +127,7 @@ from mcparr.files import (
 from mcparr.kinds.base import Folder, ServiceKind
 from mcparr.kinds.common import InstanceInput, choose_instance, text, word
 from mcparr.kinds.logtext import lines
+from mcparr.masking_policy import ValueKind
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "recyclarr"
@@ -935,5 +936,10 @@ TOOLS: Final = (
 )
 
 RECYCLARR: Final = ServiceKind(
-    schema=SCHEMA, request_list=None, probe=None, tools=TOOLS, paths=paths
+    values=frozenset({ValueKind.ADDRESS, ValueKind.EMAIL}),
+    schema=SCHEMA,
+    request_list=None,
+    probe=None,
+    tools=TOOLS,
+    paths=paths,
 )

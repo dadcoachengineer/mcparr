@@ -54,6 +54,7 @@ from mcparr.health import Health, Severity
 from mcparr.http import HttpApp
 from mcparr.kinds import KINDS, ServiceKind
 from mcparr.logexport.exporter import Exporter
+from mcparr.masking_policy import capabilities
 from mcparr.reload import Reloader
 from mcparr.runtime import Runtime, is_new_data_dir, load_runtime, watch_candidates
 from mcparr.safety.redact import HeldSecrets, hold_for_process
@@ -210,7 +211,12 @@ def _load(
     schemas = {name: kind.schema for name, kind in kinds.items()}
     create = first_start and is_new_data_dir(data_dir)
     return load_runtime(
-        data_dir, kinds=schemas, tools=tool_names(kinds), env=env, create_credentials=create
+        data_dir,
+        kinds=schemas,
+        tools=tool_names(kinds),
+        env=env,
+        create_credentials=create,
+        masking=capabilities(kinds),
     )
 
 

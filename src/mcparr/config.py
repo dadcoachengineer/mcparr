@@ -511,6 +511,10 @@ class Config(_Strict):
     tools: Tools = Tools()
     instances: tuple[Instance, ...] = ()
     log_export: tuple[LogDestination, ...] = ()
+    # Which kinds of value each service shows (#333). Kept as loaded: whatever is written here is
+    # read by :func:`mcparr.masking_policy.resolve`, which fails to the strict side instead of
+    # refusing the file, so a typo here never stops a reload or keeps an older, wider policy.
+    masking: Any = None
 
 
 @dataclass(frozen=True)

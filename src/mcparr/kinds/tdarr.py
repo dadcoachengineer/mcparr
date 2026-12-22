@@ -91,6 +91,7 @@ from mcparr.kinds.common import (
     unfenced,
     word,
 )
+from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ResponseTooLarge, ServiceClient, ServiceError
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety.fence import fence, one_line
@@ -2709,6 +2710,7 @@ TOOLS: Final = (
 )
 
 TDARR: Final = ServiceKind(
+    values=frozenset({ValueKind.ADDRESS, ValueKind.EMAIL}),
     schema=SCHEMA,
     request_list=REQUESTS,
     probe=probe,

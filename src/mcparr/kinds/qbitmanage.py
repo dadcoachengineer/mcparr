@@ -35,6 +35,7 @@ from mcparr.files import read_in_thread, read_tail
 from mcparr.kinds.base import ServiceKind
 from mcparr.kinds.common import InstanceInput, choose_instance, text
 from mcparr.kinds.logtext import RUN_TIME, TIME, Record, iso, lines, text_record
+from mcparr.masking_policy import ValueKind
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "qbitmanage"
@@ -196,5 +197,10 @@ TOOLS: Final = (
 )
 
 QBITMANAGE: Final = ServiceKind(
-    schema=SCHEMA, request_list=None, probe=None, tools=TOOLS, paths=paths
+    values=frozenset({ValueKind.ADDRESS, ValueKind.EMAIL}),
+    schema=SCHEMA,
+    request_list=None,
+    probe=None,
+    tools=TOOLS,
+    paths=paths,
 )

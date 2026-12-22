@@ -16,6 +16,7 @@ from typing import Final
 from pydantic import BaseModel
 
 from mcparr.config import KindSchema
+from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import DEFAULT_MAX_RESPONSE_BYTES, ServiceClient
 from mcparr.outbound.login import LoginForm
 from mcparr.outbound.rules import RequestList
@@ -74,6 +75,12 @@ class ServiceKind:
     # The largest answer a client of the kind reads whole: lower for a kind whose answers cost
     # many times their size to parse.
     max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES
+    # The kinds of value a setting can show or mask in this kind's results (#333), rated from its
+    # fields and docs/services.md. Never the credential, which no setting can show.
+    values: frozenset[ValueKind] = frozenset()
+    # Whether the kind's text goes through the shared masker, the only path a setting reaches. A
+    # kind that has not moved masks every kind of value, whatever config.yaml says.
+    on_masker: bool = False
 
     def __post_init__(self) -> None:
         if self.request_list is not None and self.request_list.kind != self.schema.name:
@@ -88,6 +95,10 @@ class ServiceKind:
             raise ValueError(f"{self.schema.name}: probe requests are not on the request list")
         if self.login is not None and self.login.rule not in self.rule_names:
             raise ValueError(f"{self.schema.name}: the login request is not on the request list")
+        if ValueKind.CREDENTIAL in self.values:
+            raise ValueError(
+                f"{self.schema.name}: a credential can never be shown, so it is no setting"
+            )
         for tool in self.tools:
             if tool.service != self.schema.name:
                 raise ValueError(f"{tool.name}: belongs to {tool.service}, not {self.schema.name}")

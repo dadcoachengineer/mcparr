@@ -143,6 +143,7 @@ TOOLS: Final = (
 )
 
 SHELFMARK: Final = ServiceKind(
+    values=frozenset(),
     schema=SCHEMA,
     request_list=REQUESTS,
     probe=probe,

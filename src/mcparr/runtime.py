@@ -46,6 +46,7 @@ from mcparr.credentials import (
 )
 from mcparr.db import Database
 from mcparr.files import read_regular
+from mcparr.masking_policy import KindMasking, MaskPolicy, log_reports, resolve
 from mcparr.outbound.client import origin_of
 
 # The credential parts that hold a user name, not a secret (#300, #333).
@@ -84,6 +85,8 @@ class Runtime:
     # held only as a user name (#333).
     user_names_by_instance: Mapping[str, frozenset[str]] = field(default_factory=dict, repr=False)
     changed_user_names: Mapping[str, frozenset[str]] = field(default_factory=dict, repr=False)
+    # What each service shows of each kind of value (#333). Nothing reads it yet.
+    policy: MaskPolicy = field(default_factory=MaskPolicy)
 
     def credentials_for(self, instance: str, db: Database) -> dict[str, str] | None:
         """The instance's credential parts if every one is bound to its origin; otherwise None.
@@ -309,6 +312,7 @@ def load_runtime(
     tools: frozenset[str],
     env: Mapping[str, str],
     create_credentials: bool = False,
+    masking: Mapping[str, KindMasking] | None = None,
 ) -> Runtime:
     """Load and validate everything. Raises :class:`ConfigError` or :class:`CredentialError`.
 
@@ -316,6 +320,8 @@ def load_runtime(
     :func:`is_new_data_dir`); a reload never creates the credential file.
     """
     config = load_config(data_dir / CONFIG_FILE, kinds=kinds, tools=tools)
+    resolved_policy = resolve(config.masking, masking if masking is not None else {})
+    log_reports(resolved_policy.reports)
     hosts, origins = effective_allowlists(config, env)
     bind = effective_bind(config, env)
     credentials = open_credential_file(data_dir, create=create_credentials)
@@ -370,6 +376,7 @@ def load_runtime(
             resolved[instance.name] = parts
     return Runtime(
         config=config,
+        policy=resolved_policy.policy,
         credentials=credentials,
         resolved=resolved,
         allowed_hosts=hosts,

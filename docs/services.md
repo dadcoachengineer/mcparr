@@ -60,6 +60,40 @@ beside a held value that changes the line's structure. A name in a report line M
 not return (`tdarr_failed` returns a report's last error line, `tdarr_job` its last lines) gives
 the warning too.
 
+## Kinds of value a setting can show
+
+Per service, a setting will show or mask each kind of value its results can hold
+([#333](https://github.com/dadcoachengineer/mcparr/issues/333)). Defaults come from the rating
+(AGENTS.md): `address`, `email`, `user_name` and `irc_nick` are masked, `file_path`, `tracker_name`
+and `display_name` are shown, and a credential is never shown. A kind is listed when the adapter
+returns a field of that kind, or any free text (`text()` or `message()`), since an address or an
+email can stand in any free text. `user_name` is listed where the instance holds a user name.
+`irc_nick` is listed for no service: autobrr never returns nicks (its row above).
+
+| Service | Kinds | Where each comes from |
+|---|---|---|
+| Sonarr, Radarr | `address`, `email`, `tracker_name` | free text (titles, queue and history, health messages); the queue's indexer name |
+| Prowlarr | `address`, `email`, `tracker_name` | free text (history, health); each indexer's name |
+| Bazarr | `address`, `email`, `file_path` | free text (titles, history); a health issue's object is a root folder's path |
+| qBit Manage | `address`, `email` | a count's label |
+| Plex, Tautulli, Seerr | `address`, `email`, `display_name` | free text; a session's, play's or request's user, by display name |
+| Maintainerr | `address`, `email` | collection titles |
+| Kometa | `address`, `email`, `file_path` | a problem's message, which can hold a path (its row above) |
+| Recyclarr | `address`, `email` | instance names and a problem's message |
+| qBittorrent | `address`, `email`, `user_name`, `tracker_name` | torrent and category names; the user name the instance holds; a tracker's host |
+| Uptime Kuma | `address`, `email` | monitor names, which can hold the monitored host |
+| autobrr | `address`, `email`, `tracker_name` | free text; channel, network and indexer names |
+| Tdarr | `address`, `email` | node, library and file names, log lines |
+| ReadMeABook | `address`, `email` | a request's title and author |
+| Calibre-Web | `address`, `email`, `user_name`, `file_path` | titles; the held user name; an ingest file's path inside the ingest folder |
+| OpenAudible | `address`, `email` | status and event text, book titles |
+| Docker | `address`, `email`, `file_path` | names, images, health output and log lines; a mount's destination |
+| FlareSolverr, MouseHole, Shelfmark | none | no free text |
+
+Only Uptime Kuma and qBittorrent are on the shared masker so far, so only they take a setting.
+The others mask every kind as they always did, and an entry for them in `config.yaml` is ignored
+(a line in the application log says so) until they move.
+
 ## How a tool answers
 
 Each tool answers with structured content, as its output schema describes, and one text block: a

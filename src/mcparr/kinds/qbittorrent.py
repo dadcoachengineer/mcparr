@@ -94,6 +94,7 @@ from mcparr.kinds.common import (
     word,
 )
 from mcparr.kinds.servarr import NoOptions
+from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.login import LoginForm, LoginRejected
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
@@ -618,6 +619,10 @@ TOOLS: Final = (
 )
 
 QBITTORRENT: Final = ServiceKind(
+    values=frozenset(
+        {ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME, ValueKind.TRACKER_NAME}
+    ),
+    on_masker=True,
     schema=SCHEMA,
     request_list=REQUESTS,
     probe=probe,

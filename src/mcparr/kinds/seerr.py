@@ -45,6 +45,7 @@ from mcparr.kinds.common import (
     whole,
 )
 from mcparr.kinds.servarr import headers, schema
+from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.tools.registry import ToolContext, ToolError, ToolOutput, ToolSpec
@@ -371,6 +372,7 @@ TOOLS: Final = (
 )
 
 SEERR: Final = ServiceKind(
+    values=frozenset({ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.DISPLAY_NAME}),
     schema=SCHEMA,
     request_list=REQUESTS,
     probe=probe,

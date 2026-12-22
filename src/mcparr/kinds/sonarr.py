@@ -51,6 +51,7 @@ from mcparr.kinds.servarr import (
     schema,
     status_messages,
 )
+from mcparr.masking_policy import ValueKind
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.tools.registry import (
     FREE_TEXT,
@@ -583,6 +584,7 @@ TOOLS: Final = (
 )
 
 SONARR: Final = ServiceKind(
+    values=frozenset({ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.TRACKER_NAME}),
     schema=SCHEMA,
     request_list=REQUESTS,
     probe=probe,

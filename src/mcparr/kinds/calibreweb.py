@@ -71,6 +71,7 @@ from mcparr.kinds.common import (
     when,
     whole,
 )
+from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ResponseTooLarge, ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.tools.registry import (
@@ -519,6 +520,9 @@ TOOLS: Final = (
 )
 
 CALIBREWEB: Final = ServiceKind(
+    values=frozenset(
+        {ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME, ValueKind.FILE_PATH}
+    ),
     schema=SCHEMA,
     request_list=REQUESTS,
     probe=probe,
