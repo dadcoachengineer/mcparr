@@ -369,10 +369,11 @@ def test_nothing_a_header_hides_is_shown_where_the_text_ends_in_its_white_space(
 # (declared, or held), and with an empty value. Where the text falls back, what a header's pass
 # hides is hidden by the masker, and white space beside a marker stays as the text has it, whether
 # it is a space, a tab, a no-break space, U+2003 or U+3000; a run the white space leaves empty is
-# not written. Where it does not (``None`` here), the text is masked as on main, which hides it
-# whole.
+# not written. Where the text does not fall back it is the same: the space a pass writes after a
+# header's colon is let go in laying its output over the text, so the text is no longer masked
+# whole, as it was on main (#333, step 3, PR 3).
 _WHITE_SPACE = [
-    ("w1Xa1Cookie :Cookie:  ", ["w1Xa1"], [], None),
+    ("w1Xa1Cookie :Cookie:  ", ["w1Xa1"], [], "[REDACTED]Cookie :[REDACTED] [REDACTED]"),
     (
         "DaB5t6nfcookie :\u2003Cookie:  ",
         ["9MvyF"],
@@ -383,7 +384,7 @@ _WHITE_SPACE = [
         "gvQ9pX-EMBY-TOKEN\u00a0:\u00a0Cookie: \u3000",
         ["gvQ9p"],
         [],
-        None,
+        "[REDACTED]X-EMBY-TOKEN\u00a0:\u00a0[REDACTED] [REDACTED]",
     ),
     (
         "d,B4RTRwhVarxqX-Api-Key:\u2003",
@@ -419,7 +420,7 @@ _WHITE_SPACE = [
         "cC7o7x-api-key :\u00a0Cookie: \u3000",
         ["LHxVE"],
         ["cC7o7", "eY0h6JWcwToM", "Secret99Q"],
-        None,
+        "[REDACTED]x-api-key :\u00a0[REDACTED] [REDACTED]",
     ),
     (
         " &#x4a;&#x33;&#x41;&#x72;&#x5a;&#x6a;&#x4d;&#x6f; "
@@ -427,13 +428,13 @@ _WHITE_SPACE = [
         "j3arZJmOset-cookie\u00a0:\u3000&j3arZJmOset-cookie\u00a0:\u3000 ",
         ["j3arZJmO"],
         [],
-        None,
+        " [REDACTED]\u3000 ",
     ),
     (
         "8547ZXrvArPnX-Api-Key\u00a0: ",
         ["ZXrvArPn"],
         ["26742fca86421cffb821359f0cc8a76d"],
-        None,
+        "[REDACTED]\u00a0: ",
     ),
 ]
 

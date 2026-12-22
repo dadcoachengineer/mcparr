@@ -78,6 +78,8 @@ import codecs
 import html
 import json
 import re
+import threading
+import weakref
 from array import array
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Collection, Iterable, Iterator
@@ -85,7 +87,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Final, NamedTuple
 
-from mcparr.safety.fence import one_line, removes, strip_invisible, strip_invisible_map
+from mcparr.safety.fence import _cut, one_line, removes, strip_invisible, strip_invisible_map
 from mcparr.safety.redact import (
     HELD_MARK,
     REDACTED,
@@ -323,6 +325,8 @@ def _taken(match: re.Match[str]) -> _Pieces:
 
 def _without(view: _View, gone: Callable[[str], bool]) -> _View | None:
     """``view`` with each character ``gone`` takes out; None if it takes none."""
+    if view.text.isascii() and view.text.isprintable():
+        return None  # no control character, and no default-ignorable one, is printable ASCII
     chars = "".join(sorted(c for c in set(view.text) if gone(c)))
     if not chars:
         return None
@@ -1065,17 +1069,69 @@ def mask(value: str, declared: Declared, *, shown: frozenset[Category] = frozens
     be masked. Where the redactor would hide more of a text than that, the more is masked too (see
     :func:`_as_much_as_redact`). Each held user name it finds is noted (see
     :meth:`HeldSecrets.note_values`), as the redactor notes it, unless the whole text is masked."""
-    line = one_line(value)
     held = current_held()
-    masker = declared.masker(shown, held)
+    return _mask(one_line(value), declared.masker(shown, held), held)
+
+
+# One masker for the values a call holds and nothing declared, built once for every text of every
+# call that holds them (#333). It is kept with the held set and no longer: when the set goes
+# (a reload, a Test), so does the masker. The masker holds no reference to the set.
+_HELD_ONLY: Final[weakref.WeakKeyDictionary[HeldSecrets, dict[frozenset[Category], Masker]]] = (
+    weakref.WeakKeyDictionary()
+)
+_HELD_ONLY_LOCK: Final = threading.Lock()
+_NOTHING_HELD: Final = Masker(Declared())
+
+# How far into a text :func:`mask_text` reads: four times what the redactor reads (it cuts a text
+# at 65,536 characters), so the text it keeps is read as far as the held values it hides can
+# reach (#333).
+READ_AS_FAR_AS: Final = 262_144
+
+
+def held_masker(held: HeldSecrets | None, shown: frozenset[Category] = frozenset()) -> Masker:
+    """The :class:`Masker` for ``held``'s values alone under a policy that shows ``shown``, made
+    once for the held set."""
+    if held is None or not held.values:
+        return _NOTHING_HELD
+    with _HELD_ONLY_LOCK:
+        by_policy = _HELD_ONLY.setdefault(held, {})
+        found = by_policy.get(shown)
+        if found is None:
+            found = by_policy[shown] = Masker(Declared(), shown=shown, held=held)
+        return found
+
+
+def mask_text(
+    value: str,
+    *,
+    lines: bool = False,
+    shown: frozenset[Category] = frozenset(),
+    max_length: int | None = None,
+) -> str | None:
+    """:func:`mask` for a text with no declared value: what a call holds is masked, with one
+    masker for all its texts (see :func:`held_masker`). The text is read as far as
+    :data:`READ_AS_FAR_AS`. With ``lines`` its line breaks stay as they are, for a log or an
+    error, and not one line as a fence shows it. With ``max_length`` the text is cut there, and
+    the cut never splits a marker. None where the whole text is to be masked."""
+    held = current_held()
+    text = value[:READ_AS_FAR_AS]
+    masked = _mask(text if lines else one_line(text), held_masker(held, shown), held)
+    if masked is None or max_length is None or len(masked) <= max_length:
+        return masked
+    return masked[: _cut(masked, max_length, MARKERS)]
+
+
+def _mask(line: str, masker: Masker, held: HeldSecrets | None) -> str | None:
+    """:func:`mask` for ``line`` as it is to be read, with ``masker``'s values."""
     spans = masker.spans(line)
     outputs, weaker = redact_strict_outputs(marked(line, spans, HELD_MARK))
     masked = _by_words(line, outputs) if weaker else outputs[0]
     if masked is not None and spans:
         if not weaker:
             # Nothing falls back: the redactor's output on the line by itself, and no other, laid
-            # over the line as on main (no white space is let go beside a marker).
-            masked = _as_much_as_redact(line, masked, (redact(line),), padded=False)
+            # over the line. White space a pass writes beside a marker (after a header's colon:
+            # ``X-Token:abc`` is written ``X-Token: [REDACTED]``) is let go.
+            masked = _as_much_as_redact(line, masked, (redact(line),))
         else:
             # The passes ran on a line with its values marked, and fell back: the redactor, its
             # older output and the passes alone are run on the line too.

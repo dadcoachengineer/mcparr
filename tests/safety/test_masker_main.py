@@ -5,8 +5,10 @@ older output. Everywhere else the output is main's: the one ``redact()`` gives, 
 found by the masker marked, and nothing compared with the older output or the passes alone. A
 login, an email, an address, a host, a ``%40``, a held host, a held user name and a held password
 are all texts of that kind. The table is the output of ``mask()`` at 6e5bef9 for each line.
-The last six are headers with white space beside the colon, a value glued in front: main masks
-each whole, as the masker does where it does not fall back.
+The last six are headers with white space beside the colon, a value glued in front: main masked
+each whole. Since the mechanism (#333, step 3, PR 3) the masker lets go of the space a pass writes
+after a header's colon where the text does not fall back either, so each is masked in part, and
+hides all the redactor hides: ``_HEADERS_NOW`` has what it gives.
 """
 
 from __future__ import annotations
@@ -33,9 +35,22 @@ def test_the_table_is_wide_enough() -> None:
     assert any("%40" in row["text"] and row["held"] for row in _ROWS)
 
 
+# The six headers at the end of the table, as they are masked now (the table has main's output,
+# which was ``None``: the whole text).
+_HEADERS_NOW: dict[int, str] = {
+    364: "[REDACTED]Cookie\u2003: [REDACTED]",
+    365: "[REDACTED]X-Api-Key\u2003: [REDACTED]",
+    366: "[REDACTED]X-Api-Key\u00a0: [REDACTED]",
+    367: "[REDACTED]Set-Cookie\u00a0: [REDACTED]",
+    368: "[REDACTED]x-api-key: [REDACTED]",
+    369: "[REDACTED]X-Api-Key : [REDACTED]",
+}
+
+
 @pytest.mark.parametrize("row", _ROWS, ids=[f"{i}" for i in range(len(_ROWS))])
 def test_a_line_is_masked_as_on_main(row: dict[str, Any]) -> None:
+    expected = _HEADERS_NOW.get(_ROWS.index(row), row["expected"])
     held = HeldSecrets(row["held"], watch=row["watch"], user_names=row["user_names"])
     declared = Declared(tuple(Literal(v, Category.CREDENTIAL) for v in row["declared"]))
     with holding(held):
-        assert mask(row["text"], declared) == row["expected"]
+        assert mask(row["text"], declared) == expected

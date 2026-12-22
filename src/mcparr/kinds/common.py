@@ -23,7 +23,7 @@ from pydantic import Field
 from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.rules import ArgValue, Scalar
 from mcparr.safety.fence import FENCE_CLOSE, fence, one_line
-from mcparr.safety.masker import MARKERS, Declared, mask
+from mcparr.safety.masker import MARKERS, Declared, mask, mask_text
 from mcparr.safety.redact import REDACTED, held_bounded, redact, shows_other
 from mcparr.tools.registry import ToolContext, ToolError, ToolInput, ToolOutput
 
@@ -161,6 +161,18 @@ def records(value: object, kind: str, instance: str) -> tuple[list[dict[str, Any
 
 # --- projecting single values: each returns None for a value of the wrong type.
 
+# The kinds whose text() and message() take the shared masker's path where they declare nothing
+# (#333): each kind that has moved says so with :func:`use_masker`. A kind not here keeps the
+# redactor's path, byte for byte.
+_MASKER_KINDS: Final[set[str]] = set()
+
+
+def use_masker(kind: str) -> None:
+    """Send ``kind``'s :func:`text` and :func:`message` through the shared masker, the values the
+    call holds masked as one pass (see :func:`mcparr.safety.masker.mask_text`). A kind calls this
+    once, where it is defined, when it has moved (#333)."""
+    _MASKER_KINDS.add(kind)
+
 
 def text(
     service: str,
@@ -177,10 +189,15 @@ def text(
 
     With ``declared``, the values a kind declares sensitive for the call, the text takes the
     shared masker's path (:func:`mcparr.safety.masker.mask`), and the cut to ``max_length`` never
-    splits a marker (#333).
+    splits a marker (#333). A kind that has moved (see :func:`use_masker`) gets that path, with
+    the values the call holds alone, where it declares nothing.
     """
     if not isinstance(value, str) or value == "":
         return None
+    if declared is None and service in _MASKER_KINDS:
+        masked = mask_text(value)
+        shown = REDACTED if masked is None else masked
+        return fence(service, field, shown, max_length=max_length, whole=MARKERS)
     if declared is not None:
         masked = mask(value, declared)
         shown = REDACTED if masked is None else masked
