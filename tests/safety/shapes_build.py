@@ -10,26 +10,15 @@ from __future__ import annotations
 
 import random
 import re
-from collections.abc import Sequence
 from dataclasses import dataclass
 
-from safety import shapes, shapes_keys
+from safety import shapes
+from safety.shapes_parts import Part, Tag, parts
 
 SEED = 360  # for the sample of longer lines
 SAMPLE = 1_000  # how many longer lines of two or three parts
 PER_KIND = 6  # how many of each kind of part make the pairs
 MAX_LENGTH = 280  # a longer text would be cut by the fence
-
-Tag = tuple[str, str]
-Item = tuple[str, ...]  # a row of the list: its kind first
-
-
-@dataclass(frozen=True)
-class Part:
-    text: str
-    secrets: tuple[str, ...]
-    kind: str  # for choosing a few of each kind to pair
-    tags: tuple[Tag, ...]
 
 
 @dataclass(frozen=True)
@@ -41,109 +30,6 @@ class Text:
     config: str
     secrets: tuple[str, ...]
     tags: tuple[Tag, ...]
-
-
-def pairwise(slots: Sequence[Sequence[Item]]) -> list[list[Item]]:
-    """Rows that between them hold every pair of values from two different slots (greedy)."""
-
-    def pair(i: int, a: int, j: int, b: int) -> tuple[int, int, int, int]:
-        return (i, a, j, b) if i < j else (j, b, i, a)
-
-    todo = {
-        (i, a, j, b): None
-        for i in range(len(slots))
-        for j in range(i + 1, len(slots))
-        for a in range(len(slots[i]))
-        for b in range(len(slots[j]))
-    }
-    rows: list[list[Item]] = []
-    while todo:
-        i, a, j, b = next(iter(todo))
-        pick = {i: a, j: b}
-        for k in range(len(slots)):
-            if k not in pick:
-                gains = [
-                    sum(pair(k, v, m, pick[m]) in todo for m in pick) for v in range(len(slots[k]))
-                ]
-                pick[k] = gains.index(max(gains))
-        for p in pick:
-            for q in pick:
-                if p < q:
-                    todo.pop((p, pick[p], q, pick[q]), None)
-        rows.append([slots[k][pick[k]] for k in range(len(slots))])
-    return rows
-
-
-def _user_information() -> list[Part]:
-    """``key scheme login:password@host ending``, in every pair of kinds."""
-    slots: list[Sequence[Item]] = [
-        shapes.KEYS_BEFORE,
-        shapes.SCHEMES,
-        shapes.LOGINS,
-        shapes.PASSWORDS,
-        shapes.AT,
-        shapes.HOSTS,
-        shapes.AFTER,
-    ]
-    found = []
-    for key, scheme, login, password, at, host, after in pairwise(slots):
-        secrets = [
-            password[1],
-            *([login[1]] if "@" in login[1] else []),
-            *([host[2]] if host[2] else []),
-        ]
-        text = f"{key[1]}{scheme[1]}{login[1]}:{password[1]}{at[1]}{host[1]}{after[1]}"
-        tags = (
-            ("key before", key[0]),
-            ("scheme", scheme[0]),
-            ("login", login[0]),
-            ("password", password[0]),
-            ("at", at[0]),
-            ("host", host[0]),
-            ("ending", after[0]),
-        )
-        found.append(Part(text, tuple(secrets), "user information", tags))
-    return found
-
-
-def _addresses() -> list[Part]:
-    """An address or a host alone, and one address, a "@", another address (a user and a host,
-    or a run of two)."""
-    found = []
-    for kind, written, planted in shapes.HOSTS:
-        for ending in shapes.AFTER:
-            tags: tuple[Tag, ...] = (("host", kind), ("ending", ending[0]))
-            found.append(Part(written + ending[1], (planted,) if planted else (), "address", tags))
-    addresses = [h for h in shapes.HOSTS if h[2]]
-    for left, at, right, after in pairwise([addresses, shapes.AT, addresses, shapes.AFTER]):
-        text = f"{left[1]}{at[1]}{right[1]}{after[1]}"
-        tags2: tuple[Tag, ...] = (
-            ("address before @", left[0]),
-            ("at", at[0]),
-            ("host", right[0]),
-            ("ending", after[0]),
-        )
-        found.append(Part(text, (left[2], right[2]), "address and address", tags2))
-    return found
-
-
-def parts() -> list[Part]:
-    """Every part: user information in all its shapes, keyed and bare secrets, addresses, emails,
-    held values and lookalikes."""
-    found = _user_information() + _addresses()
-    for kind, text in [*shapes.NOT_ADDRESSES, *shapes_keys.LOOKALIKES]:
-        found.append(Part(text, (), "lookalike", (("lookalike", kind),)))
-    for kind, email in shapes.EMAILS:
-        found.append(Part(email, (email,), "email", (("email", kind),)))
-    for key, prefix in shapes_keys.PREFIXES:
-        for kind, value in shapes_keys.VALUES:
-            tags = (("key", key), ("value", kind))
-            found.append(Part(prefix + value, (value,), "key and value", tags))
-    for kind, token in shapes_keys.BARE_TOKENS:
-        found.append(Part(token, (token,), "token", (("bare token", kind),)))
-    for forms in shapes.HELD_FORMS.values():
-        found += [Part(text, (), "held value", (("held value", kind),)) for kind, text in forms]
-    return found
 
 
 def _planted(text: str, config: str, secrets: tuple[str, ...]) -> tuple[str, ...]:

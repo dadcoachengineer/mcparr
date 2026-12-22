@@ -24,8 +24,6 @@ PREFIXES = [
     ("a query ?apikey=", "?apikey="),
     ("a query &token=", "&token="),
     ("password%3D (encoded)", "password%3D"),
-    ("X-Api-Key header", "X-Api-Key: "),
-    ("X-Auth-Token header", "X-Auth-Token: "),
     ("X-Plex-Token=", "X-Plex-Token="),
     ("an environment variable", "SONARR__AUTH__APIKEY="),
     ("Authorization: Bearer", "Authorization: Bearer "),
@@ -43,6 +41,27 @@ PREFIXES = [
     ("a shell flag -p", "-p"),
     ("a tracker URL passkey", "tr=https://tracker.example.com/announce?passkey="),
 ]
+# The headers the redactor knows by name, written with and without a space after the colon and as
+# a quoted key.
+HEADERS = [
+    "Authorization",
+    "Proxy-Authorization",
+    "Cookie",
+    "Set-Cookie",
+    "X-Api-Key",
+    "X-Plex-Token",
+    "X-Auth-Token",
+    "X-Emby-Authorization",
+    "X-Emby-Token",
+    "X-MediaBrowser-Token",
+]
+for _name in HEADERS:
+    PREFIXES += [
+        (f"{_name} header", f"{_name}: "),
+        (f"{_name} header, no space", f"{_name}:"),
+        (f"{_name} header, lower case", f"{_name.lower()}: "),
+        (f"{_name} as a quoted key", f'"{_name}": "'),
+    ]
 VALUES = [
     ("with dashes", "fake-api-key-0000"),
     ("random, mixed 24", "Zq7xW9pLmN2vB4kR8sT1uY3c"),
@@ -72,12 +91,14 @@ LOOKALIKES = [
     ("prose with a key word", "Authorization header missing"),
     ("prose with a key word", "Cookie consent accepted"),
     ("a key word with no value", "password:"),
-    ("a key word with no value", "user: admin"),
+    ("a label and a name", "user: admin"),
     ("a release name", "Spider-Man-No-Way-Home-2021-1080p-WEB-DL"),
     ("a release name", "Release.Name.2160p.WEB-DL.DDP5.1.H.264-GROUP"),
     ("a version", "4.0.20.3014"),
     ("a version", "version 1.2.3"),
-    ("a version", "300.1.1.1"),
+    ("an address with a part over 255", "300.1.1.1"),
+    ("an IPv4-like run of five numbers", "1.2.3.4.5"),
+    ("an address and a number", "192.0.2.1.5"),
     ("a time or a ratio", "Time: 10:30 Duration: 5:20"),
     ("a time or a ratio", "ratio 1:2:3"),
     ("a time or a ratio", "key frame at 1:30"),
@@ -94,4 +115,37 @@ LOOKALIKES = [
     ("a short hash or id", "id=12345"),
     ("a path", "/data/media/tv/Show Name/Season 01"),
     ("plain prose", "user logged in"),
+]
+
+# --- text with line breaks, and text that holds a marker of its own: (kind, text, planted) ------
+MULTILINE = [
+    ("two lines", "connect failed\nuser:hunter2x@192.0.2.1", ("hunter2x", "192.0.2.1")),
+    ("a Windows line break", "retry\r\nhost 198.51.100.7 down", ("198.51.100.7",)),
+    ("a tab", "host\t192.0.2.1\tfailed", ("192.0.2.1",)),
+    (
+        "a header on its own line",
+        "Host: example.com\nAuthorization: Bearer fake-api-key-0000\nx",
+        ("fake-api-key-0000",),
+    ),
+    ("a password split across lines", "user:hunter2x@\n192.0.2.1", ("hunter2x", "192.0.2.1")),
+]
+# A header in quotes, then fields that are not secrets. Nothing is planted: what the redactor hides
+# beyond the header's own value shows up as "hides more".
+QUOTED_HEADERS = [
+    (
+        f"{name} as a quoted key, then more fields",
+        f'{{"{name}": "Bearer value one", "next": "visible"}}',
+        (),
+    )
+    for name in HEADERS
+] + [
+    ("a single-quoted header, then more", "{'Cookie': 'a=b', 'next': 'visible'}", ()),
+    ("a quoted header, no space", '{"Cookie":"a=b","next":"visible"}', ()),
+]
+MARKERS = [
+    ("a marker in prose", "the value [REDACTED] was removed", ()),
+    ("a marker for an address", "[REDACTED-IP] then 192.0.2.1 failed", ("192.0.2.1",)),
+    ("a marker as a login", "user:[REDACTED]@192.0.2.1", ("192.0.2.1",)),
+    ("a marker before a key", "[REDACTED]password=hunter2x", ("hunter2x",)),
+    ("a marker for an email", "[REDACTED-EMAIL]:hunter2x@2001:db8::1", ("hunter2x", "2001:db8::1")),
 ]

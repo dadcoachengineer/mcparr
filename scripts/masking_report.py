@@ -13,14 +13,16 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import combinations
 
-from masking_judge import FUNCTIONS, Found, Result
+from masking_judge import FUNCTIONS, Found, Result, cut, plainest
+from masking_partly import ABSENT, partly_fixed
 
 LINES = 25  # causes shown for each section, unless --all
-WIDTH = 100
 TITLES = {
     "worse": "WORSE (the base hides it, the new code shows it)",
     "slower": "SLOWER (a hostile text of 1 MB takes over twice the base's time)",
     "still": "STILL SHOWS (a planted secret shows in both), by what the texts share",
+    "maybe": "MAYBE WORSE (a character the base hides may show; which one is not certain)",
+    "unjudged": "NOT JUDGED (the output changed and could not be laid over the text)",
     "hides": "HIDES MORE (ordinary text the base shows, the new code hides)",
 }
 Tag = tuple[str, str]
@@ -55,9 +57,10 @@ def causes(
         failing |= 1 << i
     candidates: dict[tuple[Tag, ...], int] = {}
     for i in by_index:
-        tags = sorted(set(tags_of(i)))
+        tags = sorted(t for t in set(tags_of(i)) if t[0] != "rows")  # not a part of a text
         for combo in [*combinations(tags, 1), *combinations(tags, 2)]:
-            if combo not in candidates:
+            # A cause named only by an absence (no scheme, nothing between) hides the real one.
+            if combo not in candidates and any(kind not in ABSENT for _, kind in combo):
                 mask = having[combo[0]]
                 for tag in combo[1:]:
                     mask &= having[tag]
@@ -78,23 +81,13 @@ def causes(
                 break
             _, combo, mask = best
             fails = mask & failing
-            shortest = min(
-                (by_index[i] for i in by_index if fails >> i & 1 and left >> i & 1),
-                key=lambda f: len(f.text),
-            )
+            shortest = plainest([by_index[i] for i in by_index if fails >> i & 1 and left >> i & 1])
             result.append(Cause(combo, fails.bit_count(), mask.bit_count(), shortest, fails & left))
             left &= ~fails
     if left:  # no one kind explains these
         rest = [by_index[i] for i in by_index if left >> i & 1]
-        result.append(Cause((), len(rest), len(rest), min(rest, key=lambda f: len(f.text)), left))
+        result.append(Cause((), len(rest), len(rest), plainest(rest), left))
     return result
-
-
-def _cut(label: str, value: str, tag: str = "") -> str:
-    """``label`` and ``value`` on one line of at most 100 columns, escaping what cannot be seen."""
-    visible = "".join(c if c.isprintable() else f"\\u{ord(c):04x}" for c in value)
-    room = WIDTH - len(label) - len(tag)
-    return label + (visible if len(visible) <= room else visible[: room - 1] + "…") + tag
 
 
 def _lines(name: str, cause: Cause, issue: str = "") -> list[str]:
@@ -103,10 +96,10 @@ def _lines(name: str, cause: Cause, issue: str = "") -> list[str]:
     item = cause.example
     held = "" if item.config == "none" else f", held {item.config}"
     return [
-        _cut(f"  {label}: {count} {cause.texts} texts", ""),
-        _cut("      in  : ", item.text, f"  [{item.function}{held}]"),
-        _cut("      base: ", item.base),
-        _cut("      new : ", item.new),
+        cut(f"  {label}: {count} {cause.texts} texts", ""),
+        cut("      in  : ", item.text, f"  [{item.function}{held}]"),
+        cut("      base: ", item.base),
+        cut("      new : ", item.new),
     ]
 
 
@@ -137,13 +130,13 @@ def _section(
     if len(shown) > LINES and not show_all:
         left = shown[LINES:]
         lines.append(
-            f"  ... {len(left)} more causes, {sum(c.failing for c in left)} texts"
+            f"  ... {len(left)} more causes, {sum(c.covers.bit_count() for c in left)} texts"
             " (--all shows them)"
         )
     every = eligible_all(result, name)
     for (issue, what), items in known.items():
         total = sum(1 for i in every if known_gap(tags_of(i)) == (issue, what))
-        cause = Cause((), len(items), total, min(items, key=lambda f: len(f.text)))
+        cause = Cause((), len(items), total, plainest(items))
         lines += _lines(what, cause, issue)
     return lines
 
@@ -158,30 +151,50 @@ def eligible_all(result: Result, name: str) -> list[int]:
     ]
 
 
+def _examples(found: list[Found], title: str, count: int = 3) -> list[str]:
+    """``title`` with the number of texts, then the shortest realistic ones."""
+    lines = [f"{title}: {len(found)} texts"]
+    for item in sorted({f.text: f for f in found}.values(), key=lambda f: len(f.text))[:count]:
+        lines += [
+            cut("      in  : ", item.text, f"  [{item.function}]"),
+            cut("      base: ", item.base),
+            cut("      new : ", item.new),
+        ]
+    return lines
+
+
+def exit_code(result: Result) -> int:
+    """1 if anything is worse, else 2 if a changed output was not judged, else 0."""
+    return 1 if result.worse else 2 if result.unjudged else 0
+
+
 def report(result: Result, base: str, new: str, show_all: bool = False) -> str:
-    """The report: the worst news first; each section lists causes, widest first."""
+    """The report: partly fixed first, then the worst news; causes widest first."""
     lines = [
         f"compare_masking: base {base}, new {new}, {len(result.jobs)} texts, {result.seconds:.0f} s"
     ]
-    for name in ("worse", "slower", "still", "hides"):
+    if result.outcomes:
+        lines += partly_fixed(result, None if show_all else LINES)
+    for name in ("worse", "maybe", "unjudged", "slower", "still", "hides"):
         if name == "slower":
             if result.slower:
                 lines.append(TITLES[name])
                 lines += [f"  {n}: {b:.2f} s -> {t:.2f} s" for n, b, t in result.slower]
             continue
         found: list[Found] = getattr(result, name)
-        if found:
+        if found and name in ("maybe", "unjudged"):
+            lines += _examples(found, TITLES[name])
+        elif found:
             lines += _section(name, found, eligible_all(result, name), result, show_all)
     fixed = ", ".join(f"{f} {result.fixed[f]}" for f in FUNCTIONS if result.fixed[f])
     total = sum(result.fixed.values())
     lines.append(f"FIXED: {total} planted secrets no longer show ({fixed or 'none'})")
     extra = f"; {result.errors} calls raised" if result.errors else ""
-    extra += (
-        f"; {result.unjudged} outputs could not be laid over their text" if result.unjudged else ""
-    )
+    verdict = {0: "ok", 1: "FAIL", 2: "NOT JUDGED"}[exit_code(result)]
     lines.append(
-        f"SUMMARY: worse {len(result.worse)} | slower {len(result.slower)} | still shows "
-        f"{len(result.still)} | hides more {len(result.hides)} | fixed {total}{extra}"
-        f" -> {'FAIL' if result.worse else 'ok'}"
+        f"SUMMARY: worse {len(result.worse)} | maybe worse {len(result.maybe)} | slower "
+        f"{len(result.slower)} | still shows {len(result.still)} | hides more "
+        f"{len(result.hides)} | not judged {len(result.unjudged)} | fixed {total}{extra}"
     )
+    lines.append(f"VERDICT: {verdict}")
     return "\n".join(lines)

@@ -71,14 +71,9 @@ def _tokens(output: str) -> list[str | None]:
     return [*tokens, *output[done:]]
 
 
-def lay_over(text: str, output: str) -> tuple[list[bool], list[bool]]:
-    """For each character of ``text``: whether some way of laying ``output`` over it shows the
-    character, and whether some way hides it. A way is a path through the tokens: a character
-    token stands on the same character, and a marker on any run of one or more. Both are False
-    only where there is no way (the test fails then)."""
-    tokens = _tokens(output)
+def _reaches(text: str, tokens: list[str | None]) -> tuple[list[list[bool]], list[list[bool]]]:
+    """reach[i][p]: the first i tokens can end at p; back[i][p]: the rest can start at p."""
     n, k = len(text), len(tokens)
-    # reach[i][p]: the first i tokens can end at p; back[i][p]: the rest can start at p.
     reach = [[False] * (n + 1) for _ in range(k + 1)]
     back = [[False] * (n + 1) for _ in range(k + 1)]
     reach[0][0] = True
@@ -100,6 +95,34 @@ def lay_over(text: str, output: str) -> tuple[list[bool], list[bool]]:
                 seen = seen or back[i + 1][p]
             elif p < n and text[p] == token and back[i + 1][p + 1]:
                 back[i][p] = True
+    assert reach[k][n], (text, output_of(tokens))
+    return reach, back
+
+
+def output_of(tokens: list[str | None]) -> str:
+    return "".join(REDACTED if token is None else token for token in tokens)
+
+
+def token_places(text: str, output: str) -> list[set[int]]:
+    """For each character the output shows, the places of ``text`` it can stand on in some way of
+    laying the output over the text (a marker stands for any run, a character on itself)."""
+    tokens = _tokens(output)
+    reach, back = _reaches(text, tokens)
+    return [
+        {p for p in range(len(text)) if reach[i][p] and text[p] == t and back[i + 1][p + 1]}
+        for i, t in enumerate(tokens)
+        if t is not None
+    ]
+
+
+def lay_over(text: str, output: str) -> tuple[list[bool], list[bool]]:
+    """For each character of ``text``: whether some way of laying ``output`` over it shows the
+    character, and whether some way hides it. A way is a path through the tokens: a character
+    token stands on the same character, and a marker on any run of one or more. Both are False
+    only where there is no way (the test fails then)."""
+    tokens = _tokens(output)
+    n = len(text)
+    reach, back = _reaches(text, tokens)
     shows = [False] * n
     hides = [False] * n
     for i, token in enumerate(tokens):
@@ -113,7 +136,6 @@ def lay_over(text: str, output: str) -> tuple[list[bool], list[bool]]:
         ends = [any(back[i + 1][p + 1 :]) for p in range(n)]
         for p in range(n):
             hides[p] = hides[p] or (starts[p] and ends[p])
-    assert reach[k][n], (text, output)
     return shows, hides
 
 

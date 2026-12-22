@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from compare_masking import Found, Result, compare, report, source
 
+from mcparr.safety.fence import clean_text
 from safety import shapes, shapes_build
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,12 +36,11 @@ _leaky_redact = redact
 
 
 def redact(text, **kwargs):
-    import time
-
     if "authentication" in text:
         return "[REDACTED]"
     if len(text) > 500_000:
-        time.sleep(0.3)
+        for _ in range(5):  # five times the work, on any machine
+            _real_redact(text, **kwargs)
     return _leaky_redact(text, **kwargs)
 """
 )
@@ -70,7 +70,7 @@ def trees(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
 def run(
     base: Path, new: Path, jobs: list[shapes_build.Text] = JOBS, hostile: bool = False
 ) -> Result:
-    return compare(base, new, jobs, HOSTILE if hostile else {}, shapes.CONFIGS)
+    return compare(base, new, jobs, HOSTILE if hostile else {}, shapes.CONFIGS, slower_floor=0.0)
 
 
 def texts_of(found: list[Found]) -> set[str]:
@@ -85,7 +85,7 @@ def test_two_copies_of_the_same_code_report_nothing(trees: dict[str, Path]) -> N
         [],
         0,
     )
-    assert "-> ok" in report(result, "base", "new")
+    assert report(result, "base", "new").splitlines()[-1] == "VERDICT: ok"
 
 
 def test_a_broken_redactor_is_worse_hides_more_and_slower(trees: dict[str, Path]) -> None:
@@ -97,7 +97,7 @@ def test_a_broken_redactor_is_worse_hides_more_and_slower(trees: dict[str, Path]
     text = report(result, "base", "new")
     assert text.startswith("compare_masking: base base, new new")
     assert text.splitlines()[1].startswith("WORSE")
-    assert text.splitlines()[-1].endswith("-> FAIL")
+    assert text.splitlines()[-1] == "VERDICT: FAIL"
 
 
 def test_a_secret_that_shows_in_both_still_shows_and_one_that_no_longer_does_is_fixed(
@@ -124,7 +124,7 @@ def test_texts_that_fail_for_one_kind_of_part_are_one_line(trees: dict[str, Path
     result = run(trees["real"], trees["broken"], [*many, other])
     lines = report(result, "base", "new").splitlines()
     assert 'host "IPv4": all 40 texts' in "\n".join(lines)
-    assert max(len(line) for line in lines) <= 100
+    assert [line for line in lines if len(line) > 100] == []
     assert len([line for line in lines if line.startswith("  ")]) <= 3 * 4
 
 
@@ -176,4 +176,5 @@ def test_each_planted_secret_stands_in_its_text() -> None:
     assert len({tag for t in everything for tag in t.tags}) > 100
     assert {t.config for t in everything} == set(shapes.CONFIGS)
     for item in everything:
-        assert all(secret in item.text for secret in item.secrets), item
+        seen = clean_text(item.text)
+        assert all(clean_text(secret) in seen for secret in item.secrets), item
