@@ -843,3 +843,89 @@ def test_a_place_in_a_run_is_held_to_what_each_of_its_bytes_gives() -> None:
     assert look.search(b64("AAA"))
     # "B" has the first 6 bits of "A" and 2 more: the character after has bits of the next byte.
     assert look.search(b64("BAA")) is None
+
+
+# --- the review of #377 -------------------------------------------------------------------------
+
+
+def test_a_run_whose_first_characters_are_the_end_of_a_value_is_trimmed_whole() -> None:
+    # "YWJj" is the end of the value as written (4 characters, over ``least``), and the run it
+    # starts decodes to a longer end of it: the larger of the two is hidden, not the first.
+    held = HeldSecrets(["pw-abcYWJj"])
+    run = "YWJj" + b64("YWJj")
+    assert encoded.edge(run, held, 3) is not None
+    with holding(held):
+        out = trim_held(f"{run} (end)", start=True, least=3)
+    assert out == f"{HELD_MARK} (end)"
+
+
+def test_the_two_ends_of_a_trim_are_both_taken_when_a_text_is_cut_on_both_sides() -> None:
+    held = HeldSecrets(["pw-abcYWJj"])
+    run = "YWJj" + b64("YWJj")
+    with holding(held):
+        out = trim_held(f"{run} mid {run}", start=True, end=True, least=3)
+    assert out.startswith(HELD_MARK)
+    assert "WVdKag" not in out.split(" mid ")[0]
+
+
+def test_a_padded_run_at_the_end_of_a_cut_text_is_trimmed() -> None:
+    run = b64(f"zz{PASSWORD[:5]}")  # "Tr0ub" as bytes, with padding
+    assert run.endswith("=")
+    with holding(HELD):
+        assert trim_held(f"k {run}", end=True, least=3) == f"k {HELD_MARK}"
+
+
+def test_what_a_run_at_the_start_of_a_text_holds_is_not_remembered_for_one_in_the_middle() -> None:
+    value = "Tr0ub4dor&3x"
+    run = b64("z" + value + "!!")[1:]  # cut in the middle of a group: whole only at the start
+    for order in ([" " + run, run], [run, " " + run]):
+        held = HeldSecrets([value])
+        got = [bool(encoded_in(text, held)) for text in order]
+        assert got == [text == run for text in order], order
+
+
+def test_a_value_does_not_join_two_runs() -> None:
+    held = HeldSecrets(["abcdefgh"])
+    # Read from its 4th character, the first run decodes to "zzzzzzzzzzzabcd", where the next
+    # run, read from its start, begins with "efgh": joined with nothing between, they hold it.
+    one = "AAA" + b64("z" * 11 + "abcd")
+    other = b64("efgh" + "z" * 10, pad=False)
+    assert encoded_in(f"{one} {other}", held) == []
+    # And a run is found where it stands, after others.
+    last = b64("z" * 10 + "abcdefgh", pad=False)
+    both = f"{one} {last}"
+    assert encoded_in(both, held) == [(len(one) + 1, len(both))]
+
+
+@pytest.mark.parametrize("value", ["wolf", "Pass1", "abcdef", "1234", "k3y-7"])
+def test_the_masker_finds_a_short_value_inside_a_longer_decoded_word_as_it_does_in_plain_text(
+    value: str,
+) -> None:
+    held = HeldSecrets([value])
+    run = b64(f"some{value}word", pad=False)  # short enough that no other pass hides it
+    assert mask(f"v={run} z", Declared()) == f"v={run} z"  # with no value held
+    with holding(held):
+        # The masker hides a credential of 4 characters or more anywhere (as in plain text)...
+        assert mask(f"v={run} z", Declared()) == "v=[REDACTED] z"
+        assert mask(f"v=some{value}word z", Declared()) == "v=some[REDACTED]word z"
+        # ...and the redactor, as in plain text, only as a whole word.
+        assert redact(f"v=some{value}word z") == f"v=some{value}word z"
+        assert holds(run, held) is False
+
+
+def test_a_run_that_holds_a_value_from_its_first_start_is_not_read_from_the_others(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    held = _held_many()
+    values = list(held.values)
+    runs = [b64(f"k={values[i % len(values)]}-{i}", pad=False) for i in range(100)]
+    counting = _Counting(monkeypatch)
+    # The first of these starts the text, so it is also read as one cut: 3 readings, not 4 + 2.
+    found = encoded_in(" ".join(runs), held)
+    assert len(found) == 100
+    assert counting.calls <= 100 + 2
+    # A run whose group starts later is still found, by the others.
+    counting.calls = 0
+    shifted = " ".join(f"xy{r}" for r in runs[:50])
+    assert len(encoded_in(shifted, held)) == 50
+    assert counting.calls <= 4 * 50

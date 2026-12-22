@@ -97,8 +97,10 @@ heading to the next, as the notes of that version's GitHub Release.
 - **A held password, key or token written in Base64 is masked:** a value of 4 or more
   characters that a text holds as Base64 (standard or URL alphabet, with or without padding, at
   any byte offset, alone, in a longer run, or encoded twice) was shown. Now the whole run is
-  `[REDACTED]`, also where it is cut by a length limit or at the edge of a log line. A value
-  held only as a user name is not looked for in Base64. Not read: Base64 split by other
+  `[REDACTED]`, also where a length limit cuts the run, and where a cut leaves the run at the
+  edge of a text with part of a value, as docker logs are cut. A value of 4 to 7 characters is
+  found inside a longer decoded word by the masker (as in plain text), and as a whole word by
+  `redact()`. A value held only as a user name is not looked for in Base64. Not read: Base64 split by other
   characters or across lines, UTF-16, Base32, three layers
   ([#365](https://github.com/dadcoachengineer/mcparr/issues/365)).
 

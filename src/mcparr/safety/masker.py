@@ -739,7 +739,7 @@ class Masker:
             if self._held is not None:  # a held credential in Base64 (see encoded)
                 found += [
                     Span(*view.span(s, e), Category.CREDENTIAL)
-                    for s, e in encoded_in(view.text, self._held)
+                    for s, e in encoded_in(view.text, self._held, anywhere=True)
                 ]
         return found
 

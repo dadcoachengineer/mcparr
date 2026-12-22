@@ -1211,7 +1211,7 @@ class HeldSecrets:
         views = _views(text) if hidden else [(text, None)]
         spans = [_span(at, s, e) for view, at in views for s, e in self._found(view)]
         for view, at in views:
-            if end := self._head(view, least) or encoded.edge(view, self, least):
+            if end := max(self._head(view, least), encoded.edge(view, self, least) or 0):
                 spans.append((0, _span(at, 0, end)[1]))
         return _masked(text, spans, marker)
 

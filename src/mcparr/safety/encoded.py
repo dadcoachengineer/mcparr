@@ -261,12 +261,32 @@ class _Decoder:
     def _holding(self, items: list[_Item], layers: int) -> set[int]:
         """The numbers of the ``items`` (a run, the number it stands for, and the starts to read
         it from) whose decoding holds a value, or holds a run that does, to ``layers`` layers.
-        All the decodings of all the runs are searched at once."""
+        The decodings of all the runs are searched at once: first from each run's first start,
+        which is the encoder's in nearly every text, then, for the runs not found, from the
+        others. A text of runs that all hold a value is read once, not four times."""
         look, look_run = self.look, self.look_run
+        eligible = [
+            item
+            for item in items
+            if look.search(item[0]) or (layers > 1 and look_run.search(item[0]))
+        ]
+        found: set[int] = set()
+        for stage in (_STARTS[:1], _STARTS[1:]):
+            found |= self._read(
+                [
+                    (segment, number, tuple(f for f in firsts if f in stage))
+                    for segment, number, firsts in eligible
+                    if number not in found and any(f in stage for f in firsts)
+                ],
+                layers,
+            )
+        return found
+
+    def _read(self, items: list[_Item], layers: int) -> set[int]:
+        """:meth:`_holding`, for the starts that ``items`` give, all at once."""
         read = [
             (_text(_decoded(segment, first)), number)
             for segment, number, firsts in items
-            if look.search(segment) or (layers > 1 and look_run.search(segment))
             for first in firsts
         ]
         if not read:
@@ -328,17 +348,21 @@ class _Decoder:
         return None
 
 
-# Each set of held values' search in Base64, made once (None: it has none).
+# Each set of held values' search in Base64, made once (None: it has none), and the same for the
+# masker, which looks for a short value anywhere in a text, as it does in plain text (#365).
 _DECODERS: weakref.WeakKeyDictionary[HeldSecrets, _Decoder | None] = weakref.WeakKeyDictionary()
+_ANYWHERE: weakref.WeakKeyDictionary[HeldSecrets, _Decoder | None] = weakref.WeakKeyDictionary()
 
 
-def _decoder(held: HeldSecrets) -> _Decoder | None:
+def _decoder(held: HeldSecrets, *, anywhere: bool = False) -> _Decoder | None:
     """``held``'s search in Base64; None where it has none: for the forms f2c9936 held (the bound,
     see :func:`~mcparr.safety.redact.bounded`), and for values none of which is a credential of
-    :data:`MIN_VALUE` characters."""
+    :data:`MIN_VALUE` characters. With ``anywhere``, a short value is found inside a longer word
+    of what is decoded, not only as a word of its own."""
     if held._as_before is held:
         return None
-    if held not in _DECODERS:
+    kept = _ANYWHERE if anywhere else _DECODERS
+    if held not in kept:
         values = sorted(
             {
                 v
@@ -347,17 +371,23 @@ def _decoder(held: HeldSecrets) -> _Decoder | None:
             }
         )
         # Where every value is one, the values' own search is the one to use.
-        search = held if len(values) == len(set(held.values)) else type(held)(values)
-        _DECODERS[held] = _Decoder(search, held.longest) if values else None
-    return _DECODERS[held]
+        search = (
+            held if not anywhere and len(values) == len(set(held.values)) else type(held)(values)
+        )
+        if anywhere:
+            search._anywhere = dict.fromkeys(search._anywhere, True)
+        kept[held] = _Decoder(search, held.longest) if values else None
+    return kept[held]
 
 
 def encoded_in(
-    text: str, held: HeldSecrets, start: int = 0, end: int | None = None
+    text: str, held: HeldSecrets, start: int = 0, end: int | None = None, *, anywhere: bool = False
 ) -> list[tuple[int, int]]:
     """The runs of ``text[start:end]`` that hold a held value in Base64, each whole, even where
-    it reaches past ``start`` or ``end``."""
-    decoder = _decoder(held)
+    it reaches past ``start`` or ``end``. With ``anywhere``, a value of 4 to 7 characters is
+    found inside a longer word of what is decoded (the masker's rule), not only as a whole word
+    (the redactor's)."""
+    decoder = _decoder(held, anywhere=anywhere)
     if decoder is None:
         return []
     end = len(text) if end is None else end
