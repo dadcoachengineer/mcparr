@@ -145,7 +145,20 @@ _PLAIN_VALUE: Final = r"""(?:[^\s&;,"'#%]|%(?!26|3[Bb])[0-9A-Fa-f]{2}){1,4096}""
 _QUOTED_VALUE_WIDE: Final = (
     rf"""(?:"{_room(r'(?:[^"\\\n]|\\.)', 0, 4096)}"|'{_room(r"(?:[^'\\\n]|\\.)", 0, 4096)}')"""
 )
-_PLAIN_VALUE_WIDE: Final = _room(r"""(?:[^\s&;,"'#%]|%(?!26|3[Bb])[0-9A-Fa-f]{2})""", 1, 4096)
+# An "&" is part of the value, unless a parameter's name and its "=" follow, or an HTML reference
+# does (``&amp;`` between parameters in markup: the six names markup uses, and numbers): ``a&b`` is
+# a password, ``a&user=x`` is a password and the next parameter. f2c9936 ended the value at every
+# "&" (#364). A name is 1 to 64 characters, so each "&" costs a bounded look ahead.
+_AMP_IN_VALUE: Final = (
+    r"&(?![A-Za-z0-9_.-]{1,64}(?:=|%3[Dd])"
+    r"|(?:amp|lt|gt|quot|apos|nbsp|#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6});)"
+)
+_PLAIN_VALUE_WIDE: Final = _room(
+    rf"""(?:[^\s&;,"'#%]|{_AMP_IN_VALUE}|%(?!26|3[Bb])[0-9A-Fa-f]{{2}})""", 1, 4096
+)
+# The value as it was before #364, which ended at every "&": what :func:`_outputs` bounds the new
+# reading by, for text with an "&".
+_PLAIN_VALUE_WIDE_MAIN: Final = _room(r"""(?:[^\s&;,"'#%]|%(?!26|3[Bb])[0-9A-Fa-f]{2})""", 1, 4096)
 # And qBittorrent's session cookie, named for its port since 5.2 (``QBT_SID_8080``).
 _CREDENTIAL_SUFFIXES_WIDE: Final = rf"{_CREDENTIAL_SUFFIXES}|sid_[0-9]{{1,5}}"
 
@@ -299,6 +312,10 @@ _SESSION_COOKIE: Final = re.compile(
     rf"(?i)(?<![{_NAME_CHARS}])qbt_sid_[0-9]{{1,5}}{_SEP}"
     rf"(?:{_QUOTED_VALUE_WIDE}|{_PLAIN_VALUE_WIDE})"
 )
+_SESSION_COOKIE_MAIN: Final = re.compile(
+    rf"(?i)(?<![{_NAME_CHARS}])qbt_sid_[0-9]{{1,5}}{_SEP}"
+    rf"(?:{_QUOTED_VALUE_WIDE}|{_PLAIN_VALUE_WIDE_MAIN})"
+)
 _SECRET_KEYED_WIDE: Final = re.compile(
     rf"""(?i)((["'])[{_NAME_CHARS}]{{0,64}}(?:{_CREDENTIAL_SUFFIXES_WIDE})\2{_SEP})"""
     rf"{_QUOTED_VALUE_WIDE}"
@@ -307,6 +324,22 @@ _SECRET_PARAM_WIDE: Final = re.compile(
     rf"""(?i)(?<![{_NAME_CHARS}])([{_NAME_CHARS}]{{0,64}}(?:{_CREDENTIAL_SUFFIXES_WIDE}){_SEP})"""
     rf"""{_AUTH_SCHEME}(?:{_QUOTED_VALUE_WIDE}|{_PLAIN_VALUE_WIDE})"""
 )
+_SECRET_PARAM_WIDE_MAIN: Final = re.compile(
+    rf"""(?i)(?<![{_NAME_CHARS}])([{_NAME_CHARS}]{{0,64}}(?:{_CREDENTIAL_SUFFIXES_WIDE}){_SEP})"""
+    rf"""{_AUTH_SCHEME}(?:{_QUOTED_VALUE_WIDE}|{_PLAIN_VALUE_WIDE_MAIN})"""
+)
+# Within :func:`_outputs`' second run, for text with an "&": the passes that read a plain value read
+# it as they did before #364 (see _AMP_IN_VALUE).
+_AMP_AS_BEFORE: ContextVar[bool] = ContextVar("mcparr_amp_as_before", default=False)
+
+
+def _amp_sub(
+    new: re.Pattern[str], before: re.Pattern[str], replace: str | Callable[[re.Match[str]], str]
+) -> _Pass:
+    """A pass with ``new``'s pattern, or ``before``'s within the run that reads "&" as before."""
+    return lambda text: (before if _AMP_AS_BEFORE.get() else new).sub(replace, text)
+
+
 # A bearer credential anywhere in text, keyed or not. Unkeyed, the word "bearer" is also plain
 # English ("Bearer authentication failed"), so the value must look like a credential: a digit, a
 # symbol between letters, base64 padding, or 24 or more letters.
@@ -1582,7 +1615,28 @@ def _redacted(text: str, *, max_length: int, keep_marks: bool) -> str:
 def _outputs(text: str, *, max_length: int, keep_marks: bool) -> tuple[str, tuple[str, ...], bool]:
     """What :func:`redact` gives for ``text``, every output the passes gave on the way, and
     whether it gives an older pass set's output where a fix since masks more (#333). The outputs
-    are the one given first, then each other that differs, which can hide what it does not."""
+    are the one given first, then each other that differs, which can hide what it does not.
+    For text with an "&", the outputs of the run that reads a value as before #364 (see
+    _AMP_IN_VALUE) where the first shows a character or a piece they do not: a value that runs on
+    past an "&" can take in a word that a later pass masked, and show what it left (#364)."""
+    given = _outputs_of(text, max_length=max_length, keep_marks=keep_marks)
+    if "&" not in text or _AMP_AS_BEFORE.get():
+        return given
+    token = _AMP_AS_BEFORE.set(True)
+    try:
+        before = _outputs_of(text, max_length=max_length, keep_marks=keep_marks)
+    finally:
+        _AMP_AS_BEFORE.reset(token)
+    if shows_other(given[0], before[0]):
+        return before
+    # Each output of the run that reads "&" as before is laid over the text too, so a caller that
+    # hides what any output hides (see redact_strict_outputs) hides what that run hid.
+    return given[0], _distinct(given[0], *given[1], *before[1]), given[2] or before[2]
+
+
+def _outputs_of(
+    text: str, *, max_length: int, keep_marks: bool
+) -> tuple[str, tuple[str, ...], bool]:
     text = _prepared(text, max_length)
     # f2c9936's output for the same text is the bound for every text: where an output shows a
     # word, or a character, more often than that one (see shows_more), that one is given (#212).
@@ -1590,7 +1644,12 @@ def _outputs(text: str, *, max_length: int, keep_marks: bool) -> tuple[str, tupl
     # start of what a later pass masked whole.
     before, plain = _redact_both(text, keep_marks=keep_marks)
     given, weaker = plain, False
-    if plain is not before and plain != before and shows_more(plain, before):
+    if (
+        plain is not before
+        and plain != before
+        and shows_more(plain, before)
+        and not _read_further(text, plain, before, keep_marks=keep_marks)
+    ):
         given, weaker = before, True
     # Text with no held value's mark, here or from a kind's step before, ends here; the passes
     # added for the mark run only where there is one, or was one (see marked) (#212).
@@ -1603,6 +1662,21 @@ def _outputs(text: str, *, max_length: int, keep_marks: bool) -> tuple[str, tupl
     if shows_more(found, given):
         return given, _distinct(given, before, plain, found), True
     return found, _distinct(found, before, plain), weaker
+
+
+def _read_further(text: str, plain: str, before: str, *, keep_marks: bool) -> bool:
+    """Whether ``plain`` shows more than f2c9936's ``before`` only because a value now runs past an
+    "&" (see _AMP_IN_VALUE): ``a&b&user=x`` is masked to ``a&b``, which leaves ``&user=x`` a word
+    that f2c9936 showed only as the end of ``&b&user=x``. Not where the "&" changed nothing, and
+    not where ``plain`` shows a character or a piece that ``before`` does not (#364)."""
+    if "&" not in text or _AMP_AS_BEFORE.get():
+        return False
+    token = _AMP_AS_BEFORE.set(True)
+    try:
+        as_main = _redact_both(text, keep_marks=keep_marks)[1]
+    finally:
+        _AMP_AS_BEFORE.reset(token)
+    return plain != as_main and not shows_other(plain, before)
 
 
 def _distinct(given: str, *others: str) -> tuple[str, ...]:
@@ -1689,9 +1763,9 @@ def _redact_marked(text: str, *, keep_marks: bool) -> str:
     text = _TRACKER_URL.sub(_tracker_url, text)
     text = _TRACKER_URL_ENCODED.sub(_tracker_url, text)
     text = _JWT_AT_MARK.sub(REDACTED, text)
-    text = _SESSION_COOKIE.sub(REDACTED, text)
+    text = _amp_sub(_SESSION_COOKIE, _SESSION_COOKIE_MAIN, REDACTED)(text)
     text = _SECRET_KEYED_WIDE.sub(_secret, text)
-    text = _SECRET_PARAM_WIDE.sub(_secret, text)
+    text = _amp_sub(_SECRET_PARAM_WIDE, _SECRET_PARAM_WIDE_MAIN, _secret)(text)
     text = _BEARER_MARKED.sub(rf"\1{REDACTED}", text)
     text = _BEARER_AT_MARK.sub(rf"\1{REDACTED}", text)
     text = _EMAIL_MARKED.sub(_email, text)
@@ -1775,9 +1849,13 @@ _TAIL: Final[tuple[_Pass, ...]] = (
 _UNMARKED_PASSES: Final[tuple[tuple[_Pass, _Pass, tuple[str, ...]], ...]] = (
     *((shared, shared, ()) for shared in _SAME),
     (_sub(_JWT, REDACTED), _sub(_JWT_AT_MARK, REDACTED), (HELD_MARK,)),
-    (_unchanged, _sub(_SESSION_COOKIE, REDACTED), ("qbt_sid_",)),
+    (_unchanged, _amp_sub(_SESSION_COOKIE, _SESSION_COOKIE_MAIN, REDACTED), ("qbt_sid_",)),
     (_sub(_SECRET_KEYED, _secret), _sub(_SECRET_KEYED_WIDE, _secret), ("sid_", HELD_MARK)),
-    (_sub(_SECRET_PARAM, _secret), _sub(_SECRET_PARAM_WIDE, _secret), ("sid_", HELD_MARK)),
+    (
+        _sub(_SECRET_PARAM, _secret),
+        _amp_sub(_SECRET_PARAM_WIDE, _SECRET_PARAM_WIDE_MAIN, _secret),
+        ("sid_", HELD_MARK, "&"),
+    ),
     (_sub(_BEARER, rf"\1{REDACTED}"), _sub(_BEARER_WHOLE, rf"\1{REDACTED}"), ("bearer",)),
     *((shared, shared, ()) for shared in _TAIL),
 )

@@ -5,6 +5,13 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A secret that holds an `&` is masked whole:** `password=a&b` and `?token=fake&pass0000&page=2`
+  showed what follows the `&` (`&b`, `&pass0000`). Now the value ends only where a next parameter
+  starts (a name and `=`, as in `&page=2`), at an HTML reference such as `&amp;`, or at the marks
+  that ended it before. A harmless ending with no `=` (`&flag`) is hidden with the value. Still
+  shown: a password that holds `&`, letters and `=` in a row (`a&b=c`), and a value that is only
+  percent-encoded (`a%26b`)
+  ([#364](https://github.com/dadcoachengineer/mcparr/issues/364)).
 - **A session cookie or a bearer token in an error no longer hides the whole text:** in an Uptime
   Kuma monitor name or a torrent name, a text with a cookie such as `sid_1=abc123`, or a bearer
   value glued to an address, was hidden whole. Now only the words that carry it are `[REDACTED]`
