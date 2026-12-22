@@ -28,13 +28,14 @@ heading to the next, as the notes of that version's GitHub Release.
   before the colon and a port stay. The password may hold any mark but white space, a quote and
   `: , ; & = | < > ( ) [ ] { }`, which end a word in a list, a query string, compact JSON or an
   address in angle brackets, so a password with one of those is still masked only up to it. It
-  does not start with `/` or `\`, or with hex digits, dots and a `/` (the end of an address or a
+  After such a mark the host must be able to be one: an IPv4 or IPv6 address, or a name whose
+  last label has a letter (`1.0.0` is a version). It does not start with `/` or `\`, or with hex digits, dots and a `/` (the end of an address or a
   port, then a path). The host is a name with a dot, an IPv4 or IPv6 address, `localhost`, or one
   word with a letter in it and a port of 1 to 5 digits. One word with no port
   (`user:hunter2x@nas`) still shows. Image references, package names such as
-  `npm:@scope/name@latest`, and `name:version@tag` read as before, but `pkg:npm/foo@1.0.0` now
-  shows `pkg:[REDACTED-EMAIL]` (it showed `pkg:npm/[REDACTED-EMAIL]`). Tested against the output of
-  2871863 on 170 lines: 39 differ, each a login or a `pkg:` name, and listed in the test data
+  `npm:@scope/name@latest`, package URLs such as `pkg:npm/foo@1.0.0`, a digest cut short
+  (`@sha256:0123`) and `name:version@tag` read as before. Tested against the output of
+  2871863 on 180 lines: 37 differ, each a login, and listed in the test data
   ([#357](https://github.com/dadcoachengineer/mcparr/issues/357)).
 - **Names show nothing the redactor hides, and invisible characters hide less:** a torrent or
   monitor name with a declared value glued to other text could show a piece the redactor would

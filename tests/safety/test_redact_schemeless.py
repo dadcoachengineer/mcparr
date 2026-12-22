@@ -5,9 +5,9 @@
    IPv6 address bare or in brackets, ``localhost``, one word with a port), with ``@`` and ``%40``,
    in a few lines, with nothing held and with the password held, give ``name:[REDACTED-EMAIL]``
    through ``redact()``, ``text()``, ``message()`` and the shared masker.
-2. 170 realistic lines (``data/schemeless_password_main_2871863.json``) are as main at 2871863
+2. 180 realistic lines (``data/schemeless_password_main_2871863.json``) are as main at 2871863
    shows them, unless one is in the data with an output of its own. Each of those holds a login
-   (or is a ``pkg:`` name, below) and masks more.
+   and masks more. Package URLs and a digest cut short are as on main.
 3. What the issue leaves out stays as on main: one word with no port, a password with white
    space, a quote, or a mark that ends a word in a list, a query string or compact JSON.
 4. The time is linear in the length of a hostile text.
@@ -179,10 +179,10 @@ def _by_masker(value: str) -> str:
 
 def test_the_data_is_main_s_and_wide_enough() -> None:
     assert DATA["commit"] == "2871863"
-    assert len(ROWS) == 170
+    assert len(ROWS) == 180
     kinds = {row["kind"] for row in ROWS}
     assert kinds == {"login", "limit", "other"}
-    assert sum(1 for row in ROWS if row["now"]) == 39
+    assert sum(1 for row in ROWS if row["now"]) == 37
 
 
 @pytest.mark.parametrize("row", ROWS, ids=[str(i) for i in range(len(ROWS))])
@@ -211,12 +211,10 @@ def test_a_line_that_differs_masks_more_and_keeps_the_name_before_the_colon(
     assert now.startswith(value.split(":", 1)[0])
 
 
-def test_only_logins_and_packages_differ() -> None:
-    differing = {row["text"] for row in ROWS if row["now"]}
-    others = {row["text"] for row in ROWS if row["kind"] == "other" and row["now"]}
-    assert others == {"pkg:npm/foo@1.0.0", "pkg:pypi/requests@2.31.0"}
-    assert not any(row["now"] for row in ROWS if row["kind"] == "limit")
-    assert len(differing) == 39
+def test_only_logins_differ() -> None:
+    differing = [row for row in ROWS if row["now"]]
+    assert {row["kind"] for row in differing} == {"login"}
+    assert len(differing) == 37
 
 
 # --- what stays as on main ----------------------------------------------------------------------
@@ -307,6 +305,55 @@ def test_a_password_with_punctuation_before_a_held_value_that_is_the_host_is_mas
         assert redact("u:hun$ter2x!@nas") == f"u:{EMAIL}"
         assert redact("u:hunter/2x@nas.example.com") == f"u:{EMAIL}"
         assert _by(HeldSecrets(["nas"]), "u:hun$ter2x!@nas") == f"u:{EMAIL}"
+
+
+@pytest.mark.parametrize(
+    ("value", "now"),
+    [
+        # A package URL: a version is not a host, so a "/" is not part of a password.
+        ("pkg:npm/foo@1.0.0", "pkg:npm/[REDACTED-EMAIL]"),
+        ("pkg:pypi/requests@2.31.0", "pkg:pypi/[REDACTED-EMAIL]"),
+        ("pkg:npm/foo@1.0.0-rc.1", "pkg:npm/[REDACTED-EMAIL]"),
+        ("pkg:docker/library/postgres@16.2", "pkg:docker/library/[REDACTED-EMAIL]"),
+        ("pkg:npm/foo!bar@1.0.0", "pkg:npm/foo![REDACTED-EMAIL]"),
+        # A host that can be one: an IPv4 address, or a last label with a letter.
+        ("user:hunter/2x@irc.example.net", "user:[REDACTED-EMAIL]"),
+        ("user:p!w@192.0.2.1", "user:[REDACTED-EMAIL]"),
+        ("user:p!w@db.example.com", "user:[REDACTED-EMAIL]"),
+        ("user:p!w@db.1a", "user:[REDACTED-EMAIL]"),
+        # A run of 64 characters or fewer in the old class, as on main; not one longer.
+        ("pkg:npm/" + "a." * 31 + "b@1.0.0", "pkg:npm/[REDACTED-EMAIL]"),
+        ("pkg:npm/" + "a." * 33 + "b@1.0.0", "pkg:npm/" + "a." * 33 + "b@1.0.0"),
+    ],
+)
+def test_a_version_after_a_mark_is_read_as_on_main(value: str, now: str) -> None:
+    for path, output in _paths(value).items():
+        assert output == _expected(path, now), path
+
+
+HASHES = [
+    "sha-256",
+    "sha1",
+    "sha224",
+    "sha256",
+    "sha384",
+    "sha512",
+    "sha3-256",
+    "md5",
+    "blake3",
+    "blake2b",
+]
+
+
+@pytest.mark.parametrize("name", HASHES)
+def test_a_digest_cut_short_is_as_on_main(name: str) -> None:
+    for value in (
+        f"ghcr.io/x/y:latest@{name}:0123",
+        f"{name}:12345@{name}:12345",
+        f"image: app:1.2@{name.upper()}:12345",
+    ):
+        for path, output in _paths(value).items():
+            assert output == _expected(path, value), (value, path)
 
 
 def test_the_name_before_the_colon_stays() -> None:

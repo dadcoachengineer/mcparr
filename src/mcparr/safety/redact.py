@@ -420,9 +420,9 @@ _LOCAL_PART: Final = rf"(?:{_LOGIN_SECRET}|(?<![{_LOCAL}])({mark_room(_LOCAL, 1,
 _HOST_NAME: Final = (
     rf"{mark_room('A-Za-z0-9-', 1, 63)}(?:\.{mark_room('A-Za-z0-9-', 1, 63)}){{1,8}}"
 )
-_EMAIL: Final = re.compile(rf"{_LOCAL_PART}(@|%40){_HOST_NAME}")
+_EMAIL: Final = re.compile(rf"{_LOCAL_PART}(@|%40)({_HOST_NAME})")
 _EMAIL_MARKED: Final = re.compile(
-    rf"{_LOCAL_PART}(@|%40){_HOST_NAME}"
+    rf"{_LOCAL_PART}(@|%40)({_HOST_NAME})"
     # A last label longer than its limit is masked to its end, with the run it ends in, so no
     # tail of it is left for a later pass to read too short (#212). Any other address ends as is.
     r"(?:(?=[A-Za-z0-9-])[A-Za-z0-9_.:%+@-]*+)?"
@@ -441,11 +441,12 @@ _USERINFO_HELD_HOST: Final = re.compile(
 # masks a host with a dot, and the port stays (#357). Only after a ``:``, and only for these
 # hosts, so ``name@host``, ``name:version@tag`` and ``image:tag@sha256:...`` show as they did. The
 # word has a letter in it (``12:30`` and ``1:2`` are not hosts), and the port is 1 to 5 digits and
-# ends there: ``sha256:3f1e...`` is not one.
+# ends there: ``sha256:3f1e...`` is not one. Nor is the name of a hash before a port, as in a
+# digest cut short (``sha256:12345@sha256:12345``).
 _USERINFO_WORD_HOST: Final = re.compile(
     rf"{_LOGIN_SECRET}{_AT}"
     r"(?:(?i:localhost)(?![A-Za-z0-9_-]|\.[A-Za-z0-9])"
-    r"|(?=[0-9_-]{0,62}[A-Za-z])[A-Za-z0-9][A-Za-z0-9_-]{0,62}(?=:\d{1,5}(?![A-Za-z0-9])))"
+    r"|(?!(?i:sha-?\d[0-9a-z_-]*|md\d|blake\d[0-9a-z]*):)(?=[0-9_-]{0,62}[A-Za-z])[A-Za-z0-9][A-Za-z0-9_-]{0,62}(?=:\d{1,5}(?![A-Za-z0-9])))"
 )
 # Then the rest of a run that goes on from a masked address into another address ("a@b.example
 # MARK-c@d.example", where a mark let the first take in the second's local part): masked with it,
@@ -569,7 +570,29 @@ def _ends_an_address(match: re.Match[str], local: str) -> bool:
     return last is not None and _is_ipv6(lead.group(0) + last.group(0))
 
 
+_IPV4_HOST: Final = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")
+_LOCAL_RUN: Final = re.compile(rf"[{_LOCAL}]*$")
+_WIDE: Final = re.compile(rf"[^{_LOCAL}]")
+
+
+def _can_be_a_host(host: str) -> bool:
+    """An IPv4 address, or a name whose last label has a letter (``1.0.0`` is a version)."""
+    return _IPV4_HOST.fullmatch(host) is not None or any(
+        c.isalpha() for c in host.rsplit(".", 1)[-1]
+    )
+
+
 def _email(match: re.Match[str]) -> str:
+    # A password with a mark that an address's local part cannot hold, before something that
+    # cannot be a host (``pkg:npm/foo@1.0.0``), is read as on main: the local part is the run of
+    # its own characters at the end (#357).
+    password = match.group(1)
+    if password is not None and _WIDE.search(password) and not _can_be_a_host(match.group(4)):
+        tail = _LOCAL_RUN.search(password)
+        run = len(tail.group(0)) if tail else 0
+        if run == 0 or run > 64:
+            return match.group(0)
+        return password[: len(password) - run] + REDACTED_EMAIL
     # An address written with ``%40`` that is the end of an IPv6 address and what follows it is
     # not one: the IPv6 pass reads it.
     if match.group(3) == "%40" and _ends_an_address(match, match.group(1) or match.group(2)):
