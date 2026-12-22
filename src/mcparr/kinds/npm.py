@@ -15,7 +15,12 @@ The login's answers, each from ``internal/token.js``:
 - 400 ``Invalid email or password``: refused (``AuthError``, ``lib/error.js`` 34-42, status 400 from
   v2.13.0; v2.12.6 and earlier answered 401). The same answer for an unknown, disabled or
   passwordless account (51). MCParr stores it and never sends that credential again by itself, as
-  for qBittorrent (PRD R1), and treats 401 the same.
+  for qBittorrent (PRD R1), and treats 401 the same, but only where the body is NPM's own text
+  (``Invalid email or password``; at v2.9.22 ``Invalid password`` or ``No relevant user found``).
+  Any other 400 (a validation error, or nginx's answer to a plain request on a TLS port) or 401
+  (a proxy in front) is an error with the 60 second pause, and the credential is not stored.
+  A body that cannot be read is no rejection either: it can cost a wrong credential one more
+  login each minute, which NPM's limit allows, and never a right one a withheld login.
 - 200 with ``requires_2fa`` and a ``challenge_token`` (60-77, from v2.14.0): the password was right
   and the account has two-factor sign-in. MCParr cannot finish it, and reports a clear
   configuration error, stores no rejection (nothing was refused) and reads nothing.
@@ -179,12 +184,34 @@ def _session(response: Response) -> Session | None:
     return Session(f"Bearer {token}", ends)
 
 
+# What NPM's error answer says for a wrong login (``internal/token.js`` 9 and 51 at v2.17.1; the
+# same text at v2.12.6 and v2.13.0 to v2.14.0, and at v2.9.22 ``Invalid password`` or ``No relevant
+# user found``): ``{"error": {"code": 400, "message": "Invalid email or password", ...}}``. A 400 is
+# also a validation error and nginx's "plain HTTP request was sent to HTTPS port", and a 401 can
+# come from a proxy in front: those say something else, and are an error with a pause, no rejection.
+_WRONG_LOGIN: Final = frozenset(
+    {"Invalid email or password", "Invalid password", "No relevant user found"}
+)
+
+
+def _is_wrong_login(body: bytes) -> bool:
+    """Whether an error answer to the login is NPM's own for a wrong user name or password."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return False
+    error = data.get("error") if isinstance(data, dict) else None
+    message = error.get("message") if isinstance(error, dict) else None
+    return isinstance(message, str) and message in _WRONG_LOGIN
+
+
 LOGIN: Final = LoginForm(
     rule=LOGIN_RULE,
     fields=lambda c: {"identity": c["username"], "secret": c["password"]},
     session=_session,
     # 400 from v2.13.0, 401 before it (internal/token.js, lib/error.js).
     rejected_statuses=frozenset({400, 401}),
+    rejected_body=_is_wrong_login,
     parts=frozenset({"username", "password"}),
     header="Authorization",
     # An ended token answers 400, a revoked one 401 (models/token.js, lib/access.js).
@@ -621,8 +648,10 @@ TOOLS: Final = (
             "scheme and port it forwards to, whether SSL is forced and websockets are allowed, "
             "its certificate id and access list id, how many custom locations it has, and "
             "whether it has custom nginx config. An optional `search` keeps the hosts with a "
-            "domain name that holds the text. The address it forwards to is masked. Never the "
-            "custom config, a location's upstream or an owner."
+            "domain name that holds the text. The upstream's host name shows and an IP address is "
+            "masked. To find when a host's certificate expires, join its certificate id to the "
+            "id from npm_certificates. Never the custom config, a location's upstream or an "
+            "owner."
         ),
         service=KIND,
         input_model=HostsInput,
@@ -636,7 +665,8 @@ TOOLS: Final = (
         description=(
             "Certificates, the soonest to expire first: id, name, domain names, provider "
             "(letsencrypt or other), expiry time and days until it. Never a certificate, a key "
-            "or a DNS provider's credentials."
+            "or a DNS provider's credentials. Join its id to a proxy host's certificate id from "
+            "npm_proxy_hosts."
         ),
         service=KIND,
         input_model=PagedInput,

@@ -140,8 +140,15 @@ class ServiceError(Exception):
         self.instance = instance
         self.reason = reason
         self.status = status
+        # The first bytes of an error answer, kept only where a login form asks for them (see
+        # LoginForm.rejected_body): never part of the message or of repr.
+        self.answer_body = b""
         status_text = f" (HTTP {status})" if status is not None else ""
         super().__init__(f"{kind} instance {instance!r}: {reason}{status_text}")
+
+
+# How much of a login's error answer a kind may look at (LoginForm.rejected_body).
+ANSWER_BODY_BYTES: Final = 4096
 
 
 class ResponseTooLarge(ServiceError):
@@ -363,7 +370,10 @@ class ServiceClient:
         deadline = anyio.current_effective_deadline() + self._timeout
         with anyio.CancelScope(shield=True, deadline=deadline):
             try:
-                answer = await self._exchange(request)
+                answer = await self._exchange(
+                    request,
+                    error_body_limit=ANSWER_BODY_BYTES if gate.form.rejected_body else 0,
+                )
             except ServiceError as error:
                 answer = error
         if answer is None:
@@ -377,7 +387,10 @@ class ServiceClient:
                 raise ServiceError(
                     self.kind, self.instance, "login refused; the address may be banned", 403
                 )
-            if answer.status not in gate.form.rejected_statuses:
+            asked = gate.form.rejected_body
+            if answer.status not in gate.form.rejected_statuses or (
+                asked is not None and not asked(answer.answer_body)
+            ):
                 if answer.status is not None:
                     self._pause(gate, key)
                 raise answer
@@ -390,6 +403,7 @@ class ServiceClient:
                 rejected = True
             except LoginUnusable as unusable:
                 # The credential was right: nothing is stored, and the reason is the kind's own.
+                self._pause(gate, key)
                 raise LoginConfiguration(self.kind, self.instance, unusable.reason) from None
         if rejected:
             # The service has counted a failed login: store it whatever happens next.
@@ -398,9 +412,11 @@ class ServiceClient:
             raise ServiceError(self.kind, self.instance, "login rejected", status)
         value = session.value if isinstance(session, Session) else session
         if value is None and gate.form.session_required:
+            self._pause(gate, key)
             raise ServiceError(self.kind, self.instance, "unexpected login answer")
         if value is not None:
             if not _HEADER_VALUE.fullmatch(value) or gate.form.header.lower() in FORBIDDEN_HEADERS:
+                self._pause(gate, key)
                 raise ServiceError(self.kind, self.instance, "unexpected login answer")
             self._headers[gate.form.header] = self._session_value = value
         # The login worked: a retry's claimed rejections are cleared whatever happens next.
@@ -438,8 +454,25 @@ class ServiceClient:
                     gate.sessions.drop(key)
             raise
 
+    @staticmethod
+    async def _first_bytes(response: httpx.Response, limit: int) -> bytes:
+        """At most ``limit`` bytes of an error answer; none if it cannot be read."""
+        content = bytearray()
+        try:
+            async for chunk in response.aiter_bytes():
+                content.extend(chunk[: limit - len(content)])
+                if len(content) >= limit:
+                    break
+        except httpx.HTTPError:
+            return b""
+        return bytes(content)
+
     async def _exchange(
-        self, request: httpx.Request, *, reader: ArrayReader | None = None
+        self,
+        request: httpx.Request,
+        *,
+        reader: ArrayReader | None = None,
+        error_body_limit: int = 0,
     ) -> Response:
         # Each failure is raised outside its except block, so the original httpx exception, whose
         # text holds the URL, is neither the cause nor the context of the ServiceError.
@@ -459,7 +492,12 @@ class ServiceClient:
                     self.kind, self.instance, "redirect refused", response.status_code
                 )
             if response.status_code >= 400:
-                raise ServiceError(self.kind, self.instance, "request failed", response.status_code)
+                failed = ServiceError(
+                    self.kind, self.instance, "request failed", response.status_code
+                )
+                if error_body_limit > 0:
+                    failed.answer_body = await self._first_bytes(response, error_body_limit)
+                raise failed
             # Read whole, up to the client's limit; or, for a reader, passed on as it arrives, up
             # to the larger limit of a streamed array.
             limit = self._max_response_bytes if reader is None else MAX_STREAMED_BYTES

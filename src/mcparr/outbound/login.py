@@ -66,6 +66,11 @@ class LoginForm:
     kept in memory (:class:`SessionCache`) and used until it is near its end, so a login is not
     sent for each call. ``ended_statuses`` are the statuses of a read that mean the session is no
     longer good: it is forgotten, and the next call logs in (the read is not sent again).
+    ``rejected_body``, if given, is asked of the first bytes of an error answer whose status is in
+    ``rejected_statuses``: only where it says yes is the credential rejected (and stored); any
+    other such answer is an error like any other. It sees the bytes and returns a bool, so none of
+    the body is shown or kept. A kind whose refusal status is also used for other failures (HTTP
+    400 for a validation error, or for a plain request sent to a TLS port) gives it.
     ``session_required`` makes an answer with no session an error. ``backoff_seconds`` is how long
     no login is sent after one that ended in an HTTP error that is not a rejection (a rate limit,
     say), so a loop of calls cannot become a loop of logins.
@@ -75,6 +80,7 @@ class LoginForm:
     fields: Callable[[Mapping[str, str]], Mapping[str, Scalar]]
     session: Callable[[Response], str | Session | None]
     rejected_statuses: frozenset[int] = frozenset({401})
+    rejected_body: Callable[[bytes], bool] | None = None
     parts: frozenset[str] = frozenset()
     header: str = "Cookie"
     ended_statuses: frozenset[int] = frozenset()
@@ -88,6 +94,8 @@ class LoginForm:
 
 type SessionKey = tuple[str, str, str, int, str]
 
+MAX_SEEN = 64
+
 
 class SessionCache:
     """The sessions a process holds, in memory only, for the kinds whose login gives a token with
@@ -100,6 +108,29 @@ class SessionCache:
         self._margin = margin
         self._sessions: dict[SessionKey, Session] = {}
         self._blocked: dict[SessionKey, float] = {}
+        # Every token this process was given, newest last and at most MAX_SEEN, so the service
+        # holds it (masks it in every text it returns or logs) after its session has ended. A
+        # change of ``revision`` tells the service to build its held values again; ``on_new`` is
+        # called with a new one.
+        self._seen: dict[str, None] = {}
+        self.revision = 0
+        self.on_new: Callable[[], None] | None = None
+
+    def held_values(self) -> tuple[str, ...]:
+        return tuple(self._seen)
+
+    def _note(self, session: Session) -> None:
+        fresh = [v for v in {session.value, session.value.rpartition(" ")[2]} if v]
+        if all(v in self._seen for v in fresh):
+            return
+        for value in fresh:
+            self._seen.pop(value, None)
+            self._seen[value] = None
+        for value in list(self._seen)[: max(0, len(self._seen) - MAX_SEEN)]:
+            del self._seen[value]
+        self.revision += 1
+        if self.on_new is not None:
+            self.on_new()
 
     def get(self, key: SessionKey) -> Session | None:
         session = self._sessions.get(key)
@@ -113,6 +144,7 @@ class SessionCache:
     def put(self, key: SessionKey, session: Session) -> None:
         """Keep ``session`` if it has an end time that is not yet near; drop every one that has
         ended."""
+        self._note(session)
         now = self._clock()
         self._sessions = {
             k: s

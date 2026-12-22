@@ -71,6 +71,14 @@ SECRETS = [
 ]
 
 LOGGED_IN = {"token": TOKEN, "expires": ENDS}
+# NPM's own answer to a wrong login (internal/token.js 9 and 51, lib/error.js, app.js 60-89).
+WRONG = {
+    "error": {
+        "code": 400,
+        "message": "Invalid email or password",
+        "message_i18n": "error.invalid-auth",
+    }
+}
 
 
 def reply(body: object, status: int = 200) -> httpx.Response:
@@ -244,6 +252,7 @@ def paths(sent: list[httpx.Request]) -> list[str]:
 
 
 def context(name: str, answered: dict[str, Any] | None = None, **kwargs: Any) -> FakeContext:
+    kwargs.setdefault("sessions", SessionCache())
     return FakeContext(
         NPM, tool(NPM, name), answered or answers(), credentials=CREDENTIALS, **kwargs
     )
@@ -423,7 +432,7 @@ async def test_a_token_that_has_already_ended_is_not_kept() -> None:
 
 @pytest.mark.parametrize("status", [400, 401])
 async def test_a_login_refused_with_400_or_401_is_a_rejection(status: int) -> None:
-    ctx = context("npm_status", answers(**{LOGIN: lambda _: reply({"error": {}}, status)}))
+    ctx = context("npm_status", answers(**{LOGIN: lambda _: reply(WRONG, status)}))
     with pytest.raises(ServiceError) as raised:
         await tool(NPM, "npm_status").run(ctx, InstanceInput())
     assert raised.value.reason == "login rejected"
@@ -438,11 +447,80 @@ async def test_a_login_refused_with_400_or_401_is_a_rejection(status: int) -> No
 
 
 async def test_a_refusal_that_echoes_the_credential_never_shows_it() -> None:
-    echo = {"error": {"message": f"Invalid email or password {IDENTITY} {PASSWORD}"}}
+    echo = {"error": {**WRONG["error"], "debug": f"{IDENTITY} {PASSWORD} {TOKEN}"}}
     ctx = context("npm_status", answers(**{LOGIN: lambda _: reply(echo, 400)}))
     with pytest.raises(ServiceError) as raised:
         await tool(NPM, "npm_status").run(ctx, InstanceInput())
     assert str(raised.value) == "npm instance 'main': login rejected (HTTP 400)"
+    assert repr(raised.value).count(PASSWORD) == 0
+
+
+@pytest.mark.parametrize("status", [400, 401])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        reply({"error": {"code": 400, "message": "data must have required property 'secret'"}}),
+        reply({"error": {"message": "Token has expired"}}),
+        reply({"error": {}}),
+        reply({"error": "Invalid email or password"}),
+        reply({"message": "Invalid email or password"}),
+        reply([]),
+        reply("Invalid email or password"),
+        httpx.Response(400, text="<html>400 The plain HTTP request was sent to HTTPS port</html>"),
+        httpx.Response(400, content=b"\xff\xfe"),
+        httpx.Response(400, content=b""),
+        httpx.Response(400, text='{"error": {"message": "Invalid email or password"'),
+    ],
+    ids=[
+        "validation",
+        "expired",
+        "empty-error",
+        "error-is-text",
+        "no-error-key",
+        "list",
+        "bare-string",
+        "plain-http-to-tls",
+        "not-text",
+        "empty",
+        "cut-off",
+    ],
+)
+async def test_a_400_or_401_that_is_not_npms_wrong_login_is_an_error_and_no_rejection(
+    status: int, answer: httpx.Response
+) -> None:
+    ctx = context(
+        "npm_status",
+        answers(**{LOGIN: lambda _: httpx.Response(status, content=answer.content)}),
+        sessions=SessionCache(clock=lambda: 1_000.0),
+    )
+    with pytest.raises(ServiceError) as first:
+        await tool(NPM, "npm_status").run(ctx, InstanceInput())
+    assert first.value.reason == "request failed"
+    assert first.value.status == status
+    assert not ctx.rejected
+    with pytest.raises(LoginPaused):
+        await tool(NPM, "npm_status").run(ctx, InstanceInput())
+    assert paths(ctx.sent) == [LOGIN]
+
+
+@pytest.mark.parametrize(
+    "message", ["Invalid email or password", "Invalid password", "No relevant user found"]
+)
+async def test_each_text_npm_has_given_for_a_wrong_login_is_a_rejection(message: str) -> None:
+    body = {"error": {"code": 401, "message": message}}
+    ctx = context("npm_status", answers(**{LOGIN: lambda _: reply(body, 401)}))
+    with pytest.raises(ServiceError, match="login rejected"):
+        await tool(NPM, "npm_status").run(ctx, InstanceInput())
+    assert ctx.rejected
+
+
+async def test_only_the_first_bytes_of_an_error_answer_are_looked_at() -> None:
+    padded = b'{"error": {"pad": "' + b"x" * 5000 + b'", "message": "Invalid email or password"}}'
+    ctx = context("npm_status", answers(**{LOGIN: lambda _: httpx.Response(400, content=padded)}))
+    with pytest.raises(ServiceError) as raised:
+        await tool(NPM, "npm_status").run(ctx, InstanceInput())
+    assert raised.value.reason == "request failed"
+    assert not ctx.rejected
 
 
 async def test_a_second_factor_answer_is_a_configuration_error_and_no_rejection() -> None:
@@ -454,6 +532,9 @@ async def test_a_second_factor_answer_is_a_configuration_error_and_no_rejection(
     assert "login rejected" not in str(raised.value)
     assert "fake-challenge" not in str(raised.value)
     assert not ctx.rejected
+    assert paths(ctx.sent) == [LOGIN]
+    with pytest.raises(LoginPaused):
+        await tool(NPM, "npm_status").run(ctx, InstanceInput())
     assert paths(ctx.sent) == [LOGIN]
 
 
@@ -476,6 +557,9 @@ async def test_an_answer_that_holds_no_token_is_an_error_and_no_rejection(
     with pytest.raises(ServiceError, match="unexpected login answer"):
         await tool(NPM, "npm_status").run(ctx, InstanceInput())
     assert not ctx.rejected
+    assert paths(ctx.sent) == [LOGIN]
+    with pytest.raises(LoginPaused):
+        await tool(NPM, "npm_status").run(ctx, InstanceInput())
     assert paths(ctx.sent) == [LOGIN]
 
 
@@ -650,7 +734,7 @@ async def test_the_probe_refuses_an_answer_that_is_not_npms(body: object) -> Non
 @pytest.mark.parametrize(
     ("login", "state", "words"),
     [
-        (reply({"error": {}}, 400), "error", "login rejected"),
+        (reply(WRONG, 400), "error", "login rejected"),
         (reply({"requires_2fa": True, "challenge_token": "a.b.c"}), "error", "two-factor"),
         (reply({"error": {}}, 429), "error", "request failed"),
     ],

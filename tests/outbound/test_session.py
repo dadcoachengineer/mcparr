@@ -208,3 +208,105 @@ async def test_a_failed_login_that_is_not_a_refusal_blocks_the_next_for_the_back
     await later.send("status")
     await later.aclose()
     assert [r.url.path for r in sent_later] == ["/login", "/status"]
+
+
+def test_every_token_given_is_noted_for_holding_and_the_oldest_leave_past_the_cap() -> None:
+    from mcparr.outbound.login import MAX_SEEN
+
+    cache = SessionCache(clock=Clock())
+    calls: list[int] = []
+    cache.on_new = lambda: calls.append(1)
+    cache.put(KEY, Session("Bearer fake-token-aaaa", 5_000.0))
+    assert set(cache.held_values()) == {"Bearer fake-token-aaaa", "fake-token-aaaa"}
+    assert (cache.revision, len(calls)) == (1, 1)
+    cache.put(KEY, Session("Bearer fake-token-aaaa", 5_000.0))
+    assert (cache.revision, len(calls)) == (1, 1)
+    # A session no longer kept (no end time) is still a value to hold.
+    cache.put(KEY, Session("Bearer fake-token-bbbb", None))
+    assert "fake-token-bbbb" in cache.held_values()
+    for number in range(MAX_SEEN + 5):
+        cache.put(KEY, Session(f"Bearer fake-token-{number:06d}", 9_000.0))
+    assert len(cache.held_values()) == MAX_SEEN
+    assert "fake-token-aaaa" not in cache.held_values()
+
+
+async def test_a_login_error_body_is_asked_of_the_form_and_shown_nowhere() -> None:
+    seen: list[bytes] = []
+
+    def asked(body: bytes) -> bool:
+        seen.append(body)
+        return body.startswith(b"WRONG")
+
+    form = LoginForm(
+        **{**FORM.__dict__, "rejected_body": asked, "rejected_statuses": frozenset({400})}
+    )
+    stored: list[int] = []
+    gate = LoginGate(
+        form=form,
+        credentials=CREDENTIALS,
+        is_rejected=lambda: False,
+        record_rejection=lambda: stored.append(1),
+        sessions=SessionCache(clock=Clock()),
+        session_key="digest",
+    )
+    body = [b"WRONG fake-password-0000 " + b"x" * 9_000]
+
+    def handle(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, content=body[0])
+
+    client = ServiceClient(
+        "main", BASE, REQUESTS, transport=httpx.MockTransport(handle), login=gate
+    )
+    with pytest.raises(ServiceError) as raised:
+        await client.send("status")
+    assert raised.value.reason == "login rejected"
+    assert stored == [1]
+    assert len(seen[0]) == 4096
+    body[0] = b"other"
+    again = ServiceClient("main", BASE, REQUESTS, transport=httpx.MockTransport(handle), login=gate)
+    with pytest.raises(ServiceError) as plain:
+        await again.send("status")
+    await client.aclose()
+    await again.aclose()
+    assert plain.value.reason == "request failed"
+    assert stored == [1]
+    for error in (raised.value, plain.value):
+        assert "WRONG" not in str(error) + repr(error)
+        assert "other" not in str(error)
+
+
+async def test_a_form_with_no_body_check_does_not_read_an_error_body() -> None:
+    cache = SessionCache(clock=Clock())
+    client, _ = build({"/login": 400}, cache)
+    with pytest.raises(ServiceError) as raised:
+        await client.send("status")
+    await client.aclose()
+    assert raised.value.answer_body == b""
+
+
+@pytest.mark.parametrize("answer", ["no-session", "bad-header"])
+async def test_an_unusable_login_answer_pauses_the_next_login(answer: str) -> None:
+    clock = Clock()
+    cache = SessionCache(clock=clock)
+    value = None if answer == "no-session" else "Bearer a\r\nb"
+    form = LoginForm(**{**FORM.__dict__, "session": lambda _: Session(value) if value else None})
+    gate = LoginGate(
+        form=form,
+        credentials=CREDENTIALS,
+        is_rejected=lambda: False,
+        record_rejection=lambda: None,
+        sessions=cache,
+        session_key="digest",
+    )
+    client = ServiceClient(
+        "main",
+        BASE,
+        REQUESTS,
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json={})),
+        login=gate,
+    )
+    with pytest.raises(ServiceError, match="unexpected login answer"):
+        await client.send("status")
+    with pytest.raises(LoginPaused):
+        await client.send("status")
+    await client.aclose()
