@@ -1,8 +1,11 @@
 """Which kinds of value each service shows (#333, step 4a): the policy, and what fails strict."""
 
 import ast
+import copy
+import datetime
 import inspect
 import logging
+import os
 import random
 import sys
 from collections.abc import Mapping
@@ -12,6 +15,7 @@ import pytest
 import yaml
 
 from mcparr.config import Config, KindSchema, parse_config
+from mcparr.health import Health
 from mcparr.kinds import KINDS
 from mcparr.masking_policy import (
     DECLARING,
@@ -19,13 +23,16 @@ from mcparr.masking_policy import (
     KindMasking,
     MaskPolicy,
     Problem,
+    Report,
     ValueKind,
+    _digest,
     capabilities,
     log_reports,
     on_masker,
     resolve,
 )
-from mcparr.runtime import load_runtime
+from mcparr.reload import Reloader
+from mcparr.runtime import Runtime, load_runtime, watch_candidates
 from mcparr.web.instances import config_document
 
 V = ValueKind
@@ -156,44 +163,209 @@ def test_v8_a_service_kind_that_declares_the_credential_cannot_be_built() -> Non
         replace(base, values=frozenset({V.CREDENTIAL}))
 
 
-def test_random_sections_never_show_a_credential_or_an_unreadable_entry() -> None:
-    rnd = random.Random(333)  # noqa: S311 - a fixed seed for a repeatable test
-    words: list[object] = [
-        "show", "mask", "sho", "", None, True, 3, [], {}, "credential", "address", "email",
-        "user_name", "file_path", "moved", "other", "legacy", "services", "nothere",
-    ]  # fmt: skip
+# The shipped kinds, and a service that wrongly offers the credential, which no entry may show.
+CAPS = {
+    **capabilities(KINDS),
+    "hostile": KindMasking(frozenset({V.CREDENTIAL, V.ADDRESS, V.FILE_PATH}), True),
+}
+MOVED = sorted(name for name, k in CAPS.items() if k.on_masker)
+JUNK: list[object] = [
+    "show", "mask", "sho", "Show", "SHOW", " show", "yes", "no", "on", "", None, True, False, 0, 1,
+    3.5, [], ["show"], {}, {"x": 1}, "credential", "unmask",
+]  # fmt: skip
+KEYS: list[object] = [1, 2.5, True, None, "services", "nothere", "show", "legacy"]
 
-    def junk(depth: int = 0) -> object:
-        pick = rnd.random()
-        if depth > 3 or pick < 0.4:
-            return rnd.choice(words)
-        if pick < 0.8:
-            return {
-                rnd.choice([w for w in words if isinstance(w, str | int)]): junk(depth + 1)
-                for _ in range(rnd.randint(0, 5))
-            }
-        return [junk(depth + 1) for _ in range(rnd.randint(0, 3))]
 
-    for _ in range(5000):
-        raw = junk()
-        resolved = resolve(raw, KINDS_FAKE)
-        for service, offered in KINDS_FAKE.items():
-            kinds = resolved.policy.shown_for(service)
-            assert V.CREDENTIAL not in kinds
-            assert kinds <= offered.values
-            if not offered.on_masker:
-                assert kinds == frozenset()
-        # A kind shown beyond its default was written as exactly "show" for that service.
-        written = (
-            raw.get("services")
-            if isinstance(raw, dict) and isinstance(raw.get("services"), dict)
-            else {}
+def oracle(raw: object) -> dict[str, frozenset[ValueKind]]:
+    """What a person reading the rules by hand gets, written apart from ``resolve``: a kind is
+    shown if its default says so and no entry masks it, or an entry is exactly the string show."""
+    out: dict[str, frozenset[ValueKind]] = {}
+    section_ok = isinstance(raw, dict) and isinstance(raw.get("services", {}), dict)
+    services = raw.get("services", {}) if section_ok and isinstance(raw, dict) else {}
+    if raw is not None and (not section_ok or len(services) > 64):
+        return {name: frozenset() for name in MOVED}
+    for name in MOVED:
+        has = CAPS[name].values
+        now = set(DEFAULT_SHOWN & has)
+        entries = services.get(name, {})
+        if not isinstance(entries, dict) or len(entries) > 8:
+            now = set()
+        else:
+            for kind in has - {V.CREDENTIAL}:
+                if kind.value in entries:
+                    if type(entries[kind.value]) is str and entries[kind.value] == "show":
+                        now.add(kind)
+                    else:
+                        now.discard(kind)
+        out[name] = frozenset(now)
+    return out
+
+
+def random_section(rnd: random.Random) -> object:
+    """A masking section built from the real schema (services, kinds they have and lack) with
+    junk values and keys of mixed types."""
+    if rnd.random() < 0.1:
+        return copy.deepcopy(
+            rnd.choice([None, "show", 5, ["services"], {"services": 5}, {"services": ["x"]}])
         )
-        for service in ("moved", "other"):
-            entry = written.get(service) if isinstance(written, dict) else None
-            for kind in resolved.policy.beyond_default(service):
-                assert isinstance(entry, dict)
-                assert entry.get(kind.value) == "show"
+    names: list[object] = [*MOVED, "hostile", "plex", "docker", "nothere"]
+    kinds: list[object] = [k.value for k in V]
+    services: dict[object, object] = {}
+    for _ in range(rnd.randint(0, 5)):
+        entries: object
+        if rnd.random() < 0.1:
+            entries = copy.deepcopy(rnd.choice(JUNK))
+        else:
+            entries = {
+                rnd.choice([*kinds, *kinds, *KEYS]): copy.deepcopy(
+                    rnd.choice([*JUNK, "show", "show", "mask"])
+                )
+                for _ in range(rnd.randint(0, 6))
+            }
+        services[rnd.choice([*names, *names, *KEYS])] = entries
+    section: dict[object, object] = {"services": services}
+    if rnd.random() < 0.2:
+        section[rnd.choice(KEYS)] = copy.deepcopy(rnd.choice(JUNK))
+    return section
+
+
+def load_policy(
+    data_dir: Path, raw: object, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> MaskPolicy:
+    document = {} if raw is None else {"masking": raw}
+    (data_dir / "config.yaml").write_text(
+        yaml.safe_dump(document, sort_keys=False), encoding="utf-8"
+    )
+    return load_runtime(
+        data_dir, kinds=kinds, tools=tools, env={}, create_credentials=True, masking=CAPS
+    ).policy
+
+
+def test_random_sections_through_load_runtime_match_the_rules_written_by_hand(
+    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    rnd = random.Random(333)  # noqa: S311 - a fixed seed for a repeatable test
+    differing = 0
+    for _ in range(400):
+        raw = random_section(rnd)
+        policy = load_policy(tmp_path, raw, kinds, tools)
+        expected = oracle(raw)
+        assert dict(policy.shown) == expected, raw
+        for kinds_shown in policy.shown.values():
+            assert V.CREDENTIAL not in kinds_shown
+        differing += any(expected[n] != DEFAULT_SHOWN & CAPS[n].values for n in MOVED)
+    assert differing > 40  # the sections do change policies, so the check can fail
+
+
+def test_a_credential_a_service_wrongly_offers_is_still_never_shown(
+    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    hostile = {"hostile": KindMasking(frozenset({V.CREDENTIAL, V.ADDRESS, V.FILE_PATH}), True)}
+    raw = {"services": {"hostile": {"credential": "show", "address": "show"}}}
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump({"masking": raw}), encoding="utf-8")
+    runtime = load_runtime(
+        tmp_path, kinds=kinds, tools=tools, env={}, create_credentials=True, masking=hostile
+    )
+    assert runtime.policy.shown_for("hostile") == {V.ADDRESS, V.FILE_PATH}
+
+
+def test_mixed_type_keys_neither_stop_a_start_nor_hide_a_reload(
+    tmp_path: Path,
+    kinds: Mapping[str, KindSchema],
+    tools: frozenset[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    raw = {"services": {1: {"address": "show"}, "qbittorrent": {"address": "show", 2: "x"}}}
+    with caplog.at_level(logging.WARNING, logger="mcparr.masking"):
+        policy = load_policy(tmp_path, raw, kinds, tools)
+    assert V.ADDRESS in policy.shown_for("qbittorrent")
+    assert any(
+        "unknown" in r.getMessage() or "does not have" in r.getMessage() for r in caplog.records
+    )
+
+
+def test_a_reload_with_mixed_type_keys_applies_this_change_and_the_next(
+    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    def write(data: object) -> None:
+        path = tmp_path / "config.yaml"
+        path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+        stat = path.stat()
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+
+    def load() -> Runtime:
+        return load_runtime(
+            tmp_path, kinds=kinds, tools=tools, env={}, create_credentials=True, masking=CAPS
+        )
+
+    write({"server": {"log_level": "info"}})
+    applied: list[Runtime] = []
+    reloader = Reloader(
+        load(), load, applied.append, Health(), watch=lambda: watch_candidates(tmp_path)
+    )
+    mixed = {"services": {1: {"address": "show"}, "qbittorrent": {"address": "show"}}}
+    write({"masking": mixed})
+    assert reloader.check() is True
+    assert V.ADDRESS in applied[-1].policy.shown_for("qbittorrent")
+    write({"masking": {"services": {"qbittorrent": {"address": "mask"}}}})  # a later edit
+    assert reloader.check() is True
+    assert V.ADDRESS not in applied[-1].policy.shown_for("qbittorrent")
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"services": {1: {}, "a": {}}},
+        {"services": {None: 1, "a": 2}},
+        {"services": {b"x": 1, "a": 2}},
+        {"services": {datetime.date(2026, 1, 1): 1, "a": 2}},
+        {"services": {"qbittorrent": {1: "show", "a": "show"}}},
+    ],
+)
+def test_the_digest_works_for_what_yaml_can_give(raw: object) -> None:
+    assert _digest(raw) == _digest(raw)
+    assert _digest(raw) != _digest({"services": {}})
+    resolve(raw, CAPS)
+    log_reports(resolve(raw, CAPS).reports, raw)
+
+
+def test_a_section_too_deep_to_fingerprint_is_logged_each_time_not_raised(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class TooDeep:
+        def __repr__(self) -> str:
+            raise RecursionError
+
+    deep: object = {"a": TooDeep()}
+    assert _digest(deep) is None
+    with caplog.at_level(logging.WARNING, logger="mcparr.masking"):
+        report = (Report(Problem.STRUCTURE, 1),)
+        log_reports(report, deep)
+        log_reports(report, deep)
+    assert len(caplog.records) == 2
+
+
+def test_a_failure_inside_the_policy_is_the_strict_side_not_an_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(raw: object, kinds: Mapping[str, KindMasking]) -> object:
+        raise RuntimeError("fake internal failure")
+
+    monkeypatch.setattr("mcparr.masking_policy._resolve", boom)
+    resolved = resolve({"services": {"qbittorrent": {"address": "show"}}}, CAPS)
+    assert resolved.policy.shown_for("qbittorrent") == frozenset()
+    assert [r.problem for r in resolved.reports] == [Problem.UNREADABLE]
+
+
+def test_the_log_line_for_yes_says_yaml_reads_it_as_true(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    raw = section(address=True)
+    with caplog.at_level(logging.WARNING, logger="mcparr.masking"):
+        log_reports(resolve(raw, KINDS_FAKE).reports, raw)
+    line = caplog.records[0].getMessage()
+    assert "yes and true" in line
+    assert "write show" in line
 
 
 def test_every_shipped_kind_declares_values_and_no_credential() -> None:
@@ -231,15 +403,57 @@ def test_free_text_kinds_have_address_email_and_user_name_and_the_others_none() 
             assert kind.values == frozenset(), name
 
 
-def test_the_kinds_only_one_or_a_few_services_have() -> None:
+def test_the_kinds_only_some_services_have() -> None:
     having = {
         v: {n for n, k in KINDS.items() if v in k.values}
         for v in (V.IRC_NICK, V.DISPLAY_NAME, V.FILE_PATH, V.TRACKER_NAME)
     }
     assert having[V.IRC_NICK] == {"autobrr"}
     assert having[V.DISPLAY_NAME] == {"plex", "tautulli", "seerr"}
-    assert having[V.FILE_PATH] == {"bazarr", "tdarr", "calibreweb", "docker"}
-    assert having[V.TRACKER_NAME] == {"sonarr", "radarr", "prowlarr", "qbittorrent", "autobrr"}
+    assert having[V.FILE_PATH] == {
+        "sonarr", "radarr", "prowlarr", "bazarr", "tdarr", "calibreweb", "docker", "kometa",
+        "recyclarr", "openaudible",
+    }  # fmt: skip
+    assert having[V.TRACKER_NAME] == {
+        "sonarr", "radarr", "prowlarr", "qbittorrent", "autobrr",
+    }  # fmt: skip
+
+
+DOC_NAMES = {
+    "Sonarr": "sonarr", "Radarr": "radarr", "Prowlarr": "prowlarr", "Bazarr": "bazarr",
+    "Plex": "plex", "Tautulli": "tautulli", "Seerr": "seerr", "qBittorrent": "qbittorrent",
+    "autobrr": "autobrr", "Tdarr": "tdarr", "Calibre-Web": "calibreweb", "Docker": "docker",
+    "Kometa": "kometa", "Recyclarr": "recyclarr", "OpenAudible": "openaudible",
+    "qBit Manage": "qbitmanage", "Maintainerr": "maintainerr", "Uptime Kuma": "kuma",
+    "ReadMeABook": "readmeabook", "FlareSolverr": "flaresolverr", "MouseHole": "mousehole",
+    "Shelfmark": "shelfmark",
+}  # fmt: skip
+
+
+def test_the_table_in_the_docs_is_the_values_each_kind_declares() -> None:
+    text = (Path(__file__).parent.parent / "docs" / "services.md").read_text(encoding="utf-8")
+    block = text.split("## Kinds of value a setting can show")[1].split("\n## ")[0]
+    common = {V.ADDRESS, V.EMAIL, V.USER_NAME}
+    documented: dict[str, set[ValueKind]] = {}
+    for line in block.splitlines():
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if not line.startswith("|") or len(cells) != 3 or cells[0] in {"Service", "---"}:
+            continue
+        if set(cells[0]) <= {"-"}:
+            continue
+        found = {V(w.strip("` ")) for w in cells[1].split(",") if w.strip("` ") in set(V)}
+        for field_kind in found & {V.TRACKER_NAME, V.DISPLAY_NAME, V.IRC_NICK}:
+            # These are found only in a field the adapter declares, and the row names it.
+            assert "field" in cells[2], (cells[0], field_kind)
+        for name in cells[0].split(", "):
+            documented[DOC_NAMES[name]] = found
+        if cells[1] == "no kinds at all":
+            assert all(not KINDS[DOC_NAMES[n]].values for n in cells[0].split(", "))
+    assert set(documented) == set(KINDS)
+    for name, kind in KINDS.items():
+        if kind.values:
+            assert kind.values - common == documented[name], name
+            assert common <= kind.values, name
 
 
 def test_defaults_are_the_descriptive_kinds_a_service_has() -> None:
