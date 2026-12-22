@@ -173,7 +173,7 @@ def eligible_all(result: Result, name: str) -> list[int]:
 
 
 def _examples(found: list[Found], title: str, count: int = 3) -> list[str]:
-    """``title`` with the number of texts, then the shortest realistic ones."""
+    """``title`` with the number of texts, then the plainest ones."""
     lines = [f"{title}: {len(found)} texts"]
     for item in sorted({f.text: f for f in found}.values(), key=lambda f: len(f.text))[:count]:
         lines += [

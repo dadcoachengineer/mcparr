@@ -21,7 +21,7 @@ _FENCED = re.compile(r"<<untrusted:[a-z0-9_.]*>>(.*)<</>>", re.DOTALL)
 # A header the redactor knows by name, plain ("Name:value"): it writes "Name: [REDACTED]", a space
 # the text did not hold, so an output with it is laid over the text with that space added.
 _HEADER = re.compile(
-    r"(?i)(?<![\w-])((?:proxy-)?authorization|(?:set-)?cookie|x-api-key|x-plex-token|x-auth-token"
+    r"(?i)((?:proxy-)?authorization|(?:set-)?cookie|x-api-key|x-plex-token|x-auth-token"
     r"|x-emby-authorization|x-emby-token|x-mediabrowser-token):(?=\S)"
 )
 _ESCAPED = {"&amp;": "&", "&lt;": "<", "&gt;": ">"}
@@ -55,7 +55,7 @@ class Result:
 
 
 def plainest(items: list[Found]) -> Found:
-    """The shortest realistic text: not glued parts, and not an address before an address."""
+    """The plainest text (the shortest): not glued parts, and not an address before an address."""
 
     def key(item: Found) -> tuple[bool, int]:
         slots = {slot for slot, _ in item.tags}

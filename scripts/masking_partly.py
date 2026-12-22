@@ -62,8 +62,8 @@ def partly_fixed(result: Result, limit: int | None) -> list[str]:
     found: list[Place] = []
     for (slot, context), kinds in stats.items():
         fixed = [k for k, (f, s) in kinds.items() if f >= MOST * (f + s)]
-        still = [k for k, (f, s) in kinds.items() if s >= MOST * (f + s) and (slot, k) in touched]
-        if len(fixed) >= 2 and still and len(fixed) >= len(still):
+        still = [k for k, (f, s) in kinds.items() if s >= MOST * (f + s)]
+        if len(fixed) >= 2 and still:
             amount = sum(kinds[k][0] for k in fixed)
             found.append(Place(amount, slot, context, sorted(fixed), sorted(still)))
     found.sort(key=lambda p: (-p.amount, len(p.context), p.slot))
@@ -81,12 +81,20 @@ def partly_fixed(result: Result, limit: int | None) -> list[str]:
     from safety.shapes_build import known_gap
 
     still_texts: dict[int, Found] = {f.index: f for f in reversed(result.still)}
-    out = [f"PARTLY FIXED: {len(kept)} places where the change fixed some forms and not others"]
+    out = [
+        f"PARTLY FIXED: {len(kept)} places where the change fixed some forms of a part and not "
+        "others",
+        "  (* a form the change fixed in no text at all, perhaps an older gap. A part with fewer",
+        '  than two forms fixed is not listed: read STILL SHOWS; "0 places" is not "all done".)',
+    ]
     for place in kept[:limit]:
         where = " + ".join(f'{s} "{k}"' for s, k in place.context)
         head = (
             f"  {place.slot}, with {where}: fixed with {len(place.fixed)} kinds "
-            f"({place.amount} texts), still shows with: " + ", ".join(f'"{k}"' for k in place.still)
+            f"({place.amount} texts), still shows with: "
+            + ", ".join(
+                f'"{k}"' + ("" if (place.slot, k) in touched else " *") for k in place.still
+            )
         )
         out += textwrap.wrap(head, 100, subsequent_indent="      ")
         wanted = [

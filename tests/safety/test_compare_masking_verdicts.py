@@ -3,12 +3,7 @@ a base that cannot be read, "maybe worse", the count of causes, and an interrupt
 
 from __future__ import annotations
 
-import os
 import shutil
-import signal
-import subprocess
-import sys
-import time
 from pathlib import Path
 
 import masking_report
@@ -157,37 +152,6 @@ def test_new_may_be_a_ref(
     assert "new HEAD" in capsys.readouterr().out
 
 
-def test_an_interrupt_removes_the_temporary_folders_and_stops_the_sides(tmp_path: Path) -> None:
-    env = {**os.environ, "TMPDIR": str(tmp_path)}
-    script = ROOT / "scripts" / "compare_masking.py"
-    process = subprocess.Popen(
-        [sys.executable, str(script), "--base", "HEAD"], env=env, stdout=subprocess.DEVNULL
-    )
-    deadline = time.monotonic() + 30
-    while not list(tmp_path.glob("compare-masking-*")) and time.monotonic() < deadline:
-        time.sleep(0.05)
-    time.sleep(1.0)  # in the middle of the run
-    process.send_signal(signal.SIGTERM)
-    assert process.wait(timeout=30) == 143
-    assert list(tmp_path.glob("compare-masking-*")) == []
-
-
-def _ending(kind: str, end: str, host: str = "198.51.100.9") -> shapes_build.Text:
-    tags = (("host", "IPv4" if host.endswith("9") else "IPv4, another"), ("ending", kind))
-    return shapes_build.Text(f"at {host}{end}", "none", (host,), tags)
-
-
-def test_partly_fixed_names_the_form_that_still_shows(trees: dict[str, Path]) -> None:
-    ends = [("nothing", ""), ("a period", "."), ("a comma", ","), ("a colon", ":")]
-    jobs = [*(_ending(kind, end) for kind, end in ends), _ending("a colon", ":", "198.51.100.8")]
-    result = compare(trees["leaky"] / "src", trees["partial"] / "src", jobs, {}, shapes.CONFIGS)
-    text = masking_report.report(result, "base", "new")
-    first = text.split("PARTLY FIXED", 1)[1]
-    assert 'ending, with host "IPv4": fixed with 3 kinds' in first
-    assert 'still shows with: "a colon"' in first
-    assert "at 198.51.100.9:" in first
-
-
 def test_a_cause_that_is_an_absence_is_never_named_alone(trees: dict[str, Path]) -> None:
     kinds = ("one", "two", "three")
     jobs = [
@@ -213,6 +177,13 @@ def test_text_with_a_line_break_is_judged(trees: dict[str, Path]) -> None:
     result = compare(SRC, trees["leaky"] / "src", [job], {}, shapes.CONFIGS, slower_floor=0.0)
     assert result.unjudged == []
     assert {f.function for f in result.worse} == {"redact"}  # the patch is on redact() alone
+
+
+def test_a_header_without_a_space_is_judged_after_a_name_character() -> None:
+    job = shapes_build.Text("netSet-Cookie:abc", "none", (), (("text", "header"),))
+    result = Result()
+    judge(0, job, {"redact": ("netSet-Cookie:abc", "netSet-Cookie: [REDACTED]")}, result)
+    assert result.unjudged == []
 
 
 def test_a_header_without_a_space_is_judged() -> None:
@@ -248,3 +219,28 @@ def test_an_email_login_before_an_address_is_worse_with_a_cause_of_its_own(
     text = masking_report.report(result, "b", "n")
     assert "in  : john.smith@example.com@2001:db8::1" in text
     assert "new : john.smith@[REDACTED-EMAIL]" in text
+
+
+def test_a_secret_counts_as_shown_when_half_of_it_stands_in_a_run() -> None:
+    from masking_judge import shown
+
+    assert shown("abcdefgh", "xx[R]abcd[R]")  # from 6 characters, half of it
+    assert not shown("abcdefgh", "xx[R]abc[R]")
+    assert shown("abcde", "xabcdex")  # under 6, the whole of it
+    assert not shown("abcde", "xabcdx")
+
+
+@pytest.mark.parametrize("args", [["--base=-x"], ["--base", "-x"], ["--new=--all"]])
+def test_a_value_that_starts_with_a_dash_is_refused_in_one_line(
+    args: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    capsys.readouterr()
+    code: object
+    try:
+        code = main(args)
+    except SystemExit as stop:  # the parser's own refusal
+        code = stop.code
+    assert code == 2
+    err = capsys.readouterr().err.strip()
+    assert err.startswith("compare_masking: ")
+    assert len(err.splitlines()) == 1

@@ -28,7 +28,7 @@ import tempfile
 import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from masking_judge import FUNCTIONS, Found, Result, judge
 from masking_report import exit_code, report
@@ -69,6 +69,8 @@ def _git(*args: str) -> bytes:
 def source(ref: str | None) -> Iterator[Path]:
     """The ``src`` directory of ``ref`` (taken from git into a temporary directory that is removed
     again), of a directory that holds ``src``, or the working tree's when ``ref`` is None."""
+    if ref is not None and ref.startswith("-"):
+        raise RuntimeError(f"{ref!r} is not a ref or a directory (it starts with '-')")
     if ref is None:
         yield ROOT / "src"
     elif Path(ref).is_dir():
@@ -184,14 +186,24 @@ def _name(ref: str | None) -> str:
     return ref if ref.startswith(short) else f"{ref} ({short})"
 
 
-def _terminate(_signal: int, _frame: object) -> None:
-    raise SystemExit(143)  # unwinds the ``with`` blocks, which remove the temporary folders
+def _terminate(number: int, _frame: object) -> None:
+    """Exit 128 + the signal, as a shell reports it; the unwinding removes the temporary folders
+    and stops the sides."""
+    raise SystemExit(128 + number)
+
+
+class _Parser(argparse.ArgumentParser):
+    """A parser whose complaint is one line, as every other failure of the tool is."""
+
+    def error(self, message: str) -> NoReturn:
+        sys.stderr.write(f"compare_masking: {message}\n")
+        raise SystemExit(2)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """0: nothing worse. 1: something is worse. 2: it could not be judged (no base, a side failed,
     or a changed output the oracle could not read)."""
-    parser = argparse.ArgumentParser(description="Compare the masking code with a base.")
+    parser = _Parser(description="Compare the masking code with a base.")
     parser.add_argument("--base", default="origin/main", help="git ref (or directory) of the base")
     parser.add_argument("--new", default=None, help="git ref (or directory) instead of this tree")
     parser.add_argument("--all", action="store_true", help="print every cause")
@@ -199,7 +211,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "src"), str(ROOT / "scripts")]
     from safety import shapes, shapes_build
 
-    signal.signal(signal.SIGTERM, _terminate)
+    for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(number, _terminate)
     try:
         with source(args.base) as base, source(args.new) as new:
             result = compare(base, new, shapes_build.texts(), shapes.HOSTILE, shapes.CONFIGS)

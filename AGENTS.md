@@ -106,7 +106,8 @@ is a mistake that has blocked more than one PR here.
    before and after the change. Read "partly fixed" first: each line is a form the change fixes
    and a neighbouring form it leaves showing. Finish each line, or say in the PR why not. Then
    fix what is worse or explain it in the PR, look in "still shows" for relatives of what you
-   fix, and add a missing input to `tests/safety/shapes.py`.
+   fix, and add a missing input to `tests/safety/shapes.py`. The tool does not fetch: bring
+   `origin/main` up to date first, or name the base with `--base`.
 2. **Two of a kind means change the approach.** When a second input of the same kind gets past a
    fix, stop adding patterns, limits or cases. Find a form in which the rule holds for every
    input: a parser, a union with the older output, a clock.
@@ -159,11 +160,14 @@ is a mistake that has blocked more than one PR here.
 - **Any P0-P2 finding means `BLOCK`.** Fix it, then the new base and head pair is reviewed again. A change
   to the base or the head invalidates a verdict.
 - **A light re-review** is enough when the last review found the code correct and blocked only on
-  tests or wording, and nothing under `src/` or `ui/` has changed since, by merging `main` or
-  otherwise. The agent running the build decides that it is one, from the last review's own words,
-  and tells the reviewer so. A fresh reviewer confirms that, checks the fix and that each new test
-  fails when its rule is broken, and runs the full gate. A leak or a new defect it sees still
-  blocks.
+  tests or wording, and since the reviewed head only tests, docs and comments have changed. Anything
+  else (`src/`, `ui/`, `scripts/`, `pyproject.toml`, the Dockerfile, CI), also when it comes in by
+  merging `main`, needs a full review. For a tool whose code is under `scripts/` or
+  `tests/safety/shapes*.py`, that code counts as code, not as a test. The agent running the build
+  decides that it is a light re-review, from the last review's own words, and tells the reviewer so.
+  A fresh reviewer confirms it from `git diff --stat` between the two heads, checks the fix and that
+  each new test fails when its rule is broken, and runs the full gate. A leak or a new defect it
+  sees still blocks.
 - On `SHIP` and green CI, both on the same head, the PR is marked ready. The owner merges it, or the
   agent squash-merges it, pinned to the reviewed head (`--match-head-commit`), when the owner has
   authorized that in the agent's session, for that PR or as a standing grant for the build. Without

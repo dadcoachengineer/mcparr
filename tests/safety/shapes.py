@@ -151,11 +151,18 @@ EMAILS = [
     ("with a plus tag", "a+b@example.com"),
 ]
 
+# MCParr holds only credentials and user names, never host names or addresses. The "host" and
+# "short host" sets are crafted: they test that a held value cannot make the output show more.
 # --- what is held: nothing, a password, a user name, a host, several -----------------------------
 # value -> category (the masker's names). A held value is planted in each form it is written in.
 CONFIGS: dict[str, dict[str, str]] = {
     "none": {},
-    "password": {"hunter2x": "credential", "Tok3nValue9": "credential", "xq7": "credential"},
+    "password": {
+        "hunter2x": "credential",
+        "Tok3nValue9": "credential",
+        "xq7": "credential",
+        "strasse1": "credential",
+    },
     "user": {"jsmith": "user_name", "plex": "user_name"},
     "host": {"irc.example.net": "address", "nas.example.com": "address"},
 }
@@ -177,6 +184,11 @@ HELD_FORMS = {
         ("glued to digits", "1hunter2x2"),
         ("after a dash", "a-hunter2x"),
         ("an escape split by an invisible character", "hunter%3\u200b2x"),
+    ],
+    "strasse1": [  # a case fold that is not a lower-case letter: the German sharp s
+        ("as written", "strasse1"),
+        ("upper case", "STRASSE1"),
+        ("with a sharp s", "Straße1"),
     ],
     "xq7": [  # under 4 characters: found only as a whole word (#350)
         ("as written", "xq7"),
