@@ -27,16 +27,18 @@ from pathlib import Path
 from typing import Any
 
 import masking_arr
+import masking_coverage
 import pytest
 from kind_harness import call, dumped
 
-from mcparr.kinds import common
+from mcparr.kinds import bazarr, common, prowlarr, radarr, recyclarr, servarr, sonarr
 from mcparr.kinds.bazarr import BAZARR
 from mcparr.kinds.prowlarr import PROWLARR
 from mcparr.kinds.radarr import RADARR
 from mcparr.kinds.recyclarr import RECYCLARR
 from mcparr.kinds.sonarr import SONARR
-from mcparr.safety.redact import holding
+from mcparr.safety.redact import HeldSecrets, holding
+from mcparr.service import clean_result
 from safety.test_masker import SEEDS
 
 pytestmark = pytest.mark.anyio
@@ -96,6 +98,12 @@ def test_the_corpus_is_returned_as_main_returned_it_but_for_the_table(
     seed: str, seeded: dict[str, Any]
 ) -> None:
     assert seeded[seed] == _expected()
+
+
+def test_no_listed_difference_has_a_problem() -> None:
+    for change in CHANGES:
+        before = MAIN[change["scenario"]][change["row"]]
+        assert masking_arr.problem(change["scenario"], before, change["now"]) is None
 
 
 def test_each_difference_has_a_kind_that_its_two_outputs_show() -> None:
@@ -325,3 +333,98 @@ def test_a_module_of_the_group_has_no_masking_or_fencing_of_its_own(kind: str) -
     )
     assert re.search(r"\b(redact|fence|one_line|mask|mask_text|redacted)\(", source) is None
     assert f"use_masker({kind.upper()})" in source or "use_masker(KIND)" in source
+
+
+# --- 5. every text call is in the corpus, and what is left alone is left alone on purpose --------
+
+MODULES = (sonarr, radarr, prowlarr, bazarr, recyclarr)
+CASES = [(row[0], row[1], row[3]) for row in ROWS]
+
+
+def _called() -> set[str]:
+    """Each ``kind.field`` a module calls ``text()`` or ``message()`` for, with the calls of
+    ``servarr``'s shared helpers counted for the kinds that use them."""
+    found = {f"{m.KIND}.{f}" for m in MODULES for f in masking_coverage.called_fields(m)}
+    shared = masking_coverage.called_fields(servarr)
+    for module in (sonarr, radarr):
+        found |= {f"{module.KIND}.{f}" for f in shared}
+    found.add("prowlarr.health.message")  # read_status
+    assert "read_status" in vars(prowlarr)
+    assert "status_messages" not in vars(prowlarr)
+    return found
+
+
+def test_every_text_call_of_the_group_is_in_the_corpus() -> None:
+    assert masking_coverage.uncovered(MODULES, CASES) == set()
+    assert _called() == {f"{service}.{field}" for service, field, _ in CASES}
+
+
+# Text these services return that goes through neither ``text()`` nor ``message()``, on main too,
+# and is left alone on purpose. Each is a value of a fixed shape, not free text, and the service's
+# last check (``McpService._run``: ``clean_result`` removes held values from the whole result, or
+# the result is refused) covers a held value in it. A shape cannot hold an address, a URL or an
+# email, but a word can be a login MCParr does not hold: none of these fields is one a person
+# types, except as noted.
+LEFT_ALONE = {
+    "sonarr/radarr status, tracked_status, tracked_state, protocol": "word(): letters, digits, "
+    "dash, underscore and space, 40 at most",
+    "sonarr/radarr/prowlarr health source, type; branch": "word()",
+    "sonarr/radarr imdb_id, quality": "word()",
+    "sonarr/radarr/prowlarr/bazarr/recyclarr dates and times": "when(): an ISO 8601 time",
+    "sonarr/radarr/prowlarr version": "clean_version(): a version number",
+    "prowlarr protocol, privacy, event, query_type": "word()",
+    "bazarr language name, provider, timestamp": "word()",
+    "bazarr language code, score": "a regex: letters, digits, dash, dot, percent",
+    "bazarr parsed time": "a regex of digits and ./:, - (an address-shaped value would pass, "
+    "but Bazarr writes its own time there)",
+    "recyclarr status, instance status": "word(), 20 at most",
+    "recyclarr source, ended, service, unknown_reason": "a Literal of MCParr's own values",
+}
+
+
+def test_what_is_left_alone_has_a_reason() -> None:
+    assert all(LEFT_ALONE.values())
+
+
+async def test_the_last_check_covers_a_held_key_in_a_field_left_alone() -> None:
+    """A held key in Sonarr's ``status``, which no masker reads, is removed by the check
+    ``McpService._run`` runs over the whole result."""
+    key = masking_arr.KEYS[0]
+    held = HeldSecrets((key,))
+    queue = {"totalRecords": 1, "records": [{"status": key, "protocol": key}]}
+    output, _ = await call(SONARR, "sonarr_queue", {"/api/v3/queue": queue})
+    structured = output.model_dump(mode="json")
+    assert held.appears_in(json.dumps(structured))
+    assert key not in json.dumps(clean_result(type(output), structured, held))
+
+
+# --- 6. the rule that classes a difference cannot hide a real one --------------------------------
+
+_FENCE = "<<untrusted:sonarr.queue.title>>{}<</>>"
+
+
+@pytest.mark.parametrize(
+    ("scenario", "main", "now", "why"),
+    [
+        # A difference of no kind: a held key is shown instead of hidden, or text is only changed.
+        ("keys", _FENCE.format("a [REDACTED] b"), _FENCE.format("a b c"), "no kind"),
+        # A difference that has a kind (the space after a colon let go) but shows a word main hid.
+        (
+            "none",
+            _FENCE.format("X-Token: [REDACTED] c"),
+            _FENCE.format("X-Token:[REDACTED] c d"),
+            "shows what main hid",
+        ),
+        # A text main hid in part, now hidden whole.
+        (
+            "short",
+            _FENCE.format("Movies [REDACTED] x"),
+            _FENCE.format("[REDACTED]"),
+            "hides whole what main hid in part",
+        ),
+    ],
+)
+def test_a_wrong_output_is_not_taken_for_an_allowed_difference(
+    scenario: str, main: str, now: str, why: str
+) -> None:
+    assert masking_arr.problem(scenario, main, now) == why

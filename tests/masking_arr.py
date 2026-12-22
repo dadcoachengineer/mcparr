@@ -500,6 +500,21 @@ def kinds_of(scenario: str, main: str | None, now: str | None) -> list[str]:
     return found
 
 
+def problem(scenario: str, main: str | None, now: str | None) -> str | None:
+    """Why a difference from main is not allowed, or None if it is: it has no kind, it shows
+    what main hid, it hides whole a text main hid in part, or a held key is still in it."""
+    if not kinds_of(scenario, main, now):
+        return "no kind"
+    if not hides_more(main, now):
+        return "shows what main hid"
+    if inner(now) == "[REDACTED]" and _MARKER.search(inner(main)):
+        return "hides whole what main hid in part"
+    keys = () if scenario == "none" else KEYS
+    if any(k.lower() in _plain(inner(now)) for k in keys):
+        return "a held key shows"
+    return None
+
+
 def changes(
     corpus: list[list[object]], main: dict[str, list[str | None]], now: dict[str, list[str | None]]
 ) -> list[dict[str, object]]:
