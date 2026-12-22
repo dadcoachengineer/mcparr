@@ -74,7 +74,11 @@ VALUES: Final[Mapping[ValueKind, ValueInfo]] = {
     ValueKind.ADDRESS: ValueInfo(
         "Addresses", "IP addresses and host names", "IP addresses and host names"
     ),
-    ValueKind.EMAIL: ValueInfo("Email addresses", "Email addresses", "email addresses"),
+    ValueKind.EMAIL: ValueInfo(
+        "Email addresses",
+        "The email addresses of the app's users and contacts",
+        "email addresses",
+    ),
     ValueKind.USER_NAME: ValueInfo("User names", "Login names MCParr holds", "login names"),
     ValueKind.IRC_NICK: ValueInfo(
         "IRC nicks",

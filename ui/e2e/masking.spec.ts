@@ -50,6 +50,9 @@ test.describe("masking", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.locator("input[type=password], input[type=checkbox]")).toHaveCount(0);
     await expect(page.getByText("Always masked").first()).toBeVisible();
+    // The credential row has no control: its row holds no select, button or input.
+    const credentials = page.getByRole("row", { name: /^Credentials/ }).first();
+    await expect(credentials.locator("select, button, input")).toHaveCount(0);
     await expect(page.getByText("Never shown").first()).toBeVisible();
 
     const select = page.getByLabel("qBittorrent addresses");
@@ -98,6 +101,25 @@ test.describe("masking", () => {
     await expect.poll(configText).not.toMatch(/masking/);
     await expect(log.getByRole("row")).toHaveCount(3);
     expect(sent).toHaveLength(2);
+  });
+
+  test("the log shows the newest 10 and a button names how many more", async ({ page }) => {
+    await masking(page);
+    const select = page.getByLabel("qBittorrent addresses");
+    const save = page.getByRole("button", { name: "Save" });
+    for (let turn = 0; turn < 12; turn += 1) {
+      await select.selectOption(turn % 2 === 0 ? "show" : "mask");
+      await save.click();
+      await expect(save).toBeDisabled();
+    }
+    // Earlier tests in this run logged changes too, so the count is not fixed: it says how many.
+    const log = page.getByRole("region", { name: "Changes" });
+    await expect(log.getByRole("row")).toHaveCount(11);
+    const more = log.getByRole("button", { name: /^Show \d+ older changes$/ });
+    await expect(more).toBeVisible();
+    await more.click();
+    await expect(more).toHaveCount(0);
+    expect(await log.getByRole("row").count()).toBeGreaterThanOrEqual(13);
   });
 
   test("the page can be used from the keyboard alone", async ({ page }) => {

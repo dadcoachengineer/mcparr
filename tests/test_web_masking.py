@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import random
+import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +14,7 @@ import yaml
 from test_web_instances import PASSWORD, Site
 
 from mcparr.config import CONFIG_FILE
+from mcparr.db import Database
 from mcparr.kinds import KINDS
 from mcparr.masking_audit import MaskingLog
 from mcparr.masking_policy import (
@@ -24,6 +27,7 @@ from mcparr.masking_policy import (
     defaults,
     resolve,
 )
+from mcparr.reload import Fingerprint, fingerprint
 from mcparr.runtime import load_runtime
 from mcparr.web import instances as inst
 from mcparr.web import masking as page
@@ -189,8 +193,8 @@ async def test_saving_a_service_changes_no_other_service(site: Site) -> None:
 @pytest.mark.parametrize(
     ("services", "word"),
     [
-        ({"qbittorrent": {"credential": "show"}}, "credential"),
-        ({"qbittorrent": {"credential": "mask"}}, "credential"),
+        ({"qbittorrent": {"credential": "show"}}, "can never be shown"),
+        ({"qbittorrent": {"credential": "mask"}}, "can never be shown"),
         ({UNMOVED: {"address": "show"}}, "does not follow"),
         ({"nosuch": {"address": "show"}}, "no such service"),
         ({"qbittorrent": {"nosuch": "show"}}, "not a kind"),
@@ -238,7 +242,7 @@ async def test_a_hand_edit_after_the_page_loaded_is_not_overwritten(site: Site) 
     assert rows(site) == []
 
 
-async def test_a_save_that_cannot_be_written_puts_the_log_back(
+async def test_a_save_that_cannot_be_written_logs_nothing(
     site: Site, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def broken(*_: Any, **__: Any) -> bytes:
@@ -249,8 +253,7 @@ async def test_a_save_that_cannot_be_written_puts_the_log_back(
         response = await put(c, {"qbittorrent": {"address": "show"}})
     assert response.status_code == 500
     assert saved(site) is None
-    # The log says it was changed and changed back, so its last state is what the file holds.
-    assert [r[3] for r in rows(site)] == ["show", "mask"]
+    assert rows(site) == []
 
 
 async def test_the_reload_after_a_web_save_adds_no_second_row(site: Site) -> None:
@@ -471,3 +474,59 @@ def test_every_note_code_the_log_writes_has_plain_words() -> None:
     source = P(audit.__file__).read_text(encoding="utf-8")
     documented = set(re.findall(r"^``(\w+)``", source, flags=re.M))
     assert documented == set(page.NOTES)
+
+
+# --- a save while other processes reload --------------------------------------------------------
+
+
+async def test_a_save_is_one_row_per_kind_and_none_by_the_file_while_processes_reload(
+    site: Site,
+) -> None:
+    """50 saves, widening and narrowing, while two threads each reload as a server and a
+    ``--stdio`` process do: each makes one row per kind that changed, all by ``web``."""
+    config = site.data_dir / CONFIG_FILE
+    stop = threading.Event()
+    failures: list[BaseException] = []
+
+    def unchanged_since(seen: Fingerprint) -> Callable[[], bool]:
+        return lambda: fingerprint(config) == seen
+
+    def reload_loop() -> None:
+        db = Database(site.data_dir / "mcparr.db")
+        log = MaskingLog(db, CAPS)
+        try:
+            while not stop.is_set():
+                seen = fingerprint(config)
+                runtime = load_runtime(
+                    site.data_dir,
+                    kinds={k: v.schema for k, v in KINDS.items()},
+                    tools=frozenset(),
+                    env={},
+                    masking=CAPS,
+                )
+                log.record(
+                    runtime.policy,
+                    reports=runtime.masking_reports,
+                    current=unchanged_since(seen),
+                )
+        except BaseException as error:  # noqa: BLE001 - reported to the test below
+            failures.append(error)
+
+    threads = [threading.Thread(target=reload_loop) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    try:
+        async with site.client() as c:
+            for turn in range(50):
+                state = "show" if turn % 2 == 0 else "mask"
+                response = await put(c, {"qbittorrent": {"address": state, "email": state}})
+                assert response.status_code == 200
+    finally:
+        stop.set()
+        for thread in threads:
+            thread.join()
+    assert failures == []
+    logged = site.db.masking_changes(500)
+    assert len(logged) == 100
+    assert {c.source for c in logged} == {"web"}
+    assert {c.actor for c in logged} == {"admin"}

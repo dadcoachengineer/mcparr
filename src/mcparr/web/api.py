@@ -58,7 +58,7 @@ from mcparr.logexport.exporter import default_hostname, send_probe
 from mcparr.logexport.transport import EXPORT_ERRORS
 from mcparr.logins import LoginLocks
 from mcparr.masking_audit import MaskingLog
-from mcparr.masking_policy import KindMasking, capabilities, resolve
+from mcparr.masking_policy import KindMasking, capabilities
 from mcparr.safety.redact import holding_also, redact
 from mcparr.web import auth
 from mcparr.web import instances as inst
@@ -849,34 +849,29 @@ async def _save_masking(request: Request, state: WebState) -> Response:
         ws = _workspace(state)
         _revision(body, ws)
         config, resolved = masking_page.plan_masking(ws, caps, body["services"])
-        # A hand edit since the page read the file is refused before anything is logged.
-        inst.ensure_unchanged(state.data_dir, ws.raw)
         log = MaskingLog(state.db, caps)
-        # Logged before it is written, so no setting takes effect before it can be logged. One
-        # row, since the reload that follows finds the logged policy equal to the file's.
-        log.record(
-            resolved.policy,
-            source="web",
-            actor=admin.username if admin else None,
-            reports=resolved.reports,
-        )
+        written_raw: list[bytes] = []
+
+        def write() -> None:
+            written_raw.append(inst.write_config(state.data_dir, config, ws.raw))
+
         try:
-            raw = inst.write_config(state.data_dir, config, ws.raw)
-        except (OSError, inst.InstanceError) as error:
-            # Not written: put the log back to the policy the file still holds.
-            before = resolve(ws.config.masking, caps)
+            # The file is written while the log holds its write lock, so no setting takes effect
+            # before it is logged, and a process that reloads meanwhile never logs this save as a
+            # hand edit. A write that fails logs nothing.
             log.record(
-                before.policy,
+                resolved.policy,
                 source="web",
                 actor=admin.username if admin else None,
-                reports=before.reports,
+                reports=resolved.reports,
+                apply=write,
             )
-            if isinstance(error, inst.InstanceError):
-                raise
+        except OSError as error:
             _log.error("the masking settings could not be written: %s", type(error).__name__)
             raise inst.InstanceError(
                 500, f"the change could not be written: {type(error).__name__}; see MCParr's log"
             ) from None
+        raw = written_raw[0]
         written = dataclasses.replace(ws, raw=raw, config=config)
     except inst.InstanceError as error:
         return _instance_error(error)

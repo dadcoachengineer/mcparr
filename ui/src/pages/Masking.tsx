@@ -352,6 +352,8 @@ function ValueRow(props: {
   );
 }
 
+const FIRST_CHANGES = 10;
+
 function ChangeLog({
   changes,
   onOlder,
@@ -359,10 +361,15 @@ function ChangeLog({
   changes: MaskingChanges | null;
   onOlder: () => void;
 }): ReactNode {
+  // The newest few at first: the rest of what is loaded is one button away.
+  const [all, setAll] = useState(false);
+  const loaded = changes?.changes ?? [];
+  const visible = all ? loaded : loaded.slice(0, FIRST_CHANGES);
+  const hidden = loaded.length - visible.length;
   return (
     <section className="card" aria-labelledby="masking-changes">
       <h2 id="masking-changes">Changes</h2>
-      {changes === null ? null : changes.changes.length === 0 ? (
+      {changes === null ? null : loaded.length === 0 ? (
         <p className="hint">
           No changes yet. A change made here, or by editing config.yaml, is logged with who made it.
           The log is kept and cannot be edited from this page.
@@ -381,15 +388,22 @@ function ChangeLog({
               </tr>
             </thead>
             <tbody>
-              {changes.changes.map((change, index) => (
+              {visible.map((change, index) => (
                 <ChangeRow key={`${change.time}-${index}`} change={change} />
               ))}
             </tbody>
           </table>
-          {changes.more && (
+          {hidden > 0 && (
+            <div className="form-actions">
+              <button type="button" onClick={() => setAll(true)}>
+                Show {hidden} older {hidden === 1 ? "change" : "changes"}
+              </button>
+            </div>
+          )}
+          {hidden === 0 && changes.more && (
             <div className="form-actions">
               <button type="button" onClick={onOlder}>
-                Show older changes
+                Load older changes
               </button>
             </div>
           )}

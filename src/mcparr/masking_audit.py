@@ -126,12 +126,18 @@ class MaskingLog:
         reports: tuple[Report, ...] = (),
         startup: bool = False,
         current: Callable[[], bool] | None = None,
+        apply: Callable[[], None] | None = None,
     ) -> bool:
         """Log what differs between ``policy`` and the policy last logged, one row for each
         service and kind, and make ``policy`` the one last logged. Returns False, logging nothing,
         if ``current`` says the file ``policy`` came from has changed again since it was read (the
         caller then reads it again); a later reading is the one that is logged, so a slow process
         cannot write an older state over a newer one.
+
+        ``apply`` runs while the write lock is held, once the log has accepted ``policy`` and
+        before the rows are stored. A web save writes ``config.yaml`` there, so a process that
+        reloads meanwhile finds either the old file and the old log, or the new of both, and
+        never logs the save as a hand edit. If it raises, nothing is logged and it propagates.
         """
         if source not in SOURCES:
             raise ValueError("source is web or file")
@@ -144,6 +150,8 @@ class MaskingLog:
             if current is not None and not current():
                 stale = True
                 return None
+            if apply is not None:
+                apply()
             if logged == new:
                 return None
             now = self._clock()
