@@ -273,26 +273,36 @@ def test_a_watched_held_value_is_noted_unless_the_whole_text_is_masked(held: Hel
     assert mask("dashboard's NAS", Declared()) == "[REDACTED]'s NAS"
     assert held.seen == {"dashboard"}
     held.seen.clear()
-    # Strict mode masks this text whole, so the name is not shown and not noted.
-    assert mask("dashboard x Bearer abcdef123!2001:db8::1 y", Declared()) is None
+    # A text with a marker of its own, where the shape passes fall back, is masked whole, so the
+    # name is not shown and not noted.
+    assert mask("dashboard [REDACTED] sid_1=abc123", Declared()) is None
     assert held.seen == set()
+    # Where the text is masked by words, the name is hidden, and noted.
+    assert mask("dashboard x Bearer abcdef123!2001:db8::1 y", Declared()) == (
+        "[REDACTED] x Bearer [REDACTED] y"
+    )
+    assert held.seen == {"dashboard"}
 
 
 @pytest.mark.parametrize(
-    ("value", "older"),
+    ("value", "older", "masked"),
     [
         # The fixed passes show more here than f2c9936's, so redact() gives f2c9936's output.
-        ("x Bearer abcdef123!2001:db8::1 y", "x Bearer [REDACTED]![REDACTED-IP] y"),
+        (
+            "x Bearer abcdef123!2001:db8::1 y",
+            "x Bearer [REDACTED]![REDACTED-IP] y",
+            "x Bearer [REDACTED] y",
+        ),
         # The passes for a mark show more than those without one, whose output redact() gives.
-        (f"Bearer {HELD_MARK}Bearer abc", "Bearer [REDACTED] abc"),
+        (f"Bearer {HELD_MARK}Bearer abc", "Bearer [REDACTED] abc", "Bearer [REDACTED] abc"),
     ],
 )
-def test_strict_mode_masks_the_whole_text_where_redact_gives_older_output(
-    value: str, older: str
+def test_strict_mode_masks_the_words_where_redact_gives_older_output(
+    value: str, older: str, masked: str
 ) -> None:
     assert name(value, None) == fence("kuma", "monitor.name", older)
     assert redact_strict(value) is None
-    assert name(value, Declared()) == fence("kuma", "monitor.name", REDACTED)
+    assert name(value, Declared()) == fence("kuma", "monitor.name", masked)
 
 
 _RUNS = [

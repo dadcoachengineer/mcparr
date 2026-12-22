@@ -5,6 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A session cookie or a bearer token in an error no longer hides the whole text:** in an Uptime
+  Kuma monitor name or a torrent name, a text with a cookie such as `sid_1=abc123`, or a bearer
+  value glued to an address, was hidden whole. Now only the words that carry it are `[REDACTED]`
+  and the rest shows. The whole text is still hidden where it can't be checked, for example when
+  it already holds a `[REDACTED]`, or a header glued to another secret
+  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **A password before an IPv6 address, or after `%40`, is masked:** `user:password@` before an
   IPv6 address (bare or in brackets, a `%zone`, a port, a trailing colon or full stop), `%40` in
   place of the `@`, and either glued to a key (`remote=user:password@...`) showed the password.

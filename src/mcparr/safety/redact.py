@@ -1563,49 +1563,65 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     return shown
 
 
-class _Weaker(Exception):
-    """In strict mode, :func:`_redacted` would give an older pass set's output (#333)."""
+def _redacted(text: str, *, max_length: int, keep_marks: bool) -> str:
+    """:func:`redact` with the held values' forms of now (#134)."""
+    return _outputs(text, max_length=max_length, keep_marks=keep_marks)[0]
 
 
-def _redacted(text: str, *, max_length: int, keep_marks: bool, strict: bool = False) -> str:
-    """:func:`redact` with the held values' forms of now (#134). With ``strict``, where it would
-    give an older pass set's output, it raises :class:`_Weaker` instead (#333)."""
+def _outputs(text: str, *, max_length: int, keep_marks: bool) -> tuple[str, tuple[str, ...], bool]:
+    """What :func:`redact` gives for ``text``, every output the passes gave on the way, and
+    whether it gives an older pass set's output where a fix since masks more (#333). The outputs
+    are the one given first, then each other that differs, which can hide what it does not."""
     text = _prepared(text, max_length)
     # f2c9936's output for the same text is the bound for every text: where an output shows a
     # word, or a character, more often than that one (see shows_more), that one is given (#212).
     # The fixes since (#134, #284, #285, #288) mask more, but a value read further can take in the
     # start of what a later pass masked whole.
     before, plain = _redact_both(text, keep_marks=keep_marks)
+    given, weaker = plain, False
     if plain is not before and plain != before and shows_more(plain, before):
-        if strict:
-            raise _Weaker
-        plain = before
+        given, weaker = before, True
     # Text with no held value's mark, here or from a kind's step before, ends here; the passes
     # added for the mark run only where there is one, or was one (see marked) (#212).
     if HELD_MARK not in text and not _MARKED.get():
-        return plain
+        return given, _distinct(given, before, plain), weaker
     # The mark lets the passes read a run whole, which masks more, but it can also carry a key or
     # a value past the limit of a pattern that masked it then: where this output shows more than
     # the one above, that one is given, so this one shows no more than f2c9936's either (#212).
     found = _redact_marked(text, keep_marks=keep_marks)
-    if shows_more(found, plain):
-        if strict:
-            raise _Weaker
-        return plain
-    return found
+    if shows_more(found, given):
+        return given, _distinct(given, before, plain, found), True
+    return found, _distinct(found, before, plain), weaker
+
+
+def _distinct(given: str, *others: str) -> tuple[str, ...]:
+    return (given, *dict.fromkeys(other for other in others if other != given))
 
 
 def redact_strict(text: str) -> str | None:
     """:func:`redact`'s shape passes for text the shared masker marked (see
     :mod:`mcparr.safety.masker`), each value it found already replaced by the held value's mark,
     which they turn into the marker last. None where :func:`redact` would give the output of an
-    older set of passes, which can show what a fix since masks (#333): the caller masks the whole
-    text instead. Held values are not looked for again, so none is found inside a mark."""
+    older set of passes, which can show what a fix since masks (#333): the caller masks the words
+    the outputs disagree on instead (see :func:`redact_strict_outputs`). Held values are not
+    looked for again, so none is found inside a mark."""
+    given, _, weaker = _strict_outputs(text)
+    return None if weaker else given
+
+
+def redact_strict_outputs(text: str) -> tuple[tuple[str, ...], bool]:
+    """Every output the shape passes gave for the text :func:`redact_strict` is given: the one
+    :func:`redact` gives first, then each other that differs, f2c9936's among them; and whether
+    :func:`redact_strict` gives None. A caller can then mask what they disagree on, and show
+    nothing that any of them hides (#333)."""
+    _, outputs, weaker = _strict_outputs(text)
+    return outputs, weaker
+
+
+def _strict_outputs(text: str) -> tuple[str, tuple[str, ...], bool]:
     token = _HELD.set(None)
     try:
-        return _redacted(text, max_length=DEFAULT_MAX_LENGTH, keep_marks=False, strict=True)
-    except _Weaker:
-        return None
+        return _outputs(text, max_length=DEFAULT_MAX_LENGTH, keep_marks=False)
     finally:
         _HELD.reset(token)
 

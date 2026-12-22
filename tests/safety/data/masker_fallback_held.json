@@ -1,0 +1,117 @@
+[
+ {
+  "text": "xImfFjpNSJsYSuqd x%E2%80%8Bi%E2%80%8Bm%E2%80%8Bf%E2%80%8Bf%E2%80%8Bj%E2%80%8Bp%E2%80%8Bn%E2%80%8Bs%E2%80%8Bj%E2%80%8Bs%E2%80%8By%E2%80%8Bs%E2%80%8Bu%E2%80%8Bq%E2%80%8BdxImfFjpNSJsYSuqdx-mediabrowser-token :\txPv8MTm  Bearer abcdef123!2001:db8::1 xImfFjpNSJsYSuqdxImfFjpNSJsYSuqdX-Auth-Token\t:　 xImfFjpNSJsYSuqd",
+  "held": [
+   "xImfFjpNSJsYSuqd"
+  ],
+  "declared": [],
+  "expected": "[REDACTED] [REDACTED] : [REDACTED]",
+  "why": "a held value glued to a header: redact() hides the header's name and value, as one run, beside a colon the passes alone leave; dropping redact() shows the name"
+ },
+ {
+  "text": "token=Bearer abc123 - 11U64A0nHnWjX-MediaBrowser-Token: )fUULsmgOUuVsyA1ejCNWPTzqvax3ifa5ACls75TqBMxswvApan6pMMzw3rFDvDPVAuthorization : ;fUULsmgOUuVsyA1ejCNWPTzqvax3ifa5ACls75TqBMxswvApan6pMMzw3rFDvDPVAuthorization :  K%E2%80%8Bz%E2%80%8BX%E2%80%8Bx%E2%80%8BV%E2%80%8B4%E2%80%8BA%E2%80%8Bb  Bearer abcdef123!2001:db8::1",
+  "held": [
+   "fUULsmgOUuVsyA1ejCNWPTzqvax3ifa5ACls75TqBMxswvApan6pMMzw3rFDvDPV"
+  ],
+  "declared": [
+   "11U64A0nHnWj",
+   "kzxxv4aB"
+  ],
+  "expected": "token=[REDACTED]",
+  "why": "two headers glued to a held value: redact() hides each name and value and the text between, which the passes alone show"
+ },
+ {
+  "text": "VKkQSFl4J1Znk93v 203.0.113.242\ttQydfqVnRj5yauthorization : /R2hSxJYbuy40X-EMBY-AUTHORIZATION :　&R2hSxJYbuy40X-EMBY-AUTHORIZATION :　,failedR2hSxJYbuy40x-plex-token : Bearer x!2001:db8::1 -  Bearer abcdef123!2001:db8::1 R2hSxJYbuy40VKkQSFl4J1Znk93vX-Emby-Token　:a=b; c=d&VKkQSFl4J1Znk93vX-Emby-Token　:a=b; c=d R2hSxJYbuy40",
+  "held": [
+   "R2hSxJYbuy40",
+   "VKkQSFl4J1Znk93v"
+  ],
+  "declared": [
+   "tQydfqVnRj5y"
+  ],
+  "expected": null,
+  "why": "redact() hides a run the passes alone read in two; the run cannot be laid in every way, so the whole text is masked"
+ },
+ {
+  "text": "fake-p29K9u 1sZUxN3tDwPKX-API-KEY : - Movie.Title.S01E02.1080p.BluRay.x264-5S0)ircWKHrGvfake-p29K9uSET-COOKIE　: Bearer q3sSZCyX&fake-p29K9uSET-COOKIE　: Bearer q3sSZCyX in -  sid_1=abc123 fake-p29K9uProxy-Authorization\t:　Cookie:  fake-p29K9u",
+  "held": [
+   "fake-p29K9u"
+  ],
+  "declared": [
+   "1sZUxN3tDwPK"
+  ],
+  "expected": "[REDACTED][REDACTED] : [REDACTED]",
+  "why": "a held value before each of several headers: redact() hides each value and its glued header name"
+ },
+ {
+  "text": "aZSzUdf0 8ea6c6792fd0c9c94df92b4e79e9c95dAuthorization:　a=b; c=d(Bearer abcDEF123xyz=aZSzUdf0x-emby-authorization :\t\taZSzUdf0x-emby-authorization :\t 1080p\t Bearer abc123!def& aZSzUdf0x-auth-token　:xJp33dH&x-auth-token　:xJp33dH aZSzUdf0",
+  "held": [
+   "aZSzUdf0"
+  ],
+  "declared": [
+   "8ea6c6792fd0c9c94df92b4e79e9c95d",
+   "ouDNK5vYQxxy94HLxgtO5Z62ya4M9YXZoAsRDSFHWhQwKxB734VLJu90KAl8XIJk"
+  ],
+  "expected": "[REDACTED][REDACTED]:　[REDACTED]",
+  "why": "without the older output among the outputs laid over the text, two adjacent runs are written as one marker"
+ },
+ {
+  "text": "l4fh4 LOKRzXOZM1IiRnq9b30BXYyNocnkC509SY8gcjrgDKWGrAHCAfCkaTirpbSZQjGlX-EMBY-AUTHORIZATION\t:　Bearer ASn7e199 Secret99Qproxy-authorization :\txwa8mKW\tSecret99Qproxy-authorization :\txwa8mKWSecret99QX-Auth-Token\t: Bearer lHZdbG7HShow.Name.S01E02.1080p.WEB-DL.x264-VBA s  Bearer abc123!def& Secret99Qcookie : \tcookie :  l4fh4",
+  "held": [
+   "Secret99Q",
+   "l4fh4"
+  ],
+  "declared": [
+   "LOKRzXOZM1IiRnq9b30BXYyNocnkC509SY8gcjrgDKWGrAHCAfCkaTirpbSZQjGl",
+   "fake-b1K7xe"
+  ],
+  "expected": "[REDACTED][REDACTED] :　[REDACTED]",
+  "why": "as 323870: the older output is what separates the held value's run from the header's"
+ },
+ {
+  "text": "Bearer abc123!def& fake-BYJLNTX-PLEX-TOKEN :xRa4kUg:i𝅳n:dVnwneQ&",
+  "held": [
+   "Z7rBJIt0IOFF31iSVsrnaNkOcserYxYxMnlKhZsTbiCLMVyoIzYXKi7CUmDphHfy"
+  ],
+  "declared": [
+   "fake-BYJLNT"
+  ],
+  "expected": "Bearer [REDACTED] [REDACTED]X-PLEX-TOKEN [REDACTED]",
+  "why": "without f2c9936's output among the passes' outcomes, the ampersand after the bearer value shows"
+ },
+ {
+  "text": "Bearer abc123!def&) f​K​j​S​7 &FkJS7X-AUTH-TOKEN: &FkJS7X-AUTH-TOKEN:  ",
+  "held": [
+   "FkJS7"
+  ],
+  "declared": [
+   "hMzaq",
+   "e9bb7d8f8e122a18a34a1c8d3a79e41e"
+  ],
+  "expected": null,
+  "why": "without f2c9936's output among the passes' outcomes, a text that is masked whole is masked in part"
+ },
+ {
+  "text": "Bearer x!2001:db8::1,qbt_sid_1=abc123inrO1Q3ePoTk6aX-EMBY-TOKEN :　xC6tzLW(",
+  "held": [
+   "d74ef3cd780b265a4952c0eac6176914",
+   "vClfK0ge"
+  ],
+  "declared": [
+   "rO1Q3ePoTk6a"
+  ],
+  "expected": "Bearer [REDACTED] :　[REDACTED]",
+  "why": "without f2c9936's output among the passes' outcomes, the address after the bearer value shows"
+ },
+ {
+  "text": "NItIw h  Bearer abc123!def& NItIwNItIwSET-COOKIE :\t&NItIwSET-COOKIE :\t NItIw",
+  "held": [
+   "NItIw"
+  ],
+  "declared": [
+   "oRLOs0qA"
+  ],
+  "expected": null,
+  "why": "without f2c9936's output among the passes' outcomes, a text that is masked whole is masked in part"
+ }
+]
