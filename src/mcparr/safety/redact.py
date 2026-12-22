@@ -1580,6 +1580,26 @@ def _redacted(text: str, *, max_length: int, keep_marks: bool) -> str:
 
 
 def _outputs(text: str, *, max_length: int, keep_marks: bool) -> tuple[str, tuple[str, ...], bool]:
+    """:func:`_outputs_before_step`, each output with the last step (see :func:`_last_step`), once
+    the held values are markers: not for ``keep_marks``, which is given to a kind to read and
+    then comes here again. Where it gives an older output (``weaker``), the outputs without the
+    step follow the others."""
+    given, outputs, weaker = _outputs_before_step(
+        text, max_length=max_length, keep_marks=keep_marks
+    )
+    if keep_marks or not _LAST_STEP.get():
+        return given, outputs, weaker
+    stepped = tuple(dict.fromkeys(_last_step(each) for each in outputs))
+    if weaker:
+        # The masker lays every output over the text and hides what any of them hides: with the
+        # outputs the step has not touched too, it hides what it hid before the step.
+        stepped = tuple(dict.fromkeys((*stepped, *outputs)))
+    return stepped[0], stepped, weaker
+
+
+def _outputs_before_step(
+    text: str, *, max_length: int, keep_marks: bool
+) -> tuple[str, tuple[str, ...], bool]:
     """What :func:`redact` gives for ``text``, every output the passes gave on the way, and
     whether it gives an older pass set's output where a fix since masks more (#333). The outputs
     are the one given first, then each other that differs, which can hide what it does not."""
@@ -1603,6 +1623,107 @@ def _outputs(text: str, *, max_length: int, keep_marks: bool) -> tuple[str, tupl
     if shows_more(found, given):
         return given, _distinct(given, before, plain, found), True
     return found, _distinct(found, before, plain), weaker
+
+
+# The last step (#357, #364): over what the passes above give, which it only ever takes shown text
+# out of, for a marker, or widens a marker, so it shows no character that they hide. It reads the
+# output, in which a marker has taken the place of what it hid.
+_MARK: Final = r"\[REDACTED(?:-(?:IP|EMAIL|HOST))?\]"
+_NEXT_PARAMETER: Final = (
+    r"&(?!(?:Bearer |Basic |Authorization)|[^\s&=;,\"'#]{1,128}(?:=|%3[Dd])"
+    r"|(?:amp|lt|gt|quot|apos|nbsp|#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6});)"
+)
+# After a secret's name and the marker for its value, what follows an ``&`` that starts no next
+# parameter and no HTML reference is more of the value (``password=Tr0ub4dor&3xyz``) (#364).
+_AMPERSAND_AFTER: Final = re.compile(r"\[REDACTED\](?=&)|(?=&)")
+_SEP_BEFORE: Final = re.compile(r"(?:[=:]|%3[DdAa])\s{0,8}\Z")
+_NAME_FULL: Final = re.compile(rf"(?i)[{_NAME_CHARS}]{{0,64}}(?:{_CREDENTIAL_SUFFIXES_WIDE})")
+_NAME_SET: Final = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-")
+_VALUE_TAIL: Final = re.compile(
+    rf"(?i)(?:{_NEXT_PARAMETER}(?:{_MARK}|[^\s&;,\"'#%]|%(?!26|3[Bb]))*)+"
+)
+_SEP_REACH: Final = 20  # what a separator and its white space take, at most
+_NAME_REACH: Final = 140  # more than a name of 64 characters and its suffix can take
+# A password is what is between the ``:`` of a login and the marker for the address that followed
+# it, which masked the part of it an address's local part may hold (``user:hunter2x![...]``) (#357).
+_LOGIN_CHAR: Final = r"[^\s\"'`@:,;&=|<>()\[\]{}]"
+# Where a login's password starts, kept as it is: after the ``:`` (not of a package URL, and not
+# a path or an address and a path), or after the marker for an address that its name ended in.
+_LOGIN_START: Final = r"((?<!pkg):(?![/\\]|[0-9A-Fa-f.]{1,16}/)|\[REDACTED-IP\](?![/\\]))"
+_BEFORE_ADDRESS: Final = re.compile(
+    rf"{_LOGIN_START}(?:{_LOGIN_CHAR}|{_MARK}){{0,256}}\[REDACTED-EMAIL\]"
+)
+# ``localhost``, or one word with a port of 1 to 5 digits, which no pass reads as an address: the
+# password before it is masked with it, and the port stays. Not the name of a hash before a port.
+_BEFORE_WORD_HOST: Final = re.compile(
+    rf"{_LOGIN_START}(?:{_LOGIN_CHAR}|{_MARK}){{1,256}}{_AT}"
+    r"(?:(?i:localhost)(?![A-Za-z0-9_-]|\.[A-Za-z0-9])"
+    r"|(?!(?i:sha-?\d|md\d|blake))(?=[0-9_-]{0,62}[A-Za-z])[A-Za-z0-9][A-Za-z0-9_-]{0,62}"
+    r"(?=:\d{1,5}(?![A-Za-z0-9])))"
+)
+# A password that ends in a mark an address's local part cannot hold (``user:hunter2x!@host``) has
+# no local part for the passes above: they read no address, and show it, and the host. The host is a
+# name with a dot that ends in a letter, or what they masked an address or a held host as.
+_BEFORE_HOST: Final = re.compile(
+    rf"{_LOGIN_START}(?:{_LOGIN_CHAR}|{_MARK}){{0,255}}"
+    r"[^A-Za-z0-9._%+\-\s\"'`@:,;&=|<>()\[\]{}]"
+    rf"{_AT}(?:\[?\[REDACTED(?:-IP)?\]\]?"
+    r"|(?:[A-Za-z0-9-]{1,63}\.){1,8}(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9-]{1,63}"
+    r"(?![A-Za-z0-9_@-]|%40|\.[A-Za-z0-9-]))"
+)
+_LAST_STEP: Final[ContextVar[bool]] = ContextVar("mcparr_last_step", default=True)
+
+
+def _is_secret_name_before(text: str, pos: int) -> bool:
+    """Whether a secret's name and its separator end at ``pos``."""
+    head = text[max(0, pos - _SEP_REACH) : pos]
+    if (sep := _SEP_BEFORE.search(head)) is None:
+        return False
+    end = pos - len(head) + sep.start()
+    start = end
+    while start > 0 and text[start - 1].isspace() and end - start < 8:
+        start -= 1
+    end = start
+    while start > 0 and text[start - 1] in _NAME_SET and end - start <= _NAME_REACH:
+        start -= 1
+    return _NAME_FULL.fullmatch(text, start, end) is not None
+
+
+def _widened(text: str) -> str:
+    """``text`` where each secret's marker, or the place of a value of nothing, that an ``&``
+    follows, takes in what the value goes on with (see ``_NEXT_PARAMETER``)."""
+    parts: list[str] = []
+    done = 0
+    for hit in _AMPERSAND_AFTER.finditer(text):
+        if hit.start() < done or not _is_secret_name_before(text, hit.start()):
+            continue
+        if (tail := _VALUE_TAIL.match(text, hit.end())) is None:
+            continue
+        parts += [text[done : hit.start()], REDACTED]
+        done = tail.end()
+    return "".join(parts) + text[done:] if parts else text
+
+
+def _login(match: re.Match[str]) -> str:
+    # What starts the password stays, and the password is the marker.
+    return match.group(1) + REDACTED_EMAIL
+
+
+def _last_step(text: str) -> str:
+    """``text`` with the last step: where a secret's value goes on after an ``&`` the marker
+    stops at, the marker takes it in; and a password before the marker for an address, or before
+    ``localhost`` or one word with a port, is in the marker. A notice of a cut at the end is
+    never taken in."""
+    body = text.removesuffix(TRUNCATED)
+    notice = text[len(body) :]
+    if "&" in body:
+        body = _widened(body)
+    if REDACTED_EMAIL in body:
+        body = _BEFORE_ADDRESS.sub(_login, body)
+    if "@" in body or "%40" in body:
+        body = _BEFORE_HOST.sub(_login, body)
+        body = _BEFORE_WORD_HOST.sub(_login, body)
+    return body + notice
 
 
 def _distinct(given: str, *others: str) -> tuple[str, ...]:

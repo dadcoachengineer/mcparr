@@ -1,0 +1,150 @@
+"""Each rule of the last step (``redact._last_step``), one case or more, so that a break of the rule
+changes a result (#357, #364).
+
+The step runs over the output of the passes before it. Where a rule keeps text as the passes
+gave it, the case says so. All values are fake; addresses are documentation ones.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from mcparr.safety import redact as redactor
+from mcparr.safety.redact import TRUNCATED, redact
+
+R = "[REDACTED]"
+E = "[REDACTED-EMAIL]"
+
+
+@pytest.mark.parametrize(
+    ("value", "now"),
+    [
+        # A value with an "&" is masked whole, and so is one of nothing before an "&".
+        ("password=a&b", f"password={R}"),
+        ("password=abc&flag", f"password={R}"),
+        ("password=&x", f"password={R}"),
+        ("password = a&b", f"password = {R}"),
+        ("password%3Da&b", f"password%3D{R}"),
+        ("password" + " " * 8 + "=" + " " * 8 + "a&b", "password" + " " * 8 + "=" + " " * 8 + R),
+        ("password=a&b password=c&d", f"password={R} password={R}"),
+        # A secret's name of at most 64 characters before the credential word.
+        ("x" * 60 + "password=a&b", "x" * 60 + f"password={R}"),
+        ("x" * 80 + "password=a&b", "x" * 80 + "password=a&b"),
+        ("x" * 60 + "password=&b", f"{'x' * 60}password={R}"),
+        ("x" * 80 + "password=&b", "x" * 80 + "password=&b"),
+        ("x" * 200 + "password=&b", "x" * 200 + "password=&b"),
+        # More white space than a separator takes is as the passes give it.
+        ("password" + " " * 9 + "=a&b", "password" + " " * 9 + "=a&b"),
+        # An "&" that starts a next parameter, an HTML reference, a header or an encoded mark.
+        ("password=abc&user=x", f"password={R}&user=x"),
+        ("password=abc&amp;user=x", f"password={R}&amp;user=x"),
+        ("password=a&Bearer x", f"password={R}&Bearer x"),
+        ("password=a&Authorization: x", f"password={R}&Authorization: {R}"),
+        ("password=a&b%26tail", f"password={R}%26tail"),
+        ("password=a&b%3Btail", f"password={R}%3Btail"),
+        # A next parameter's name of 128 characters is one, and of 129 is not.
+        ("password=a&" + "n" * 128 + "=1", f"password={R}&" + "n" * 128 + "=1"),
+        ("password=a&" + "n" * 129 + "=1", f"password={R}"),
+        # Not a name of a secret.
+        ("sid_8080=a&b", "sid_8080=a&b"),
+        ("a=1 && b=2", "a=1 && b=2"),
+    ],
+)
+def test_a_value_with_an_ampersand(value: str, now: str) -> None:
+    assert redact(value) == now
+
+
+def test_a_notice_of_a_cut_is_not_part_of_a_value() -> None:
+    cut = redact("password=a&b" + "x" * 300, max_length=20)
+    assert cut == f"password={R}{TRUNCATED}"
+    assert redactor._last_step(f"password={R}&{TRUNCATED}") == f"password={R}{TRUNCATED}"
+
+
+@pytest.mark.parametrize(
+    ("value", "now"),
+    [
+        ("user:p!w@192.0.2.1", f"user:{E}"),
+        ("user:p!w@2001:db8::1", f"user:{E}"),
+        ("user:p!@h.example.com", f"user:{E}"),
+        ("user:p!@1.2.3.4", f"user:{E}"),
+        ("user:p!@h.example.com.", f"user:{E}."),
+        ("user:" + "a!" * 128 + "@h.example.com", f"user:{E}"),
+        # A path, an address and a path, a package URL: as the passes give them.
+        ("user:/pw@h.example.com", f"user:/{E}"),
+        ("user:cafe/pw@h.example.com", f"user:cafe/{E}"),
+        ("pkg:npm/foo@1.0.0", f"pkg:npm/{E}"),
+        # A name read as an address, and a password after it, which the marker takes in.
+        ("abc::ab!x@db.example.com", f"[REDACTED-IP]{E}"),
+        ("abc::/x@db.example.com", f"[REDACTED-IP]/{E}"),
+        # What follows a mark and an "@" that is no host: as the passes give it.
+        ("user:p!@h.example.com@x", "user:p!@h.example.com@x"),
+        ("user:p!@h.example.com%40x", "user:p!@h.example.com%40x"),
+        ("user:p!@h.example.1", "user:p!@h.example.1"),
+        # A marker written in the input is taken in with the password before it.
+        ("x:hello![REDACTED-EMAIL]", f"x:{E}"),
+    ],
+)
+def test_a_password_before_a_host(value: str, now: str) -> None:
+    assert redact(value) == now
+
+
+@pytest.mark.parametrize(
+    ("value", "now"),
+    [
+        ("user:hunter2x@localhost", f"user:{E}"),
+        ("user:hunter2x@localhost.example.com", f"user:{E}"),
+        ("user:pw@db1:12345", f"user:{E}:12345"),
+        ("user:pw@a-1:5432", f"user:{E}:5432"),
+        ("user:hunter2x@" + "a-b" * 21 + ":5432", f"user:{E}:5432"),
+        # No word host: a longer name, a name of a hash, a port of 6 digits or one with letters, a
+        # name of digits only.
+        ("user:hunter2x@localhostx", "user:hunter2x@localhostx"),
+        ("user:pw@sha256:0123", "user:pw@sha256:0123"),
+        ("user:pw@md5:0123", "user:pw@md5:0123"),
+        ("user:pw@blake2:12", "user:pw@blake2:12"),
+        ("user:pw@db1:123456", "user:pw@db1:123456"),
+        ("user:pw@db1:12345a", "user:pw@db1:12345a"),
+        ("user:pw@12:5432", "user:pw@12:5432"),
+        ("user:hunter2x@" + "a-b" * 21 + "c:5432", "user:hunter2x@" + "a-b" * 21 + "c:5432"),
+    ],
+)
+def test_a_password_before_localhost_or_one_word_and_a_port(value: str, now: str) -> None:
+    assert redact(value) == now
+
+
+def test_the_outputs_the_step_has_not_touched_follow_those_it_has_where_an_older_one_is_given() -> (
+    None
+):
+    outputs, weaker = redactor.redact_strict_outputs("Bearer abc123!def&")
+    assert weaker
+    assert len(outputs) >= 2
+
+
+def test_a_hit_inside_what_an_earlier_one_took_in_is_not_read_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # No text found has a name before a marker inside a value that is taken in (a next parameter
+    # ends that value), so a stand-in says there is one: the second marker must not be read.
+    monkeypatch.setattr(redactor, "_is_secret_name_before", lambda text, pos: True)
+    assert redactor._widened(f"password={R}&b{R}&c") == f"password={R}"
+
+
+@pytest.mark.parametrize(
+    ("value", "now"),
+    [
+        # Each kind of marker the passes write may stand inside a password and inside a value.
+        (f"user:p[REDACTED]x{E}", f"user:{E}"),
+        (f"user:p[REDACTED-IP]x{E}", f"user:{E}"),
+        (f"user:p[REDACTED-EMAIL]x{E}", f"user:{E}"),
+        (f"user:p[REDACTED-HOST]x{E}", f"user:{E}"),
+        (f"password={R}&b[REDACTED-IP]c[REDACTED-HOST]d", f"password={R}"),
+        # Not one of the markers: the password stops at its brackets, as at any other.
+        (f"user:p[REDACTED-OTHER]x{E}", f"user:p[REDACTED-OTHER]x{E}"),
+    ],
+)
+def test_a_marker_stands_in_a_password_or_a_value(value: str, now: str) -> None:
+    assert redactor._last_step(value) == now
+
+
+def test_a_kind_that_reads_the_marks_is_given_the_text_before_the_step() -> None:
+    assert redact("password=a&b", keep_marks=True) == f"password={R}&b"

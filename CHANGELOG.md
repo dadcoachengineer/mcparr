@@ -5,6 +5,29 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A schemeless password with punctuation, a one-word host, or an `&` in a secret is masked
+  whole:** `user:hunter2x!tail@192.0.2.1` showed the password up to its last `!`,
+  `user:hunter2x@localhost` and `app:hunter2x@postgres:5432` (how Docker names a service) showed
+  it whole, and `password=a&b` and `?token=fake&pass0000&page=2` showed what follows the `&`.
+  Now each is `[REDACTED]` or `[REDACTED-EMAIL]`: the name before the colon and a port stay.
+  This is one last step over the output of the passes that ran before it. It only replaces text
+  by a marker, or widens a marker, so it shows no character that those passes hide.
+  - A secret's value ends only where a next parameter starts (a name and `=`, as in `&page=2`),
+    at an HTML reference such as `&amp;`, or at the marks that ended it before. A harmless ending
+    with no `=` (`&flag`) is hidden with the value. A password that holds `&`, letters and `=`
+    in a row (`a&b=c`) can't be told from a next parameter, and is masked as far as the `&`.
+  - A password may hold any mark except white space, quotes, a backtick, `@` and these:
+    `: , ; & = | < > ( ) [ ] { }`. It does not start with `/` or `\`, or with hex digits and
+    dots and then `/`. A package URL (`pkg:npm/foo@1.0.0`), an image reference
+    (`@sha256:0123`) and `word:word@word` with no port read as before. The host is a name with a
+    dot, an IPv4 or IPv6 address, `localhost`, or one word with a letter in it and a port of 1
+    to 5 digits (`user:hunter2x@nas`, with no port, still shows).
+  - A `[REDACTED]` or `[REDACTED-EMAIL]` that stands in the input is read as one the passes
+    wrote, so a login or a value before it may be hidden with it.
+  - Cost, measured on 256 KB: 1.02 times the time of the passes before it for log text, 1.14 times
+    for text dense with `&` and `@`, and linear in the length.
+  ([#357](https://github.com/dadcoachengineer/mcparr/issues/357),
+  [#364](https://github.com/dadcoachengineer/mcparr/issues/364)).
 - **A session cookie or a bearer token in an error no longer hides the whole text:** in an Uptime
   Kuma monitor name or a torrent name, a text with a cookie such as `sid_1=abc123`, or a bearer
   value glued to an address, was hidden whole. Now only the words that carry it are `[REDACTED]`
