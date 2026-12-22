@@ -3863,6 +3863,300 @@
    "problem.message",
    300,
    "ab"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Example Film"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "The Fifth"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Example Saga"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Show Name (2019)"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR10.HEVC.Atmos-GROUP"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "[SubsPlease] Anime Title - 07 (1080p) [8C2A12F0].mkv"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Film.Titre.2018.FRENCH.1080p.WEB.H264-GRP"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Фильм (2015)"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "映画タイトル (2020)"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Pélicula Título"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Movies: The Movie"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "The Plex Files"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Plex Media Server: A History"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Admin of the Dead"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Dashboard Confessional: MTV Unplugged"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Alice in Wonderland (2010)"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Alice"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Best Movies of 2020"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "movies"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Movies"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "plex"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Example's Living Room"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Season 2"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Specials"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Episode 12: The One With the Token"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Password Required"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Movie\nSecond line of a title"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Movie Title"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "  Padded Title  "
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show "
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Title with a url https://example.com/watch?v=abc and more"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Title from 192.0.2.44"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Title ip 2001:db8::7"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Contact ops@example.org for this one"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Title [REDACTED] literal"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Title fakePlexToken0000abcd leaked"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Title FAKEPLEXTOKEN0000ABCD leaked"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Title fake%2Dtautulli%2Dkey%2D0000 encoded"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Title fake-seerr-key-0000 and fake-password-0000"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Title with token=abc123def456 in it"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Title X-Plex-Token=fakePlexToken0000abcd in it"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Title X-Plex-Token:fakePlexToken0000abcd"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Title X-Plex-Token: fakePlexToken0000abcd"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Title Authorization:Bearer fake-bearer-0000"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Title apikey:fake-seerr-key-0000"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Title /mnt/nas/movies/Example Film (2020)/Example Film (2020).mkv"
+  ],
+  [
+   "seerr",
+   "title",
+   300,
+   "Title in D:\\Media\\Movies\\Example Film"
+  ],
+  [
+   "kometa",
+   "problem.message",
+   300,
+   "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: Bearer fake-token-0000"
   ]
  ],
  "outputs": {
@@ -4503,7 +4797,56 @@
    "<<untrusted:kometa.problem.message>>Plex Error: fake%2Dpassword%2D0000 refused<</>>",
    "<<untrusted:kometa.problem.message>>Plex Error: movies library is empty<</>>",
    "<<untrusted:kometa.problem.message>>Plex Error: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…[truncated]<</>>",
-   "<<untrusted:kometa.problem.message>>ab<</>>"
+   "<<untrusted:kometa.problem.message>>ab<</>>",
+   "<<untrusted:seerr.title>>Example Film<</>>",
+   "<<untrusted:seerr.title>>The Fifth<</>>",
+   "<<untrusted:seerr.title>>Example Saga<</>>",
+   "<<untrusted:seerr.title>>Show Name (2019)<</>>",
+   "<<untrusted:seerr.title>>Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR10.HEVC.Atmos-GROUP<</>>",
+   "<<untrusted:seerr.title>>Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP<</>>",
+   "<<untrusted:seerr.title>>[SubsPlease] Anime Title - 07 (1080p) [8C2A12F0].mkv<</>>",
+   "<<untrusted:seerr.title>>Film.Titre.2018.FRENCH.1080p.WEB.H264-GRP<</>>",
+   "<<untrusted:seerr.title>>Фильм (2015)<</>>",
+   "<<untrusted:seerr.title>>映画タイトル (2020)<</>>",
+   "<<untrusted:seerr.title>>Pélicula Título<</>>",
+   "<<untrusted:seerr.title>>Movies: The Movie<</>>",
+   "<<untrusted:seerr.title>>The Plex Files<</>>",
+   "<<untrusted:seerr.title>>Plex Media Server: A History<</>>",
+   "<<untrusted:seerr.title>>Admin of the Dead<</>>",
+   "<<untrusted:seerr.title>>Dashboard Confessional: MTV Unplugged<</>>",
+   "<<untrusted:seerr.title>>Alice in Wonderland (2010)<</>>",
+   "<<untrusted:seerr.title>>Alice<</>>",
+   "<<untrusted:seerr.title>>Best Movies of 2020<</>>",
+   "<<untrusted:seerr.title>>movies<</>>",
+   "<<untrusted:seerr.title>>Movies<</>>",
+   "<<untrusted:seerr.title>>plex<</>>",
+   "<<untrusted:seerr.title>>Example's Living Room<</>>",
+   "<<untrusted:seerr.title>>Season 2<</>>",
+   "<<untrusted:seerr.title>>Specials<</>>",
+   "<<untrusted:seerr.title>>Episode 12: The One With the Token<</>>",
+   "<<untrusted:seerr.title>>Password Required<</>>",
+   "<<untrusted:seerr.title>>Movie Second line of a title<</>>",
+   "<<untrusted:seerr.title>>Movie Title<</>>",
+   "<<untrusted:seerr.title>>  Padded Title  <</>>",
+   "<<untrusted:seerr.title>>Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show …[truncated]<</>>",
+   "<<untrusted:seerr.title>>Title with a url https://example.com/watch?v=abc and more<</>>",
+   "<<untrusted:seerr.title>>Title from [REDACTED-IP]<</>>",
+   "<<untrusted:seerr.title>>Title ip [REDACTED-IP]<</>>",
+   "<<untrusted:seerr.title>>Contact [REDACTED-EMAIL] for this one<</>>",
+   "<<untrusted:seerr.title>>Title [REDACTED] literal<</>>",
+   "<<untrusted:seerr.title>>Title fakePlexToken0000abcd leaked<</>>",
+   "<<untrusted:seerr.title>>Title FAKEPLEXTOKEN0000ABCD leaked<</>>",
+   "<<untrusted:seerr.title>>Title fake%2Dtautulli%2Dkey%2D0000 encoded<</>>",
+   "<<untrusted:seerr.title>>Title fake-seerr-key-0000 and fake-password-0000<</>>",
+   "<<untrusted:seerr.title>>Title with token=[REDACTED] in it<</>>",
+   "<<untrusted:seerr.title>>Title X-Plex-Token=[REDACTED] in it<</>>",
+   "<<untrusted:seerr.title>>Title X-Plex-Token: [REDACTED]<</>>",
+   "<<untrusted:seerr.title>>Title X-Plex-Token: [REDACTED]<</>>",
+   "<<untrusted:seerr.title>>Title Authorization: [REDACTED]<</>>",
+   "<<untrusted:seerr.title>>Title apikey:[REDACTED]<</>>",
+   "<<untrusted:seerr.title>>Title /mnt/nas/movies/Example Film (2020)/Example Film (2020).mkv<</>>",
+   "<<untrusted:seerr.title>>Title in D:\\Media\\Movies\\Example Film<</>>",
+   "<<untrusted:kometa.problem.message>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>"
   ],
   "keys": [
    "<<untrusted:plex.item.title>>Example Film<</>>",
@@ -5142,7 +5485,56 @@
    "<<untrusted:kometa.problem.message>>Plex Error: fake%2Dpassword%2D0000 refused<</>>",
    "<<untrusted:kometa.problem.message>>Plex Error: movies library is empty<</>>",
    "<<untrusted:kometa.problem.message>>Plex Error: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…[truncated]<</>>",
-   "<<untrusted:kometa.problem.message>>ab<</>>"
+   "<<untrusted:kometa.problem.message>>ab<</>>",
+   "<<untrusted:seerr.title>>Example Film<</>>",
+   "<<untrusted:seerr.title>>The Fifth<</>>",
+   "<<untrusted:seerr.title>>Example Saga<</>>",
+   "<<untrusted:seerr.title>>Show Name (2019)<</>>",
+   "<<untrusted:seerr.title>>Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR10.HEVC.Atmos-GROUP<</>>",
+   "<<untrusted:seerr.title>>Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP<</>>",
+   "<<untrusted:seerr.title>>[SubsPlease] Anime Title - 07 (1080p) [8C2A12F0].mkv<</>>",
+   "<<untrusted:seerr.title>>Film.Titre.2018.FRENCH.1080p.WEB.H264-GRP<</>>",
+   "<<untrusted:seerr.title>>Фильм (2015)<</>>",
+   "<<untrusted:seerr.title>>映画タイトル (2020)<</>>",
+   "<<untrusted:seerr.title>>Pélicula Título<</>>",
+   "<<untrusted:seerr.title>>Movies: The Movie<</>>",
+   "<<untrusted:seerr.title>>The Plex Files<</>>",
+   "<<untrusted:seerr.title>>Plex Media Server: A History<</>>",
+   "<<untrusted:seerr.title>>Admin of the Dead<</>>",
+   "<<untrusted:seerr.title>>Dashboard Confessional: MTV Unplugged<</>>",
+   "<<untrusted:seerr.title>>Alice in Wonderland (2010)<</>>",
+   "<<untrusted:seerr.title>>Alice<</>>",
+   "<<untrusted:seerr.title>>Best Movies of 2020<</>>",
+   "<<untrusted:seerr.title>>movies<</>>",
+   "<<untrusted:seerr.title>>Movies<</>>",
+   "<<untrusted:seerr.title>>plex<</>>",
+   "<<untrusted:seerr.title>>Example's Living Room<</>>",
+   "<<untrusted:seerr.title>>Season 2<</>>",
+   "<<untrusted:seerr.title>>Specials<</>>",
+   "<<untrusted:seerr.title>>Episode 12: The One With the Token<</>>",
+   "<<untrusted:seerr.title>>Password Required<</>>",
+   "<<untrusted:seerr.title>>Movie Second line of a title<</>>",
+   "<<untrusted:seerr.title>>Movie Title<</>>",
+   "<<untrusted:seerr.title>>  Padded Title  <</>>",
+   "<<untrusted:seerr.title>>Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show …[truncated]<</>>",
+   "<<untrusted:seerr.title>>Title with a url https://example.com/watch?v=abc and more<</>>",
+   "<<untrusted:seerr.title>>Title from [REDACTED-IP]<</>>",
+   "<<untrusted:seerr.title>>Title ip [REDACTED-IP]<</>>",
+   "<<untrusted:seerr.title>>Contact [REDACTED-EMAIL] for this one<</>>",
+   "<<untrusted:seerr.title>>Title [REDACTED] literal<</>>",
+   "<<untrusted:seerr.title>>Title [REDACTED] leaked<</>>",
+   "<<untrusted:seerr.title>>Title [REDACTED] leaked<</>>",
+   "<<untrusted:seerr.title>>Title fake%2Dtautulli%2Dkey%2D0000 encoded<</>>",
+   "<<untrusted:seerr.title>>Title [REDACTED] and [REDACTED]<</>>",
+   "<<untrusted:seerr.title>>Title with token=[REDACTED] in it<</>>",
+   "<<untrusted:seerr.title>>Title X-Plex-Token=[REDACTED] in it<</>>",
+   "<<untrusted:seerr.title>>Title X-Plex-Token: [REDACTED]<</>>",
+   "<<untrusted:seerr.title>>Title X-Plex-Token: [REDACTED]<</>>",
+   "<<untrusted:seerr.title>>Title Authorization: [REDACTED]<</>>",
+   "<<untrusted:seerr.title>>Title apikey:[REDACTED]<</>>",
+   "<<untrusted:seerr.title>>Title /mnt/nas/movies/Example Film (2020)/Example Film (2020).mkv<</>>",
+   "<<untrusted:seerr.title>>Title in D:\\Media\\Movies\\Example Film<</>>",
+   "<<untrusted:kometa.problem.message>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>"
   ],
   "short": [
    "<<untrusted:plex.item.title>>Example Film<</>>",
@@ -5781,7 +6173,56 @@
    "<<untrusted:kometa.problem.message>>Plex Error: fake%2Dpassword%2D0000 refused<</>>",
    "<<untrusted:kometa.problem.message>>Plex Error: [REDACTED] library is empty<</>>",
    "<<untrusted:kometa.problem.message>>Plex Error: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…[truncated]<</>>",
-   "<<untrusted:kometa.problem.message>>ab<</>>"
+   "<<untrusted:kometa.problem.message>>ab<</>>",
+   "<<untrusted:seerr.title>>Example Film<</>>",
+   "<<untrusted:seerr.title>>The Fifth<</>>",
+   "<<untrusted:seerr.title>>Example Saga<</>>",
+   "<<untrusted:seerr.title>>Show Name (2019)<</>>",
+   "<<untrusted:seerr.title>>Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR10.HEVC.Atmos-GROUP<</>>",
+   "<<untrusted:seerr.title>>Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP<</>>",
+   "<<untrusted:seerr.title>>[SubsPlease] Anime Title - 07 (1080p) [8C2A12F0].mkv<</>>",
+   "<<untrusted:seerr.title>>Film.Titre.2018.FRENCH.1080p.WEB.H264-GRP<</>>",
+   "<<untrusted:seerr.title>>Фильм (2015)<</>>",
+   "<<untrusted:seerr.title>>映画タイトル (2020)<</>>",
+   "<<untrusted:seerr.title>>Pélicula Título<</>>",
+   "<<untrusted:seerr.title>>Movies: The Movie<</>>",
+   "<<untrusted:seerr.title>>The Plex Files<</>>",
+   "<<untrusted:seerr.title>>Plex Media Server: A History<</>>",
+   "<<untrusted:seerr.title>>Admin of the Dead<</>>",
+   "<<untrusted:seerr.title>>Dashboard Confessional: MTV Unplugged<</>>",
+   "<<untrusted:seerr.title>>Alice in Wonderland (2010)<</>>",
+   "<<untrusted:seerr.title>>Alice<</>>",
+   "<<untrusted:seerr.title>>Best Movies of 2020<</>>",
+   "<<untrusted:seerr.title>>[REDACTED]<</>>",
+   "<<untrusted:seerr.title>>Movies<</>>",
+   "<<untrusted:seerr.title>>[REDACTED]<</>>",
+   "<<untrusted:seerr.title>>Example's Living Room<</>>",
+   "<<untrusted:seerr.title>>Season 2<</>>",
+   "<<untrusted:seerr.title>>Specials<</>>",
+   "<<untrusted:seerr.title>>Episode 12: The One With the Token<</>>",
+   "<<untrusted:seerr.title>>Password Required<</>>",
+   "<<untrusted:seerr.title>>Movie Second line of a title<</>>",
+   "<<untrusted:seerr.title>>Movie Title<</>>",
+   "<<untrusted:seerr.title>>  Padded Title  <</>>",
+   "<<untrusted:seerr.title>>Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show …[truncated]<</>>",
+   "<<untrusted:seerr.title>>Title with a url https://example.com/watch?v=abc and more<</>>",
+   "<<untrusted:seerr.title>>Title from [REDACTED-IP]<</>>",
+   "<<untrusted:seerr.title>>Title ip [REDACTED-IP]<</>>",
+   "<<untrusted:seerr.title>>Contact [REDACTED-EMAIL] for this one<</>>",
+   "<<untrusted:seerr.title>>Title [REDACTED] literal<</>>",
+   "<<untrusted:seerr.title>>Title [REDACTED] leaked<</>>",
+   "<<untrusted:seerr.title>>Title [REDACTED] leaked<</>>",
+   "<<untrusted:seerr.title>>Title fake%2Dtautulli%2Dkey%2D0000 encoded<</>>",
+   "<<untrusted:seerr.title>>Title [REDACTED] and [REDACTED]<</>>",
+   "<<untrusted:seerr.title>>Title with token=[REDACTED] in it<</>>",
+   "<<untrusted:seerr.title>>Title X-Plex-Token=[REDACTED] in it<</>>",
+   "<<untrusted:seerr.title>>Title X-Plex-Token: [REDACTED]<</>>",
+   "<<untrusted:seerr.title>>Title X-Plex-Token: [REDACTED]<</>>",
+   "<<untrusted:seerr.title>>Title Authorization: [REDACTED]<</>>",
+   "<<untrusted:seerr.title>>Title apikey:[REDACTED]<</>>",
+   "<<untrusted:seerr.title>>Title /mnt/nas/[REDACTED]/Example Film (2020)/Example Film (2020).mkv<</>>",
+   "<<untrusted:seerr.title>>Title in D:\\Media\\Movies\\Example Film<</>>",
+   "<<untrusted:kometa.problem.message>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>"
   ],
   "users": [
    "<<untrusted:plex.item.title>>Example Film<</>>",
@@ -6420,7 +6861,56 @@
    "<<untrusted:kometa.problem.message>>Plex Error: fake%2Dpassword%2D0000 refused<</>>",
    "<<untrusted:kometa.problem.message>>Plex Error: [REDACTED] library is empty<</>>",
    "<<untrusted:kometa.problem.message>>Plex Error: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…[truncated]<</>>",
-   "<<untrusted:kometa.problem.message>>ab<</>>"
+   "<<untrusted:kometa.problem.message>>ab<</>>",
+   "<<untrusted:seerr.title>>Example Film<</>>",
+   "<<untrusted:seerr.title>>The Fifth<</>>",
+   "<<untrusted:seerr.title>>Example Saga<</>>",
+   "<<untrusted:seerr.title>>Show Name (2019)<</>>",
+   "<<untrusted:seerr.title>>Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR10.HEVC.Atmos-GROUP<</>>",
+   "<<untrusted:seerr.title>>Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP<</>>",
+   "<<untrusted:seerr.title>>[SubsPlease] Anime Title - 07 (1080p) [8C2A12F0].mkv<</>>",
+   "<<untrusted:seerr.title>>Film.Titre.2018.FRENCH.1080p.WEB.H264-GRP<</>>",
+   "<<untrusted:seerr.title>>Фильм (2015)<</>>",
+   "<<untrusted:seerr.title>>映画タイトル (2020)<</>>",
+   "<<untrusted:seerr.title>>Pélicula Título<</>>",
+   "<<untrusted:seerr.title>>Movies: The Movie<</>>",
+   "<<untrusted:seerr.title>>The Plex Files<</>>",
+   "<<untrusted:seerr.title>>Plex Media Server: A History<</>>",
+   "<<untrusted:seerr.title>>Admin of the Dead<</>>",
+   "<<untrusted:seerr.title>>Dashboard Confessional: MTV Unplugged<</>>",
+   "<<untrusted:seerr.title>>Alice in Wonderland (2010)<</>>",
+   "<<untrusted:seerr.title>>Alice<</>>",
+   "<<untrusted:seerr.title>>Best Movies of 2020<</>>",
+   "<<untrusted:seerr.title>>[REDACTED]<</>>",
+   "<<untrusted:seerr.title>>Movies<</>>",
+   "<<untrusted:seerr.title>>[REDACTED]<</>>",
+   "<<untrusted:seerr.title>>Example's Living Room<</>>",
+   "<<untrusted:seerr.title>>Season 2<</>>",
+   "<<untrusted:seerr.title>>Specials<</>>",
+   "<<untrusted:seerr.title>>Episode 12: The One With the Token<</>>",
+   "<<untrusted:seerr.title>>Password Required<</>>",
+   "<<untrusted:seerr.title>>Movie Second line of a title<</>>",
+   "<<untrusted:seerr.title>>Movie Title<</>>",
+   "<<untrusted:seerr.title>>  Padded Title  <</>>",
+   "<<untrusted:seerr.title>>Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show Show …[truncated]<</>>",
+   "<<untrusted:seerr.title>>Title with a url https://example.com/watch?v=abc and more<</>>",
+   "<<untrusted:seerr.title>>Title from [REDACTED-IP]<</>>",
+   "<<untrusted:seerr.title>>Title ip [REDACTED-IP]<</>>",
+   "<<untrusted:seerr.title>>Contact [REDACTED-EMAIL] for this one<</>>",
+   "<<untrusted:seerr.title>>Title [REDACTED] literal<</>>",
+   "<<untrusted:seerr.title>>Title [REDACTED] leaked<</>>",
+   "<<untrusted:seerr.title>>Title [REDACTED] leaked<</>>",
+   "<<untrusted:seerr.title>>Title fake%2Dtautulli%2Dkey%2D0000 encoded<</>>",
+   "<<untrusted:seerr.title>>Title [REDACTED] and [REDACTED]<</>>",
+   "<<untrusted:seerr.title>>Title with token=[REDACTED] in it<</>>",
+   "<<untrusted:seerr.title>>Title X-Plex-Token=[REDACTED] in it<</>>",
+   "<<untrusted:seerr.title>>Title X-Plex-Token: [REDACTED]<</>>",
+   "<<untrusted:seerr.title>>Title X-Plex-Token: [REDACTED]<</>>",
+   "<<untrusted:seerr.title>>Title Authorization: [REDACTED]<</>>",
+   "<<untrusted:seerr.title>>Title apikey:[REDACTED]<</>>",
+   "<<untrusted:seerr.title>>Title /mnt/nas/[REDACTED]/Example Film (2020)/Example Film (2020).mkv<</>>",
+   "<<untrusted:seerr.title>>Title in D:\\Media\\Movies\\Example Film<</>>",
+   "<<untrusted:kometa.problem.message>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>"
   ]
  }
 }

@@ -1,7 +1,7 @@
 # ruff: noqa: E501  (the table holds texts as the apps write them, one row each)
 """Plex, Tautulli, Seerr, Maintainerr and Kometa on the shared masker (#333, step 3, PR 4).
 
-1. Realistic text is as main (``2871863``) gave it: ``masking_corpus_media`` holds 637 texts a
+1. Realistic text is as main (``2871863``) gave it: ``masking_corpus_media`` holds 686 texts a
    tool of these services passes to ``text()``, under four sets of held values and three hash
    seeds. Each text that now reads otherwise is in a table below with what it reads and why, and
    every difference hides more than main did. The kinds of difference are the ones the working
@@ -25,14 +25,16 @@ from pathlib import Path
 from typing import Any
 
 import masking_corpus_media as corpus
+import masking_coverage
 import pytest
 from kind_harness import FAKE_KEY, call, dumped
 
-from mcparr.kinds import common
-from mcparr.kinds.common import text, unfenced
+from mcparr.kinds import common, kometa, maintainerr, plex, seerr, tautulli
+from mcparr.kinds.common import text, unfenced, word
 from mcparr.safety.fence import TRUNCATION_MARKER
 from mcparr.safety.masker import MARKERS
-from mcparr.safety.redact import holding
+from mcparr.safety.redact import HeldSecrets, holding
+from mcparr.service import clean_result
 from safety.test_masker import encoded
 
 SNAPSHOT = json.loads(corpus.SNAPSHOT.read_text(encoding="utf-8"))
@@ -54,16 +56,34 @@ SPACE = (
     "(#333, PR 3), beside a difference of another kind in the same text"
 )
 MARKER = "the text holds a marker of its own, so the whole text is masked (#333, PR 3)"
+CUT = (
+    "the length limit falls inside a marker: main showed the start of it (`[REDA`), the cut now "
+    "moves back to before it (#333, PR 3); the one change allowed with nothing held"
+)
 type Table = dict[str, tuple[str, tuple[str, ...]]]
 
 # Each text a tool passes to ``text()`` that now reads otherwise than main, under each set of held
 # values: what it reads (inside the fence), and why. A text main shows and the masker hides is
 # here, and one both hide differently; none shows more.
+NOTHING: Table = {
+    "word " * 56 + "Authorization: Bearer fake-token-0000": (
+        "word " * 56 + "Authorization: " + TRUNCATION_MARKER,
+        (CUT,),
+    ),
+}
 KEYS: Table = {
+    "word " * 56 + "Authorization: Bearer fake-token-0000": (
+        "word " * 56 + "Authorization: " + TRUNCATION_MARKER,
+        (CUT,),
+    ),
     "Title fake%2Dtautulli%2Dkey%2D0000 encoded": ("Title [REDACTED] encoded", (ENCODED,)),
     "Plex Error: fake%2Dpassword%2D0000 refused": ("Plex Error: [REDACTED] refused", (ENCODED,)),
 }
 SHORT: Table = {
+    "word " * 56 + "Authorization: Bearer fake-token-0000": (
+        "word " * 56 + "Authorization: " + TRUNCATION_MARKER,
+        (CUT,),
+    ),
     "Movies: The Movie": ("[REDACTED]: The Movie", (CASE,)),
     "The Plex Files": ("The [REDACTED] Files", (CASE,)),
     "Plex Media Server: A History": ("[REDACTED] Media Server: A History", (CASE,)),
@@ -210,6 +230,10 @@ SHORT: Table = {
     "Plex Error: " + "x" * 400: ("[REDACTED] Error: " + "x" * 282 + TRUNCATION_MARKER, (CASE,)),
 }
 USERS: Table = {
+    "word " * 56 + "Authorization: Bearer fake-token-0000": (
+        "word " * 56 + "Authorization: " + TRUNCATION_MARKER,
+        (CUT,),
+    ),
     "Movies: The Movie": ("[REDACTED]: The Movie", (CASE,)),
     "Best Movies of 2020": ("Best [REDACTED] of 2020", (CASE,)),
     "Movies": ("[REDACTED]", (CASE,)),
@@ -252,9 +276,9 @@ USERS: Table = {
     ),
 }
 
-TABLES: dict[str, Table] = {"nothing": {}, "keys": KEYS, "short": SHORT, "users": USERS}
+TABLES: dict[str, Table] = {"nothing": NOTHING, "keys": KEYS, "short": SHORT, "users": USERS}
 # How many of the corpus's lines (an entry is one field's text) differ from main, per set.
-CHANGED = {"nothing": 0, "keys": 7, "short": 183, "users": 73}
+CHANGED = {"nothing": 1, "keys": 9, "short": 194, "users": 79}
 
 
 @pytest.fixture(scope="module")
@@ -304,7 +328,7 @@ def test_the_snapshot_is_main_s() -> None:
     assert SNAPSHOT["scenarios"] == {
         k: [list(v[0]), list(v[1])] for k, v in corpus.SCENARIOS.items()
     }
-    assert len(SNAPSHOT["entries"]) == 637
+    assert len(SNAPSHOT["entries"]) == 686
     assert {e[0] for e in SNAPSHOT["entries"]} == set(SERVICES)
 
 
@@ -333,7 +357,7 @@ def test_each_row_of_the_table_is_used_and_the_changes_are_counted(
 
 
 def test_the_table_lists_the_kinds_and_each_row_has_one() -> None:
-    kinds = {CASE, INSIDE, ENCODED, SPACE, MARKER}
+    kinds = {CASE, INSIDE, ENCODED, SPACE, MARKER, CUT}
     rows = [row for table in TABLES.values() for row in table.values()]
     assert all(row[1] and set(row[1]) <= kinds for row in rows)
     assert {k for row in rows for k in row[1]} == kinds
@@ -352,13 +376,34 @@ def test_every_difference_hides_what_main_hid(
     seeded: dict[str, dict[str, list[str | None]]], scenario: str
 ) -> None:
     got = seeded["0"][scenario]
-    for main, now in zip(SNAPSHOT["outputs"][scenario], got, strict=True):
+    for entry, main, now in zip(
+        SNAPSHOT["entries"], SNAPSHOT["outputs"][scenario], got, strict=True
+    ):
         if main != now:
             before = _LITERAL.sub("", unfenced(main))
             after = _LITERAL.sub("", unfenced(now))
             assert _is_subsequence(after, before), (main, now)
+            if TABLES[scenario][entry[3]][1] == (CUT,):
+                continue  # the cut moved off half a marker: nothing more is hidden
             assert len(_LITERAL.findall(unfenced(now))) >= len(_LITERAL.findall(unfenced(main)))
             assert "[REDACTED" in unfenced(now)
+
+
+def test_nothing_held_changes_only_a_cut_inside_a_marker(
+    seeded: dict[str, dict[str, list[str | None]]],
+) -> None:
+    """The one change allowed with nothing held: a header value the redactor hides, with the
+    length limit inside the marker, which no longer ends in the start of one."""
+    changed = {
+        e[3]
+        for e, a, b in zip(
+            SNAPSHOT["entries"], SNAPSHOT["outputs"]["nothing"], seeded["0"]["nothing"], strict=True
+        )
+        if a != b
+    }
+    assert changed == {corpus._CUT_IN_A_MARKER}
+    assert set(TABLES["nothing"]) == changed
+    assert {k for _, kinds in TABLES["nothing"].values() for k in kinds} == {CUT}
 
 
 def test_a_user_name_keeps_main_s_matching() -> None:
@@ -373,6 +418,90 @@ def test_a_user_name_keeps_main_s_matching() -> None:
             assert now == main, written
             checked += 1
     assert checked > 40
+
+
+MODULES = (plex, tautulli, seerr, maintainerr, kometa)
+CASES = [(e[0], e[1], e[3]) for e in SNAPSHOT["entries"]]
+# Text these services return that goes through neither ``text()`` nor ``message()``, on main too,
+# and is left alone on purpose. Each is a value of a fixed shape, not free text, and the service's
+# last check, ``McpService._run`` (it looks for held values in the whole result and
+# ``clean_result`` removes them, or the result is refused), covers a held value in any of them.
+_WORD = "word(): letters, digits, dash, underscore and space"
+LEFT_ALONE = {
+    "plex type, subtype, scanner, language, container, video_codec, video_resolution": _WORD,
+    "plex state, location": _WORD + ", 20 or 10 at most",
+    "plex agent": "a pattern: letters, digits, dot, underscore and dash",
+    "plex guid": "a pattern: a scheme, then letters, digits and . _ ~ / : ? = & % -",
+    "plex version": "clean_version(): a version number",
+    "tautulli media_type, state, transcode_decision, video_resolution, location, type": _WORD,
+    "tautulli quality_profile": "a pattern: letters, digits, dot and space, 40 at most",
+    "tautulli version": "clean_version(): a version number",
+    "maintainerr library_id, media_server_id": _WORD + ", 64 at most",
+    "maintainerr version": "clean_version(): a version number",
+    "kometa version, newest_version": "clean_version(): a version number",
+}
+
+
+def test_every_text_call_of_the_services_is_in_the_corpus() -> None:
+    """Seerr's titles call ``text(kind, "title", ...)`` with Sonarr's or Radarr's name as the
+    service, which the check can't read: it reads the field, and counts it as Seerr's, whose
+    settings will cover it in step 4."""
+    assert masking_coverage.uncovered(MODULES, CASES) == set()
+    called = {f"{m.KIND}.{f}" for m in MODULES for f in masking_coverage.called_fields(m)}
+    assert called == {f"{s}.{f}" for s, f, _ in CASES}
+    assert "seerr.title" in called
+
+
+def test_the_paths_left_alone_are_not_text_calls() -> None:
+    called = {f"{m.KIND} {f}" for m in MODULES for f in masking_coverage.called_fields(m)}
+    assert not called & set(LEFT_ALONE)
+    assert not {f for k in LEFT_ALONE for f in k.split(" ", 1)[1].split(", ")} & {
+        f.split(".")[-1] for m in MODULES for f in masking_coverage.called_fields(m)
+    }
+
+
+def test_the_last_check_covers_a_held_key_in_a_path_left_alone() -> None:
+    """A held key in a ``word()`` field no masker reads is removed by the check
+    ``McpService._run`` runs over the whole result."""
+    held = HeldSecrets((corpus.TAUTULLI_KEY,))
+    session = plex.Session.model_validate(
+        {
+            "user": None,
+            "item": {
+                "rating_key": None,
+                "type": corpus.TAUTULLI_KEY,
+                "title": None,
+                "show": None,
+                "season": None,
+                "episode": None,
+                "year": None,
+                "library": None,
+                "added": None,
+            },
+            "state": corpus.TAUTULLI_KEY,
+            "progress_percent": None,
+            "transcoding": False,
+            "product": None,
+            "platform": None,
+            "location": None,
+            "bandwidth_kbps": None,
+        }
+    )
+    result = plex.Sessions(instance="main", count=1, sessions=[session], more_sessions=False)
+    structured = result.model_dump(mode="json")
+    assert held.appears_in(json.dumps(structured))
+    assert corpus.TAUTULLI_KEY not in json.dumps(clean_result(plex.Sessions, structured, held))
+
+
+def test_a_path_left_alone_can_hold_an_address_that_nothing_holds() -> None:
+    """The gap that remains: the last check removes what MCParr holds, and no masker reads these
+    fields. A pattern that allows dots lets an IPv4 address through (Tautulli's quality profile,
+    Plex's agent), and ``word()`` a login or a host name written with dashes. The apps set these
+    from fixed lists, so only an app that is hostile or wrong writes one; reported on #333."""
+    assert tautulli._profile("192.0.2.5") == "192.0.2.5"
+    assert plex._agent("192.0.2.5") == "192.0.2.5"
+    assert plex._guid("plex://192.0.2.5/x") == "plex://192.0.2.5/x"
+    assert word("nas-example-net") == "nas-example-net"
 
 
 # --- bar 2: a held credential in each encoding ----------------------------------------------------

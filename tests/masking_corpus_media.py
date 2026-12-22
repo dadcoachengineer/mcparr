@@ -12,9 +12,8 @@ writes each entry and what ``text()`` returns for it, under each set, to :data:`
 on a checkout of :data:`COMMIT` (main, where no media kind uses the masker). With no argument it
 prints, as JSON, what this checkout returns for the snapshot's entries. All values are fake.
 
-Not in it, because they never reach ``text()`` or ``message()``: Seerr's titles (they are fenced
-as Sonarr's or Radarr's, the library they come from), and the fields read by ``word()`` or by a
-pattern (a status, a quality profile).
+Not in it, because they never reach ``text()`` or ``message()``: the fields read by ``word()`` or by
+a pattern (a status, a quality profile), listed in ``test_masker_media.LEFT_ALONE``.
 """
 
 from __future__ import annotations
@@ -270,6 +269,7 @@ _REQUESTERS = (
     "x",
 )
 
+_CUT_IN_A_MARKER = "word " * 56 + "Authorization: Bearer fake-token-0000"
 _LAST_PLAYED = ("The Fifth", "Example Film", "Show Name - S01E02", "never", "movies", "plex")
 
 
@@ -297,6 +297,12 @@ def entries() -> list[Entry]:
     found += _fields("seerr", (("request.requester", 100),), _REQUESTERS + _USERS)
     found += _fields("maintainerr", (("collection.title", 200),), _MAINTAINERR + _RELEASES[:20])
     found += _fields("kometa", (("problem.message", 300),), _KOMETA)
+    # What Seerr gives a title: Sonarr's or Radarr's, fenced under their names today (the field is
+    # ``title``). Its own settings will cover it (step 4), so the corpus holds it as Seerr's.
+    found += _fields("seerr", (("title", 300),), _RELEASES)
+    # A header value the redactor hides, with the length limit inside the marker: the one change
+    # allowed with nothing held (the cut now moves back to before the marker).
+    found.append(Entry("kometa", "problem.message", 300, _CUT_IN_A_MARKER))
     return list(dict.fromkeys(found))
 
 
