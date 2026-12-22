@@ -260,6 +260,22 @@ test("a Test of a changed address names it first, and confirms nothing", async (
   expect(fake.instances).toEqual([SAVED]);
 });
 
+test("renaming an instance whose address is not confirmed says it confirms the address", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  fake.instances = [{ ...SAVED, confirmed: false }];
+  await open(page, fake);
+  const dialog = await edit(page);
+  await dialog.getByLabel("Name", { exact: true }).fill("renamed");
+  await expect(dialog.getByRole("note")).toHaveText(
+    `${URL} is not confirmed yet. Saving these changes, a rename included, confirms it for the credential. Test sends the credential there without confirming it.`,
+  );
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  expect(fake.instances[0]?.["confirmed"]).toBe(true);
+});
+
 test("an address changed by hand is confirmed by its own button, never by a Save", async ({
   page,
 }) => {

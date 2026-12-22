@@ -434,14 +434,14 @@ function InstanceEditor({
   // Where the credentials go when the form is tested or saved, if that is an address they are not
   // confirmed for: a new instance, a new name or address, another source, or an address changed
   // by hand. Null if nothing is sent or nothing is new.
-  function newAddress(): { address: string; saved: boolean } | null {
+  function newAddress(): { address: string; saved: boolean; unconfirmed: boolean } | null {
     const target = originOf(url);
     const sends = kind.credential_parts.some((part) => (sources[part.name]?.source ?? "none") !== "none");
     if (!kind.url_required || target === null || !sends) {
       return null;
     }
     if (instance === null) {
-      return { address: target, saved: false };
+      return { address: target, saved: false, unconfirmed: false };
     }
     const unchanged =
       name.trim() === instance.name &&
@@ -451,7 +451,10 @@ function InstanceEditor({
         const was = sourceForm(instance, part);
         return now !== undefined && SAME_SOURCE.every((key) => now[key] === was[key]);
       });
-    return unchanged && instance.confirmed ? null : { address: target, saved: unchanged };
+    if (instance.confirmed && unchanged) {
+      return null;
+    }
+    return { address: target, saved: unchanged, unconfirmed: !instance.confirmed };
   }
 
   function remove(): void {
@@ -664,7 +667,9 @@ function InstanceEditor({
         <p className="address-line" role="note">
           {sending.saved
             ? `Test sends the credential to ${sending.address}, which is not confirmed. Save does not confirm it.`
-            : `Test sends the credential to ${sending.address}. Save confirms that address for it.`}
+            : sending.unconfirmed
+              ? `${sending.address} is not confirmed yet. Saving these changes, a rename included, confirms it for the credential. Test sends the credential there without confirming it.`
+              : `Test sends the credential to ${sending.address}. Save confirms that address for it.`}
         </p>
       )}
       {original !== null && instance !== null && !instance.confirmed && (

@@ -475,8 +475,17 @@ function TokenForm({ tokenSet }: { tokenSet: boolean }): ReactNode {
   // Replacing a token that is set asks once more, in place: the old one cannot be brought back.
   const [armed, setArmed] = useState(false);
   const first = useRef<HTMLButtonElement>(null);
+  const copyButton = useRef<HTMLButtonElement>(null);
+  const shown = useRef<HTMLElement>(null);
   const heading = useId();
   const hasToken = token !== null || tokenSet;
+
+  // The button that was pressed is gone once a token is shown: keep the keyboard on the result.
+  useEffect(() => {
+    if (token !== null) {
+      (copyButton.current ?? shown.current)?.focus();
+    }
+  }, [token]);
 
   function disarm(): void {
     setArmed(false);
@@ -528,9 +537,12 @@ function TokenForm({ tokenSet }: { tokenSet: boolean }): ReactNode {
       {token !== null && (
         <div className="token" role="status">
           <span>Copy it now: it is not shown again.</span>
-          <code aria-label="New bearer token">{token}</code>
+          <code ref={shown} tabIndex={-1} aria-label="New bearer token">
+            {token}
+          </code>
           {clipboard && (
             <button
+              ref={copyButton}
               type="button"
               onClick={() =>
                 void navigator.clipboard.writeText(token).then(

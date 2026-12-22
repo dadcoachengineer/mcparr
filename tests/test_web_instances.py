@@ -1209,6 +1209,26 @@ async def test_confirming_names_the_revision_it_was_shown(site: Site) -> None:
     assert not site.db.is_bound("stored:main.api_key", "http://198.51.100.9:8989")
 
 
+async def test_a_hand_edit_just_before_the_binding_is_not_confirmed_unseen(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with site.client() as c:
+        await create(c, arr())
+        hand_edit(site, url=VICTIM)
+        planned = inst.plan_confirm
+
+        def edit_after_planning(*args: Any) -> Any:
+            found = planned(*args)
+            hand_edit(site, url="http://192.0.2.66:8989")
+            return found
+
+        monkeypatch.setattr(inst, "plan_confirm", edit_after_planning)
+        response = await confirm(c)
+    assert response.status_code == 409
+    for origin in (VICTIM, "http://192.0.2.66:8989"):
+        assert not site.db.is_bound("stored:main.api_key", origin)
+
+
 async def test_confirming_a_confirmed_instance_changes_nothing(site: Site) -> None:
     async with site.client() as c:
         await create(c, arr())

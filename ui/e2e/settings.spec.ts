@@ -214,6 +214,8 @@ test("replacing a token that is set asks once more, in place, and a cancel puts 
   await expect.poll(puts).toBe(before + 1);
   await expect(make).toBeVisible();
   await expect(replace).toHaveCount(0);
+  // The pressed button is gone: the keyboard is on the new token's copy button.
+  await expect(form.getByRole("button", { name: "Copy" })).toBeFocused();
   await expect(form.getByLabel("New bearer token")).toBeVisible();
   // Set now, so the next click asks again.
   await make.click();

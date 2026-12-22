@@ -891,6 +891,9 @@ async def _confirm_instance(request: Request, state: WebState) -> Response:
         ws = _workspace(state)
         _revision(body, ws)
         instance, unbound = inst.plan_confirm(ws, name)
+        # Read again just before the binding, as a Save does when it writes: an edit made since
+        # the page loaded is not confirmed unseen.
+        inst.ensure_unchanged(state.data_dir, ws.raw)
         try:
             _bind(state, unbound)
         except OSError as error:
