@@ -403,34 +403,40 @@ _WORD_GAP: Final = re.compile(
 # "^", "#", "&", "+", "|", "_", "%" and the rest).
 _WORD_EDGE: Final = "/:@.,;()[]<>\"'=-?`{}"
 
-# An address's local part reads as far as a URL's user info does (256), and its "@" may be
-# written ``%40``, as in a URL's user info; the host is a name or an IPv6 address (#335, #338).
+# An address's "@" may be written ``%40``, as in a URL's user info (#338), and the host after it
+# may be an IPv6 address (#335). The local part is 64 characters at most, as ever, but up to 256
+# right after a ``:``, where it is a password (``name:password@host``), as long as a URL's user
+# info reads (#335).
 _LOCAL: Final = r"A-Za-z0-9._%+-"
 _AT: Final = r"(?:@|%40)"
+_LOCAL_PART: Final = (
+    rf"(?:(?<=:)({mark_room(_LOCAL, 1, 256)})|(?<![{_LOCAL}])({mark_room(_LOCAL, 1, 64)}))"
+)
 _HOST_NAME: Final = (
     rf"{mark_room('A-Za-z0-9-', 1, 63)}(?:\.{mark_room('A-Za-z0-9-', 1, 63)}){{1,8}}"
 )
-_EMAIL: Final = re.compile(rf"(?<![{_LOCAL}]){mark_room(_LOCAL, 1, 256)}{_AT}{_HOST_NAME}")
+_EMAIL: Final = re.compile(rf"{_LOCAL_PART}(@|%40){_HOST_NAME}")
 _EMAIL_MARKED: Final = re.compile(
-    rf"(?<![{_LOCAL}]){mark_room(_LOCAL, 1, 256)}{_AT}{_HOST_NAME}"
+    rf"{_LOCAL_PART}(@|%40){_HOST_NAME}"
     # A last label longer than its limit is masked to its end, with the run it ends in, so no
     # tail of it is left for a later pass to read too short (#212). Any other address ends as is.
     r"(?:(?=[A-Za-z0-9-])[A-Za-z0-9_.:%+@-]*+)?"
 )
-# The password of ``name:password@host`` where the host is a held value's mark alone, or a label
-# with one (a held host, or a part of it, written with or without brackets): masked with the host,
-# in both pass sets, so the one for marked text does not show more than the other (#335). Only
-# after a ``:``, so a user name alone before a held host (``name@host``) shows as it did, and not
-# before a mark that goes on into another address, whose local part it is.
+# The password of ``name:password@host`` where the host is a held value's mark alone (a held host,
+# written with or without brackets): masked with the host, in both pass sets, so the one for
+# marked text does not show more than the other (#335). Run after the email pass, which reads a
+# host of more labels, and a mark that goes on into another address. Only after a ``:``, so a
+# user name alone before a held host (``name@host``) shows as it did.
 _USERINFO_HELD_HOST: Final = re.compile(
-    rf"(?<=:){mark_room(_LOCAL, 1, 256)}{_AT}"
-    rf"\[?(?=[A-Za-z0-9-]{{0,63}}{HELD_MARK})[A-Za-z0-9-]{{1,{63 + len(HELD_MARK)}}}+\]?+(?!@|%40)"
+    rf"(?<=:)({mark_room(_LOCAL, 1, 256)}){_AT}"
+    rf"\[?(?=[A-Za-z0-9-]{{0,63}}{HELD_MARK})[A-Za-z0-9-]++\]?+"
 )
 # Then the rest of a run that goes on from a masked address into another address ("a@b.example
 # MARK-c@d.example", where a mark let the first take in the second's local part): masked with it,
 # so no part of the second is left (#212).
 _AFTER_EMAIL: Final = re.compile(
-    rf"(?<={re.escape(REDACTED_EMAIL)})(?=[A-Za-z0-9._%+-]{{0,260}}?(?:@|%40))[A-Za-z0-9_.:%+@-]++"
+    rf"(?<={re.escape(REDACTED_EMAIL)})"
+    r"(?=(?:[A-Za-z0-9._+-]|%(?!40))*+(?:@|%40))[A-Za-z0-9_.:%+@-]++"
 )
 _IPV6: Final = re.compile(
     r"(?:(?<![0-9A-Za-z:.])|(?<=%40))("
@@ -446,10 +452,11 @@ _IPV6_CORE: Final = (
 # before a host name: the address ends the match, and it is one only if it is (``a@12:30:45`` is
 # not). The match is replaced as a whole, so no part of the password shows (#335, #338, #339).
 _EMAIL_V6: Final = re.compile(
-    rf"(?<![{_LOCAL}]){mark_room(_LOCAL, 1, 256)}{_AT}"
+    rf"(?:(?<=:)({mark_room(_LOCAL, 1, 256)})|(?<![{_LOCAL}])({mark_room(_LOCAL, 1, 64)})){_AT}"
     rf"(?:\[({_IPV6_CORE})(?:%[0-9A-Za-z]{{1,16}})?\]"
     rf"|({_IPV6_CORE})(?:%[0-9A-Za-z]{{1,16}})?(?![0-9A-Za-z:]|\.\d))"
 )
+_HEX_COLONS: Final = re.compile(r"[0-9A-Fa-f:]{0,45}$")
 # Run after the token-like pass, on what it left: an address beside a held value's mark, which is
 # an edge as the marker it becomes is (#212). The runs around the mark were judged whole first,
 # so the mark cannot split one, and this pass can only remove more (see _ipv6_at_mark).
@@ -490,13 +497,48 @@ def _ipv6(match: re.Match[str]) -> str:
     return REDACTED_IP
 
 
+def _ends_an_address(match: re.Match[str], local: str) -> bool:
+    # The local part is the end of an address (``1:2:3:4:5:6:7:8@...``): left to the pass for it.
+    lead = _HEX_COLONS.search(match.string, max(0, match.start() - 45), match.start())
+    if lead is None or not lead.group(0).endswith(":"):
+        return False
+    # The local part, or the hex digits it starts with, ends it (``...:7:8.ops@host``).
+    last = re.match(r"[0-9A-Fa-f]{1,4}(?![0-9A-Za-z])", local)
+    return last is not None and _is_ipv6(lead.group(0) + last.group(0))
+
+
+def _email(match: re.Match[str]) -> str:
+    # An address written with ``%40`` that is the end of an IPv6 address and what follows it is
+    # not one: the IPv6 pass reads it.
+    if match.group(3) == "%40" and _ends_an_address(match, match.group(1) or match.group(2)):
+        return match.group(0)
+    return REDACTED_EMAIL
+
+
+def _userinfo_held_host(match: re.Match[str]) -> str:
+    return match.group(0) if _ends_an_address(match, match.group(1)) else REDACTED_EMAIL
+
+
 def _email_v6(match: re.Match[str]) -> str:
-    candidate = match.group(1) or match.group(2)
+    local = match.group(1) or match.group(2)
+    bare = match.group(4)
+    candidate = match.group(3) or bare
+    if _ends_an_address(match, local):
+        return match.group(0)
+    if _is_ipv6(candidate):
+        return REDACTED_EMAIL
+    # A bare address an error text ends with a colon (``...::1: refused``): the colon is its own.
+    if bare is not None and bare.endswith(":") and _is_ipv6(bare[:-1]):
+        return f"{REDACTED_EMAIL}:" + match.group(0)[match.end(4) - match.start() :]
+    return match.group(0)
+
+
+def _is_ipv6(candidate: str) -> bool:
     try:
         ipaddress.IPv6Address(candidate)
     except ValueError:
-        return match.group(0)
-    return REDACTED_EMAIL
+        return False
+    return True
 
 
 def _ipv6_at_mark(match: re.Match[str]) -> str:
@@ -1571,9 +1613,9 @@ def _redact_marked(text: str, *, keep_marks: bool) -> str:
     text = _SECRET_PARAM_WIDE.sub(_secret, text)
     text = _BEARER_MARKED.sub(rf"\1{REDACTED}", text)
     text = _BEARER_AT_MARK.sub(rf"\1{REDACTED}", text)
+    text = _EMAIL_MARKED.sub(_email, text)
     text = _EMAIL_V6.sub(_email_v6, text)
-    text = _USERINFO_HELD_HOST.sub(REDACTED_EMAIL, text)
-    text = _EMAIL_MARKED.sub(REDACTED_EMAIL, text)
+    text = _USERINFO_HELD_HOST.sub(_userinfo_held_host, text)
     text = _AFTER_EMAIL.sub("", text)
     text = _IPV6.sub(_ipv6, text)
     text = _IPV4.sub(_ipv4, text)
@@ -1638,9 +1680,9 @@ _SAME: Final[tuple[_Pass, ...]] = (
     _sub(_TRACKER_URL_ENCODED, _tracker_url),
 )
 _TAIL: Final[tuple[_Pass, ...]] = (
+    _sub(_EMAIL, _email),
     _sub(_EMAIL_V6, _email_v6),
-    _sub(_USERINFO_HELD_HOST, REDACTED_EMAIL),
-    _sub(_EMAIL, REDACTED_EMAIL),
+    _sub(_USERINFO_HELD_HOST, _userinfo_held_host),
     _sub(_IPV6, _ipv6),
     _sub(_IPV4, _ipv4),
     _sub(_LONG_HEX, REDACTED),

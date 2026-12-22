@@ -37,7 +37,7 @@ from mcparr.safety.redact import (
 DATA = json.loads(
     (Path(__file__).parent / "data" / "redact_shapes_main_91c1a08.json").read_text("utf-8")
 )
-ROWS: dict[str, dict[str, str]] = DATA["rows"]
+MAIN_ROWS: dict[str, str] = DATA["rows"]
 LINES: dict[str, str] = DATA["lines"]
 
 PASSWORD = "hunter2x"
@@ -132,20 +132,56 @@ def test_the_rows_of_the_issues_are_masked(value: str, main: str, now: str) -> N
     assert not shows_other(now, main)
 
 
-@pytest.mark.parametrize("value", list(ROWS))
-def test_each_variant_has_its_exact_output(value: str) -> None:
-    row = ROWS[value]
+_HOST_MASKS = {
+    "192.0.2.1": "[REDACTED-IP]",
+    "irc.example.net": "irc.example.net",  # a host name after a scheme is shown, as ever
+    "[2001:db8::1]": "[[REDACTED-IP]]",
+    "2001:db8::1": "[REDACTED-IP]",
+}
+
+
+def _variants() -> list[tuple[str, str]]:
+    """Each variant the issues ask for, with the output written out by rule, not captured: with
+    a scheme and an ``@``, the user name and password are one marker and the address is masked on
+    its own; without one, or with ``%40``, the password and the address are one marker. A port
+    after a bare IPv6 address is part of it (``2001:db8::1:6697`` is an address)."""
+    rows = []
+    for host, host_mask in _HOST_MASKS.items():
+        for at in ("@", "%40"):
+            for scheme in ("", "https://"):
+                for key in ("", "remote="):
+                    for post in ("", ":6697", "/", ":6697/path", "."):
+                        bare = host == "2001:db8::1"
+                        if bare and post == ":6697":
+                            continue
+                        value = f"{key}{scheme}user:{PASSWORD}{at}{host}{post}"
+                        after = post.removeprefix(":6697") if bare else post
+                        if scheme and at == "@":
+                            now = f"{key}{scheme}[REDACTED]@{host_mask}{after}"
+                        else:
+                            now = f"{key}{scheme}user:{EMAIL}{after}"
+                        rows.append((value, now))
+    return rows
+
+
+VARIANTS = _variants()
+
+
+@pytest.mark.parametrize(("value", "now"), VARIANTS)
+def test_each_variant_has_its_exact_output(value: str, now: str) -> None:
     for path, output in _paths(value).items():
-        assert output == row["now"], path
-    assert not shows_other(row["now"], row["main"])
-    # The password and the address never show. A host name after a scheme is shown, as it is
-    # everywhere: it is a host, not an address.
-    assert PASSWORD not in row["now"]
-    assert "192.0.2" not in row["now"]
-    assert "db8" not in row["now"]
+        assert output == now, path
+    # What shows is what must not: neither the password nor any address, and main's output, with
+    # what it showed, hides no more.
+    assert PASSWORD not in now
+    assert "192.0.2" not in now
+    assert "db8" not in now
+    assert not shows_other(now, MAIN_ROWS[value])
 
 
 def test_the_variants_cover_what_the_issues_ask_for() -> None:
+    values = {value for value, _ in VARIANTS}
+    assert len(values) == len(VARIANTS) == 152
     for needed in (
         "user:hunter2x@[2001:db8::1]:6697",  # bracketed IPv6, with a port
         "user:hunter2x@2001:db8::1",  # bare IPv6
@@ -157,10 +193,24 @@ def test_the_variants_cover_what_the_issues_ask_for() -> None:
         "remote=https://user:hunter2x%402001:db8::1/",  # all of them
         "user:hunter2x@2001:db8::1:6697/path",  # a bare address with what looks like a port
     ):
-        assert needed in ROWS, needed
-    assert ROWS["user:hunter2x@[2001:db8::1]:6697/path"]["now"] == "user:[REDACTED-EMAIL]:6697/path"
-    assert ROWS["user:hunter2x@2001:db8::1."]["now"] == "user:[REDACTED-EMAIL]."
-    assert ROWS["remote=user:hunter2x%402001:db8::1/"]["now"] == "remote=user:[REDACTED-EMAIL]/"
+        assert needed in values, needed
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "dial user:hunter2x@2001:db8::1: connection refused",
+        "dial user:hunter2x@[2001:db8::1]: connection refused",
+        "dial user:hunter2x%402001:db8::1: connection refused",
+        "dial user:hunter2x@192.0.2.1: connection refused",
+        "dial user:hunter2x@irc.example.net: connection refused",
+    ],
+)
+def test_an_address_an_error_text_ends_with_a_colon_is_masked_and_keeps_the_colon(
+    value: str,
+) -> None:
+    for path, output in _paths(value).items():
+        assert output == "dial user:[REDACTED-EMAIL]: connection refused", path
 
 
 @pytest.mark.parametrize(
@@ -173,7 +223,6 @@ def test_the_variants_cover_what_the_issues_ask_for() -> None:
     ],
 )
 def test_an_address_after_an_encoded_at_sign_is_masked_alone(value: str, now: str) -> None:
-    assert value in ROWS
     for output in _paths(value).values():
         assert output == now
 
@@ -204,6 +253,75 @@ def test_what_is_not_an_ipv6_address_after_an_at_sign_is_left_to_the_other_passe
         "user@2001:db8::1.5x",  # a dot and a digit after what could be an address: a version
     ):
         assert redact(value) == value
+
+
+@pytest.mark.parametrize(
+    ("value", "held", "main"),
+    [
+        # An email used as a login before an IPv6 host: the address is read first, as on main.
+        ("john.smith@example.com@2001:db8::1", [], "[REDACTED-EMAIL]@[REDACTED-IP]"),
+        (
+            "john.smith@example.com@2001:db8::1 hunter2x",
+            ["hunter2x"],
+            "[REDACTED-EMAIL] [REDACTED]",
+        ),
+        # An IPv6 address as a local part: it ends in what the shape would take.
+        ("1:2:3:4:5:6:7:8@2001:db8::1", [], "[REDACTED-IP]@[REDACTED-IP]"),
+        (
+            "1:2:3:4:5:6:7:8@2001:db8::1 hunter2x",
+            ["hunter2x"],
+            "[REDACTED-IP]@[REDACTED-IP] [REDACTED]",
+        ),
+        ("1:2:3:4:5:6:7:8.ops@irc.example.net", [], "1:2:3:4:5:6:7:[REDACTED-EMAIL]"),
+        (
+            "1:2:3:4:5:6:7:8.ops@irc.example.net",
+            ["irc.example.net"],
+            "[REDACTED-IP].ops@[REDACTED]",
+        ),
+        ("1:2:3:4:5:6:7:8%40300.1.1.1@", [], "[REDACTED-IP]%40300.1.1.1@"),
+        ("1:2:3:4:5:6:7:8:@2001:db8::1", [], "1:2:3:4:5:6:7:8:@[REDACTED-IP]"),
+        # A local part of more than 64 characters is as main reads it, unless it follows a colon.
+        ("ab" * 35 + "@2001:db8::1", [], "[REDACTED]@[REDACTED-IP]"),
+        ("ab" * 35 + "@2x.example", [], "[REDACTED]@2x.example"),
+        (
+            "to a@b.example.orghunter22-" + "c" * 100 + "@example.com now",
+            ["hunter22"],
+            "to [REDACTED-EMAIL] now",
+        ),
+        (
+            "to a@b.example.orghunter22_" + "c" * 100 + "@x.example now",
+            ["hunter22"],
+            "to [REDACTED-EMAIL] now",
+        ),
+        # An address after "-" is read as the host's label, as with an "@".
+        ("x@example.org-2001:db8:1::a", [], "[REDACTED-EMAIL]:db8:1::a"),
+        # A password with a percent-encoded character.
+        ("user:p%21ss@irc.example.net", [], "user:[REDACTED-EMAIL]"),
+        # A held host of more labels is masked whole, as a name, not to its first dot.
+        ("u:hunter2x@nas.example.com", ["nas"], "u:[REDACTED-EMAIL]"),
+        ("u:hunter2x@192.0.2.1.nip.example", ["192.0.2.1"], "u:[REDACTED-EMAIL]"),
+        ("u:hunter2x@longhostname01.example.com", ["longhostname01"], "u:[REDACTED-EMAIL]"),
+    ],
+)
+def test_what_main_masks_is_masked_as_it_is(value: str, held: list[str], main: str) -> None:
+    with holding(HeldSecrets(held)):
+        assert redact(value) == main
+        assert unfenced(text("s", "f", value, declared=Declared())) == _shown(main)
+
+
+def test_a_held_host_label_of_any_length_is_masked_with_its_password() -> None:
+    # No limit on the label: the held host's mark and what is glued to it are one label.
+    with holding(HeldSecrets(["longhostname01"])):
+        value = "u:hunter2x@longhostname01" + "x" * 100
+        assert redact(value) == "u:[REDACTED-EMAIL]"
+
+
+def test_the_local_part_is_256_characters_only_after_a_colon() -> None:
+    long = "ab" * 35
+    assert redact(f"Release:{long}@2x.example") == "Release:[REDACTED-EMAIL]"
+    assert redact(f"{long}@2x.example") == "[REDACTED]@2x.example"  # not an email: as main
+    # An 80-character name before a file name with an at sign is not read as an address.
+    assert redact("icon-" + "a" * 80 + "@2x.example") == LINES["icon-" + "a" * 80 + "@2x.example"]
 
 
 # --- held values ---------------------------------------------------------------------------------
@@ -338,6 +456,14 @@ def test_the_masker_never_masks_the_whole_text_for_the_shape() -> None:
 # The realistic lines whose output differs from main's, each with its reason. Every one masks
 # more: a thing shaped like an address, or an address, that main shows.
 CHANGED: dict[str, tuple[str, str]] = {
+    "dial user:hunter2x@2001:db8::1: connection refused": (
+        "a password before a bare IPv6 address that an error text ends with a colon",
+        "dial user:[REDACTED-EMAIL]: connection refused",
+    ),
+    "dial user:hunter2x@[2001:db8::1]: connection refused": (
+        "a password before a bracketed IPv6 address",
+        "dial user:[REDACTED-EMAIL]: connection refused",
+    ),
     "https://example.com/path?email=a%40example.com": (
         "an address written with %40 in a parameter",
         "https://example.com/path?email=[REDACTED-EMAIL]",
@@ -468,6 +594,10 @@ HOSTILE = {
     "bracketed addresses": _rep("a@[1:2:3:4:5:6:7:8]"),
     "%40 then hex": _rep("%40dead:beef"),
     "%40 then ipv4": _rep("%401.2.3."),
+    "addresses as local parts": _rep("1:2:3:4:5:6:7:8@2001:db8::1 "),
+    "colons and at signs": _rep(":a@"),
+    "trailing colons": _rep("user:pw@2001:db8::1: "),
+    "held host with labels": _rep("u:hunter2x@" + HELD_MARK + ".example.com "),
     "password shapes": _rep("user:hunter2x@[2001:db8::1] "),
     "marks and at": _rep(HELD_MARK + "@"),
     "marks and %40": _rep(HELD_MARK + "%40"),

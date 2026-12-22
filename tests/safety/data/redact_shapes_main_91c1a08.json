@@ -1,637 +1,173 @@
 {
  "commit": "91c1a08",
- "note": "rows: input -> redact() at 91c1a08 (main) and now. lines: input -> redact() at 91c1a08.",
+ "note": "redact() at 91c1a08: rows = issue rows and variants, lines = realistic lines.",
  "rows": {
-  "user:hunter2x@192.0.2.1": {
-   "main": "user:[REDACTED-EMAIL]",
-   "now": "user:[REDACTED-EMAIL]"
-  },
-  "user:hunter2x@192.0.2.1:6697": {
-   "main": "user:[REDACTED-EMAIL]:6697",
-   "now": "user:[REDACTED-EMAIL]:6697"
-  },
-  "user:hunter2x@192.0.2.1/": {
-   "main": "user:[REDACTED-EMAIL]/",
-   "now": "user:[REDACTED-EMAIL]/"
-  },
-  "user:hunter2x@192.0.2.1:6697/path": {
-   "main": "user:[REDACTED-EMAIL]:6697/path",
-   "now": "user:[REDACTED-EMAIL]:6697/path"
-  },
-  "user:hunter2x@192.0.2.1.": {
-   "main": "user:[REDACTED-EMAIL].",
-   "now": "user:[REDACTED-EMAIL]."
-  },
-  "https://user:hunter2x@192.0.2.1": {
-   "main": "https://[REDACTED]@[REDACTED-IP]",
-   "now": "https://[REDACTED]@[REDACTED-IP]"
-  },
-  "https://user:hunter2x@192.0.2.1:6697": {
-   "main": "https://[REDACTED]@[REDACTED-IP]:6697",
-   "now": "https://[REDACTED]@[REDACTED-IP]:6697"
-  },
-  "https://user:hunter2x@192.0.2.1/": {
-   "main": "https://[REDACTED]@[REDACTED-IP]/",
-   "now": "https://[REDACTED]@[REDACTED-IP]/"
-  },
-  "https://user:hunter2x@192.0.2.1:6697/path": {
-   "main": "https://[REDACTED]@[REDACTED-IP]:6697/path",
-   "now": "https://[REDACTED]@[REDACTED-IP]:6697/path"
-  },
-  "https://user:hunter2x@192.0.2.1.": {
-   "main": "https://[REDACTED]@[REDACTED-IP].",
-   "now": "https://[REDACTED]@[REDACTED-IP]."
-  },
-  "remote=user:hunter2x@192.0.2.1": {
-   "main": "remote=user:[REDACTED-EMAIL]",
-   "now": "remote=user:[REDACTED-EMAIL]"
-  },
-  "remote=user:hunter2x@192.0.2.1:6697": {
-   "main": "remote=user:[REDACTED-EMAIL]:6697",
-   "now": "remote=user:[REDACTED-EMAIL]:6697"
-  },
-  "remote=user:hunter2x@192.0.2.1/": {
-   "main": "remote=user:[REDACTED-EMAIL]/",
-   "now": "remote=user:[REDACTED-EMAIL]/"
-  },
-  "remote=user:hunter2x@192.0.2.1:6697/path": {
-   "main": "remote=user:[REDACTED-EMAIL]:6697/path",
-   "now": "remote=user:[REDACTED-EMAIL]:6697/path"
-  },
-  "remote=user:hunter2x@192.0.2.1.": {
-   "main": "remote=user:[REDACTED-EMAIL].",
-   "now": "remote=user:[REDACTED-EMAIL]."
-  },
-  "remote=https://user:hunter2x@192.0.2.1": {
-   "main": "remote=https://[REDACTED]@[REDACTED-IP]",
-   "now": "remote=https://[REDACTED]@[REDACTED-IP]"
-  },
-  "remote=https://user:hunter2x@192.0.2.1:6697": {
-   "main": "remote=https://[REDACTED]@[REDACTED-IP]:6697",
-   "now": "remote=https://[REDACTED]@[REDACTED-IP]:6697"
-  },
-  "remote=https://user:hunter2x@192.0.2.1/": {
-   "main": "remote=https://[REDACTED]@[REDACTED-IP]/",
-   "now": "remote=https://[REDACTED]@[REDACTED-IP]/"
-  },
-  "remote=https://user:hunter2x@192.0.2.1:6697/path": {
-   "main": "remote=https://[REDACTED]@[REDACTED-IP]:6697/path",
-   "now": "remote=https://[REDACTED]@[REDACTED-IP]:6697/path"
-  },
-  "remote=https://user:hunter2x@192.0.2.1.": {
-   "main": "remote=https://[REDACTED]@[REDACTED-IP].",
-   "now": "remote=https://[REDACTED]@[REDACTED-IP]."
-  },
-  "user:hunter2x%40192.0.2.1": {
-   "main": "user:hunter2x%40192.0.2.1",
-   "now": "user:[REDACTED-EMAIL]"
-  },
-  "user:hunter2x%40192.0.2.1:6697": {
-   "main": "user:hunter2x%40192.0.2.1:6697",
-   "now": "user:[REDACTED-EMAIL]:6697"
-  },
-  "user:hunter2x%40192.0.2.1/": {
-   "main": "user:hunter2x%40192.0.2.1/",
-   "now": "user:[REDACTED-EMAIL]/"
-  },
-  "user:hunter2x%40192.0.2.1:6697/path": {
-   "main": "user:hunter2x%40192.0.2.1:6697/path",
-   "now": "user:[REDACTED-EMAIL]:6697/path"
-  },
-  "user:hunter2x%40192.0.2.1.": {
-   "main": "user:hunter2x%40192.0.2.1.",
-   "now": "user:[REDACTED-EMAIL]."
-  },
-  "https://user:hunter2x%40192.0.2.1": {
-   "main": "https://user:hunter2x%40192.0.2.1",
-   "now": "https://user:[REDACTED-EMAIL]"
-  },
-  "https://user:hunter2x%40192.0.2.1:6697": {
-   "main": "https://user:hunter2x%40192.0.2.1:6697",
-   "now": "https://user:[REDACTED-EMAIL]:6697"
-  },
-  "https://user:hunter2x%40192.0.2.1/": {
-   "main": "https://user:hunter2x%40192.0.2.1/",
-   "now": "https://user:[REDACTED-EMAIL]/"
-  },
-  "https://user:hunter2x%40192.0.2.1:6697/path": {
-   "main": "https://user:hunter2x%40192.0.2.1:6697/path",
-   "now": "https://user:[REDACTED-EMAIL]:6697/path"
-  },
-  "https://user:hunter2x%40192.0.2.1.": {
-   "main": "https://user:hunter2x%40192.0.2.1.",
-   "now": "https://user:[REDACTED-EMAIL]."
-  },
-  "remote=user:hunter2x%40192.0.2.1": {
-   "main": "remote=user:hunter2x%40192.0.2.1",
-   "now": "remote=user:[REDACTED-EMAIL]"
-  },
-  "remote=user:hunter2x%40192.0.2.1:6697": {
-   "main": "remote=user:hunter2x%40192.0.2.1:6697",
-   "now": "remote=user:[REDACTED-EMAIL]:6697"
-  },
-  "remote=user:hunter2x%40192.0.2.1/": {
-   "main": "remote=user:hunter2x%40192.0.2.1/",
-   "now": "remote=user:[REDACTED-EMAIL]/"
-  },
-  "remote=user:hunter2x%40192.0.2.1:6697/path": {
-   "main": "remote=user:hunter2x%40192.0.2.1:6697/path",
-   "now": "remote=user:[REDACTED-EMAIL]:6697/path"
-  },
-  "remote=user:hunter2x%40192.0.2.1.": {
-   "main": "remote=user:hunter2x%40192.0.2.1.",
-   "now": "remote=user:[REDACTED-EMAIL]."
-  },
-  "remote=https://user:hunter2x%40192.0.2.1": {
-   "main": "remote=https://user:hunter2x%40192.0.2.1",
-   "now": "remote=https://user:[REDACTED-EMAIL]"
-  },
-  "remote=https://user:hunter2x%40192.0.2.1:6697": {
-   "main": "remote=https://user:hunter2x%40192.0.2.1:6697",
-   "now": "remote=https://user:[REDACTED-EMAIL]:6697"
-  },
-  "remote=https://user:hunter2x%40192.0.2.1/": {
-   "main": "remote=https://user:hunter2x%40192.0.2.1/",
-   "now": "remote=https://user:[REDACTED-EMAIL]/"
-  },
-  "remote=https://user:hunter2x%40192.0.2.1:6697/path": {
-   "main": "remote=https://user:hunter2x%40192.0.2.1:6697/path",
-   "now": "remote=https://user:[REDACTED-EMAIL]:6697/path"
-  },
-  "remote=https://user:hunter2x%40192.0.2.1.": {
-   "main": "remote=https://user:hunter2x%40192.0.2.1.",
-   "now": "remote=https://user:[REDACTED-EMAIL]."
-  },
-  "user:hunter2x@irc.example.net": {
-   "main": "user:[REDACTED-EMAIL]",
-   "now": "user:[REDACTED-EMAIL]"
-  },
-  "user:hunter2x@irc.example.net:6697": {
-   "main": "user:[REDACTED-EMAIL]:6697",
-   "now": "user:[REDACTED-EMAIL]:6697"
-  },
-  "user:hunter2x@irc.example.net/": {
-   "main": "user:[REDACTED-EMAIL]/",
-   "now": "user:[REDACTED-EMAIL]/"
-  },
-  "user:hunter2x@irc.example.net:6697/path": {
-   "main": "user:[REDACTED-EMAIL]:6697/path",
-   "now": "user:[REDACTED-EMAIL]:6697/path"
-  },
-  "user:hunter2x@irc.example.net.": {
-   "main": "user:[REDACTED-EMAIL].",
-   "now": "user:[REDACTED-EMAIL]."
-  },
-  "https://user:hunter2x@irc.example.net": {
-   "main": "https://[REDACTED]@irc.example.net",
-   "now": "https://[REDACTED]@irc.example.net"
-  },
-  "https://user:hunter2x@irc.example.net:6697": {
-   "main": "https://[REDACTED]@irc.example.net:6697",
-   "now": "https://[REDACTED]@irc.example.net:6697"
-  },
-  "https://user:hunter2x@irc.example.net/": {
-   "main": "https://[REDACTED]@irc.example.net/",
-   "now": "https://[REDACTED]@irc.example.net/"
-  },
-  "https://user:hunter2x@irc.example.net:6697/path": {
-   "main": "https://[REDACTED]@irc.example.net:6697/path",
-   "now": "https://[REDACTED]@irc.example.net:6697/path"
-  },
-  "https://user:hunter2x@irc.example.net.": {
-   "main": "https://[REDACTED]@irc.example.net.",
-   "now": "https://[REDACTED]@irc.example.net."
-  },
-  "remote=user:hunter2x@irc.example.net": {
-   "main": "remote=user:[REDACTED-EMAIL]",
-   "now": "remote=user:[REDACTED-EMAIL]"
-  },
-  "remote=user:hunter2x@irc.example.net:6697": {
-   "main": "remote=user:[REDACTED-EMAIL]:6697",
-   "now": "remote=user:[REDACTED-EMAIL]:6697"
-  },
-  "remote=user:hunter2x@irc.example.net/": {
-   "main": "remote=user:[REDACTED-EMAIL]/",
-   "now": "remote=user:[REDACTED-EMAIL]/"
-  },
-  "remote=user:hunter2x@irc.example.net:6697/path": {
-   "main": "remote=user:[REDACTED-EMAIL]:6697/path",
-   "now": "remote=user:[REDACTED-EMAIL]:6697/path"
-  },
-  "remote=user:hunter2x@irc.example.net.": {
-   "main": "remote=user:[REDACTED-EMAIL].",
-   "now": "remote=user:[REDACTED-EMAIL]."
-  },
-  "remote=https://user:hunter2x@irc.example.net": {
-   "main": "remote=https://[REDACTED]@irc.example.net",
-   "now": "remote=https://[REDACTED]@irc.example.net"
-  },
-  "remote=https://user:hunter2x@irc.example.net:6697": {
-   "main": "remote=https://[REDACTED]@irc.example.net:6697",
-   "now": "remote=https://[REDACTED]@irc.example.net:6697"
-  },
-  "remote=https://user:hunter2x@irc.example.net/": {
-   "main": "remote=https://[REDACTED]@irc.example.net/",
-   "now": "remote=https://[REDACTED]@irc.example.net/"
-  },
-  "remote=https://user:hunter2x@irc.example.net:6697/path": {
-   "main": "remote=https://[REDACTED]@irc.example.net:6697/path",
-   "now": "remote=https://[REDACTED]@irc.example.net:6697/path"
-  },
-  "remote=https://user:hunter2x@irc.example.net.": {
-   "main": "remote=https://[REDACTED]@irc.example.net.",
-   "now": "remote=https://[REDACTED]@irc.example.net."
-  },
-  "user:hunter2x%40irc.example.net": {
-   "main": "user:hunter2x%40irc.example.net",
-   "now": "user:[REDACTED-EMAIL]"
-  },
-  "user:hunter2x%40irc.example.net:6697": {
-   "main": "user:hunter2x%40irc.example.net:6697",
-   "now": "user:[REDACTED-EMAIL]:6697"
-  },
-  "user:hunter2x%40irc.example.net/": {
-   "main": "user:hunter2x%40irc.example.net/",
-   "now": "user:[REDACTED-EMAIL]/"
-  },
-  "user:hunter2x%40irc.example.net:6697/path": {
-   "main": "user:hunter2x%40irc.example.net:6697/path",
-   "now": "user:[REDACTED-EMAIL]:6697/path"
-  },
-  "user:hunter2x%40irc.example.net.": {
-   "main": "user:hunter2x%40irc.example.net.",
-   "now": "user:[REDACTED-EMAIL]."
-  },
-  "https://user:hunter2x%40irc.example.net": {
-   "main": "https://user:hunter2x%40irc.example.net",
-   "now": "https://user:[REDACTED-EMAIL]"
-  },
-  "https://user:hunter2x%40irc.example.net:6697": {
-   "main": "https://user:hunter2x%40irc.example.net:6697",
-   "now": "https://user:[REDACTED-EMAIL]:6697"
-  },
-  "https://user:hunter2x%40irc.example.net/": {
-   "main": "https://user:hunter2x%40irc.example.net/",
-   "now": "https://user:[REDACTED-EMAIL]/"
-  },
-  "https://user:hunter2x%40irc.example.net:6697/path": {
-   "main": "https://user:hunter2x%40irc.example.net:6697/path",
-   "now": "https://user:[REDACTED-EMAIL]:6697/path"
-  },
-  "https://user:hunter2x%40irc.example.net.": {
-   "main": "https://user:hunter2x%40irc.example.net.",
-   "now": "https://user:[REDACTED-EMAIL]."
-  },
-  "remote=user:hunter2x%40irc.example.net": {
-   "main": "remote=user:hunter2x%40irc.example.net",
-   "now": "remote=user:[REDACTED-EMAIL]"
-  },
-  "remote=user:hunter2x%40irc.example.net:6697": {
-   "main": "remote=user:hunter2x%40irc.example.net:6697",
-   "now": "remote=user:[REDACTED-EMAIL]:6697"
-  },
-  "remote=user:hunter2x%40irc.example.net/": {
-   "main": "remote=user:hunter2x%40irc.example.net/",
-   "now": "remote=user:[REDACTED-EMAIL]/"
-  },
-  "remote=user:hunter2x%40irc.example.net:6697/path": {
-   "main": "remote=user:hunter2x%40irc.example.net:6697/path",
-   "now": "remote=user:[REDACTED-EMAIL]:6697/path"
-  },
-  "remote=user:hunter2x%40irc.example.net.": {
-   "main": "remote=user:hunter2x%40irc.example.net.",
-   "now": "remote=user:[REDACTED-EMAIL]."
-  },
-  "remote=https://user:hunter2x%40irc.example.net": {
-   "main": "remote=https://user:hunter2x%40irc.example.net",
-   "now": "remote=https://user:[REDACTED-EMAIL]"
-  },
-  "remote=https://user:hunter2x%40irc.example.net:6697": {
-   "main": "remote=https://user:hunter2x%40irc.example.net:6697",
-   "now": "remote=https://user:[REDACTED-EMAIL]:6697"
-  },
-  "remote=https://user:hunter2x%40irc.example.net/": {
-   "main": "remote=https://user:hunter2x%40irc.example.net/",
-   "now": "remote=https://user:[REDACTED-EMAIL]/"
-  },
-  "remote=https://user:hunter2x%40irc.example.net:6697/path": {
-   "main": "remote=https://user:hunter2x%40irc.example.net:6697/path",
-   "now": "remote=https://user:[REDACTED-EMAIL]:6697/path"
-  },
-  "remote=https://user:hunter2x%40irc.example.net.": {
-   "main": "remote=https://user:hunter2x%40irc.example.net.",
-   "now": "remote=https://user:[REDACTED-EMAIL]."
-  },
-  "user:hunter2x@[2001:db8::1]": {
-   "main": "user:hunter2x@[[REDACTED-IP]]",
-   "now": "user:[REDACTED-EMAIL]"
-  },
-  "user:hunter2x@[2001:db8::1]:6697": {
-   "main": "user:hunter2x@[[REDACTED-IP]]:6697",
-   "now": "user:[REDACTED-EMAIL]:6697"
-  },
-  "user:hunter2x@[2001:db8::1]/": {
-   "main": "user:hunter2x@[[REDACTED-IP]]/",
-   "now": "user:[REDACTED-EMAIL]/"
-  },
-  "user:hunter2x@[2001:db8::1]:6697/path": {
-   "main": "user:hunter2x@[[REDACTED-IP]]:6697/path",
-   "now": "user:[REDACTED-EMAIL]:6697/path"
-  },
-  "user:hunter2x@[2001:db8::1].": {
-   "main": "user:hunter2x@[[REDACTED-IP]].",
-   "now": "user:[REDACTED-EMAIL]."
-  },
-  "https://user:hunter2x@[2001:db8::1]": {
-   "main": "https://[REDACTED]@[[REDACTED-IP]]",
-   "now": "https://[REDACTED]@[[REDACTED-IP]]"
-  },
-  "https://user:hunter2x@[2001:db8::1]:6697": {
-   "main": "https://[REDACTED]@[[REDACTED-IP]]:6697",
-   "now": "https://[REDACTED]@[[REDACTED-IP]]:6697"
-  },
-  "https://user:hunter2x@[2001:db8::1]/": {
-   "main": "https://[REDACTED]@[[REDACTED-IP]]/",
-   "now": "https://[REDACTED]@[[REDACTED-IP]]/"
-  },
-  "https://user:hunter2x@[2001:db8::1]:6697/path": {
-   "main": "https://[REDACTED]@[[REDACTED-IP]]:6697/path",
-   "now": "https://[REDACTED]@[[REDACTED-IP]]:6697/path"
-  },
-  "https://user:hunter2x@[2001:db8::1].": {
-   "main": "https://[REDACTED]@[[REDACTED-IP]].",
-   "now": "https://[REDACTED]@[[REDACTED-IP]]."
-  },
-  "remote=user:hunter2x@[2001:db8::1]": {
-   "main": "remote=user:hunter2x@[[REDACTED-IP]]",
-   "now": "remote=user:[REDACTED-EMAIL]"
-  },
-  "remote=user:hunter2x@[2001:db8::1]:6697": {
-   "main": "remote=user:hunter2x@[[REDACTED-IP]]:6697",
-   "now": "remote=user:[REDACTED-EMAIL]:6697"
-  },
-  "remote=user:hunter2x@[2001:db8::1]/": {
-   "main": "remote=user:hunter2x@[[REDACTED-IP]]/",
-   "now": "remote=user:[REDACTED-EMAIL]/"
-  },
-  "remote=user:hunter2x@[2001:db8::1]:6697/path": {
-   "main": "remote=user:hunter2x@[[REDACTED-IP]]:6697/path",
-   "now": "remote=user:[REDACTED-EMAIL]:6697/path"
-  },
-  "remote=user:hunter2x@[2001:db8::1].": {
-   "main": "remote=user:hunter2x@[[REDACTED-IP]].",
-   "now": "remote=user:[REDACTED-EMAIL]."
-  },
-  "remote=https://user:hunter2x@[2001:db8::1]": {
-   "main": "remote=https://[REDACTED]@[[REDACTED-IP]]",
-   "now": "remote=https://[REDACTED]@[[REDACTED-IP]]"
-  },
-  "remote=https://user:hunter2x@[2001:db8::1]:6697": {
-   "main": "remote=https://[REDACTED]@[[REDACTED-IP]]:6697",
-   "now": "remote=https://[REDACTED]@[[REDACTED-IP]]:6697"
-  },
-  "remote=https://user:hunter2x@[2001:db8::1]/": {
-   "main": "remote=https://[REDACTED]@[[REDACTED-IP]]/",
-   "now": "remote=https://[REDACTED]@[[REDACTED-IP]]/"
-  },
-  "remote=https://user:hunter2x@[2001:db8::1]:6697/path": {
-   "main": "remote=https://[REDACTED]@[[REDACTED-IP]]:6697/path",
-   "now": "remote=https://[REDACTED]@[[REDACTED-IP]]:6697/path"
-  },
-  "remote=https://user:hunter2x@[2001:db8::1].": {
-   "main": "remote=https://[REDACTED]@[[REDACTED-IP]].",
-   "now": "remote=https://[REDACTED]@[[REDACTED-IP]]."
-  },
-  "user:hunter2x%40[2001:db8::1]": {
-   "main": "user:hunter2x%40[[REDACTED-IP]]",
-   "now": "user:[REDACTED-EMAIL]"
-  },
-  "user:hunter2x%40[2001:db8::1]:6697": {
-   "main": "user:hunter2x%40[[REDACTED-IP]]:6697",
-   "now": "user:[REDACTED-EMAIL]:6697"
-  },
-  "user:hunter2x%40[2001:db8::1]/": {
-   "main": "user:hunter2x%40[[REDACTED-IP]]/",
-   "now": "user:[REDACTED-EMAIL]/"
-  },
-  "user:hunter2x%40[2001:db8::1]:6697/path": {
-   "main": "user:hunter2x%40[[REDACTED-IP]]:6697/path",
-   "now": "user:[REDACTED-EMAIL]:6697/path"
-  },
-  "user:hunter2x%40[2001:db8::1].": {
-   "main": "user:hunter2x%40[[REDACTED-IP]].",
-   "now": "user:[REDACTED-EMAIL]."
-  },
-  "https://user:hunter2x%40[2001:db8::1]": {
-   "main": "https://user:hunter2x%40[[REDACTED-IP]]",
-   "now": "https://user:[REDACTED-EMAIL]"
-  },
-  "https://user:hunter2x%40[2001:db8::1]:6697": {
-   "main": "https://user:hunter2x%40[[REDACTED-IP]]:6697",
-   "now": "https://user:[REDACTED-EMAIL]:6697"
-  },
-  "https://user:hunter2x%40[2001:db8::1]/": {
-   "main": "https://user:hunter2x%40[[REDACTED-IP]]/",
-   "now": "https://user:[REDACTED-EMAIL]/"
-  },
-  "https://user:hunter2x%40[2001:db8::1]:6697/path": {
-   "main": "https://user:hunter2x%40[[REDACTED-IP]]:6697/path",
-   "now": "https://user:[REDACTED-EMAIL]:6697/path"
-  },
-  "https://user:hunter2x%40[2001:db8::1].": {
-   "main": "https://user:hunter2x%40[[REDACTED-IP]].",
-   "now": "https://user:[REDACTED-EMAIL]."
-  },
-  "remote=user:hunter2x%40[2001:db8::1]": {
-   "main": "remote=user:hunter2x%40[[REDACTED-IP]]",
-   "now": "remote=user:[REDACTED-EMAIL]"
-  },
-  "remote=user:hunter2x%40[2001:db8::1]:6697": {
-   "main": "remote=user:hunter2x%40[[REDACTED-IP]]:6697",
-   "now": "remote=user:[REDACTED-EMAIL]:6697"
-  },
-  "remote=user:hunter2x%40[2001:db8::1]/": {
-   "main": "remote=user:hunter2x%40[[REDACTED-IP]]/",
-   "now": "remote=user:[REDACTED-EMAIL]/"
-  },
-  "remote=user:hunter2x%40[2001:db8::1]:6697/path": {
-   "main": "remote=user:hunter2x%40[[REDACTED-IP]]:6697/path",
-   "now": "remote=user:[REDACTED-EMAIL]:6697/path"
-  },
-  "remote=user:hunter2x%40[2001:db8::1].": {
-   "main": "remote=user:hunter2x%40[[REDACTED-IP]].",
-   "now": "remote=user:[REDACTED-EMAIL]."
-  },
-  "remote=https://user:hunter2x%40[2001:db8::1]": {
-   "main": "remote=https://user:hunter2x%40[[REDACTED-IP]]",
-   "now": "remote=https://user:[REDACTED-EMAIL]"
-  },
-  "remote=https://user:hunter2x%40[2001:db8::1]:6697": {
-   "main": "remote=https://user:hunter2x%40[[REDACTED-IP]]:6697",
-   "now": "remote=https://user:[REDACTED-EMAIL]:6697"
-  },
-  "remote=https://user:hunter2x%40[2001:db8::1]/": {
-   "main": "remote=https://user:hunter2x%40[[REDACTED-IP]]/",
-   "now": "remote=https://user:[REDACTED-EMAIL]/"
-  },
-  "remote=https://user:hunter2x%40[2001:db8::1]:6697/path": {
-   "main": "remote=https://user:hunter2x%40[[REDACTED-IP]]:6697/path",
-   "now": "remote=https://user:[REDACTED-EMAIL]:6697/path"
-  },
-  "remote=https://user:hunter2x%40[2001:db8::1].": {
-   "main": "remote=https://user:hunter2x%40[[REDACTED-IP]].",
-   "now": "remote=https://user:[REDACTED-EMAIL]."
-  },
-  "user:hunter2x@2001:db8::1": {
-   "main": "user:hunter2x@[REDACTED-IP]",
-   "now": "user:[REDACTED-EMAIL]"
-  },
-  "user:hunter2x@2001:db8::1/": {
-   "main": "user:hunter2x@[REDACTED-IP]/",
-   "now": "user:[REDACTED-EMAIL]/"
-  },
-  "user:hunter2x@2001:db8::1:6697/path": {
-   "main": "user:hunter2x@[REDACTED-IP]/path",
-   "now": "user:[REDACTED-EMAIL]/path"
-  },
-  "user:hunter2x@2001:db8::1.": {
-   "main": "user:hunter2x@[REDACTED-IP].",
-   "now": "user:[REDACTED-EMAIL]."
-  },
-  "https://user:hunter2x@2001:db8::1": {
-   "main": "https://[REDACTED]@[REDACTED-IP]",
-   "now": "https://[REDACTED]@[REDACTED-IP]"
-  },
-  "https://user:hunter2x@2001:db8::1/": {
-   "main": "https://[REDACTED]@[REDACTED-IP]/",
-   "now": "https://[REDACTED]@[REDACTED-IP]/"
-  },
-  "https://user:hunter2x@2001:db8::1:6697/path": {
-   "main": "https://[REDACTED]@[REDACTED-IP]/path",
-   "now": "https://[REDACTED]@[REDACTED-IP]/path"
-  },
-  "https://user:hunter2x@2001:db8::1.": {
-   "main": "https://[REDACTED]@[REDACTED-IP].",
-   "now": "https://[REDACTED]@[REDACTED-IP]."
-  },
-  "remote=user:hunter2x@2001:db8::1": {
-   "main": "remote=user:hunter2x@[REDACTED-IP]",
-   "now": "remote=user:[REDACTED-EMAIL]"
-  },
-  "remote=user:hunter2x@2001:db8::1/": {
-   "main": "remote=user:hunter2x@[REDACTED-IP]/",
-   "now": "remote=user:[REDACTED-EMAIL]/"
-  },
-  "remote=user:hunter2x@2001:db8::1:6697/path": {
-   "main": "remote=user:hunter2x@[REDACTED-IP]/path",
-   "now": "remote=user:[REDACTED-EMAIL]/path"
-  },
-  "remote=user:hunter2x@2001:db8::1.": {
-   "main": "remote=user:hunter2x@[REDACTED-IP].",
-   "now": "remote=user:[REDACTED-EMAIL]."
-  },
-  "remote=https://user:hunter2x@2001:db8::1": {
-   "main": "remote=https://[REDACTED]@[REDACTED-IP]",
-   "now": "remote=https://[REDACTED]@[REDACTED-IP]"
-  },
-  "remote=https://user:hunter2x@2001:db8::1/": {
-   "main": "remote=https://[REDACTED]@[REDACTED-IP]/",
-   "now": "remote=https://[REDACTED]@[REDACTED-IP]/"
-  },
-  "remote=https://user:hunter2x@2001:db8::1:6697/path": {
-   "main": "remote=https://[REDACTED]@[REDACTED-IP]/path",
-   "now": "remote=https://[REDACTED]@[REDACTED-IP]/path"
-  },
-  "remote=https://user:hunter2x@2001:db8::1.": {
-   "main": "remote=https://[REDACTED]@[REDACTED-IP].",
-   "now": "remote=https://[REDACTED]@[REDACTED-IP]."
-  },
-  "user:hunter2x%402001:db8::1": {
-   "main": "user:hunter2x%402001:db8::1",
-   "now": "user:[REDACTED-EMAIL]"
-  },
-  "user:hunter2x%402001:db8::1/": {
-   "main": "user:hunter2x%402001:db8::1/",
-   "now": "user:[REDACTED-EMAIL]/"
-  },
-  "user:hunter2x%402001:db8::1:6697/path": {
-   "main": "user:hunter2x%402001:db8::1:6697/path",
-   "now": "user:[REDACTED-EMAIL]/path"
-  },
-  "user:hunter2x%402001:db8::1.": {
-   "main": "user:hunter2x%402001:db8::1.",
-   "now": "user:[REDACTED-EMAIL]."
-  },
-  "https://user:hunter2x%402001:db8::1": {
-   "main": "https://user:hunter2x%402001:db8::1",
-   "now": "https://user:[REDACTED-EMAIL]"
-  },
-  "https://user:hunter2x%402001:db8::1/": {
-   "main": "https://user:hunter2x%402001:db8::1/",
-   "now": "https://user:[REDACTED-EMAIL]/"
-  },
-  "https://user:hunter2x%402001:db8::1:6697/path": {
-   "main": "https://user:hunter2x%402001:db8::1:6697/path",
-   "now": "https://user:[REDACTED-EMAIL]/path"
-  },
-  "https://user:hunter2x%402001:db8::1.": {
-   "main": "https://user:hunter2x%402001:db8::1.",
-   "now": "https://user:[REDACTED-EMAIL]."
-  },
-  "remote=user:hunter2x%402001:db8::1": {
-   "main": "remote=user:hunter2x%402001:db8::1",
-   "now": "remote=user:[REDACTED-EMAIL]"
-  },
-  "remote=user:hunter2x%402001:db8::1/": {
-   "main": "remote=user:hunter2x%402001:db8::1/",
-   "now": "remote=user:[REDACTED-EMAIL]/"
-  },
-  "remote=user:hunter2x%402001:db8::1:6697/path": {
-   "main": "remote=user:hunter2x%402001:db8::1:6697/path",
-   "now": "remote=user:[REDACTED-EMAIL]/path"
-  },
-  "remote=user:hunter2x%402001:db8::1.": {
-   "main": "remote=user:hunter2x%402001:db8::1.",
-   "now": "remote=user:[REDACTED-EMAIL]."
-  },
-  "remote=https://user:hunter2x%402001:db8::1": {
-   "main": "remote=https://user:hunter2x%402001:db8::1",
-   "now": "remote=https://user:[REDACTED-EMAIL]"
-  },
-  "remote=https://user:hunter2x%402001:db8::1/": {
-   "main": "remote=https://user:hunter2x%402001:db8::1/",
-   "now": "remote=https://user:[REDACTED-EMAIL]/"
-  },
-  "remote=https://user:hunter2x%402001:db8::1:6697/path": {
-   "main": "remote=https://user:hunter2x%402001:db8::1:6697/path",
-   "now": "remote=https://user:[REDACTED-EMAIL]/path"
-  },
-  "remote=https://user:hunter2x%402001:db8::1.": {
-   "main": "remote=https://user:hunter2x%402001:db8::1.",
-   "now": "remote=https://user:[REDACTED-EMAIL]."
-  },
-  "see %40192.0.2.1 now": {
-   "main": "see %40192.0.2.1 now",
-   "now": "see %40[REDACTED-IP] now"
-  },
-  "see %402001:db8::1 now": {
-   "main": "see %402001:db8::1 now",
-   "now": "see %40[REDACTED-IP] now"
-  },
-  "x:%40192.0.2.1": {
-   "main": "x:%40192.0.2.1",
-   "now": "x:%40[REDACTED-IP]"
-  },
-  "dial user:hunter2x@[2001:db8::1]:6697 refused": {
-   "main": "dial user:hunter2x@[[REDACTED-IP]]:6697 refused",
-   "now": "dial user:[REDACTED-EMAIL]:6697 refused"
-  },
-  "see user:hunter2x@2001:db8::1. ok": {
-   "main": "see user:hunter2x@[REDACTED-IP]. ok",
-   "now": "see user:[REDACTED-EMAIL]. ok"
-  }
+  "user:hunter2x@192.0.2.1": "user:[REDACTED-EMAIL]",
+  "user:hunter2x@192.0.2.1:6697": "user:[REDACTED-EMAIL]:6697",
+  "user:hunter2x@192.0.2.1/": "user:[REDACTED-EMAIL]/",
+  "user:hunter2x@192.0.2.1:6697/path": "user:[REDACTED-EMAIL]:6697/path",
+  "user:hunter2x@192.0.2.1.": "user:[REDACTED-EMAIL].",
+  "https://user:hunter2x@192.0.2.1": "https://[REDACTED]@[REDACTED-IP]",
+  "https://user:hunter2x@192.0.2.1:6697": "https://[REDACTED]@[REDACTED-IP]:6697",
+  "https://user:hunter2x@192.0.2.1/": "https://[REDACTED]@[REDACTED-IP]/",
+  "https://user:hunter2x@192.0.2.1:6697/path": "https://[REDACTED]@[REDACTED-IP]:6697/path",
+  "https://user:hunter2x@192.0.2.1.": "https://[REDACTED]@[REDACTED-IP].",
+  "remote=user:hunter2x@192.0.2.1": "remote=user:[REDACTED-EMAIL]",
+  "remote=user:hunter2x@192.0.2.1:6697": "remote=user:[REDACTED-EMAIL]:6697",
+  "remote=user:hunter2x@192.0.2.1/": "remote=user:[REDACTED-EMAIL]/",
+  "remote=user:hunter2x@192.0.2.1:6697/path": "remote=user:[REDACTED-EMAIL]:6697/path",
+  "remote=user:hunter2x@192.0.2.1.": "remote=user:[REDACTED-EMAIL].",
+  "remote=https://user:hunter2x@192.0.2.1": "remote=https://[REDACTED]@[REDACTED-IP]",
+  "remote=https://user:hunter2x@192.0.2.1:6697": "remote=https://[REDACTED]@[REDACTED-IP]:6697",
+  "remote=https://user:hunter2x@192.0.2.1/": "remote=https://[REDACTED]@[REDACTED-IP]/",
+  "remote=https://user:hunter2x@192.0.2.1:6697/path": "remote=https://[REDACTED]@[REDACTED-IP]:6697/path",
+  "remote=https://user:hunter2x@192.0.2.1.": "remote=https://[REDACTED]@[REDACTED-IP].",
+  "user:hunter2x%40192.0.2.1": "user:hunter2x%40192.0.2.1",
+  "user:hunter2x%40192.0.2.1:6697": "user:hunter2x%40192.0.2.1:6697",
+  "user:hunter2x%40192.0.2.1/": "user:hunter2x%40192.0.2.1/",
+  "user:hunter2x%40192.0.2.1:6697/path": "user:hunter2x%40192.0.2.1:6697/path",
+  "user:hunter2x%40192.0.2.1.": "user:hunter2x%40192.0.2.1.",
+  "https://user:hunter2x%40192.0.2.1": "https://user:hunter2x%40192.0.2.1",
+  "https://user:hunter2x%40192.0.2.1:6697": "https://user:hunter2x%40192.0.2.1:6697",
+  "https://user:hunter2x%40192.0.2.1/": "https://user:hunter2x%40192.0.2.1/",
+  "https://user:hunter2x%40192.0.2.1:6697/path": "https://user:hunter2x%40192.0.2.1:6697/path",
+  "https://user:hunter2x%40192.0.2.1.": "https://user:hunter2x%40192.0.2.1.",
+  "remote=user:hunter2x%40192.0.2.1": "remote=user:hunter2x%40192.0.2.1",
+  "remote=user:hunter2x%40192.0.2.1:6697": "remote=user:hunter2x%40192.0.2.1:6697",
+  "remote=user:hunter2x%40192.0.2.1/": "remote=user:hunter2x%40192.0.2.1/",
+  "remote=user:hunter2x%40192.0.2.1:6697/path": "remote=user:hunter2x%40192.0.2.1:6697/path",
+  "remote=user:hunter2x%40192.0.2.1.": "remote=user:hunter2x%40192.0.2.1.",
+  "remote=https://user:hunter2x%40192.0.2.1": "remote=https://user:hunter2x%40192.0.2.1",
+  "remote=https://user:hunter2x%40192.0.2.1:6697": "remote=https://user:hunter2x%40192.0.2.1:6697",
+  "remote=https://user:hunter2x%40192.0.2.1/": "remote=https://user:hunter2x%40192.0.2.1/",
+  "remote=https://user:hunter2x%40192.0.2.1:6697/path": "remote=https://user:hunter2x%40192.0.2.1:6697/path",
+  "remote=https://user:hunter2x%40192.0.2.1.": "remote=https://user:hunter2x%40192.0.2.1.",
+  "user:hunter2x@irc.example.net": "user:[REDACTED-EMAIL]",
+  "user:hunter2x@irc.example.net:6697": "user:[REDACTED-EMAIL]:6697",
+  "user:hunter2x@irc.example.net/": "user:[REDACTED-EMAIL]/",
+  "user:hunter2x@irc.example.net:6697/path": "user:[REDACTED-EMAIL]:6697/path",
+  "user:hunter2x@irc.example.net.": "user:[REDACTED-EMAIL].",
+  "https://user:hunter2x@irc.example.net": "https://[REDACTED]@irc.example.net",
+  "https://user:hunter2x@irc.example.net:6697": "https://[REDACTED]@irc.example.net:6697",
+  "https://user:hunter2x@irc.example.net/": "https://[REDACTED]@irc.example.net/",
+  "https://user:hunter2x@irc.example.net:6697/path": "https://[REDACTED]@irc.example.net:6697/path",
+  "https://user:hunter2x@irc.example.net.": "https://[REDACTED]@irc.example.net.",
+  "remote=user:hunter2x@irc.example.net": "remote=user:[REDACTED-EMAIL]",
+  "remote=user:hunter2x@irc.example.net:6697": "remote=user:[REDACTED-EMAIL]:6697",
+  "remote=user:hunter2x@irc.example.net/": "remote=user:[REDACTED-EMAIL]/",
+  "remote=user:hunter2x@irc.example.net:6697/path": "remote=user:[REDACTED-EMAIL]:6697/path",
+  "remote=user:hunter2x@irc.example.net.": "remote=user:[REDACTED-EMAIL].",
+  "remote=https://user:hunter2x@irc.example.net": "remote=https://[REDACTED]@irc.example.net",
+  "remote=https://user:hunter2x@irc.example.net:6697": "remote=https://[REDACTED]@irc.example.net:6697",
+  "remote=https://user:hunter2x@irc.example.net/": "remote=https://[REDACTED]@irc.example.net/",
+  "remote=https://user:hunter2x@irc.example.net:6697/path": "remote=https://[REDACTED]@irc.example.net:6697/path",
+  "remote=https://user:hunter2x@irc.example.net.": "remote=https://[REDACTED]@irc.example.net.",
+  "user:hunter2x%40irc.example.net": "user:hunter2x%40irc.example.net",
+  "user:hunter2x%40irc.example.net:6697": "user:hunter2x%40irc.example.net:6697",
+  "user:hunter2x%40irc.example.net/": "user:hunter2x%40irc.example.net/",
+  "user:hunter2x%40irc.example.net:6697/path": "user:hunter2x%40irc.example.net:6697/path",
+  "user:hunter2x%40irc.example.net.": "user:hunter2x%40irc.example.net.",
+  "https://user:hunter2x%40irc.example.net": "https://user:hunter2x%40irc.example.net",
+  "https://user:hunter2x%40irc.example.net:6697": "https://user:hunter2x%40irc.example.net:6697",
+  "https://user:hunter2x%40irc.example.net/": "https://user:hunter2x%40irc.example.net/",
+  "https://user:hunter2x%40irc.example.net:6697/path": "https://user:hunter2x%40irc.example.net:6697/path",
+  "https://user:hunter2x%40irc.example.net.": "https://user:hunter2x%40irc.example.net.",
+  "remote=user:hunter2x%40irc.example.net": "remote=user:hunter2x%40irc.example.net",
+  "remote=user:hunter2x%40irc.example.net:6697": "remote=user:hunter2x%40irc.example.net:6697",
+  "remote=user:hunter2x%40irc.example.net/": "remote=user:hunter2x%40irc.example.net/",
+  "remote=user:hunter2x%40irc.example.net:6697/path": "remote=user:hunter2x%40irc.example.net:6697/path",
+  "remote=user:hunter2x%40irc.example.net.": "remote=user:hunter2x%40irc.example.net.",
+  "remote=https://user:hunter2x%40irc.example.net": "remote=https://user:hunter2x%40irc.example.net",
+  "remote=https://user:hunter2x%40irc.example.net:6697": "remote=https://user:hunter2x%40irc.example.net:6697",
+  "remote=https://user:hunter2x%40irc.example.net/": "remote=https://user:hunter2x%40irc.example.net/",
+  "remote=https://user:hunter2x%40irc.example.net:6697/path": "remote=https://user:hunter2x%40irc.example.net:6697/path",
+  "remote=https://user:hunter2x%40irc.example.net.": "remote=https://user:hunter2x%40irc.example.net.",
+  "user:hunter2x@[2001:db8::1]": "user:hunter2x@[[REDACTED-IP]]",
+  "user:hunter2x@[2001:db8::1]:6697": "user:hunter2x@[[REDACTED-IP]]:6697",
+  "user:hunter2x@[2001:db8::1]/": "user:hunter2x@[[REDACTED-IP]]/",
+  "user:hunter2x@[2001:db8::1]:6697/path": "user:hunter2x@[[REDACTED-IP]]:6697/path",
+  "user:hunter2x@[2001:db8::1].": "user:hunter2x@[[REDACTED-IP]].",
+  "https://user:hunter2x@[2001:db8::1]": "https://[REDACTED]@[[REDACTED-IP]]",
+  "https://user:hunter2x@[2001:db8::1]:6697": "https://[REDACTED]@[[REDACTED-IP]]:6697",
+  "https://user:hunter2x@[2001:db8::1]/": "https://[REDACTED]@[[REDACTED-IP]]/",
+  "https://user:hunter2x@[2001:db8::1]:6697/path": "https://[REDACTED]@[[REDACTED-IP]]:6697/path",
+  "https://user:hunter2x@[2001:db8::1].": "https://[REDACTED]@[[REDACTED-IP]].",
+  "remote=user:hunter2x@[2001:db8::1]": "remote=user:hunter2x@[[REDACTED-IP]]",
+  "remote=user:hunter2x@[2001:db8::1]:6697": "remote=user:hunter2x@[[REDACTED-IP]]:6697",
+  "remote=user:hunter2x@[2001:db8::1]/": "remote=user:hunter2x@[[REDACTED-IP]]/",
+  "remote=user:hunter2x@[2001:db8::1]:6697/path": "remote=user:hunter2x@[[REDACTED-IP]]:6697/path",
+  "remote=user:hunter2x@[2001:db8::1].": "remote=user:hunter2x@[[REDACTED-IP]].",
+  "remote=https://user:hunter2x@[2001:db8::1]": "remote=https://[REDACTED]@[[REDACTED-IP]]",
+  "remote=https://user:hunter2x@[2001:db8::1]:6697": "remote=https://[REDACTED]@[[REDACTED-IP]]:6697",
+  "remote=https://user:hunter2x@[2001:db8::1]/": "remote=https://[REDACTED]@[[REDACTED-IP]]/",
+  "remote=https://user:hunter2x@[2001:db8::1]:6697/path": "remote=https://[REDACTED]@[[REDACTED-IP]]:6697/path",
+  "remote=https://user:hunter2x@[2001:db8::1].": "remote=https://[REDACTED]@[[REDACTED-IP]].",
+  "user:hunter2x%40[2001:db8::1]": "user:hunter2x%40[[REDACTED-IP]]",
+  "user:hunter2x%40[2001:db8::1]:6697": "user:hunter2x%40[[REDACTED-IP]]:6697",
+  "user:hunter2x%40[2001:db8::1]/": "user:hunter2x%40[[REDACTED-IP]]/",
+  "user:hunter2x%40[2001:db8::1]:6697/path": "user:hunter2x%40[[REDACTED-IP]]:6697/path",
+  "user:hunter2x%40[2001:db8::1].": "user:hunter2x%40[[REDACTED-IP]].",
+  "https://user:hunter2x%40[2001:db8::1]": "https://user:hunter2x%40[[REDACTED-IP]]",
+  "https://user:hunter2x%40[2001:db8::1]:6697": "https://user:hunter2x%40[[REDACTED-IP]]:6697",
+  "https://user:hunter2x%40[2001:db8::1]/": "https://user:hunter2x%40[[REDACTED-IP]]/",
+  "https://user:hunter2x%40[2001:db8::1]:6697/path": "https://user:hunter2x%40[[REDACTED-IP]]:6697/path",
+  "https://user:hunter2x%40[2001:db8::1].": "https://user:hunter2x%40[[REDACTED-IP]].",
+  "remote=user:hunter2x%40[2001:db8::1]": "remote=user:hunter2x%40[[REDACTED-IP]]",
+  "remote=user:hunter2x%40[2001:db8::1]:6697": "remote=user:hunter2x%40[[REDACTED-IP]]:6697",
+  "remote=user:hunter2x%40[2001:db8::1]/": "remote=user:hunter2x%40[[REDACTED-IP]]/",
+  "remote=user:hunter2x%40[2001:db8::1]:6697/path": "remote=user:hunter2x%40[[REDACTED-IP]]:6697/path",
+  "remote=user:hunter2x%40[2001:db8::1].": "remote=user:hunter2x%40[[REDACTED-IP]].",
+  "remote=https://user:hunter2x%40[2001:db8::1]": "remote=https://user:hunter2x%40[[REDACTED-IP]]",
+  "remote=https://user:hunter2x%40[2001:db8::1]:6697": "remote=https://user:hunter2x%40[[REDACTED-IP]]:6697",
+  "remote=https://user:hunter2x%40[2001:db8::1]/": "remote=https://user:hunter2x%40[[REDACTED-IP]]/",
+  "remote=https://user:hunter2x%40[2001:db8::1]:6697/path": "remote=https://user:hunter2x%40[[REDACTED-IP]]:6697/path",
+  "remote=https://user:hunter2x%40[2001:db8::1].": "remote=https://user:hunter2x%40[[REDACTED-IP]].",
+  "user:hunter2x@2001:db8::1": "user:hunter2x@[REDACTED-IP]",
+  "user:hunter2x@2001:db8::1/": "user:hunter2x@[REDACTED-IP]/",
+  "user:hunter2x@2001:db8::1:6697/path": "user:hunter2x@[REDACTED-IP]/path",
+  "user:hunter2x@2001:db8::1.": "user:hunter2x@[REDACTED-IP].",
+  "https://user:hunter2x@2001:db8::1": "https://[REDACTED]@[REDACTED-IP]",
+  "https://user:hunter2x@2001:db8::1/": "https://[REDACTED]@[REDACTED-IP]/",
+  "https://user:hunter2x@2001:db8::1:6697/path": "https://[REDACTED]@[REDACTED-IP]/path",
+  "https://user:hunter2x@2001:db8::1.": "https://[REDACTED]@[REDACTED-IP].",
+  "remote=user:hunter2x@2001:db8::1": "remote=user:hunter2x@[REDACTED-IP]",
+  "remote=user:hunter2x@2001:db8::1/": "remote=user:hunter2x@[REDACTED-IP]/",
+  "remote=user:hunter2x@2001:db8::1:6697/path": "remote=user:hunter2x@[REDACTED-IP]/path",
+  "remote=user:hunter2x@2001:db8::1.": "remote=user:hunter2x@[REDACTED-IP].",
+  "remote=https://user:hunter2x@2001:db8::1": "remote=https://[REDACTED]@[REDACTED-IP]",
+  "remote=https://user:hunter2x@2001:db8::1/": "remote=https://[REDACTED]@[REDACTED-IP]/",
+  "remote=https://user:hunter2x@2001:db8::1:6697/path": "remote=https://[REDACTED]@[REDACTED-IP]/path",
+  "remote=https://user:hunter2x@2001:db8::1.": "remote=https://[REDACTED]@[REDACTED-IP].",
+  "user:hunter2x%402001:db8::1": "user:hunter2x%402001:db8::1",
+  "user:hunter2x%402001:db8::1/": "user:hunter2x%402001:db8::1/",
+  "user:hunter2x%402001:db8::1:6697/path": "user:hunter2x%402001:db8::1:6697/path",
+  "user:hunter2x%402001:db8::1.": "user:hunter2x%402001:db8::1.",
+  "https://user:hunter2x%402001:db8::1": "https://user:hunter2x%402001:db8::1",
+  "https://user:hunter2x%402001:db8::1/": "https://user:hunter2x%402001:db8::1/",
+  "https://user:hunter2x%402001:db8::1:6697/path": "https://user:hunter2x%402001:db8::1:6697/path",
+  "https://user:hunter2x%402001:db8::1.": "https://user:hunter2x%402001:db8::1.",
+  "remote=user:hunter2x%402001:db8::1": "remote=user:hunter2x%402001:db8::1",
+  "remote=user:hunter2x%402001:db8::1/": "remote=user:hunter2x%402001:db8::1/",
+  "remote=user:hunter2x%402001:db8::1:6697/path": "remote=user:hunter2x%402001:db8::1:6697/path",
+  "remote=user:hunter2x%402001:db8::1.": "remote=user:hunter2x%402001:db8::1.",
+  "remote=https://user:hunter2x%402001:db8::1": "remote=https://user:hunter2x%402001:db8::1",
+  "remote=https://user:hunter2x%402001:db8::1/": "remote=https://user:hunter2x%402001:db8::1/",
+  "remote=https://user:hunter2x%402001:db8::1:6697/path": "remote=https://user:hunter2x%402001:db8::1:6697/path",
+  "remote=https://user:hunter2x%402001:db8::1.": "remote=https://user:hunter2x%402001:db8::1.",
+  "see %40192.0.2.1 now": "see %40192.0.2.1 now",
+  "see %402001:db8::1 now": "see %402001:db8::1 now",
+  "x:%40192.0.2.1": "x:%40192.0.2.1",
+  "dial user:hunter2x@[2001:db8::1]:6697 refused": "dial user:hunter2x@[[REDACTED-IP]]:6697 refused",
+  "see user:hunter2x@2001:db8::1. ok": "see user:hunter2x@[REDACTED-IP]. ok"
  },
  "lines": {
+  "Release.Name.Name.Name.Name.Name.Name.Name.Name.Name.Name.Name.Name.Name.Name.Name.2160p@2x.example": "Release.Name.Name.Name.Name.Name.Name.Name.Name.Name.Name.Name.Name.Name.Name.Name.2160p@2x.example",
+  "icon-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@2x.example": "icon-[REDACTED]@2x.example",
+  "1:2:3:4:5:6:7:8@2001:db8::1": "[REDACTED-IP]@[REDACTED-IP]",
+  "john.smith@example.com@2001:db8::1": "[REDACTED-EMAIL]@[REDACTED-IP]",
+  "dial user:hunter2x@2001:db8::1: connection refused": "dial user:hunter2x@2001:db8::1: connection refused",
+  "dial user:hunter2x@[2001:db8::1]: connection refused": "dial user:hunter2x@[[REDACTED-IP]]: connection refused",
+  "ssh://user:p%21ss@irc.example.net/": "ssh://[REDACTED]@irc.example.net/",
   "Contact support@example.com for help": "Contact [REDACTED-EMAIL] for help",
   "Mail sent to admin@example.org from noreply@example.net": "Mail sent to [REDACTED-EMAIL] from [REDACTED-EMAIL]",
   "Posted by @someuser on 2026-12-21": "Posted by @someuser on 2026-12-21",
