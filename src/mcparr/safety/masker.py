@@ -45,9 +45,13 @@ value's mark, and :func:`~mcparr.safety.redact.redact_strict_outputs` then runs 
 and writes every marker. Where those passes would fall back to an older pass set's output, which
 can show what a fix since masks, the text is masked by words (:func:`_by_words`): each outcome of
 the passes is laid over the text, each word (a run of characters between white space) that they
-disagree on is masked, and the rest is kept. The whole text is masked only where what is written
-could still be read as showing something that any of them hides, or the text holds a marker of
-its own, which no layout tells from a hidden run.
+disagree on is masked, and the rest is kept. An output can have white space beside a marker that
+the text does not (a pass writes ``Cookie:x`` as ``Cookie: [REDACTED]``): it is laid over the text
+with that white space taken out, and none beside a marker counts as shown or hidden
+(:func:`_laid`). The whole text is masked only where the text holds a marker of its own, which no
+layout tells from a hidden run; or an output is not the text with runs replaced; or what is
+written could still be read as showing something that any output hides, which a piece repeated
+between two runs does (the same header twice in a text, or a header glued to the shape before it).
 
 The masker never shows what the redactor hides (#353). A run of values glued to other letters and
 digits is one mark here, and the redactor, which reads the text with no declared value, can hide
@@ -764,9 +768,46 @@ _MARKER: Final = re.compile("|".join(re.escape(m) for m in sorted(MARKERS, key=l
 type _Runs = list[tuple[int, int]]
 # A run of the text that an output hides, with the markers it writes there.
 type _Hidden = list[tuple[int, int, tuple[str, ...]]]
+_PADDED: Final = re.compile(r"\s*(" + _MARKER.pattern + r")\s*")
 
 
 def _laid(
+    text: str, shown: str, *, certain: bool = False, reach: list[int] | None = None
+) -> _Hidden | None:
+    """:func:`_lay`; and, where ``shown`` is not the text with runs replaced only because of
+    white space it has beside a marker that the text does not (a pass writes ``Cookie:x`` as
+    ``Cookie: [REDACTED]``), :func:`_lay` of it with that white space taken out and each run
+    starting and ending at its first and last character that is not white space: which white
+    space beside a marker is shown and which is hidden is not known then, and none counts as
+    either. Every other piece still has to be in the text as it is, so an output that is not the
+    text's is not laid."""
+    tried: list[int] = []
+    if (laid := _lay(text, shown, certain=certain, reach=tried)) is None:
+        if (padded := _PADDED.sub(r"\1", shown)) == shown:
+            return None
+        tried = []
+        if (laid := _lay(text, padded, certain=certain, reach=tried)) is None:
+            return None
+        laid = _trimmed(text, laid)
+    if reach is not None:
+        reach += tried
+    return laid
+
+
+def _trimmed(text: str, laid: _Hidden) -> _Hidden:
+    """``laid`` with white space taken from the ends of each run."""
+    trimmed: _Hidden = []
+    for start, end, marks in laid:
+        while start < end and text[start].isspace():
+            start += 1
+        while end > start and text[end - 1].isspace():
+            end -= 1
+        if start < end:
+            trimmed.append((start, end, marks))
+    return trimmed
+
+
+def _lay(
     text: str, shown: str, *, certain: bool = False, reach: list[int] | None = None
 ) -> _Hidden | None:
     """The runs of ``text`` that ``shown``, an output for it, may hide. ``shown`` is ``text``

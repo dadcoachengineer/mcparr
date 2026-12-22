@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import subprocess
 import sys
 from collections import Counter
@@ -29,9 +30,10 @@ import pytest
 
 from mcparr.safety import masker
 from mcparr.safety.fence import one_line, strip_invisible
-from mcparr.safety.masker import Category, Declared, Literal, marked, mask
+from mcparr.safety.masker import Category, Declared, Literal, _laid, marked, mask
 from mcparr.safety.redact import (
     HELD_MARK,
+    TRUNCATED,
     HeldSecrets,
     current_held,
     holding,
@@ -42,6 +44,7 @@ from mcparr.safety.redact import (
 )
 from safety.test_masker import encoded
 from safety.test_masker_redactor import (
+    _MARKS,
     _piece,
     _token,
     _values,
@@ -176,6 +179,70 @@ def test_outputs_are_compared_in_every_way_they_are_laid_over_the_text(
     assert mask(value, Declared(tuple(Literal(v, C) for v in values))) == expected
 
 
+def test_the_older_output_hides_more_than_the_other_outputs_of_a_text_with_a_held_value() -> None:
+    # redact() and the passes hide "Bearer" and the run after it; the older output also "ab-".
+    value = 'Bearer b.c!Bearer\tab-"sid_8:-'
+    with holding(HeldSecrets(["ab"])):
+        assert mask(value, Declared()) == 'Bearer [REDACTED] [REDACTED]"sid_8:[REDACTED]'
+
+
+def test_the_third_output_of_the_passes_is_compared_with_the_first() -> None:
+    value = "203.0.113.72=in)&#73;&#54;&#67;&#78;&#48;&Bearer abcdef123!2001:db8::1/M vu9y"
+    assert mask(value, Declared((Literal("I6CN0", C),))) == "[REDACTED] [REDACTED] vu9y"
+
+
+def test_a_text_the_redactor_cut_is_cut_where_it_cut_it_after_a_fallback() -> None:
+    masked = mask("sid_1=abc123 " + "abcdef " * 12000, Declared())
+    assert masked is not None
+    assert masked.startswith("[REDACTED] abcdef abcdef")
+    assert masked.endswith(TRUNCATED)
+    assert 65_000 < len(masked) < 66_000
+
+
+# A pass writes white space beside a marker that the text does not have: ``Cookie:x`` is written
+# ``Cookie: [REDACTED]``. Such an output is laid over the text with that white space taken out,
+# and the text is masked in part, as the redactor masks it.
+_HEADERS = [
+    (
+        "plex server error: Cookie:SID=abc123 rejected",
+        "[REDACTED] server error: Cookie: [REDACTED]",
+    ),
+    (
+        "Request to plex failed: Authorization:Bearer abc123def456",
+        "Request to [REDACTED] failed: Authorization: [REDACTED]",
+    ),
+    ("plex X-Api-Key:abc123 y", "[REDACTED] X-Api-Key: [REDACTED]"),
+    ("plex Set-Cookie:a=b; Path=/ z", "[REDACTED] Set-Cookie: [REDACTED]"),
+    (
+        "plex Proxy-Authorization:Basic dXNlcjpwYXNz ok",
+        "[REDACTED] Proxy-Authorization: [REDACTED]",
+    ),
+    ("plex x-plex-token:abc ok", "[REDACTED] x-[REDACTED]-token:[REDACTED]"),
+    ("plex Cookie : a=b ok", "[REDACTED] Cookie : [REDACTED]"),
+]
+
+
+@pytest.mark.parametrize(("value", "expected"), _HEADERS)
+def test_a_header_written_with_a_space_the_text_does_not_have_is_masked_in_part(
+    value: str, expected: str
+) -> None:
+    held = HeldSecrets(["plex"], watch=["plex"])
+    with holding(held):
+        assert mask(value, Declared()) == expected
+    assert held.seen == {"plex"}
+
+
+def test_only_white_space_beside_a_marker_is_let_go_in_laying_an_output() -> None:
+    assert _laid("Cookie:x", "Cookie: [REDACTED]") == [(7, 8, ("[REDACTED]",))]
+    assert _laid("ab c", "ab  [REDACTED]") == [(3, 4, ("[REDACTED]",))]
+    # A piece that is not in the text, white space away from a marker, and a text of its own.
+    assert _laid("Cookie:x", "Cookie; [REDACTED]") is None
+    assert _laid("abc", "a b [REDACTED]") is None
+    assert _laid("xCookie:x", "Cookie: [REDACTED]") is None
+    assert _laid("Cookie:x", "Cookie:x") == []
+    assert _laid("Cookie:x", "Cookie: x") is None
+
+
 def test_the_older_output_of_a_text_with_a_held_value_is_hidden_too() -> None:
     value = "token=Bea\u200brer abc123 FAKE-BSGAZJ ="
     with holding(HeldSecrets(["fake-BsGaZJ"])):
@@ -242,6 +309,13 @@ _SHAPE_LIST = [
     "[2001:db8::15]:7878",
     "ops@mail.example.org",
     "https://u:pw@t.example.org/announce?passkey=0123456789abcdef",
+    "Cookie:SID=abc123",
+    "Authorization:Bearer abc123def456",
+    "X-Api-Key:abc123",
+    "Set-Cookie:a=b; Path=/",
+    "Proxy-Authorization:Basic dXNlcjpwYXNz",
+    "Cookie : a=b",
+    "x-plex-token:\tabc",
 ]
 _REMOVED = ["\u200b", "\u00ad", "\U0001d173"]
 _PLAIN = ["failed", "to", "connect", "(retrying)", "in", "30", "s", "Movies", "-", "x264", "1080p"]
@@ -284,6 +358,22 @@ def _words_text(rng: random.Random, values: list[str]) -> tuple[str, list[tuple[
     return text.rstrip(), stands
 
 
+_BESIDE = re.compile(rf"\s*({_MARKS.pattern})\s*")
+
+
+def lay(text: str, output: str) -> tuple[list[bool], bool]:
+    """For each character of ``text``, whether some way of laying ``output`` over it shows it,
+    and whether the output could be laid as it is. A pass writes white space beside a marker that
+    the text does not have (``Cookie: [REDACTED]`` for ``Cookie:x``): where the output cannot be
+    laid as it is, it is laid with that white space taken out, and white space of the text counts
+    as shown (which no output is then held to hide)."""
+    try:
+        return lay_over(text, output)[0], True
+    except AssertionError:
+        shows = lay_over(text, _BESIDE.sub(r"\1", output))[0]
+        return [shown or char.isspace() for shown, char in zip(shows, text, strict=True)], False
+
+
 class Result:
     """What one seed gave: where the output shows what an output hides, and what it was."""
 
@@ -315,13 +405,16 @@ def check(seed: int, result: Result) -> None:
         result.counts["whole after a fallback"] += fell
         return
     here = strip_invisible(line)
-    shown = lay_over(here, masked)[0]
+    shown, exact = lay(here, masked)
     for label, output in [*outputs.items(), *((f"shape {i}", o) for i, o in enumerate(shapes))]:
-        by_it, _ = lay_over(here, output)
+        by_it, _ = lay(here, output)
         for at in range(len(here)):
-            if not by_it[at] and shown[at]:
+            if not by_it[at] and shown[at] and (exact or not here[at].isspace()):
                 result.found.append(f"{seed} {label} shows {here[at]!r} at {at}")
-    for start, end in stands:
+    # With white space beside a marker left out, a piece of the output can stand inside a value
+    # that is in fact hidden, so the values are checked only where the output is laid as it is.
+    result.counts["values checked"] += exact
+    for start, end in stands if exact else []:
         for at in range(start, min(end, len(here))):
             if shown[at]:
                 result.found.append(f"{seed} value shows {here[at]!r} at {at}")
