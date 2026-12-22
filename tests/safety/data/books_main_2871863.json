@@ -624,6 +624,16 @@
   [
    "readmeabook",
    "request.title",
+   "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: Bearer fake-token-0000"
+  ],
+  [
+   "calibreweb",
+   "book.title",
+   "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: Bearer fake-token-0000"
+  ],
+  [
+   "readmeabook",
+   "request.title",
    "Cookie: SID=fake-session-0000; path=/"
   ],
   [
@@ -1524,6 +1534,16 @@
   [
    "readmeabook",
    "request.author",
+   "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: Bearer fake-token-0000"
+  ],
+  [
+   "calibreweb",
+   "book.author",
+   "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: Bearer fake-token-0000"
+  ],
+  [
+   "readmeabook",
+   "request.author",
    "Cookie: SID=fake-session-0000; path=/"
   ],
   [
@@ -1570,16 +1590,6 @@
    "calibreweb",
    "book.author",
    "X-Api-Key: fake-api-key-0000"
-  ],
-  [
-   "readmeabook",
-   "request.author",
-   "user admin logged in from 198.51.100.7"
-  ],
-  [
-   "calibreweb",
-   "book.author",
-   "user admin logged in from 198.51.100.7"
   ],
   [
    "calibreweb",
@@ -1794,6 +1804,11 @@
   [
    "calibreweb",
    "ingest.file",
+   "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: Bearer fake-token-0000"
+  ],
+  [
+   "calibreweb",
+   "ingest.file",
    "Cookie: SID=fake-session-0000; path=/"
   ],
   [
@@ -2525,6 +2540,21 @@
    "openaudible",
    "event.title",
    "Cookie: SID=fake-session-0000 and fake-password-0000"
+  ],
+  [
+   "openaudible",
+   "status.downloading",
+   "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: Bearer fake-token-0000"
+  ],
+  [
+   "openaudible",
+   "status.converting",
+   "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: Bearer fake-token-0000"
+  ],
+  [
+   "openaudible",
+   "event.title",
+   "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: Bearer fake-token-0000"
   ],
   [
    "openaudible",
@@ -3454,6 +3484,11 @@
   [
    "openaudible",
    "book.title",
+   "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: Bearer fake-token-0000"
+  ],
+  [
+   "openaudible",
+   "book.title",
    "Cookie: SID=fake-session-0000; path=/"
   ],
   [
@@ -4384,6 +4419,21 @@
   [
    "openaudible",
    "book.author",
+   "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: Bearer fake-token-0000"
+  ],
+  [
+   "openaudible",
+   "book.narrator",
+   "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: Bearer fake-token-0000"
+  ],
+  [
+   "openaudible",
+   "book.series",
+   "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: Bearer fake-token-0000"
+  ],
+  [
+   "openaudible",
+   "book.author",
    "Cookie: SID=fake-session-0000; path=/"
   ],
   [
@@ -4458,18 +4508,93 @@
   ],
   [
    "openaudible",
-   "book.author",
-   "user admin logged in from 198.51.100.7"
+   "book.series_sequence",
+   "1"
   ],
   [
    "openaudible",
-   "book.narrator",
-   "user admin logged in from 198.51.100.7"
+   "book.series_sequence",
+   "2"
   ],
   [
    "openaudible",
-   "book.series",
-   "user admin logged in from 198.51.100.7"
+   "book.series_sequence",
+   "2.5"
+  ],
+  [
+   "openaudible",
+   "book.series_sequence",
+   "10"
+  ],
+  [
+   "openaudible",
+   "book.series_sequence",
+   "0.5"
+  ],
+  [
+   "openaudible",
+   "book.series_sequence",
+   "Book 1"
+  ],
+  [
+   "openaudible",
+   "book.series_sequence",
+   "plex"
+  ],
+  [
+   "openaudible",
+   "book.series_sequence",
+   "movies"
+  ],
+  [
+   "openaudible",
+   "book.series_sequence",
+   "admin"
+  ],
+  [
+   "openaudible",
+   "book.series_sequence",
+   "reader"
+  ],
+  [
+   "openaudible",
+   "book.audio_type",
+   "AAX"
+  ],
+  [
+   "openaudible",
+   "book.audio_type",
+   "M4B"
+  ],
+  [
+   "openaudible",
+   "book.audio_type",
+   "MP3"
+  ],
+  [
+   "openaudible",
+   "book.audio_type",
+   "M4A"
+  ],
+  [
+   "openaudible",
+   "book.audio_type",
+   "PLEX"
+  ],
+  [
+   "openaudible",
+   "book.audio_type",
+   "MOVIES"
+  ],
+  [
+   "openaudible",
+   "book.audio_type",
+   "ADMIN"
+  ],
+  [
+   "openaudible",
+   "book.audio_type",
+   "READER"
   ],
   [
    "qbitmanage",
@@ -4947,6 +5072,8 @@
    "<<untrusted:calibreweb.book.title>>reader X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:readmeabook.request.title>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.book.title>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:readmeabook.request.title>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
+   "<<untrusted:calibreweb.book.title>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
    "<<untrusted:readmeabook.request.title>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.book.title>>Cookie: [REDACTED]<</>>",
    "<<untrusted:readmeabook.request.title>>Cookie: [REDACTED]<</>>",
@@ -5127,6 +5254,8 @@
    "<<untrusted:calibreweb.book.author>>reader X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:readmeabook.request.author>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.book.author>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:readmeabook.request.author>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
+   "<<untrusted:calibreweb.book.author>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
    "<<untrusted:readmeabook.request.author>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.book.author>>Cookie: [REDACTED]<</>>",
    "<<untrusted:readmeabook.request.author>>Cookie: [REDACTED]<</>>",
@@ -5137,8 +5266,6 @@
    "<<untrusted:calibreweb.book.author>>X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:readmeabook.request.author>>X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:calibreweb.book.author>>X-Api-Key: [REDACTED]<</>>",
-   "<<untrusted:readmeabook.request.author>>user admin logged in from [REDACTED-IP]<</>>",
-   "<<untrusted:calibreweb.book.author>>user admin logged in from [REDACTED-IP]<</>>",
    "<<untrusted:calibreweb.ingest.file>>old.epub<</>>",
    "<<untrusted:calibreweb.ingest.file>>Some Author/book.mobi<</>>",
    "<<untrusted:calibreweb.ingest.file>>coming.epub.part<</>>",
@@ -5181,6 +5308,7 @@
    "<<untrusted:calibreweb.ingest.file>>Authorization: [REDACTED]<</>>",
    "<<untrusted:calibreweb.ingest.file>>reader X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:calibreweb.ingest.file>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:calibreweb.ingest.file>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
    "<<untrusted:calibreweb.ingest.file>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.ingest.file>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.ingest.file>>Set-Cookie: [REDACTED]<</>>",
@@ -5328,6 +5456,9 @@
    "<<untrusted:openaudible.status.downloading>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.status.converting>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.event.title>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:openaudible.status.downloading>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
+   "<<untrusted:openaudible.status.converting>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
+   "<<untrusted:openaudible.event.title>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
    "<<untrusted:openaudible.status.downloading>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.status.converting>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.event.title>>Cookie: [REDACTED]<</>>",
@@ -5513,6 +5644,7 @@
    "<<untrusted:openaudible.book.title>>Authorization: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.title>>reader X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.title>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:openaudible.book.title>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
    "<<untrusted:openaudible.book.title>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.title>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.title>>Set-Cookie: [REDACTED]<</>>",
@@ -5699,6 +5831,9 @@
    "<<untrusted:openaudible.book.author>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.narrator>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.series>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:openaudible.book.author>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word …[truncated]<</>>",
+   "<<untrusted:openaudible.book.narrator>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word …[truncated]<</>>",
+   "<<untrusted:openaudible.book.series>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word …[truncated]<</>>",
    "<<untrusted:openaudible.book.author>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.narrator>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.series>>Cookie: [REDACTED]<</>>",
@@ -5714,9 +5849,24 @@
    "<<untrusted:openaudible.book.author>>X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.narrator>>X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.series>>X-Api-Key: [REDACTED]<</>>",
-   "<<untrusted:openaudible.book.author>>user admin logged in from [REDACTED-IP]<</>>",
-   "<<untrusted:openaudible.book.narrator>>user admin logged in from [REDACTED-IP]<</>>",
-   "<<untrusted:openaudible.book.series>>user admin logged in from [REDACTED-IP]<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>1<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>2<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>2.5<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>10<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>0.5<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>Book 1<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>plex<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>movies<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>admin<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>reader<</>>",
+   "<<untrusted:openaudible.book.audio_type>>AAX<</>>",
+   "<<untrusted:openaudible.book.audio_type>>M4B<</>>",
+   "<<untrusted:openaudible.book.audio_type>>MP3<</>>",
+   "<<untrusted:openaudible.book.audio_type>>M4A<</>>",
+   "<<untrusted:openaudible.book.audio_type>>PLEX<</>>",
+   "<<untrusted:openaudible.book.audio_type>>MOVIES<</>>",
+   "<<untrusted:openaudible.book.audio_type>>ADMIN<</>>",
+   "<<untrusted:openaudible.book.audio_type>>READER<</>>",
    "<<untrusted:qbitmanage.count.label>>Torrents Categorized<</>>",
    "<<untrusted:qbitmanage.count.label>>Torrents Tagged<</>>",
    "<<untrusted:qbitmanage.count.label>>noHL Torrents Tagged<</>>",
@@ -5908,6 +6058,8 @@
    "<<untrusted:calibreweb.book.title>>reader X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:readmeabook.request.title>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.book.title>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:readmeabook.request.title>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
+   "<<untrusted:calibreweb.book.title>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
    "<<untrusted:readmeabook.request.title>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.book.title>>Cookie: [REDACTED]<</>>",
    "<<untrusted:readmeabook.request.title>>Cookie: [REDACTED]<</>>",
@@ -6088,6 +6240,8 @@
    "<<untrusted:calibreweb.book.author>>reader X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:readmeabook.request.author>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.book.author>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:readmeabook.request.author>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
+   "<<untrusted:calibreweb.book.author>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
    "<<untrusted:readmeabook.request.author>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.book.author>>Cookie: [REDACTED]<</>>",
    "<<untrusted:readmeabook.request.author>>Cookie: [REDACTED]<</>>",
@@ -6098,8 +6252,6 @@
    "<<untrusted:calibreweb.book.author>>X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:readmeabook.request.author>>X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:calibreweb.book.author>>X-Api-Key: [REDACTED]<</>>",
-   "<<untrusted:readmeabook.request.author>>user admin logged in from [REDACTED-IP]<</>>",
-   "<<untrusted:calibreweb.book.author>>user admin logged in from [REDACTED-IP]<</>>",
    "<<untrusted:calibreweb.ingest.file>>old.epub<</>>",
    "<<untrusted:calibreweb.ingest.file>>Some Author/book.mobi<</>>",
    "<<untrusted:calibreweb.ingest.file>>coming.epub.part<</>>",
@@ -6142,6 +6294,7 @@
    "<<untrusted:calibreweb.ingest.file>>Authorization: [REDACTED]<</>>",
    "<<untrusted:calibreweb.ingest.file>>reader X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:calibreweb.ingest.file>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:calibreweb.ingest.file>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
    "<<untrusted:calibreweb.ingest.file>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.ingest.file>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.ingest.file>>Set-Cookie: [REDACTED]<</>>",
@@ -6289,6 +6442,9 @@
    "<<untrusted:openaudible.status.downloading>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.status.converting>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.event.title>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:openaudible.status.downloading>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
+   "<<untrusted:openaudible.status.converting>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
+   "<<untrusted:openaudible.event.title>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
    "<<untrusted:openaudible.status.downloading>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.status.converting>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.event.title>>Cookie: [REDACTED]<</>>",
@@ -6474,6 +6630,7 @@
    "<<untrusted:openaudible.book.title>>Authorization: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.title>>reader X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.title>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:openaudible.book.title>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
    "<<untrusted:openaudible.book.title>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.title>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.title>>Set-Cookie: [REDACTED]<</>>",
@@ -6660,6 +6817,9 @@
    "<<untrusted:openaudible.book.author>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.narrator>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.series>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:openaudible.book.author>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word …[truncated]<</>>",
+   "<<untrusted:openaudible.book.narrator>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word …[truncated]<</>>",
+   "<<untrusted:openaudible.book.series>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word …[truncated]<</>>",
    "<<untrusted:openaudible.book.author>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.narrator>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.series>>Cookie: [REDACTED]<</>>",
@@ -6675,9 +6835,24 @@
    "<<untrusted:openaudible.book.author>>X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.narrator>>X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.series>>X-Api-Key: [REDACTED]<</>>",
-   "<<untrusted:openaudible.book.author>>user admin logged in from [REDACTED-IP]<</>>",
-   "<<untrusted:openaudible.book.narrator>>user admin logged in from [REDACTED-IP]<</>>",
-   "<<untrusted:openaudible.book.series>>user admin logged in from [REDACTED-IP]<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>1<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>2<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>2.5<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>10<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>0.5<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>Book 1<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>plex<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>movies<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>admin<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>reader<</>>",
+   "<<untrusted:openaudible.book.audio_type>>AAX<</>>",
+   "<<untrusted:openaudible.book.audio_type>>M4B<</>>",
+   "<<untrusted:openaudible.book.audio_type>>MP3<</>>",
+   "<<untrusted:openaudible.book.audio_type>>M4A<</>>",
+   "<<untrusted:openaudible.book.audio_type>>PLEX<</>>",
+   "<<untrusted:openaudible.book.audio_type>>MOVIES<</>>",
+   "<<untrusted:openaudible.book.audio_type>>ADMIN<</>>",
+   "<<untrusted:openaudible.book.audio_type>>READER<</>>",
    "<<untrusted:qbitmanage.count.label>>Torrents Categorized<</>>",
    "<<untrusted:qbitmanage.count.label>>Torrents Tagged<</>>",
    "<<untrusted:qbitmanage.count.label>>noHL Torrents Tagged<</>>",
@@ -6869,6 +7044,8 @@
    "<<untrusted:calibreweb.book.title>>reader X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:readmeabook.request.title>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.book.title>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:readmeabook.request.title>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
+   "<<untrusted:calibreweb.book.title>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
    "<<untrusted:readmeabook.request.title>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.book.title>>Cookie: [REDACTED]<</>>",
    "<<untrusted:readmeabook.request.title>>Cookie: [REDACTED]<</>>",
@@ -7049,6 +7226,8 @@
    "<<untrusted:calibreweb.book.author>>reader X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:readmeabook.request.author>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.book.author>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:readmeabook.request.author>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
+   "<<untrusted:calibreweb.book.author>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
    "<<untrusted:readmeabook.request.author>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.book.author>>Cookie: [REDACTED]<</>>",
    "<<untrusted:readmeabook.request.author>>Cookie: [REDACTED]<</>>",
@@ -7059,8 +7238,6 @@
    "<<untrusted:calibreweb.book.author>>X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:readmeabook.request.author>>X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:calibreweb.book.author>>X-Api-Key: [REDACTED]<</>>",
-   "<<untrusted:readmeabook.request.author>>user admin logged in from [REDACTED-IP]<</>>",
-   "<<untrusted:calibreweb.book.author>>user admin logged in from [REDACTED-IP]<</>>",
    "<<untrusted:calibreweb.ingest.file>>old.epub<</>>",
    "<<untrusted:calibreweb.ingest.file>>Some Author/book.mobi<</>>",
    "<<untrusted:calibreweb.ingest.file>>coming.epub.part<</>>",
@@ -7103,6 +7280,7 @@
    "<<untrusted:calibreweb.ingest.file>>Authorization: [REDACTED]<</>>",
    "<<untrusted:calibreweb.ingest.file>>reader X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:calibreweb.ingest.file>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:calibreweb.ingest.file>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
    "<<untrusted:calibreweb.ingest.file>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.ingest.file>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.ingest.file>>Set-Cookie: [REDACTED]<</>>",
@@ -7250,6 +7428,9 @@
    "<<untrusted:openaudible.status.downloading>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.status.converting>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.event.title>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:openaudible.status.downloading>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
+   "<<untrusted:openaudible.status.converting>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
+   "<<untrusted:openaudible.event.title>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
    "<<untrusted:openaudible.status.downloading>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.status.converting>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.event.title>>Cookie: [REDACTED]<</>>",
@@ -7435,6 +7616,7 @@
    "<<untrusted:openaudible.book.title>>Authorization: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.title>>reader X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.title>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:openaudible.book.title>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
    "<<untrusted:openaudible.book.title>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.title>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.title>>Set-Cookie: [REDACTED]<</>>",
@@ -7621,6 +7803,9 @@
    "<<untrusted:openaudible.book.author>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.narrator>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.series>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:openaudible.book.author>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word …[truncated]<</>>",
+   "<<untrusted:openaudible.book.narrator>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word …[truncated]<</>>",
+   "<<untrusted:openaudible.book.series>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word …[truncated]<</>>",
    "<<untrusted:openaudible.book.author>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.narrator>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.series>>Cookie: [REDACTED]<</>>",
@@ -7636,9 +7821,24 @@
    "<<untrusted:openaudible.book.author>>X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.narrator>>X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.series>>X-Api-Key: [REDACTED]<</>>",
-   "<<untrusted:openaudible.book.author>>user admin logged in from [REDACTED-IP]<</>>",
-   "<<untrusted:openaudible.book.narrator>>user admin logged in from [REDACTED-IP]<</>>",
-   "<<untrusted:openaudible.book.series>>user admin logged in from [REDACTED-IP]<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>1<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>2<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>2.5<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>10<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>0.5<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>Book 1<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>[REDACTED]<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>[REDACTED]<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>admin<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>reader<</>>",
+   "<<untrusted:openaudible.book.audio_type>>AAX<</>>",
+   "<<untrusted:openaudible.book.audio_type>>M4B<</>>",
+   "<<untrusted:openaudible.book.audio_type>>MP3<</>>",
+   "<<untrusted:openaudible.book.audio_type>>M4A<</>>",
+   "<<untrusted:openaudible.book.audio_type>>[REDACTED]<</>>",
+   "<<untrusted:openaudible.book.audio_type>>[REDACTED]<</>>",
+   "<<untrusted:openaudible.book.audio_type>>ADMIN<</>>",
+   "<<untrusted:openaudible.book.audio_type>>READER<</>>",
    "<<untrusted:qbitmanage.count.label>>Torrents Categorized<</>>",
    "<<untrusted:qbitmanage.count.label>>Torrents Tagged<</>>",
    "<<untrusted:qbitmanage.count.label>>noHL Torrents Tagged<</>>",
@@ -7830,6 +8030,8 @@
    "<<untrusted:calibreweb.book.title>>[REDACTED] X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:readmeabook.request.title>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.book.title>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:readmeabook.request.title>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
+   "<<untrusted:calibreweb.book.title>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
    "<<untrusted:readmeabook.request.title>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.book.title>>Cookie: [REDACTED]<</>>",
    "<<untrusted:readmeabook.request.title>>Cookie: [REDACTED]<</>>",
@@ -8010,6 +8212,8 @@
    "<<untrusted:calibreweb.book.author>>[REDACTED] X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:readmeabook.request.author>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.book.author>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:readmeabook.request.author>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
+   "<<untrusted:calibreweb.book.author>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
    "<<untrusted:readmeabook.request.author>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.book.author>>Cookie: [REDACTED]<</>>",
    "<<untrusted:readmeabook.request.author>>Cookie: [REDACTED]<</>>",
@@ -8020,8 +8224,6 @@
    "<<untrusted:calibreweb.book.author>>X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:readmeabook.request.author>>X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:calibreweb.book.author>>X-Api-Key: [REDACTED]<</>>",
-   "<<untrusted:readmeabook.request.author>>user [REDACTED] logged in from [REDACTED-IP]<</>>",
-   "<<untrusted:calibreweb.book.author>>user [REDACTED] logged in from [REDACTED-IP]<</>>",
    "<<untrusted:calibreweb.ingest.file>>old.epub<</>>",
    "<<untrusted:calibreweb.ingest.file>>Some Author/book.mobi<</>>",
    "<<untrusted:calibreweb.ingest.file>>coming.epub.part<</>>",
@@ -8064,6 +8266,7 @@
    "<<untrusted:calibreweb.ingest.file>>Authorization: [REDACTED]<</>>",
    "<<untrusted:calibreweb.ingest.file>>[REDACTED] X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:calibreweb.ingest.file>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:calibreweb.ingest.file>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
    "<<untrusted:calibreweb.ingest.file>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.ingest.file>>Cookie: [REDACTED]<</>>",
    "<<untrusted:calibreweb.ingest.file>>Set-Cookie: [REDACTED]<</>>",
@@ -8211,6 +8414,9 @@
    "<<untrusted:openaudible.status.downloading>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.status.converting>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.event.title>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:openaudible.status.downloading>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
+   "<<untrusted:openaudible.status.converting>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
+   "<<untrusted:openaudible.event.title>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
    "<<untrusted:openaudible.status.downloading>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.status.converting>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.event.title>>Cookie: [REDACTED]<</>>",
@@ -8396,6 +8602,7 @@
    "<<untrusted:openaudible.book.title>>Authorization: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.title>>[REDACTED] X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.title>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:openaudible.book.title>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word Authorization: [REDA…[truncated]<</>>",
    "<<untrusted:openaudible.book.title>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.title>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.title>>Set-Cookie: [REDACTED]<</>>",
@@ -8582,6 +8789,9 @@
    "<<untrusted:openaudible.book.author>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.narrator>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.series>>Cookie: [REDACTED]<</>>",
+   "<<untrusted:openaudible.book.author>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word …[truncated]<</>>",
+   "<<untrusted:openaudible.book.narrator>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word …[truncated]<</>>",
+   "<<untrusted:openaudible.book.series>>word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word …[truncated]<</>>",
    "<<untrusted:openaudible.book.author>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.narrator>>Cookie: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.series>>Cookie: [REDACTED]<</>>",
@@ -8597,9 +8807,24 @@
    "<<untrusted:openaudible.book.author>>X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.narrator>>X-Api-Key: [REDACTED]<</>>",
    "<<untrusted:openaudible.book.series>>X-Api-Key: [REDACTED]<</>>",
-   "<<untrusted:openaudible.book.author>>user [REDACTED] logged in from [REDACTED-IP]<</>>",
-   "<<untrusted:openaudible.book.narrator>>user [REDACTED] logged in from [REDACTED-IP]<</>>",
-   "<<untrusted:openaudible.book.series>>user [REDACTED] logged in from [REDACTED-IP]<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>1<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>2<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>2.5<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>10<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>0.5<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>Book 1<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>[REDACTED]<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>[REDACTED]<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>[REDACTED]<</>>",
+   "<<untrusted:openaudible.book.series_sequence>>[REDACTED]<</>>",
+   "<<untrusted:openaudible.book.audio_type>>AAX<</>>",
+   "<<untrusted:openaudible.book.audio_type>>M4B<</>>",
+   "<<untrusted:openaudible.book.audio_type>>MP3<</>>",
+   "<<untrusted:openaudible.book.audio_type>>M4A<</>>",
+   "<<untrusted:openaudible.book.audio_type>>[REDACTED]<</>>",
+   "<<untrusted:openaudible.book.audio_type>>[REDACTED]<</>>",
+   "<<untrusted:openaudible.book.audio_type>>[REDACTED]<</>>",
+   "<<untrusted:openaudible.book.audio_type>>[REDACTED]<</>>",
    "<<untrusted:qbitmanage.count.label>>Torrents Categorized<</>>",
    "<<untrusted:qbitmanage.count.label>>Torrents Tagged<</>>",
    "<<untrusted:qbitmanage.count.label>>noHL Torrents Tagged<</>>",

@@ -23,12 +23,15 @@ import sys
 from pathlib import Path
 
 import masking_corpus_books as corpus
+import masking_coverage
 import pytest
 from kind_harness import FAKE_KEY, call
 
+from mcparr.kinds import calibreweb, openaudible, qbitmanage, readmeabook
 from mcparr.kinds.common import _MASKER_KINDS, text, unfenced
 from mcparr.safety.fence import TRUNCATION_MARKER
 from mcparr.safety.redact import REDACTED, HeldSecrets, holding, shows_other
+from mcparr.service import clean_result
 from safety.test_masker import encoded
 
 SNAPSHOT = json.loads(corpus.SNAPSHOT.read_text(encoding="utf-8"))
@@ -43,8 +46,16 @@ ENCODED = frozenset({"fake&#45;api&#45;key&#45;0000", "fake%2Dapi%2Dkey%2D0000"}
 _WORD = re.compile("|".join(corpus.WORDS), re.IGNORECASE)
 # The cut at 300 characters: main cut through a marker and showed the start of one.
 _PARTIAL = re.compile(r"(.*?)\[[REDACT]{0,8}…\[truncated\]", re.DOTALL)
-_SPACE = re.compile(r"(?<=:) (?=\[REDACTED\])")
-_HEADER = re.compile(r"[A-Za-z]:[^\s]")
+_GLUED = re.compile(r"([A-Za-z][A-Za-z-]*):(?=[^\s/])")
+_SHOWN = re.compile(r"([A-Za-z\[\]-]+): (?=\[REDACTED\])")
+
+
+def _unspaced(shown: str, value: str) -> str:
+    """``shown`` without the space after the colon of each header ``value`` writes glued to its
+    value (``X-Plex-Token:abc``), and no other."""
+    glued = {_WORD.sub(REDACTED, name) for name in _GLUED.findall(value)}
+    return _SHOWN.sub(lambda m: m[0] if m[1] not in glued else m[1] + ":", shown)
+
 
 KIND_ENCODED = "a held key in an encoded form main shows (bar 2)"
 KIND_CUT = "the cut no longer ends inside a marker (a cut never splits one)"
@@ -56,9 +67,9 @@ KIND_SPACE = (
 # What each mode changes, as counts of cases by kind. Pinned numbers: a case moving from one kind
 # to another, or a new one, fails.
 KINDS: dict[str, dict[str, int]] = {
-    "nothing": {},
-    "keys": {KIND_ENCODED: 16, KIND_CUT: 7},
-    "words": {KIND_ENCODED: 16, KIND_CUT: 7, KIND_WORD: 55, KIND_SPACE: 51},
+    "nothing": {KIND_CUT: 9},
+    "keys": {KIND_ENCODED: 16, KIND_CUT: 16},
+    "words": {KIND_ENCODED: 16, KIND_CUT: 16, KIND_WORD: 55, KIND_SPACE: 51},
 }
 KINDS["names"] = KINDS["words"]
 
@@ -76,7 +87,7 @@ def kind_of(case: tuple[str, ...], main: str | None, now: str | None) -> str | N
     swapped = _WORD.sub(REDACTED, before)
     if after == swapped:
         return KIND_WORD
-    if after == _SPACE.sub("", swapped) and _HEADER.search(value):
+    if after == _unspaced(swapped, value) and after != swapped:
         return KIND_SPACE
     return None
 
@@ -138,6 +149,8 @@ def test_the_corpus_reaches_every_text_each_service_returns() -> None:
         ("openaudible", "book.author"),
         ("openaudible", "book.narrator"),
         ("openaudible", "book.series"),
+        ("openaudible", "book.series_sequence"),
+        ("openaudible", "book.audio_type"),
         ("qbitmanage", "count.label"),
     }
     values = [v for _, _, v in CASES]
@@ -146,6 +159,62 @@ def test_the_corpus_reaches_every_text_each_service_returns() -> None:
     assert any("\n" in v for v in values)
     assert any("@" in v for v in values)
     assert any(len(v) > 300 for v in values)
+
+
+MODULES = (readmeabook, calibreweb, openaudible, qbitmanage)
+# Text these services return that goes through neither ``text()`` nor a masker, on main too, and is
+# left alone on purpose. No held value leaves through any of them: the service's last check,
+# ``McpService._run`` (it looks for held values in the whole result and ``clean_result`` removes
+# them, or the result is refused), covers them. Each is a value of a fixed shape, not free text.
+LEFT_ALONE = {
+    "readmeabook status": "word(): letters, digits, dash, underscore and space, 40 at most",
+    "calibreweb formats": "from a regex over the download link: a file extension",
+    "openaudible version": "clean_version(): a version number",
+}
+
+
+def test_every_text_call_of_the_services_is_in_the_corpus() -> None:
+    assert masking_coverage.uncovered(MODULES, CASES) == set()
+    called = {f"{m.KIND}.{f}" for m in MODULES for f in masking_coverage.called_fields(m)}
+    assert called == {f"{s}.{f}" for s, f, _ in CASES}
+
+
+def test_the_paths_left_alone_are_not_text_calls() -> None:
+    called = {f"{m.KIND} {f}" for m in MODULES for f in masking_coverage.called_fields(m)}
+    assert not called & set(LEFT_ALONE)
+
+
+def test_the_last_check_covers_a_held_key_in_a_path_left_alone() -> None:
+    """A held key in ReadMeABook's ``status``, which no masker reads, is removed by the check
+    ``McpService._run`` runs over the whole result, or the result is refused."""
+    held = HeldSecrets((FAKE_KEY,))
+    request = readmeabook.Request.model_validate(
+        {
+            "request_id": None,
+            "type": None,
+            "status": FAKE_KEY,
+            "progress": None,
+            "title": None,
+            "author": None,
+            "created": None,
+            "updated": None,
+            "completed": None,
+        }
+    )
+    result = readmeabook.Requests(
+        instance="main",
+        total=1,
+        returned=1,
+        truncated=False,
+        requests=[request],
+        counts=readmeabook.Counts(
+            all=None, active=None, waiting=None, completed=None, failed=None, cancelled=None
+        ),
+    )
+    structured = result.model_dump(mode="json")
+    assert held.appears_in(json.dumps(structured))
+    cleaned = clean_result(readmeabook.Requests, structured, held)
+    assert FAKE_KEY not in json.dumps(cleaned)
 
 
 def test_each_service_is_on_the_masker() -> None:
@@ -175,8 +244,19 @@ def test_the_seeds_agree(seeded: dict[str, dict[str, list[str | None]]]) -> None
     assert all(other == first for other in others)
 
 
-def test_nothing_held_changes_nothing(seeded: dict[str, dict[str, list[str | None]]]) -> None:
-    assert seeded["0"]["nothing"] == SNAPSHOT["returned"]["nothing"]
+def test_nothing_held_changes_only_a_cut_inside_a_marker(
+    seeded: dict[str, dict[str, list[str | None]]],
+) -> None:
+    """The one change allowed with nothing held: a text whose header value the redactor hides, with
+    the length limit inside the marker, which no longer ends in half of one."""
+    changed = {
+        v
+        for (_, _, v), a, b in zip(
+            CASES, SNAPSHOT["returned"]["nothing"], seeded["0"]["nothing"], strict=True
+        )
+        if a != b
+    }
+    assert changed == {"word " * 56 + "Authorization: Bearer fake-token-0000"}
 
 
 def test_held_user_names_are_masked_as_main_masked_them() -> None:

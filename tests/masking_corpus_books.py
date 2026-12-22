@@ -150,6 +150,8 @@ COMMON = (
     "Authorization:Bearer rmab_fakeToken0000000000000000 as reader",
     "reader X-Api-Key:fake-api-key-0000 from 192.0.2.5",
     "Cookie: SID=fake-session-0000 and fake-password-0000",
+    # Nothing held: a header's value is hidden, and the cut at 300 falls inside its marker.
+    "word " * 56 + "Authorization: Bearer fake-token-0000",
     "Cookie: SID=fake-session-0000; path=/",
     "Cookie:SID=fake-session-0000",
     "Set-Cookie: session=fake-session-0000; HttpOnly",
@@ -271,6 +273,9 @@ LABELS = (
     "Torrents Tagged fake-api-key-0000",
 )
 
+SEQUENCES = ("1", "2", "2.5", "10", "0.5", "Book 1", "plex", "movies", "admin", "reader")
+AUDIO_TYPES = ("AAX", "M4B", "MP3", "M4A", "PLEX", "MOVIES", "ADMIN", "READER")
+
 Case = tuple[str, str, str]  # service, field, text
 
 
@@ -293,6 +298,8 @@ def cases() -> list[Case]:
     for n in (*NAMES, *COMMON[:20]):
         found += [("openaudible", "book.author", n), ("openaudible", "book.narrator", n)]
         found.append(("openaudible", "book.series", n))
+    found += [("openaudible", "book.series_sequence", v) for v in SEQUENCES]
+    found += [("openaudible", "book.audio_type", v) for v in AUDIO_TYPES]
     # A label is one log line's text, at most 100 characters: the pattern qbit_manage's reader uses.
     labels = [m for m in (*LABELS, *COMMON) if qbitmanage._COUNT.fullmatch(f"Total {m}: 3")]
     found += [("qbitmanage", "count.label", label) for label in labels]
@@ -355,6 +362,11 @@ def _one(service: str, field: str, value: str) -> str | None:
     if field == "event.title":
         [event] = openaudible.log(_openaudible_log(value).encode())[0]
         return event.title
+    if field == "book.series_sequence":
+        return openaudible._book({"series_name": "S", "series_sequence": value}).sequence
+    if field == "book.audio_type":
+        types = openaudible._book({}, (value,)).audio_types
+        return types[0] if types else None
     fields = {
         "book.title": "title",
         "book.author": "author",
