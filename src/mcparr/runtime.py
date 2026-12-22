@@ -46,7 +46,7 @@ from mcparr.credentials import (
 )
 from mcparr.db import Database
 from mcparr.files import read_regular
-from mcparr.masking_policy import KindMasking, MaskPolicy, log_reports, resolve
+from mcparr.masking_policy import KindMasking, MaskPolicy, Report, log_reports, resolve
 from mcparr.outbound.client import origin_of
 
 # The credential parts that hold a user name, not a secret (#300, #333).
@@ -87,6 +87,8 @@ class Runtime:
     changed_user_names: Mapping[str, frozenset[str]] = field(default_factory=dict, repr=False)
     # What each service shows of each kind of value (#333). Nothing reads it yet.
     policy: MaskPolicy = field(default_factory=MaskPolicy)
+    # What in the masking section could not be read, by kind of problem (the change log notes it).
+    masking_reports: tuple[Report, ...] = ()
 
     def credentials_for(self, instance: str, db: Database) -> dict[str, str] | None:
         """The instance's credential parts if every one is bound to its origin; otherwise None.
@@ -377,6 +379,7 @@ def load_runtime(
     return Runtime(
         config=config,
         policy=resolved_policy.policy,
+        masking_reports=resolved_policy.reports,
         credentials=credentials,
         resolved=resolved,
         allowed_hosts=hosts,

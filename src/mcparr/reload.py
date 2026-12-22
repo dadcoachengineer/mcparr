@@ -24,6 +24,7 @@ from mcparr.config import ConfigError
 from mcparr.credentials import CredentialError
 from mcparr.files import FileTooLargeError, NotRegularFileError, read_regular
 from mcparr.health import Health, Severity
+from mcparr.masking_audit import widens
 from mcparr.runtime import Runtime, carry_changed
 
 HEALTH_KEY: Final = "config"
@@ -31,6 +32,12 @@ DEFAULT_INTERVAL_SECONDS: Final = 2.0
 MAX_HASHED_BYTES: Final = 1024 * 1024
 
 type Fingerprint = tuple[int, int, str] | None
+# Logs a runtime's masking policy. It gets the runtime and a test that its config file has not
+# changed since it was read, and returns False, having logged nothing, if the test fails.
+type Audit = Callable[[Runtime, Callable[[], bool]], bool]
+
+# What a file is marked with to be read again at the next poll.
+_RETRY: Final[Fingerprint] = (-1, -1, "retry")
 
 _log = logging.getLogger("mcparr.reload")
 
@@ -63,8 +70,14 @@ class Reloader:
         health: Health,
         watch: Callable[[], Sequence[Path]] | None = None,
         notify: Callable[[], Awaitable[None]] | None = None,
+        audit: Audit | None = None,
     ) -> None:
         self.runtime = runtime
+        self._audit = audit
+        self._unchanged: Callable[[], bool] = lambda: True
+        # A served runtime whose masking policy could not be logged (a narrowing), and the test
+        # that its file is unchanged; logged at a later poll.
+        self._unlogged: tuple[Runtime, Callable[[], bool]] | None = None
         self._load = load
         self._on_change = on_change
         self._notify = notify
@@ -78,10 +91,13 @@ class Reloader:
 
     def _poll(self) -> Runtime | None:
         """A new runtime if a watched file changed and loads; otherwise None."""
+        self._log_unlogged()
         current = self._fingerprints(list(self._seen))
         if current == self._seen:
             return None
         self._seen = current
+        config = self.runtime.watched[0]
+        before = current.get(config)
         try:
             runtime = self._load()
             if runtime.credentials.install_secret != self.runtime.credentials.install_secret:
@@ -97,6 +113,7 @@ class Reloader:
             self._refuse(f"unexpected {type(error).__name__}; see MCParr's log")
             return None
         self._seen = self._fingerprints(runtime.watched)
+        self._unchanged = lambda: fingerprint(config) == before
         # A credential that changed is still held for a while: old log lines may hold it (#148).
         return carry_changed(self.runtime, runtime)
 
@@ -118,7 +135,42 @@ class Reloader:
         for path in extra:
             self._seen[path] = fingerprint(path)
 
+    def _log_unlogged(self) -> None:
+        """Log a served policy that could not be logged when it was served, once the log works.
+        A file that has changed since is logged by its newer reading, which also holds this."""
+        if self._unlogged is None or self._audit is None:
+            return
+        runtime, unchanged = self._unlogged
+        try:
+            self._audit(runtime, unchanged)
+        except Exception as error:  # noqa: BLE001 - try again at the next poll
+            _log.warning("masking change still not logged: %s", type(error).__name__)
+            return
+        self._unlogged = None
+
+    def _log_masking(self, runtime: Runtime) -> bool:
+        """Log the runtime's masking policy before it is served, so no setting takes effect before
+        it can be logged. False means do not serve it now. A file that changed again since it was
+        read is read again at the next poll. If the log cannot be written, a policy that shows
+        nothing more than the running one is served all the same, and one that shows more waits."""
+        if self._audit is None:
+            return True
+        config = self.runtime.watched[0]
+        try:
+            if self._audit(runtime, self._unchanged):
+                return True
+        except Exception as error:  # noqa: BLE001 - a log that cannot be written must not stop a narrowing
+            _log.warning("masking change not logged: %s", type(error).__name__)
+            if not widens(self.runtime.policy, runtime.policy):
+                self._unlogged = (runtime, self._unchanged)
+                return True
+            self._refuse(f"{type(error).__name__} while logging a masking change; see MCParr's log")
+        self._seen[config] = _RETRY
+        return False
+
     def _apply(self, runtime: Runtime) -> bool:
+        if not self._log_masking(runtime):
+            return False
         try:
             self._on_change(runtime)
         except Exception as error:  # noqa: BLE001 - a failed apply must keep the running config
