@@ -1103,10 +1103,11 @@ def held_masker(held: HeldSecrets | None) -> Masker:
     """The :class:`Masker` for ``held``'s values alone, made once for the held set."""
     if held is None or not held.values:
         return _NOTHING_HELD
-    found = _HELD_ONLY.get(held)
-    if found is None:
-        found = _HELD_ONLY[held] = Masker(Declared(), held=held)
-    return found
+    with _HELD_ONLY_LOCK:
+        found = _HELD_ONLY.get(held)
+        if found is None:
+            found = _HELD_ONLY[held] = Masker(Declared(), held=held)
+        return found
 
 
 def mask_text(value: str, *, lines: bool = False, max_length: int | None = None) -> str | None:
