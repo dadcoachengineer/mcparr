@@ -197,7 +197,8 @@ _HELD_FALLS = [
     # redact() and redact_as_before(): ``sid_8:ytoken=[REDACTED] [REDACTED-IP]:[REDACTED]-`` (the
     # bearer value, the address, and ``ab``; on main the address showed, #359). The passes alone:
     # ``sid_8:ytoken=[REDACTED] [REDACTED-IP]-`` and ``sid_8:[REDACTED] [REDACTED-IP]-``. They
-    # disagree on the word after the bearer value, so the masker hides that word whole.
+    # disagree on the word after the bearer value, so the masker masks that word: the ``-`` at its
+    # end is an edge of a word and stays, as on main (where the address showed).
     (
         "sid_8:ytoken=xBearer 2001:db8::1:ab-",
         ["ab", "jsmith", "nas.example.net"],

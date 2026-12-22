@@ -4,12 +4,12 @@ one (#359).
 Yardstick: the issue's "Working definition" comment, three kinds of text that are masked whole
 (a bare address that a ``:`` ends, the same after a login, a bracketed zone with punctuation) and
 the kinds that stay as on main (clock times, MAC addresses, ``std::x:``, version and ratio text,
-hashes, ports, paths). ``data/ipv6_colon_main_2871863.json`` holds 358 realistic lines (each with
-and without held values) and, for each, what ``redact()``, ``text()``, ``message()`` and the
-masker path gave on main (2871863) and what they give now. A line that holds no address gives
-main's output. The corpus leaves out: ``2001:db8:1:2:3:4:5::`` (it shows on main with and
-without a colon), a port of five digits after an address, a port after an address of 8 groups, and
-text longer than a sentence.
+hashes, ports, paths, names with ``::`` twice). ``data/ipv6_colon_main_2871863.json`` holds 196
+realistic lines (each with and without held values, 392 rows) and, for each, what ``redact()``,
+``text()``, ``message()`` and the masker path gave on main (2871863) and what they give now. A
+line that holds no address gives main's output. The corpus leaves out: ``2001:db8:1:2:3:4:5::`` (it
+shows on main with and without a colon), a port of five digits after an address, a port after an
+address of 8 groups, and text longer than a sentence.
 """
 
 from __future__ import annotations
@@ -49,8 +49,10 @@ def _outputs(line: str, held: bool) -> dict[str, str | None]:
 
 
 def test_the_corpus_has_the_lines_the_definition_names() -> None:
-    assert len(_ROWS) == 358
-    assert sum(not row["holds_address"] for row in _ROWS) == 144
+    assert len(_ROWS) == 392
+    assert len({row["text"] for row in _ROWS}) == 196
+    assert len({row["text"] for row in _ROWS if not row["holds_address"]}) == 84
+    assert len({row["text"] for row in _ROWS if row["main"] != row["new"]}) == 66
     kept = {row["text"] for row in _ROWS if not row["holds_address"]}
     for line in ("std::x: bad", "12:30:45", "mac aa:bb:cc:dd:ee:ff: down", "ratio 16:9: wide"):
         assert any(line in other for other in kept)
@@ -87,6 +89,7 @@ _MASKED: list[tuple[str, str]] = [
     ("jsmith@2001:db8::1: refused", "[REDACTED-EMAIL]: refused"),
     ("mysql://user:hunter2x@2001:db8::1: refused", "mysql://[REDACTED]@[REDACTED-IP]: refused"),
     ("mysql://user@2001:db8::1: refused", "mysql://[REDACTED]@[REDACTED-IP]: refused"),
+    ("dial 2001:db8::: x", "dial [REDACTED-IP]: x"),
     ("[2001:db8::1%br-lan]", "[[REDACTED-IP]]"),
     ("[2001:db8::1%eth0.100]:8080", "[[REDACTED-IP]]:8080"),
     ("[2001:db8::1%wlan0_1]", "[[REDACTED-IP]]"),
@@ -117,6 +120,15 @@ _KEPT = [
     "/data/media/x: not found",
     "1:2:3:4:5:6:7: ok",
     "numbers 1:2:3:4:5:6:7:8:9: x",
+    # Names with "::" twice, whose parts are all hex letters: Rust, Ruby, Perl, C++.
+    "use Dead::Beef::Run;",
+    "Add::Bad::Name: failed",
+    "my $x = Bad::Dead::Fed->new;",
+    "std::vector<int>::iterator: bad",
+    "x: Face::Add::Bed: y",
+    "1::2::x",
+    "a::b::c",
+    "[Add::Bad::Name]: x",
 ]
 
 
@@ -149,6 +161,16 @@ def test_the_passes_for_a_held_mark_read_the_colon_that_ends_the_address_too() -
     # output is the one the masker compares it with.
     outputs, _ = redact_strict_outputs(f"{HELD_MARK}2001:db8::1:timeout")
     assert "[REDACTED][REDACTED-IP]:timeout" in outputs
+
+
+def test_the_mark_pass_reads_a_bracketed_zone_whole() -> None:
+    outputs, _ = redact_strict_outputs(f"[{HELD_MARK}2001:db8::1%br-lan]")
+    assert "[[REDACTED][REDACTED-IP]]" in outputs
+
+
+def test_an_address_ending_in_two_colons_is_left_to_the_older_pattern() -> None:
+    assert redact("2001:db8:1:2:3:4:5:: x") == "2001:db8:1:2:3:4:5:: x"
+    assert redact("1:: x") == "[REDACTED-IP] x"
 
 
 def test_the_text_after_the_colon_that_ends_the_address_is_kept() -> None:

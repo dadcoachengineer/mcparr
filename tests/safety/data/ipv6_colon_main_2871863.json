@@ -6084,5 +6084,583 @@
    "message": "<<untrusted:tool.field>>[REDACTED-IP]:-x<</>>",
    "masker": "<<untrusted:tool.field>>[REDACTED-IP]:-x<</>>"
   }
+ },
+ {
+  "text": "use Dead::Beef::Run;",
+  "held": false,
+  "holds_address": false,
+  "main": {
+   "redact": "use Dead::Beef::Run;",
+   "text": "<<untrusted:tool.field>>use Dead::Beef::Run;<</>>",
+   "message": "<<untrusted:tool.field>>use Dead::Beef::Run;<</>>",
+   "masker": "<<untrusted:tool.field>>use Dead::Beef::Run;<</>>"
+  },
+  "new": {
+   "redact": "use Dead::Beef::Run;",
+   "text": "<<untrusted:tool.field>>use Dead::Beef::Run;<</>>",
+   "message": "<<untrusted:tool.field>>use Dead::Beef::Run;<</>>",
+   "masker": "<<untrusted:tool.field>>use Dead::Beef::Run;<</>>"
+  }
+ },
+ {
+  "text": "use Dead::Beef::Run;",
+  "held": true,
+  "holds_address": false,
+  "main": {
+   "redact": "use Dead::Beef::Run;",
+   "text": "<<untrusted:tool.field>>use Dead::Beef::Run;<</>>",
+   "message": "<<untrusted:tool.field>>use Dead::Beef::Run;<</>>",
+   "masker": "<<untrusted:tool.field>>use Dead::Beef::Run;<</>>"
+  },
+  "new": {
+   "redact": "use Dead::Beef::Run;",
+   "text": "<<untrusted:tool.field>>use Dead::Beef::Run;<</>>",
+   "message": "<<untrusted:tool.field>>use Dead::Beef::Run;<</>>",
+   "masker": "<<untrusted:tool.field>>use Dead::Beef::Run;<</>>"
+  }
+ },
+ {
+  "text": "Add::Bad::Name: failed",
+  "held": false,
+  "holds_address": false,
+  "main": {
+   "redact": "Add::Bad::Name: failed",
+   "text": "<<untrusted:tool.field>>Add::Bad::Name: failed<</>>",
+   "message": "<<untrusted:tool.field>>Add::Bad::Name: failed<</>>",
+   "masker": "<<untrusted:tool.field>>Add::Bad::Name: failed<</>>"
+  },
+  "new": {
+   "redact": "Add::Bad::Name: failed",
+   "text": "<<untrusted:tool.field>>Add::Bad::Name: failed<</>>",
+   "message": "<<untrusted:tool.field>>Add::Bad::Name: failed<</>>",
+   "masker": "<<untrusted:tool.field>>Add::Bad::Name: failed<</>>"
+  }
+ },
+ {
+  "text": "Add::Bad::Name: failed",
+  "held": true,
+  "holds_address": false,
+  "main": {
+   "redact": "Add::Bad::Name: failed",
+   "text": "<<untrusted:tool.field>>Add::Bad::Name: failed<</>>",
+   "message": "<<untrusted:tool.field>>Add::Bad::Name: failed<</>>",
+   "masker": "<<untrusted:tool.field>>Add::Bad::Name: failed<</>>"
+  },
+  "new": {
+   "redact": "Add::Bad::Name: failed",
+   "text": "<<untrusted:tool.field>>Add::Bad::Name: failed<</>>",
+   "message": "<<untrusted:tool.field>>Add::Bad::Name: failed<</>>",
+   "masker": "<<untrusted:tool.field>>Add::Bad::Name: failed<</>>"
+  }
+ },
+ {
+  "text": "1::2::x",
+  "held": false,
+  "holds_address": false,
+  "main": {
+   "redact": "1::2::x",
+   "text": "<<untrusted:tool.field>>1::2::x<</>>",
+   "message": "<<untrusted:tool.field>>1::2::x<</>>",
+   "masker": "<<untrusted:tool.field>>1::2::x<</>>"
+  },
+  "new": {
+   "redact": "1::2::x",
+   "text": "<<untrusted:tool.field>>1::2::x<</>>",
+   "message": "<<untrusted:tool.field>>1::2::x<</>>",
+   "masker": "<<untrusted:tool.field>>1::2::x<</>>"
+  }
+ },
+ {
+  "text": "1::2::x",
+  "held": true,
+  "holds_address": false,
+  "main": {
+   "redact": "1::2::x",
+   "text": "<<untrusted:tool.field>>1::2::x<</>>",
+   "message": "<<untrusted:tool.field>>1::2::x<</>>",
+   "masker": "<<untrusted:tool.field>>1::2::x<</>>"
+  },
+  "new": {
+   "redact": "1::2::x",
+   "text": "<<untrusted:tool.field>>1::2::x<</>>",
+   "message": "<<untrusted:tool.field>>1::2::x<</>>",
+   "masker": "<<untrusted:tool.field>>1::2::x<</>>"
+  }
+ },
+ {
+  "text": "Dead::Beef::Run",
+  "held": false,
+  "holds_address": false,
+  "main": {
+   "redact": "Dead::Beef::Run",
+   "text": "<<untrusted:tool.field>>Dead::Beef::Run<</>>",
+   "message": "<<untrusted:tool.field>>Dead::Beef::Run<</>>",
+   "masker": "<<untrusted:tool.field>>Dead::Beef::Run<</>>"
+  },
+  "new": {
+   "redact": "Dead::Beef::Run",
+   "text": "<<untrusted:tool.field>>Dead::Beef::Run<</>>",
+   "message": "<<untrusted:tool.field>>Dead::Beef::Run<</>>",
+   "masker": "<<untrusted:tool.field>>Dead::Beef::Run<</>>"
+  }
+ },
+ {
+  "text": "Dead::Beef::Run",
+  "held": true,
+  "holds_address": false,
+  "main": {
+   "redact": "Dead::Beef::Run",
+   "text": "<<untrusted:tool.field>>Dead::Beef::Run<</>>",
+   "message": "<<untrusted:tool.field>>Dead::Beef::Run<</>>",
+   "masker": "<<untrusted:tool.field>>Dead::Beef::Run<</>>"
+  },
+  "new": {
+   "redact": "Dead::Beef::Run",
+   "text": "<<untrusted:tool.field>>Dead::Beef::Run<</>>",
+   "message": "<<untrusted:tool.field>>Dead::Beef::Run<</>>",
+   "masker": "<<untrusted:tool.field>>Dead::Beef::Run<</>>"
+  }
+ },
+ {
+  "text": "x: Face::Add::Bed: y",
+  "held": false,
+  "holds_address": false,
+  "main": {
+   "redact": "x: Face::Add::Bed: y",
+   "text": "<<untrusted:tool.field>>x: Face::Add::Bed: y<</>>",
+   "message": "<<untrusted:tool.field>>x: Face::Add::Bed: y<</>>",
+   "masker": "<<untrusted:tool.field>>x: Face::Add::Bed: y<</>>"
+  },
+  "new": {
+   "redact": "x: Face::Add::Bed: y",
+   "text": "<<untrusted:tool.field>>x: Face::Add::Bed: y<</>>",
+   "message": "<<untrusted:tool.field>>x: Face::Add::Bed: y<</>>",
+   "masker": "<<untrusted:tool.field>>x: Face::Add::Bed: y<</>>"
+  }
+ },
+ {
+  "text": "x: Face::Add::Bed: y",
+  "held": true,
+  "holds_address": false,
+  "main": {
+   "redact": "x: Face::Add::Bed: y",
+   "text": "<<untrusted:tool.field>>x: Face::Add::Bed: y<</>>",
+   "message": "<<untrusted:tool.field>>x: Face::Add::Bed: y<</>>",
+   "masker": "<<untrusted:tool.field>>x: Face::Add::Bed: y<</>>"
+  },
+  "new": {
+   "redact": "x: Face::Add::Bed: y",
+   "text": "<<untrusted:tool.field>>x: Face::Add::Bed: y<</>>",
+   "message": "<<untrusted:tool.field>>x: Face::Add::Bed: y<</>>",
+   "masker": "<<untrusted:tool.field>>x: Face::Add::Bed: y<</>>"
+  }
+ },
+ {
+  "text": "Fe::Ed::Cafe: x",
+  "held": false,
+  "holds_address": false,
+  "main": {
+   "redact": "Fe::Ed::Cafe: x",
+   "text": "<<untrusted:tool.field>>Fe::Ed::Cafe: x<</>>",
+   "message": "<<untrusted:tool.field>>Fe::Ed::Cafe: x<</>>",
+   "masker": "<<untrusted:tool.field>>Fe::Ed::Cafe: x<</>>"
+  },
+  "new": {
+   "redact": "Fe::Ed::Cafe: x",
+   "text": "<<untrusted:tool.field>>Fe::Ed::Cafe: x<</>>",
+   "message": "<<untrusted:tool.field>>Fe::Ed::Cafe: x<</>>",
+   "masker": "<<untrusted:tool.field>>Fe::Ed::Cafe: x<</>>"
+  }
+ },
+ {
+  "text": "Fe::Ed::Cafe: x",
+  "held": true,
+  "holds_address": false,
+  "main": {
+   "redact": "Fe::Ed::Cafe: x",
+   "text": "<<untrusted:tool.field>>Fe::Ed::Cafe: x<</>>",
+   "message": "<<untrusted:tool.field>>Fe::Ed::Cafe: x<</>>",
+   "masker": "<<untrusted:tool.field>>Fe::Ed::Cafe: x<</>>"
+  },
+  "new": {
+   "redact": "Fe::Ed::Cafe: x",
+   "text": "<<untrusted:tool.field>>Fe::Ed::Cafe: x<</>>",
+   "message": "<<untrusted:tool.field>>Fe::Ed::Cafe: x<</>>",
+   "masker": "<<untrusted:tool.field>>Fe::Ed::Cafe: x<</>>"
+  }
+ },
+ {
+  "text": "a::b::c",
+  "held": false,
+  "holds_address": false,
+  "main": {
+   "redact": "a::b::c",
+   "text": "<<untrusted:tool.field>>a::b::c<</>>",
+   "message": "<<untrusted:tool.field>>a::b::c<</>>",
+   "masker": "<<untrusted:tool.field>>a::b::c<</>>"
+  },
+  "new": {
+   "redact": "a::b::c",
+   "text": "<<untrusted:tool.field>>a::b::c<</>>",
+   "message": "<<untrusted:tool.field>>a::b::c<</>>",
+   "masker": "<<untrusted:tool.field>>a::b::c<</>>"
+  }
+ },
+ {
+  "text": "a::b::c",
+  "held": true,
+  "holds_address": false,
+  "main": {
+   "redact": "a::b::c",
+   "text": "<<untrusted:tool.field>>a::b::c<</>>",
+   "message": "<<untrusted:tool.field>>a::b::c<</>>",
+   "masker": "<<untrusted:tool.field>>a::b::c<</>>"
+  },
+  "new": {
+   "redact": "a::b::c",
+   "text": "<<untrusted:tool.field>>a::b::c<</>>",
+   "message": "<<untrusted:tool.field>>a::b::c<</>>",
+   "masker": "<<untrusted:tool.field>>a::b::c<</>>"
+  }
+ },
+ {
+  "text": "use Cafe::Face::Run;",
+  "held": false,
+  "holds_address": false,
+  "main": {
+   "redact": "use Cafe::Face::Run;",
+   "text": "<<untrusted:tool.field>>use Cafe::Face::Run;<</>>",
+   "message": "<<untrusted:tool.field>>use Cafe::Face::Run;<</>>",
+   "masker": "<<untrusted:tool.field>>use Cafe::Face::Run;<</>>"
+  },
+  "new": {
+   "redact": "use Cafe::Face::Run;",
+   "text": "<<untrusted:tool.field>>use Cafe::Face::Run;<</>>",
+   "message": "<<untrusted:tool.field>>use Cafe::Face::Run;<</>>",
+   "masker": "<<untrusted:tool.field>>use Cafe::Face::Run;<</>>"
+  }
+ },
+ {
+  "text": "use Cafe::Face::Run;",
+  "held": true,
+  "holds_address": false,
+  "main": {
+   "redact": "use Cafe::Face::Run;",
+   "text": "<<untrusted:tool.field>>use Cafe::Face::Run;<</>>",
+   "message": "<<untrusted:tool.field>>use Cafe::Face::Run;<</>>",
+   "masker": "<<untrusted:tool.field>>use Cafe::Face::Run;<</>>"
+  },
+  "new": {
+   "redact": "use Cafe::Face::Run;",
+   "text": "<<untrusted:tool.field>>use Cafe::Face::Run;<</>>",
+   "message": "<<untrusted:tool.field>>use Cafe::Face::Run;<</>>",
+   "masker": "<<untrusted:tool.field>>use Cafe::Face::Run;<</>>"
+  }
+ },
+ {
+  "text": "impl Add::Bad for Dead::Beef: x",
+  "held": false,
+  "holds_address": true,
+  "main": {
+   "redact": "impl [REDACTED-IP] for Dead::Beef: x",
+   "text": "<<untrusted:tool.field>>impl [REDACTED-IP] for Dead::Beef: x<</>>",
+   "message": "<<untrusted:tool.field>>impl [REDACTED-IP] for Dead::Beef: x<</>>",
+   "masker": "<<untrusted:tool.field>>impl [REDACTED-IP] for Dead::Beef: x<</>>"
+  },
+  "new": {
+   "redact": "impl [REDACTED-IP] for [REDACTED-IP]: x",
+   "text": "<<untrusted:tool.field>>impl [REDACTED-IP] for [REDACTED-IP]: x<</>>",
+   "message": "<<untrusted:tool.field>>impl [REDACTED-IP] for [REDACTED-IP]: x<</>>",
+   "masker": "<<untrusted:tool.field>>impl [REDACTED-IP] for [REDACTED-IP]: x<</>>"
+  }
+ },
+ {
+  "text": "impl Add::Bad for Dead::Beef: x",
+  "held": true,
+  "holds_address": true,
+  "main": {
+   "redact": "impl [REDACTED-IP] for Dead::Beef: x",
+   "text": "<<untrusted:tool.field>>impl [REDACTED-IP] for Dead::Beef: x<</>>",
+   "message": "<<untrusted:tool.field>>impl [REDACTED-IP] for Dead::Beef: x<</>>",
+   "masker": "<<untrusted:tool.field>>impl [REDACTED-IP] for Dead::Beef: x<</>>"
+  },
+  "new": {
+   "redact": "impl [REDACTED-IP] for [REDACTED-IP]: x",
+   "text": "<<untrusted:tool.field>>impl [REDACTED-IP] for [REDACTED-IP]: x<</>>",
+   "message": "<<untrusted:tool.field>>impl [REDACTED-IP] for [REDACTED-IP]: x<</>>",
+   "masker": "<<untrusted:tool.field>>impl [REDACTED-IP] for [REDACTED-IP]: x<</>>"
+  }
+ },
+ {
+  "text": "my $x = Bad::Dead::Fed->new;",
+  "held": false,
+  "holds_address": false,
+  "main": {
+   "redact": "my $x = Bad::Dead::Fed->new;",
+   "text": "<<untrusted:tool.field>>my $x = Bad::Dead::Fed-&gt;new;<</>>",
+   "message": "<<untrusted:tool.field>>my $x = Bad::Dead::Fed-&gt;new;<</>>",
+   "masker": "<<untrusted:tool.field>>my $x = Bad::Dead::Fed-&gt;new;<</>>"
+  },
+  "new": {
+   "redact": "my $x = Bad::Dead::Fed->new;",
+   "text": "<<untrusted:tool.field>>my $x = Bad::Dead::Fed-&gt;new;<</>>",
+   "message": "<<untrusted:tool.field>>my $x = Bad::Dead::Fed-&gt;new;<</>>",
+   "masker": "<<untrusted:tool.field>>my $x = Bad::Dead::Fed-&gt;new;<</>>"
+  }
+ },
+ {
+  "text": "my $x = Bad::Dead::Fed->new;",
+  "held": true,
+  "holds_address": false,
+  "main": {
+   "redact": "my $x = Bad::Dead::Fed->new;",
+   "text": "<<untrusted:tool.field>>my $x = Bad::Dead::Fed-&gt;new;<</>>",
+   "message": "<<untrusted:tool.field>>my $x = Bad::Dead::Fed-&gt;new;<</>>",
+   "masker": "<<untrusted:tool.field>>my $x = Bad::Dead::Fed-&gt;new;<</>>"
+  },
+  "new": {
+   "redact": "my $x = Bad::Dead::Fed->new;",
+   "text": "<<untrusted:tool.field>>my $x = Bad::Dead::Fed-&gt;new;<</>>",
+   "message": "<<untrusted:tool.field>>my $x = Bad::Dead::Fed-&gt;new;<</>>",
+   "masker": "<<untrusted:tool.field>>my $x = Bad::Dead::Fed-&gt;new;<</>>"
+  }
+ },
+ {
+  "text": "Beef::Dead::Add.new",
+  "held": false,
+  "holds_address": false,
+  "main": {
+   "redact": "Beef::Dead::Add.new",
+   "text": "<<untrusted:tool.field>>Beef::Dead::Add.new<</>>",
+   "message": "<<untrusted:tool.field>>Beef::Dead::Add.new<</>>",
+   "masker": "<<untrusted:tool.field>>Beef::Dead::Add.new<</>>"
+  },
+  "new": {
+   "redact": "Beef::Dead::Add.new",
+   "text": "<<untrusted:tool.field>>Beef::Dead::Add.new<</>>",
+   "message": "<<untrusted:tool.field>>Beef::Dead::Add.new<</>>",
+   "masker": "<<untrusted:tool.field>>Beef::Dead::Add.new<</>>"
+  }
+ },
+ {
+  "text": "Beef::Dead::Add.new",
+  "held": true,
+  "holds_address": false,
+  "main": {
+   "redact": "Beef::Dead::Add.new",
+   "text": "<<untrusted:tool.field>>Beef::Dead::Add.new<</>>",
+   "message": "<<untrusted:tool.field>>Beef::Dead::Add.new<</>>",
+   "masker": "<<untrusted:tool.field>>Beef::Dead::Add.new<</>>"
+  },
+  "new": {
+   "redact": "Beef::Dead::Add.new",
+   "text": "<<untrusted:tool.field>>Beef::Dead::Add.new<</>>",
+   "message": "<<untrusted:tool.field>>Beef::Dead::Add.new<</>>",
+   "masker": "<<untrusted:tool.field>>Beef::Dead::Add.new<</>>"
+  }
+ },
+ {
+  "text": "std::vector<int>::iterator: bad",
+  "held": false,
+  "holds_address": false,
+  "main": {
+   "redact": "std::vector<int>::iterator: bad",
+   "text": "<<untrusted:tool.field>>std::vector&lt;int&gt;::iterator: bad<</>>",
+   "message": "<<untrusted:tool.field>>std::vector&lt;int&gt;::iterator: bad<</>>",
+   "masker": "<<untrusted:tool.field>>std::vector&lt;int&gt;::iterator: bad<</>>"
+  },
+  "new": {
+   "redact": "std::vector<int>::iterator: bad",
+   "text": "<<untrusted:tool.field>>std::vector&lt;int&gt;::iterator: bad<</>>",
+   "message": "<<untrusted:tool.field>>std::vector&lt;int&gt;::iterator: bad<</>>",
+   "masker": "<<untrusted:tool.field>>std::vector&lt;int&gt;::iterator: bad<</>>"
+  }
+ },
+ {
+  "text": "std::vector<int>::iterator: bad",
+  "held": true,
+  "holds_address": false,
+  "main": {
+   "redact": "std::vector<int>::iterator: bad",
+   "text": "<<untrusted:tool.field>>std::vector&lt;int&gt;::iterator: bad<</>>",
+   "message": "<<untrusted:tool.field>>std::vector&lt;int&gt;::iterator: bad<</>>",
+   "masker": "<<untrusted:tool.field>>std::vector&lt;int&gt;::iterator: bad<</>>"
+  },
+  "new": {
+   "redact": "std::vector<int>::iterator: bad",
+   "text": "<<untrusted:tool.field>>std::vector&lt;int&gt;::iterator: bad<</>>",
+   "message": "<<untrusted:tool.field>>std::vector&lt;int&gt;::iterator: bad<</>>",
+   "masker": "<<untrusted:tool.field>>std::vector&lt;int&gt;::iterator: bad<</>>"
+  }
+ },
+ {
+  "text": "[Add::Bad::Name]: x",
+  "held": false,
+  "holds_address": false,
+  "main": {
+   "redact": "[Add::Bad::Name]: x",
+   "text": "<<untrusted:tool.field>>[Add::Bad::Name]: x<</>>",
+   "message": "<<untrusted:tool.field>>[Add::Bad::Name]: x<</>>",
+   "masker": "<<untrusted:tool.field>>[Add::Bad::Name]: x<</>>"
+  },
+  "new": {
+   "redact": "[Add::Bad::Name]: x",
+   "text": "<<untrusted:tool.field>>[Add::Bad::Name]: x<</>>",
+   "message": "<<untrusted:tool.field>>[Add::Bad::Name]: x<</>>",
+   "masker": "<<untrusted:tool.field>>[Add::Bad::Name]: x<</>>"
+  }
+ },
+ {
+  "text": "[Add::Bad::Name]: x",
+  "held": true,
+  "holds_address": false,
+  "main": {
+   "redact": "[Add::Bad::Name]: x",
+   "text": "<<untrusted:tool.field>>[Add::Bad::Name]: x<</>>",
+   "message": "<<untrusted:tool.field>>[Add::Bad::Name]: x<</>>",
+   "masker": "<<untrusted:tool.field>>[Add::Bad::Name]: x<</>>"
+  },
+  "new": {
+   "redact": "[Add::Bad::Name]: x",
+   "text": "<<untrusted:tool.field>>[Add::Bad::Name]: x<</>>",
+   "message": "<<untrusted:tool.field>>[Add::Bad::Name]: x<</>>",
+   "masker": "<<untrusted:tool.field>>[Add::Bad::Name]: x<</>>"
+  }
+ },
+ {
+  "text": "nas.example.com::1@a::b:x",
+  "held": false,
+  "holds_address": true,
+  "main": {
+   "redact": "nas.example.com::1@a::b:x",
+   "text": "<<untrusted:tool.field>>nas.example.com::1@a::b:x<</>>",
+   "message": "<<untrusted:tool.field>>nas.example.com::1@a::b:x<</>>",
+   "masker": "<<untrusted:tool.field>>nas.example.com::1@a::b:x<</>>"
+  },
+  "new": {
+   "redact": "nas.example.com::1@[REDACTED-IP]:x",
+   "text": "<<untrusted:tool.field>>nas.example.com::1@[REDACTED-IP]:x<</>>",
+   "message": "<<untrusted:tool.field>>nas.example.com::1@[REDACTED-IP]:x<</>>",
+   "masker": "<<untrusted:tool.field>>nas.example.com::1@[REDACTED-IP]:x<</>>"
+  }
+ },
+ {
+  "text": "nas.example.com::1@a::b:x",
+  "held": true,
+  "holds_address": true,
+  "main": {
+   "redact": "nas.example.com::1@a::b:x",
+   "text": "<<untrusted:tool.field>>nas.example.com::1@a::b:x<</>>",
+   "message": "<<untrusted:tool.field>>nas.example.com::1@a::b:x<</>>",
+   "masker": "<<untrusted:tool.field>>nas.example.com::1@a::b:x<</>>"
+  },
+  "new": {
+   "redact": "nas.example.com::1@[REDACTED-IP]:x",
+   "text": "<<untrusted:tool.field>>nas.example.com::1@[REDACTED-IP]:x<</>>",
+   "message": "<<untrusted:tool.field>>nas.example.com::1@[REDACTED-IP]:x<</>>",
+   "masker": "<<untrusted:tool.field>>nas.example.com::1@[REDACTED-IP]:x<</>>"
+  }
+ },
+ {
+  "text": "jsmith::a[::1:@",
+  "held": false,
+  "holds_address": true,
+  "main": {
+   "redact": "jsmith::a[::1:@",
+   "text": "<<untrusted:tool.field>>jsmith::a[::1:@<</>>",
+   "message": "<<untrusted:tool.field>>jsmith::a[::1:@<</>>",
+   "masker": "<<untrusted:tool.field>>jsmith::a[::1:@<</>>"
+  },
+  "new": {
+   "redact": "jsmith::a[[REDACTED-IP]:@",
+   "text": "<<untrusted:tool.field>>jsmith::a[[REDACTED-IP]:@<</>>",
+   "message": "<<untrusted:tool.field>>jsmith::a[[REDACTED-IP]:@<</>>",
+   "masker": "<<untrusted:tool.field>>jsmith::a[[REDACTED-IP]:@<</>>"
+  }
+ },
+ {
+  "text": "jsmith::a[::1:@",
+  "held": true,
+  "holds_address": true,
+  "main": {
+   "redact": "[REDACTED]::a[::1:@",
+   "text": "<<untrusted:tool.field>>[REDACTED]::a[::1:@<</>>",
+   "message": "<<untrusted:tool.field>>[REDACTED]::a[::1:@<</>>",
+   "masker": "<<untrusted:tool.field>>[REDACTED]<</>>"
+  },
+  "new": {
+   "redact": "[REDACTED][REDACTED-IP][[REDACTED-IP]:@",
+   "text": "<<untrusted:tool.field>>[REDACTED][REDACTED-IP][[REDACTED-IP]:@<</>>",
+   "message": "<<untrusted:tool.field>>[REDACTED][REDACTED-IP][[REDACTED-IP]:@<</>>",
+   "masker": "<<untrusted:tool.field>>[REDACTED][REDACTED-IP][[REDACTED-IP]:@<</>>"
+  }
+ },
+ {
+  "text": "dial 2001:db8::: x",
+  "held": false,
+  "holds_address": true,
+  "main": {
+   "redact": "dial 2001:db8::: x",
+   "text": "<<untrusted:tool.field>>dial 2001:db8::: x<</>>",
+   "message": "<<untrusted:tool.field>>dial 2001:db8::: x<</>>",
+   "masker": "<<untrusted:tool.field>>dial 2001:db8::: x<</>>"
+  },
+  "new": {
+   "redact": "dial [REDACTED-IP]: x",
+   "text": "<<untrusted:tool.field>>dial [REDACTED-IP]: x<</>>",
+   "message": "<<untrusted:tool.field>>dial [REDACTED-IP]: x<</>>",
+   "masker": "<<untrusted:tool.field>>dial [REDACTED-IP]: x<</>>"
+  }
+ },
+ {
+  "text": "dial 2001:db8::: x",
+  "held": true,
+  "holds_address": true,
+  "main": {
+   "redact": "dial 2001:db8::: x",
+   "text": "<<untrusted:tool.field>>dial 2001:db8::: x<</>>",
+   "message": "<<untrusted:tool.field>>dial 2001:db8::: x<</>>",
+   "masker": "<<untrusted:tool.field>>dial 2001:db8::: x<</>>"
+  },
+  "new": {
+   "redact": "dial [REDACTED-IP]: x",
+   "text": "<<untrusted:tool.field>>dial [REDACTED-IP]: x<</>>",
+   "message": "<<untrusted:tool.field>>dial [REDACTED-IP]: x<</>>",
+   "masker": "<<untrusted:tool.field>>dial [REDACTED-IP]: x<</>>"
+  }
+ },
+ {
+  "text": "dial 2001:db8:1:2:3:4:5:: x",
+  "held": false,
+  "holds_address": true,
+  "main": {
+   "redact": "dial 2001:db8:1:2:3:4:5:: x",
+   "text": "<<untrusted:tool.field>>dial 2001:db8:1:2:3:4:5:: x<</>>",
+   "message": "<<untrusted:tool.field>>dial 2001:db8:1:2:3:4:5:: x<</>>",
+   "masker": "<<untrusted:tool.field>>dial 2001:db8:1:2:3:4:5:: x<</>>"
+  },
+  "new": {
+   "redact": "dial 2001:db8:1:2:3:4:5:: x",
+   "text": "<<untrusted:tool.field>>dial 2001:db8:1:2:3:4:5:: x<</>>",
+   "message": "<<untrusted:tool.field>>dial 2001:db8:1:2:3:4:5:: x<</>>",
+   "masker": "<<untrusted:tool.field>>dial 2001:db8:1:2:3:4:5:: x<</>>"
+  }
+ },
+ {
+  "text": "dial 2001:db8:1:2:3:4:5:: x",
+  "held": true,
+  "holds_address": true,
+  "main": {
+   "redact": "dial 2001:db8:1:2:3:4:5:: x",
+   "text": "<<untrusted:tool.field>>dial 2001:db8:1:2:3:4:5:: x<</>>",
+   "message": "<<untrusted:tool.field>>dial 2001:db8:1:2:3:4:5:: x<</>>",
+   "masker": "<<untrusted:tool.field>>dial 2001:db8:1:2:3:4:5:: x<</>>"
+  },
+  "new": {
+   "redact": "dial 2001:db8:1:2:3:4:5:: x",
+   "text": "<<untrusted:tool.field>>dial 2001:db8:1:2:3:4:5:: x<</>>",
+   "message": "<<untrusted:tool.field>>dial 2001:db8:1:2:3:4:5:: x<</>>",
+   "masker": "<<untrusted:tool.field>>dial 2001:db8:1:2:3:4:5:: x<</>>"
+  }
  }
 ]

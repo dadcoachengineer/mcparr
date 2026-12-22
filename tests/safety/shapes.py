@@ -124,6 +124,18 @@ NOT_ADDRESSES = [
     ("two colons", "::"),
 ]
 
+# Names that hold "::" twice or more, with parts that are all hex letters (#359), and two crafted
+# texts that run with held values: "::" and ":" beside a user name or a host the masker holds.
+COLON_NAMES = [
+    ("a Rust path", "use Dead::Beef::Run;"),
+    ("a Ruby constant", "Add::Bad::Name: failed"),
+    ("a Perl package", "my $x = Bad::Dead::Fed->new;"),
+    ("a C++ scope", "std::vector<int>::iterator: bad"),
+    ("two :: in a row", "1::2::x"),
+    ("a held host before ::", "nas.example.com::1@a::b:x"),
+    ("a held user name before ::", "jsmith::a[::1:@"),
+]
+
 # --- "@" and its encodings, and what is before the login -----------------------------------------
 AT = [
     ("an at sign", "@"),

@@ -447,8 +447,9 @@ _V6_ZONE_TEXT: Final = r"%[0-9A-Za-z](?:[0-9A-Za-z._~-]{0,30}[0-9A-Za-z])?"
 _V6_ZONE_BRACKETED: Final = rf"(?:{_V6_ZONE_TEXT}(?=\])|%[0-9A-Za-z]{{1,16}})?"
 # What may follow an address: nothing that goes on a name, a group or a number, or one ``:`` that
 # ends the run (``dial 2001:db8::1: refused``), that is, one with no hex digit or ``:`` after it
-# (``2001:db8::1:8080`` is an address, read whole) (#359).
-_V6_AFTER: Final = r"(?:(?![0-9A-Za-z:]|\.\d)|(?=:(?![0-9A-Fa-f:])))"
+# (``2001:db8::1:8080`` is an address, read whole) (#359). Not after a colon the address took in
+# itself: ``Dead::Beef::Run`` is a name, whose ``::`` is no end of a run.
+_V6_AFTER: Final = r"(?:(?![0-9A-Za-z:]|\.\d)|(?<!:)(?=:(?![0-9A-Fa-f:])))"
 _IPV6: Final = re.compile(
     r"(?:(?<![0-9A-Za-z:.])|(?<=%40))("
     r"(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}"
