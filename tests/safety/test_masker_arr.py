@@ -1,7 +1,7 @@
 """The arr family on the shared masker (#333, step 3, PR 4): Sonarr, Radarr, Prowlarr, Bazarr and
 Recyclarr, against the working definition's bar.
 
-1. Realistic text is as main (``2871863``) returned it: ``masking_arr.rows`` is 1,153 calls of
+1. Realistic text is as main (``2871863``) returned it: ``masking_arr.rows`` is 1,156 calls of
    ``text()``, each run with nothing held, with long keys, also with the short passwords ``plex``
    and ``movies``, and also with user names held, under three hash seeds. Each line that
    differs is in ``data/arr_changes.json`` with its kinds, which the tests check from the two
@@ -123,6 +123,7 @@ def test_no_text_main_hid_in_part_is_hidden_whole() -> None:
 
 
 def test_nothing_held_changes_only_where_a_cut_would_split_a_marker() -> None:
+    # An allowed difference: the bar says a cut never splits a marker, and it hides more.
     nothing = [c for c in CHANGES if c["scenario"] == "none"]
     assert nothing
     assert {tuple(c["kinds"]) for c in nothing} == {("cut",)}
@@ -145,7 +146,7 @@ def test_the_kinds_are_counted() -> None:
         ("users", ("encoded",)): 76,
         ("users", ("cut",)): 6,
         ("short", ("encoded",)): 76,
-        ("short", ("short",)): 102,
+        ("short", ("short",)): 101,
         ("short", ("short", "header space")): 11,
         ("short", ("cut",)): 6,
     }

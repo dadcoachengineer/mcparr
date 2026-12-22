@@ -96,7 +96,7 @@ SHARED = (
     # Paths a download or an import names.
     "No files found are eligible for import in /downloads/complete/Show.Name.S01E02.1080p-GRP",
     "Import failed, path does not exist or is not accessible: /downloads/tv/Show.Name.S01E02.mkv",
-    "Root folder is missing: /data/media/tv",
+    "Missing root folder: /data/media/tv",
     "Unable to parse /data/media/movies/Movie Title (2021)/Movie Title (2021).mkv",
     "Cannot write to \\\\nas\\media\\Movies\\Movie Title (2021)",
     "C:\\Downloads\\Show.Name.S01E02.1080p.WEB-DL-GRP\\Show.Name.S01E02.mkv not found",
@@ -223,9 +223,10 @@ INDEXERS = (
     "Indexer fake-token-0000",
 )
 HEALTH = (
-    "Indexers unavailable due to failures: Example Tracker, Example Usenet",
+    "Indexers are unavailable due to failures: Example Tracker, Example Usenet",
     "No indexers available with RSS sync enabled, grabs will not be made automatically",
-    "Download client qBittorrent is unavailable due to failures: Unable to connect to qBittorrent",
+    "Unable to communicate with download client",
+    "No download client is available",
     "Download client qBittorrent places downloads in the root folder /data/media/tv. You should "
     "not download to a root folder.",
     "Remote path mapping: Download client qBittorrent reports files in /downloads/tv but this "
@@ -233,13 +234,13 @@ HEALTH = (
     "New update is available",
     "Enable Completed Download Handling if possible",
     "Unable to communicate with qBittorrent. Http request timed out (192.0.2.10:8080)",
-    "All download clients are unavailable due to failures",
+    "Download clients are unavailable due to failures",
 )
 QUEUE_MESSAGES = (
     "No files found are eligible for import in /downloads/complete/Show.Name.S01E02.1080p-GRP",
     "Episode file already imported at 2026-12-01 10:15:00",
-    "Found matching series via grab history, but release was matched to series by ID. Manual "
-    "Import required.",
+    "Found matching series via grab history, but release was matched to series by ID. "
+    "Automatic import is not possible",
     "Series title mismatch, automatic import is not possible",
     "Unable to determine if file is a sample",
     "One or more episodes expected in this release were not imported or missing from the release",
@@ -319,8 +320,9 @@ RECYCLARR_NAMES = (
     "sonarr fake-api-key-0000",
 )
 RECYCLARR_PROBLEMS = (
-    "main: HTTP error: Recyclarr is unauthorized to talk to the service",
-    "Reason: Recyclarr is unauthorized to talk to the service.",
+    "Error: The Recyclarr server rejected the request: missing or wrong API key. Set "
+    "server.api_key in /config/cli-settings.yml",
+    "Unable to reach the Recyclarr server: Connection refused (192.0.2.12:8000)",
     "4k: Request to http://192.0.2.10:8989/api/v3/customformat failed with status 401 "
     "(Unauthorized)",
     "Unable to connect to 192.0.2.10:8989: Connection refused",
@@ -332,10 +334,11 @@ RECYCLARR_PROBLEMS = (
     "Authorization:Bearer fake-token-0000",
     "YAML error at /config/recyclarr.yml line 12: sonarr 'main' base_url must be a valid URL",
     "Instance 'main' at http://sonarr.example.net:8989/ returned 502 Bad Gateway",
-    "Skipping QualityProfile: dependency CustomFormat failed for 'Movies HD'",
+    "Skipping QualityProfile: dependency CustomFormat failed",
     "Custom format 'x265 (HD)' not found in the guide for plex",
-    "Sync job 0f8e6c2a-1b3d-4e5f-8a9b-0c1d2e3f4a5b exceeded the 60-minute limit and was canceled",
-    "Exiting due to fatal error: Sonarr said no",
+    "Sync job 0f8e6c2a-1b3d-4e5f-8a9b-0c1d2e3f4a5b exceeded the 60-minute limit "
+    "(server.sync_timeout) and was canceled (0123456789abcdef0123456789abcdef)",
+    "Exiting due to fatal error",
     "Reason: path /config/repos/trash-guides/metadata.json not found",
 )
 
@@ -478,7 +481,8 @@ def kinds_of(scenario: str, main: str | None, now: str | None) -> list[str]:
       another case than the one held) and this output hides;
     - ``header space``: main wrote a space after a header's colon, as ``X: [REDACTED]``, and this
       output lets it go, as ``X:[REDACTED]``;
-    - ``cut``: main's cut to length splits a marker and this output's does not.
+    - ``cut``: main's cut to length splits a marker and this output's does not. The working
+      definition's bar allows it ("a cut never splits a marker"), and it hides more.
     """
     before, after = inner(main), inner(now)
     found = []
