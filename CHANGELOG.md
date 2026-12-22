@@ -5,6 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Plex, Tautulli, Seerr, Maintainerr and Kometa mask on the shared masker:** their titles, user
+  and display names, library names, product names and Kometa's problem messages are masked as one
+  pass over the values MCParr holds. A held credential in another case, percent-encoded, or (at 4
+  to 7 characters) inside a longer word is now `[REDACTED]`. A held `plex` or `movies` now hides
+  `Plex` and `Movies` too. A value held only as a user name is matched as before
+  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **A header glued to a value is hidden in part, not whole:** in an Uptime Kuma monitor name or a
   torrent name with a held credential in it, a header with no space after its colon
   (`X-Plex-Token:abc123`) hid the whole text where the redactor hides only the value. Now only

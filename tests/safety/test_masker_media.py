@@ -1,0 +1,465 @@
+# ruff: noqa: E501  (the table holds texts as the apps write them, one row each)
+"""Plex, Tautulli, Seerr, Maintainerr and Kometa on the shared masker (#333, step 3, PR 4).
+
+1. Realistic text is as main (``2871863``) gave it: ``masking_corpus_media`` holds 632 texts a
+   tool of these services passes to ``text()``, under four sets of held values and three hash
+   seeds. Each text that now reads otherwise is in a table below with what it reads and why, and
+   every difference hides more than main did. The kinds of difference are the ones the working
+   definition on #333 allows: a held credential in an encoding or a case main misses, and one of 4
+   to 7 characters inside a longer word.
+2. A held credential in each encoding the owner pinned (bar 2) is not left showing in any of the
+   services' fields.
+3. Each tool of the group returns the masked text from a fixture.
+
+A value held only as a user name keeps main's matching: no text changes for one.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import masking_corpus_media as corpus
+import pytest
+from kind_harness import FAKE_KEY, call, dumped
+
+from mcparr.kinds import common
+from mcparr.kinds.common import text, unfenced
+from mcparr.safety.fence import TRUNCATION_MARKER
+from mcparr.safety.masker import MARKERS
+from mcparr.safety.redact import holding
+from safety.test_masker import encoded
+
+SNAPSHOT = json.loads(corpus.SNAPSHOT.read_text(encoding="utf-8"))
+SEEDS = ("0", "42", "random")
+SERVICES = ("plex", "tautulli", "seerr", "maintainerr", "kometa")
+pytestmark = pytest.mark.anyio
+
+CASE = (
+    "a held credential of 4 to 7 characters in another case than it is held in: main matches it "
+    "as written only, the masker in any case (bar 2, case changes)"
+)
+INSIDE = (
+    "a held credential of 4 to 7 characters inside a longer word: main matches it as a whole word "
+    "only (bar 2, the owner's decision on the first review of #349)"
+)
+ENCODED = "a held credential percent-encoded, which main does not look for (bar 2)"
+SPACE = (
+    "no space after a header's colon, which the masker lets go where a text does not fall back "
+    "(#333, PR 3), beside a difference of another kind in the same text"
+)
+MARKER = "the text holds a marker of its own, so the whole text is masked (#333, PR 3)"
+type Table = dict[str, tuple[str, tuple[str, ...]]]
+
+# Each text a tool passes to ``text()`` that now reads otherwise than main, under each set of held
+# values: what it reads (inside the fence), and why. A text main shows and the masker hides is
+# here, and one both hide differently; none shows more.
+KEYS: Table = {
+    "Title fake%2Dtautulli%2Dkey%2D0000 encoded": ("Title [REDACTED] encoded", (ENCODED,)),
+    "Plex Error: fake%2Dpassword%2D0000 refused": ("Plex Error: [REDACTED] refused", (ENCODED,)),
+}
+SHORT: Table = {
+    "Movies: The Movie": ("[REDACTED]: The Movie", (CASE,)),
+    "The Plex Files": ("The [REDACTED] Files", (CASE,)),
+    "Plex Media Server: A History": ("[REDACTED] Media Server: A History", (CASE,)),
+    "Best Movies of 2020": ("Best [REDACTED] of 2020", (CASE,)),
+    "Movies": ("[REDACTED]", (CASE,)),
+    "Title fake%2Dtautulli%2Dkey%2D0000 encoded": ("Title [REDACTED] encoded", (ENCODED,)),
+    "Title X-Plex-Token=fakePlexToken0000abcd in it": (
+        "Title X-[REDACTED]-Token=[REDACTED] in it",
+        (CASE,),
+    ),
+    "Title X-Plex-Token:fakePlexToken0000abcd": (
+        "Title X-[REDACTED]-Token:[REDACTED]",
+        (CASE, SPACE),
+    ),
+    "Title X-Plex-Token: fakePlexToken0000abcd": ("Title X-[REDACTED]-Token: [REDACTED]", (CASE,)),
+    "Title in D:\\Media\\Movies\\Example Film": (
+        "Title in D:\\Media\\[REDACTED]\\Example Film",
+        (CASE,),
+    ),
+    "Anime Movies": ("Anime [REDACTED]", (CASE,)),
+    "4K Movies": ("4K [REDACTED]", (CASE,)),
+    "Kids Movies": ("Kids [REDACTED]", (CASE,)),
+    "Plex": ("[REDACTED]", (CASE,)),
+    "Movies (NAS)": ("[REDACTED] (NAS)", (CASE,)),
+    "Movies - nas.example.net": ("[REDACTED] - nas.example.net", (CASE,)),
+    "/mnt/nas/Movies": ("/mnt/nas/[REDACTED]", (CASE,)),
+    "D:\\Media\\Movies": ("D:\\Media\\[REDACTED]", (CASE,)),
+    "Movies fake-password-0000": ("[REDACTED] [REDACTED]", (CASE,)),
+    "Movies on 192.0.2.10": ("[REDACTED] on [REDACTED-IP]", (CASE,)),
+    "Plex Admin": ("[REDACTED] Admin", (CASE,)),
+    "Plex Web": ("[REDACTED] Web", (CASE,)),
+    "Plex for Roku": ("[REDACTED] for Roku", (CASE,)),
+    "Plex for Android (TV)": ("[REDACTED] for Android (TV)", (CASE,)),
+    "Plex for iOS": ("[REDACTED] for iOS", (CASE,)),
+    "Plex HTPC": ("[REDACTED] HTPC", (CASE,)),
+    "Plexamp": ("[REDACTED]amp", (CASE, INSIDE)),
+    "Plex for LG": ("[REDACTED] for LG", (CASE,)),
+    "Plex for Xbox": ("[REDACTED] for Xbox", (CASE,)),
+    "Plex for Roku 192.0.2.50": ("[REDACTED] for Roku [REDACTED-IP]", (CASE,)),
+    "Plex Media Player on desk.example.net": (
+        "[REDACTED] Media Player on desk.example.net",
+        (CASE,),
+    ),
+    "Plex for fakePlexToken0000abcd": ("[REDACTED] for [REDACTED]", (CASE,)),
+    "plexuser": ("[REDACTED]user", (INSIDE,)),
+    "Leaving soon: Movies": ("Leaving soon: [REDACTED]", (CASE,)),
+    "Movies not watched since 2020": ("[REDACTED] not watched since 2020", (CASE,)),
+    "Plex Error: no items found": ("[REDACTED] Error: no items found", (CASE,)),
+    "Plex Error: Plex Url or Token Invalid: HTTPConnectionPool(host='192.0.2.10', port=32400): Max retries exceeded with url: /library/sections (Caused by NewConnectionError)": (
+        "[REDACTED] Error: [REDACTED] Url or Token Invalid: HTTPConnectionPool(host='[REDACTED-IP]', port=32400): Max retries exceeded with url: /library/sections (Caused by NewConnectionError)",
+        (CASE,),
+    ),
+    "Plex Error: Plex Url or Token Invalid: HTTPSConnectionPool(host='plex.example.net', port=443): Read timed out.": (
+        "[REDACTED] Error: [REDACTED] Url or Token Invalid: HTTPSConnectionPool(host='[REDACTED].example.net', port=443): Read timed out.",
+        (CASE,),
+    ),
+    "Plex Error: Plex Url or Token Invalid: http://192.0.2.10:32400/?X-Plex-Token=fakePlexToken0000abcd": (
+        "[REDACTED] Error: [REDACTED] Url or Token Invalid: http://[REDACTED-IP]:32400/?X-[REDACTED]-Token=[REDACTED]",
+        (CASE,),
+    ),
+    "Plex Error: 401 Unauthorized: http://192.0.2.10:32400/library/sections?X-Plex-Token=fakePlexToken0000abcd": (
+        "[REDACTED] Error: 401 Unauthorized: http://[REDACTED-IP]:32400/library/sections?X-[REDACTED]-Token=[REDACTED]",
+        (CASE,),
+    ),
+    "Plex Media Server on nas.example.net: X-Plex-Token:abc123": (
+        "[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token:[REDACTED]",
+        (CASE, SPACE),
+    ),
+    "Plex Media Server on nas.example.net: X-Plex-Token: abc123": (
+        "[REDACTED] Media Server on nas.example.net: X-[REDACTED]-Token: [REDACTED]",
+        (CASE,),
+    ),
+    "Plex Error: request headers X-Plex-Token:fakePlexToken0000abcd X-Plex-Client-Identifier:c0ffee": (
+        "[REDACTED] Error: request headers X-[REDACTED]-Token:[REDACTED]",
+        (CASE, SPACE),
+    ),
+    "Plex Error: request headers X-Plex-Token: fakePlexToken0000abcd Accept: application/json": (
+        "[REDACTED] Error: request headers X-[REDACTED]-Token: [REDACTED]",
+        (CASE,),
+    ),
+    "Plex Error: Collection Movies not found in library Movies": (
+        "[REDACTED] Error: Collection [REDACTED] not found in library [REDACTED]",
+        (CASE,),
+    ),
+    "Plex Error: Library: plex not found": (
+        "[REDACTED] Error: Library: [REDACTED] not found",
+        (CASE,),
+    ),
+    "Plex Error: Library: Movies not found, options are: TV Shows, Movies": (
+        "[REDACTED] Error: Library: [REDACTED] not found, options are: TV Shows, [REDACTED]",
+        (CASE,),
+    ),
+    "Convert Warning: D:\\Media\\Movies\\Example Film not found": (
+        "Convert Warning: D:\\Media\\[REDACTED]\\Example Film not found",
+        (CASE,),
+    ),
+    "Plex Error: Playlist admin not found for user alice": (
+        "[REDACTED] Error: Playlist admin not found for user alice",
+        (CASE,),
+    ),
+    "Plex Error: user dashboard has no access to library Movies": (
+        "[REDACTED] Error: user dashboard has no access to library [REDACTED]",
+        (CASE,),
+    ),
+    "Plex Error: could not log in as admin with password fake-password-0000": (
+        "[REDACTED] Error: could not log in as admin with password [REDACTED]",
+        (CASE,),
+    ),
+    "Plex Error: could not log in as admin@example.com": (
+        "[REDACTED] Error: could not log in as [REDACTED-EMAIL]",
+        (CASE,),
+    ),
+    "Metadata Error: Plex Error: Movie Example Film: invalid poster at https://example.com/p.jpg?token=fake-token-0000": (
+        "Metadata Error: [REDACTED] Error: Movie Example Film: invalid poster at https://example.com/p.jpg?token=[REDACTED]",
+        (CASE,),
+    ),
+    "Plex Error: [REDACTED] in the settings": ("[REDACTED]", (MARKER,)),
+    "Plex Error: FAKEPLEXTOKEN0000ABCD refused": ("[REDACTED] Error: [REDACTED] refused", (CASE,)),
+    "Plex Error: fake%2Dpassword%2D0000 refused": (
+        "[REDACTED] Error: [REDACTED] refused",
+        (ENCODED, CASE),
+    ),
+    "Plex Error: movies library is empty": (
+        "[REDACTED] Error: [REDACTED] library is empty",
+        (CASE,),
+    ),
+    "Plex Error: " + "x" * 400: ("[REDACTED] Error: " + "x" * 282 + TRUNCATION_MARKER, (CASE,)),
+}
+USERS: Table = {
+    "Movies: The Movie": ("[REDACTED]: The Movie", (CASE,)),
+    "Best Movies of 2020": ("Best [REDACTED] of 2020", (CASE,)),
+    "Movies": ("[REDACTED]", (CASE,)),
+    "Title fake%2Dtautulli%2Dkey%2D0000 encoded": ("Title [REDACTED] encoded", (ENCODED,)),
+    "Title in D:\\Media\\Movies\\Example Film": (
+        "Title in D:\\Media\\[REDACTED]\\Example Film",
+        (CASE,),
+    ),
+    "Anime Movies": ("Anime [REDACTED]", (CASE,)),
+    "4K Movies": ("4K [REDACTED]", (CASE,)),
+    "Kids Movies": ("Kids [REDACTED]", (CASE,)),
+    "Movies (NAS)": ("[REDACTED] (NAS)", (CASE,)),
+    "Movies - nas.example.net": ("[REDACTED] - nas.example.net", (CASE,)),
+    "/mnt/nas/Movies": ("/mnt/nas/[REDACTED]", (CASE,)),
+    "D:\\Media\\Movies": ("D:\\Media\\[REDACTED]", (CASE,)),
+    "Movies fake-password-0000": ("[REDACTED] [REDACTED]", (CASE,)),
+    "Movies on 192.0.2.10": ("[REDACTED] on [REDACTED-IP]", (CASE,)),
+    "Leaving soon: Movies": ("Leaving soon: [REDACTED]", (CASE,)),
+    "Movies not watched since 2020": ("[REDACTED] not watched since 2020", (CASE,)),
+    "Plex Error: Collection Movies not found in library Movies": (
+        "Plex Error: Collection [REDACTED] not found in library [REDACTED]",
+        (CASE,),
+    ),
+    "Plex Error: Library: Movies not found, options are: TV Shows, Movies": (
+        "Plex Error: Library: [REDACTED] not found, options are: TV Shows, [REDACTED]",
+        (CASE,),
+    ),
+    "Convert Warning: D:\\Media\\Movies\\Example Film not found": (
+        "Convert Warning: D:\\Media\\[REDACTED]\\Example Film not found",
+        (CASE,),
+    ),
+    "Plex Error: user dashboard has no access to library Movies": (
+        "Plex Error: user [REDACTED] has no access to library [REDACTED]",
+        (CASE,),
+    ),
+    "Plex Error: fake%2Dpassword%2D0000 refused": ("Plex Error: [REDACTED] refused", (ENCODED,)),
+}
+
+TABLES: dict[str, Table] = {"nothing": {}, "keys": KEYS, "short": SHORT, "users": USERS}
+# How many of the corpus's lines (an entry is one field's text) differ from main, per set.
+CHANGED = {"nothing": 0, "keys": 7, "short": 178, "users": 72}
+
+
+@pytest.fixture(scope="module")
+def seeded() -> dict[str, dict[str, list[str | None]]]:
+    """What a process gives under each hash seed, all run at once."""
+    script = str(Path(corpus.__file__))
+    runs = {
+        seed: subprocess.Popen(
+            [sys.executable, script],
+            env={**os.environ, "PYTHONHASHSEED": seed},
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        for seed in SEEDS
+    }
+    out: dict[str, dict[str, list[str | None]]] = {}
+    for seed, run in runs.items():
+        stdout, _ = run.communicate(timeout=600)
+        assert run.returncode == 0, seed
+        out[seed] = json.loads(stdout)
+    return out
+
+
+def _open(fenced: str | None) -> str:
+    match = re.match(r"<<untrusted:[a-z0-9_.]*>>", fenced or "")
+    assert match is not None
+    return match.group()
+
+
+def _expected(scenario: str) -> list[str | None]:
+    """Main's output for the corpus, with each difference of the table applied."""
+    table = TABLES[scenario]
+    found: list[str | None] = []
+    for (_, _, _, written), main in zip(
+        SNAPSHOT["entries"], SNAPSHOT["outputs"][scenario], strict=True
+    ):
+        if written in table and main is not None:
+            found.append(_open(main) + table[written][0] + "<</>>")
+        else:
+            found.append(main)
+    return found
+
+
+def test_the_snapshot_is_main_s() -> None:
+    assert SNAPSHOT["commit"] == corpus.COMMIT
+    assert SNAPSHOT["entries"] == [list(e) for e in corpus.entries()]
+    assert SNAPSHOT["scenarios"] == {
+        k: [list(v[0]), list(v[1])] for k, v in corpus.SCENARIOS.items()
+    }
+    assert len(SNAPSHOT["entries"]) == 632
+    assert {e[0] for e in SNAPSHOT["entries"]} == set(SERVICES)
+
+
+def test_every_service_of_the_group_is_on_the_masker() -> None:
+    assert set(SERVICES) <= common._MASKER_KINDS
+
+
+@pytest.mark.parametrize("scenario", list(TABLES))
+def test_realistic_text_is_as_main_gave_it_but_for_the_table(
+    seeded: dict[str, dict[str, list[str | None]]], scenario: str
+) -> None:
+    expected = _expected(scenario)
+    for seed, got in seeded.items():
+        assert got[scenario] == expected, seed
+
+
+@pytest.mark.parametrize("scenario", list(TABLES))
+def test_each_row_of_the_table_is_used_and_the_changes_are_counted(
+    seeded: dict[str, dict[str, list[str | None]]], scenario: str
+) -> None:
+    got = seeded["0"][scenario]
+    main = SNAPSHOT["outputs"][scenario]
+    changed = [e[3] for e, a, b in zip(SNAPSHOT["entries"], main, got, strict=True) if a != b]
+    assert len(changed) == CHANGED[scenario]
+    assert set(changed) == set(TABLES[scenario])
+
+
+def test_the_table_lists_the_kinds_and_each_row_has_one() -> None:
+    kinds = {CASE, INSIDE, ENCODED, SPACE, MARKER}
+    rows = [row for table in TABLES.values() for row in table.values()]
+    assert all(row[1] and set(row[1]) <= kinds for row in rows)
+    assert {k for row in rows for k in row[1]} == kinds
+
+
+_LITERAL = re.compile(r"\[REDACTED(?:-[A-Z]+)?\]")
+
+
+def _is_subsequence(small: str, big: str) -> bool:
+    chars = iter(big)
+    return all(c in chars for c in small)
+
+
+@pytest.mark.parametrize("scenario", ["keys", "short", "users"])
+def test_every_difference_hides_what_main_hid(
+    seeded: dict[str, dict[str, list[str | None]]], scenario: str
+) -> None:
+    got = seeded["0"][scenario]
+    for main, now in zip(SNAPSHOT["outputs"][scenario], got, strict=True):
+        if main != now:
+            before = _LITERAL.sub("", unfenced(main))
+            after = _LITERAL.sub("", unfenced(now))
+            assert _is_subsequence(after, before), (main, now)
+            assert len(_LITERAL.findall(unfenced(now))) >= len(_LITERAL.findall(unfenced(main)))
+            assert "[REDACTED" in unfenced(now)
+
+
+def test_a_user_name_keeps_main_s_matching() -> None:
+    # No text that holds a value held only as a user name changes for it: ``admin`` and ``alice``
+    # are masked as written, as whole words if short, and not in another case (the decision on
+    # #349).
+    users = SNAPSHOT["outputs"]["users"]
+    expected = _expected("users")
+    checked = 0
+    for (_, _, _, written), main, now in zip(SNAPSHOT["entries"], users, expected, strict=True):
+        if re.search(r"admin|alice|dashboard", written, re.IGNORECASE) and "Movies" not in written:
+            assert now == main, written
+            checked += 1
+    assert checked > 40
+
+
+# --- bar 2: a held credential in each encoding ----------------------------------------------------
+
+FILLER = " "
+FIELDS = {
+    "plex": ("item.title", "session.user", "library.title"),
+    "tautulli": ("session.title", "play.user", "library.name"),
+    "seerr": ("request.requester",),
+    "maintainerr": ("collection.title",),
+    "kometa": ("problem.message",),
+}
+
+
+def _left(fenced: str | None) -> str:
+    shown = unfenced(fenced).removesuffix(TRUNCATION_MARKER)
+    for marker in MARKERS:
+        shown = shown.replace(marker, "")
+    return shown.replace(FILLER, "")
+
+
+@pytest.mark.parametrize("value", corpus.KEYS)
+def test_no_encoding_of_a_held_credential_stays_in_any_field(value: str) -> None:
+    forms = encoded(value)
+    assert len(forms) > 20
+    with holding(corpus._held(corpus.KEYS)):
+        for service, fields in FIELDS.items():
+            for field in fields:
+                for form in forms:
+                    for written in (form, f"a{FILLER}{form}{FILLER}b", f"Token:{form}"):
+                        left = _left(text(service, field, written))
+                        assert left in ("", "ab", "Token:"), (service, field, written, left)
+
+
+# --- the tools: each returns masked text from a fixture -------------------------------------------
+
+
+def _swapped(fixture: object, old: str, new: str) -> Any:
+    return json.loads(json.dumps(fixture).replace(old, new))
+
+
+async def test_plex_sessions_mask_a_held_name_and_a_short_password() -> None:
+    from test_kind_plex import SESSIONS, answers
+
+    from mcparr.kinds import plex as px
+    from mcparr.kinds.plex import PLEX
+
+    swapped = _swapped(SESSIONS, "Example Viewer", corpus.PLEX_TOKEN)
+    with holding(corpus._held((*corpus.KEYS, "plex"))):
+        output, _ = await call(PLEX, "plex_sessions", answers(**{"/status/sessions": swapped}))
+    assert isinstance(output, px.Sessions)
+    playing, _ = output.sessions
+    assert playing.user == "<<untrusted:plex.session.user>>[REDACTED]<</>>"
+    assert playing.product == "<<untrusted:plex.session.product>>[REDACTED] for Roku<</>>"
+    assert corpus.PLEX_TOKEN not in dumped(output)
+
+
+async def test_tautulli_activity_masks_a_held_name() -> None:
+    from test_kind_tautulli import ACTIVITY, by_cmd
+
+    from mcparr.kinds.tautulli import TAUTULLI, Activity
+
+    swapped = _swapped(ACTIVITY, "Example Viewer", corpus.TAUTULLI_KEY)
+    with holding(corpus._held(corpus.KEYS)):
+        output, _ = await call(TAUTULLI, "tautulli_activity", by_cmd({"get_activity": swapped}))
+    assert isinstance(output, Activity)
+    assert output.sessions[0].user == "<<untrusted:tautulli.session.user>>[REDACTED]<</>>"
+    assert corpus.TAUTULLI_KEY not in dumped(output)
+
+
+async def test_seerr_requests_mask_a_held_display_name() -> None:
+    from test_kind_seerr import LIST, answers
+
+    from mcparr.kinds.seerr import SEERR, Requests
+
+    listed = _swapped(answers()[LIST], "Example Viewer", corpus.SEERR_KEY)
+    with holding(corpus._held(corpus.KEYS)):
+        output, _ = await call(SEERR, "seerr_requests", answers(**{LIST: listed}), {"limit": 3})
+    assert isinstance(output, Requests)
+    assert output.requests[0].requester == "<<untrusted:seerr.request.requester>>[REDACTED]<</>>"
+    assert corpus.SEERR_KEY not in dumped(output)
+
+
+async def test_maintainerr_collections_mask_a_held_title_word() -> None:
+    from test_kind_maintainerr import answers
+
+    from mcparr.kinds.maintainerr import MAINTAINERR, Collections
+
+    [(path, found)] = answers().items()
+    swapped = _swapped(found, "Old films", f"Old {FAKE_KEY}")
+    with holding(corpus._held((FAKE_KEY,))):
+        output, _ = await call(MAINTAINERR, "maintainerr_collections", {path: swapped})
+    assert isinstance(output, Collections)
+    assert FAKE_KEY not in dumped(output)
+    assert "<<untrusted:maintainerr.collection.title>>Old [REDACTED]<</>>" in dumped(output)
+
+
+async def test_kometa_last_run_masks_a_header_with_no_space_after_its_colon(
+    tmp_path: Path,
+) -> None:
+    from test_kind_kometa import folder, last_run, run_log
+
+    row = f"Plex Error: request headers X-Plex-Token:{corpus.PLEX_TOKEN} refused"
+    logs = folder(tmp_path, run_log(sections={"Error": [(1, row)]}))
+    with holding(corpus._held(corpus.KEYS)):
+        output = await last_run(logs)
+    assert output.last_run is not None
+    [problem] = output.last_run.problems
+    assert corpus.PLEX_TOKEN not in dumped(output)
+    assert problem.message.startswith("<<untrusted:kometa.problem.message>>")
+    assert "[REDACTED]" in problem.message
