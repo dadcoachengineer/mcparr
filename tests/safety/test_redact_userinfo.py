@@ -471,6 +471,29 @@ def test_ipv6_end_tries_a_bounded_number_of_ends(monkeypatch: pytest.MonkeyPatch
     assert max(len(call) for call in calls) <= 46
 
 
+@pytest.mark.parametrize(
+    ("zone", "after"),
+    [
+        # Punctuation in a zone's name is of the name; what follows the name is not.
+        ("eth0", "."),
+        ("eth0", ". Next"),
+        ("eth0", ", next"),
+        ("eth0", "-"),
+        ("eth0", "_"),
+        ("eth0", "~"),
+        ("eth0.100", "."),
+        ("br-lan", ".: refused"),
+        ("wlan0_1", ""),
+        ("en~5", ""),
+        ("en~5", "."),
+        ("7", "."),
+    ],
+)
+def test_a_bare_zone_ends_at_its_last_letter_or_digit(zone: str, after: str) -> None:
+    text = f"user:{PASSWORD}@2001:db8::1%{zone}{after}"
+    assert redact(text) == f"user:{EMAIL}{after}"
+
+
 def test_an_address_is_found_at_the_start_of_a_long_run_of_groups() -> None:
     # The ends tried are those an address can have, not the last ones of the run.
     assert ipv6_end("::1" + ":1" * 21, 0) == len("::1" + ":1" * 6)
