@@ -184,6 +184,11 @@ HELD_FORMS = {
         ("glued to digits", "1hunter2x2"),
         ("after a dash", "a-hunter2x"),
         ("an escape split by an invisible character", "hunter%3\u200b2x"),
+        ("in Base64", "aHVudGVyMng="),
+        ("in Base64, with no padding", "aHVudGVyMng"),
+        ("in Base64, after a word", "YSBodW50ZXIyeA=="),
+        ("in Base64, in the URL alphabet", "YWJjOmh1bnRlcjJ4"),
+        ("in Base64 twice", "YUhWdWRHVnlNbmc9"),
     ],
     "strasse1": [  # a case fold that is not a lower-case letter: the German sharp s
         ("as written", "strasse1"),
@@ -195,7 +200,12 @@ HELD_FORMS = {
         ("split by a zero-width space", "x\u200bq7"),
         ("inside a word", "axq7b"),
     ],
-    "Tok3nValue9": [("as written", "Tok3nValue9"), ("lower case", "tok3nvalue9")],
+    "Tok3nValue9": [
+        ("as written", "Tok3nValue9"),
+        ("lower case", "tok3nvalue9"),
+        ("in Base64", "VG9rM25WYWx1ZTk="),
+        ("in Base64, in the URL alphabet", "Pz5Ub2szblZhbHVlOT8-"),
+    ],
     "jsmith": [("as written", "jsmith"), ("upper case", "JSMITH"), ("capitalised", "J.Smith")],
     "plex": [("as written", "plex"), ("capitalised", "Plex")],
     "irc.example.net": [

@@ -85,6 +85,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Final, NamedTuple
 
+from mcparr.safety.encoded import encoded_in
 from mcparr.safety.fence import one_line, removes, strip_invisible, strip_invisible_map
 from mcparr.safety.redact import (
     HELD_MARK,
@@ -697,6 +698,7 @@ class Masker:
     ) -> None:
         if not LOCKED.isdisjoint(shown):
             raise ValueError("a credential is never shown (R4)")
+        self._held = held
         groups: dict[tuple[Category, str, bool], _Group] = {}
         literals = [(lit.value, lit.category, "", False) for lit in declared.literals]
         if held is not None:
@@ -734,6 +736,11 @@ class Masker:
                         found.append(Span(start, end, group.category, group.watched))
                 if shown and not group.exact:
                     found += group.whole_as_shown(view, text, kept)
+            if self._held is not None:  # a held credential in Base64 (see encoded)
+                found += [
+                    Span(*view.span(s, e), Category.CREDENTIAL)
+                    for s, e in encoded_in(view.text, self._held)
+                ]
         return found
 
 

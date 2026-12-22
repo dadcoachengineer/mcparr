@@ -86,6 +86,13 @@ heading to the next, as the notes of that version's GitHub Release.
   engine (such as `rust`) and its version, or that the version is unknown (Tdarr 3.11 sends none),
   as the structured result already did. A client that reads only the text saw neither
   ([#344](https://github.com/dadcoachengineer/mcparr/issues/344)).
+- **A held password, key or token written in Base64 is masked:** a value of 4 or more
+  characters that a text holds as Base64 (standard or URL alphabet, with or without padding, at
+  any byte offset, alone, in a longer run, or encoded twice) was shown. Now the whole run is
+  `[REDACTED]`, also where it is cut by a length limit or at the edge of a log line. A value
+  held only as a user name is not looked for in Base64. Not read: Base64 split by other
+  characters or across lines, UTF-16, Base32, three layers
+  ([#365](https://github.com/dadcoachengineer/mcparr/issues/365)).
 
 ## 0.4.3
 
