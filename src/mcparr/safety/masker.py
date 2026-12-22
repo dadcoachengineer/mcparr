@@ -89,6 +89,7 @@ from typing import Final, NamedTuple
 
 from mcparr.safety.fence import _cut, one_line, removes, strip_invisible, strip_invisible_map
 from mcparr.safety.redact import (
+    DEFAULT_MAX_LENGTH,
     HELD_MARK,
     REDACTED,
     REDACTED_EMAIL,
@@ -1085,24 +1086,63 @@ _HELD_ONLY: Final[weakref.WeakKeyDictionary[HeldSecrets, Masker]] = weakref.Weak
 _HELD_ONLY_LOCK: Final = threading.Lock()
 _NOTHING_HELD: Final = Masker(Declared())
 
-# The most of a text :func:`mask_text` reads. The redactor then keeps the first 65,536 characters
-# of what it reads, with each held value as its mark (14 characters), and says it cut the rest. A
-# text longer than this is read as far as this, or as far back as where a held value that the end
-# would cut starts, so none is left showing in part where the marks leave the text short (#333).
+# How much of a long text :func:`mask_text` reads at first. This is for the cost: a text is
+# usually read to its end, 16 MiB at most, and the redactor shows no more than its first 65,536
+# characters (DEFAULT_MAX_LENGTH), counted after each held value is its 14-character mark and the
+# characters a fence removes are gone.
+#
+# Why no held value can show for having read less, whatever its form:
+# 1. The text shown is the first DEFAULT_MAX_LENGTH characters of the text marked and stripped
+#    (``shown`` below). Nothing is shown past that cut, and a value is a mark by then.
+# 2. A value the end of what was read cuts in two (its front is read, its back is not) is left
+#    unmarked there, and only there: every other value found in the part read is also found in the
+#    whole text, as the same marks. The front is no longer than the longest form of the value that
+#    the masker reads, once the characters it takes out are gone (``_split_value``).
+# 3. So the first DEFAULT_MAX_LENGTH characters of the part read are the first of the whole text,
+#    unless the part read has fewer than DEFAULT_MAX_LENGTH + that many characters once marked and
+#    stripped. Then the whole text is read: what is shown is what it is today, and the work is the
+#    work of the whole text, which a hostile text can make as long as one read to its end (a 16 MiB
+#    text of zero-width spaces: about 3 s; see #352).
 READ_AS_FAR_AS: Final = 262_144
 # The most characters one character of a value can take in the forms the masker reads: a
 # reference (``&#x`` or ``&#``, the digits, ``;``, or ``&``, a name, ``;``), a percent escape of
 # each byte of a character (4 bytes, 3 characters each), or a JSON escape (two ``\\uXXXX`` for a
-# character past the BMP). Invisible characters inside a value, which have no bound, are not in it.
+# character past the BMP). Characters read as not there are taken out first, so they add nothing.
 _LONGEST_FORM_OF_A_CHARACTER: Final = max(
     len("&#x") + _REFERENCE_DIGITS + len(";"), 1 + _REFERENCE_NAME + len(";"), 4 * 3, 2 * 6
 )
+
+
+def _split_value(held: HeldSecrets | None) -> int:
+    """The most characters of a held value that the end of what is read can leave showing: the
+    longest any held value can be written in the forms the masker reads, with the characters it
+    takes out gone. Each character is taken in the case it is read in (the masker is blind to
+    case, and a case change can make one character several), and each of the characters that
+    gives in its longest form."""
+    if held is None:
+        return 0
+    return (
+        max(
+            (
+                sum(
+                    max(len(c), len(c.upper()), len(c.lower()), len(c.casefold()), len(c.title()))
+                    for c in value
+                )
+                for value in held.values
+            ),
+            default=0,
+        )
+        * _LONGEST_FORM_OF_A_CHARACTER
+    )
 
 
 def held_masker(held: HeldSecrets | None) -> Masker:
     """The :class:`Masker` for ``held``'s values alone, made once for the held set."""
     if held is None or not held.values:
         return _NOTHING_HELD
+    # A masker is read without the lock (one dict lookup); one is built under it, once.
+    if (found := _HELD_ONLY.get(held)) is not None:
+        return found
     with _HELD_ONLY_LOCK:
         found = _HELD_ONLY.get(held)
         if found is None:
@@ -1112,32 +1152,24 @@ def held_masker(held: HeldSecrets | None) -> Masker:
 
 def mask_text(value: str, *, lines: bool = False, max_length: int | None = None) -> str | None:
     """:func:`mask` for a text with no declared value: what a call holds is masked, with one
-    masker for all its texts (see :func:`held_masker`). The redactor keeps the first 65,536
-    characters of the text with its values marked, and says it cut the rest. A text of more than
-    :data:`READ_AS_FAR_AS` characters is read no further than that, and no further than where a
-    held value starts that the end of it would cut: that is a bound on the work, and it comes
-    into play where the marks leave less than 65,536 characters. It ends in the note of the cut.
-    With ``lines`` its line breaks stay as they are, for a log or an error, and not one line as a
-    fence shows it. With ``max_length`` the text is cut there, and the cut never splits a marker.
-    None where the whole text is to be masked."""
+    masker for all its texts (see :func:`held_masker`). A text of more than :data:`READ_AS_FAR_AS`
+    characters is read as far as that where the redactor's own cut, at 65,536 characters of the
+    text marked, falls well inside it, and to its end where it does not (see the reasons at
+    :data:`READ_AS_FAR_AS`). With ``lines`` its line breaks stay as they are, for a log or an
+    error, and not one line as a fence shows it. With ``max_length`` the text is cut there, and
+    the cut never splits a marker. None where the whole text is to be masked."""
     held = current_held()
     masker = held_masker(held)
-    text, cut = value, False
+    text = value
     if len(value) > READ_AS_FAR_AS:
-        # A value that starts before the end and is written as long as it can be ends this far on.
-        widest = max(map(len, held.values), default=0) if held is not None else 0
-        reach = value[: READ_AS_FAR_AS + _LONGEST_FORM_OF_A_CHARACTER * (widest + 1)]
-        end = READ_AS_FAR_AS
-        for run in merged(masker.spans(reach if lines else one_line(reach))):
-            if run.start < end < run.end:
-                end = run.start
-        text, cut = value[:end], True
+        window = value[:READ_AS_FAR_AS]
+        line = window if lines else one_line(window)
+        marks = marked(line, masker.spans(line), HELD_MARK)
+        shown = len(strip_invisible(marks))
+        if shown > DEFAULT_MAX_LENGTH + _split_value(held):
+            text = window
     masked = _mask(text if lines else one_line(text), masker, held)
-    if masked is None:
-        return None
-    if cut and not masked.endswith(TRUNCATED):
-        masked += TRUNCATED
-    if max_length is None or len(masked) <= max_length:
+    if masked is None or max_length is None or len(masked) <= max_length:
         return masked
     return masked[: _cut(masked, max_length, MARKERS)]
 
@@ -1150,7 +1182,7 @@ def _same_marks(held: HeldSecrets, line: str, marks: str) -> bool:
     # f2c9936 did not, it also gives the whole text if its output shows anything that the same
     # passes with f2c9936's forms alone hide, which a mark standing in a form's place can make
     # them. ``masked`` is not compared with that bound, so the redactor is run (#134).
-    if not held.values or held.adds_to_before(line):
+    if held.adds_to_before(line):
         return False
     return held.scrub(line, HELD_MARK, note=False) == marks
 

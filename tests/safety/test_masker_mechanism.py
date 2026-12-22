@@ -172,15 +172,14 @@ def test_what_is_past_the_window_is_not_read(monkeypatch: pytest.MonkeyPatch) ->
     held = HeldSecrets([KEY])
     with holding(held):
         shown = mask_text("a" * (3 * READ_AS_FAR_AS))
-    assert seen[-1] <= READ_AS_FAR_AS
-    assert max(seen) == READ_AS_FAR_AS + masker._LONGEST_FORM_OF_A_CHARACTER * (len(KEY) + 1)
+    assert seen == [READ_AS_FAR_AS, READ_AS_FAR_AS]  # once to see where the cut falls, once to mask
     assert shown is not None
     assert shown.endswith(TRUNCATED)
 
 
 def test_a_held_value_the_window_would_cut_is_not_left_showing_in_part() -> None:
-    """The marks leave a text of held values shorter than the redactor's cut, so what the window
-    ends with is shown: it must not end in the front of a value."""
+    """The marks leave a text of held values shorter than the redactor's cut, so the end of what is
+    read would be shown: the text is read whole then, and ends in no front of a value."""
     value = ("k" + KEY * 4)[:100]
     held = HeldSecrets([value])
     filler = (value + " ") * (READ_AS_FAR_AS // (len(value) + 1) + 3)
@@ -188,9 +187,7 @@ def test_a_held_value_the_window_would_cut_is_not_left_showing_in_part() -> None
         for shift in range(0, len(value), 7):
             masked = mask_text(filler[shift:])
             assert masked is not None
-            assert len(masked) < 65_536
             assert value[:8] not in masked, shift
-            assert masked.endswith(TRUNCATED)
 
 
 # --- 3. the switch ---
@@ -545,7 +542,6 @@ def test_a_value_written_in_its_widest_form_across_the_end_of_what_is_read_is_no
         masked = mask_text(text)
     assert masked is not None
     assert "&#x" not in masked
-    assert masked.endswith(TRUNCATED)
 
 
 @pytest.mark.parametrize(
@@ -625,3 +621,27 @@ def test_threads_that_share_a_held_set_not_built_yet_build_one_masker(
         thread.join()
     assert sum(built) == 1
     assert len({id(m) for m in found}) == 1
+
+
+def test_a_text_with_line_breaks_over_the_limit_keeps_them_and_is_cut_by_the_redactor() -> None:
+    line = f"worker 7 said bad token {KEY} twice\n"
+    text = line * (3 * READ_AS_FAR_AS // len(line))
+    with holding(HeldSecrets([KEY])):
+        masked = mask_text(text, lines=True)
+        assert masked == redact(text)
+    assert masked is not None
+    assert masked.count("\n") > 1000
+    assert KEY not in masked
+    assert masked.endswith(TRUNCATED)
+
+
+def test_a_call_that_finds_its_masker_does_not_wait_for_the_lock() -> None:
+    held = HeldSecrets([KEY])
+    built = held_masker(held)
+    got: list[masker.Masker] = []
+    with masker._HELD_ONLY_LOCK:
+        thread = threading.Thread(target=lambda: got.append(held_masker(held)))
+        thread.start()
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+    assert got == [built]
