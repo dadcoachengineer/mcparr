@@ -65,30 +65,28 @@ the warning too.
 Per service, a setting will show or mask each kind of value its results can hold
 ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)). Defaults come from the rating
 (AGENTS.md): `address`, `email`, `user_name` and `irc_nick` are masked, `file_path`, `tracker_name`
-and `display_name` are shown, and a credential is never shown. A kind is listed when the adapter
-returns a field of that kind, or any free text (`text()` or `message()`), since an address or an
-email can stand in any free text. `user_name` is listed where the instance holds a user name.
-`irc_nick` is listed for no service: autobrr never returns nicks (its row above).
+and `display_name` are shown, and a credential is never shown. The rule for a kind of a service:
 
-| Service | Kinds | Where each comes from |
+- `address`, `email`, `user_name`: every service whose results hold free text (`text()` or
+  `message()`). A shape in any free text can be an address or an email, and MCParr masks a value it
+  holds only as a user name, of any instance, in the text of every service (#343). A value that is
+  also a credential anywhere is masked whatever a setting says.
+- `irc_nick`: autobrr, whose connection errors can hold the IRC values it read (nicks, NickServ
+  account, proxy user, invite bot).
+- `file_path`, `tracker_name`, `display_name`: only a service that returns a field of that kind.
+
+| Service | Kinds beyond `address`, `email`, `user_name` | Where it comes from |
 |---|---|---|
-| Sonarr, Radarr | `address`, `email`, `tracker_name` | free text (titles, queue and history, health messages); the queue's indexer name |
-| Prowlarr | `address`, `email`, `tracker_name` | free text (history, health); each indexer's name |
-| Bazarr | `address`, `email`, `file_path` | free text (titles, history); a health issue's object is a root folder's path |
-| qBit Manage | `address`, `email` | a count's label |
-| Plex, Tautulli, Seerr | `address`, `email`, `display_name` | free text; a session's, play's or request's user, by display name |
-| Maintainerr | `address`, `email` | collection titles |
-| Kometa | `address`, `email`, `file_path` | a problem's message, which can hold a path (its row above) |
-| Recyclarr | `address`, `email` | instance names and a problem's message |
-| qBittorrent | `address`, `email`, `user_name`, `tracker_name` | torrent and category names; the user name the instance holds; a tracker's host |
-| Uptime Kuma | `address`, `email` | monitor names, which can hold the monitored host |
-| autobrr | `address`, `email`, `tracker_name` | free text; channel, network and indexer names |
-| Tdarr | `address`, `email` | node, library and file names, log lines |
-| ReadMeABook | `address`, `email` | a request's title and author |
-| Calibre-Web | `address`, `email`, `user_name`, `file_path` | titles; the held user name; an ingest file's path inside the ingest folder |
-| OpenAudible | `address`, `email` | status and event text, book titles |
-| Docker | `address`, `email`, `file_path` | names, images, health output and log lines; a mount's destination |
-| FlareSolverr, MouseHole, Shelfmark | none | no free text |
+| Sonarr, Radarr, Prowlarr | `tracker_name` | the queue's indexer, an indexer's name |
+| Bazarr | `file_path` | a health issue's object, a root folder's path |
+| Plex, Tautulli, Seerr | `display_name` | a session's, play's or request's user, by display name |
+| qBittorrent | `tracker_name` | a tracker's host |
+| autobrr | `irc_nick`, `tracker_name` | errors that hold IRC values; channel, network and indexer names |
+| Tdarr | `file_path` | a file's name, cut from its path |
+| Calibre-Web | `file_path` | an ingest file's path inside the ingest folder |
+| Docker | `file_path` | a mount's destination |
+| qBit Manage, Maintainerr, Kometa, Recyclarr, Uptime Kuma, ReadMeABook, OpenAudible | none | free text only; no field is a path, a name or a tracker |
+| FlareSolverr, MouseHole, Shelfmark | no kinds at all | no free text |
 
 Only Uptime Kuma and qBittorrent are on the shared masker so far, so only they take a setting.
 The others mask every kind as they always did, and an entry for them in `config.yaml` is ignored

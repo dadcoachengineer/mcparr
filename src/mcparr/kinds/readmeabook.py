@@ -240,7 +240,7 @@ TOOLS: Final = (
 )
 
 READMEABOOK: Final = ServiceKind(
-    values=frozenset({ValueKind.ADDRESS, ValueKind.EMAIL}),
+    values=frozenset({ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME}),
     schema=SCHEMA,
     request_list=REQUESTS,
     probe=probe,

@@ -1,7 +1,10 @@
 """Which kinds of value each service shows (#333, step 4a): the policy, and what fails strict."""
 
+import ast
+import inspect
 import logging
 import random
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -24,6 +27,13 @@ from mcparr.runtime import load_runtime
 from mcparr.web.instances import config_document
 
 V = ValueKind
+
+
+@pytest.fixture(autouse=True)
+def _fresh_log(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("mcparr.masking_policy._logged_digest", None)
+
+
 ALL = frozenset(V) - {V.CREDENTIAL}
 KINDS_FAKE: Mapping[str, KindMasking] = {
     "moved": KindMasking(frozenset({V.ADDRESS, V.EMAIL, V.FILE_PATH, V.TRACKER_NAME}), True),
@@ -195,6 +205,38 @@ def test_every_shipped_kind_declares_values_and_no_credential() -> None:
     }
 
 
+def returns_free_text(module: str) -> bool:
+    """Whether the kind's module calls the shared ``text()`` or ``message()`` (or its own wrapper
+    ``_text``): a function call, not a ``.text()`` method of a result."""
+    tree = ast.parse(inspect.getsource(sys.modules[module]))
+    return any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in {"text", "message", "_text"}
+        for node in ast.walk(tree)
+    )
+
+
+def test_free_text_kinds_have_address_email_and_user_name_and_the_others_none() -> None:
+    free = {V.ADDRESS, V.EMAIL, V.USER_NAME}
+    for name, kind in KINDS.items():
+        if returns_free_text(f"mcparr.kinds.{name}"):
+            assert free <= kind.values, name
+        else:
+            assert kind.values == frozenset(), name
+
+
+def test_the_kinds_only_one_or_a_few_services_have() -> None:
+    having = {
+        v: {n for n, k in KINDS.items() if v in k.values}
+        for v in (V.IRC_NICK, V.DISPLAY_NAME, V.FILE_PATH, V.TRACKER_NAME)
+    }
+    assert having[V.IRC_NICK] == {"autobrr"}
+    assert having[V.DISPLAY_NAME] == {"plex", "tautulli", "seerr"}
+    assert having[V.FILE_PATH] == {"bazarr", "tdarr", "calibreweb", "docker"}
+    assert having[V.TRACKER_NAME] == {"sonarr", "radarr", "prowlarr", "qbittorrent", "autobrr"}
+
+
 def test_defaults_are_the_descriptive_kinds_a_service_has() -> None:
     caps = capabilities(KINDS)
     policy = resolve(None, caps).policy
@@ -280,5 +322,22 @@ def test_a_load_with_no_kinds_given_has_an_empty_policy(
 
 def test_log_reports_with_no_reports_logs_nothing(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.WARNING, logger="mcparr.masking"):
-        log_reports(())
+        log_reports((), {"services": {}})
     assert caplog.records == []
+
+
+def test_a_problem_is_logged_once_for_each_change_of_the_section(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr("mcparr.masking_policy._logged_digest", None)
+    bad = section(credential="show")
+    other = section(credential="mask")
+    with caplog.at_level(logging.WARNING, logger="mcparr.masking"):
+        for raw in (bad, bad, bad):  # reloads of the same text
+            log_reports(resolve(raw, KINDS_FAKE).reports, raw)
+        assert len(caplog.records) == 1
+        log_reports(resolve(other, KINDS_FAKE).reports, other)  # a changed section
+        assert len(caplog.records) == 2
+        log_reports((), None)  # fixed
+        log_reports(resolve(bad, KINDS_FAKE).reports, bad)  # broken again
+        assert len(caplog.records) == 3

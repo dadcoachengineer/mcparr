@@ -22,7 +22,10 @@ Nothing reads the policy yet: the masker takes it in a later step.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import threading
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -238,9 +241,24 @@ _LINES: Final = {
 }
 
 
-def log_reports(reports: tuple[Report, ...]) -> None:
-    """One application-log line per kind of problem. Names only services and kinds of value that
-    MCParr has, never text from the file."""
+_logged_lock = threading.Lock()
+_logged_digest: str | None = None
+
+
+def _digest(raw: object) -> str:
+    return hashlib.sha256(json.dumps(raw, sort_keys=True, default=repr).encode()).hexdigest()
+
+
+def log_reports(reports: tuple[Report, ...], raw: object) -> None:
+    """One application-log line per kind of problem, once for each change of the section ``raw``
+    (a reload for another reason, or of the same text, says nothing again). Names only services
+    and kinds of value that MCParr has, never text from the file."""
+    global _logged_digest
+    digest = _digest(raw)
+    with _logged_lock:
+        if digest == _logged_digest:
+            return
+        _logged_digest = digest
     for report in reports:
         _log.warning(
             _LINES[report.problem].format(

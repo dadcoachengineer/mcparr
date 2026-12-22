@@ -370,7 +370,9 @@ TOOLS: Final = (
 )
 
 BAZARR: Final = ServiceKind(
-    values=frozenset({ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.FILE_PATH}),
+    values=frozenset(
+        {ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME, ValueKind.FILE_PATH}
+    ),
     schema=SCHEMA,
     request_list=REQUESTS,
     probe=probe,

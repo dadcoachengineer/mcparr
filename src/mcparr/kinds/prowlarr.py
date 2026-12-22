@@ -301,7 +301,9 @@ TOOLS: Final = (
 )
 
 PROWLARR: Final = ServiceKind(
-    values=frozenset({ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.TRACKER_NAME}),
+    values=frozenset(
+        {ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME, ValueKind.TRACKER_NAME}
+    ),
     schema=SCHEMA,
     request_list=REQUESTS,
     probe=probe,

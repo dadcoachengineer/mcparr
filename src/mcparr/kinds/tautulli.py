@@ -443,7 +443,9 @@ TOOLS: Final = (
 )
 
 TAUTULLI: Final = ServiceKind(
-    values=frozenset({ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.DISPLAY_NAME}),
+    values=frozenset(
+        {ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME, ValueKind.DISPLAY_NAME}
+    ),
     schema=SCHEMA,
     request_list=REQUESTS,
     probe=probe,

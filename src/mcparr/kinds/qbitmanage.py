@@ -197,7 +197,7 @@ TOOLS: Final = (
 )
 
 QBITMANAGE: Final = ServiceKind(
-    values=frozenset({ValueKind.ADDRESS, ValueKind.EMAIL}),
+    values=frozenset({ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME}),
     schema=SCHEMA,
     request_list=None,
     probe=None,

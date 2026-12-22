@@ -321,7 +321,7 @@ def load_runtime(
     """
     config = load_config(data_dir / CONFIG_FILE, kinds=kinds, tools=tools)
     resolved_policy = resolve(config.masking, masking if masking is not None else {})
-    log_reports(resolved_policy.reports)
+    log_reports(resolved_policy.reports, config.masking)
     hosts, origins = effective_allowlists(config, env)
     bind = effective_bind(config, env)
     credentials = open_credential_file(data_dir, create=create_credentials)

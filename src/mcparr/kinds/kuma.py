@@ -328,7 +328,7 @@ TOOLS: Final = (
 )
 
 KUMA: Final = ServiceKind(
-    values=frozenset({ValueKind.ADDRESS, ValueKind.EMAIL}),
+    values=frozenset({ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME}),
     on_masker=True,
     schema=SCHEMA,
     request_list=REQUESTS,
