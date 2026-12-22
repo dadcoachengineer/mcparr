@@ -173,7 +173,7 @@ def test_what_is_past_the_window_is_not_read(monkeypatch: pytest.MonkeyPatch) ->
     with holding(held):
         shown = mask_text("a" * (3 * READ_AS_FAR_AS))
     assert seen[-1] <= READ_AS_FAR_AS
-    assert max(seen) <= READ_AS_FAR_AS + 12 * held.longest
+    assert max(seen) == READ_AS_FAR_AS + masker._LONGEST_FORM_OF_A_CHARACTER * (len(KEY) + 1)
     assert shown is not None
     assert shown.endswith(TRUNCATED)
 
@@ -522,3 +522,106 @@ def test_not_running_the_redactor_again_gives_the_output_it_gives(
         skipped += now != again
         assert now == again, line
     assert skipped == 0
+
+
+# --- the widest form at the end of what is read -----------------------------------------------------
+
+
+def _widest(value: str) -> str:
+    """Each character as a hex reference padded to the 16 digits the masker reads (20 characters)."""
+    return "".join(f"&#x{ord(c):016x};" for c in value)
+
+
+def test_a_value_written_in_its_widest_form_across_the_end_of_what_is_read_is_not_shown() -> None:
+    value = "k" + KEY
+    wide = _widest(value)
+    assert len(wide) == 20 * len(value)
+    held = HeldSecrets([value])
+    # Whole references fill the text, which the marks shrink well below the redactor's cut, and
+    # the last starts 40 characters before the end of what is read.
+    filler = wide * ((READ_AS_FAR_AS - 40) // len(wide))
+    text = filler + " " * (READ_AS_FAR_AS - 40 - len(filler)) + wide + " tail" * 100
+    with holding(held):
+        masked = mask_text(text)
+    assert masked is not None
+    assert "&#x" not in masked
+    assert masked.endswith(TRUNCATED)
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        lambda c: f"&#x{ord(c):016x};",
+        lambda c: f"&#{ord(c):016d};",
+        lambda c: "".join(f"%{b:02X}" for b in c.encode()),
+        lambda c: "".join(f"\\u{u:04x}" for u in (0xD83D, 0xDE00)) if c == "k" else c,
+    ],
+)
+def test_no_form_of_a_character_is_longer_than_the_reach_allows(form: Any) -> None:
+    longest = max(len(form(c)) for c in "k\u00e9\u20ac")
+    assert longest <= masker._LONGEST_FORM_OF_A_CHARACTER
+    assert masker._LONGEST_FORM_OF_A_CHARACTER == 34
+
+
+# --- the redactor is run again only where the shortcut does not hold ---------------------------------
+
+
+def test_the_redactor_is_run_again_where_it_marks_what_the_masker_does_not_and_only_there(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    real = masker.redact
+
+    def counting(value: str, **kwargs: Any) -> str:
+        calls.append(value)
+        return real(value, **kwargs)
+
+    monkeypatch.setattr(masker, "redact", counting)
+    with holding(HeldSecrets([KEY, "plex"])):
+        # The same marks: the passes are not run again.
+        for line in (f"bad {KEY} here", f"a plex and {KEY.upper()}", "title with plex in it"):
+            calls.clear()
+            mask_text(line)
+            assert calls == [], line
+        # Nothing found: nothing to compare.
+        calls.clear()
+        mask_text("a title with nothing held")
+        assert calls == []
+        # Marks the redactor does not make (a short value in another case, inside a word), or a
+        # form f2c9936 did not hold: run again, once.
+        for line in ("Plex Media", "the plexus", f"<p>{KEY.replace('-', '&#45;')}</p>"):
+            calls.clear()
+            mask_text(line)
+            assert calls == [line], line
+
+
+# --- a held set that is not built yet, shared by threads ---------------------------------------------
+
+
+def test_threads_that_share_a_held_set_not_built_yet_build_one_masker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    built: list[int] = []
+
+    class Slow(masker.Masker):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            built.append(1)
+            time.sleep(0.02)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(masker, "Masker", Slow)
+    held = HeldSecrets([KEY])
+    found: list[masker.Masker] = []
+    barrier = threading.Barrier(8)
+
+    def work() -> None:
+        barrier.wait()
+        found.append(held_masker(held))
+
+    pool = [threading.Thread(target=work) for _ in range(8)]
+    for thread in pool:
+        thread.start()
+    for thread in pool:
+        thread.join()
+    assert sum(built) == 1
+    assert len({id(m) for m in found}) == 1

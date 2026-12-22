@@ -420,8 +420,11 @@ _TEXT: Final[dict[_Decoder, Callable[[re.Match[str]], str]]] = {
 
 # An HTML character reference: decimal or hex, any number of leading zeros, or named; with its
 # ";" or, as a browser reads some, without.
+_REFERENCE_DIGITS: Final = 16  # the most digits of a numeric reference (zero-padded ones too)
+_REFERENCE_NAME: Final = 32  # the most characters of a named one
 _REFERENCE: Final = re.compile(
-    r"&(?:#[0-9]{1,16};?|#[xX][0-9a-fA-F]{1,16};?|[A-Za-z][A-Za-z0-9]{0,31};?)"
+    rf"&(?:#[0-9]{{1,{_REFERENCE_DIGITS}}};?|#[xX][0-9a-fA-F]{{1,{_REFERENCE_DIGITS}}};?"
+    rf"|[A-Za-z][A-Za-z0-9]{{0,{_REFERENCE_NAME - 1}}};?)"
 )
 
 
@@ -1087,20 +1090,23 @@ _NOTHING_HELD: Final = Masker(Declared())
 # text longer than this is read as far as this, or as far back as where a held value that the end
 # would cut starts, so none is left showing in part where the marks leave the text short (#333).
 READ_AS_FAR_AS: Final = 262_144
-# How far past that a value is looked for, for each character of the longest form held: a
-# character written as a decimal or hex reference takes at most 10.
-_LOOK_PAST: Final = 12
+# The most characters one character of a value can take in the forms the masker reads: a
+# reference (``&#x`` or ``&#``, the digits, ``;``, or ``&``, a name, ``;``), a percent escape of
+# each byte of a character (4 bytes, 3 characters each), or a JSON escape (two ``\\uXXXX`` for a
+# character past the BMP). Invisible characters inside a value, which have no bound, are not in it.
+_LONGEST_FORM_OF_A_CHARACTER: Final = max(
+    len("&#x") + _REFERENCE_DIGITS + len(";"), 1 + _REFERENCE_NAME + len(";"), 4 * 3, 2 * 6
+)
 
 
 def held_masker(held: HeldSecrets | None) -> Masker:
     """The :class:`Masker` for ``held``'s values alone, made once for the held set."""
     if held is None or not held.values:
         return _NOTHING_HELD
-    with _HELD_ONLY_LOCK:
-        found = _HELD_ONLY.get(held)
-        if found is None:
-            found = _HELD_ONLY[held] = Masker(Declared(), held=held)
-        return found
+    found = _HELD_ONLY.get(held)
+    if found is None:
+        found = _HELD_ONLY[held] = Masker(Declared(), held=held)
+    return found
 
 
 def mask_text(value: str, *, lines: bool = False, max_length: int | None = None) -> str | None:
@@ -1117,7 +1123,9 @@ def mask_text(value: str, *, lines: bool = False, max_length: int | None = None)
     masker = held_masker(held)
     text, cut = value, False
     if len(value) > READ_AS_FAR_AS:
-        reach = value[: READ_AS_FAR_AS + _LOOK_PAST * (held.longest if held is not None else 0)]
+        # A value that starts before the end and is written as long as it can be ends this far on.
+        widest = max(map(len, held.values), default=0) if held is not None else 0
+        reach = value[: READ_AS_FAR_AS + _LONGEST_FORM_OF_A_CHARACTER * (widest + 1)]
         end = READ_AS_FAR_AS
         for run in merged(masker.spans(reach if lines else one_line(reach))):
             if run.start < end < run.end:
@@ -1137,6 +1145,10 @@ def _same_marks(held: HeldSecrets, line: str, marks: str) -> bool:
     """Whether :func:`~mcparr.safety.redact.redact` marks the values in ``line`` as ``marks``
     does, with no bound to compare with (``held`` holds no form f2c9936 did not, which is found
     in ``line``), so its shape passes are given ``marks`` as they were."""
+    # A safeguard nobody has seen fire (290,000 texts tried): where the redactor holds a form that
+    # f2c9936 did not, it also gives the whole text if its output shows anything that the same
+    # passes with f2c9936's forms alone hide, which a mark standing in a form's place can make
+    # them. ``masked`` is not compared with that bound, so the redactor is run (#134).
     if not held.values or held.adds_to_before(line):
         return False
     return held.scrub(line, HELD_MARK, note=False) == marks
