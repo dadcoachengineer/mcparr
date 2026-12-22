@@ -158,6 +158,69 @@ test("a new bearer token is shown once and only its hash is kept", async ({ page
   await expect(page.getByRole("form", { name: "Bearer token" }).getByText(token)).toHaveCount(0);
 });
 
+test("replacing a token that is set asks once more, in place, and a cancel puts it back", async ({
+  page,
+}) => {
+  await general(page);
+  const form = page.getByRole("form", { name: "Bearer token" });
+  const make = form.getByRole("button", { name: "Make a new token" });
+  const replace = form.getByRole("button", { name: "Replace the token" });
+  const cancel = form.getByRole("button", { name: "Cancel" });
+  const puts = (): number => posts.length;
+  const posts: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/settings/token")) {
+      posts.push(request.url());
+    }
+  });
+  // Making the first token is one click, when none is set.
+  if (await form.getByText("No token is set.").isVisible()) {
+    await make.click();
+    await expect(form.getByLabel("New bearer token")).toBeVisible();
+  }
+  const before = posts.length;
+
+  // One click only asks.
+  await make.click();
+  await expect(form.getByRole("alert")).toContainText("clients stop working");
+  await expect(replace).toBeVisible();
+  await expect(cancel).toBeFocused();
+  expect(puts()).toBe(before);
+  // Cancel puts the button back.
+  await cancel.click();
+  await expect(make).toBeVisible();
+  await expect(replace).toHaveCount(0);
+  await expect(form.getByRole("alert")).toHaveCount(0);
+  expect(puts()).toBe(before);
+
+  // The keyboard: Enter asks, focus lands on Cancel, Escape goes back with focus on the button.
+  await make.focus();
+  await page.keyboard.press("Enter");
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(make).toBeVisible();
+  await expect(make).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(make).toBeFocused();
+  expect(puts()).toBe(before);
+
+  // Tab to the replace button and confirm: a new token, and the button is back to its first state.
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Shift+Tab");
+  await expect(replace).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(puts).toBe(before + 1);
+  await expect(make).toBeVisible();
+  await expect(replace).toHaveCount(0);
+  await expect(form.getByLabel("New bearer token")).toBeVisible();
+  // Set now, so the next click asks again.
+  await make.click();
+  await expect(replace).toBeVisible();
+  await cancel.click();
+});
+
 test("changing the login keeps this session and ends every other", async ({ page, browser }) => {
   await general(page);
   // Another browser, signed in before the change.
@@ -266,6 +329,8 @@ test("a copy the browser refuses says so", async ({ page }) => {
   await general(page);
   const form = page.getByRole("form", { name: "Bearer token" });
   await form.getByRole("button", { name: "Make a new token" }).click();
+  // An earlier test left a token set, so this one asks once more.
+  await form.getByRole("button", { name: "Replace the token" }).click();
   await expect(form.getByLabel("New bearer token")).toBeVisible();
   await form.getByRole("button", { name: "Copy" }).click();
   await expect(form.getByRole("button", { name: "Copy failed" })).toBeVisible();

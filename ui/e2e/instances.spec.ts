@@ -282,6 +282,7 @@ test("an address changed by hand is confirmed by its own button, never by a Save
   dialog = await edit(page);
   const confirm = dialog.getByRole("button", { name: `Confirm address ${URL}` });
   await expect(confirm).toBeVisible();
+  await expect(dialog.getByText("Confirming closes this form, so save any edits first.")).toBeVisible();
   await expect(dialog.getByLabel("Your password")).toHaveCount(0);
   await confirm.click();
   await expect(dialog).toBeHidden();

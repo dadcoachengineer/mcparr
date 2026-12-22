@@ -1,5 +1,14 @@
 import { Copy, KeyRound, RefreshCw, Save, UserRound } from "lucide-react";
-import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useState } from "react";
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 
 import {
   type Allowlist,
@@ -463,14 +472,37 @@ function TokenForm({ tokenSet }: { tokenSet: boolean }): ReactNode {
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<"no" | "yes" | "failed">("no");
   const [busy, setBusy] = useState(false);
+  // Replacing a token that is set asks once more, in place: the old one cannot be brought back.
+  const [armed, setArmed] = useState(false);
+  const first = useRef<HTMLButtonElement>(null);
   const heading = useId();
+  const hasToken = token !== null || tokenSet;
+
+  function disarm(): void {
+    setArmed(false);
+    // The button that was pressed is back; keep the keyboard where it was.
+    setTimeout(() => first.current?.focus(), 0);
+  }
+
+  function cancelOnEscape(event: KeyboardEvent): void {
+    if (event.key === "Escape" && armed) {
+      event.preventDefault();
+      event.stopPropagation();
+      disarm();
+    }
+  }
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
+    if (hasToken && !armed) {
+      setArmed(true);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       setToken((await newBearerToken()).token);
+      setArmed(false);
       setCopied("no");
     } catch (caught) {
       setError(refusal(caught));
@@ -481,7 +513,12 @@ function TokenForm({ tokenSet }: { tokenSet: boolean }): ReactNode {
 
   const clipboard = typeof navigator.clipboard?.writeText === "function";
   return (
-    <form className="card form settings" aria-labelledby={heading} onSubmit={(e) => void submit(e)}>
+    <form
+      className="card form settings"
+      aria-labelledby={heading}
+      onSubmit={(e) => void submit(e)}
+      onKeyDown={cancelOnEscape}
+    >
       <h2 id={heading}>Bearer token</h2>
       <p className="hint">
         MCP clients send this token to reach /mcp over HTTP. Only its hash is kept, so a new token
@@ -509,11 +546,29 @@ function TokenForm({ tokenSet }: { tokenSet: boolean }): ReactNode {
         </div>
       )}
       <ErrorNote message={error} />
+      {armed && (
+        <p className="address-line" role="alert">
+          Replace the token: clients stop working until they have the new one. The old token cannot
+          be brought back.
+        </p>
+      )}
       <div className="form-actions">
-        <button type="submit" disabled={busy}>
-          <KeyRound size={16} aria-hidden />
-          Make a new token
-        </button>
+        {armed ? (
+          <>
+            <button type="submit" className="danger" disabled={busy}>
+              <KeyRound size={16} aria-hidden />
+              Replace the token
+            </button>
+            <button type="button" autoFocus disabled={busy} onClick={disarm}>
+              Cancel
+            </button>
+          </>
+        ) : (
+          <button ref={first} type="submit" disabled={busy}>
+            <KeyRound size={16} aria-hidden />
+            Make a new token
+          </button>
+        )}
       </div>
     </form>
   );

@@ -246,6 +246,8 @@ async def test_a_password_sent_with_a_change_is_an_unknown_field(site: Site, pas
             ),
         ]
     assert [r.status_code for r in responses] == [400] * len(responses)
+    # Refused for the field itself, not for some other fault in the body.
+    assert all("the body must be an object" in r.json()["error"] for r in responses)
     assert site.net.requests == []
     assert not (site.data_dir / CONFIG_FILE).exists()
 

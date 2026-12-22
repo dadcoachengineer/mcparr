@@ -672,7 +672,7 @@ function InstanceEditor({
           <p className="hint">
             {instance.url === null
               ? "This instance has no address to confirm."
-              : `The saved address ${instance.url} is not confirmed. MCParr sends no credential to it until you do.`}
+              : `The saved address ${instance.url} is not confirmed. MCParr sends no credential to it until you do. Confirming closes this form, so save any edits first.`}
           </p>
           {instance.url !== null && (
             <button type="button" disabled={busy} onClick={confirmAddress}>
