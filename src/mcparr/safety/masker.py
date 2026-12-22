@@ -611,7 +611,6 @@ class _Group:
         self.exact = exact
         self.anywhere: dict[str, bool] = {}
         self.searches: tuple[re.Pattern[str], ...] = ()
-        self._whole: list[str] = []
         self._candidates: re.Pattern[str] | None = None
         self._keys: frozenset[str] = frozenset()
 
@@ -640,7 +639,6 @@ class _Group:
         key, flags = (_same, re.NOFLAG) if self.exact else (_lower, re.IGNORECASE)
         anywhere = [f for f, long in self.anywhere.items() if long]
         whole = [f for f, long in self.anywhere.items() if not long]
-        self._whole = whole
         searches = []
         if anywhere:
             searches.append(f"(?=({_search(anywhere, key, '', flags)}))")
@@ -649,6 +647,13 @@ class _Group:
                 f"(?=({_WORD_BEFORE}{_search(whole, key, _WORD_AFTER, flags, _WORD_BEFORE)}))"
             )
         self.searches = tuple(re.compile(search, flags) for search in searches)
+        # Everything a shared masker reads is made here, before it is shared: nothing is filled in
+        # on first use, where a second thread would see it half done.
+        self._candidates = None
+        self._keys = frozenset("".join(map(_lower, f)) for f in whole)
+        if whole:
+            search = _search(whole, _lower, "", re.IGNORECASE)
+            self._candidates = re.compile(f"(?=({search}))", re.IGNORECASE)
 
     def whole_as_shown(self, view: _View, text: str, kept: array[int] | None) -> list[Span]:
         """Each short form in ``view`` that stands as a whole word in ``text`` as a fence shows it
@@ -656,12 +661,8 @@ class _Group:
         ``view`` has it: the neighbours of a form are judged there, not in ``view``, in which each
         default-ignorable character is gone (#350). Found, with the forms' own search, only where
         a form is, so all the forms at a place are looked at, not the longest alone."""
-        if not self._whole:
-            return []
         if self._candidates is None:
-            search = _search(self._whole, _lower, "", re.IGNORECASE)
-            self._candidates = re.compile(f"(?=({search}))", re.IGNORECASE)
-            self._keys = frozenset("".join(map(_lower, f)) for f in self._whole)
+            return []
         found: list[Span] = []
         for match in self._candidates.finditer(view.text):
             start, longest = match.start(1), match.end(1) - match.start(1)
@@ -1075,63 +1076,88 @@ def mask(value: str, declared: Declared, *, shown: frozenset[Category] = frozens
 
 # One masker for the values a call holds and nothing declared, built once for every text of every
 # call that holds them (#333). It is kept with the held set and no longer: when the set goes
-# (a reload, a Test), so does the masker. The masker holds no reference to the set.
-_HELD_ONLY: Final[weakref.WeakKeyDictionary[HeldSecrets, dict[frozenset[Category], Masker]]] = (
-    weakref.WeakKeyDictionary()
-)
+# (a reload, a Test), so does the masker. The masker holds no reference to the set. It is made
+# whole before it is put here, and nothing in it changes afterwards: threads share it.
+_HELD_ONLY: Final[weakref.WeakKeyDictionary[HeldSecrets, Masker]] = weakref.WeakKeyDictionary()
 _HELD_ONLY_LOCK: Final = threading.Lock()
 _NOTHING_HELD: Final = Masker(Declared())
 
-# How far into a text :func:`mask_text` reads: four times what the redactor reads (it cuts a text
-# at 65,536 characters), so the text it keeps is read as far as the held values it hides can
-# reach (#333).
+# The most of a text :func:`mask_text` reads. The redactor then keeps the first 65,536 characters
+# of what it reads, with each held value as its mark (14 characters), and says it cut the rest. A
+# text longer than this is read as far as this, or as far back as where a held value that the end
+# would cut starts, so none is left showing in part where the marks leave the text short (#333).
 READ_AS_FAR_AS: Final = 262_144
+# How far past that a value is looked for, for each character of the longest form held: a
+# character written as a decimal or hex reference takes at most 10.
+_LOOK_PAST: Final = 12
 
 
-def held_masker(held: HeldSecrets | None, shown: frozenset[Category] = frozenset()) -> Masker:
-    """The :class:`Masker` for ``held``'s values alone under a policy that shows ``shown``, made
-    once for the held set."""
+def held_masker(held: HeldSecrets | None) -> Masker:
+    """The :class:`Masker` for ``held``'s values alone, made once for the held set."""
     if held is None or not held.values:
         return _NOTHING_HELD
     with _HELD_ONLY_LOCK:
-        by_policy = _HELD_ONLY.setdefault(held, {})
-        found = by_policy.get(shown)
+        found = _HELD_ONLY.get(held)
         if found is None:
-            found = by_policy[shown] = Masker(Declared(), shown=shown, held=held)
+            found = _HELD_ONLY[held] = Masker(Declared(), held=held)
         return found
 
 
-def mask_text(
-    value: str,
-    *,
-    lines: bool = False,
-    shown: frozenset[Category] = frozenset(),
-    max_length: int | None = None,
-) -> str | None:
+def mask_text(value: str, *, lines: bool = False, max_length: int | None = None) -> str | None:
     """:func:`mask` for a text with no declared value: what a call holds is masked, with one
-    masker for all its texts (see :func:`held_masker`). The text is read as far as
-    :data:`READ_AS_FAR_AS`. With ``lines`` its line breaks stay as they are, for a log or an
-    error, and not one line as a fence shows it. With ``max_length`` the text is cut there, and
-    the cut never splits a marker. None where the whole text is to be masked."""
+    masker for all its texts (see :func:`held_masker`). The redactor keeps the first 65,536
+    characters of the text with its values marked, and says it cut the rest. A text of more than
+    :data:`READ_AS_FAR_AS` characters is read no further than that, and no further than where a
+    held value starts that the end of it would cut: that is a bound on the work, and it comes
+    into play where the marks leave less than 65,536 characters. It ends in the note of the cut.
+    With ``lines`` its line breaks stay as they are, for a log or an error, and not one line as a
+    fence shows it. With ``max_length`` the text is cut there, and the cut never splits a marker.
+    None where the whole text is to be masked."""
     held = current_held()
-    text = value[:READ_AS_FAR_AS]
-    masked = _mask(text if lines else one_line(text), held_masker(held, shown), held)
-    if masked is None or max_length is None or len(masked) <= max_length:
+    masker = held_masker(held)
+    text, cut = value, False
+    if len(value) > READ_AS_FAR_AS:
+        reach = value[: READ_AS_FAR_AS + _LOOK_PAST * (held.longest if held is not None else 0)]
+        end = READ_AS_FAR_AS
+        for run in merged(masker.spans(reach if lines else one_line(reach))):
+            if run.start < end < run.end:
+                end = run.start
+        text, cut = value[:end], True
+    masked = _mask(text if lines else one_line(text), masker, held)
+    if masked is None:
+        return None
+    if cut and not masked.endswith(TRUNCATED):
+        masked += TRUNCATED
+    if max_length is None or len(masked) <= max_length:
         return masked
     return masked[: _cut(masked, max_length, MARKERS)]
+
+
+def _same_marks(held: HeldSecrets, line: str, marks: str) -> bool:
+    """Whether :func:`~mcparr.safety.redact.redact` marks the values in ``line`` as ``marks``
+    does, with no bound to compare with (``held`` holds no form f2c9936 did not, which is found
+    in ``line``), so its shape passes are given ``marks`` as they were."""
+    if not held.values or held.adds_to_before(line):
+        return False
+    return held.scrub(line, HELD_MARK, note=False) == marks
 
 
 def _mask(line: str, masker: Masker, held: HeldSecrets | None) -> str | None:
     """:func:`mask` for ``line`` as it is to be read, with ``masker``'s values."""
     spans = masker.spans(line)
-    outputs, weaker = redact_strict_outputs(marked(line, spans, HELD_MARK))
+    marks = marked(line, spans, HELD_MARK)
+    outputs, weaker = redact_strict_outputs(marks)
     masked = _by_words(line, outputs) if weaker else outputs[0]
     if masked is not None and spans:
         if not weaker:
             # Nothing falls back: the redactor's output on the line by itself, and no other, laid
             # over the line. White space a pass writes beside a marker (after a header's colon:
-            # ``X-Token:abc`` is written ``X-Token: [REDACTED]``) is let go.
-            masked = _as_much_as_redact(line, masked, (redact(line),))
+            # ``X-Token:abc`` is written ``X-Token: [REDACTED]``) is let go. Where the redactor
+            # finds the same values and marks them the same way, and holds no form f2c9936 did
+            # not, its shape passes would run on the very text they just ran on and give the same
+            # output, which is ``masked``: they are not run again.
+            if held is None or not _same_marks(held, line, marks):
+                masked = _as_much_as_redact(line, masked, (redact(line),))
         else:
             # The passes ran on a line with its values marked, and fell back: the redactor, its
             # older output and the passes alone are run on the line too.
