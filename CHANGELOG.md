@@ -5,13 +5,23 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Names show nothing the redactor hides, and invisible characters hide less:** a torrent or
+  monitor name with a declared value glued to other text could show a piece the redactor would
+  have hidden; now it is hidden, and a name the masker can't line up with the redactor's output
+  is hidden whole. A credential of 3 characters or fewer is still masked as a whole word when
+  an invisible character is in it or an emoji selector (U+FE0E, U+FE0F) beside it, and one
+  written as a percent, JSON or HTML escape is masked even with an invisible character inside
+  the escape
+  ([#353](https://github.com/dadcoachengineer/mcparr/issues/353),
+  [#350](https://github.com/dadcoachengineer/mcparr/issues/350)).
 - **`qbittorrent_torrents` hides names it can't fully check:** masking names against tracker URLs
   takes time, and a crafted torrent could make it take minutes, so one call has limits and works
   for at most 10 seconds (a slow or busy machine hits them sooner). Past them, every torrent
   name, category and tracker host is `[REDACTED]`, and the new `note` says why. States, sizes and
   times still show, and a smaller `limit` or a category may avoid it. 500
   torrents that share 400 trackers fit, and so do 500 with 20 tracker URLs of their own and 2
-  passkeys of up to 64 characters in each. This masking and Uptime Kuma's run in a worker thread,
+  passkeys of up to 64 characters in each. A tracker host of more than 253 characters, the longest
+  a host name can be, is not shown. This masking and Uptime Kuma's run in a worker thread,
   so other requests don't wait for them
   ([#352](https://github.com/dadcoachengineer/mcparr/issues/352)).
 - **qBittorrent's torrent names and categories move to the shared masker** (#333). A tracker URL

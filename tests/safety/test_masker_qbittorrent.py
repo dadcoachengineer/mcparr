@@ -32,7 +32,7 @@ from mcparr.kinds.kuma import KUMA, Monitors
 from mcparr.kinds.qbittorrent import QBITTORRENT, Categories, Torrents
 from mcparr.safety.fence import TRUNCATION_MARKER
 from mcparr.safety.masker import MARKERS, Category, Declared
-from mcparr.safety.redact import HeldSecrets, holding, shows_other
+from mcparr.safety.redact import HeldSecrets, holding, redact, shows_other
 from mcparr.safety.urls import Budget, url_literals
 from safety.test_masker import SEEDS, encoded
 
@@ -265,7 +265,7 @@ async def test_a_passkey_is_masked_in_every_torrent_s_name_and_category(
     first, second, third = output.items
     assert first.name == f"{_N}Other.Show.S01E01<</>>"
     assert second.name == f"{_N}Show.[REDACTED].S01E01<</>>"
-    assert second.category == f"{_C}cat-[REDACTED]<</>>"
+    assert second.category == f"{_C}[REDACTED]<</>>"
     assert third.name == f"{_N}Film.[REDACTED].2024<</>>"
     assert third.category == f"{_C}[REDACTED]<</>>"
     assert PASSKEY.lower() not in json.dumps(output.model_dump(mode="json")).lower()
@@ -317,6 +317,52 @@ async def test_a_passkey_of_one_torrent_is_masked_in_another_torrent_s_name() ->
     ]
     output = await _torrents(listed)
     assert output.items[1].name == f"{_N}Film.[REDACTED].2025<</>>"
+
+
+# The corpus' own passkeys (tests/masking_corpus.py, QBT_TRACKERS), each glued to what the corpus'
+# other rows hold (an email, an address, a hash): rows the corpus can't hold, since its snapshot
+# is main's at 5a2c2df, and a row there is one more name than the snapshot's (#353).
+CORPUS_PASSKEY = "9f8e7d6c5b4a39281706f5e4d3c2b1a0"
+CORPUS_SEGMENT = "Zk93fLq0Pw71xYtB"
+GLUED = [
+    (
+        f"2001:db8::13%{CORPUS_PASSKEY}_0118b8{CORPUS_PASSKEY * 4}1CneY542693521181bb31e1873f8f0c9"
+        f"Show.Name.2021.1080p.BluRay.x264-J1P{CORPUS_PASSKEY}",
+        "[REDACTED].Name.2021.1080p.BluRay.[REDACTED]",
+    ),
+    (
+        f"Movie.Title.2022.contact.ops@example.org-{CORPUS_PASSKEY * 4}"
+        "V7EKgtdvuMD6_Xk9Qw8Rt2L.1080p",
+        "[REDACTED-EMAIL][REDACTED].1080p",
+    ),
+    (f"Show.Name.S01E01.{CORPUS_SEGMENT * 4}9001:db8::1d9e.mkv", "[REDACTED]"),
+    (
+        f"192.0.2.31,{CORPUS_SEGMENT} {CORPUS_SEGMENT * 4}"
+        "-81d20eab35dcf22aeff55490ef3fd362b219475a",
+        "[REDACTED-IP],[REDACTED] [REDACTED][REDACTED]",
+    ),
+    (
+        f"d74{CORPUS_PASSKEY * 4}db336657adea6b4649bfe57ae917e",
+        "[REDACTED]",
+    ),
+]
+
+
+@pytest.mark.parametrize(("name", "masked"), GLUED)
+async def test_a_passkey_glued_to_other_text_masks_what_the_redactor_masks(
+    name: str, masked: str
+) -> None:
+    listed = [
+        _torrent(
+            "Other.Show",
+            tracker=PLACES["a path segment"](CORPUS_PASSKEY),
+            magnet_uri=_magnet(PLACES["a path segment"](CORPUS_SEGMENT)),
+        ),
+        _torrent(name),
+    ]
+    output = await _torrents(listed)
+    assert output.items[1].name == f"{_N}{masked}<</>>"
+    assert not shows_other(unfenced(output.items[1].name), redact(name))
 
 
 async def test_categories_are_masked_with_nothing_declared() -> None:
@@ -514,7 +560,9 @@ async def test_the_output_does_not_depend_on_the_answer_s_order() -> None:
     last = {t.name: t for t in forward.items}[
         f"{_N}x [REDACTED] [REDACTED] [REDACTED] [REDACTED] [REDACTED] y<</>>"
     ]
-    assert last.category == f"{_C}[REDACTED]-[REDACTED]-[REDACTED]-[REDACTED]-[REDACTED]<</>>"
+    # One of the names holds a "-", so each "-" of the output may be that one: the redactor's
+    # one run is the part of it that the masker is not sure of, and all of it is hidden.
+    assert last.category == f"{_C}[REDACTED]<</>>"
     assert sorted(forward.items, key=lambda t: t.name or "") == sorted(
         backward.items, key=lambda t: t.name or ""
     )

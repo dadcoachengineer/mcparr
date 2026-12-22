@@ -428,22 +428,38 @@ def test_a_long_text_with_many_declared_values_is_masked_in_linear_time() -> Non
 
 
 def test_a_long_encoded_text_is_masked_in_linear_time() -> None:
-    # 250 KB with a percent escape (UTF-8 and Latin-1), an HTML or JSON one, a "+", a
+    # 125 KB with a percent escape (UTF-8 and Latin-1), an HTML or JSON one, a "+", a
     # default-ignorable character, and a character that case-folds to more than one ("ß", "ﬁ"),
     # so every view of the text is built, and a thousand declared values and a held one, written
-    # so at its start. A megabyte takes about 0.55 s, and 0.8 s measured for coverage, with
-    # branches: too near the limit for a slow run, so the text is a quarter of that.
+    # so at its start. It takes about 0.35 s measured for coverage, with branches; 250 KB took
+    # 0.47 s, too near the limit for a slow run. A search that is not linear takes over 10 s.
     declared = Declared(tuple(Literal(f"fake-value-{i:04d}", C) for i in range(1000)))
     start = (
         "fake%2Dheld%2D0000 fake&#45;value&#x2d;0999 fake\\u002dvalue-0998 fake-\u200bvalue-0997 "
     )
     words = "word%2D0 word&#45;1 word\\u002d2 word-\u200b3 stra\u00dfe%E9 \ufb01ne+x "
-    value = start + words * (250_000 // len(words))
+    value = start + words * (125_000 // len(words))
     with holding(HeldSecrets(["fake-held-0000"])):
         masked = within(1, lambda: mask(value, declared))
     assert masked is not None
     assert masked.startswith(f"{REDACTED} {REDACTED} {REDACTED} {REDACTED} word%2D0 ")
     assert masked.endswith(TRUNCATED)
+
+
+def test_a_long_text_with_split_escapes_and_selectors_is_masked_in_linear_time() -> None:
+    # 60 KB where each word has an escape split by an invisible character (so the text is read
+    # with those taken out too), and a short credential beside a selector (U+FE0F), whose word
+    # boundary is judged in the text as it is shown (#350). About 0.25 s measured for coverage,
+    # with branches. A search that is not linear takes over 10 s.
+    declared = Declared(
+        (*(Literal(f"fake-value-{i:04d}", C) for i in range(100)), Literal("ab1", C))
+    )
+    words = "ab\u200b1\ufe0fa fake%2\u200bDvalue%2D0001 x\u200b%4\ufe0f1 "
+    value = words * (60_000 // len(words))
+    with holding(HeldSecrets(["fake-held-0000"])):
+        masked = within(1, lambda: mask(value, declared))
+    assert masked is not None
+    assert masked.startswith(f"{REDACTED}\ufe0fa {REDACTED} x%4\ufe0f1 {REDACTED}\ufe0fa ")
 
 
 def test_many_repeated_matches_in_an_encoded_text_are_mapped_back_in_linear_time() -> None:
@@ -796,7 +812,7 @@ def test_a_value_that_is_part_of_a_marker_masks_its_own_occurrences() -> None:
     declared = Declared((Literal("REDACTED", C), Literal("mcparrheld", C)))
     shown = name(f"REDACTED x {HELD_MARK} y mcparrheld at 192.0.2.1", declared)
     assert shown == fence(
-        "kuma", "monitor.name", "[REDACTED] x zq[REDACTED]zq y [REDACTED] at [REDACTED-IP]"
+        "kuma", "monitor.name", "[REDACTED] x [REDACTED] y [REDACTED] at [REDACTED-IP]"
     )
 
 
