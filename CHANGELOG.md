@@ -11,6 +11,15 @@ heading to the next, as the notes of that version's GitHub Release.
   and the rest shows. The whole text is still hidden where it can't be checked, for example when
   it already holds a `[REDACTED]`, or a header glued to another secret
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
+- **A password before an IPv6 address, or after `%40`, is masked:** `user:password@` before an
+  IPv6 address (bare or in brackets, a `%zone`, a port, a trailing colon or full stop), `%40` in
+  place of the `@`, and either glued to a key (`remote=user:password@...`) showed the password.
+  Now the password and the address are masked. A port that is also a valid last group
+  (`::1:6697`) goes with the address. A login before an IPv4 address after `%40` is masked
+  too
+  ([#335](https://github.com/dadcoachengineer/mcparr/issues/335),
+  [#338](https://github.com/dadcoachengineer/mcparr/issues/338),
+  [#339](https://github.com/dadcoachengineer/mcparr/issues/339)).
 - **Names show nothing the redactor hides, and invisible characters hide less:** a torrent or
   monitor name with a declared value glued to other text could show a piece the redactor would
   have hidden; now it is hidden, and a name the masker can't line up with the redactor's output
