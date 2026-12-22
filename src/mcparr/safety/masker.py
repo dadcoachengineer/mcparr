@@ -56,7 +56,9 @@ every way hides all that any way of laying the redactor's does; otherwise the wi
 are written, and that text is laid over the text again and must hide all of them in every way, or
 the whole text is masked. So a character the redactor hides is hidden in what the masker gives,
 however it is read, except in a text with a marker of its own, which is masked whole where the two
-outputs differ, and in a text the redactor cuts, which is cut where the shorter output reaches.
+outputs differ, and in a text the redactor cuts (past 65,536 characters). There the two are
+compared as far as the redactor's reaches: the masker's own output is kept, with what follows
+masked by its own passes, or what is written is cut where the shorter of the two reaches.
 """
 
 from __future__ import annotations
@@ -74,7 +76,6 @@ from typing import Final, NamedTuple
 
 from mcparr.safety.fence import one_line, removes, strip_invisible, strip_invisible_map
 from mcparr.safety.redact import (
-    DEFAULT_MAX_LENGTH,
     HELD_MARK,
     REDACTED,
     REDACTED_EMAIL,
@@ -752,7 +753,6 @@ def marked(text: str, spans: Iterable[Span], mark: str) -> str:
 # --- what the redactor hides, in the text ---------------------------------------------------------
 
 _MARKER: Final = re.compile("|".join(re.escape(m) for m in sorted(MARKERS, key=len, reverse=True)))
-_LONGEST_MARKER: Final = max(map(len, MARKERS))
 
 type _Runs = list[tuple[int, int]]
 # A run of the text that an output hides, with the markers it writes there.
@@ -889,18 +889,7 @@ def _written(text: str, found: _Hidden, limit: int | None = None) -> str:
         shown.append(text[done:])
         return "".join(shown)
     shown.append(text[done:limit])
-    return _cut_whole("".join(shown)) + TRUNCATED
-
-
-def _cut_whole(body: str) -> str:
-    """``body`` cut to the redactor's length, a marker the cut would split left out."""
-    if len(body) <= DEFAULT_MAX_LENGTH:
-        return body
-    cut = DEFAULT_MAX_LENGTH
-    for mark in _MARKER.finditer(body, max(0, cut - _LONGEST_MARKER), cut + _LONGEST_MARKER):
-        if mark.start() < cut < mark.end():
-            cut = mark.start()
-    return body[:cut]
+    return "".join(shown) + TRUNCATED
 
 
 def _as_much_as_redact(line: str, masked: str) -> str | None:

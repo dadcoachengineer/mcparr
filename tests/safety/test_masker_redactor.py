@@ -26,7 +26,6 @@ from mcparr.safety.masker import (
     Category,
     Declared,
     Literal,
-    _cut_whole,
     _laid,
     _not_in,
     _union,
@@ -491,6 +490,9 @@ def test_a_short_credential_beside_a_kept_character_is_found_as_each_short_form_
     # that is not must not hide the shorter that is.
     declared = Declared((Literal("a-1", C), Literal("a", C)))
     assert mask(f"a{VS}-1x a{ZW}-{VS}2", declared) == f"[REDACTED]{VS}-1x [REDACTED]-{VS}2"
+    # Here no other view finds the shorter one.
+    declared = Declared((Literal("ab", C), Literal("ab1", C)))
+    assert mask(f"a{VS}b{VS}1a", declared) == f"[REDACTED]{VS}1a"
 
 
 # --- #350, case 2: invisible characters inside an escape --------------------------------------
@@ -677,8 +679,14 @@ def test_a_value_across_the_redactor_s_cut_is_not_shown(after: int) -> None:
     assert masked.endswith(TRUNCATED)
 
 
-def test_a_marker_the_redactor_s_length_would_split_is_left_out_of_a_cut_text() -> None:
-    body = "a" * 65_530 + REDACTED_EMAIL + "b" * 20
-    assert _cut_whole(body) == "a" * 65_530
-    assert _cut_whole("a" * 100) == "a" * 100
-    assert _cut_whole("a" * 70_000) == "a" * 65_536
+def test_a_cut_text_that_markers_make_longer_is_as_long_as_the_redactor_s() -> None:
+    # The cut is of the text, not of what is written: each short address becomes a longer
+    # marker, so the output is longer than the cut, and each marker in it is whole.
+    text = "Zq7xW9pLZq7xW9pLabcdefgh12 " + "a@b.example " * 6_000
+    masked = mask(text, _CUT)
+    assert masked is not None
+    assert "Zq7" not in masked
+    assert len(masked) == len(redact(text)) > 65_536
+    assert masked.endswith(TRUNCATED)
+    body = masked.removesuffix(TRUNCATED)
+    assert body.count("[") == body.count("]") == len(masker._MARKER.findall(body))
