@@ -9,11 +9,14 @@ can be laid (``lay_over``): a marker may stand for any run, so ``user:[REDACTED-
 ``user:[REDACTED]@[REDACTED]`` could lay its ``:`` over a later colon, which no reading of the
 text intends.
 
-:data:`KNOWN` are texts of the committed set where a character shows that main hid, all of one of
-two kinds, each unrealistic in a log or an error: two addresses run together (``a@b.example``
-followed by ``%40`` or ``:password@``), where main's one marker hid the colon or the glue between
-them, and a ``%40`` address glued to more text (``x%40example.org-2001:db8:1::a``), which reads as
-``x@example.org-2001:db8:1::a`` does on main.
+:data:`KNOWN` are the 30 texts of the committed set where a character shows that main hid.
+None is a line a log or an error holds: each runs two addresses together, or glues an address to
+other text. What shows is the colon or the glue between two addresses (``a@b.example`` followed by
+``%40`` or ``:password@``) that main's one marker hid; the start of an eight-group address
+(``1:2:3:4:5:6:7:``) when a run of 64 characters or more is glued to its last group; the port
+after an address (``:6697``), which is left as it is; a word, a key (``password``, ``apikey:``,
+``Bearer``) or the tail of a 64-character run that a longer address beside it cut off; and what
+a ``%40`` address glued to more text reads as, as ``x@example.org-2001:db8:1::a`` does on main.
 """
 
 from __future__ import annotations

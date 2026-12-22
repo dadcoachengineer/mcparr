@@ -5,12 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
-- **A password before an address is masked in more shapes:** error text and names that held
-  `user:password@` before an IPv6 address (bracketed or not), after a `%40` in place of the `@`,
-  or glued to a key (`remote=user:password@...`) showed the password, and an IPv4 address after
-  `%40` showed too. Now the password and the address are masked, up to 256 characters of
-  password. A name or path with `%40` before a dotted name now reads as an address, as one with
-  `@` does
+- **A password before an IPv6 address, or after `%40`, is masked:** `user:password@` before an
+  IPv6 address (bare or in brackets, a `%zone`, a port, a trailing colon or full stop), `%40` in
+  place of the `@`, and either glued to a key (`remote=user:password@...`) showed the password.
+  Now the password and the address are masked. A port that is also a valid last group
+  (`::1:6697`) goes with the address. A login before an IPv4 address after `%40` is masked
+  too
   ([#335](https://github.com/dadcoachengineer/mcparr/issues/335),
   [#338](https://github.com/dadcoachengineer/mcparr/issues/338),
   [#339](https://github.com/dadcoachengineer/mcparr/issues/339)).

@@ -453,9 +453,12 @@ _IPV6_CORE: Final = (
 # not). The match is replaced as a whole, so no part of the password shows (#335, #338, #339).
 _EMAIL_V6: Final = re.compile(
     rf"(?:(?<=:)({mark_room(_LOCAL, 1, 256)})|(?<![{_LOCAL}])({mark_room(_LOCAL, 1, 64)})){_AT}"
-    rf"(?:\[({_IPV6_CORE})(?:%[0-9A-Za-z]{{1,16}})?\]"
-    rf"|({_IPV6_CORE})(?:%[0-9A-Za-z]{{1,16}})?(?![0-9A-Za-z:]|\.\d))"
 )
+# What an IPv6 address is made of, as far as one can be written (45 characters, and one more to
+# see what follows it), and how many ends of it are tried: the work for each place is bounded.
+_V6_RUN: Final = re.compile(r"[0-9A-Fa-f:.]{1,46}")
+_V6_ZONE: Final = re.compile(r"%[0-9A-Za-z]{1,16}")
+_V6_TRIES: Final = 12
 _HEX_COLONS: Final = re.compile(r"[0-9A-Fa-f:]{0,45}$")
 # Run after the token-like pass, on what it left: an address beside a held value's mark, which is
 # an edge as the marker it becomes is (#212). The runs around the mark were judged whole first,
@@ -497,6 +500,48 @@ def _ipv6(match: re.Match[str]) -> str:
     return REDACTED_IP
 
 
+def ipv6_end(text: str, start: int) -> int | None:
+    """Where the IPv6 address at ``text[start:]`` ends, or None where none starts there. The
+    address is written bare or in brackets, with an optional ``%zone``. Of a run of hex digits,
+    colons and dots, it is the longest prefix that ends at a group's edge, is followed by nothing
+    that goes on a name or a number, and that :mod:`ipaddress` reads as an address: a colon or a
+    dot that ends a sentence, a port and a service name after it are left out (``2001:db8::1:22``
+    is an address, ``2001:db8::1:65535`` is the address and a port). Bounded: a run of 46
+    characters, and the 12 longest ends of it."""
+    bracket = text.startswith("[", start)
+    begin = start + 1 if bracket else start
+    run = _V6_RUN.match(text, begin)
+    if run is None:
+        return None
+    body = run.group(0)
+    if bracket:
+        ends = [len(body)]
+    else:
+        stripped = body.rstrip(":.")
+        edges = {
+            len(body),
+            len(body.rstrip(".")),
+            len(stripped),
+            *(i for i, char in enumerate(body) if char == ":"),
+        }
+        ends = sorted(edges, reverse=True)[:_V6_TRIES]
+    for length in ends:
+        if not _is_ipv6(body[:length]):
+            continue
+        end = begin + length
+        zone = _V6_ZONE.match(text, end)
+        after = zone.end() if zone else end
+        if bracket:
+            if text.startswith("]", after):
+                return after + 1
+            continue
+        following = text[end : end + 1]
+        if following.isascii() and following.isalnum():
+            continue
+        return after
+    return None
+
+
 def _ends_an_address(match: re.Match[str], local: str) -> bool:
     # The local part is the end of an address (``1:2:3:4:5:6:7:8@...``): left to the pass for it.
     lead = _HEX_COLONS.search(match.string, max(0, match.start() - 45), match.start())
@@ -519,18 +564,22 @@ def _userinfo_held_host(match: re.Match[str]) -> str:
     return match.group(0) if _ends_an_address(match, match.group(1)) else REDACTED_EMAIL
 
 
-def _email_v6(match: re.Match[str]) -> str:
-    local = match.group(1) or match.group(2)
-    bare = match.group(4)
-    candidate = match.group(3) or bare
-    if _ends_an_address(match, local):
-        return match.group(0)
-    if _is_ipv6(candidate):
-        return REDACTED_EMAIL
-    # A bare address an error text ends with a colon (``...::1: refused``): the colon is its own.
-    if bare is not None and bare.endswith(":") and _is_ipv6(bare[:-1]):
-        return f"{REDACTED_EMAIL}:" + match.group(0)[match.end(4) - match.start() :]
-    return match.group(0)
+def _email_v6(text: str) -> str:
+    """``text`` with each ``login@address`` or ``login%40address`` that ends in an IPv6 address
+    (see :func:`ipv6_end`) replaced by the email marker, whole, and what follows the address
+    left as it is."""
+    out: list[str] = []
+    done = 0
+    for match in _EMAIL_V6.finditer(text):
+        if match.start() < done:
+            continue
+        end = ipv6_end(text, match.end())
+        local = match.group(1) or match.group(2)
+        if end is None or _ends_an_address(match, local):
+            continue
+        out += (text[done : match.start()], REDACTED_EMAIL)
+        done = end
+    return "".join(out) + text[done:] if out else text
 
 
 def _is_ipv6(candidate: str) -> bool:
@@ -1614,7 +1663,7 @@ def _redact_marked(text: str, *, keep_marks: bool) -> str:
     text = _BEARER_MARKED.sub(rf"\1{REDACTED}", text)
     text = _BEARER_AT_MARK.sub(rf"\1{REDACTED}", text)
     text = _EMAIL_MARKED.sub(_email, text)
-    text = _EMAIL_V6.sub(_email_v6, text)
+    text = _email_v6(text)
     text = _USERINFO_HELD_HOST.sub(_userinfo_held_host, text)
     text = _AFTER_EMAIL.sub("", text)
     text = _IPV6.sub(_ipv6, text)
@@ -1681,7 +1730,7 @@ _SAME: Final[tuple[_Pass, ...]] = (
 )
 _TAIL: Final[tuple[_Pass, ...]] = (
     _sub(_EMAIL, _email),
-    _sub(_EMAIL_V6, _email_v6),
+    _email_v6,
     _sub(_USERINFO_HELD_HOST, _userinfo_held_host),
     _sub(_IPV6, _ipv6),
     _sub(_IPV4, _ipv4),

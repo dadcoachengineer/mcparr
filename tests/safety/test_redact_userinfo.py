@@ -17,6 +17,7 @@ All values are fake; addresses are documentation ones.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,7 @@ from mcparr.safety.redact import (
     HELD_MARK,
     HeldSecrets,
     holding,
+    ipv6_end,
     redact,
     redact_as_before,
     shows_other,
@@ -324,6 +326,161 @@ def test_the_local_part_is_256_characters_only_after_a_colon() -> None:
     assert redact("icon-" + "a" * 80 + "@2x.example") == LINES["icon-" + "a" * 80 + "@2x.example"]
 
 
+# The IPv6 forms of the grid, each written out as the address it stands for.
+FORMS = {
+    "full": "2001:0db8:85a3:0000:0000:8a2e:0370:7334",
+    "eight groups": "2001:db8:0:0:0:0:0:1",
+    "leading ::": "::2:3:4:5:6:7:8",
+    ":: for one group at the end": "2001:db8:1:2:3:4:5::",
+    "mid ::": "2001:db8::1",
+    "mid :: and a group": "2001:db8:1:2::7",
+    "loopback": "::1",
+    "unspecified": "::",
+    "leading :: and a name": "::ffff:db8",
+    "IPv4 at the end": "::ffff:192.0.2.1",
+    "IPv4 at the end, 64:ff9b": "64:ff9b::192.0.2.33",
+    "IPv4 at the end, full": "2001:db8:0:0:0:0:192.0.2.1",
+    "upper case": "2001:DB8::ABCD",
+    "zero padded": "2001:0db8:0000:0000:0000:0000:0000:0001",
+    "zero padded, compressed": "2001:0db8::0001",
+    "zone": "2001:db8::7%eth0",
+    "zone, a name": "2001:db8::1%en0",
+    "longest": "2001:0db8:0000:0000:0000:ffff:192.0.2.100",
+    "two groups": "1::2",
+    "upper case IPv4": "::FFFF:192.0.2.1",
+    "several groups": "2001:db8:a::b:c",
+    "words": "dead:beef::cafe",
+}
+SUFFIXES = [
+    "", ":", ".", ",", " refused", ": refused", ")", "/", "/path", ":6697", ":65535", ":12345/x",
+    ":http", ":22:extra", "]", ";", "\n", "'", '"', ":6697/path",
+]  # fmt: skip
+
+
+def _grid() -> list[tuple[str, str, str, str]]:
+    """(text, address, key, suffix): each form, bare or in brackets, after a login and ``@`` or
+    ``%40``, glued to a key or not, with each suffix."""
+    rows = []
+    for address in FORMS.values():
+        for suffix in SUFFIXES:
+            for at in ("@", "%40"):
+                for bracket in (False, True):
+                    for key in ("", "remote="):
+                        host = f"[{address}]" if bracket else address
+                        rows.append(
+                            (f"{key}user:{PASSWORD}{at}{host}{suffix}", address, key, suffix)
+                        )
+    return rows
+
+
+GRID = _grid()
+
+
+def test_the_grid_is_the_size_asked_for() -> None:
+    assert len(FORMS) >= 22
+    assert len(SUFFIXES) == 20
+    assert len(GRID) == len(FORMS) * 20 * 2 * 2 * 2
+
+
+@pytest.mark.parametrize("form", list(FORMS))
+def test_a_login_before_each_form_hides_the_password_and_the_address(form: str) -> None:
+    address = FORMS[form]
+    # What must not show: the password, and each group of the address of 2 characters or more.
+    groups = [g for g in re.split(r"[:.]", address.split("%")[0]) if len(g) >= 2]
+    for value, built, key, suffix in GRID:
+        if built != address:
+            continue
+        for path, output in _paths(value).items():
+            assert PASSWORD not in output, (value, path)
+            for group in groups:
+                assert group not in output, (value, path, group)
+            head = f"{key}user:{EMAIL}"
+            # The login and the address are one marker, and what is left is the end of the
+            # suffix the grid wrote (a port that parses as a last group goes with the address);
+            # a line break is a space where a fence shows it.
+            left = output.removeprefix(head)
+            written = suffix if path == "redact" else suffix.replace("\n", " ")
+            assert output.startswith(head), (value, path, output)
+            assert written.endswith(left), (value, path, output)
+
+
+@pytest.mark.parametrize(
+    ("text", "start", "end"),
+    [
+        ("2001:db8::1: refused", 0, 11),
+        ("2001:0db8:0:0:0:0:0:1: refused", 0, 21),
+        ("::ffff:192.0.2.1:", 0, 16),
+        ("64:ff9b::192.0.2.33:", 0, 19),
+        ("2001:db8::1:6697", 0, 16),  # a port that is also a last group is part of it
+        ("2001:db8::1:65535", 0, 11),  # five digits are no group
+        ("2001:db8::1:12345/x", 0, 11),
+        ("2001:db8::1:http", 0, 11),
+        ("2001:db8::1:22:extra", 0, 14),
+        ("2001:db8:1:2:3:4:5::", 0, 20),
+        ("2001:db8:1:2:3:4:5::.", 0, 20),
+        ("2001:db8::1.:", 0, 11),
+        ("::2:3:4:5:6:7:8", 0, 15),
+        ("[2001:db8::1]:6697", 0, 13),
+        ("[2001:db8::1%eth0]/", 0, 18),
+        ("2001:db8::7%eth0 up", 0, 16),
+        ("x 2001:db8::1.", 2, 13),
+        ("2001:db8::1.5", 0, None),  # a dot and a digit: a version
+        ("12:30:45", 0, None),
+        ("aa:bb:cc:dd:ee:ff", 0, None),
+        ("16:9", 0, None),
+        ("std::y", 0, None),
+        ("abc", 0, None),
+        ("[2001:db8::1", 0, None),
+        ("[12:30:45]", 0, None),
+        ("2001:db8::1x", 0, None),
+    ],
+)
+def test_ipv6_end_is_the_longest_prefix_that_ends_at_a_groups_edge_and_parses(
+    text: str, start: int, end: int | None
+) -> None:
+    assert ipv6_end(text, start) == end
+
+
+def test_an_address_that_runs_into_the_next_login_is_masked_once() -> None:
+    # "6697@..." starts inside the first address (its last group): the first match ends it.
+    value = "user:pw@2001:db8::1:6697@2001:db8::2"
+    for output in _paths(value).values():
+        assert output == "user:[REDACTED-EMAIL]@[REDACTED-IP]"
+
+
+def test_ipv6_end_tries_a_bounded_number_of_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mcparr.safety import redact as redact_module
+
+    calls: list[str] = []
+    original = redact_module._is_ipv6
+
+    def counted(candidate: str) -> bool:
+        calls.append(candidate)
+        return original(candidate)
+
+    monkeypatch.setattr(redact_module, "_is_ipv6", counted)
+    assert ipv6_end("1:" * 23, 0) is None
+    assert 0 < len(calls) <= 12
+    assert max(len(call) for call in calls) <= 46
+
+
+def test_ipv6_end_does_not_read_past_what_an_address_can_be() -> None:
+    # No address is more than 45 characters: a run of 46 or more, and a run of colons, is not
+    # searched past that, and the work for one place is the same however long the text is.
+    assert ipv6_end("1:" * 200, 0) is None
+    assert ipv6_end(":" * 200, 0) is None
+    assert ipv6_end("a" * 100, 0) is None
+    assert ipv6_end("2001:db8::1" + "0" * 100, 0) is None
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["ab@12:30:45", "user@aa:bb:cc:dd:ee:ff", "ratio@16:9", "x@std::y", "x@std::vector"],
+)
+def test_text_that_is_not_an_address_after_an_at_sign_is_as_main_shows_it(value: str) -> None:
+    assert redact(value) == value
+
+
 # --- held values ---------------------------------------------------------------------------------
 
 
@@ -598,6 +755,13 @@ HOSTILE = {
     "colons and at signs": _rep(":a@"),
     "trailing colons": _rep("user:pw@2001:db8::1: "),
     "held host with labels": _rep("u:hunter2x@" + HELD_MARK + ".example.com "),
+    "colons": _rep("a:"),
+    "loopbacks and at signs": _rep("::1@"),
+    "login then hex and colons": _rep("u:p@" + "dead:" * 10 + " "),
+    "login then a run of groups": "u:p@" + "1:" * (MEGABYTE // 2),
+    "login then too many groups": _rep("u:p@" + "1:2:3:4:5:6:7:8:9:a:b:c:d:e:f:1:2:3:4:5:6:7:8:"),
+    "login then colons": _rep("u:p@" + ":" * 60 + " "),
+    "%40 then hex and colons": _rep("u:p%40dead:beef:cafe:"),
     "password shapes": _rep("user:hunter2x@[2001:db8::1] "),
     "marks and at": _rep(HELD_MARK + "@"),
     "marks and %40": _rep(HELD_MARK + "%40"),
