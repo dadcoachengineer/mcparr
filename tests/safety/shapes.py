@@ -72,6 +72,10 @@ HOSTS = [
     ("IPv6, bare, zone, long", "2001:db8::1%enx001122334455-long.4000", "2001:db8::1"),
     ("IPv6, bare, zone, percent-encoded", "2001:db8::1%25br-lan", "2001:db8::1"),
     ("IPv6, bracketed, with a zone", "[2001:db8::1%br-lan]", "2001:db8::1"),
+    ("IPv6, bracketed, zone with a dot", "[2001:db8::1%eth0.100]", "2001:db8::1"),
+    ("IPv6, bracketed, zone with an underscore", "[2001:db8::1%wlan0_1]", "2001:db8::1"),
+    ("IPv6, bracketed, zone, percent-encoded", "[2001:db8::1%25br-lan]", "2001:db8::1"),
+    ("IPv6, bare, loopback", "::1", "::1"),
     (
         "IPv6, bare, zero padded",
         "2001:0db8:0000:0000:0000:0000:0000:0001",
@@ -211,7 +215,6 @@ HELD_FORMS = {
 # (issue, what it is, alternatives): a text is that gap when it has every tag of one alternative
 # (a kind of None: the text has no part of that slot).
 # Fixing one removes its line: delete the row when its issue is closed.
-_BARE_V6 = [kind for kind, _, planted in HOSTS if kind.startswith("IPv6, bare") and planted]
 KNOWN_GAPS: list[tuple[str, str, list[dict[str, str | None]]]] = [
     (
         "#357",
@@ -222,14 +225,5 @@ KNOWN_GAPS: list[tuple[str, str, list[dict[str, str | None]]]] = [
         "#357",
         "a password with punctuation before an @, with no scheme",
         [{"password": kind, "scheme": "none"} for kind in ("with !", "with $", "with /")],
-    ),
-    (
-        "#359",
-        "a bare IPv6 address alone, with a colon after it",
-        [
-            {"host": kind, "ending": after, "login": None, "address before @": None}
-            for kind in _BARE_V6
-            for after in ("a colon", "a colon and a word")
-        ],
     ),
 ]

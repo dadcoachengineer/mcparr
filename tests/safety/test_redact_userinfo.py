@@ -281,7 +281,8 @@ def test_what_is_not_an_ipv6_address_after_an_at_sign_is_left_to_the_other_passe
             "[REDACTED-IP].ops@[REDACTED]",
         ),
         ("1:2:3:4:5:6:7:8%40300.1.1.1@", [], "[REDACTED-IP]%40300.1.1.1@"),
-        ("1:2:3:4:5:6:7:8:@2001:db8::1", [], "1:2:3:4:5:6:7:8:@[REDACTED-IP]"),
+        # Main left the first address showing (a colon after an address, #359).
+        ("1:2:3:4:5:6:7:8:@2001:db8::1", [], "[REDACTED-IP]:@[REDACTED-IP]"),
         # A local part of more than 64 characters is as main reads it, unless it follows a colon.
         ("ab" * 35 + "@2001:db8::1", [], "[REDACTED]@[REDACTED-IP]"),
         ("ab" * 35 + "@2x.example", [], "[REDACTED]@2x.example"),

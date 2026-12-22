@@ -194,15 +194,15 @@ def test_a_text_with_a_held_value_the_passes_do_not_fall_back_on_is_masked_as_on
 # value held, so they do not know the held host or user name and read an address as an email. The
 # masker hides what any of them hides, and what its own pass hides on the text marked.
 _HELD_FALLS = [
-    # redact() and redact_as_before(): ``sid_8:ytoken=[REDACTED] 2001:db8::1:[REDACTED]-`` (the
-    # bearer value, and ``ab``). The passes alone: ``sid_8:ytoken=[REDACTED] [REDACTED-IP]-`` and
-    # ``sid_8:[REDACTED] [REDACTED-IP]-``. Only the last hides the address, and "-" is hidden by
-    # none: the output is all of them together.
+    # redact() and redact_as_before(): ``sid_8:ytoken=[REDACTED] [REDACTED-IP]:[REDACTED]-`` (the
+    # bearer value, the address, and ``ab``; on main the address showed, #359). The passes alone:
+    # ``sid_8:ytoken=[REDACTED] [REDACTED-IP]-`` and ``sid_8:[REDACTED] [REDACTED-IP]-``. They
+    # disagree on the word after the bearer value, so the masker hides that word whole.
     (
         "sid_8:ytoken=xBearer 2001:db8::1:ab-",
         ["ab", "jsmith", "nas.example.net"],
         [],
-        "[REDACTED] [REDACTED-IP]-",
+        "[REDACTED] [REDACTED]-",
     ),
     # redact() and redact_as_before() know the held host: ``ssh jsmith@[REDACTED] backup
     # sid_1=abc123``, which shows the cookie. The passes alone read ``jsmith@nas.example.net`` as
