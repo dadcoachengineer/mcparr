@@ -446,6 +446,22 @@ def test_a_long_encoded_text_is_masked_in_linear_time() -> None:
     assert masked.endswith(TRUNCATED)
 
 
+def test_a_long_text_with_split_escapes_and_selectors_is_masked_in_linear_time() -> None:
+    # 60 KB where each word has an escape split by an invisible character (so the text is read
+    # with those taken out too), and a short credential beside a selector (U+FE0F), whose word
+    # boundary is judged in the text as it is shown (#350). About 0.25 s measured for coverage,
+    # with branches. A search that is not linear takes over 10 s.
+    declared = Declared(
+        (*(Literal(f"fake-value-{i:04d}", C) for i in range(100)), Literal("ab1", C))
+    )
+    words = "ab\u200b1\ufe0fa fake%2\u200bDvalue%2D0001 x\u200b%4\ufe0f1 "
+    value = words * (60_000 // len(words))
+    with holding(HeldSecrets(["fake-held-0000"])):
+        masked = within(1, lambda: mask(value, declared))
+    assert masked is not None
+    assert masked.startswith(f"{REDACTED}\ufe0fa {REDACTED} x%4\ufe0f1 {REDACTED}\ufe0fa ")
+
+
 def test_many_repeated_matches_in_an_encoded_text_are_mapped_back_in_linear_time() -> None:
     # 250 KB with a value written with an escape in every word: each match is mapped back to its
     # place through the view's edits, which a scan from the start would make quadratic.

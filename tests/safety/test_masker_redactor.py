@@ -26,6 +26,7 @@ from mcparr.safety.masker import (
     Category,
     Declared,
     Literal,
+    _cut_whole,
     _laid,
     _not_in,
     _union,
@@ -39,6 +40,7 @@ from mcparr.safety.redact import (
     REDACTED_HOST,
     REDACTED_IP,
     REDACTED_URL,
+    TRUNCATED,
     HeldSecrets,
     holding,
     redact,
@@ -118,10 +120,11 @@ def lay_over(text: str, output: str) -> tuple[list[bool], list[bool]]:
 
 def shows_what_redact_hides(text: str, masked: str, redacted: str) -> list[int]:
     """The places of ``text`` that the redactor hides in every way its output can be laid over the
-    text and the masker shows in every way its own can: one is certain."""
+    text and that the masker's output shows in some way it can be laid: each output is judged by
+    what it hides however it is laid, so the masker's output proves the rule by itself."""
     shown_by_redactor, _ = lay_over(text, redacted)
-    _, hidden_by_masker = lay_over(text, masked)
-    return [at for at in range(len(text)) if not shown_by_redactor[at] and not hidden_by_masker[at]]
+    shown_by_masker, _ = lay_over(text, masked)
+    return [at for at in range(len(text)) if not shown_by_redactor[at] and shown_by_masker[at]]
 
 
 def test_the_oracle_lays_an_output_over_a_text_in_every_way() -> None:
@@ -365,6 +368,12 @@ CREDENTIAL = "LKoPhuL2OapnQXRSVDbmEXkCLXcMOzs9"
 LAID = [
     ([CREDENTIAL], CREDENTIAL + "-[REDACTED-EMAIL]", None),
     ([CREDENTIAL], CREDENTIAL + "secret=secret=B", "[REDACTED]"),
+    # The text written from both outputs could be read as showing an "I" the redactor hides.
+    (
+        ["CTxTLfyI"],
+        "4-GRPCTxTLfyICTxTLfy&#x43&#x54&#x78&#x54&#x4c&#x66&#x79&#x49ICTxTLfyI",
+        None,
+    ),
     (["fake-HHj5U"], "198.51.100.189-fake-HHj5Ufake-HHj5U", "[REDACTED-IP][REDACTED]"),
 ]
 ROWS += LAID
@@ -615,3 +624,61 @@ def test_a_piece_in_the_text_twice_makes_the_certain_runs_narrow_and_the_possibl
     # A run that no way hides all of is left out.
     assert _laid("axxxz", f"ax{REDACTED}xz", certain=True) == [(2, 3, (REDACTED,))]
     assert _laid("axbxz", f"a{REDACTED}xz", certain=True) == [(1, 3, (REDACTED,))]
+
+
+def test_a_user_name_is_read_exactly_with_a_selector_beside_it_as_it_was() -> None:
+    # Held only as a user name, "ab" is found as the redactor finds it, as written: the shown-text
+    # word test is for the other values, so "Ab" with a selector after it is not "ab" (14c4c96).
+    with holding(HeldSecrets(["ab"], user_names=["ab"])):
+        assert mask("Ab\ufe0fx", Declared()) == "Ab\ufe0fx"
+        assert mask("AB\ufe0fx", Declared()) == f"{REDACTED}\ufe0fx"
+        assert mask("ab\ufe0f x", Declared()) == f"{REDACTED}\ufe0f x"
+
+
+def test_where_the_masker_and_the_redactor_give_one_output_a_marker_of_the_text_is_kept() -> None:
+    # Nothing is laid over the text: the two outputs are the same, so there is nothing to add.
+    with holding(HeldSecrets(["fake-held-0000"])):
+        assert mask("x [REDACTED] fake-held-0000", Declared()) == "x [REDACTED] [REDACTED]"
+        assert mask("x [REDACTED] fake-held-0000 ", Declared((Literal("zzzzzzzz", C),))) == (
+            "x [REDACTED] [REDACTED] "
+        )
+
+
+def test_an_output_is_laid_over_its_text_by_the_places_each_piece_can_stand() -> None:
+    marks = f"{REDACTED}ba{REDACTED}{REDACTED}"
+    both = [(0, 2, (REDACTED,)), (4, 9, (REDACTED, REDACTED))]
+    assert _laid("b-bab-bba", marks, certain=True) == both
+    assert _laid("b-bab-bba", marks) == both
+
+
+# --- a text past the redactor's length ------------------------------------------------------------
+
+_UNIT = "Zq7xW9pL" + "x" * 50 + "ops@mail.example.org "
+_CUT = Declared((Literal("Zq7xW9pL", C),))
+
+
+@pytest.mark.parametrize("size", [65_535, 65_536, 65_537, 200_000])
+def test_a_text_past_the_redactor_s_length_is_cut_as_it_was_and_shows_no_value(size: int) -> None:
+    # The length and the note are what 14c4c96 gave: the text is cut where it was cut, not
+    # written whole after the redactor's cut.
+    masked = mask((_UNIT * 4000)[:size], _CUT)
+    assert masked is not None
+    assert "Zq7" not in masked
+    assert len(masked) == 13_146
+    assert masked.endswith(TRUNCATED)
+
+
+@pytest.mark.parametrize("after", [0, 3, 4, 5, 300])
+def test_a_value_across_the_redactor_s_cut_is_not_shown(after: int) -> None:
+    masked = mask("y" * (65_536 - 4) + "Zq7xW9pL" + "z" * after, _CUT)
+    assert masked is not None
+    assert "Zq7" not in masked
+    assert len(masked) == 65_571
+    assert masked.endswith(TRUNCATED)
+
+
+def test_a_marker_the_redactor_s_length_would_split_is_left_out_of_a_cut_text() -> None:
+    body = "a" * 65_530 + REDACTED_EMAIL + "b" * 20
+    assert _cut_whole(body) == "a" * 65_530
+    assert _cut_whole("a" * 100) == "a" * 100
+    assert _cut_whole("a" * 70_000) == "a" * 65_536

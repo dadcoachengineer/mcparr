@@ -46,14 +46,17 @@ writes every marker. Where those passes would fall back to an older pass set's o
 text is masked instead: never an output that shows less of what a fix since masks.
 
 The masker never shows what the redactor hides (#353). A run of values glued to other letters and
-digits is one mark here, and the redactor, which marks each value, reads the run it is in as
-longer, so it can hide more of the characters around the values than the shape passes do on the
-marked text. So where a text holds a value, the redactor is also run on the text, holding the
-declared values that may be in it and the held ones, and each character it hides that the output
-above shows is masked too, with the spans (:func:`_as_much_as_redact`). Each other marker is as
-it was. The two outputs are laid over the text (:func:`hidden`), a run as wide as any way of
-laying one over the text makes it; where one cannot be laid over the text, the whole text is
-masked.
+digits is one mark here, and the redactor, which reads the text with no declared value, can hide
+more of the characters around the values than the shape passes do on the marked text. So where a
+text holds a value, the redactor is also run on the text by itself (with what the call holds), and
+each character it hides that the output above shows is masked too (:func:`_as_much_as_redact`).
+Each output is laid over the text as a text with runs replaced by markers, which can be done in
+more than one way where a piece of it is in the text twice. The masker's output is kept only if
+every way hides all that any way of laying the redactor's does; otherwise the widest runs of both
+are written, and that text is laid over the text again and must hide all of them in every way, or
+the whole text is masked. So a character the redactor hides is hidden in what the masker gives,
+however it is read, except in a text with a marker of its own, which is masked whole where the two
+outputs differ, and in a text the redactor cuts, which is cut where the shorter output reaches.
 """
 
 from __future__ import annotations
@@ -71,6 +74,7 @@ from typing import Final, NamedTuple
 
 from mcparr.safety.fence import one_line, removes, strip_invisible, strip_invisible_map
 from mcparr.safety.redact import (
+    DEFAULT_MAX_LENGTH,
     HELD_MARK,
     REDACTED,
     REDACTED_EMAIL,
@@ -748,13 +752,16 @@ def marked(text: str, spans: Iterable[Span], mark: str) -> str:
 # --- what the redactor hides, in the text ---------------------------------------------------------
 
 _MARKER: Final = re.compile("|".join(re.escape(m) for m in sorted(MARKERS, key=len, reverse=True)))
+_LONGEST_MARKER: Final = max(map(len, MARKERS))
 
 type _Runs = list[tuple[int, int]]
 # A run of the text that an output hides, with the markers it writes there.
 type _Hidden = list[tuple[int, int, tuple[str, ...]]]
 
 
-def _laid(text: str, shown: str, *, certain: bool = False) -> _Hidden | None:
+def _laid(
+    text: str, shown: str, *, certain: bool = False, reach: list[int] | None = None
+) -> _Hidden | None:
     """The runs of ``text`` that ``shown``, an output for it, may hide. ``shown`` is ``text``
     with runs replaced by markers: the text between two markers is as it was, so the runs lie
     between the places each piece can stand. Where a piece could stand in more than one place
@@ -763,12 +770,15 @@ def _laid(text: str, shown: str, *, certain: bool = False) -> _Hidden | None:
     with ``certain``, as narrow as every way makes them (a run may be empty, and is left out), so
     the result is what ``shown`` hides however it is laid. A text the redactor cut (it ends in
     the note of that) is read as far as it goes: what is past the cut, which no fence shows, is
-    in no run. None where ``shown`` is no such text."""
+    in no run, and with ``reach`` the place the last piece of a cut text ends, at the earliest, is
+    added to it. None where ``shown`` is no such text."""
     cut = shown.endswith(TRUNCATED)
     body = shown.removesuffix(TRUNCATED)
     pieces = _MARKER.split(body)
     marks = _MARKER.findall(body)
     if len(pieces) == 1:
+        if cut and reach is not None:
+            reach.append(len(pieces[0]))
         return [] if text.startswith(pieces[0]) and (cut or text == pieces[0]) else None
     # Markers side by side are one marker that hides a character for each.
     groups: list[tuple[int, str, tuple[str, ...]]] = [(0, pieces[0], ())]
@@ -794,6 +804,8 @@ def _laid(text: str, shown: str, *, certain: bool = False) -> _Hidden | None:
             return None
         early.append((at, at + len(piece)))
     # A piece fits the place the front gave it, so it is found there at the latest.
+    if cut and reach is not None:
+        reach.append(early[-1][1])
     late = [early[-1]]
     for index in range(len(groups) - 2, 0, -1):
         at = text.rfind(piece := groups[index][1], 0, late[-1][0] - groups[index + 1][0])
@@ -844,13 +856,19 @@ def _not_in(runs: _Runs, inside: _Runs) -> _Runs:
     return left
 
 
-def _written(text: str, found: _Hidden) -> str:
+def _written(text: str, found: _Hidden, limit: int | None = None) -> str:
     """``text`` with each run of ``found`` (the runs of two outputs) replaced by markers, where
     runs that overlap or touch are one run. A run that one output hides as it stands keeps the
     markers that output wrote there; where none does, the marker is the kind every output wrote
-    in it, or :data:`REDACTED` where they wrote more than one."""
+    in it, or :data:`REDACTED` where they wrote more than one. With a ``limit``, the text is cut
+    there, as the redactor cuts one, and ends in the note of that."""
     runs: list[tuple[int, int, list[tuple[int, int, tuple[str, ...]]]]] = []
-    for run in sorted(found, key=lambda run: run[:2]):
+    for start, end, marks in sorted(found, key=lambda run: run[:2]):
+        if limit is not None:
+            if start >= limit:
+                continue
+            end = min(end, limit)
+        run = (start, end, marks)
         if runs and run[0] <= runs[-1][1]:
             last = runs[-1]
             runs[-1] = (last[0], max(last[1], run[1]), [*last[2], run])
@@ -867,32 +885,61 @@ def _written(text: str, found: _Hidden) -> str:
             marks = (next(iter(kinds)) if len(kinds) == 1 else REDACTED,)
         shown += (text[done:start], *marks)
         done = end
-    shown.append(text[done:])
-    return "".join(shown)
+    if limit is None:
+        shown.append(text[done:])
+        return "".join(shown)
+    shown.append(text[done:limit])
+    return _cut_whole("".join(shown)) + TRUNCATED
+
+
+def _cut_whole(body: str) -> str:
+    """``body`` cut to the redactor's length, a marker the cut would split left out."""
+    if len(body) <= DEFAULT_MAX_LENGTH:
+        return body
+    cut = DEFAULT_MAX_LENGTH
+    for mark in _MARKER.finditer(body, max(0, cut - _LONGEST_MARKER), cut + _LONGEST_MARKER):
+        if mark.start() < cut < mark.end():
+            cut = mark.start()
+    return body[:cut]
 
 
 def _as_much_as_redact(line: str, masked: str) -> str | None:
     """``masked``, the line with its values masked and then its shapes, or, where
     :func:`~mcparr.safety.redact.redact` on the line by itself (with what the call holds, and no
     declared value) hides a character that ``masked`` shows, both outputs' hidden runs written
-    as one marker each: the masker never shows what the redactor hides (#353). An output can be
-    laid over the line in more than one way when a piece of it is in the line twice: what the
-    masker hid is what it hid in every way, and what the redactor hid is what it hid in any way,
-    and ``masked`` is kept only if the second is within the first. None where the whole text is
-    to be masked: where an output cannot be laid over the line, or the line holds a marker of
-    its own, which no layout tells from a hidden run."""
-    text = strip_invisible(line)
-    shown = redact(line)
-    if shown == masked:
+    as one marker each: the masker never shows what the redactor hides (#353).
+
+    An output can be laid over the line in more than one way when a piece of it is in the line
+    twice: what the masker hid is what it hid in every way, and what the redactor hid is what it
+    hid in any way, and ``masked`` is kept only if the second is within the first. What is
+    written is checked the same way: it must hide, in every way it can be laid, the whole of both
+    outputs' runs. A text one output cut (as the redactor does past its length) is written as far
+    as the shorter of them reaches, and cut there. None where the whole text is to be masked:
+    where an output cannot be laid over the line, or the line holds a marker of its own, which no
+    layout tells from a hidden run, or what is written can be read as showing a character."""
+    if (shown := redact(line)) == masked:
         return masked
+    text = strip_invisible(line)
     if "[REDACTED" in text:
         return None
-    if (other := _laid(text, shown)) is None or (own := _laid(text, masked)) is None:
+    reach: list[int] = []
+    if (other := _laid(text, shown, reach=reach)) is None:
+        return None
+    if (own := _laid(text, masked, reach=reach)) is None:
         return None
     sure = _laid(text, masked, certain=True) or []
     if not _not_in(_union((s, e) for s, e, _ in other), _union((s, e) for s, e, _ in sure)):
         return masked
-    return _written(text, [*other, *own])
+    limit = min(reach) if reach else None
+    written = _written(text, [*other, *own], limit)
+    # What is written is the text with runs replaced, which can be laid over it in more than one
+    # way too: it stands only if every way hides all that either output hid.
+    bound = len(text) if limit is None else limit
+    union = _union((s, min(e, bound)) for s, e, _ in [*other, *own] if s < bound)
+    certain = _laid(text, written, certain=True) or []
+    if _not_in(union, _union((s, e) for s, e, _ in certain)):
+        return None
+    return written
 
 
 def mask(value: str, declared: Declared, *, shown: frozenset[Category] = frozenset()) -> str | None:
