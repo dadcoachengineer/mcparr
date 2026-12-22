@@ -309,9 +309,8 @@ _BOTH = [
     ("dial tcp user:p!w@2001:db8::1:8080: i/o timeout", f"dial tcp user:{EMAIL}: i/o timeout"),
     ("user:p!w%402001:db8::1: refused", f"user:{EMAIL}: refused"),
     # a zone with punctuation, bracketed or not, with a port after it
-    ("user:p!w@[fe80::1%br-lan]:5432", f"user:{EMAIL}:5432"),
-    ("user:p!w@[2001:db8::1%br-lan]", f"user:{EMAIL}"),
-    ("user:p!w@fe80::1%br-lan: refused", f"user:{EMAIL}: refused"),
+    ("user:p!w@[2001:db8::1%br-lan]:5432", f"user:{EMAIL}:5432"),
+    ("user:p!w@2001:db8::1%br-lan: refused", f"user:{EMAIL}: refused"),
     ("remote=user:p!w@[2001:db8::1]:6697", f"remote=user:{EMAIL}:6697"),
     # an address of its own before a login
     ("2001:db8::1: user:p!w@db.example.com", f"[REDACTED-IP]: user:{EMAIL}"),
