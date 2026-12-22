@@ -570,13 +570,13 @@ def test_the_redactor_is_run_again_where_it_marks_what_the_masker_does_not_and_o
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[str] = []
-    real = masker.redact
+    real = redact
 
     def counting(value: str, **kwargs: Any) -> str:
         calls.append(value)
         return real(value, **kwargs)
 
-    monkeypatch.setattr(masker, "redact", counting)
+    monkeypatch.setattr("mcparr.safety.masker.redact", counting)
     with holding(HeldSecrets([KEY, "plex"])):
         # The same marks: the passes are not run again.
         for line in (f"bad {KEY} here", f"a plex and {KEY.upper()}", "title with plex in it"):
