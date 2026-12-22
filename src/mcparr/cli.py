@@ -55,7 +55,7 @@ from mcparr.http import HttpApp
 from mcparr.kinds import KINDS, ServiceKind
 from mcparr.logexport.exporter import Exporter
 from mcparr.masking_audit import MaskingLog
-from mcparr.masking_policy import capabilities, defaults
+from mcparr.masking_policy import capabilities
 from mcparr.reload import Audit, Fingerprint, Reloader, fingerprint
 from mcparr.runtime import (
     Runtime,
@@ -232,7 +232,7 @@ MASKING_START_READS: Final = 3
 def masking_log(db: Database, kinds: Mapping[str, ServiceKind]) -> MaskingLog:
     """The log of changes to the masking policy: a service with no entry is taken to have shown
     its defaults before it was first logged."""
-    return MaskingLog(db, defaults(capabilities(kinds)))
+    return MaskingLog(db, capabilities(kinds))
 
 
 def logged_reload(log: MaskingLog) -> Audit:

@@ -20,7 +20,8 @@ Notes (comma-separated, from this list only):
 ``moved``    the service has just moved to the masker, and an entry for it was already in the file
 ``startup``  found when a process started, so made while MCParr was off or not yet logged
 ``V1``       the section could not be read at all: every service shows nothing
-``V5``       an entry of this service was not ``show`` or ``mask``: masked
+``V5``       the entry for this kind was not ``show`` or ``mask``: masked
+``V9``       MCParr failed on the section and fell to the strict side
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ from collections.abc import Callable, Mapping
 from typing import Final
 
 from mcparr.db import Database, MaskingChange, MaskingUpdate
-from mcparr.masking_policy import MaskPolicy, Problem, Report, ValueKind
+from mcparr.masking_policy import KindMasking, MaskPolicy, Problem, Report, ValueKind, defaults
 
 _log = logging.getLogger("mcparr.masking")
 
@@ -57,13 +58,25 @@ def widens(old: MaskPolicy, new: MaskPolicy) -> bool:
 
 
 def _notes(
-    service: str, reports: tuple[Report, ...], *, first: bool, moved: bool, startup: bool
+    service: str,
+    kind: ValueKind,
+    reports: tuple[Report, ...],
+    *,
+    first: bool,
+    moved: bool,
+    startup: bool,
 ) -> str | None:
     codes: list[str] = []
     for report in reports:
         if report.problem is Problem.STRUCTURE:
             codes.append("V1")
-        elif report.problem is Problem.BAD_VALUE and service in report.services:
+        elif report.problem is Problem.UNREADABLE:
+            codes.append("V9")
+        elif (
+            report.problem is Problem.BAD_VALUE
+            and service in report.services
+            and (not report.values or kind in report.values)
+        ):
             codes.append("V5")
     if first:
         codes.append("first")
@@ -75,18 +88,20 @@ def _notes(
 
 
 class MaskingLog:
-    """Writes the log. ``baseline`` is what each service shows with no entry at all: the state
-    a service is taken to have been in before it was first logged."""
+    """Writes the log. ``kinds`` says what each service offers: with no entry a service shows
+    its defaults, the state it is taken to have been in before it was first logged. A logged
+    kind the service no longer offers is not part of what it showed."""
 
     def __init__(
         self,
         db: Database,
-        baseline: Mapping[str, frozenset[ValueKind]],
+        kinds: Mapping[str, KindMasking],
         *,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._db = db
-        self._baseline = baseline
+        self._baseline = defaults(kinds)
+        self._offered = {name: k.values for name, k in kinds.items()}
         self._clock = clock
         self._warned_full = False
 
@@ -124,7 +139,7 @@ class MaskingLog:
             for service, shown_now in sorted(policy.shown.items()):
                 known = logged is not None and service in logged
                 before = (
-                    _kinds(logged[service])
+                    _kinds(logged[service]) & self._offered.get(service, frozenset())
                     if logged is not None and known
                     else self._baseline.get(service, frozenset())
                 )
@@ -140,6 +155,7 @@ class MaskingLog:
                             actor=actor if source == "web" else None,
                             note=_notes(
                                 service,
+                                kind,
                                 reports,
                                 first=logged is None,
                                 moved=not known,

@@ -40,7 +40,7 @@ def db(tmp_path: Path) -> Database:
 
 @pytest.fixture
 def log(db: Database) -> MaskingLog:
-    return MaskingLog(db, BASE, clock=lambda: 1000.0)
+    return MaskingLog(db, CAPABLE, clock=lambda: 1000.0)
 
 
 def rows(db: Database) -> list[tuple[str, str, str, str, str, str | None, str | None]]:
@@ -167,7 +167,7 @@ def test_an_entry_for_a_service_not_on_the_masker_is_no_change_until_it_moves(
 def test_a_service_that_moves_with_only_defaults_in_the_file_logs_nothing(
     db: Database, log: MaskingLog
 ) -> None:
-    log = MaskingLog(db, {**BASE, "legacy": frozenset({V.FILE_PATH})})
+    log = MaskingLog(db, {**CAPABLE, "legacy": KindMasking(frozenset({V.FILE_PATH}), True)})
     log.record(DEFAULT)
     log.record(MaskPolicy({**BASE, "legacy": frozenset({V.FILE_PATH})}), startup=True)
     assert rows(db) == []
@@ -193,6 +193,37 @@ def test_an_entry_that_is_neither_show_nor_mask_is_noted_for_its_service_only(
     worse = MaskPolicy({"moved": frozenset(), "other": frozenset()})
     log.record(worse, reports=(Report(Problem.BAD_VALUE, 1, ("moved",), (V.FILE_PATH,)),))
     assert {(r[0], r[6]) for r in rows(db)} == {("moved", "V5"), ("other", None)}
+
+
+def test_a_logged_kind_the_service_no_longer_offers_is_no_change_and_no_crash(
+    db: Database,
+) -> None:
+    # A release listed display_name for "moved"; a later one does not. The snapshot still names it.
+    earlier = {"moved": KindMasking(CAPABLE["moved"].values | {V.DISPLAY_NAME}, True)}
+    MaskingLog(db, {**CAPABLE, **earlier}).record(
+        MaskPolicy({**BASE, "moved": BASE["moved"] | {V.DISPLAY_NAME}})
+    )
+    log = MaskingLog(db, CAPABLE)
+    assert log.record(DEFAULT)
+    assert rows(db) == []
+    with sqlite3.connect(db.path) as conn:
+        conn.execute('UPDATE masking_snapshot SET policy = \'{"gone": ["address"], "moved": []}\'')
+    assert log.record(DEFAULT)
+    assert [(r[0], r[1], r[3]) for r in rows(db)] == [("moved", "file_path", "show")]
+
+
+def test_an_unreadable_section_is_noted_and_v5_lands_on_its_kind_only(
+    db: Database,
+) -> None:
+    log = MaskingLog(db, CAPABLE)
+    log.record(policy(moved={V.ADDRESS, V.EMAIL}))
+    hidden = MaskPolicy({"moved": frozenset(), "other": BASE["other"]})
+    log.record(hidden, reports=(Report(Problem.BAD_VALUE, 1, ("moved",), (V.EMAIL,)),))
+    notes = {r[1]: r[6] for r in rows(db) if r[3] == "mask"}
+    assert notes == {"address": None, "email": "V5", "file_path": None}
+    log.record(policy(moved={V.ADDRESS}))
+    log.record(hidden, reports=(Report(Problem.UNREADABLE, 1),))
+    assert {r[6] for r in rows(db)[-2:]} == {"V9"}
 
 
 def test_a_snapshot_that_cannot_be_read_or_names_a_kind_this_release_lacks(
@@ -232,7 +263,9 @@ def test_text_in_the_file_reaches_no_row_and_no_line(
         tmp_path, kinds=kinds, tools=tools, env={}, create_credentials=True, masking=CAPABLE
     )
     with caplog.at_level(logging.DEBUG, logger="mcparr"):
-        MaskingLog(db, BASE).record(runtime.policy, reports=runtime.masking_reports, startup=True)
+        MaskingLog(db, CAPABLE).record(
+            runtime.policy, reports=runtime.masking_reports, startup=True
+        )
     assert [r[:4] for r in rows(db)] == [("moved", "email", "mask", "show")]
     with sqlite3.connect(db.path) as conn:
         everything = " ".join(
@@ -245,11 +278,11 @@ def test_text_in_the_file_reaches_no_row_and_no_line(
     for text in (everything, lines):
         assert address not in text
         assert secret not in text
-    assert "masking: moved email mask->show by file (V5,first,startup)" in lines
+    assert "masking: moved email mask->show by file (first,startup)" in lines
 
 
 def test_each_change_is_one_info_line(db: Database, caplog: pytest.LogCaptureFixture) -> None:
-    log = MaskingLog(db, BASE)
+    log = MaskingLog(db, CAPABLE)
     log.record(DEFAULT)
     with caplog.at_level(logging.INFO, logger="mcparr.masking"):
         log.record(policy(moved={V.ADDRESS}))
@@ -266,7 +299,7 @@ def test_a_change_found_by_two_processes_at_once_is_one_row_each_time_50_times(
     for repeat in range(50):
         db_a = Database(tmp_path / f"a{repeat}.db")
         db_b = Database(tmp_path / f"a{repeat}.db")  # a second process: its own connections
-        logs = [MaskingLog(db_a, BASE), MaskingLog(db_b, BASE)]
+        logs = [MaskingLog(db_a, CAPABLE), MaskingLog(db_b, CAPABLE)]
         logs[0].record(DEFAULT)
         wider = policy(moved={V.ADDRESS, V.FILE_PATH})
         barrier = threading.Barrier(2)
@@ -315,7 +348,7 @@ class Harness:
         self.seen_before_apply: list[int] = []
         self.health = Health()
         self.write({})
-        self.log = MaskingLog(db, BASE)
+        self.log = MaskingLog(db, CAPABLE)
         self.reloader = Reloader(
             self.load(True),
             self.load,
@@ -451,7 +484,7 @@ def test_a_start_reads_again_if_the_file_changes_while_it_is_logged_and_gives_up
             return False
 
     with caplog.at_level(logging.WARNING, logger="mcparr.cli"):
-        record_start(Moving(harness.db, BASE), runtime, before, reload, config)
+        record_start(Moving(harness.db, CAPABLE), runtime, before, reload, config)
     assert len(loads) == 4
     assert "kept changing" in caplog.text
 
@@ -462,7 +495,7 @@ def test_a_start_reads_again_if_the_file_changes_while_it_is_logged_and_gives_up
 def test_a_log_that_is_full_stops_storing_rows_but_still_writes_the_lines(
     db: Database, caplog: pytest.LogCaptureFixture
 ) -> None:
-    log = MaskingLog(db, BASE)
+    log = MaskingLog(db, CAPABLE)
     log.record(DEFAULT)
     with sqlite3.connect(db.path) as conn:
         conn.executemany(
@@ -479,3 +512,44 @@ def test_a_log_that_is_full_stops_storing_rows_but_still_writes_the_lines(
     assert caplog.text.count("log is full") == 1
     stored: MaskingChange = db.masking_changes(limit=1)[0]
     assert stored.kind == "address"
+
+
+# --- the log export -----------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_a_change_goes_out_by_the_log_export_with_none_of_the_files_text(
+    tmp_path: Path,
+    kinds: Mapping[str, KindSchema],
+    tools: frozenset[str],
+    db: Database,
+) -> None:
+    import anyio
+    from syslog_collector import tcp_collector, until
+    from test_logexport_export import dest, start
+
+    from mcparr.applog import configure_logging
+
+    address, secret = "192.0.2.77", "fake-api-key-0000"
+    (tmp_path / "config.yaml").write_text(
+        f"# the proxy is at {address}, key {secret}\n"
+        f"masking:\n  services:\n    moved:\n      address: show\n      email: {secret}\n"
+        f"    {secret}:\n      address: {address}\n",
+        encoding="utf-8",
+    )
+    runtime = load_runtime(
+        tmp_path, kinds=kinds, tools=tools, env={}, create_credentials=True, masking=CAPABLE
+    )
+    configure_logging(db, process="server", level="info", stdio=False)
+    async with tcp_collector() as collected, anyio.create_task_group() as group:
+        running = await start(group, db, [dest(collected.port)], Health())
+        await until(lambda: db.export_cursors("collector") != {})
+        MaskingLog(db, CAPABLE).record(
+            runtime.policy, reports=runtime.masking_reports, startup=True
+        )
+        await until(lambda: any(b"masking: moved address" in line for line in collected.lines()))
+        running.scope.cancel()
+    sent = b" ".join(collected.lines()).decode()
+    assert "masking: moved address mask->show by file (first,startup)" in sent
+    assert address not in sent
+    assert secret not in sent
