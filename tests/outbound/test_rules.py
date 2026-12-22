@@ -936,3 +936,17 @@ def test_a_strict_utf_8_json_body_still_matches() -> None:
         headers={"content-type": "application/json"},
     )
     assert TDARR.match(request).name == "file"
+
+
+def test_a_trailing_slash_is_part_of_a_pinned_path() -> None:
+    rules = RequestList(kind="slash", rules=(RequestRule("status", "GET", "/api/"),))
+    assert rules.match(httpx.Request("GET", f"{BASE}/api/")).name == "status"
+    for path in ("/api", "/api//", "/api/x", "/"):
+        with pytest.raises(RequestNotAllowed):
+            rules.match(httpx.Request("GET", f"{BASE}{path}"))
+
+
+@pytest.mark.parametrize("path", ["/", "//", "/api//", "/a//b", "//api"])
+def test_an_empty_segment_other_than_one_trailing_slash_is_not_a_valid_pin(path: str) -> None:
+    with pytest.raises(ValueError, match="bad path segment"):
+        RequestRule("x", "GET", path)

@@ -13,7 +13,7 @@ import anyio
 from mcparr.credentials import CredentialFile
 from mcparr.db import Database, DatabaseError, LoginRetryClaim
 from mcparr.kinds.base import ServiceKind
-from mcparr.outbound.login import LoginGate
+from mcparr.outbound.login import LoginGate, SessionCache
 
 _log = logging.getLogger("mcparr.logins")
 
@@ -26,6 +26,8 @@ class LoginLocks:
 
     def __init__(self) -> None:
         self._locks: dict[str, anyio.Lock] = {}
+        # The sessions of the kinds whose login gives a token with an end time, in memory only.
+        self.sessions = SessionCache()
 
     def __call__(self, digest: str) -> anyio.Lock:
         return self._locks.setdefault(digest, anyio.Lock())
@@ -107,6 +109,9 @@ def login_gate(
         take_lease=take_lease,
         release_lease=release_lease,
         rejected_meanwhile=lambda: retry is None and db.is_login_rejected(digest),
+        sessions=locks.sessions,
+        session_key=digest,
+        use_sessions=retry is None,
     )
 
 

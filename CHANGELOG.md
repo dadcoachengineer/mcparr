@@ -5,6 +5,14 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Nginx Proxy Manager, read-only:** four tools, `npm_status`, `npm_proxy_hosts` (with a search
+  by domain name), `npm_certificates` (soonest to expire first, with days left) and
+  `npm_access_lists` (counts only). MCParr logs in with an NPM user's email and password and keeps
+  the token in memory for its day; a rejected login is stored and not sent again, as for
+  qBittorrent, and an account with two-factor sign-in is reported as a configuration error. The
+  address a host forwards to is `[REDACTED]` until the address setting exists, and no access list
+  login, certificate key or custom nginx config is returned
+  ([#330](https://github.com/dadcoachengineer/mcparr/issues/330)).
 - **A session cookie or a bearer token in an error no longer hides the whole text:** in an Uptime
   Kuma monitor name or a torrent name, a text with a cookie such as `sid_1=abc123`, or a bearer
   value glued to an address, was hidden whole. Now only the words that carry it are `[REDACTED]`

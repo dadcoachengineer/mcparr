@@ -14,6 +14,7 @@ credential and to the rejection store as a :class:`LoginGate`, which a
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -30,6 +31,25 @@ class LoginRejected(Exception):
     """The service answered the login, and refused the credential."""
 
 
+class LoginUnusable(Exception):
+    """The service answered the login, and the account cannot be used as it is (Nginx Proxy
+    Manager's two-factor challenge): the credential was right, so nothing is stored as a rejection.
+    ``reason`` is a fixed text of the kind's own, never any of the answer."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class Session:
+    """What a login gave: the header value to send with every read, and, if the service says how
+    long it lasts, when it ends (seconds since 1970). The value is a credential."""
+
+    value: str = field(repr=False)
+    expires: float | None = None
+
+
 @dataclass(frozen=True)
 class LoginForm:
     """How a kind logs in.
@@ -40,17 +60,79 @@ class LoginForm:
     :class:`LoginRejected` if the answer refuses the credential. A refusal by HTTP status is given
     by ``rejected_statuses``. ``parts`` are the credential parts the login sends: a credential
     without them (qBittorrent's API key) is sent another way, and no login is made.
+
+    A kind whose session is a token with an end time (Nginx Proxy Manager's) returns a
+    :class:`Session` from ``session`` and names the ``header`` that carries it; the session is then
+    kept in memory (:class:`SessionCache`) and used until it is near its end, so a login is not
+    sent for each call. ``ended_statuses`` are the statuses of a read that mean the session is no
+    longer good: it is forgotten, and the next call logs in (the read is not sent again).
+    ``session_required`` makes an answer with no session an error. ``backoff_seconds`` is how long
+    no login is sent after one that ended in an HTTP error that is not a rejection (a rate limit,
+    say), so a loop of calls cannot become a loop of logins.
     """
 
     rule: str
     fields: Callable[[Mapping[str, str]], Mapping[str, Scalar]]
-    session: Callable[[Response], str | None]
+    session: Callable[[Response], str | Session | None]
     rejected_statuses: frozenset[int] = frozenset({401})
     parts: frozenset[str] = frozenset()
+    header: str = "Cookie"
+    ended_statuses: frozenset[int] = frozenset()
+    session_required: bool = False
+    backoff_seconds: float = 0.0
 
     def applies_to(self, credentials: Mapping[str, str]) -> bool:
         """Whether a client holding ``credentials`` logs in."""
         return self.parts <= credentials.keys()
+
+
+type SessionKey = tuple[str, str, str, int, str]
+
+
+class SessionCache:
+    """The sessions a process holds, in memory only, for the kinds whose login gives a token with
+    an end time. A session is found by its credential's HMAC and the instance's origin and path,
+    so a token is never sent to another address; one this close to its end (``margin`` seconds) is
+    not used. It also holds, by the same key, the time before which no login is sent again."""
+
+    def __init__(self, clock: Callable[[], float] = time.time, margin: float = 60.0) -> None:
+        self._clock = clock
+        self._margin = margin
+        self._sessions: dict[SessionKey, Session] = {}
+        self._blocked: dict[SessionKey, float] = {}
+
+    def get(self, key: SessionKey) -> Session | None:
+        session = self._sessions.get(key)
+        if session is None:
+            return None
+        if session.expires is None or session.expires - self._margin <= self._clock():
+            del self._sessions[key]
+            return None
+        return session
+
+    def put(self, key: SessionKey, session: Session) -> None:
+        """Keep ``session`` if it has an end time that is not yet near; drop every one that has
+        ended."""
+        now = self._clock()
+        self._sessions = {
+            k: s
+            for k, s in self._sessions.items()
+            if s.expires is not None and s.expires - self._margin > now
+        }
+        if session.expires is not None and session.expires - self._margin > now:
+            self._sessions[key] = session
+
+    def drop(self, key: SessionKey) -> None:
+        self._sessions.pop(key, None)
+
+    def block(self, key: SessionKey, seconds: float) -> None:
+        now = self._clock()
+        self._blocked = {k: t for k, t in self._blocked.items() if t > now}
+        self._blocked[key] = now + seconds
+
+    def blocked(self, key: SessionKey) -> float:
+        """Seconds before a login may be sent again; 0 if one may."""
+        return max(0.0, self._blocked.get(key, 0.0) - self._clock())
 
 
 @dataclass(frozen=True)
@@ -67,6 +149,10 @@ class LoginGate:
     back once the login's outcome is stored. ``rejected_meanwhile`` is read while waiting for the
     lease: a credential already rejected is withheld at once. A retry's gate never says so, since
     the retry may claim that rejection once it holds the lease.
+
+    ``sessions`` is the process's :class:`SessionCache` and ``session_key`` the credential's HMAC,
+    for a form that gives a session with an end time; ``use_sessions`` is false for a retry, which
+    must send a login.
     """
 
     form: LoginForm
@@ -78,3 +164,6 @@ class LoginGate:
     take_lease: Callable[[float], bool] = lambda _: True
     release_lease: Callable[[], None] = lambda: None
     rejected_meanwhile: Callable[[], bool] = lambda: False
+    sessions: SessionCache | None = field(default=None, repr=False)
+    session_key: str = field(default="", repr=False)
+    use_sessions: bool = True

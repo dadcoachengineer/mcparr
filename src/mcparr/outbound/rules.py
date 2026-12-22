@@ -81,7 +81,10 @@ class RequestRule:
             raise ValueError(f"{self.name}: method must be GET or POST")
         if not self.path.startswith("/") or self.path != self.path.strip():
             raise ValueError(f"{self.name}: path must start with '/'")
-        for segment in self.path.split("/")[1:]:
+        parts = self.path.split("/")[1:]
+        for index, segment in enumerate(parts):
+            if segment == "" and index == len(parts) - 1 and index > 0:
+                continue  # a trailing slash, which an API may tell from none (Nginx Proxy Manager)
             if not (_PLACEHOLDER.fullmatch(segment) or _LITERAL_SEGMENT.fullmatch(segment)):
                 raise ValueError(f"{self.name}: bad path segment {segment!r}")
             if segment in {".", ".."}:

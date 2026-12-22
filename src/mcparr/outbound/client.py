@@ -20,7 +20,13 @@ import anyio
 import httpx
 
 from mcparr.outbound.jsonarray import ArrayReader, NotAnArray
-from mcparr.outbound.login import LoginGate, LoginRejected
+from mcparr.outbound.login import (
+    LoginGate,
+    LoginRejected,
+    LoginUnusable,
+    Session,
+    SessionKey,
+)
 from mcparr.outbound.rules import (
     ArgValue,
     RequestList,
@@ -154,6 +160,23 @@ class LoginWithheld(ServiceError):
         )
 
 
+class LoginPaused(ServiceError):
+    """No login was sent: the last one with this credential ended in an HTTP error that is not a
+    rejection (a rate limit, say), and the kind waits before the next."""
+
+    def __init__(self, kind: str, instance: str, seconds: float) -> None:
+        super().__init__(
+            kind,
+            instance,
+            f"the last login failed; none is sent for another {math.ceil(seconds)} seconds",
+        )
+
+
+class LoginConfiguration(ServiceError):
+    """The login worked, but the account cannot be used as it is: the reason is the kind's own
+    fixed text. Nothing is stored as a rejection, since the credential was right."""
+
+
 @dataclass(frozen=True)
 class Response:
     """A successful response: its status and body, read within the size cap."""
@@ -226,6 +249,13 @@ class ServiceClient:
         self._client = make_client(base_url, request_list, timeout=timeout, transport=transport)
         self._login = login
         self._logged_in = False
+        self._session_value: str | None = None
+
+    @property
+    def session_value(self) -> str | None:
+        """The header value the login gave this client (a cookie, or ``Bearer <token>``): a
+        credential, which a kind may declare so that it is masked wherever it shows."""
+        return self._session_value
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -245,7 +275,7 @@ class ServiceClient:
             if self._login is not None and not self._logged_in:
                 await self._log_in(self._login)
             request.headers.update(self._headers)
-            return await self._exchange(request)
+            return await self._read(request)
         raise ServiceError(self.kind, self.instance, "timed out")
 
     async def send_each(
@@ -273,7 +303,7 @@ class ServiceClient:
             request.headers.update(self._headers)
             malformed = False
             try:
-                await self._exchange(request, reader=reader)
+                await self._read(request, reader=reader)
                 reader.close()
             except NotAnArray:
                 malformed = True
@@ -293,6 +323,16 @@ class ServiceClient:
         async with gate.lock:
             if self._logged_in:
                 return
+            key = self._session_key(gate)
+            if key is not None and gate.sessions is not None:
+                kept = gate.sessions.get(key)
+                if kept is not None:
+                    self._headers[gate.form.header] = self._session_value = kept.value
+                    self._logged_in = True
+                    return
+                paused = gate.sessions.blocked(key)
+                if paused > 0:
+                    raise LoginPaused(self.kind, self.instance, paused)
             # The login can outlast this call's deadline by one timeout (see _send_login).
             seconds = self._deadline + self._timeout + LOGIN_LEASE_MARGIN_SECONDS
             try:
@@ -328,34 +368,75 @@ class ServiceClient:
                 answer = error
         if answer is None:
             raise ServiceError(self.kind, self.instance, "timed out")
+        key = self._session_key(gate)
         rejected = False
+        session: str | Session | None = None
         if isinstance(answer, ServiceError):
             if answer.status == 403:
+                self._pause(gate, key)
                 raise ServiceError(
                     self.kind, self.instance, "login refused; the address may be banned", 403
                 )
             if answer.status not in gate.form.rejected_statuses:
+                if answer.status is not None:
+                    self._pause(gate, key)
                 raise answer
             rejected, status = True, answer.status
         else:
             status = answer.status
             try:
-                cookie = gate.form.session(answer)
+                session = gate.form.session(answer)
             except LoginRejected:
                 rejected = True
+            except LoginUnusable as unusable:
+                # The credential was right: nothing is stored, and the reason is the kind's own.
+                raise LoginConfiguration(self.kind, self.instance, unusable.reason) from None
         if rejected:
             # The service has counted a failed login: store it whatever happens next.
             with anyio.CancelScope(shield=True):
                 await anyio.to_thread.run_sync(gate.record_rejection)
             raise ServiceError(self.kind, self.instance, "login rejected", status)
-        if cookie is not None:
-            if not _HEADER_VALUE.fullmatch(cookie):
+        value = session.value if isinstance(session, Session) else session
+        if value is None and gate.form.session_required:
+            raise ServiceError(self.kind, self.instance, "unexpected login answer")
+        if value is not None:
+            if not _HEADER_VALUE.fullmatch(value) or gate.form.header.lower() in FORBIDDEN_HEADERS:
                 raise ServiceError(self.kind, self.instance, "unexpected login answer")
-            self._headers["Cookie"] = cookie
+            self._headers[gate.form.header] = self._session_value = value
         # The login worked: a retry's claimed rejections are cleared whatever happens next.
         with anyio.CancelScope(shield=True):
             await anyio.to_thread.run_sync(gate.on_success)
+        if isinstance(session, Session) and key is not None and gate.sessions is not None:
+            gate.sessions.put(key, session)
         self._logged_in = True
+
+    def _session_key(self, gate: LoginGate) -> SessionKey | None:
+        """Where this instance's session is kept: its credential and its address, so a token is
+        never sent to another one. None for a gate that keeps none."""
+        if gate.sessions is None or not gate.use_sessions or not gate.session_key:
+            return None
+        scheme, host, port = origin_of(httpx.URL(self._base_url))
+        path = httpx.URL(self._base_url).raw_path.decode("ascii").split("?")[0].rstrip("/")
+        return gate.session_key, scheme, host, port, path
+
+    def _pause(self, gate: LoginGate, key: SessionKey | None) -> None:
+        """After a login that ended in an HTTP error that is no rejection, send none for the
+        kind's backoff, so calls made in a loop are not logins made in a loop."""
+        if key is not None and gate.sessions is not None and gate.form.backoff_seconds > 0:
+            gate.sessions.block(key, gate.form.backoff_seconds)
+
+    async def _read(self, request: httpx.Request, *, reader: ArrayReader | None = None) -> Response:
+        """A read after the login: one the service refuses as no longer logged in ends the session
+        (the next call logs in), and is not sent again."""
+        try:
+            return await self._exchange(request, reader=reader)
+        except ServiceError as error:
+            gate = self._login
+            if gate is not None and error.status in gate.form.ended_statuses:
+                key = self._session_key(gate)
+                if key is not None and gate.sessions is not None:
+                    gate.sessions.drop(key)
+            raise
 
     async def _exchange(
         self, request: httpx.Request, *, reader: ArrayReader | None = None

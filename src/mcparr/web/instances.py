@@ -224,6 +224,7 @@ KIND_LABELS: Final[Mapping[str, KindLabel]] = {
     "openaudible": KindLabel("OpenAudible", "Books"),
     "docker": KindLabel("Docker", "System"),
     "kuma": KindLabel("Uptime Kuma", "System"),
+    "npm": KindLabel("Nginx Proxy Manager", "System", ("NPM",)),
 }
 
 

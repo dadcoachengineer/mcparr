@@ -51,7 +51,7 @@ registers no tools. A kind can have several instances (for example a second Rada
 | Media server and stats | Plex, Tautulli, Kometa |
 | Transcoding | Tdarr |
 | Books | ReadMeABook, Shelfmark, Calibre-Web Automated (and Calibre-Web), OpenAudible |
-| Platform (optional) | containers and their logs through a read-only Docker socket proxy; Uptime Kuma |
+| Platform (optional) | containers and their logs through a read-only Docker socket proxy; Uptime Kuma; Nginx Proxy Manager |
 
 Recyclarr is included through its log (`recyclarr_last_run`), since it is a scheduled job with no API.
 Tdarr's nodes are read through the Tdarr server's API (`tdarr_nodes`); MCParr never connects to a node.
@@ -88,6 +88,7 @@ the server's size limit is cut from the end to fit, and marked truncated, rather
 | OpenAudible | `openaudible_status` (its status fields, library count, last library save time, and the parsed fields of recent log records of known kinds, never a record's text; from read-only mounts of only the files it reads: the status file, the log file and, optionally, the library file, of which `openaudible_status` reads only the modified time; never `OpenAudible/` itself, which on one install held its sign-in, license and web-password files; the log file's `tmp` folder may be mounted instead of the file alone. `stack_find` searches the library file by title and keeps only each book's title, author, narrator, series, release year (when written YYYY-MM-DD) and length, and, of the books it returns, the audio types the library lists for each (each file's kind and type only, not checked on disk, #310); never the Audible account id, download links, file names or paths (#249)) |
 | Docker (optional) | `docker_containers`, `docker_container` (never its environment), `docker_logs` (an allowlist of containers; redacted and fenced) |
 | Uptime Kuma (optional) | `kuma_status` (each monitor's name, type, status, response time, certificate days left; never its URL or host; named so since a tool name cannot be the verb "monitor", which in the arr apps is a write), from `GET /metrics` with a Kuma API key; no socket.io client, since that interface can change monitors |
+| Nginx Proxy Manager (optional) | `npm_status` (its version), `npm_proxy_hosts` (domain names, whether on, the scheme and port forwarded to, SSL forced, websockets, certificate and access list ids, how many custom locations, whether it has custom config; the forward address is masked as an address; never the config, a user name or an owner), `npm_certificates` (name, domain names, provider, expiry and days left, soonest first; never a certificate or key), `npm_access_lists` (name, satisfy-any, pass-auth, how many logins and client rules; never a login or an address), with a View-only NPM account's login: a token kept in memory for a day, and a rejected login stored as R1 says |
 
 For each service the builder confirms the read endpoints and the least-privileged credential the app
 accepts, and lists both in `docs/services.md`. Where an app has no read-only credential, it says so there.
