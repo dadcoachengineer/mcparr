@@ -5,7 +5,7 @@
    IPv6 address bare or in brackets, ``localhost``, one word with a port), with ``@`` and ``%40``,
    in a few lines, with nothing held and with the password held, give ``name:[REDACTED-EMAIL]``
    through ``redact()``, ``text()``, ``message()`` and the shared masker.
-2. 180 realistic lines (``data/schemeless_password_main_2871863.json``) are as main at 2871863
+2. 183 realistic lines (``data/schemeless_password_main_2871863.json``) are as main at 2871863
    shows them, unless one is in the data with an output of its own. Each of those holds a login
    and masks more. Package URLs and a digest cut short are as on main.
 3. What the issue leaves out stays as on main: one word with no port, a password with white
@@ -179,10 +179,10 @@ def _by_masker(value: str) -> str:
 
 def test_the_data_is_main_s_and_wide_enough() -> None:
     assert DATA["commit"] == "2871863"
-    assert len(ROWS) == 180
+    assert len(ROWS) == 183
     kinds = {row["kind"] for row in ROWS}
-    assert kinds == {"login", "limit", "other"}
-    assert sum(1 for row in ROWS if row["now"]) == 37
+    assert kinds == {"login", "accepted", "limit", "other"}
+    assert sum(1 for row in ROWS if row["now"]) == 40
 
 
 @pytest.mark.parametrize("row", ROWS, ids=[str(i) for i in range(len(ROWS))])
@@ -211,10 +211,13 @@ def test_a_line_that_differs_masks_more_and_keeps_the_name_before_the_colon(
     assert now.startswith(value.split(":", 1)[0])
 
 
-def test_only_logins_differ() -> None:
+def test_only_logins_and_the_accepted_shape_differ() -> None:
     differing = [row for row in ROWS if row["now"]]
-    assert {row["kind"] for row in differing} == {"login"}
-    assert len(differing) == 37
+    assert {row["kind"] for row in differing} == {"login", "accepted"}
+    assert sum(1 for row in differing if row["kind"] == "login") == 37
+    # ``word:word@word:port`` reads as a login (the issue's known limit).
+    accepted = [row["text"] for row in differing if row["kind"] == "accepted"]
+    assert accepted == ["service:web@backend:8080", "line:12@col:5", "node:rabbit@rabbitmq:5672"]
 
 
 # --- what stays as on main ----------------------------------------------------------------------
@@ -261,6 +264,75 @@ def test_only_logins_differ() -> None:
     ],
 )
 def test_what_the_issue_leaves_out_stays_as_on_main(value: str, now: str) -> None:
+    for path, output in _paths(value).items():
+        assert output == _expected(path, now), path
+
+
+EXCLUDED = [
+    " ",
+    '"',
+    "'",
+    "`",
+    "@",
+    ":",
+    ",",
+    ";",
+    "&",
+    "=",
+    "|",
+    "<",
+    ">",
+    "(",
+    ")",
+    "[",
+    "]",
+    "{",
+    "}",
+]
+
+
+@pytest.mark.parametrize("mark", EXCLUDED, ids=[f"{mark!r}" for mark in EXCLUDED])
+def test_each_excluded_mark_ends_the_password_as_on_main(mark: str) -> None:
+    # Were the mark allowed, the whole of "a<mark>b" would be masked.
+    value = f"x:a{mark}b@example.com"
+    for path, output in _paths(value).items():
+        assert output == _expected(path, f"x:a{mark}{EMAIL}"), path
+
+
+@pytest.mark.parametrize("space", ["\t", "\n", "\r", "\x0b", "\x0c", "\u00a0", "\u2003"])
+def test_any_white_space_ends_the_password(space: str) -> None:
+    assert redact(f"x:a{space}b@example.com") == f"x:a{space}{EMAIL}"
+
+
+@pytest.mark.parametrize(
+    ("value", "now"),
+    [
+        ("see (cc:bob)@example.com", "see (cc:bob)@example.com"),
+        ("cc:a@b@example.com", f"cc:a@{EMAIL}"),
+        # No character of the old class at the end, so nothing is masked (as on main).
+        ("user:p!@1.0.0", "user:p!@1.0.0"),
+        ("pkg:npm/foo!@1.0.0", "pkg:npm/foo!@1.0.0"),
+    ],
+)
+def test_a_mark_before_the_at_sign_leaves_what_main_leaves(value: str, now: str) -> None:
+    for path, output in _paths(value).items():
+        assert output == _expected(path, now), path
+
+
+@pytest.mark.parametrize(
+    ("password", "now"),
+    [
+        ("a!" * 32, f"user:{EMAIL}"),
+        ("a!" * 32 + "b", f"user:{EMAIL}"),
+        ("a!" * 128, f"user:{EMAIL}"),
+        # 257 characters: longer than a password is read, so what is masked is the old class.
+        ("a!" * 128 + "b", "user:" + "a!" * 128 + EMAIL),
+    ],
+    ids=["64", "65", "256", "257"],
+)
+def test_a_password_is_read_to_256_characters(password: str, now: str) -> None:
+    assert len(password) in (64, 65, 256, 257)
+    value = f"user:{password}@db.example.com"
     for path, output in _paths(value).items():
         assert output == _expected(path, now), path
 
@@ -323,6 +395,8 @@ def test_a_password_with_punctuation_before_a_held_value_that_is_the_host_is_mas
         ("user:p!w@db.1a", "user:[REDACTED-EMAIL]"),
         # A run of 64 characters or fewer in the old class, as on main; not one longer.
         ("pkg:npm/" + "a." * 31 + "b@1.0.0", "pkg:npm/[REDACTED-EMAIL]"),
+        ("pkg:npm/" + "a." * 32 + "@1.0.0", "pkg:npm/[REDACTED-EMAIL]"),
+        ("pkg:npm/" + "a." * 32 + "b@1.0.0", "pkg:npm/" + "a." * 32 + "b@1.0.0"),
         ("pkg:npm/" + "a." * 33 + "b@1.0.0", "pkg:npm/" + "a." * 33 + "b@1.0.0"),
     ],
 )

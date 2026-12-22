@@ -20,22 +20,26 @@ heading to the next, as the notes of that version's GitHub Release.
   ([#335](https://github.com/dadcoachengineer/mcparr/issues/335),
   [#338](https://github.com/dadcoachengineer/mcparr/issues/338),
   [#339](https://github.com/dadcoachengineer/mcparr/issues/339)).
-- **A password with punctuation, or before a one-word host, is masked in `name:password@host`:**
-  with no scheme, `user:hunter2x!tail@192.0.2.1`, `user:hun$ter2x@irc.example.net` and
-  `user:hunter/2x@irc.example.net` showed the password up to its last `!`, `$` or `/`, and
-  `user:hunter2x@localhost` and `app:hunter2x@postgres:5432` (how Docker service names are
-  written) showed it whole. Now the password and the host are one `[REDACTED-EMAIL]`, and the name
-  before the colon and a port stay. The password may hold any mark but white space, a quote and
-  `: , ; & = | < > ( ) [ ] { }`, which end a word in a list, a query string, compact JSON or an
-  address in angle brackets, so a password with one of those is still masked only up to it. It
-  After such a mark the host must be able to be one: an IPv4 or IPv6 address, or a name whose
-  last label has a letter (`1.0.0` is a version). It does not start with `/` or `\`, or with hex digits, dots and a `/` (the end of an address or a
-  port, then a path). The host is a name with a dot, an IPv4 or IPv6 address, `localhost`, or one
-  word with a letter in it and a port of 1 to 5 digits. One word with no port
-  (`user:hunter2x@nas`) still shows. Image references, package names such as
-  `npm:@scope/name@latest`, package URLs such as `pkg:npm/foo@1.0.0`, a digest cut short
-  (`@sha256:0123`) and `name:version@tag` read as before. Tested against the output of
-  2871863 on 180 lines: 37 differ, each a login, and listed in the test data
+- **A schemeless password with punctuation, or before a one-word host, is masked whole:**
+  `user:hunter2x!tail@192.0.2.1`, `user:hun$ter2x@irc.example.net` and
+  `user:hunter/2x@irc.example.net` showed the password up to its last `!`, `$` or `/`.
+  `user:hunter2x@localhost` and `app:hunter2x@postgres:5432` (how Docker names a service)
+  showed it whole. Now the password and the host are one `[REDACTED-EMAIL]`. The name before the
+  colon and a port stay.
+  The host can be a name with a dot, an IPv4 or IPv6 address, `localhost`, or one word with a
+  letter in it and a port of 1 to 5 digits. `user:hunter2x@nas`, with no port, still shows.
+  The password may hold any mark except white space, quotes, a backtick, `@` and these:
+  `: , ; & = | < > ( ) [ ] { }`. Text such as `cc:alice,bob@example.com` and
+  `MAIL FROM:<bob@example.com>` has them around an address, so a password with one is masked
+  only after the last one. It does not start with `/` or `\`, or with hex digits and dots and
+  then `/`.
+  The rule about the host applies when the password holds a mark that an email's local part
+  can't hold. Then the host must be an IPv4 or IPv6 address, or a name whose last label has a
+  letter, and otherwise the text reads as before. This keeps `pkg:npm/foo@1.0.0` as it was.
+  A hash name before a port (`@sha256:0123`) is not a host either. Image references and
+  `name:version@tag` read as before.
+  Tested against the output of 2871863 on 183 lines: 40 differ, 37 logins and 3 lines of the
+  shape `word:word@word:port`
   ([#357](https://github.com/dadcoachengineer/mcparr/issues/357)).
 - **Names show nothing the redactor hides, and invisible characters hide less:** a torrent or
   monitor name with a declared value glued to other text could show a piece the redactor would
