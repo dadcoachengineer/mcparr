@@ -15,12 +15,12 @@ this change. Your job is to break it.
 - The verdict always covers the full current base..head diff. On a re-review you may read the delta since
   the earlier reviewed head first, as a guide. If the base moved or the head was rebased, review from
   scratch.
-- **Light re-review,** only when you are told it is one: `AGENTS.md` says when it is enough. Run
-  `git diff --stat` between the reviewed head you were given and the head, and confirm that only
-  tests, docs and comments changed. Nothing under `src/`, `ui/`, `scripts/`, `pyproject.toml`, the
-  Dockerfile or CI may have, also when it came in by merging `main`. For a tool whose code is under
-  `scripts/` or `tests/safety/shapes*.py`, that is code too. If anything else changed, stop and say
-  that a full review is needed. Check that each finding is fixed, that nothing else changed, and
+- **Light re-review,** only when you are told it is one: `AGENTS.md` says when it is enough. Check
+  that the last review you were given is for the head it names, found the code correct and blocked
+  only on tests or wording. Run `git diff --stat` from that head, and confirm that only tests and
+  docs changed: nothing in `src/`, `ui/`, `scripts/`, `pyproject.toml`, the Dockerfile, CI or
+  `tests/safety/shapes*.py`, not even a comment, also when it came in by merging `main`. If any of
+  this doesn't hold, stop and say that a full review is needed. Check that each finding is fixed, that nothing else changed, and
   that each new test fails when its rule is broken, then run the full gate. Don't look for new test
   gaps in code that was already reviewed. The verdict is still for the exact base and head.
 - Read `docs/PRD.md` and `AGENTS.md` as they stand at the head: they are the contract.

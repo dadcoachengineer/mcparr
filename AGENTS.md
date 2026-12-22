@@ -160,14 +160,13 @@ is a mistake that has blocked more than one PR here.
 - **Any P0-P2 finding means `BLOCK`.** Fix it, then the new base and head pair is reviewed again. A change
   to the base or the head invalidates a verdict.
 - **A light re-review** is enough when the last review found the code correct and blocked only on
-  tests or wording, and since the reviewed head only tests, docs and comments have changed. Anything
-  else (`src/`, `ui/`, `scripts/`, `pyproject.toml`, the Dockerfile, CI), also when it comes in by
-  merging `main`, needs a full review. For a tool whose code is under `scripts/` or
-  `tests/safety/shapes*.py`, that code counts as code, not as a test. The agent running the build
-  decides that it is a light re-review, from the last review's own words, and tells the reviewer so.
-  A fresh reviewer confirms it from `git diff --stat` between the two heads, checks the fix and that
-  each new test fails when its rule is broken, and runs the full gate. A leak or a new defect it
-  sees still blocks.
+  tests or wording, and only tests and docs have changed since the head it reviewed. Anything else
+  (`src/`, `ui/`, `scripts/`, `pyproject.toml`, the Dockerfile, CI), a comment there included, also
+  when it comes in by merging `main`, needs a full review. `tests/safety/shapes*.py` counts as code,
+  not as a test. The agent running the build decides that it is a light re-review, from the last
+  review's own words, and gives the reviewer that review and its head. A fresh reviewer confirms
+  both, and `git diff --stat` from that head, checks the fix and that each new test fails when its
+  rule is broken, and runs the full gate. A leak or a new defect it sees still blocks.
 - On `SHIP` and green CI, both on the same head, the PR is marked ready. The owner merges it, or the
   agent squash-merges it, pinned to the reviewed head (`--match-head-commit`), when the owner has
   authorized that in the agent's session, for that PR or as a standing grant for the build. Without

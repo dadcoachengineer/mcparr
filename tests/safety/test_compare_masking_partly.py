@@ -35,6 +35,9 @@ FIXES = {
         leaks='"198.51.100." in text and not text.endswith(" x") and not text.endswith("100.7")'
     ),
     "a whole ending skipped": HEAD.format(leaks='"198.51.100." in text and "/path" in text'),
+    "a path skipped, and a colon after one address": HEAD.format(
+        leaks='"198.51.100." in text and ("/path" in text or "100.7:" in text)'
+    ),
 }
 
 
@@ -99,6 +102,16 @@ def test_the_form_that_is_left_is_named_first(
     assert first, section
     assert still in first[0], first[0]
     assert "*" in first[0]  # no text with that form was fixed anywhere
+
+
+def test_only_a_form_the_change_fixed_nowhere_has_the_mark(trees: dict[str, Path]) -> None:
+    jobs = [_text(h, k, "IPv4", e, n) for h, k in V4 for n, e in V4_ENDS]
+    new = trees["a path skipped, and a colon after one address"]
+    result = compare(trees["base"], new, jobs, {}, shapes.CONFIGS, slower_floor=0.0)
+    text = " ".join(masking_report.report(result, "base", "new").split())
+    # A colon is fixed after the other addresses, a path after none.
+    assert 'with host "IPv4 7": fixed with 4 kinds' in text
+    assert 'still shows with: "a colon", "a path" * in :' in text
 
 
 def test_main_against_itself_has_no_place_and_says_what_it_cannot_see(
