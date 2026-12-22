@@ -57,10 +57,13 @@ from mcparr.kinds.base import ServiceKind
 from mcparr.logexport.exporter import default_hostname, send_probe
 from mcparr.logexport.transport import EXPORT_ERRORS
 from mcparr.logins import LoginLocks
+from mcparr.masking_audit import MaskingLog
+from mcparr.masking_policy import KindMasking, capabilities, resolve
 from mcparr.safety.redact import holding_also, redact
 from mcparr.web import auth
 from mcparr.web import instances as inst
 from mcparr.web import logging_settings as logging_page
+from mcparr.web import masking as masking_page
 from mcparr.web import settings as settings_page
 from mcparr.web import tools as tools_page
 
@@ -823,6 +826,68 @@ async def _test_logging(request: Request, state: WebState) -> Response:
     return JSONResponse({"ok": True})
 
 
+# --- Settings, Masking (#333) -------------------------------------------------------------------
+
+
+def _masking_kinds(state: WebState) -> dict[str, KindMasking]:
+    return capabilities(state.kinds)
+
+
+async def _masking(request: Request, state: WebState) -> Response:
+    try:
+        ws = _workspace(state)
+    except inst.InstanceError as error:
+        return JSONResponse({"revision": None, "error": error.message, "services": []})
+    return JSONResponse(masking_page.masking_view(ws, _masking_kinds(state)))
+
+
+async def _save_masking(request: Request, state: WebState) -> Response:
+    body = await _json_object(request, required=frozenset({"revision", "services"}))
+    caps = _masking_kinds(state)
+    admin = state.db.admin()
+    try:
+        ws = _workspace(state)
+        _revision(body, ws)
+        config, resolved = masking_page.plan_masking(ws, caps, body["services"])
+        # A hand edit since the page read the file is refused before anything is logged.
+        inst.ensure_unchanged(state.data_dir, ws.raw)
+        log = MaskingLog(state.db, caps)
+        # Logged before it is written, so no setting takes effect before it can be logged. One
+        # row, since the reload that follows finds the logged policy equal to the file's.
+        log.record(
+            resolved.policy,
+            source="web",
+            actor=admin.username if admin else None,
+            reports=resolved.reports,
+        )
+        try:
+            raw = inst.write_config(state.data_dir, config, ws.raw)
+        except (OSError, inst.InstanceError) as error:
+            # Not written: put the log back to the policy the file still holds.
+            before = resolve(ws.config.masking, caps)
+            log.record(
+                before.policy,
+                source="web",
+                actor=admin.username if admin else None,
+                reports=before.reports,
+            )
+            if isinstance(error, inst.InstanceError):
+                raise
+            _log.error("the masking settings could not be written: %s", type(error).__name__)
+            raise inst.InstanceError(
+                500, f"the change could not be written: {type(error).__name__}; see MCParr's log"
+            ) from None
+        written = dataclasses.replace(ws, raw=raw, config=config)
+    except inst.InstanceError as error:
+        return _instance_error(error)
+    return JSONResponse(masking_page.masking_view(written, caps))
+
+
+async def _masking_changes(request: Request, state: WebState) -> Response:
+    limit = _int_param(request, "limit", low=1, high=masking_page.MAX_CHANGES)
+    return JSONResponse(masking_page.changes_view(state.db, limit or masking_page.DEFAULT_CHANGES))
+
+
 async def _kinds(request: Request, state: WebState) -> Response:
     return JSONResponse({"kinds": inst.kind_views(state.kinds)})
 
@@ -1002,6 +1067,9 @@ def build_api(state: WebState, static_dir: Path = STATIC_DIR) -> ASGIApp:
             route("/settings/logging", _logging, ["GET"]),
             route("/settings/logging", _save_logging, ["PUT"]),
             route("/settings/logging/test", _test_logging, ["POST"]),
+            route("/settings/masking", _masking, ["GET"]),
+            route("/settings/masking", _save_masking, ["PUT"]),
+            route("/settings/masking/changes", _masking_changes, ["GET"]),
             route("/kinds", _kinds, ["GET"]),
             route("/instances", _instances, ["GET"]),
             route("/instances", _create_instance, ["POST"]),

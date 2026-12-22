@@ -433,6 +433,7 @@ def test_the_route_list_covers_the_changes_this_interface_makes() -> None:
         "PUT /api/v1/settings/login",
         "PUT /api/v1/settings/general",
         "PUT /api/v1/settings/logging",
+        "PUT /api/v1/settings/masking",
         "POST /api/v1/settings/logging/test",
         "PUT /api/v1/tools",
         "DELETE /api/v1/instances/main",

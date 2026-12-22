@@ -16,6 +16,7 @@ import { LoginPage, SetupPage } from "./pages/Auth";
 import { ActivityPage } from "./pages/Activity";
 import { InstancesPage } from "./pages/Instances";
 import { LoggingSettingsPage } from "./pages/Logging";
+import { MaskingSettingsPage } from "./pages/Masking";
 import { GeneralSettingsPage, UiSettingsPage } from "./pages/Settings";
 import { ToolsPage } from "./pages/Tools";
 import { LogsPage, StatusPage } from "./pages/System";
@@ -147,6 +148,8 @@ export function App(): ReactNode {
             <GeneralSettingsPage onLoginChanged={onSession} />
           ) : route === "/settings/logging" ? (
             <LoggingSettingsPage />
+          ) : route === "/settings/masking" ? (
+            <MaskingSettingsPage />
           ) : route === "/settings/ui" ? (
             <UiSettingsPage theme={theme} onTheme={setTheme} />
           ) : route === "/activity" ? (

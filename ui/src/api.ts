@@ -525,3 +525,78 @@ export function testLogDestination(
 ): Promise<{ ok: boolean; error?: string }> {
   return request("POST", "settings/logging/test", { destination });
 }
+
+// --- settings, masking: which kinds of value each service shows the assistant (#333).
+
+export type MaskState = "show" | "mask";
+
+export interface MaskingValue {
+  kind: string;
+  title: string;
+  covers: string;
+  // What the assistant would see, in the words of the warning ("IP addresses and host names").
+  what: string;
+  note: string | null;
+  default: MaskState;
+  current: MaskState;
+}
+
+export interface MaskingService {
+  kind: string;
+  title: string;
+  instances: number;
+  on_masker: boolean;
+  // Whether its results can hold any kind of value that a setting covers.
+  has_values: boolean;
+  values: MaskingValue[];
+}
+
+// Something in config.yaml's masking section, and what Save does with it.
+export interface MaskingProblem {
+  code: string;
+  service: string | null;
+  kind: string | null;
+  text: string;
+  fate: "kept" | "replaced" | "removed";
+}
+
+export interface MaskingSettings {
+  revision: string | null;
+  error?: string;
+  services: MaskingService[];
+  problems?: MaskingProblem[];
+}
+
+export interface MaskingChange {
+  time: number;
+  service: string;
+  service_title: string;
+  kind: string;
+  kind_title: string;
+  from: "shown" | "masked";
+  to: "shown" | "masked";
+  by: string;
+  source: "web" | "file";
+  notes: string[];
+}
+
+export interface MaskingChanges {
+  limit: number;
+  more: boolean;
+  changes: MaskingChange[];
+}
+
+export function maskingSettings(): Promise<MaskingSettings> {
+  return request<MaskingSettings>("GET", "settings/masking");
+}
+
+export function saveMaskingSettings(
+  revision: string,
+  services: Record<string, Record<string, MaskState>>,
+): Promise<MaskingSettings> {
+  return request<MaskingSettings>("PUT", "settings/masking", { revision, services });
+}
+
+export function maskingChanges(limit: number): Promise<MaskingChanges> {
+  return request<MaskingChanges>("GET", `settings/masking/changes?limit=${limit}`);
+}

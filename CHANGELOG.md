@@ -22,6 +22,10 @@ heading to the next, as the notes of that version's GitHub Release.
   seeing it. The numbers start again when MCParr restarts and are not stored: stdio, the log,
   Activity and the log export keep `[REDACTED-IP]`. At most 16 values of a kind are numbered in
   one call. Text from a service that is written like a numbered marker now reads as text
+- **Settings, Masking page:** choose, per service, which kinds of value its results show (a change
+  applies at Save, with no password), see in the row before saving that a setting shows more than its
+  default, and read the log of changes. It lists what `config.yaml` holds that it cannot show, and
+  keeps entries for services and kinds this release does not know
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **A log of changes to what each service shows:** each change to a service's `masking` settings is
   one row (service, kind of value, old and new state, `web` or `file`, and when) in the database

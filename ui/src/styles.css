@@ -966,3 +966,122 @@ button.danger {
 .form.settings p {
   margin: 0;
 }
+
+/* --- Settings, Masking --- */
+
+.card h2 .sub {
+  margin-left: 10px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+.card h2 .pill {
+  margin-left: 10px;
+  vertical-align: middle;
+}
+.table.kinds th[scope="row"],
+.table.changes th[scope="row"] {
+  font-weight: 500;
+  white-space: nowrap;
+}
+.table.kinds tr.locked > * {
+  color: var(--muted);
+}
+.table.kinds .why,
+.table.changes .why {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.table.kinds td.setting {
+  min-width: 240px;
+}
+.setting-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.always {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.warn {
+  max-width: 420px;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-left: 4px solid var(--warning);
+  background: var(--surface);
+  white-space: normal;
+}
+.problems {
+  margin: 0;
+  padding-left: 20px;
+}
+.problems li {
+  margin: 0 0 6px;
+}
+.not-set-up > summary {
+  margin: 0 0 16px;
+  padding: 6px 0;
+  color: var(--text-strong);
+  font-size: 16px;
+  cursor: pointer;
+}
+
+/* A row of a table with a label to a cell, one under another, where four columns will not fit. */
+@media (width <= 720px) {
+  .table.kinds thead,
+  .table.changes thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .table.kinds tr,
+  .table.changes tr {
+    display: block;
+    padding: 8px 0;
+    border-top: 1px solid var(--border);
+  }
+  .table.kinds th,
+  .table.kinds td,
+  .table.changes td {
+    display: block;
+    padding: 2px 0;
+    border: 0;
+  }
+  .table.kinds td[data-label]::before,
+  .table.changes td[data-label]::before {
+    content: attr(data-label) ": ";
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .table.kinds td.setting {
+    min-width: 0;
+  }
+  .table.kinds td.setting::before {
+    display: block;
+  }
+  .warn {
+    max-width: none;
+  }
+}
+
+/* One column grid for every service's table, so the settings line up from card to card. */
+@media (width > 720px) {
+  .table.kinds {
+    table-layout: fixed;
+  }
+  .table.kinds > thead > tr > th:nth-child(1) {
+    width: 160px;
+  }
+  .table.kinds > thead > tr > th:nth-child(3) {
+    width: 110px;
+  }
+  .table.kinds > thead > tr > th:nth-child(4) {
+    width: 300px;
+  }
+}
