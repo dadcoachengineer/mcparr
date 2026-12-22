@@ -207,3 +207,4 @@ class LoginGate:
     sessions: SessionCache | None = field(default=None, repr=False)
     session_key: str = field(default="", repr=False)
     use_sessions: bool = True
+    honor_pause: bool = True

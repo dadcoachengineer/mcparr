@@ -3,6 +3,8 @@ read refuses them, and a login not sent again soon after one that failed without
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+
 import httpx
 import pytest
 
@@ -316,3 +318,124 @@ async def test_an_unusable_login_answer_pauses_the_next_login(answer: str) -> No
     with pytest.raises(LoginPaused):
         await client.send("status")
     await client.aclose()
+
+
+def unusable_gate(cache: SessionCache, *, honor_pause: bool = True) -> LoginGate:
+    from mcparr.outbound.login import LoginUnusable
+
+    def second_factor(_: Response) -> Session:
+        raise LoginUnusable("two-factor needed")
+
+    return LoginGate(
+        form=LoginForm(**{**FORM.__dict__, "session": second_factor}),
+        credentials=CREDENTIALS,
+        is_rejected=lambda: False,
+        record_rejection=lambda: None,
+        sessions=cache,
+        session_key="digest",
+        honor_pause=honor_pause,
+    )
+
+
+async def test_an_answer_the_account_cannot_use_pauses_the_next_login_and_stores_nothing() -> None:
+    from mcparr.outbound.client import LoginConfiguration
+
+    sent: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, json={})
+
+    cache = SessionCache(clock=Clock())
+    gate = unusable_gate(cache)
+    for expected in (LoginConfiguration, LoginPaused, LoginPaused):
+        client = ServiceClient(
+            "main", BASE, REQUESTS, transport=httpx.MockTransport(handle), login=gate
+        )
+        with pytest.raises(expected):
+            await client.send("status")
+        await client.aclose()
+    assert [r.url.path for r in sent] == ["/login"]
+
+
+def failing(kind: str) -> httpx.MockTransport:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if kind == "unreachable":
+            raise httpx.ConnectError("refused", request=request)
+        if kind == "timeout":
+            raise httpx.ReadTimeout("slow", request=request)
+        if kind == "interrupted":
+
+            class Broken(httpx.AsyncByteStream):
+                async def __aiter__(self) -> AsyncIterator[bytes]:
+                    yield b"{"
+                    raise httpx.ReadError("cut", request=request)
+
+            return httpx.Response(200, stream=Broken())
+        return httpx.Response(200, content=b"x" * 5_000)
+
+    return httpx.MockTransport(handle)
+
+
+@pytest.mark.parametrize("kind", ["unreachable", "timeout", "interrupted", "too-large"])
+async def test_a_login_that_gets_no_usable_answer_is_not_sent_again_for_the_backoff(
+    kind: str,
+) -> None:
+    clock = Clock()
+    cache = SessionCache(clock=clock)
+    gate = unusable_gate(cache)
+    calls = []
+
+    async def one(**options: object) -> type[Exception]:
+        client = ServiceClient(
+            "main",
+            BASE,
+            REQUESTS,
+            transport=failing(kind),
+            login=gate,
+            max_response_bytes=1_000,
+            **options,  # type: ignore[arg-type]
+        )
+        calls.append(1)
+        try:
+            await client.send("status")
+        except ServiceError as error:
+            return type(error)
+        finally:
+            await client.aclose()
+        raise AssertionError("no error")
+
+    assert await one() is not LoginPaused
+    assert await one() is LoginPaused
+    assert await one() is LoginPaused
+    clock.now += 61
+    assert await one() is not LoginPaused
+
+
+async def test_a_persons_test_is_not_held_up_by_the_pause() -> None:
+    cache = SessionCache(clock=Clock())
+    sent: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(500)
+
+    for honor, expected in ((True, LoginPaused), (False, ServiceError)):
+        gate = LoginGate(
+            form=FORM,
+            credentials=CREDENTIALS,
+            is_rejected=lambda: False,
+            record_rejection=lambda: None,
+            sessions=cache,
+            session_key="digest",
+            honor_pause=honor,
+        )
+        client = ServiceClient(
+            "main", BASE, REQUESTS, transport=httpx.MockTransport(handle), login=gate
+        )
+        cache.block(("digest", "http", "192.0.2.10", 8080, ""), 60.0)
+        with pytest.raises(ServiceError) as raised:
+            await client.send("status")
+        await client.aclose()
+        assert type(raised.value) is expected
+    assert len(sent) == 1

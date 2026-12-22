@@ -337,7 +337,7 @@ class ServiceClient:
                     self._headers[gate.form.header] = self._session_value = kept.value
                     self._logged_in = True
                     return
-                paused = gate.sessions.blocked(key)
+                paused = gate.sessions.blocked(key) if gate.honor_pause else 0.0
                 if paused > 0:
                     raise LoginPaused(self.kind, self.instance, paused)
             # The login can outlast this call's deadline by one timeout (see _send_login).
@@ -376,9 +376,10 @@ class ServiceClient:
                 )
             except ServiceError as error:
                 answer = error
-        if answer is None:
-            raise ServiceError(self.kind, self.instance, "timed out")
         key = self._session_key(gate)
+        if answer is None:
+            self._pause(gate, key)
+            raise ServiceError(self.kind, self.instance, "timed out")
         rejected = False
         reason = "login rejected"
         session: str | Session | None = None
@@ -390,8 +391,7 @@ class ServiceClient:
                 )
             form = gate.form
             if answer.status not in form.rejected_statuses:
-                if answer.status is not None:
-                    self._pause(gate, key)
+                self._pause(gate, key)
                 raise answer
             status = answer.status
             if form.rejected_body is not None and status in form.checked_statuses:

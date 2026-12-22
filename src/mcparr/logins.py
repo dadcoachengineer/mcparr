@@ -47,6 +47,7 @@ def login_gate(
     locks: LoginLocks,
     *,
     retry: int | None = None,
+    testing: bool = False,
 ) -> LoginGate | None:
     """The gate a client of ``instance`` logs in through, or None if ``kind`` has no login or the
     credential is not one it logs in with. A rejection is recorded under ``instance`` but found
@@ -112,6 +113,7 @@ def login_gate(
         sessions=locks.sessions,
         session_key=digest,
         use_sessions=retry is None,
+        honor_pause=not testing,
     )
 
 

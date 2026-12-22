@@ -338,7 +338,7 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
 
 # --- npm_proxy_hosts ------------------------------------------------------------------------------
 
-_SEARCH: Final = r"^[^\x00-\x1f\x7f%_\\]+$"
+_SEARCH: Final = r"^[^\x00-\x1f\x7f%\\]+$"
 
 
 class HostsInput(PagedInput):
@@ -347,7 +347,8 @@ class HostsInput(PagedInput):
         min_length=1,
         max_length=100,
         pattern=_SEARCH,
-        description="Only hosts with a domain name that holds this text",
+        description="Only hosts with a domain name that holds this text; an underscore matches "
+        "any one character",
     )
 
 
@@ -374,7 +375,23 @@ class ProxyHost(ToolItem):
     )
 
 
-class ProxyHosts(Paged):
+class NpmPaged(Paged):
+    """A list NPM does not page: MCParr reads at most :data:`MAX_ROWS` rows of it."""
+
+    unread: int = Field(
+        description="Rows NPM has beyond the first 2,000, which were not read; 0 if all were"
+    )
+
+
+def _unread(rows: list[Any]) -> int:
+    return max(0, len(rows) - MAX_ROWS)
+
+
+def _cut_note(unread: int) -> list[str]:
+    return [f"(NPM has {unread} more rows than the 2,000 read)"] if unread else []
+
+
+class ProxyHosts(NpmPaged):
     items_field = "hosts"
 
     hosts: list[ProxyHost]
@@ -395,6 +412,7 @@ class ProxyHosts(Paged):
             )
         if self.truncated:
             lines.append(f"(showing {self.returned} of {self.total})")
+        lines.extend(_cut_note(self.unread))
         return "\n".join(lines)
 
 
@@ -402,6 +420,63 @@ _HOST_NAME: Final = re.compile(
     r"(?:[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)(?:\.[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}"
     r"[A-Za-z0-9_])?)*\.?"
 )
+
+
+_OCTET: Final = r"(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[0-9]{1,2})"
+_DASHED_V4: Final = re.compile(rf"(?:ip-)?({_OCTET}(?:-{_OCTET}){{3}})")
+_HEX_RUN: Final = re.compile(
+    r"(?<![A-Za-z0-9_-])(?:0[xX][0-9A-Fa-f]+|[0-9]+)(?:\.(?:0[xX][0-9A-Fa-f]+|[0-9]+)){3}"
+    r"(?![A-Za-z0-9_-])"
+)
+
+
+def address_forms(name: object) -> list[masker.Literal]:
+    """The IP addresses a name writes in a way the shape passes miss, each declared
+    ``Category.ADDRESS``: so ``[REDACTED]`` now, and #333 step 4's setting can show them.
+
+    - four numbers of 0 to 255 joined by dashes, as a label of their own or after ``ip-``
+      (``192-0-2-5.example.com``, ``ip-192-0-2-5``, ``sonarr.192-0-2-5.sslip.io``);
+    - the dashed IPv6 form that sslip.io and nip.io take, as a label of its own or after ``ip-``
+      (``2001-db8--5``: ``-`` for ``:`` and ``--`` for ``::``);
+    - four dotted numbers of which one is written ``0x``, whole (``0xc6.51.100.7``,
+      ``192.0.2.0xff``).
+
+    A name such as ``app-1-2-3``, a date (``2026-12-22``) or ``2026-12-22-10`` is none of these.
+    """
+    if not isinstance(name, str):
+        return []
+    found: list[masker.Literal] = []
+    for label in name.split("."):
+        body = label.removeprefix("ip-")
+        if _DASHED_V4.fullmatch(label):
+            found.append(masker.Literal(label.removeprefix("ip-"), masker.Category.ADDRESS))
+            if label != body:
+                found.append(masker.Literal(label, masker.Category.ADDRESS))
+        elif _dashed_v6(body):
+            found.append(masker.Literal(body, masker.Category.ADDRESS))
+            if label != body:
+                found.append(masker.Literal(label, masker.Category.ADDRESS))
+    for run in _HEX_RUN.finditer(name):
+        if re.search(r"0[xX]", run.group()):
+            found.append(masker.Literal(run.group(), masker.Category.ADDRESS))
+    return found
+
+
+def _dashed_v6(label: str) -> bool:
+    if not label or not re.fullmatch(r"[0-9A-Fa-f]{1,4}(?:-{1,2}[0-9A-Fa-f]{0,4})*", label):
+        return False
+    try:
+        address = ipaddress.IPv6Address(label.replace("--", "::").replace("-", ":"))
+    except ValueError:
+        return False
+    return address.version == 6
+
+
+def _name_forms(names: object) -> list[masker.Literal]:
+    """:func:`address_forms` of each name of a list NPM gave."""
+    if not isinstance(names, list):
+        return []
+    return [lit for name in names[:MAX_NAMES] for lit in address_forms(name)]
 
 
 def _upstream(value: object, scheme: object) -> tuple[str | None, list[masker.Literal]]:
@@ -416,6 +491,8 @@ def _upstream(value: object, scheme: object) -> tuple[str | None, list[masker.Li
       the shape passes do not find (a decimal number, ``0x`` or zero-padded parts) is declared
       ``Category.ADDRESS``, so it is ``[REDACTED]`` now and the address setting of #333 step 4
       can act on it. Brackets and a path after a ``/`` are dropped.
+    - An address written with dashes or ``0x`` inside a name is declared too (see
+      :func:`address_forms`), here and in every domain name of the call.
     - Anything that is neither a host name nor an address (a user name and password in it, which
       NPM's pattern allows, white space, other characters) is not shown. A password in it is
       declared ``Category.CREDENTIAL`` through :func:`url_literals`.
@@ -432,7 +509,7 @@ def _upstream(value: object, scheme: object) -> tuple[str | None, list[masker.Li
     # The shape passes hide the forms they know; any other that is a number is declared.
     if _numeric(bare) and masker.mask(bare, masker.Declared(())) == bare:
         return bare, [masker.Literal(bare, masker.Category.ADDRESS)]
-    return bare, []
+    return bare, address_forms(bare)
 
 
 def _is_address(value: str) -> bool:
@@ -465,6 +542,7 @@ def _hosts(rows: list[Any], tokens: tuple[str, ...], limit: int) -> list[ProxyHo
         shown, more = _upstream(row.get("forward_host"), row.get("forward_scheme"))
         forwards.append(shown)
         found.update(more)
+        found.update(_name_forms(row.get("domain_names")))
     declared = _declare(found)
     hosts: list[ProxyHost] = []
     for row, forward in zip(wanted[:limit], forwards, strict=False):
@@ -518,6 +596,7 @@ async def proxy_hosts(context: ToolContext, arguments: HostsInput) -> ProxyHosts
         total=len(rows),
         returned=len(hosts),
         truncated=len(hosts) < len(rows),
+        unread=_unread(rows),
         hosts=hosts,
     )
 
@@ -535,7 +614,7 @@ class Certificate(ToolItem):
     expired: bool | None
 
 
-class Certificates(Paged):
+class Certificates(NpmPaged):
     items_field = "certificates"
 
     certificates: list[Certificate] = Field(description="The soonest to expire first")
@@ -545,6 +624,7 @@ class Certificates(Paged):
         for c in self.certificates:
             left = "?" if c.days_until_expiry is None else f"{c.days_until_expiry} days"
             lines.append(f"{c.nice_name} ({', '.join(c.domain_names)}): {c.provider}, {left}")
+        lines.extend(_cut_note(self.unread))
         return "\n".join(lines)
 
 
@@ -576,12 +656,15 @@ def _certificate(
 
 
 def _certificates(rows: list[Any], tokens: tuple[str, ...], limit: int, now: datetime) -> list[Any]:
-    declared = _declare(_tokens(tokens))
+    wanted = [r for r in rows[:MAX_ROWS] if isinstance(r, dict)]
+    forms = _tokens(tokens)
+    for row in wanted:
+        forms.update(_name_forms(row.get("domain_names")), address_forms(row.get("nice_name")))
+    declared = _declare(forms)
     found = []
-    for row in rows[:MAX_ROWS]:
+    for row in wanted:
         check_cancelled()
-        if isinstance(row, dict):
-            found.append(_certificate(row, now, declared))
+        found.append(_certificate(row, now, declared))
     found.sort(key=lambda pair: (pair[0] is None, pair[0] or now, pair[1].id or 0))
     return found
 
@@ -593,9 +676,10 @@ async def certificates(context: ToolContext, arguments: PagedInput) -> Certifica
     shown = [c for _, c in found[: arguments.limit]]
     return Certificates(
         instance=instance,
-        total=len(found),
+        total=len(rows),
         returned=len(shown),
-        truncated=len(shown) < len(found),
+        truncated=len(shown) < len(rows),
+        unread=_unread(rows),
         certificates=shown,
     )
 
@@ -614,7 +698,7 @@ class AccessList(ToolItem):
     client_rules: int | None = Field(description="How many allow or deny rules; never their ranges")
 
 
-class AccessLists(Paged):
+class AccessLists(NpmPaged):
     items_field = "access_lists"
 
     access_lists: list[AccessList]
@@ -626,6 +710,7 @@ class AccessLists(Paged):
                 f"{a.name}: {a.auth_users} users, {a.client_rules} client rules, "
                 f"{'any' if a.satisfy_any else 'all'} must pass"
             )
+        lines.extend(_cut_note(self.unread))
         return "\n".join(lines)
 
 
@@ -658,9 +743,10 @@ async def access_lists(context: ToolContext, arguments: PagedInput) -> AccessLis
     shown = found[: arguments.limit]
     return AccessLists(
         instance=instance,
-        total=len(found),
+        total=len(rows),
         returned=len(shown),
-        truncated=len(shown) < len(found),
+        truncated=len(shown) < len(rows),
+        unread=_unread(rows),
         access_lists=shown,
     )
 

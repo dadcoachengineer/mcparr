@@ -746,7 +746,14 @@ async def run_test(
             # The same stored rejections as every tool call (R1): a credential whose login was
             # rejected is not tried again by Test either, until it changes or a retry is confirmed.
             login=login_gate(
-                kind, instance.name, values, db, credential_file, login_locks, retry=retry_login
+                kind,
+                instance.name,
+                values,
+                db,
+                credential_file,
+                login_locks,
+                retry=retry_login,
+                testing=True,
             ),
         )
         probed = await run_probe(kind, client, instance.name)

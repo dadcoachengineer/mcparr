@@ -21,6 +21,7 @@ from mcparr.kinds import KINDS, npm
 from mcparr.kinds.common import InstanceInput, PagedInput
 from mcparr.kinds.npm import NPM, REQUESTS, HostsInput, ProxyHost, probe
 from mcparr.outbound.client import (
+    LoginConfiguration,
     LoginPaused,
     LoginWithheld,
     ServiceClient,
@@ -549,6 +550,21 @@ async def test_a_401_is_a_rejection_whatever_its_body(body: bytes) -> None:
     assert all(isinstance(later, LoginWithheld) for later in raised[1:])
 
 
+async def test_a_second_factor_answer_is_a_configuration_error_a_pause_and_no_rejection() -> None:
+    challenge = {"requires_2fa": True, "challenge_token": "fake-challenge.fake-body.fake-sig"}
+    ctx = context("npm_status", answers(**{LOGIN: lambda _: reply(challenge)}))
+    with pytest.raises(LoginConfiguration) as raised:
+        await tool(NPM, "npm_status").run(ctx, InstanceInput())
+    assert "two-factor" in str(raised.value)
+    assert "login rejected" not in str(raised.value)
+    assert "fake-challenge" not in str(raised.value)
+    assert not ctx.rejected
+    for _ in range(2):
+        with pytest.raises(LoginPaused):
+            await tool(NPM, "npm_status").run(ctx, InstanceInput())
+    assert paths(ctx.sent) == [LOGIN]
+
+
 async def test_a_400_with_npms_own_text_says_it_was_rejected() -> None:
     ctx, raised = await refused(reply(WRONG, 400))
     assert ctx.rejected
@@ -627,15 +643,18 @@ async def test_a_login_that_fails_without_a_refusal_is_not_sent_again_for_a_minu
     assert paths(ctx.sent) == [LOGIN, LOGIN]
 
 
-async def test_a_login_that_times_out_or_cannot_connect_is_not_paused() -> None:
+async def test_a_login_that_cannot_connect_is_paused_too() -> None:
     def down(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused", request=request)
 
     ctx = context("npm_status", answers(**{LOGIN: down}))
+    with pytest.raises(ServiceError, match="unreachable"):
+        await tool(NPM, "npm_status").run(ctx, InstanceInput())
     for _ in range(2):
-        with pytest.raises(ServiceError, match="unreachable"):
+        with pytest.raises(LoginPaused):
             await tool(NPM, "npm_status").run(ctx, InstanceInput())
-    assert paths(ctx.sent) == [LOGIN, LOGIN]
+    assert paths(ctx.sent) == [LOGIN]
+    assert not ctx.rejected
 
 
 async def test_a_read_the_token_does_not_pass_forgets_the_session_and_is_not_sent_again() -> None:
@@ -1080,7 +1099,6 @@ async def test_a_search_is_sent_as_one_query_value() -> None:
         {"search": ""},
         {"search": "a" * 101},
         {"search": "50%"},
-        {"search": "a_b"},
         {"search": "a\nb"},
         {"search": "a\\b"},
         {"limit": 0},
@@ -1120,6 +1138,95 @@ async def test_at_most_two_thousand_rows_are_read() -> None:
     )
     data = output.model_dump(mode="json")
     assert (data["total"], data["returned"], data["truncated"]) == (2_100, 500, True)
+
+
+async def test_a_list_past_the_rows_read_says_how_many_were_not() -> None:
+    rows = [host(i, [f"h{i}.example.com"]) for i in range(1, 2_101)]
+    output, _ = await call(
+        NPM, "npm_proxy_hosts", answers(**{HOSTS: rows}), credentials=CREDENTIALS
+    )
+    assert output.model_dump()["unread"] == 100
+    assert output.text().splitlines()[-1] == "(NPM has 100 more rows than the 2,000 read)"
+    certs = [
+        {"id": i, "nice_name": f"c{i}", "expires_on": "2027-01-01T00:00:00Z"} for i in range(2_050)
+    ]
+    lists = [{"id": i, "name": f"l{i}", "items": [], "clients": []} for i in range(2_001)]
+    for name, route, answer, unread in (
+        ("npm_certificates", CERTS, certs, 50),
+        ("npm_access_lists", LISTS, lists, 1),
+    ):
+        output, _ = await call(
+            NPM, name, answers(**{route: answer}), arguments={"limit": 5}, credentials=CREDENTIALS
+        )
+        data = output.model_dump()
+        assert (data["total"], data["unread"], data["truncated"]) == (len(answer), unread, True)
+        assert output.text().splitlines()[-1].startswith("(NPM has")
+    small, _ = await call(NPM, "npm_proxy_hosts", answers(), credentials=CREDENTIALS)
+    assert small.model_dump()["unread"] == 0
+    assert "more rows" not in small.text()
+
+
+async def test_a_search_may_hold_an_underscore() -> None:
+    _, ctx = await call(
+        NPM,
+        "npm_proxy_hosts",
+        answers(),
+        arguments={"search": "my_host"},
+        credentials=CREDENTIALS,
+    )
+    assert dict(ctx.sent[1].url.params) == {"query": "my_host"}
+
+
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [
+        ("192-0-2-5.example.com", "[REDACTED].example.com"),
+        ("ip-192-0-2-5", "[REDACTED]"),
+        ("ip-192-0-2-5.example.com", "[REDACTED].example.com"),
+        ("sonarr.192-0-2-5.sslip.io", "sonarr.[REDACTED].sslip.io"),
+        ("1-2-3-4.nip.io", "[REDACTED].nip.io"),
+        ("2001-db8--5.sslip.io", "[REDACTED].sslip.io"),
+        ("ip-2001-db8--5", "[REDACTED]"),
+        ("0xc6.51.100.7.example", "[REDACTED].example"),
+        ("192.0.2.0xff", "[REDACTED]"),
+        ("app-1-2-3", "app-1-2-3"),
+        ("app-1-2-3-4", "app-1-2-3-4"),
+        ("2026-12-22", "2026-12-22"),
+        ("2026-12-22-10", "2026-12-22-10"),
+        ("256-0-2-5.example.com", "256-0-2-5.example.com"),
+        ("xn--abc.example.com", "xn--abc.example.com"),
+        ("dead-beef.example.com", "dead-beef.example.com"),
+        ("sonarr", "sonarr"),
+    ],
+)
+async def test_an_address_written_with_dashes_or_0x_is_masked_in_a_name_and_an_upstream(
+    name: str, shown: str
+) -> None:
+    rows = [host(1, [name], forward_host=name)]
+    output, _ = await call(
+        NPM, "npm_proxy_hosts", answers(**{HOSTS: rows}), credentials=CREDENTIALS
+    )
+    [row] = output.model_dump(mode="json")["hosts"]
+    assert row["domain_names"] == [fenced("proxy_host.domain", shown)]
+    assert row["forward_host"] == fenced("proxy_host.forward_host", shown)
+    certs = [{"id": 1, "nice_name": name, "domain_names": [name], "expires_on": ENDS}]
+    output, _ = await call(
+        NPM, "npm_certificates", answers(**{CERTS: certs}), credentials=CREDENTIALS
+    )
+    [cert] = output.model_dump(mode="json")["certificates"]
+    assert cert["domain_names"] == [fenced("certificate.domain", shown)]
+    assert cert["nice_name"] == fenced("certificate.nice_name", shown)
+
+
+def test_the_dashed_forms_are_declared_as_addresses_for_the_setting() -> None:
+    assert npm.address_forms("sonarr.192-0-2-5.sslip.io") == [
+        masker.Literal("192-0-2-5", masker.Category.ADDRESS)
+    ]
+    assert masker.Literal("0xc6.51.100.7", masker.Category.ADDRESS) in npm.address_forms(
+        "0xc6.51.100.7.example"
+    )
+    assert npm.address_forms("app-1-2-3") == []
+    assert npm.address_forms(5) == []
 
 
 async def test_odd_values_are_left_out_and_odd_rows_skipped() -> None:
