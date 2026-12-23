@@ -562,6 +562,19 @@ _WORD_BEFORE: Final = r"(?<![^\W_])"
 _WORD_AFTER: Final = r"(?![^\W_])"
 
 
+def _punctuated(value: str) -> bool:
+    """Whether ``value`` begins and ends in a character that is no letter, digit or "_", with a
+    letter or a digit between (so a run of punctuation alone is still read as a word)."""
+    return (
+        len(value) >= 3
+        and not value[0].isalnum()
+        and value[0] != "_"
+        and not value[-1].isalnum()
+        and value[-1] != "_"
+        and any(c.isalnum() for c in value)
+    )
+
+
 def _alternatives(forms: Collection[str], key: Callable[[str], str], end: str) -> str:
     """A pattern that matches each of ``forms``, the longest at each place, then ``end``: built
     as a trie, so a search tries each character once at each place, not once for each form
@@ -638,6 +651,9 @@ class _Group:
         anywhere = size >= WHOLE_WORD_BELOW or (
             self.category in LOCKED and size >= CREDENTIAL_ANYWHERE_FROM
         )
+        # A value that begins and ends in punctuation (``"a"``) needs no word boundary: nothing
+        # of it can be a part of a longer word, so it is found glued to a letter as well.
+        anywhere = anywhere or _punctuated(value)
         forms = set(written_forms(value))
         if not self.exact:
             if bare:

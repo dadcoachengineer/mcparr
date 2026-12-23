@@ -292,6 +292,66 @@ def test_a_run_beside_a_credential_is_not_one_value_and_stays_hidden() -> None:
     assert "tokn" not in got
 
 
+@pytest.mark.parametrize(
+    "beside",
+    [
+        "amy%2540example.com",  # read once, an email written percent-encoded
+        "amy&#64;example.com",
+        "amy&#x40;example.com",
+        "amy&commat;example.com",
+    ],
+)
+def test_a_run_beside_an_email_written_encoded_stays_hidden(beside: str) -> None:
+    """The word is read as written, percent-decoded and with its HTML references read, as the
+    redactor reads an email: a run is not written back beside one that the default did not see."""
+    for line in (f"192.0.2.1{beside}", f"{beside}192.0.2.1", f"x{beside}:192.0.2.1"):
+        got = masked(line, policy(V.ADDRESS)) or ""
+        assert "192.0.2.1" not in got, (line, got)
+    # with a space between, the address is a word of its own and is written back
+    assert masked(f"192.0.2.1 {beside}", policy(V.ADDRESS)) == f"192.0.2.1 {beside}"
+
+
+def _cost(line: str, held: HeldSecrets) -> float:
+    import time
+
+    everything = policy(V.ADDRESS, V.EMAIL, V.USER_NAME, V.IRC_NICK)
+    best = float("inf")
+    for _ in range(3):
+        start = time.process_time()
+        masked(line, everything, held)
+        best = min(best, time.process_time() - start)
+    return best
+
+
+GROWTH = {
+    "runs in one word": lambda n: ",".join(f"192.0.2.{i % 250 + 1}" for i in range(n)),
+    "runs with spaces": lambda n: " ".join(f"192.0.2.{i % 250 + 1}" for i in range(n)),
+    "many words": lambda n: " ".join(f"word{i} jsmith bob@example.com" for i in range(n)),
+    "one long word": lambda n: "x" * (n * 60) + "192.0.2.9" + "y" * (n * 60),
+    "emails in one word": lambda n: ",".join(f"a{i}@example.com" for i in range(n)),
+}
+
+
+@pytest.mark.parametrize("kind", sorted(GROWTH))
+def test_the_work_grows_with_the_text_not_with_the_runs_in_it(kind: str) -> None:
+    """Four times the text costs about four times the work (quadratic work would cost sixteen):
+    the bar is eight, and a word of a megabyte is read in seconds."""
+    held = HeldSecrets(["hunter2x!"], user_names=["jsmith"])
+    small, large = _cost(GROWTH[kind](2_000), held), _cost(GROWTH[kind](8_000), held)
+    assert large < 8 * max(small, 0.01), (small, large)
+    assert large < 5
+
+
+@pytest.mark.parametrize("name", ['"a"', "-bob-", "(me)", "[x1]"])
+def test_a_declared_name_in_punctuation_is_found_glued_to_a_letter(name: str) -> None:
+    declared = Declared(literals=(Literal(name, Category.DISPLAY_NAME),))
+    for line in (f"say {name} now", f"x{name}y", f"{name}y", f"x{name}"):
+        assert name not in (mask(line, declared) or ""), line
+    # a word that only looks like one is still read as a word
+    plain = Declared(literals=(Literal("bob", Category.DISPLAY_NAME),))
+    assert mask("bobby and -bob-", plain) == "bobby and -[REDACTED]-"
+
+
 def test_a_layout_that_cannot_be_read_leaves_the_default_answer() -> None:
     line = "x \u200b192.0.2.1 y"  # an invisible character: coordinates differ, nothing is restored
     assert masked(line, policy(V.ADDRESS)) == masked(line, policy())
@@ -329,8 +389,27 @@ PATHS = (
     ("at file:///mnt/x ok", "at [REDACTED] ok"),
     ("at %2Fmnt%2Fmedia ok", "at [REDACTED] ok"),
     ("a /tv and /movies roots", "a [REDACTED] and [REDACTED] roots"),
+    # a comma, a semicolon, a brace, a bracket, an apostrophe and a space in a directory's name
+    ("/data/tv/Show, The/x.mkv failed", "[REDACTED] failed"),
+    ("/data/tv/Show; The/x.mkv failed", "[REDACTED] failed"),
+    ("/movies/{imdb-tt1} Film/x.mkv ok", "[REDACTED] ok"),
+    ("/tv/Show [2020] Name/x.mkv ok", "[REDACTED] ok"),
+    ("/tv/It's Time/x.mkv ok", "[REDACTED] ok"),
+    ("/tv/It's Time ok", "[REDACTED] ok"),
+    ("/tv/Show (2020) is gone", "[REDACTED] is gone"),
+    # a Windows path written for JSON, with each backslash doubled
+    ("C:\\\\Media\\\\TV\\\\x.mkv ok", "[REDACTED] ok"),
+    ("\\\\\\\\nas\\\\share\\\\x ok", "[REDACTED] ok"),
+    # what a word of its own closes is not the path's
+    ("see (/tv) and [/movies] and {/x}", "see ([REDACTED]) and [[REDACTED]] and {[REDACTED]}"),
+    ("Roots: /tv, /movies.", "Roots: [REDACTED], [REDACTED]."),
+    ("path:/data/x", "path:[REDACTED]"),
+    ("opened '/tv/It's Time/x.mkv' ok", "opened '[REDACTED]' ok"),
+    ('{"path":"C:\\\\Media\\\\x"}', '{"path":"[REDACTED]"}'),
 )
 KEPT = (
+    "GET /api/v3/system/status",
+    "POST /api/v1/command and DELETE /queue/5",
     "GET http://host.example.net/api/v3/queue",
     "a fraction 3/4 and a date 2026/12/22 and 192.0.2.0/24",
     "a lone / and and/or and ~ and C:",

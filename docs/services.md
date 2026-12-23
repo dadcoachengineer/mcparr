@@ -123,8 +123,12 @@ percent-encoded (`%2Fmnt%2Fmedia`). One that a quote or a backtick opens is mask
 that closes it. An unquoted one is masked on through spaces for as long as what follows is still a
 path: each following word with a slash or a backslash in it (up to 12 words on), then its file name
 through the word that has an extension (up to 6 words on) or, with none, through the words that begin
-with a capital or a digit. It ends before a quote, an angle bracket or a pipe, and before another
-path or a URL. Where in doubt it masks more. Still shown:
+with a capital or a digit. A name may hold a comma, a semicolon, an apostrophe, a bracket or a brace
+(`/data/tv/Show, The/x.mkv`, `/movies/{imdb-tt1} Film/x.mkv`), and a Windows path written for JSON,
+with each backslash doubled, is found. A closing bracket that has no opener in the path is not its
+own (`(/tv)`). It ends before a double quote, a backtick, an angle bracket or a pipe, and before
+another path or a URL. A route after an HTTP verb (`GET /api/v3/system/status`) is not a path.
+Where in doubt it masks more. Still shown:
 
 - a relative path (`media/tv/x`), and a path glued to the end of a word or of a masked value
   (`host/data/x` reads as a URL path or a relative path);
@@ -132,7 +136,7 @@ path or a URL. Where in doubt it masks more. Still shown:
 - the words of a directory's last name that begin in lower case, where the name has no extension
   (`/tv/the lord of the rings`: only `/tv/the` is found), and anything after a path that is cut by
   the 12 and 6 word limits;
-- a path with a name that holds a quote, an angle bracket or a pipe.
+- the part of a path after a double quote, a backtick, an angle bracket or a pipe in a name.
 
 A setting reaches the results and errors of the service's own tools. `stack_find` and
 `stack_health` read several services and follow no service's setting: they mask as the defaults do,
