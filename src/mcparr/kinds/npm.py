@@ -49,7 +49,9 @@ The reads (every list has no paging: NPM ignores ``limit`` and ``offset``, so MC
 - ``GET /api/nginx/certificates`` (``routes/nginx/certificates.js`` 32-57,
   ``internal/certificate.js`` 655-684) for ``npm_certificates``. NPM removes
   ``meta.certificate_key`` and ``meta.dns_provider_credentials`` from it (182-184); MCParr reads
-  neither ``meta`` nor anything else it does not return.
+  neither ``meta`` nor anything else it does not return. ``expires_on`` is written with no time
+  zone, in the local time of NPM's process (362, 857, 1201). MCParr can't know that zone, and reads
+  a time without one as UTC, so for an NPM that runs in another it is off by that zone's hours.
 - ``GET /api/nginx/access-lists`` with ``expand=items,clients`` (``routes/nginx/access_lists.js``
   30-55, ``internal/access-list.js`` 384-422) for ``npm_access_lists``: only to count the entries.
   An item's ``password`` is blanked by NPM, but its ``hint`` is the password's first character
@@ -77,7 +79,7 @@ import ipaddress
 import json
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
 from typing import Any, Final, Literal
 
@@ -107,6 +109,7 @@ from mcparr.outbound.client import Response, ServiceClient, ServiceError
 from mcparr.outbound.login import LoginForm, LoginUnusable, Session
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety import masker
+from mcparr.safety.fence import one_line, strip_invisible
 from mcparr.safety.urls import url_literals
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
 
@@ -189,8 +192,9 @@ def _session(response: Response) -> Session | None:
 # What NPM's error answer says for a wrong login (``internal/token.js`` 9 and 51 at v2.17.1; the
 # same text at v2.12.6 and v2.13.0 to v2.14.0, and at v2.9.22 ``Invalid password`` or ``No relevant
 # user found``): ``{"error": {"code": 400, "message": "Invalid email or password", ...}}``. A 400 is
-# also a validation error and nginx's "plain HTTP request was sent to HTTPS port", and a 401 can
-# come from a proxy in front: those say something else, and are an error with a pause, no rejection.
+# also a validation error and nginx's "plain HTTP request was sent to HTTPS port": those say
+# something else, and are an error with a pause, no rejection. A 401 is a rejection whatever it
+# says, one of a proxy in front too: NPM before v2.13.0 answers a wrong login with it.
 _WRONG_LOGIN: Final = frozenset(
     {"Invalid email or password", "Invalid password", "No relevant user found"}
 )
@@ -422,8 +426,25 @@ _HOST_NAME: Final = re.compile(
 )
 
 
-_OCTET: Final = r"(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[0-9]{1,2})"
-_DASHED_V4: Final = re.compile(rf"(?:ip-)?({_OCTET}(?:-{_OCTET}){{3}})")
+# Runs of numbers joined by dashes or underscores, wherever they stand, a word's last digits too
+# (``ec2-192-0-2-5``, ``static192-0-2-5``). Neither pattern can read a character twice, so a long
+# name costs time in proportion to its length.
+_NUMBERS: Final = re.compile(r"(?<![0-9])[0-9]++(?:[-_][0-9]++){3,}+")
+_NUMBER: Final = re.compile(r"[0-9]+")
+# A date before other numbers (``2026-12-22-10-30``) is no part of an address.
+_DATE: Final = re.compile(
+    r"(?:19|20)[0-9]{2}[-_](?:0?[1-9]|1[0-2])[-_](?:0?[1-9]|[12][0-9]|3[01])(?![0-9])"
+)
+# IPv6 with ``-`` for ``:`` and ``--`` for ``::``, as sslip.io and nip.io take it, also after a
+# word (``host2001-db8--5``).
+_HEX_GROUPS: Final = re.compile(
+    r"(?:(?<![0-9A-Za-z])|(?<=[G-Zg-z])(?=[0-9]))"
+    r"(?:[0-9A-Fa-f]{1,4}--?){1,}+(?:[0-9A-Fa-f]{1,4}(?![0-9A-Za-z]))?+"
+)
+# The eight hexadecimal digits that nip.io takes for an IPv4 address (``app-c0000205.nip.io``).
+_HEX_LABEL: Final = re.compile(
+    r"(?<![0-9A-Za-z])[0-9A-Fa-f]{8}(?=\.(?:nip|sslip)\.io)", re.IGNORECASE
+)
 _HEX_RUN: Final = re.compile(
     r"(?<![A-Za-z0-9_-])(?:0[xX][0-9A-Fa-f]+|[0-9]+)(?:\.(?:0[xX][0-9A-Fa-f]+|[0-9]+)){3}"
     r"(?![A-Za-z0-9_-])"
@@ -434,42 +455,57 @@ def address_forms(name: object) -> list[masker.Literal]:
     """The IP addresses a name writes in a way the shape passes miss, each declared
     ``Category.ADDRESS``: so ``[REDACTED]`` now, and #333 step 4's setting can show them.
 
-    - four numbers of 0 to 255 joined by dashes, as a label of their own or after ``ip-``
-      (``192-0-2-5.example.com``, ``ip-192-0-2-5``, ``sonarr.192-0-2-5.sslip.io``);
-    - the dashed IPv6 form that sslip.io and nip.io take, as a label of its own or after ``ip-``
-      (``2001-db8--5``: ``-`` for ``:`` and ``--`` for ``::``);
-    - four dotted numbers of which one is written ``0x``, whole (``0xc6.51.100.7``,
+    - Four numbers of 0 to 255 joined by dashes or underscores, whatever stands before or after
+      them (``192-0-2-5.example.com``, ``ec2-192-0-2-5.compute.example``). In a run of more
+      numbers, all that can be part of one.
+    - The dashed IPv6 form that sslip.io and nip.io take (``2001-db8--5``): groups of up to four
+      hexadecimal digits with a ``--`` among them, or eight groups or more.
+    - Eight hexadecimal digits before ``.nip.io`` or ``.sslip.io``.
+    - Four dotted numbers of which one is written ``0x``, whole (``0xc6.51.100.7``,
       ``192.0.2.0xff``).
 
-    A name such as ``app-1-2-3``, a date (``2026-12-22``) or ``2026-12-22-10`` is none of these.
+    An ``ip-`` before one goes with it. A date (``2026-12-22-10-30``) and three numbers
+    (``app-1-2-3``) are none of these. Four small numbers that are a version (``app-1-2-3-4``) can't
+    be told from an address, and are hidden.
     """
     if not isinstance(name, str):
         return []
-    found: list[masker.Literal] = []
-    for label in name.split("."):
-        body = label.removeprefix("ip-")
-        if _DASHED_V4.fullmatch(label):
-            found.append(masker.Literal(label.removeprefix("ip-"), masker.Category.ADDRESS))
-            if label != body:
-                found.append(masker.Literal(label, masker.Category.ADDRESS))
-        elif _dashed_v6(body):
-            found.append(masker.Literal(body, masker.Category.ADDRESS))
-            if label != body:
-                found.append(masker.Literal(label, masker.Category.ADDRESS))
-    for run in _HEX_RUN.finditer(name):
-        if re.search(r"0[xX]", run.group()):
-            found.append(masker.Literal(run.group(), masker.Category.ADDRESS))
-    return found
+    # As the text that is shown will have them: no invisible character between two digits.
+    name = strip_invisible(one_line(name))
+    spans = [*_dashed_v4(name), *_dashed_v6(name)]
+    spans += [found.span() for found in _HEX_LABEL.finditer(name)]
+    spans += [f.span() for f in _HEX_RUN.finditer(name) if "0x" in f.group().lower()]
+    found: set[str] = set()
+    for start, end in spans:
+        found.add(name[start:end])
+        if name[max(0, start - 3) : start].lower() == "ip-":
+            found.add(name[start - 3 : end])
+    return [masker.Literal(value, masker.Category.ADDRESS) for value in sorted(found)]
 
 
-def _dashed_v6(label: str) -> bool:
-    if not label or not re.fullmatch(r"[0-9A-Fa-f]{1,4}(?:-{1,2}[0-9A-Fa-f]{0,4})*", label):
-        return False
-    try:
-        address = ipaddress.IPv6Address(label.replace("--", "::").replace("-", ":"))
-    except ValueError:
-        return False
-    return address.version == 6
+def _dashed_v4(name: str) -> Iterator[tuple[int, int]]:
+    for run in _NUMBERS.finditer(name):
+        date = _DATE.match(name, run.start(), run.end())
+        numbers = list(_NUMBER.finditer(name, date.end() if date else run.start(), run.end()))
+        fits = [len(n.group()) <= 3 and int(n.group()) <= 255 for n in numbers]
+        start: int | None = None
+        for i in range(len(numbers) - 3):
+            if all(fits[i : i + 4]):
+                start = i if start is None else start
+                if not (i + 4 < len(numbers) and fits[i + 4]):
+                    yield numbers[start].start(), numbers[i + 3].end()
+                    start = None
+
+
+def _dashed_v6(name: str) -> Iterator[tuple[int, int]]:
+    for run in _HEX_GROUPS.finditer(name):
+        written = run.group()
+        groups = len(written.replace("--", "-").strip("-").split("-"))
+        if groups >= 2 and ("--" in written or groups >= 8):
+            yield (
+                run.start(),
+                run.end() if written.endswith("--") else run.start() + len(written.rstrip("-")),
+            )
 
 
 def _name_forms(names: object) -> list[masker.Literal]:
@@ -727,7 +763,11 @@ def _access_list(row: dict[str, Any], declared: masker.Declared) -> AccessList:
 
 
 def _access_lists(rows: list[Any], tokens: tuple[str, ...]) -> list[AccessList]:
-    declared = _declare(_tokens(tokens))
+    forms = _tokens(tokens)
+    for row in rows[:MAX_ROWS]:
+        if isinstance(row, dict):
+            forms.update(address_forms(row.get("name")))
+    declared = _declare(forms)
     found = []
     for row in rows[:MAX_ROWS]:
         check_cancelled()
@@ -786,7 +826,8 @@ TOOLS: Final = (
         title="Nginx Proxy Manager certificates",
         description=(
             "Certificates, the soonest to expire first: id, name, domain names, provider "
-            "(letsencrypt or other), expiry time and days until it. Never a certificate, a key "
+            "(letsencrypt or other), expiry time and days until it. The time can be hours off if "
+            "NPM runs in a time zone other than UTC. Never a certificate, a key "
             "or a DNS provider's credentials. Join its id to a proxy host's certificate id from "
             "npm_proxy_hosts."
         ),
