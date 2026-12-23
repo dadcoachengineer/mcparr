@@ -33,7 +33,7 @@ import pytest
 import mcparr.kinds
 from mcparr.kinds import common
 from mcparr.safety import masker
-from mcparr.safety.fence import fence, one_line
+from mcparr.safety.fence import TRUNCATION_MARKER, fence, one_line
 from mcparr.safety.masker import (
     MARKERS,
     READ_AS_FAR_AS,
@@ -140,9 +140,15 @@ def test_a_cut_never_splits_a_marker() -> None:
         for limit in range(1, len(full) + 2):
             cut = mask_text(value, lines=True, max_length=limit)
             assert cut is not None
-            assert len(cut) <= limit
-            assert full.startswith(cut)
-            assert not any(start < len(cut) < end for start, end in spans), (limit, cut)
+            if limit >= len(full):
+                assert cut == full
+                continue
+            # A cut text ends with the notice a fence puts, as `text` does.
+            assert cut.endswith(TRUNCATION_MARKER)
+            kept = cut.removesuffix(TRUNCATION_MARKER)
+            assert len(kept) <= limit
+            assert full.startswith(kept)
+            assert not any(start < len(kept) < end for start, end in spans), (limit, cut)
 
 
 # --- the window ---

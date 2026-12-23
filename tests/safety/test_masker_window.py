@@ -4,7 +4,8 @@ The argument is at ``mcparr.safety.masker.READ_AS_FAR_AS``. The generator below 
 value of 4 to 200 characters (letters whose case changes their length, punctuation, spaces), each
 character written as itself or in one family of forms (percent in UTF-8 or Latin-1, JSON string
 escapes, HTML references with up to 16 digits), in the original, upper or lower case, with
-invisible characters between and inside the forms in any number up to 250. The text is filler
+invisible characters between and inside the forms, of every kind the masker looks through, in any
+number up to 250 (7,000 of U+FE0F for the shortest values). The text is filler
 that shrinks (the value in its forms, which are marks) or does not (digits), then the value
 across the end of what is read or the redactor's cut, then more filler.
 
@@ -27,14 +28,27 @@ import pytest
 
 from mcparr.safety import masker
 from mcparr.safety import redact as redactor
-from mcparr.safety.fence import strip_invisible
 from mcparr.safety.masker import mask_text
 from mcparr.safety.redact import HeldSecrets, holding
 
 _SPECIAL = "ßΐŉǰﬁİǅῼᾳΰﬃﬗ"  # a case change makes each several characters
 _PLAIN = "éñλЖøΩжç"
 _PUNCTUATION = "!#$%*+=?~^ ;,:"
-_INVISIBLE = ["\u200b", "\u200c", "\u200d", "\u00ad", "\u2060", "\ufeff", "\u180b", "\U000e0100"]
+# Every character the masker looks through, by its own definition (``masker.ignorable``), less the
+# line breaks one_line makes spaces. Some are drawn at random, and these always: the two a fence
+# keeps (U+FE0E, U+FE0F), a zero-width space and a soft hyphen.
+_LOOKED_THROUGH = [
+    chr(c)
+    for c in range(0x110000)
+    if not 0xD800 <= c < 0xE000 and masker.ignorable(chr(c)) and not chr(c).isspace()
+]
+_COMMON = ["\ufe0e", "\ufe0f", "\ufe0f", "\u200b", "\u00ad"]
+
+
+def _invisible(rng: random.Random) -> str:
+    return rng.choice(_COMMON) if rng.random() < 0.6 else rng.choice(_LOOKED_THROUGH)
+
+
 _SCALE = int(os.environ.get("MCPARR_WINDOW_SCALE", "4"))
 _WINDOW = 262_144 // _SCALE
 _CUT = 65_536 // _SCALE
@@ -63,15 +77,17 @@ def _written(rng: random.Random, value: str) -> str:
     family = rng.choice(["raw", "pct8", "pctL", "json", "ref", "ref"])
     value = rng.choice([value, value.upper(), value.lower()])
     many = rng.random() < 0.15
+    huge = len(value) <= 12 and rng.random() < 0.08
     parts: list[str] = []
     for char in value:
         part = _form(rng, char, family) if rng.random() < 0.8 else char
         if rng.random() < 0.3:
             at = rng.randint(0, len(part))
-            part = part[:at] + rng.choice(_INVISIBLE) * rng.randint(0, 3) + part[at:]
+            part = part[:at] + _invisible(rng) * rng.randint(0, 3) + part[at:]
         parts.append(part)
         if rng.random() < (0.5 if many else 0.1):
-            parts.append(rng.choice(_INVISIBLE) * rng.randint(1, 250 if many else 3))
+            run = 7000 if huge else 250 if many else 3
+            parts.append(("\ufe0f" if huge else _invisible(rng)) * rng.randint(1, run))
     return "".join(parts)
 
 
@@ -104,7 +120,7 @@ _ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
 def _decoded(text: str) -> str:
     """``text`` as an app would read it, in each form: invisible characters gone, references,
     percent escapes (as UTF-8, else Latin-1) and JSON escapes decoded, in lower case."""
-    text = strip_invisible(text)
+    text = "".join(c for c in text if not masker.ignorable(c))
     text = html.unescape(text)
     text = _ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), text)
     try:

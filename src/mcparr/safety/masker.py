@@ -85,9 +85,17 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 from enum import StrEnum
+from itertools import accumulate
 from typing import Final, NamedTuple
 
-from mcparr.safety.fence import _cut, one_line, removes, strip_invisible, strip_invisible_map
+from mcparr.safety.fence import (
+    TRUNCATION_MARKER,
+    _cut,
+    one_line,
+    removes,
+    strip_invisible,
+    strip_invisible_map,
+)
 from mcparr.safety.redact import (
     DEFAULT_MAX_LENGTH,
     HELD_MARK,
@@ -230,7 +238,7 @@ class _View:
     ``under`` it (None for the text itself). The view's text is made at C speed where it can be;
     its edits are found only as far as a value is found in it, to map that value back."""
 
-    __slots__ = ("_more", "_pieces", "_shifts", "_starts", "text", "under")
+    __slots__ = ("_ends", "_more", "_pieces", "_shifts", "_starts", "text", "under")
 
     def __init__(
         self, text: str, under: _View | None = None, edits: Iterator[_Edit] | None = None
@@ -241,6 +249,9 @@ class _View:
         self._starts: list[int] = []
         self._shifts: list[int] = []
         self._pieces: list[tuple[tuple[int, int, int], ...]] = []
+        # For each edit, where each of its pieces ends in the view: found once, so that the piece
+        # a character is in is found by bisection, whatever the length of the run of escapes.
+        self._ends: list[list[int]] = []
 
     def _first_and_last(self, at: int) -> tuple[int, int]:
         """Where the span the character at ``at`` stands for starts, and its last character."""
@@ -253,14 +264,16 @@ class _View:
             self._starts.append(start)
             self._shifts.append(shift)
             self._pieces.append(pieces)
+            self._ends.append(
+                list(accumulate((count for count, _, _ in pieces), initial=start))[1:]
+            )
         edit_at = bisect_right(self._starts, at) - 1
         if edit_at < 0:
             return at, at
-        here = self._starts[edit_at]
-        for count, start, end in self._pieces[edit_at]:
-            here += count
-            if at < here:
-                return start, end - 1
+        piece = bisect_right(self._ends[edit_at], at)
+        if piece < len(self._pieces[edit_at]):
+            _, start, end = self._pieces[edit_at][piece]
+            return start, end - 1
         return at + self._shifts[edit_at], at + self._shifts[edit_at]
 
     def span(self, start: int, end: int) -> tuple[int, int]:
@@ -1092,17 +1105,18 @@ _NOTHING_HELD: Final = Masker(Declared())
 # characters a fence removes are gone.
 #
 # Why no held value can show for having read less, whatever its form:
-# 1. The text shown is the first DEFAULT_MAX_LENGTH characters of the text marked and stripped
-#    (``shown`` below). Nothing is shown past that cut, and a value is a mark by then.
+# 1. The text shown is the first DEFAULT_MAX_LENGTH characters of the text marked and stripped.
+#    Nothing is shown past that cut, and a value is a mark by then.
 # 2. A value the end of what was read cuts in two (its front is read, its back is not) is left
 #    unmarked there, and only there: every other value found in the part read is also found in the
 #    whole text, as the same marks. The front is no longer than the longest form of the value that
-#    the masker reads, once the characters it takes out are gone (``_split_value``).
+#    the masker reads, once the characters it looks through are gone (``_split_value``).
 # 3. So the first DEFAULT_MAX_LENGTH characters of the part read are the first of the whole text,
 #    unless the part read has fewer than DEFAULT_MAX_LENGTH + that many characters once marked and
-#    stripped. Then the whole text is read: what is shown is what it is today, and the work is the
-#    work of the whole text, which a hostile text can make as long as one read to its end (a 16 MiB
-#    text of zero-width spaces: about 3 s; see #352).
+#    stripped of the characters the masker looks through (``_visible_length``, the one definition
+#    the search is made with: the redactor keeps U+FE0E and U+FE0F, so it counts at least as
+#    many). Then the whole text is read: what is shown is what it is today, and the work is the
+#    work of the whole text, linear in its length (a 16 MiB text: see the PR).
 READ_AS_FAR_AS: Final = 262_144
 # The most characters one character of a value can take in the forms the masker reads: a
 # reference (``&#x`` or ``&#``, the digits, ``;``, or ``&``, a name, ``;``), a percent escape of
@@ -1111,6 +1125,16 @@ READ_AS_FAR_AS: Final = 262_144
 _LONGEST_FORM_OF_A_CHARACTER: Final = max(
     len("&#x") + _REFERENCE_DIGITS + len(";"), 1 + _REFERENCE_NAME + len(";"), 4 * 3, 2 * 6
 )
+
+
+def _visible_length(text: str) -> int:
+    """The characters of ``text`` the masker reads as there: those it reads as not there (the
+    default-ignorable ones, U+FE0E and U+FE0F among them, and those a fence removes) are not
+    counted, by the same definition (:func:`ignorable`) the search is made with. The redactor
+    counts the two the fence keeps, so it has at least this many: a value that starts after this
+    many starts after its cut."""
+    stripped = _without(_View(text), ignorable)
+    return len(text if stripped is None else stripped.text)
 
 
 def _split_value(held: HeldSecrets | None) -> int:
@@ -1165,13 +1189,12 @@ def mask_text(value: str, *, lines: bool = False, max_length: int | None = None)
         window = value[:READ_AS_FAR_AS]
         line = window if lines else one_line(window)
         marks = marked(line, masker.spans(line), HELD_MARK)
-        shown = len(strip_invisible(marks))
-        if shown > DEFAULT_MAX_LENGTH + _split_value(held):
+        if _visible_length(marks) > DEFAULT_MAX_LENGTH + _split_value(held):
             text = window
     masked = _mask(text if lines else one_line(text), masker, held)
     if masked is None or max_length is None or len(masked) <= max_length:
         return masked
-    return masked[: _cut(masked, max_length, MARKERS)]
+    return masked[: _cut(masked, max_length, MARKERS)] + TRUNCATION_MARKER
 
 
 def _same_marks(held: HeldSecrets, line: str, marks: str) -> bool:
