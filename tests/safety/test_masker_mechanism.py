@@ -253,6 +253,27 @@ def test_a_held_credential_is_masked_in_the_encodings_the_owner_pinned(
     assert common.unfenced(shown).replace("&lt;", "<").replace("&gt;", ">") == expected
 
 
+def test_a_held_value_that_a_line_break_splits_is_masked(moved: str) -> None:
+    # A fence makes one line of the text, so the masker has to read it as one line too.
+    with holding(HeldSecrets(["pass word99"])):
+        assert _text(moved, "x pass\nword99 y") == fence(moved, "field", "x [REDACTED] y")
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("sid_1=abc123", "[REDACTED]"),
+        ("@ sid_1=abc123", "@ [REDACTED]"),
+        ("title sid_1=abc123 end", "title [REDACTED] end"),
+    ],
+)
+def test_a_session_cookie_that_main_shows_is_masked_with_nothing_held(
+    value: str, expected: str, moved: str
+) -> None:
+    assert _text(moved, value) == fence(moved, "field", expected)
+    assert "abc123" in _text("not_moved", value)  # type: ignore[operator]
+
+
 def test_a_text_the_masker_cannot_read_is_masked_whole(moved: str) -> None:
     # A marker of the text's own beside a shape that falls back.
     value = "sid_1=abc123 [REDACTED] Bearer abc123!2001:db8::1"
