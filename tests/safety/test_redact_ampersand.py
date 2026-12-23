@@ -237,11 +237,9 @@ def test_the_older_output_still_ends_the_value_at_every_ampersand() -> None:
 
 # --- a session cookie, a held value, and what a later pass masks -------------------------------
 def test_a_session_cookie_with_an_ampersand_is_masked_with_its_name() -> None:
-    # redact() leaves this cookie as main does (a known gap: the masker hides it, below).
-    assert (
-        redact("QBT_SID_8080=fake&pass0000&user=alice") == "QBT_SID_8080=fake&pass0000&user=alice"
-    )
-    assert redact("QBT_SID_8080=a&&b") == "QBT_SID_8080=a&&b"
+    # The last step hides all that is glued to the cookie (#366).
+    assert redact("QBT_SID_8080=fake&pass0000&user=alice") == _REDACTED
+    assert redact("QBT_SID_8080=a&&b") == _REDACTED
 
 
 def test_a_value_that_runs_into_a_held_value_is_masked_to_its_end() -> None:
@@ -313,11 +311,24 @@ def test_the_table_of_main_is_wide_enough() -> None:
         assert any(form in row["text"] for row in _ROWS), form
 
 
+# Main's masker hides this whole text, as it could not hide the cookie in it. The last step hides
+# the cookie (#366), so the rest, which shows with nothing held on main too, reads.
+_BLANK_ON_MAIN = {
+    (
+        "postgres://alice@db.example.com:5432/app?sslmode=require&QBT_SID_8080=a&b"
+        "&application_name=mcparr",
+        "masker",
+    ): f"postgres://{_REDACTED}@db.example.com:5432/app?sslmode=require&{_REDACTED}",
+}
+
+
 @pytest.mark.parametrize("row", _ROWS, ids=[str(i) for i in range(len(_ROWS))])
 def test_no_output_shows_a_character_that_main_hid(row: dict[str, Any]) -> None:
     now = _all(row["text"], held=row["held"])
     for name, main in row["main"].items():
         assert main is not None
+        if _both(name, now[name]) == _BLANK_ON_MAIN.get((row["text"], name)):
+            continue
         assert not _characters(_both(name, now[name])) - _characters(_both(name, main)), name
 
 

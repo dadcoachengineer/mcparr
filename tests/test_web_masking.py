@@ -276,6 +276,63 @@ async def test_other_pages_keep_the_section(site: Site) -> None:
     assert saved(site) == {"services": {"qbittorrent": {"address": "show"}}}
 
 
+async def _save_logging(c: httpx.AsyncClient, host: str) -> httpx.Response:
+    current = (await c.get(API_PREFIX + "/settings/logging")).json()
+    return await c.put(
+        API_PREFIX + "/settings/logging",
+        json={
+            "revision": current["revision"],
+            "destinations": [{"name": "x", "host": host, "transport": "tcp"}],
+        },
+    )
+
+
+_UNMANAGED = {
+    "services": {
+        "nosuch": {"address": "show"},
+        UNMOVED: {"address": "show"},
+        "kuma": {"tattoo": "show"},
+        "qbittorrent": {"tattoo": "mask", "email": "show"},
+    },
+    "extra": 1,
+}
+
+
+async def test_a_save_of_another_page_after_the_masking_page_keeps_what_it_wrote(
+    site: Site,
+) -> None:
+    write(site, {"masking": _UNMANAGED})
+    async with site.client() as c:
+        assert (await put(c, {"qbittorrent": {"address": "show"}})).status_code == 200
+        after_page = saved(site)
+        assert (await _save_logging(c, "192.0.2.20")).status_code == 200
+        assert saved(site) == after_page
+        assert (await _save_logging(c, "192.0.2.21")).status_code == 200
+        assert saved(site) == after_page
+    assert after_page["services"]["qbittorrent"] == {
+        "tattoo": "mask",
+        "email": "show",
+        "address": "show",
+    }
+    assert after_page["services"]["nosuch"] == {"address": "show"}
+    assert after_page["extra"] == 1
+
+
+async def test_a_save_of_the_masking_page_after_another_page_writes_what_the_page_says(
+    site: Site,
+) -> None:
+    write(site, {"masking": _UNMANAGED})
+    async with site.client() as c:
+        assert (await _save_logging(c, "192.0.2.20")).status_code == 200
+        assert saved(site) == _UNMANAGED
+        assert (await put(c, {"qbittorrent": {"address": "show"}})).status_code == 200
+        assert saved(site)["services"]["qbittorrent"]["address"] == "show"
+        # Back to the default: the entry for it goes, and what the page does not manage stays.
+        assert (await put(c, {"qbittorrent": {"address": "mask"}})).status_code == 200
+        assert (await _save_logging(c, "192.0.2.22")).status_code == 200
+    assert saved(site) == _UNMANAGED
+
+
 # --- what the file holds that the page cannot manage --------------------------------------------
 
 
