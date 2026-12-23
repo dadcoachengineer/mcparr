@@ -1517,7 +1517,16 @@ def _mask_found(
     takes into a secret's marker there is marked with the values. If the answer, with the step,
     still shows anything that the one with nothing held doesn't, every secret that one hides is
     marked. That comes second, as a pass may write a marker that says more
-    (``[REDACTED-EMAIL]``)."""
+    (``[REDACTED-EMAIL]``).
+
+    It must be asked with nothing shown but the declared names, and no numbers: the answer is the
+    default's, and a setting or a number comes after it (see :func:`~mcparr.safety.shown.read_over`
+    and the call's finisher). ``alone`` is what the redactor hides with nothing held and nothing
+    shown, and ``shows_other`` reads text where it has a marker: a kind that a setting shows, or a
+    marker with a number, would count as "shows more", and every secret of the line would be hidden
+    for nothing. A caller that moves a setting into the masker decides which secrets to hide with
+    nothing shown first, and makes its answer from the values the setting leaves hidden and those
+    secrets (``tests/safety/test_shown_held_words.py`` keeps the yardstick)."""
     spans = masker.spans(line, edge, least)
     if not spans:
         return _mask_spans(line, spans, held), False
