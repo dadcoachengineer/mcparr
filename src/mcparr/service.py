@@ -24,7 +24,7 @@ import time
 import unicodedata
 import weakref
 from collections.abc import Callable, Iterable, Mapping
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
@@ -55,6 +55,7 @@ from mcparr.safety.masker import MARKERS, _as_much_as_redact, mask_text_found
 from mcparr.safety.redact import (
     REDACTED,
     HeldSecrets,
+    _noting,
     bounded,
     current_held,
     hold_for_process,
@@ -409,7 +410,13 @@ def _masked(
     as the fence cleans it before the cut. With ``redacted_first`` main redacted the text before
     it removed the held values (a validation message's place, which was made into a label
     first), and what it gave that way stays hidden too."""
-    with unstepped():
+    held = current_held()
+    # The user names found are noted only where the answer shows the text and not the marker
+    # alone, as where main's bound noted them (#300).
+    gathering: AbstractContextManager[set[str]] = (
+        _noting(held) if held is not None else nullcontext(set())
+    )
+    with unstepped(), gathering as noted:
         answer, mains = _masked_whole(text, lines, redacted_first)
         if answer is not None and clean:
             answer = clean_text(answer)
@@ -421,18 +428,21 @@ def _masked(
         shown = last_step_within(answer, max_length, MARKERS)[0]
     # The step ran over an answer that is not main's, so it can leave a character showing that the
     # step hid in main's: then the whole text goes. Main's answers are the ones laid above, each
-    # with the step it had.
-    if any(shows_other(shown, main) for main in mains):
+    # with the step it had, where this is called with one.
+    if any(shows_other(shown, last_step(main)) for main in mains):
         return REDACTED
+    if held is not None:
+        held._noted(noted)
     return shown
 
 
 def _masked_whole(
     text: str, lines: bool, redacted_first: bool = False
 ) -> tuple[str | None, list[str]]:
-    """:func:`_masked` without the cut and the last step, and what main gave for the text (with
-    the step it had, to compare the result of ours with): None for the answer where the whole
-    text is to be masked, where the masker says so or where main's answer was the marker alone."""
+    """:func:`_masked` without the cut and the last step, and what main gave for the text (also
+    without the step, which the caller puts over it) to compare the result of ours with. None for
+    the answer where the whole text is to be masked: where the masker says so, or where main's
+    bound gave the marker alone."""
     masked, found = mask_text_found(text, lines=lines)
     held = current_held()
     # Where the masker found no value, and the redactor's search finds none, the text is masked
@@ -442,20 +452,15 @@ def _masked_whole(
     outputs = [_before(held, text, lines)]
     if redacted_first:
         outputs.append(_before(held, text, lines, redacted_first=True))
-    if REDACTED in outputs:
+    if _WHOLE in outputs:
         return None, []
     answer = _as_much_as_redact(text if lines else one_line(text), masked, tuple(outputs))
-    return answer, [_stepped(out) for out in outputs]
+    return answer, outputs
 
 
 def _redact_unstepped(text: str) -> str:
     with unstepped():
         return redact(text)
-
-
-def _stepped(text: str) -> str:
-    """``text`` with the last step, as main's answer had it."""
-    return contextvars.Context().run(last_step, text)
 
 
 def _label_as_main(text: str) -> str:
@@ -471,9 +476,14 @@ def _redacted(text: str) -> str:
     return contextvars.Context().run(_redact_unstepped, text)
 
 
+# What :func:`_before` gives where main's bound gave the marker alone: told apart from an answer
+# that is the marker because the text is a held value, which is no fallback.
+_WHOLE: Final = "\x00whole"
+
+
 def _before(held: HeldSecrets, text: str, lines: bool, *, redacted_first: bool = False) -> str:
     """What main gave for ``text``: the redactor's answer after ``held``'s values were removed
-    from it, cleaned first unless ``lines``, or the marker alone where :func:`bounded` found that
+    from it, cleaned first unless ``lines``, or :data:`_WHOLE` where :func:`bounded` found that
     answer to show a character or a piece that the forms f2c9936 held alone hide. With
     ``redacted_first`` the text was redacted before the values were removed. The text is read
     whole, whatever its length; the pick is made without the last step, as it is one of the two
@@ -482,11 +492,11 @@ def _before(held: HeldSecrets, text: str, lines: bool, *, redacted_first: bool =
     def make(using: HeldSecrets) -> str:
         # The removal runs in the bound, which sees what it finds; the redactor runs outside it.
         start = _label_as_main(text) if redacted_first else text
-        scrubbed = using.scrub(start, note=False)
+        scrubbed = using.scrub(start)
         return _redacted(scrubbed if lines else clean_text(scrubbed))
 
     with unstepped():
-        return bounded(held, make, REDACTED)
+        return bounded(held, make, _WHOLE)
 
 
 # The text MCParr writes down (a label, an Activity entry) and the text it sends back to the
