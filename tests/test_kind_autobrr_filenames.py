@@ -112,7 +112,7 @@ def test_a_percent_encoded_name_is_not_a_host_name_to_begin_with() -> None:
         "https://a.example.test/get?next=//irc.h1zq.zip/x#Some.Release.2023.mkv",
         '"irc.h1zq.net"',
         "<irc.h1zq.net>",
-        "ops@irc.h1zq.net refused Some.Release.2023.mkv",
+        "ops@irc.h1zq.example.com refused Some.Release.2023.mkv",
         "irc.h1zq.net.mkv",
         "irc.h1zq.net.torrent",
         "irc.h1zq.zip.mkv",
