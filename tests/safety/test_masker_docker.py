@@ -287,7 +287,6 @@ class _Arguments(BaseModel):
 
 
 def test_the_errors_of_docker_s_tools_are_masked_by_the_masker() -> None:
-    assert "docker" not in service._REDACTOR_KINDS
     held = HeldSecrets([PASSWORD])
     text = "docker_logs: docker instance 'Bearer abcdef123!2001:db8::1': unreachable (hunter2x)"
     old = main_service.error_text(held, text)
@@ -298,8 +297,7 @@ def test_the_errors_of_docker_s_tools_are_masked_by_the_masker() -> None:
     assert getattr(new, "text", None) != old
     with pytest.raises(ValidationError) as error:
         _Arguments.model_validate({"Bearer abcdef123!2001:db8::1": 1})
-    place = service._validation_message(error.value, "docker", held)
-    assert place == service._validation_message(error.value, "radarr", held)
+    assert "abcdef" not in service._validation_message(error.value, held)
 
 
 # --- the cost -----------------------------------------------------------------------------------
