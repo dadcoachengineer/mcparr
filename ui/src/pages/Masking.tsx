@@ -157,9 +157,9 @@ export function MaskingSettingsPage(): ReactNode {
         the text by a marker such as <code>[REDACTED-IP]</code>. Here you choose, for each service
         and each kind of value, whether the assistant sees the value or the marker. A change applies
         when you click Save. Activity, the logs and the log export always hide passwords, addresses,
-        email addresses and user names, whatever is chosen here. The tools that read several services at once,{" "}
-        <code>stack_find</code> and <code>stack_health</code>, follow no service&apos;s choice: they
-        mask as the defaults do.
+        email addresses and user names, whatever is chosen here. The tools that read several services
+        at once, <code>stack_find</code> and <code>stack_health</code>, follow no service&apos;s
+        choice: they mask as the defaults do.
       </p>
       <Problems problems={problems} />
       {setUp.map((service) => (
