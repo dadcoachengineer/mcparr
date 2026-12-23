@@ -382,17 +382,30 @@ _WHOLE: Final = MARKERS
 _NAME_LENGTH: Final = 300
 
 
+def _in_a_path(raw: str, place: int) -> bool:
+    """Whether the words before ``place`` can be a folder's name with spaces in it: a separator is
+    before them, and no colon or double quote after it, which end a path (``X-Api-Key: ``)."""
+    last = max(raw.rfind("/", 0, place), raw.rfind("\\", 0, place))
+    return last >= 0 and not any(sign in raw[last:place] for sign in ':"')
+
+
 def _cuts_a_path(raw: str, shown: str) -> bool:
     """Whether ``shown``, ``raw`` masked, has a run that took a path's separator and starts inside
     a part, not at its start: a last part read from ``shown`` would run back into the part before
-    the separator, a folder (#134). Where the runs of ``raw`` cannot be told, it does."""
+    the separator, a folder (#134). A folder's name can hold a space, so a run after one counts
+    where a path goes on to it (see :func:`_in_a_path`); the value of a header does not, though it
+    goes on to the line's end and takes a path with it. Where the runs of ``raw`` cannot be told,
+    it does."""
     if "[REDACTED" not in shown or _SEPARATOR.search(raw) is None:
         return False
     laid = _laid(raw, shown)
     if laid is None:
         return True
     return any(
-        start > 0 and _NOT_SEPARATOR.match(raw[start - 1]) and _SEPARATOR.search(raw, start, end)
+        start > 0
+        and _NOT_SEPARATOR.match(raw[start - 1])
+        and _SEPARATOR.search(raw, start, end)
+        and (not raw[start - 1].isspace() or _in_a_path(raw, start))
         for start, end, _ in laid
     )
 
