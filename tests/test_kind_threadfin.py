@@ -714,15 +714,17 @@ async def test_a_login_with_an_unexpected_answer_does_not_clear_earlier_rejectio
 @pytest.mark.parametrize("code", [401, 403])
 async def test_a_proxys_refusal_of_the_login_is_not_a_rejection(code: int) -> None:
     context = context_for(sign_in_answers(login=lambda _: httpx.Response(code, text="no")))
-    for _ in range(2):
-        output = await run(context)
-        data = output.model_dump()
-        assert (data["api"], data["finding"]) == ("blocked", "counts_unknown")
-        assert (data["version"], data["tuner_setting"]) == ("1.2.40", 2)
-        assert "something in front of Threadfin" in output.text()
+    output = await run(context)
+    data = output.model_dump()
+    assert (data["api"], data["finding"]) == ("blocked", "counts_unknown")
+    assert (data["version"], data["tuner_setting"]) == ("1.2.40", 2)
+    assert "something in front of Threadfin" in output.text()
+    # The next calls fall in the pause that follows an HTTP error (as for Nginx Proxy Manager):
+    # no login is sent, nothing is stored, and the status command never goes out.
+    again = (await run(context)).model_dump()
+    assert (again["api"], again["finding"]) == ("sign_in_unexpected", "counts_unknown")
     assert not context.rejected
-    # Nothing was withheld: the login was tried again, and the status command never went out.
-    assert bodies(context) == [{"cmd": "login", **SIGN_IN}] * 2
+    assert bodies(context) == [{"cmd": "login", **SIGN_IN}]
 
 
 @pytest.mark.parametrize("code", [401, 403])
@@ -808,3 +810,20 @@ def test_the_user_name_and_password_come_together_or_not_at_all() -> None:
     for half in ({"username": stored}, {"password": stored}):
         with pytest.raises(ConfigError, match="all of"):
             parse(half)
+
+
+async def test_after_a_login_that_failed_with_an_http_error_none_is_sent_for_a_minute() -> None:
+    """As for Nginx Proxy Manager: a 502 is no rejection (nothing is stored), and a loop of calls
+    is not a loop of logins."""
+
+    def login(_: dict[str, Any]) -> httpx.Response:
+        return httpx.Response(502, text="bad gateway")
+
+    context = context_for(sign_in_answers(login=login))
+    with pytest.raises(ServiceError):
+        await run(context)
+    for _ in range(2):
+        output = await run(context)
+        assert output.model_dump()["api"] == "sign_in_unexpected"
+    assert [b["cmd"] for b in bodies(context)] == ["login"]  # one login, then none
+    assert not context.rejected

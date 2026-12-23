@@ -24,7 +24,8 @@ heading to the next, as the notes of that version's GitHub Release.
 - **Threadfin's API sign-in:** a Threadfin instance may have a user name and a password. When
   Threadfin's API wants a sign-in, MCParr logs in, sends the status command with the token, and
   keeps the token in memory only. It sends no other command. A rejected login is stored and not
-  sent again, as for qBittorrent. Use a Threadfin user of its own with the API right alone:
+  sent again, as for qBittorrent. After a login that fails with an HTTP error that is no
+  rejection, none is sent for a minute. Use a Threadfin user of its own with the API right alone:
   Threadfin has no read-only right.
 - **The web interface asks for your password again only to change the username or the password:**
   saving settings, making a bearer token, adding or changing a log destination, saving or testing an
