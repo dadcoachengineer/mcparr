@@ -9,7 +9,9 @@ heading to the next, as the notes of that version's GitHub Release.
   masker:** a held key written percent-encoded or as HTML character references now shows as
   `[REDACTED]`, a held short password (`plex`) is masked in any case and inside a longer word
   (`Plexiglass`), and a cut at the length limit no longer ends inside a marker. Nothing else
-  changes on 959 realistic cases
+  changes on 984 realistic cases. In every service on the shared masker, a text that has the same
+  header twice, with a held word in the header's name (`X-Plex-Token: a X-Plex-Token: b` with
+  `plex` held), is hidden whole
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **Plex, Tautulli, Seerr, Maintainerr and Kometa mask on the shared masker:** their titles, user
   and display names, library names, product names and Kometa's problem messages are masked as one
