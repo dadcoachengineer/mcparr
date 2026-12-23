@@ -165,7 +165,7 @@ def parts() -> list[Part]:
     """Every part: user information in all its shapes, keyed and bare secrets, addresses, emails,
     held values and lookalikes."""
     found = _user_information() + _crossed() + _without_password() + _addresses()
-    for kind, text in [*shapes.NOT_ADDRESSES, *shapes_keys.LOOKALIKES]:
+    for kind, text in [*shapes.NOT_ADDRESSES, *shapes.COLON_NAMES, *shapes_keys.LOOKALIKES]:
         found.append(Part(text, (), "lookalike", (("lookalike", kind),)))
     for kind, text, planted in [
         *shapes_keys.MULTILINE,
