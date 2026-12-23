@@ -139,7 +139,7 @@
   "scenario": "none",
   "row": 168,
   "now": [
-   "<<untrusted:autobrr.network.error>>failed: /data/films/[REDACTED-HOST].1999.1080p.BluRay.x264-GRP.mkv<</>>"
+   "<<untrusted:autobrr.network.error>>failed: /data/films/The.Matrix.1999.1080p.BluRay.x264-GRP.mkv<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -148,6 +148,14 @@
   "row": 169,
   "now": [
    "<<untrusted:autobrr.network.error>>subtitle error: /data/tv/Show/Show.S01E02.en.srt not found<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "none",
+  "row": 170,
+  "now": [
+   "<<untrusted:autobrr.network.error>>match releases: got Show.Name.S01E02.720p.WEB-DL.DDP5.1.H.264-NTb.mp4 want [REDACTED-HOST]*<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -179,15 +187,15 @@
   "scenario": "none",
   "row": 174,
   "now": [
-   "<<untrusted:autobrr.network.error>>failed: [REDACTED-HOST].2023.MKV.<</>>"
+   "<<untrusted:autobrr.network.error>>failed: Some.Release.Name.2023.MKV.<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
  {
   "scenario": "none",
-  "row": 180,
+  "row": 175,
   "now": [
-   "<<untrusted:autobrr.network.error>>failed: [REDACTED-HOST].1999.1080p.BluRay.x264-GRP.mkv<</>>"
+   "<<untrusted:autobrr.network.error>>failed: [REDACTED-HOST].The.Matrix.1999.1080p.BluRay.x264-GRP.mkv<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -363,7 +371,7 @@
   "scenario": "keys",
   "row": 168,
   "now": [
-   "<<untrusted:autobrr.network.error>>failed: /data/films/[REDACTED-HOST].1999.1080p.BluRay.x264-GRP.mkv<</>>"
+   "<<untrusted:autobrr.network.error>>failed: /data/films/The.Matrix.1999.1080p.BluRay.x264-GRP.mkv<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -372,6 +380,14 @@
   "row": 169,
   "now": [
    "<<untrusted:autobrr.network.error>>subtitle error: /data/tv/Show/Show.S01E02.en.srt not found<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "keys",
+  "row": 170,
+  "now": [
+   "<<untrusted:autobrr.network.error>>match releases: got Show.Name.S01E02.720p.WEB-DL.DDP5.1.H.264-NTb.mp4 want [REDACTED-HOST]*<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -403,15 +419,15 @@
   "scenario": "keys",
   "row": 174,
   "now": [
-   "<<untrusted:autobrr.network.error>>failed: [REDACTED-HOST].2023.MKV.<</>>"
+   "<<untrusted:autobrr.network.error>>failed: Some.Release.Name.2023.MKV.<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
  {
   "scenario": "keys",
-  "row": 180,
+  "row": 175,
   "now": [
-   "<<untrusted:autobrr.network.error>>failed: [REDACTED-HOST].1999.1080p.BluRay.x264-GRP.mkv<</>>"
+   "<<untrusted:autobrr.network.error>>failed: [REDACTED-HOST].The.Matrix.1999.1080p.BluRay.x264-GRP.mkv<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -643,7 +659,7 @@
   "scenario": "short",
   "row": 168,
   "now": [
-   "<<untrusted:autobrr.network.error>>failed: /data/films/[REDACTED-HOST].1999.1080p.BluRay.x264-GRP.mkv<</>>"
+   "<<untrusted:autobrr.network.error>>failed: /data/films/The.Matrix.1999.1080p.BluRay.x264-GRP.mkv<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -652,6 +668,14 @@
   "row": 169,
   "now": [
    "<<untrusted:autobrr.network.error>>subtitle error: /data/tv/Show/Show.S01E02.en.srt not found<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "short",
+  "row": 170,
+  "now": [
+   "<<untrusted:autobrr.network.error>>match releases: got Show.Name.S01E02.720p.WEB-DL.DDP5.1.H.264-NTb.mp4 want [REDACTED-HOST]*<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -683,15 +707,15 @@
   "scenario": "short",
   "row": 174,
   "now": [
-   "<<untrusted:autobrr.network.error>>failed: [REDACTED-HOST].2023.MKV.<</>>"
+   "<<untrusted:autobrr.network.error>>failed: Some.Release.Name.2023.MKV.<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
  {
   "scenario": "short",
-  "row": 180,
+  "row": 175,
   "now": [
-   "<<untrusted:autobrr.network.error>>failed: [REDACTED-HOST].1999.1080p.BluRay.x264-GRP.mkv<</>>"
+   "<<untrusted:autobrr.network.error>>failed: [REDACTED-HOST].The.Matrix.1999.1080p.BluRay.x264-GRP.mkv<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  }

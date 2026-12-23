@@ -142,8 +142,18 @@ _LANGUAGES: Final = frozenset(
         *("rus", "jpn", "kor", "chi"),
     }
 )
-# The label before the first sign: a word of letters, as a title is made of.
-_TITLE_WORD: Final = re.compile(r"[A-Za-z][A-Za-z'-]{0,29}")
+# A label of a title, as one has them: a word (``Matrix``, ``THE``, ``of``), digits (``1917``), or
+# a word with one or two digits at its end (``Apollo13``), alone or joined by hyphens.
+# Not a mix of cases or of letters and digits inside, as a key has.
+_TITLE_PART: Final = r"(?:[A-Za-z][a-z']*|[A-Z]{2,}|[0-9]{1,4}|[A-Za-z][a-z]*[0-9]{1,2})"
+_TITLE_WORD: Final = re.compile(rf"{_TITLE_PART}(?:-{_TITLE_PART}){{0,3}}")
+# A label that ends the address a site puts before a name (``www.example.org.Some.Movie...``).
+_ADDRESS_ENDS: Final = frozenset(
+    {
+        *("www", "com", "net", "org", "to", "me", "cc", "info", "io", "tv", "co", "biz", "xyz"),
+        *("club", "vip", "pro", "top", "site", "online", "app", "dev", "us", "uk", "ru", "de"),
+    }
+)
 # The group a tag may end in (``H264-NTb``, ``WEB-DL``): letters, and at most two digits at the end.
 _GROUP: Final = re.compile(r"[A-Za-z]{1,20}(?:-[A-Za-z]{1,20})*[0-9]{0,2}")
 
@@ -183,27 +193,36 @@ def _tail(label: str, before: str, subtitle: bool) -> bool:
 def release(name: str) -> str | None:
     """What of ``name``, a dotted run of letters, digits and hyphens that the host-name pass
     matched, may be shown, or None if all of it is hidden. A name is shown only if it proves to be
-    a release or an episode: it ends in a file extension, a label of it is a sign (see
-    ``_strong``), or a year after a label of letters, every label after the first sign is one a
-    release has (``_tail``), nothing in it carries a held value's mark, and the label before the
-    first sign is a word. The labels before the first sign could be a host name glued to a title,
-    and nothing tells them apart: one label is shown, more are hidden, as one marker."""
+    a release or an episode: it ends in a file extension, a label of it after the first is a sign
+    (see ``_strong``) or a year, every label after the first sign is one a release has
+    (``_tail``), nothing in it carries a held value's mark, and each label before the first sign is
+    a word as a title has them. A site may put its address before a name: everything up to and
+    with the last label there that is ``www`` or the end of an address is hidden as one marker. A
+    host name glued to a title by a dot, with none of those, can't be told from the title."""
     *labels, extension = name.split(".")
     extension = extension.lower()
     if extension not in _FILE_EXTENSIONS or HELD_MARK in name.lower() or len(labels) < 2:
         return None
     first = next(
-        (i for i, label in enumerate(labels) if _strong(label) or _YEAR.fullmatch(label)), None
+        (i for i, label in enumerate(labels) if i and (_strong(label) or _YEAR.fullmatch(label))),
+        None,
     )
-    if first is None or first == 0 or not all(_TITLE_WORD.fullmatch(x) for x in labels[:first]):
+    if first is None or not all(_TITLE_WORD.fullmatch(x) for x in labels[:first]):
         return None
     subtitle = extension in _SUBTITLE_EXTENSIONS
+    # After an episode, the episode's title may stand before the next sign.
+    titled = _EPISODE.fullmatch(_tag(labels[first])) is not None
     for index in range(first + 1, len(labels)):
-        if not _tail(labels[index], labels[index - 1], subtitle):
+        label = labels[index]
+        if titled and _TITLE_WORD.fullmatch(label):
+            continue
+        if not _tail(label, labels[index - 1], subtitle):
             return None
-    if first == 1 and any(_strong(label) for label in labels[first:]):
+        titled = _EPISODE.fullmatch(_tag(label)) is not None
+    ends = [i for i, label in enumerate(labels[:first]) if label.lower() in _ADDRESS_ENDS]
+    if not ends:
         return name
-    hidden = ".".join(labels[:first])
+    hidden = ".".join(labels[: ends[-1] + 1])
     return REDACTED_HOST + name[len(hidden) :]
 
 

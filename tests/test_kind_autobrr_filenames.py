@@ -72,31 +72,44 @@ def test_a_release_with_one_word_before_its_sign_is_shown_whole(name: str, templ
 
 
 @pytest.mark.parametrize(
-    ("name", "kept"),
+    "name",
     [
-        (f"The.Matrix.{TAIL}.mkv", f"{TAIL}.mkv"),
-        ("Some.Release.Name.2023.1080p.WEB.H264-GRP.mkv", "2023.1080p.WEB.H264-GRP.mkv"),
-        (
-            "Show.Name.S01E02.720p.WEB-DL.DDP5.1.H.264-NTb.mp4",
-            "S01E02.720p.WEB-DL.DDP5.1.H.264-NTb.mp4",
-        ),
-        ("Dune.2021.mkv", "2021.mkv"),
-        ("Show.Name.Episode.Title.S01E02.mkv", "S01E02.mkv"),
-        ("Some.Release.Name.2023.MKV", "2023.MKV"),
+        f"The.{TAIL}.mkv".replace("1999", "1999"),
+        "Some.Release.Name.2023.1080p.WEB.H264-GRP.mkv",
+        "Show.Name.S01E02.720p.WEB-DL.DDP5.1.H.264-NTb.mp4",
+        "Show.Name.S01E02.Episode.Title.720p.WEB.mkv",
+        "Show.Name.S01E02.Pilot.mkv",
+        "Dune.2021.mkv",
+        "Some.Release.Name.2023.MKV",
+        "1917.2019.1080p.WEB.mkv",
+        "One.Two.Three.Four.Five.Six.Seven.Eight.2015.1080p.BluRay.x264-GRP.mkv",
+        "Home.2015.1080p.BluRay.x264-GRP.mkv",
+        "Apollo.13.1995.720p.BluRay.x264-GRP.mkv",
     ],
 )
-def test_more_than_one_label_before_the_sign_could_be_a_host_and_is_hidden(
-    name: str, kept: str
-) -> None:
+def test_the_title_before_the_sign_reads(name: str) -> None:
+    assert shown(f"failed: /data/{name}").endswith(f"failed: /data/{name}<</>>")
+
+
+@pytest.mark.parametrize(
+    ("name", "kept"),
+    [
+        ("www.example.org.Some.Movie.2023.1080p.WEB.mkv", ".Some.Movie.2023.1080p.WEB.mkv"),
+        ("WWW.Example.COM.Some.Movie.2023.mkv", ".Some.Movie.2023.mkv"),
+        ("Come.to.Me.2015.1080p.WEB.mkv", ".2015.1080p.WEB.mkv"),
+        ("The.Net.1995.720p.HDTV.x264-GRP.mkv", ".1995.720p.HDTV.x264-GRP.mkv"),
+        ("site.cc.Some.Movie.2023.mkv", ".Some.Movie.2023.mkv"),
+    ],
+)
+def test_a_sites_address_before_a_name_is_hidden_with_the_front_of_it(name: str, kept: str) -> None:
     found = shown(f"failed: /data/{name}")
-    assert found.endswith(f"failed: /data/{HIDDEN_HEAD}{kept}<</>>")
-    assert name.split(kept.split(".")[0])[0].rstrip(".") not in found.replace(HIDDEN_HEAD, "")
+    assert found.endswith(f"failed: /data/{HIDDEN_HEAD[:-1]}{kept}<</>>")
 
 
 def test_the_example_of_the_issue() -> None:
     found = shown("push rejected: https://example.org/download/12/Some.Release.Name.2023.mkv")
     assert found.endswith(
-        f"push rejected: https://{REDACTED_HOST}/download/12/{REDACTED_HOST}.2023.mkv<</>>"
+        f"push rejected: https://{REDACTED_HOST}/download/12/Some.Release.Name.2023.mkv<</>>"
     )
 
 
@@ -110,15 +123,12 @@ def test_the_example_of_the_issue() -> None:
         "h1zq.mkv",
         "tracker.h1zq.rar",
         "Show.fr.srt",
-        "Show.S01E02.fr.srt",
-        "Show.S01E02.de.srt",
         "Some.Release.Name.2023.zip",
         "Some.Release.Name.2023.mov",
         "Some.Release.Name.2023.ts",
         "Some.Release.Name.2023.sub",
         "Some.Release.Name.2023.rs",
         "Some.Release.Name.2023.txt",
-        "Show.S01E02.Episode.Title.720p.WEB.mkv",
         "Show.S01E02.1080p.tracker.h1zq.store.mkv",
         "Show.S01E02.1080p.irc.example.net.mkv",
         "irc.example.net.mkv",
@@ -130,9 +140,9 @@ def test_the_example_of_the_issue() -> None:
         "S01E02.mkv",
         "Matrix.1080p.h1zq.mkv",
         "1080p.WEB.mkv",
-        "2023.1080p.mkv",
         "S01E02.WEB.mkv",
         "kP9xLm2Q.1999.1080p.BluRay.mkv",
+        "AbCdEfGhIj.1999.1080p.BluRay.mkv",
         "h1zq.1999.1080p.mkv",
         "Matrix.1999.1080p.x264-kP9xLm2Q.mkv",
     ],
@@ -144,9 +154,21 @@ def test_a_name_without_proof_of_a_release_is_hidden_whole(name: str) -> None:
 
 
 def test_the_words_of_a_host_ending_do_not_hide_a_film() -> None:
-    for title in ("Home", "One", "Live", "Top"):
+    for title in ("Home", "One", "Live"):
         name = f"{title}.2015.1080p.BluRay.x264-GRP.mkv"
         assert name in shown(f"failed: {name}")
+
+
+def test_a_declared_server_inside_a_name_stays_hidden() -> None:
+    server = ("irc.example.net",)
+    for name in (
+        "Some.irc.example.net.2023.1080p.mkv",
+        "irc.example.net.Some.Movie.2023.1080p.mkv",
+        "Some.Movie.2023.1080p.irc.example.net.mkv",
+    ):
+        found = shown(f"failed: {name}", server)
+        assert "irc.example.net" not in found, name
+        assert "example" not in found, name
 
 
 @pytest.mark.parametrize(
@@ -246,8 +268,9 @@ def test_a_value_inside_a_name_hides_the_name() -> None:
 
 def test_the_signs_of_a_release() -> None:
     assert ab.release("Matrix.1999.1080p.mkv") == "Matrix.1999.1080p.mkv"
-    assert ab.release("a.b.c.1999.1080p.mkv") == f"{REDACTED_HOST}.1999.1080p.mkv"
-    assert ab.release("Matrix.1999.mkv") == f"{REDACTED_HOST}.1999.mkv"
+    assert ab.release("a.b.c.1999.1080p.mkv") == "a.b.c.1999.1080p.mkv"
+    assert ab.release("www.a.b.1999.1080p.mkv") == f"{REDACTED_HOST}.a.b.1999.1080p.mkv"
+    assert ab.release("Matrix.1999.mkv") == "Matrix.1999.mkv"
     assert ab.release("Matrix.1999.irc.mkv") is None
     assert ab.release("Matrix.1999.1080p.mkv.rar") is None
     assert ab.release("Matrix.1999.1080p.mkv.zip") is None

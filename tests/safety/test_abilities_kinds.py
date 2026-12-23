@@ -58,9 +58,12 @@ def _shown_more_in_autobrr(
         network = masking_autobrr.NETWORKS[index]
         with holding(masking_kinds.held(scenario)):
             ours = autobrr_proto(FIELD, text, network, **abilities)
-            for pairs in masking_autobrr.SHOWN_NAMES.values():
-                for shown, as_main in pairs:
-                    ours = ours.replace(shown, as_main) if ours is not None else None
+            # The longest text first: one listed text holds another.
+            for shown, as_main in sorted(
+                (p for pairs in masking_autobrr.SHOWN_NAMES.values() for p in pairs),
+                key=lambda pair: -len(pair[0]),
+            ):
+                ours = ours.replace(shown, as_main) if ours is not None else None
             if shows_more_than(ours, autobrr_today(FIELD, text, network)):
                 found.append((scenario, index, text))
     return found

@@ -213,10 +213,9 @@ PUSHES = (
 
 
 # File and release names in an error (#384), where a host name beside one must stay hidden. Each
-# is a name that proves itself a release or an episode; the labels before its first sign are shown
-# only when there is one of them.
+# is a name that proves itself a release or an episode. The last has a site's address before it.
 M = "Matrix.1999.1080p.BluRay.x264-GRP.mkv"
-GLUED = f"failed: tracker.example.test.The.{M}"
+GLUED = f"failed: www.example.org.The.{M}"
 FILE_NAMES = (
     f"push rejected: https://example.org/download/12/{M}",
     f"failed: /data/films/The.{M}",
@@ -226,29 +225,31 @@ FILE_NAMES = (
     "archive error: /downloads/Dune.2021.2160p.UHD.BluRay.x264-GRP.rar is not a torrent",
     f"https://tracker.example.test/redirect/irc.example.net/{M}",
     "failed: Some.Release.Name.2023.MKV.",
+    GLUED,
 )
 # What each of those shows that main hid, by the exact text: what is shown, and what main wrote in
 # its place. Nothing else may differ.
 SHOWN_NAMES: dict[str, tuple[tuple[str, str], ...]] = {
     FILE_NAMES[0]: ((M, REDACTED_HOST),),
-    FILE_NAMES[1]: ((f"{REDACTED_HOST}.{M[7:]}", REDACTED_HOST),),
+    FILE_NAMES[1]: ((f"The.{M}", REDACTED_HOST),),
     FILE_NAMES[2]: (("Show.S01E02.en.srt", REDACTED_HOST),),
     FILE_NAMES[3]: (("Show.Name.S01E02.720p.WEB-DL.DDP5.1.H.264-NTb.mp4", REDACTED_HOST),),
     FILE_NAMES[4]: (("Some.2023.1080p.torrent", REDACTED_HOST),),
     FILE_NAMES[5]: (("Dune.2021.2160p.UHD.BluRay.x264-GRP.rar", REDACTED_HOST),),
     FILE_NAMES[6]: ((M, REDACTED_HOST),),
-    FILE_NAMES[7]: ((f"{REDACTED_HOST}.2023.MKV", REDACTED_HOST),),
-    GLUED: ((f"{REDACTED_HOST}.{M[7:]}", REDACTED_HOST),),
+    FILE_NAMES[7]: (("Some.Release.Name.2023.MKV", REDACTED_HOST),),
+    GLUED: ((f"{REDACTED_HOST}.The.{M}", REDACTED_HOST),),
 }
-# Names that stay hidden: no sign of a release, a host glued to a title, a file extension that a
-# host may end in, a name that is an extension and nothing else, and a name with no extension.
+# Names that stay hidden: no sign of a release, a host among the labels after the sign, a file
+# extension that a host may end in, a name that is an extension and nothing else, and a name with
+# no extension.
 HIDDEN_NAMES = (
     ("failed: Some.Release.Name.2023.1080p.zip", "Some.Release.Name.2023"),
     ("failed: irc.example.zip", "irc.example.zip"),
     ("failed: irc.example.net.mkv", "irc.example.net"),
     ("failed: irc.torrent", "irc.torrent"),
     ("failed: report.mkv", "report.mkv"),
-    (GLUED, "tracker.example.test"),
+    ("failed: kP9xLm2Q.1999.1080p.BluRay.mkv", "kP9xLm2Q"),
     ("failed: Show.S01E02.1080p.tracker.example.test.mkv", "tracker.example.test"),
     ("failed: Some.Release.Name.2023.1080p.WEB.H264-GRP", "Some.Release.Name.2023"),
     ("failed: /redirect/irc.example.net/x", "irc.example.net"),
@@ -300,7 +301,7 @@ SHORT_WORDS = frozenset(
     | {"Movies Torrents", "#Movies-HD", PUSHES[2][0], PUSHES[2][1], PUSHES[2][2]}
 )
 # A name that ends in a file extension is not read as a host name (#384).
-FILE_NAME_ROWS = frozenset({*FILE_NAMES, GLUED})
+FILE_NAME_ROWS = frozenset(FILE_NAMES)
 FILE_NAME_REASON = "a file or release name is not read as a host name"
 REASONS = {
     "an address at a network value is masked whole": ADDRESS_AT_VALUE,
@@ -361,7 +362,7 @@ MUST_STAY_HIDDEN: tuple[tuple[Row, str], ...] = (
     (["network", 1, FILE_NAMES[4]], "relay.example.net"),
     (["network", 1, FILE_NAMES[6]], "tracker.example.test"),
     (["network", 1, FILE_NAMES[6]], "irc.example.net"),
-    (["network", 1, FILE_NAMES[1]], "The.Matrix"),
+    (["network", 1, GLUED], "example.org"),
     *((["network", 1, text], hidden) for text, hidden in HIDDEN_NAMES),
 )
 
