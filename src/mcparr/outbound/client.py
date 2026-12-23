@@ -272,6 +272,16 @@ class ServiceClient:
         credential, which a kind may declare so that it is masked wherever it shows."""
         return self._session_value
 
+    @property
+    def can_sign_in(self) -> bool:
+        """Whether this client holds a login, which its first read of a rule that needs one runs."""
+        return self._login is not None
+
+    @property
+    def holds_token(self) -> bool:
+        """Whether a login of this client gave a token (a kind whose API may need none)."""
+        return self._token is not None
+
     async def aclose(self) -> None:
         await self._client.aclose()
 

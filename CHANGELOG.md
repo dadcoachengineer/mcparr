@@ -103,13 +103,23 @@ heading to the next, as the notes of that version's GitHub Release.
   sent again, as for qBittorrent. After a login that fails with an HTTP error that is no
   rejection, none is sent for a minute. Use a Threadfin user of its own with the API right alone:
   Threadfin has no read-only right.
+  With a user name set, Test signs in too, says why a sign-in failed, and can retry a rejected one;
+  with none, Test never touches the API. An unreadable answer is `counts_unknown`, and an error or
+  redirect from `/api/` keeps the tuner's data (`api: failed`).
 - **The web interface asks for your password again only to change the username or the password:**
   saving settings, making a bearer token, adding or changing a log destination, saving or testing an
   instance's address, and trying a rejected login again no longer ask. A line above the buttons names
   the address a credential is about to go to. An address changed by hand in `config.yaml` is
   confirmed by its own **Confirm address** button, not by a Save. What this gives up: a signed-in
-  browser, or anyone who holds its session, can point a stored credential at another server. The
-  client still sends a credential only to a confirmed address, a rejected login is still sent again
+  browser, or anyone who holds its session, can point a stored credential at another server. They can
+  also name an environment variable or a file as a credential's source and send its value to an
+  address of their choice, by Test or by saving an instance, make a new MCP token, add a log
+  destination, and change the allowlists, the trusted proxies and the address the server listens on.
+  A session ends after a day idle or seven days, signing out ends it, and HTTPS and the Origin and
+  CSRF checks guard it. A file source can no longer read one of MCParr's own files
+  (`credentials.json`, the database, `config.yaml`, the setup token, their backups and temporary
+  files), also through a link, `..` or a hard link: it is refused at Save, at Test and at use. Other
+  files in the data directory are read as before. The client still sends a credential only to a confirmed address, a rejected login is still sent again
   only by its own button, and a `password` sent with any other change is refused
   ([#369](https://github.com/dadcoachengineer/mcparr/issues/369)).
 - **A header glued to a value is hidden in part, not whole:** in an Uptime Kuma monitor name or a

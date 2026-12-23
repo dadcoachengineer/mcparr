@@ -301,3 +301,14 @@ async def test_a_bad_test_destination_is_refused(site: Site) -> None:
         )
     assert response.status_code == 400
     assert response.json()["error"].startswith("destination: host")
+
+
+async def test_saving_log_destinations_is_logged_without_a_value(
+    site: Site, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(std_logging.INFO, logger="mcparr.web"):
+        async with site.client() as c:
+            assert (await save(c, [COLLECTOR])).status_code == 200
+    [line] = [r.getMessage() for r in caplog.records if "were saved" in r.getMessage()]
+    assert line == "the log export settings (the log destinations) were saved"
+    assert str(COLLECTOR["host"]) not in caplog.text

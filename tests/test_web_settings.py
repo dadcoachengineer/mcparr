@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -403,3 +404,14 @@ async def test_a_credential_file_that_cannot_be_pruned_does_not_fail_the_save(
     assert response.status_code == 200
     assert site.runtime().config.server.changed_credentials_held_days == 0
     assert "old credential values could not be pruned: CredentialError" in caplog.text
+
+
+async def test_saving_general_settings_is_logged_without_a_value(
+    site: Site, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger="mcparr.web"):
+        async with site.client() as c:
+            assert (await save(c, {"trusted_proxies": ["192.0.2.77"]})).status_code == 200
+    [line] = [r.getMessage() for r in caplog.records if "were saved" in r.getMessage()]
+    assert line == "the general settings (the server section of config.yaml) were saved"
+    assert "192.0.2.77" not in caplog.text
