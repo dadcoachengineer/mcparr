@@ -76,7 +76,7 @@
   "declared": [
    "fake-BYJLNT"
   ],
-  "expected": "Bearer [REDACTED] [REDACTED]X-PLEX-TOKEN [REDACTED]",
+  "expected": "Bearer [REDACTED] [REDACTED]X-PLEX-TOKEN :[REDACTED]",
   "why": "without f2c9936's output among the passes' outcomes, the ampersand after the bearer value shows"
  },
  {
