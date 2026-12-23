@@ -141,7 +141,9 @@ _PASSWORD: Final = rf"(?:{_LOGIN_CHAR}|{_MARK}|&(?:amp;|#38;)?){{1,256}}"
 # where the pass for an address took ``2540::1`` for one, it is ``%[REDACTED-IP]``: read as the
 # same login only where the password holds a letter and a digit (``ab:90%`` is a percentage, as
 # redact._BEFORE_MARKED_HOST also leaves it).
-_MARKED_HOST: Final = rf"(?=[^\s%]*[A-Za-z])(?=[^\s%]*[0-9]){_PASSWORD}%\[REDACTED-(?:HOST|IP)\]"
+_MARKED_HOST: Final = (
+    rf"(?=[^\s%]{{0,256}}[A-Za-z])(?=[^\s%]{{0,256}}[0-9]){_PASSWORD}%\[REDACTED-(?:HOST|IP)\]"
+)
 _DOUBLE_ENCODED_LOGIN: Final = re.compile(
     rf"{_LOGIN_START}(?:{_PASSWORD}%2540{_DOUBLE_HOST}|{_MARKED_HOST})"
 )
