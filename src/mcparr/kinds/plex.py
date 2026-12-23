@@ -22,11 +22,11 @@ with an id only as a whole number (PRD R1):
 - ``GET /library/sections/{id}/collections`` and ``GET /library/collections/{id}/items`` (a
   collection's members), paged like the rest; ``PUT`` on the second adds items, and is never sent.
 
-Live TV: a session is live if its ``/status/sessions`` entry has ``live`` of 1. Read as
-python-plexapi (BSD-3-Clause, ``base.py``, ``PlexSession``) reads it; Plex's own description does not list it, and
-neither it nor python-plexapi says what a session that is not live carries (python-plexapi takes a
-missing ``live`` as false, which MCParr does not: a missing field is ``None``). Plex's description
-names no channel on a session, so none is returned.
+Live TV: a session is live if its ``/status/sessions`` entry has ``live`` of 1. Read as python-
+plexapi (BSD-3-Clause, ``base.py``, ``PlexSession``) reads it; Plex's own description does not
+list it, and neither it nor python-plexapi says what a session that is not live carries (python-
+plexapi takes a missing ``live`` as false, which MCParr does not: a missing field is ``None``).
+Plex's description names no channel on a session, so none is returned.
 
 Never returned: file and folder paths (``Part.file``, ``Location.path``), players' addresses
 (``address``, ``remotePublicAddress``), machine ids and device names, user ids and avatars, and the
