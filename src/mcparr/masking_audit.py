@@ -115,7 +115,6 @@ class MaskingLog:
         self._baseline = defaults(kinds)
         self._offered = {name: k.values for name, k in kinds.items()}
         self._clock = clock
-        self._warned_full = False
 
     def _diff(
         self,
@@ -194,7 +193,6 @@ class MaskingLog:
             raise ValueError("source is web or file")
         new = state_of(policy)
         stale = False
-        asked: list[MaskingChange] = []
 
         def decide(logged: dict[str, list[str]] | None) -> MaskingUpdate | None:
             nonlocal stale
@@ -226,7 +224,6 @@ class MaskingLog:
                     startup=startup,
                     now=now,
                 )
-            asked.extend(changes)
             if logged == new:
                 if apply is None:
                     return None
@@ -238,12 +235,7 @@ class MaskingLog:
             return False
         if stored is None:
             return True
-        self._say(asked)
-        if len(stored) < len(asked) and not self._warned_full:
-            self._warned_full = True
-            _log.warning(
-                "the masking change log is full: later changes are in the application log only"
-            )
+        self._say(stored)
         return True
 
     def _say(self, stored: list[MaskingChange]) -> None:

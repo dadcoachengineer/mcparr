@@ -15,7 +15,10 @@ heading to the next, as the notes of that version's GitHub Release.
   text is found by its shape and masked whole, spaces in its names included (an absolute, drive,
   UNC or home path, a file URL, a quoted or percent-encoded path); an address in a field an app
   fills from a fixed list (Plex's agent and guid, Tautulli's quality profile, Bazarr's time and
-  score) is now dropped unless addresses are shown.
+  score) is now dropped unless addresses are shown. An entry in `masking` that can't be read masks
+  the kind (or is ignored) and is one line in the application log. An older MCParr refuses a
+  `config.yaml` that has a `masking` section (it does not know the key), so take the section out
+  before going back to an older release.
 - **Masked addresses, host names, emails and user names have numbers over HTTP:** for a service on
   the shared masker, `[REDACTED-IP-1]` in one result and in another is the same address, and
   `[REDACTED-IP-2]` another, so an assistant can tell that two services name one machine without
@@ -31,50 +34,47 @@ heading to the next, as the notes of that version's GitHub Release.
   one row (service, kind of value, old and new state, `web` or `file`, and when) in the database
   and one application-log line. A hand edit, found by the server or a `--stdio` process, is logged
   once, also when it was made while MCParr was off. A row never holds a value or text from the file,
-  and the table refuses `UPDATE` and `DELETE`. It is kept at most 50,000 rows
+  and the table refuses `UPDATE` and `DELETE`. It holds at most 50,000 rows: past that, the
+  oldest rows are deleted as the newest are added, so the newest change is always recorded
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
-- **`masking` in `config.yaml` is read, and does nothing yet:** the file may hold, per service, which
-  kinds of value its results show (`address`, `email`, `user_name`, `irc_nick`, `file_path`,
-  `tracker_name`, `display_name`; never a credential). An entry that can't be read masks the kind,
-  or is ignored, and is one line in the application log. The masker will use it in a later
-  release ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)). An older MCParr refuses
-  a `config.yaml` that has a `masking` section (it does not know the key), so take the section out
-  before going back to an older release.
-- **Plex and Tautulli say which streams are live TV:** `plex_sessions` and `tautulli_activity` give
-  each stream a `live` (null if the app does not say, never false by default), a count of live
-  streams beside the count of all, and, for Tautulli, the channel's name and call sign as outside
-  text. A live stream has no progress. `tautulli_history` marks live plays and no longer shows one
-  as 100% watched
+- **Plex and Tautulli say which streams are live TV:** `plex_sessions` and `tautulli_activity`
+  give each stream a `live`, a count of live streams beside the count of all, and, for Tautulli,
+  the channel's name and call sign as outside text. When Plex does not say, `live` is null in
+  `plex_sessions`, and false in Tautulli's tools, as Tautulli writes 0 for that too. A live stream
+  has no progress. `tautulli_history` marks live plays and no longer shows one as 100% watched
   ([#373](https://github.com/dadcoachengineer/mcparr/issues/373)).
-- **Four rare forms of a credential are masked:** a password named in a sentence
-  (`the password is Tr0ub4dor&3xyz`), an AWS access key ID (`AKIA` and the other documented
-  prefixes, then 16 capitals or digits, as a word of its own), a login whose `@` is written
-  `%2540`, and a qBittorrent cookie that a next parameter follows
-  (`QBT_SID_8080=abc123def&user=x`) showed their value. Now each is `[REDACTED]` or
-  `[REDACTED-EMAIL]`, in the same last step.
-  - The word after `password`, `passphrase`, `passcode` or `pwd` and `is`, `was`, `are`,
-    `will be`, `set to`, `changed to` or `reset to` is masked when it has 8 to 128 characters, at
-    least three of lower case, upper case, digit and other, and a word with a letter and a digit
-    or a symbol that is not last. "Password is required", file names, release names, paths,
-    URLs and addresses are as before. English only: other languages have their own words and
-    word order. A technical token of that shape (`Argon2id`, `PostgreSQL16`) after one of
-    those verbs is hidden too.
-  - A capital word of 20 characters with an AWS prefix is masked, whatever it is.
-  - A `[REDACTED]` inside a password's word counts as one character, so the rest of it goes too. A
-    login with `%2540` is also masked where autobrr's error text made its host a marker.
+- **Four rare forms of a credential are masked:** a password named in a sentence (`the password is
+  Tr0ub4dor&3xyz`), an AWS access key ID (`AKIA` and the other documented prefixes, then 16
+  capitals or digits, as a word of its own), a login whose `@` is written `%2540`, and a
+  qBittorrent cookie with an `&` after it (`QBT_SID_8080=abc123def&user=x`) showed their value.
+  Now each is `[REDACTED]` or `[REDACTED-EMAIL]`, in the same last step.
+  - The word after `password`, `passphrase`, `passcode` or `pwd` and `is`, `was`, `are`, `will
+    be`, `set to`, `reset to`, `changed to` or `updated to` (also `has been changed to`) is masked
+    when it has 8 to 128 characters, at least three of lower case, upper case, digit and other,
+    and a word with a letter and a digit or a symbol that is not last. "Password is required",
+    file names, release names, paths, URLs and addresses are as before. English only: other
+    languages have their own words and word order. A technical token of that shape (`Argon2id`,
+    `PostgreSQL16`) after one of those verbs is hidden too.
+  - A `[REDACTED]` inside a password's word counts as one character, and as long as a password has
+    to be, so the rest of the word goes too.
+  - A capital word of 20 characters with an AWS prefix is masked, whatever it is, and so is an
+    address with `%2540` after a colon (`mailto:support%2540example.com`). With the cookie goes
+    all that is glued to it, to a space, a comma or a semicolon. A login with `%2540` is also
+    masked where another pass made its host a marker.
   ([#366](https://github.com/dadcoachengineer/mcparr/issues/366)).
-- **The end of a key after an IPv6 login is masked:** `user@2001:db8::15%40` and a key of 38 or 40
-  characters (also with `%3A`) showed the last 8 to 10 characters, because the login read the key
-  as an interface zone up to its 32-character limit. Now the zone takes in the rest of the word,
-  unless an address, a port, another login or a parameter follows it. A real zone
-  (`2001:db8::1%eth0`) is as before
+- **The end of a key after an IPv6 login is masked:** `user@2001:db8::15%40` and a key (also with
+  `%3A`) showed the end of the key, because the login read it as an interface zone up to its
+  32-character limit, or to the first `/` or `+` of a Base64 key. Now the login takes in the whole
+  word, with a port or a name glued to the key, unless that would show something that was hidden.
+  A real zone (`2001:db8::1%eth0`) is as before
   ([#380](https://github.com/dadcoachengineer/mcparr/issues/380)).
 - **Errors, labels and Activity use the shared masker:** the error a tool returns, the tool,
   instance and client names Activity records, and a call's arguments in Activity are masked by the
-  shared masker. A cut to 64 or 2,000 characters no longer splits a `[REDACTED]`. A held credential written as an HTML reference (`&#45;`) or in another
-  case, which showed before, is masked. The errors of Tdarr, Docker and autobrr stay as they were
-  until those services move, but for the place named in an invalid-arguments message, which no
-  longer shows the front of a held value. An error that is hidden whole keeps the tool's name
+  shared masker. A cut to 64 or 2,000 characters no longer splits a `[REDACTED]`. A held
+  credential written as an HTML reference (`&#45;`) or in another case, which showed before, is
+  masked. The errors of Tdarr, Docker and autobrr stay as they were until those services move, but
+  for the place named in an invalid-arguments message, which no longer shows the front of a held
+  value. An error that is hidden whole keeps the tool's name
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **A held password, key or token written in Base64 is masked:** a value of 4 or more
   characters that a text holds as Base64 (standard or URL alphabet, with or without padding, at
