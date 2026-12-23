@@ -180,7 +180,8 @@ class Session(ToolItem):
     location: str | None = Field(description="lan or wan")
     bandwidth_kbps: int | None
     live: bool | None = Field(
-        description="True for live TV, False if Tautulli says it is not, None if it does not say"
+        description="True for live TV. False if Tautulli says 0, which it also does when Plex did "
+        "not say. None if Tautulli gives neither"
     )
     channel: str | None = Field(description="The live TV channel's name, if Tautulli has it")
     channel_call_sign: str | None
@@ -192,7 +193,7 @@ class Activity(ToolOutput):
     live_count: int = Field(
         description="Streams Tautulli marks as live TV, of all, not only those shown"
     )
-    live_unknown: int = Field(description="Streams that do not say whether they are live TV")
+    live_unknown: int = Field(description="Streams for which Tautulli gives neither yes nor no")
     direct_play: int | None
     direct_stream: int | None
     transcode: int | None
@@ -201,10 +202,10 @@ class Activity(ToolOutput):
     more_sessions: bool
 
     def text(self) -> str:
-        unknown = f", {self.live_unknown} not saying whether live" if self.live_unknown else ""
+        live = f"{self.live_count} live, " if self.live_count else ""
         lines = [
             f"{KIND} {self.instance}: {self.stream_count} streams "
-            f"({self.live_count} live{unknown}, {self.direct_play or 0} direct play, "
+            f"({live}{self.direct_play or 0} direct play, "
             f"{self.direct_stream or 0} direct stream, "
             f"{self.transcode or 0} transcode)"
         ]
@@ -304,8 +305,8 @@ class Play(ToolItem):
     product: str | None
     location: str | None
     live: bool | None = Field(
-        description="True if the play was live TV, False if Tautulli says it was not, None if it "
-        "does not say"
+        description="True if the play was live TV. False if Tautulli says 0, which it also does "
+        "when Plex did not say. None if Tautulli gives neither"
     )
 
 
@@ -455,10 +456,10 @@ TOOLS: Final = (
         description=(
             "What Plex is streaming now, as Tautulli sees it: the stream counts and, for each "
             "stream, the user's display name, the title, its state and progress, whether it is "
-            "direct played or transcoded, and whether it is live TV (null if Tautulli does not "
-            "say) with the channel's name and call sign when it has them, and a count of live "
-            "streams. No addresses, device names or emails. For the live TV side, pair it with "
-            "threadfin_status."
+            "direct played or transcoded, and whether it is live TV (false also when Plex "
+            "did not say) with the channel's name and call sign when it has them, and a count of "
+            "live streams. No addresses, device names or emails. For the live TV side, pair it "
+            "with threadfin_status."
         ),
         service=KIND,
         input_model=InstanceInput,
