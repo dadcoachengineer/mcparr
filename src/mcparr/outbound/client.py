@@ -494,6 +494,10 @@ class ServiceClient:
         # The login worked: a retry's claimed rejections are cleared whatever happens next.
         with anyio.CancelScope(shield=True):
             await anyio.to_thread.run_sync(gate.on_success)
+        # And no pause is left from an earlier one, whoever sent this login, a person's Test too.
+        paused = self._address_key(gate)
+        if paused is not None and gate.sessions is not None:
+            gate.sessions.unblock(paused)
         if isinstance(session, Session) and key is not None and gate.sessions is not None:
             gate.sessions.put(key, session)
         self._logged_in = True
@@ -501,7 +505,10 @@ class ServiceClient:
     def _session_key(self, gate: LoginGate) -> SessionKey | None:
         """Where this instance's session is kept: its credential and its address, so a token is
         never sent to another one. None for a gate that keeps none."""
-        if gate.sessions is None or not gate.use_sessions or not gate.session_key:
+        return self._address_key(gate) if gate.use_sessions else None
+
+    def _address_key(self, gate: LoginGate) -> SessionKey | None:
+        if gate.sessions is None or not gate.session_key:
             return None
         scheme, host, port = origin_of(httpx.URL(self._base_url))
         path = httpx.URL(self._base_url).raw_path.decode("ascii").split("?")[0].rstrip("/")
