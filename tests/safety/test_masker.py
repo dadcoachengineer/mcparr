@@ -67,7 +67,7 @@ from mcparr.safety.redact import (
     shows_other,
     written_forms,
 )
-from mcparr.safety.urls import url_literals
+from mcparr.safety.urls import host_literals, url_literals
 
 C, U = Category.CREDENTIAL, Category.USERINFO
 LIMIT = 200
@@ -549,6 +549,14 @@ _IP_AND_JWT = (
 )
 _W = "<<untrusted:kuma.monitor.name>>"
 _REASON_DECLARED = "a declared value of a monitor's URL, masked wherever it stands (bar 3)"
+_REASON_USER = (
+    "the user name of a monitor's URL, declared as a user_name and masked as a whole word in "
+    "any case (step 4g)"
+)
+_REASON_HOST = (
+    "the host of a monitor's URL or its hostname label, declared as an address and masked in "
+    "any case (step 4g)"
+)
 _REASON_CUT = "the cut no longer splits a marker: main showed its start (#333)"
 _REASON_PASSWORD = "a password with punctuation before an @ and a host, masked whole (#357)"
 _FUZZED = "%%a.bx@3-1.com_.@db4.example.org:F2TUmv!byazcyy@4xe1y2b.y5d1xyc.example.org"
@@ -581,6 +589,21 @@ DIFFERENCES: dict[str, tuple[str, str]] = {
         f"{_W}{'Long ' * 39}{TRUNCATION_MARKER}<</>>",
         f"{_REASON_DECLARED}; {_REASON_CUT}",
     ),
+    "Router Admin page": (f"{_W}Router [REDACTED] page<</>>", _REASON_USER),
+    "Admin": (f"{_W}[REDACTED]<</>>", _REASON_USER),
+    "NAS nas.example.com": (f"{_W}NAS [REDACTED]<</>>", _REASON_HOST),
+    "Nas.Example.Com:443 ping": (f"{_W}[REDACTED]:443 ping<</>>", _REASON_HOST),
+    "media-01.example.net up": (f"{_W}[REDACTED] up<</>>", _REASON_HOST),
+    "pve01 down": (f"{_W}[REDACTED] down<</>>", _REASON_HOST),
+    "PVE01": (f"{_W}[REDACTED]<</>>", _REASON_HOST),
+    "Registry registry.example.com:5000": (f"{_W}Registry [REDACTED]:5000<</>>", _REASON_HOST),
+    "status.example.net": (f"{_W}[REDACTED]<</>>", _REASON_HOST),
+    "Web status.example.net": (f"{_W}Web [REDACTED]<</>>", _REASON_HOST),
+    "Watcher heartbeat": (f"{_W}[REDACTED] heartbeat<</>>", _REASON_USER),
+    "WATCHER": (f"{_W}[REDACTED]<</>>", _REASON_USER),
+    "probe7 and Probe7": (f"{_W}[REDACTED] and [REDACTED]<</>>", _REASON_USER),
+    "watcher heartbeat": (f"{_W}[REDACTED] heartbeat<</>>", _REASON_USER),
+    "probe7 edge": (f"{_W}[REDACTED] edge<</>>", _REASON_USER),
 }
 SEEDS = ("0", "1", "2", "7", "42", "1234", "4294967295", "random")
 
@@ -909,7 +932,10 @@ def _bar_4_texts() -> list[str]:
 
 def _declared_for_the_corpus() -> Declared:
     """What Kuma declares for the corpus's call, with the values of bar 2."""
-    found = {lit for url in masking_corpus.URLS for lit in url_literals(url)}
+    found = {
+        lit for url in masking_corpus.URLS for lit in url_literals(url, users=True, hosts=True)
+    }
+    found |= {lit for host in masking_corpus.HOSTS for lit in host_literals(host)}
     ordered = sorted(found, key=lambda lit: (lit.value, lit.category))
     return Declared((*ordered, *DECLARED.literals))
 

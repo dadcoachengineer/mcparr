@@ -11,10 +11,12 @@
  ],
  "urls": [
   "https://watcher:fake-password-0000@203.0.113.5/health?token=fake-token-0000",
-  "https://example.com",
+  "https://status.example.net",
   "https://probe7:fake%40pass-0002@198.51.100.20:8443/ping?apikey=fake-apikey-0003&x=1",
   "http://203.0.113.9:8096/health",
-  "http://admin:fake-admin-pass-0004@203.0.113.30/"
+  "http://admin:fake-admin-pass-0004@203.0.113.30/",
+  "https://ci:fake-pw-0005@registry.example.com:5000/v2/",
+  "https://ab:fake-pw-0006@203.0.113.40/"
  ],
  "rows": [
   [
@@ -972,6 +974,90 @@
   [
    "Grafana dashboard",
    "<<untrusted:kuma.monitor.name>>Grafana [REDACTED]<</>>"
+  ],
+  [
+   "NAS nas.example.com",
+   "<<untrusted:kuma.monitor.name>>NAS nas.example.com<</>>"
+  ],
+  [
+   "NAS (nas)",
+   "<<untrusted:kuma.monitor.name>>NAS (nas)<</>>"
+  ],
+  [
+   "Nas.Example.Com:443 ping",
+   "<<untrusted:kuma.monitor.name>>Nas.Example.Com:443 ping<</>>"
+  ],
+  [
+   "Plex (plex) ping",
+   "<<untrusted:kuma.monitor.name>>Plex ([REDACTED]) ping<</>>"
+  ],
+  [
+   "plex",
+   "<<untrusted:kuma.monitor.name>>[REDACTED]<</>>"
+  ],
+  [
+   "Movies",
+   "<<untrusted:kuma.monitor.name>>Movies<</>>"
+  ],
+  [
+   "movies server",
+   "<<untrusted:kuma.monitor.name>>movies server<</>>"
+  ],
+  [
+   "media-01.example.net up",
+   "<<untrusted:kuma.monitor.name>>media-01.example.net up<</>>"
+  ],
+  [
+   "Media-01 ping",
+   "<<untrusted:kuma.monitor.name>>Media-01 ping<</>>"
+  ],
+  [
+   "pve01 down",
+   "<<untrusted:kuma.monitor.name>>pve01 down<</>>"
+  ],
+  [
+   "PVE01",
+   "<<untrusted:kuma.monitor.name>>PVE01<</>>"
+  ],
+  [
+   "Ping 2001:db8::53",
+   "<<untrusted:kuma.monitor.name>>Ping [REDACTED-IP]<</>>"
+  ],
+  [
+   "Registry registry.example.com:5000",
+   "<<untrusted:kuma.monitor.name>>Registry registry.example.com:5000<</>>"
+  ],
+  [
+   "status.example.net",
+   "<<untrusted:kuma.monitor.name>>status.example.net<</>>"
+  ],
+  [
+   "Web status.example.net",
+   "<<untrusted:kuma.monitor.name>>Web status.example.net<</>>"
+  ],
+  [
+   "ci pipeline",
+   "<<untrusted:kuma.monitor.name>>ci pipeline<</>>"
+  ],
+  [
+   "ab test",
+   "<<untrusted:kuma.monitor.name>>ab test<</>>"
+  ],
+  [
+   "Watcher heartbeat",
+   "<<untrusted:kuma.monitor.name>>Watcher heartbeat<</>>"
+  ],
+  [
+   "WATCHER",
+   "<<untrusted:kuma.monitor.name>>WATCHER<</>>"
+  ],
+  [
+   "probe7 and Probe7",
+   "<<untrusted:kuma.monitor.name>>probe7 and Probe7<</>>"
+  ],
+  [
+   "NAS ci",
+   "<<untrusted:kuma.monitor.name>>NAS ci<</>>"
   ],
   [
    "DNS 2001:db8::53",
