@@ -12,6 +12,7 @@ from typing import Any, Literal
 
 import anyio
 import httpx
+import main_service
 import mcp_types as types
 import pytest
 import yaml
@@ -21,12 +22,13 @@ from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, Field
 from starlette.requests import Request
 
+from mcparr import service as service_module
 from mcparr.cli import tool_names
 from mcparr.db import Database
 from mcparr.health import Health, Severity
 from mcparr.kinds.common import message
 from mcparr.runtime import Runtime, load_runtime
-from mcparr.safety.fence import strip_invisible
+from mcparr.safety.fence import clean_text, strip_invisible
 from mcparr.safety.redact import REDACTED, HeldSecrets
 from mcparr.service import MAX_RESULT_BYTES, McpService, clean_result, may_hide
 from mcparr.tools.registry import (
@@ -1086,6 +1088,7 @@ def test_every_character_a_fence_removes_shows_in_a_dump() -> None:
 # added since (lower-case percent hex), glued to an address that 0.4.1's redactor masked whole.
 AWKWARD_KEY = "Fake&Key<1>"
 GLUED = "userFake%26Key%3c1%3e@example.com"
+EMAIL_MARK = "[REDACTED-EMAIL]"
 
 
 def awkward(setup: Setup) -> None:
@@ -1109,8 +1112,8 @@ async def test_activity_names_show_no_more_than_with_0_4_1_forms(setup: Setup) -
     async with named as c:
         refused = await c.call_tool(GLUED, {"instance": GLUED})
     [entry] = setup.db.recent_activity()
-    # Each name is masked whole: with the key's mark glued to it, the address would show.
-    assert (entry.client, entry.tool, entry.instance) == (REDACTED, REDACTED, REDACTED)
+    # Each name is masked, the key and the address in it: neither shows.
+    assert (entry.client, entry.tool, entry.instance) == (EMAIL_MARK, EMAIL_MARK, EMAIL_MARK)
     assert "example.com" not in refused.content[0].text  # type: ignore[union-attr]
 
 
@@ -1122,5 +1125,125 @@ async def test_a_validation_error_shows_no_more_than_with_0_4_1_forms(setup: Set
         invalid = await c.call_tool("fakearr_status", {"instance": "main", "Fake&Key%3C1%3E:": 1})
     [entry] = setup.db.recent_activity()
     assert entry.outcome == "invalid"
-    assert invalid.content[0].text == REDACTED  # type: ignore[union-attr]
+    # The key is masked in the message, and the "::" there is the key's colon and the separator.
+    assert invalid.content[0].text == (  # type: ignore[union-attr]
+        "fakearr_status: invalid arguments: [REDACTED]:: Extra inputs are not permitted"
+    )
     assert "%3C1" not in entry.arguments
+
+
+async def test_an_unknown_tool_name_is_masked_apart_for_the_error_and_for_the_record(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The assistant's error and Activity's entry each mask the name as it came (#333): a
+    change to the record's masking (every kind, always) does not reach the error."""
+    awkward(setup)
+    name = f"tool-{AWKWARD_KEY}-x"
+    monkeypatch.setattr(service_module, "_for_record", lambda text, **_: "<record>")
+    async with client(setup) as c:
+        refused = await c.call_tool(name, {})
+    [entry] = setup.db.recent_activity()
+    assert entry.outcome == "refused"
+    assert entry.tool == "<record>"
+    assert refused.content[0].text == "no tool named 'tool-[REDACTED]-x' is offered"  # type: ignore[union-attr]
+
+
+# --- the kinds not yet moved keep their errors, through a real call (#333) ---
+
+SHAPE = "Bearer abcdef123!2001:db8::1"  # main shows ``[REDACTED]![REDACTED-IP]``, the masker less
+
+
+def spy_errors(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str | None]]:
+    """Each error result a call makes: its message and the kind it was given."""
+    seen: list[tuple[str, str | None]] = []
+    real = service_module._error_result
+
+    def spy(message: str, held: Any = None, kind: str | None = None) -> Any:
+        seen.append((message, kind))
+        return real(message, held, kind)
+
+    monkeypatch.setattr(service_module, "_error_result", spy)
+    return seen
+
+
+async def test_the_errors_of_a_kind_not_yet_moved_are_main_s_in_a_real_call(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held = setup.service._held
+    seen = spy_errors(monkeypatch)
+
+    async def breaks(context: Any, arguments: Any) -> Status:
+        raise ToolError(f"instance {SHAPE!r} broke")
+
+    swap(setup, "fakearr_queue", run=breaks)
+    for moved in (True, False):
+        monkeypatch.setattr(
+            service_module, "_REDACTOR_KINDS", frozenset() if moved else frozenset({"fakearr"})
+        )
+        async with client(setup) as c:
+            invalid = await c.call_tool("fakearr_status", {"instance": "main", SHAPE: 1})
+            failed = await c.call_tool("fakearr_queue", {"instance": "main", "id": 1})
+        place = main_service.label(SHAPE)
+        invalid_main = main_service.error_text(
+            held, f"fakearr_status: invalid arguments: {place}: Extra inputs are not permitted"
+        )
+        failed_main = main_service.error_text(held, f"fakearr_queue: instance {SHAPE!r} broke")
+        texts = [invalid.content[0].text, failed.content[0].text]  # type: ignore[union-attr]
+        # A kind that has moved gets the masker's text, which hides the glued address with the
+        # value; one that has not gets main's, byte for byte.
+        assert (texts == [invalid_main, failed_main]) is not moved, (moved, texts)
+    assert [kind for _, kind in seen] == ["fakearr"] * 4
+
+
+async def test_the_kind_reaches_the_errors_of_a_result_too_large_and_one_not_returned(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = spy_errors(monkeypatch)
+
+    async def huge(context: Any, arguments: Any) -> Status:
+        return Status(instance="main", version=None, name="x" * 300_000)
+
+    async def pinned(context: Any, arguments: Any) -> Pinned:
+        return Pinned(instance="main", name="fake-api-key-0000")
+
+    async with client(setup) as c:
+        swap(setup, "fakearr_status", run=huge)
+        await c.call_tool("fakearr_status", {"instance": "main"})
+        swap(setup, "fakearr_status", run=pinned, output_model=Pinned)
+        await c.call_tool("fakearr_status", {"instance": "main"})
+    assert [(kind, "too large" in m or "could not be returned" in m) for m, kind in seen] == [
+        ("fakearr", True),
+        ("fakearr", True),
+    ]
+
+
+# --- the assistant's text and the record's, in a real call ---
+
+
+async def test_a_real_call_masks_for_the_assistant_and_for_the_record_apart(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Patch both: each field of Activity's row comes from the record's masker, and each error
+    from the assistant's, so a setting can reach one and not the other (#333, step 4)."""
+    monkeypatch.setattr(service_module, "_for_assistant", lambda text, **_: f"A({text})")
+    monkeypatch.setattr(
+        service_module,
+        "_for_record",
+        lambda text, clean=False, **_: f"R({clean_text(text) if clean else text})",
+    )
+    async with client(setup) as c:
+        unknown = await c.call_tool("zz", {"instance": "main"})
+        ghost = await c.call_tool("fakearr_status", {"instance": "ghost"})
+    refused, failed = reversed(setup.db.recent_activity())
+    assert unknown.content[0].text == "A(no tool named 'A(zz)' is offered)"  # type: ignore[union-attr]
+    assert ghost.content[0].text == (  # type: ignore[union-attr]
+        "A(fakearr_status: no enabled fakearr instance named 'ghost')"
+    )
+    assert (refused.tool, refused.instance, refused.client) == (
+        "R(zz)",
+        "R(main)",
+        "R(test client)",
+    )
+    assert refused.arguments == 'R({"instance": "main"})'
+    assert (failed.tool, failed.instance) == ("R(fakearr_status)", "R(ghost)")
+    assert failed.arguments == 'R({"instance": "ghost"})'

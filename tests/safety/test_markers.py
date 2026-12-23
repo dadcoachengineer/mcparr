@@ -662,3 +662,109 @@ def test_a_value_that_is_declared_as_two_numbered_kinds_keeps_the_plain_marker()
     assert run(["nas"], declared=both) == ["[REDACTED]"]
     alone = Declared((Literal("nas", Category.USER_NAME),))
     assert run(["nas"], declared=alone) == ["[REDACTED-USER-1]"]
+
+
+# --- what is stored is exactly one value of its kind (#379)
+
+
+def _stored(table: markers.Table) -> list[str]:
+    return [entry.value for kind in markers.KINDS for entry in table._entries[kind].values()]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "user:hunter2x!tail@192.0.2.1",  # a login the last step puts in one marker
+        "pw:bob@example.com",
+        "hunter2x!tail@db.example.com",
+        "app:hunter2x@postgres:5432",
+        "bob@example.com:5432",
+        "a@b@c.example",
+        "bob smith@example.com",
+        "bob@[REDACTED-IP]",
+    ],
+)
+def test_a_login_or_a_longer_text_is_not_an_email_and_has_no_number(text: str) -> None:
+    assert markers.normalize_email(text) is None
+
+
+def test_a_login_in_a_marker_is_written_plain_and_stored_nowhere() -> None:
+    table = markers.Table()
+    with markers.numbering(table) as call:
+        out = text("sonarr", "msg", "x user:hunter2x!tail@192.0.2.1 y bob@example.com z")
+        assert out is not None
+        done = markers.Finisher(call).rewrite(out)
+    assert "hunter2x" not in done
+    assert "[REDACTED-EMAIL-1]" in done  # bob's address, the only one numbered
+    assert done.count("[REDACTED-EMAIL]") == 1  # the login's marker stays plain
+    assert _stored(table) == ["bob@example.com"]
+
+
+@pytest.mark.parametrize(
+    ("raw", "kind", "key"),
+    [
+        ("bob@example.com", "EMAIL", "bob@example.com"),
+        ("192.0.2.5", "IP", "192.0.2.5"),
+        ("nas.example.net", "HOST", "nas.example.net"),
+        ("bob", "USER", "bob"),
+    ],
+)
+def test_one_plain_value_of_each_kind_is_kept(raw: str, kind: str, key: str) -> None:
+    assert markers.normalize(kind, raw) == key
+
+
+@pytest.mark.parametrize(
+    ("kind", "raw"),
+    [
+        ("HOST", "user:pw@nas.example.net"),
+        ("HOST", "a b.example"),
+        ("HOST", "nas.example.net:80"),
+        ("IP", "192.0.2.5:80"),
+        ("IP", "pw:192.0.2.5"),
+        ("USER", "bob [REDACTED]"),
+    ],
+)
+def test_text_of_more_than_one_value_has_no_key(kind: str, raw: str) -> None:
+    assert markers.normalize(kind, raw) is None
+
+
+# --- a number moves no cut and pushes nothing over a limit (#379) ---
+
+_GIVEN = re.compile(r"\[REDACTED-(?:IP|EMAIL|HOST|USER)-[1-9][0-9]*\]")
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_a_number_moves_no_cut_and_pushes_no_text_over_its_limit(held: bool) -> None:
+    from safety import oracle_kinds
+
+    secrets = HeldSecrets(["hunter2x"], user_names=["jsmith"]) if held else None
+    texts = [
+        " ".join(f"192.0.2.{n} bob{n}@example.com jsmith" for n in range(1, 30)),
+        "user:hunter2x!tail@192.0.2.1 " + " ".join(f"198.51.100.{n}" for n in range(1, 40)),
+        *oracle_kinds.cut_texts(9, 30),
+    ]
+    numbered = 0
+    for value in texts:
+        for limit in (20, 33, 64, 80, 120, 300):
+            with holding(secrets) if secrets else nullcontext():
+                plain = text(oracle_kinds.MOVED, "f", value, max_length=limit)
+                table = markers.Table()
+                with markers.numbering(table) as call:
+                    shown = text(oracle_kinds.MOVED, "f", value, max_length=limit)
+                    assert shown is not None
+                    done = markers.Finisher(call).rewrite(shown)
+            assert plain is not None
+            inner = re.sub(r"^<<untrusted:[^>]*>>|<</>>$|…\[truncated\]", "", done)
+            numbered += len(_GIVEN.findall(done))
+            assert len(inner) <= limit, (limit, value, done)
+            assert _unnumbered(done) == plain, (limit, value, plain, done)
+    assert numbered > 10
+
+
+def _unnumbered(done: str) -> str:
+    """``done`` with each number taken out of its marker: the text without numbering."""
+    return re.sub(
+        r"\[REDACTED-(IP|EMAIL|HOST|USER)-[1-9][0-9]*\]",
+        lambda m: "[REDACTED]" if m.group(1) == "USER" else f"[REDACTED-{m.group(1)}]",
+        done,
+    )

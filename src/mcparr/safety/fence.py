@@ -127,6 +127,7 @@ def fence(
     *,
     max_length: int = DEFAULT_MAX_LENGTH,
     whole: Collection[str | re.Pattern[str]] = (),
+    cut: bool = False,
 ) -> str:
     """Return ``value`` cleaned, capped, escaped and wrapped in an untrusted-text fence.
 
@@ -134,6 +135,7 @@ def fence(
     does not fit the label pattern is a programming error and raises ``ValueError``. The cap
     never splits one of ``whole`` (the redactor's markers, as texts or as patterns): the text is
     cut before it instead.
+    With ``cut``, ``value`` was cut to ``max_length`` already, and gets the notice of it.
     """
     if not _LABEL.fullmatch(service):
         raise ValueError(f"invalid fence service label: {service!r}")
@@ -144,7 +146,9 @@ def fence(
     raw = value[: max_length * 4]
     text = clean_text(raw)
     if len(text) > max_length or len(raw) < len(value):
-        text = text[: _cut(text, max_length, whole)] + TRUNCATION_MARKER
+        text, cut = text[: _cut(text, max_length, whole)], True
+    if cut:
+        text += TRUNCATION_MARKER
     return f"<<untrusted:{service}.{field}>>{text.translate(MARKUP_ESCAPES)}{FENCE_CLOSE}"
 
 

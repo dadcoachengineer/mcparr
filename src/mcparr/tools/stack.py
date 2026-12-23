@@ -17,7 +17,13 @@ from mcparr.files import read_in_thread
 from mcparr.health import Health, HealthMessage, Severity
 from mcparr.installed import installed_version
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
-from mcparr.outbound.client import LoginWithheld, ServiceClient, ServiceError
+from mcparr.outbound.client import (
+    LoginConfiguration,
+    LoginPaused,
+    LoginWithheld,
+    ServiceClient,
+    ServiceError,
+)
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.safety.redact import redact
 from mcparr.tools.registry import (
@@ -122,8 +128,11 @@ async def run_probe(kind: ServiceKind, client: ServiceClient, name: str) -> Prob
         if result is None:
             state, detail = "unreachable", "timed out"
     except ServiceError as error:
-        # A withheld login is a known state of the instance, not a failure to reach it.
-        known = error.status is not None or isinstance(error, LoginWithheld)
+        # A withheld or paused login, or an account that cannot log in as it is, is a known state
+        # of the instance, not a failure to reach it.
+        known = error.status is not None or isinstance(
+            error, LoginWithheld | LoginPaused | LoginConfiguration
+        )
         state = "error" if known else "unreachable"
         detail = error.reason if error.status is None else f"{error.reason} (HTTP {error.status})"
     except (RequestNotAllowed, ValueError):
@@ -135,6 +144,10 @@ async def run_probe(kind: ServiceKind, client: ServiceClient, name: str) -> Prob
         with anyio.CancelScope(shield=True):
             await client.aclose()
     version = clean_version(result.version) if result is not None else None
+    if result is not None and result.problem is not None:
+        state, detail = "error", result.problem
+    elif result is not None and result.note is not None:
+        detail = result.note
     return ProbeResult(state, version, detail)
 
 

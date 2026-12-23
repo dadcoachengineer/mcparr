@@ -195,16 +195,19 @@ def distinct_results(service: McpService, runs: int, *, seed: int, one_stage: bo
     texts = [f"{name} 192.0.2.{n} then 198.51.100.{n} " for n, name in enumerate("abcdef", 1)]
     seen: set[str] = set()
     names = vars(common)
-    original = names["mark_runs"]
+    original = names["mark_runs_within"]
     finish = vars(service_module)["_numbered"]
     if one_stage:
 
-        def early(*args: Any, **kwargs: Any) -> str:
-            out: str = original(*args, **kwargs)
+        def early(*args: Any, **kwargs: Any) -> tuple[str, int]:
+            out, at = original(*args, **kwargs)
             running = markers.active()
-            return markers.Finisher(running).rewrite(out) if running is not None else out
+            if running is None:
+                return out, at
+            done: str = markers.Finisher(running).rewrite(out[:at])
+            return done, len(done)
 
-        names["mark_runs"] = early
+        names["mark_runs_within"] = early
         vars(service_module)["_numbered"] = lambda call, result, size: (result, size)
 
     async def go() -> None:
@@ -217,7 +220,7 @@ def distinct_results(service: McpService, runs: int, *, seed: int, one_stage: bo
     try:
         anyio.run(go)
     finally:
-        names["mark_runs"] = original
+        names["mark_runs_within"] = original
         vars(service_module)["_numbered"] = finish
     return len(seen)
 

@@ -1,18 +1,14 @@
 """The Settings, Logging page's data (PRD sections 7 and 8): the log export destinations.
 
-A destination is a place MCParr sends its application and activity logs, so a stolen session must
-not be able to add one. A change that sends logs somewhere new (an enabled destination that is not
-exactly one already enabled) needs the administrator's password again, and so does a Test of a
-destination that is not exactly one already saved and enabled. Switching a destination off or
-removing it needs no password. Destinations are written through the same checked, atomic writer
-as the other pages.
+A destination is a place MCParr sends its application and activity logs. Adding one, changing where
+one sends, and a Test of one need no password: the session and the CSRF check are the guard, and
+the page names the place before the Test is sent. Destinations are written through the same
+checked, atomic writer as the other pages.
 """
 
 from __future__ import annotations
 
-import hashlib
 import ssl
-from collections.abc import Sequence
 from typing import Any
 
 from pydantic import ValidationError
@@ -48,22 +44,6 @@ def plan_logging(ws: Workspace, data: object) -> Config:
         return parse_config(document, kinds=kind_schemas(ws.kinds), tools=ws.tools)
     except ConfigError as error:
         raise InstanceError(400, str(error)) from None
-
-
-def new_destinations(
-    before: Sequence[LogDestination], after: Sequence[LogDestination]
-) -> list[LogDestination]:
-    """The destinations ``after`` sends to that ``before`` did not, as written: each needs the
-    administrator's password, or a Test of it that the password confirmed (#38)."""
-    enabled = [d for d in before if d.enabled]
-    return [d for d in after if d.enabled and d not in enabled]
-
-
-def destination_digest(destination: LogDestination) -> str:
-    """The same digest means the same destination, every field as written."""
-    return hashlib.sha256(
-        destination.model_dump_json().encode("utf-8", "surrogatepass")
-    ).hexdigest()
 
 
 CA_FILE_UNUSABLE = "the CA certificate file cannot be used"

@@ -68,6 +68,7 @@ from mcparr.kinds.common import (
     get_json,
     read,
     text,
+    use_masker,
     when,
     whole,
 )
@@ -85,6 +86,7 @@ from mcparr.tools.registry import (
 )
 
 KIND: Final = "calibreweb"
+use_masker(KIND)
 # The ingest folder is walked this many subfolders down, and no further than this many entries.
 INGEST_DEPTH: Final = 8
 INGEST_ENTRIES: Final = 20_000

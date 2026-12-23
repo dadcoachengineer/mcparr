@@ -61,6 +61,22 @@ async def test_over_http_a_masked_address_has_a_number_and_over_stdio_it_has_non
     assert "REDACTED-IP-" not in ms.text_of(stdio)
 
 
+async def test_a_password_the_last_step_hides_is_hidden_before_the_text_is_numbered(
+    service: McpService,
+) -> None:
+    """#379: the step widens a marker over the password before it (``user:hunter2x!tail@host``);
+    the numbering follows the step, so the password is in no result and the marker is numbered."""
+    case = ms.Case(
+        texts=["user:hunter2x!tail@192.0.2.1 and 192.0.2.9", "app:hunter2x@localhost x 192.0.2.9"]
+    )
+    result = await ms.call(service, case)
+    shown = json.dumps(result.structured_content) + ms.text_of(result)
+    assert "hunter2x" not in shown
+    assert "tail" not in shown
+    assert "REDACTED-EMAIL-1" in shown
+    assert not markers.SENTINEL.search(shown)
+
+
 async def test_the_text_and_the_structured_data_give_a_value_one_number(
     service: McpService,
 ) -> None:

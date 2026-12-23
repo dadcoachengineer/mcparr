@@ -78,14 +78,24 @@ import codecs
 import html
 import json
 import re
+import threading
+import weakref
 from array import array
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 from enum import StrEnum
+from itertools import accumulate
 from typing import Final, NamedTuple
 
-from mcparr.safety.fence import one_line, removes, strip_invisible, strip_invisible_map
+from mcparr.safety.encoded import encoded_in
+from mcparr.safety.fence import (
+    TRUNCATION_MARKER,
+    one_line,
+    removes,
+    strip_invisible,
+    strip_invisible_map,
+)
 from mcparr.safety.redact import (
     HELD_MARK,
     REDACTED,
@@ -96,9 +106,12 @@ from mcparr.safety.redact import (
     TRUNCATED,
     HeldSecrets,
     current_held,
+    last_step_within,
     redact,
     redact_as_before,
     redact_strict_outputs,
+    unstepped,
+    with_last_step,
     written_forms,
 )
 
@@ -227,7 +240,7 @@ class _View:
     ``under`` it (None for the text itself). The view's text is made at C speed where it can be;
     its edits are found only as far as a value is found in it, to map that value back."""
 
-    __slots__ = ("_more", "_pieces", "_shifts", "_starts", "text", "under")
+    __slots__ = ("_ends", "_more", "_pieces", "_shifts", "_starts", "text", "under")
 
     def __init__(
         self, text: str, under: _View | None = None, edits: Iterator[_Edit] | None = None
@@ -238,6 +251,9 @@ class _View:
         self._starts: list[int] = []
         self._shifts: list[int] = []
         self._pieces: list[tuple[tuple[int, int, int], ...]] = []
+        # For each edit, where each of its pieces ends in the view: found once, so that the piece
+        # a character is in is found by bisection, whatever the length of the run of escapes.
+        self._ends: list[list[int]] = []
 
     def _first_and_last(self, at: int) -> tuple[int, int]:
         """Where the span the character at ``at`` stands for starts, and its last character."""
@@ -250,14 +266,16 @@ class _View:
             self._starts.append(start)
             self._shifts.append(shift)
             self._pieces.append(pieces)
+            self._ends.append(
+                list(accumulate((count for count, _, _ in pieces), initial=start))[1:]
+            )
         edit_at = bisect_right(self._starts, at) - 1
         if edit_at < 0:
             return at, at
-        here = self._starts[edit_at]
-        for count, start, end in self._pieces[edit_at]:
-            here += count
-            if at < here:
-                return start, end - 1
+        piece = bisect_right(self._ends[edit_at], at)
+        if piece < len(self._pieces[edit_at]):
+            _, start, end = self._pieces[edit_at][piece]
+            return start, end - 1
         return at + self._shifts[edit_at], at + self._shifts[edit_at]
 
     def span(self, start: int, end: int) -> tuple[int, int]:
@@ -323,6 +341,8 @@ def _taken(match: re.Match[str]) -> _Pieces:
 
 def _without(view: _View, gone: Callable[[str], bool]) -> _View | None:
     """``view`` with each character ``gone`` takes out; None if it takes none."""
+    if view.text.isascii() and view.text.isprintable():
+        return None  # no control character, and no default-ignorable one, is printable ASCII
     chars = "".join(sorted(c for c in set(view.text) if gone(c)))
     if not chars:
         return None
@@ -607,7 +627,6 @@ class _Group:
         self.exact = exact
         self.anywhere: dict[str, bool] = {}
         self.searches: tuple[re.Pattern[str], ...] = ()
-        self._whole: list[str] = []
         self._candidates: re.Pattern[str] | None = None
         self._keys: frozenset[str] = frozenset()
 
@@ -636,7 +655,6 @@ class _Group:
         key, flags = (_same, re.NOFLAG) if self.exact else (_lower, re.IGNORECASE)
         anywhere = [f for f, long in self.anywhere.items() if long]
         whole = [f for f, long in self.anywhere.items() if not long]
-        self._whole = whole
         searches = []
         if anywhere:
             searches.append(f"(?=({_search(anywhere, key, '', flags)}))")
@@ -645,6 +663,13 @@ class _Group:
                 f"(?=({_WORD_BEFORE}{_search(whole, key, _WORD_AFTER, flags, _WORD_BEFORE)}))"
             )
         self.searches = tuple(re.compile(search, flags) for search in searches)
+        # Everything a shared masker reads is made here, before it is shared: nothing is filled in
+        # on first use, where a second thread would see it half done.
+        self._candidates = None
+        self._keys = frozenset("".join(map(_lower, f)) for f in whole)
+        if whole:
+            search = _search(whole, _lower, "", re.IGNORECASE)
+            self._candidates = re.compile(f"(?=({search}))", re.IGNORECASE)
 
     def whole_as_shown(self, view: _View, text: str, kept: array[int] | None) -> list[Span]:
         """Each short form in ``view`` that stands as a whole word in ``text`` as a fence shows it
@@ -652,12 +677,8 @@ class _Group:
         ``view`` has it: the neighbours of a form are judged there, not in ``view``, in which each
         default-ignorable character is gone (#350). Found, with the forms' own search, only where
         a form is, so all the forms at a place are looked at, not the longest alone."""
-        if not self._whole:
-            return []
         if self._candidates is None:
-            search = _search(self._whole, _lower, "", re.IGNORECASE)
-            self._candidates = re.compile(f"(?=({search}))", re.IGNORECASE)
-            self._keys = frozenset("".join(map(_lower, f)) for f in self._whole)
+            return []
         found: list[Span] = []
         for match in self._candidates.finditer(view.text):
             start, longest = match.start(1), match.end(1) - match.start(1)
@@ -697,6 +718,8 @@ class Masker:
     ) -> None:
         if not LOCKED.isdisjoint(shown):
             raise ValueError("a credential is never shown (R4)")
+        # A weak reference: a masker kept with its held set (see ``held_masker``) must not keep it.
+        self._held = None if held is None else weakref.ref(held)
         groups: dict[tuple[Category, str, bool], _Group] = {}
         literals = [(lit.value, lit.category, "", False) for lit in declared.literals]
         if held is not None:
@@ -734,6 +757,12 @@ class Masker:
                         found.append(Span(start, end, group.category, group.watched))
                 if shown and not group.exact:
                     found += group.whole_as_shown(view, text, kept)
+            if (held := None if self._held is None else self._held()) is not None:
+                # a held credential in Base64 (see encoded)
+                found += [
+                    Span(*view.span(s, e), Category.CREDENTIAL)
+                    for s, e in encoded_in(view.text, held, anywhere=True)
+                ]
         return found
 
 
@@ -1065,17 +1094,92 @@ def mask(value: str, declared: Declared, *, shown: frozenset[Category] = frozens
     be masked. Where the redactor would hide more of a text than that, the more is masked too (see
     :func:`_as_much_as_redact`). Each held user name it finds is noted (see
     :meth:`HeldSecrets.note_values`), as the redactor notes it, unless the whole text is masked."""
-    line = one_line(value)
+    return with_last_step(lambda: _masked(value, declared, shown))
+
+
+def _masked(value: str, declared: Declared, shown: frozenset[Category]) -> str | None:
+    """:func:`mask` without the last step, which :func:`mask` puts over this answer (#379)."""
     held = current_held()
-    masker = declared.masker(shown, held)
+    return _mask(one_line(value), declared.masker(shown, held), held)
+
+
+# One masker for the values a call holds and nothing declared, built once for every text of every
+# call that holds them (#333). It is kept with the held set and no longer: when the set goes
+# (a reload, a Test), so does the masker. The masker holds no reference to the set. It is made
+# whole before it is put here, and nothing in it changes afterwards: threads share it.
+_HELD_ONLY: Final[weakref.WeakKeyDictionary[HeldSecrets, Masker]] = weakref.WeakKeyDictionary()
+_HELD_ONLY_LOCK: Final = threading.Lock()
+_NOTHING_HELD: Final = Masker(Declared())
+
+
+def held_masker(held: HeldSecrets | None) -> Masker:
+    """The :class:`Masker` for ``held``'s values alone, made once for the held set."""
+    if held is None or not held.values:
+        return _NOTHING_HELD
+    # A masker is read without the lock (one dict lookup); one is built under it, once.
+    if (found := _HELD_ONLY.get(held)) is not None:
+        return found
+    with _HELD_ONLY_LOCK:
+        found = _HELD_ONLY.get(held)
+        if found is None:
+            found = _HELD_ONLY[held] = Masker(Declared(), held=held)
+        return found
+
+
+def mask_text(value: str, *, lines: bool = False, max_length: int | None = None) -> str | None:
+    """:func:`mask` for a text with no declared value: what a call holds is masked, with one
+    masker for all its texts (see :func:`held_masker`). The whole text is read, whatever its
+    length: the redactor shows no more than its first 65,536 characters, but a value past them can
+    still be a form that the cut splits. With ``lines`` its line breaks stay as they are, for a
+    log or an error, and not one line as a fence shows it. With ``max_length`` the text is cut
+    there, and the cut never splits a marker, as a fence's. None where the whole text is to be
+    masked."""
+    if max_length is None:
+        return with_last_step(lambda: _masked_text(value, lines))
+    with unstepped():
+        masked = _masked_text(value, lines)
+    if masked is None:
+        return None
+    # The cut falls where it falls on the answer without the last step, and the step is laid over
+    # what is left: what is shown is a part of what the text shows without the step (#379).
+    shown, cut = last_step_within(masked, max_length, MARKERS)
+    return shown + TRUNCATION_MARKER if cut else shown
+
+
+def _masked_text(value: str, lines: bool) -> str | None:
+    """:func:`mask_text` without the cut and the last step."""
+    return _mask(value if lines else one_line(value), held_masker(current_held()), current_held())
+
+
+def _same_marks(held: HeldSecrets, line: str, marks: str) -> bool:
+    """Whether :func:`~mcparr.safety.redact.redact` marks the values in ``line`` as ``marks``
+    does, with no bound to compare with (``held`` holds no form f2c9936 did not, which is found
+    in ``line``), so its shape passes are given ``marks`` as they were."""
+    # A safeguard nobody has seen fire (290,000 texts tried): where the redactor holds a form that
+    # f2c9936 did not, it also gives the whole text if its output shows anything that the same
+    # passes with f2c9936's forms alone hide, which a mark standing in a form's place can make
+    # them. ``masked`` is not compared with that bound, so the redactor is run (#134).
+    if held.adds_to_before(line):
+        return False
+    return held.scrub(line, HELD_MARK, note=False) == marks
+
+
+def _mask(line: str, masker: Masker, held: HeldSecrets | None) -> str | None:
+    """:func:`mask` for ``line`` as it is to be read, with ``masker``'s values."""
     spans = masker.spans(line)
-    outputs, weaker = redact_strict_outputs(marked(line, spans, HELD_MARK))
+    marks = marked(line, spans, HELD_MARK)
+    outputs, weaker = redact_strict_outputs(marks)
     masked = _by_words(line, outputs) if weaker else outputs[0]
     if masked is not None and spans:
         if not weaker:
             # Nothing falls back: the redactor's output on the line by itself, and no other, laid
-            # over the line as on main (no white space is let go beside a marker).
-            masked = _as_much_as_redact(line, masked, (redact(line),), padded=False)
+            # over the line. White space a pass writes beside a marker (after a header's colon:
+            # ``X-Token:abc`` is written ``X-Token: [REDACTED]``) is let go. Where the redactor
+            # finds the same values and marks them the same way, and holds no form f2c9936 did
+            # not, its shape passes would run on the very text they just ran on and give the same
+            # output, which is ``masked``: they are not run again.
+            if held is None or not _same_marks(held, line, marks):
+                masked = _as_much_as_redact(line, masked, (redact(line),))
         else:
             # The passes ran on a line with its values marked, and fell back: the redactor, its
             # older output and the passes alone are run on the line too.

@@ -1,0 +1,218 @@
+[
+ {
+  "scenario": "none",
+  "row": 49,
+  "now": [
+   "<<untrusted:docker.log.line>>dsn: user:[REDACTED-EMAIL] failed<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "none",
+  "row": 50,
+  "now": [
+   "<<untrusted:docker.log.line>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "none",
+  "row": 51,
+  "now": [
+   "<<untrusted:docker.log.line>>-e DB=app:[REDACTED-EMAIL]:5432/app<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "none",
+  "row": 52,
+  "now": [
+   "<<untrusted:docker.log.line>>redis connect user:[REDACTED-EMAIL] refused<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "none",
+  "row": 54,
+  "now": [
+   "<<untrusted:docker.log.line>>postgres user:[REDACTED-EMAIL]:5432 refused<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "none",
+  "row": 55,
+  "now": [
+   "<<untrusted:docker.log.line>>GET /login?user=admin&amp;password=[REDACTED]&amp;next=/home HTTP/1.1\" 401<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "none",
+  "row": 56,
+  "now": [
+   "<<untrusted:docker.log.line>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "none",
+  "row": 57,
+  "now": [
+   "<<untrusted:docker.log.line>>mount error: password=[REDACTED]&amp;user=x rejected<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "none",
+  "row": 58,
+  "now": [
+   "<<untrusted:docker.log.line>>form body: username=admin&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "keys",
+  "row": 49,
+  "now": [
+   "<<untrusted:docker.log.line>>dsn: user:[REDACTED-EMAIL] failed<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "keys",
+  "row": 50,
+  "now": [
+   "<<untrusted:docker.log.line>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "keys",
+  "row": 51,
+  "now": [
+   "<<untrusted:docker.log.line>>-e DB=app:[REDACTED-EMAIL]:5432/app<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "keys",
+  "row": 52,
+  "now": [
+   "<<untrusted:docker.log.line>>redis connect user:[REDACTED-EMAIL] refused<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "keys",
+  "row": 54,
+  "now": [
+   "<<untrusted:docker.log.line>>postgres user:[REDACTED-EMAIL]:5432 refused<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "keys",
+  "row": 55,
+  "now": [
+   "<<untrusted:docker.log.line>>GET /login?user=admin&amp;password=[REDACTED]&amp;next=/home HTTP/1.1\" 401<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "keys",
+  "row": 56,
+  "now": [
+   "<<untrusted:docker.log.line>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "keys",
+  "row": 57,
+  "now": [
+   "<<untrusted:docker.log.line>>mount error: password=[REDACTED]&amp;user=x rejected<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "keys",
+  "row": 58,
+  "now": [
+   "<<untrusted:docker.log.line>>form body: username=admin&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "short",
+  "row": 49,
+  "now": [
+   "<<untrusted:docker.log.line>>dsn: user:[REDACTED-EMAIL] failed<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "short",
+  "row": 50,
+  "now": [
+   "<<untrusted:docker.log.line>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "short",
+  "row": 51,
+  "now": [
+   "<<untrusted:docker.log.line>>-e DB=app:[REDACTED-EMAIL]:5432/app<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "short",
+  "row": 52,
+  "now": [
+   "<<untrusted:docker.log.line>>redis connect user:[REDACTED-EMAIL] refused<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "short",
+  "row": 54,
+  "now": [
+   "<<untrusted:docker.log.line>>postgres user:[REDACTED-EMAIL]:5432 refused<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "short",
+  "row": 55,
+  "now": [
+   "<<untrusted:docker.log.line>>GET /login?user=[REDACTED]&amp;password=[REDACTED]&amp;next=/home HTTP/1.1\" 401<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "short",
+  "row": 56,
+  "now": [
+   "<<untrusted:docker.log.line>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "short",
+  "row": 57,
+  "now": [
+   "<<untrusted:docker.log.line>>mount error: password=[REDACTED]&amp;user=x rejected<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "short",
+  "row": 58,
+  "now": [
+   "<<untrusted:docker.log.line>>form body: username=[REDACTED]&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
+  ],
+  "why": "#364"
+ }
+]

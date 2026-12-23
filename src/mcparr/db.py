@@ -8,7 +8,7 @@ processes can write to it at once. It holds:
 - ``app_log``: application-log records, already passed through the R4 redactor;
 - ``login_rejections``: rejected logins, each recorded under the instance that saw it and found by
   an HMAC of the credential alone, so no process retries a login the service already rejected
-  until the credential changes or a retry the administrator confirmed with their password logs in,
+  until the credential changes or a retry the administrator asked for by its own button logs in,
   whatever the instance is called or wherever it points (R1, #166, #46). Each row's ``seq`` comes
   from a counter in ``meta`` that only grows, so a retry claims, and after its login succeeds
   clears, only rejections stored before it was confirmed;
@@ -19,7 +19,9 @@ processes can write to it at once. It holds:
 - ``sessions``: web interface sessions, keyed by a SHA-256 hash of the session cookie, never the
   cookie itself;
 - ``export_lease``: which server process exports logs, until when (section 8);
-- ``export_cursor``: per log export destination and stream, the last record sent.
+- ``export_cursor``: per log export destination and stream, the last record sent;
+- ``masking_changes`` and ``masking_snapshot``: the append-only log of changes to what each
+  service shows, and the policy last logged (#333).
 
 Every connection is short-lived: open, one transaction, close.
 """
@@ -27,11 +29,12 @@ Every connection is short-lived: open, one transaction, close.
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import sqlite3
 import stat
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -41,6 +44,8 @@ DB_FILE: Final = "mcparr.db"
 BUSY_TIMEOUT_MS: Final = 5000
 SCHEMA_VERSION: Final = 2
 MAX_LOG_LABEL: Final = 100
+# The masking log is kept for good, so a file that flips without end must not fill the disk.
+MAX_MASKING_ROWS: Final = 50_000
 _DAY: Final = 86400.0
 
 _SCHEMA: Final = """
@@ -122,6 +127,22 @@ CREATE TABLE IF NOT EXISTS tool_memory (
     value TEXT NOT NULL,
     PRIMARY KEY (kind, instance, key)
 );
+CREATE TABLE IF NOT EXISTS masking_changes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    time REAL NOT NULL,
+    service TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    from_state TEXT NOT NULL,
+    to_state TEXT NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('web', 'file')),
+    actor TEXT,
+    note TEXT
+);
+CREATE TABLE IF NOT EXISTS masking_snapshot (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    policy TEXT NOT NULL,
+    revision INTEGER NOT NULL
+);
 """
 _LEVELS: Final = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 
@@ -132,6 +153,28 @@ class _TooManyRows(Exception):
 
 class DatabaseError(Exception):
     """The database cannot be opened or has an unknown schema."""
+
+
+@dataclass(frozen=True)
+class MaskingChange:
+    """One change to what a service shows of one kind of value. Never a value, never file text."""
+
+    time: float
+    service: str
+    kind: str
+    from_state: str
+    to_state: str
+    source: str  # 'web' or 'file'
+    actor: str | None  # the administrator for 'web'; None for 'file', which cannot say
+    note: str | None  # fixed codes, comma-separated (see masking_audit)
+
+
+@dataclass(frozen=True)
+class MaskingUpdate:
+    """What to store: the policy as logged (service to its shown kinds) and the rows."""
+
+    policy: dict[str, list[str]]
+    changes: list[MaskingChange]
 
 
 @dataclass(frozen=True)
@@ -255,6 +298,7 @@ class Database:
                 )
             elif row[0] != str(SCHEMA_VERSION):
                 raise DatabaseError("the database's schema version is not supported")
+            _add_masking_log_guard(conn)
             _add_rejection_seq(conn)
             _add_activity_transport(conn)
 
@@ -504,7 +548,7 @@ class Database:
         return row is not None
 
     def confirm_binding(self, credential: str, origin: str) -> None:
-        """Record a binding. Callers must have checked the administrator's password first."""
+        """Record a binding. Callers must have confirmed the address with the administrator."""
         with self._connect() as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO bindings (credential, origin, confirmed_at)"
@@ -694,6 +738,64 @@ class Database:
                         (kind, instance),
                     )
 
+    # --- masking log ----------------------------------------------------------------------------
+
+    def update_masking(
+        self,
+        decide: Callable[[dict[str, list[str]] | None], MaskingUpdate | None],
+    ) -> list[MaskingChange] | None:
+        """Log a change to the masking policy, in one write transaction.
+
+        ``decide`` gets the policy last logged (None if none was) while the write lock is held, so
+        two processes cannot both log one change, and returns what to store, or None to store
+        nothing. Returns the rows stored: fewer than asked if the log is full.
+        """
+        with self._connect() as conn:
+            row = conn.execute("SELECT policy, revision FROM masking_snapshot").fetchone()
+            logged = _read_snapshot(row[0]) if row is not None else None
+            update = decide(logged)
+            if update is None:
+                return None
+            room = max(
+                0,
+                MAX_MASKING_ROWS
+                - conn.execute("SELECT COUNT(*) FROM masking_changes").fetchone()[0],
+            )
+            stored = update.changes[:room]
+            for change in stored:
+                conn.execute(
+                    "INSERT INTO masking_changes"
+                    " (time, service, kind, from_state, to_state, source, actor, note)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        change.time,
+                        change.service,
+                        change.kind,
+                        change.from_state,
+                        change.to_state,
+                        change.source,
+                        change.actor,
+                        change.note,
+                    ),
+                )
+            conn.execute(
+                "INSERT INTO masking_snapshot (id, policy, revision) VALUES (1, ?, 1)"
+                " ON CONFLICT (id) DO UPDATE SET policy = excluded.policy,"
+                " revision = masking_snapshot.revision + 1",
+                (json.dumps(update.policy, sort_keys=True),),
+            )
+            return stored
+
+    def masking_changes(self, limit: int = 200) -> list[MaskingChange]:
+        """The newest changes first."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT time, service, kind, from_state, to_state, source, actor, note"
+                " FROM masking_changes ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [MaskingChange(*row) for row in rows]
+
     # --- retention ------------------------------------------------------------------------------
 
     def prune(self, *, activity_days: int, log_days: int, now: float | None = None) -> None:
@@ -704,6 +806,31 @@ class Database:
 
 
 _REJECTION_SEQ_KEY: Final = "login_rejection_seq"
+
+
+def _read_snapshot(text: str) -> dict[str, list[str]] | None:
+    """The logged policy, or None if it cannot be read (the log then starts again from defaults)."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or not all(
+        isinstance(k, str) and isinstance(v, list) and all(isinstance(i, str) for i in v)
+        for k, v in data.items()
+    ):
+        return None
+    return data
+
+
+def _add_masking_log_guard(conn: sqlite3.Connection) -> None:
+    """Make ``masking_changes`` refuse UPDATE and DELETE. That guards against a bug, not against
+    someone who can write the database file. Safe to run again."""
+    for verb in ("UPDATE", "DELETE"):
+        conn.execute(
+            f"CREATE TRIGGER IF NOT EXISTS masking_changes_no_{verb.lower()}"
+            f" BEFORE {verb} ON masking_changes"
+            " BEGIN SELECT RAISE(ABORT, 'masking_changes is append-only'); END"
+        )
 
 
 def _login_rejection_seq(conn: sqlite3.Connection) -> int:

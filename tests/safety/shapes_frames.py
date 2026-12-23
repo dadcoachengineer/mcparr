@@ -50,4 +50,7 @@ HOSTILE = {
     "bearer": ("Bearer ", 140_000),
     "user information": ("u:", 500_000),
     "percent-encoded at": ("%40", 333_000),
+    "ampersands in a value": ("password=a&", 90_000),
+    "ampersands, each before a long name": ("token=a&" + "n" * 64, 14_000),
+    "ampersands": ("&", 1_000_000),
 }

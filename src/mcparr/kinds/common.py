@@ -23,9 +23,16 @@ from pydantic import Field
 from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.rules import ArgValue, Scalar
 from mcparr.safety.fence import FENCE_CLOSE, fence, one_line
-from mcparr.safety.markers import MARKER_FORMS, mark_runs
-from mcparr.safety.masker import MARKERS, Declared, mask
-from mcparr.safety.redact import REDACTED, held_bounded, redact, shows_other
+from mcparr.safety.markers import MARKER_FORMS, mark_runs_within
+from mcparr.safety.masker import MARKERS, Declared, mask, mask_text
+from mcparr.safety.redact import (
+    REDACTED,
+    held_bounded,
+    last_step_at,
+    redact_within,
+    shows_other,
+    unstepped,
+)
 from mcparr.tools.registry import ToolContext, ToolError, ToolInput, ToolOutput
 
 DEFAULT_LIMIT: Final = 50
@@ -162,6 +169,18 @@ def records(value: object, kind: str, instance: str) -> tuple[list[dict[str, Any
 
 # --- projecting single values: each returns None for a value of the wrong type.
 
+# The kinds whose text() and message() take the shared masker's path where they declare nothing
+# (#333): each kind that has moved says so with :func:`use_masker`. A kind not here keeps the
+# redactor's path, byte for byte.
+_MASKER_KINDS: Final[set[str]] = set()
+
+
+def use_masker(kind: str) -> None:
+    """Send ``kind``'s :func:`text` and :func:`message` through the shared masker, the values the
+    call holds masked as one pass (see :func:`mcparr.safety.masker.mask_text`). A kind calls this
+    once, where it is defined, when it has moved (#333)."""
+    _MASKER_KINDS.add(kind)
+
 
 def text(
     service: str,
@@ -178,25 +197,47 @@ def text(
 
     With ``declared``, the values a kind declares sensitive for the call, the text takes the
     shared masker's path (:func:`mcparr.safety.masker.mask`), and the cut to ``max_length`` never
-    splits a marker (#333). Where a call is numbered (:mod:`mcparr.safety.markers`), a masked
-    address, host name, email or user name is written so that the call's last step gives it its
-    number, and the cut is made before that, on the longer form.
+    splits a marker (#333). A kind that has moved (see :func:`use_masker`) gets that path, with
+    the values the call holds alone, where it declares nothing. Where a call is numbered
+    (:mod:`mcparr.safety.markers`), a masked address, host name, email or user name is written so
+    that the call's last step gives it its number. The cut to ``max_length`` falls where it falls
+    on the masker's answer without the last step, and a number is given only where its text still
+    fits (see :func:`mcparr.safety.markers.mark_runs_within`).
     """
     if not isinstance(value, str) or value == "":
         return None
-    if declared is not None:
-        masked = mask(value, declared)
-        shown = REDACTED if masked is None else mark_runs(value, masked, declared, service)
-        return fence(service, field, shown, max_length=max_length, whole=(*MARKERS, MARKER_FORMS))
+    if declared is not None or service in _MASKER_KINDS:
+        # Every pick, and the cut, are made on the answer without the last step: the cut falls
+        # where it falls there, and the step and the numbers are laid over what is left, each
+        # within the room the cut leaves (#379).
+        with unstepped():
+            masked = mask(value, declared) if declared is not None else mask_text(value)
+        stepped, at, cut = last_step_at(REDACTED if masked is None else masked, max_length, MARKERS)
+        shown, at = mark_runs_within(
+            value, stepped, declared, service, at=at, limit=max_length, lines=False
+        )
+        return fence(
+            service,
+            field,
+            shown[:at],
+            max_length=max(max_length, at),
+            whole=(*MARKERS, MARKER_FORMS),
+            cut=cut or at < len(shown),
+        )
     # Redacted as one line, as the fence shows it: a line break the fence turns into a space must
     # not hide a secret's shape or a held value from the redactor (#167). Bounded as fenced, after
     # the cut to length (#134).
     return bounded_text(
         service,
         field,
-        lambda: fence(service, field, redact(one_line(value)), max_length=max_length),
+        lambda: _fenced(service, field, value, max_length),
         max_length,
     )
+
+
+def _fenced(service: str, field: str, value: str, max_length: int) -> str:
+    shown, cut = redact_within(one_line(value), max_length)
+    return fence(service, field, shown, max_length=max_length, cut=cut)
 
 
 async def masking[**P, T](
@@ -283,6 +324,19 @@ def number(value: object) -> float | None:
 
 def flag(value: object) -> bool | None:
     return value if isinstance(value, bool) else None
+
+
+def marked(value: object) -> bool | None:
+    """A yes or no a service writes as a flag, a 0 or 1, or the text "0" or "1" (Plex's ``live``
+    attribute, Tautulli's ``live``). Anything else, and a missing value, is None: "no" is only
+    what the service said, never what its silence suggests."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str) and value in ("0", "1"):
+        return value == "1"
+    return None
 
 
 def when(value: object) -> str | None:

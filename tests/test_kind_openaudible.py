@@ -954,6 +954,7 @@ async def test_a_source_the_redactor_would_change_is_not_returned(tmp_path: Path
     assert secret not in dumped(output)
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     "crafted",
     [

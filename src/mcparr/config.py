@@ -348,6 +348,8 @@ class KindSchema:
     options: type[BaseModel]
     url_required: bool = True
     alternative_parts: tuple[frozenset[str], ...] = ()
+    # Optional parts an instance gives all of or none of (Threadfin's user name and password).
+    together_parts: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         alternatives = self.alternative_parts
@@ -560,6 +562,12 @@ def _validate_instances(config: Config, kinds: Mapping[str, KindSchema]) -> None
             if given not in schema.alternative_parts:
                 raise ConfigError(
                     f"{where}: give exactly one credential: {schema.alternatives_text()}"
+                )
+        if schema.together_parts:
+            given_together = set(instance.credential) & schema.together_parts
+            if given_together and given_together != schema.together_parts:
+                raise ConfigError(
+                    f"{where}: give all of {sorted(schema.together_parts)} or none of them"
                 )
         try:
             schema.options.model_validate(dict(instance.options))

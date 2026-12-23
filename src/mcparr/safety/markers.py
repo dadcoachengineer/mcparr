@@ -143,26 +143,43 @@ def _ipv4_key(address: str) -> str | None:
     return ".".join(str(int(p)) for p in parts)
 
 
+# What is stored for a number is exactly one value of its kind, never a login or a longer text a
+# marker stands for (the last step puts the password before an address in one marker, #379).
+_HOST_NAME: Final = re.compile(r"[^\W_](?:[\w.\-]*[^\W_])?")
+_LOCAL_PART: Final = re.compile(r"[A-Za-z0-9._+\-]+")
+_V6_LITERAL: Final = re.compile(r"\[[0-9A-Fa-f:.]+\]")
+
+
 def normalize_host(raw: str) -> str | None:
     """A host name: NFKC, lower case, without one closing dot. ``www.example`` and ``example``
-    are two values."""
+    are two values. Only a plain name: letters, digits, dots, dashes and underscores inside it."""
     key = _fold(raw)
     key = key[:-1] if key.endswith(".") else key
-    return key if key and len(key) <= MAX_KEY else None
+    if not key or len(key) > MAX_KEY or _HOST_NAME.fullmatch(key) is None:
+        return None
+    return key
 
 
 def normalize_email(raw: str) -> str | None:
     """An email address: NFKC and lower case all through, ``%40`` read as ``@``. Plus tags and
-    dots in the local part are the account's, and are left as written."""
+    dots in the local part are the account's, and are left as written. Only a plain address: a
+    local part of letters, digits and ``._+-``, one ``@``, and a host name, an IPv4 address or an
+    IPv6 address in brackets. A login (anything with a ``:``, ``!``, a space or a marker in it)
+    is not one."""
     key = _fold(raw.replace("%40", "@"))
-    return key if "@" in key and len(key) <= MAX_KEY else None
+    local, at, host = key.partition("@")
+    if not at or len(key) > MAX_KEY or _LOCAL_PART.fullmatch(local) is None:
+        return None
+    if host.startswith("["):
+        return key if _V6_LITERAL.fullmatch(host) and normalize_ip(host) else None
+    return key if normalize_host(host) is not None else None
 
 
 def normalize_user(raw: str) -> str | None:
     """A user name: NFKC and lower case, which is how the masker finds a held one (as written,
     all upper case or all lower case)."""
     key = _fold(raw)
-    return key if key and len(key) <= MAX_KEY else None
+    return key if key and len(key) <= MAX_KEY and "[redacted" not in key else None
 
 
 def _decoded(raw: str) -> str:
@@ -413,20 +430,46 @@ def mark_runs(
     that is laid over the text in more than one way, a credential, is left as it is. With no
     numbering in play, ``masked`` itself. With ``lines``, ``value`` keeps its line breaks, as an
     error's text does."""
+    return mark_runs_within(value, masked, declared, service, lines=lines)[0]
+
+
+def _extra(plain: str, kind: str) -> int:
+    """The most characters a number adds to the marker ``plain``: the longest number of a call."""
+    return len(f"[REDACTED-{kind}-{CALL_CAP}]") - len(plain)
+
+
+def mark_runs_within(
+    value: str,
+    masked: str,
+    declared: Declared | None,
+    service: str,
+    *,
+    at: int | None = None,
+    limit: int | None = None,
+    lines: bool = False,
+) -> tuple[str, int]:
+    """:func:`mark_runs`, for a text of which only the first ``at`` characters of ``masked`` are
+    shown, within ``limit`` characters, and where ``at`` is in the result. The cut was made on the
+    text with no number and no sentinel, and stays where it is: a run past it is not numbered
+    (it is not shown), and a run is numbered only while the text, with the longest number of each
+    run before it, still fits ``limit``; the others keep the plain marker."""
+    end_at = len(masked) if at is None else at
     call = _CALL.get()
     if call is None or "[REDACTED" not in masked:
-        return masked
+        return masked, end_at
     line = value if lines else one_line(value)
     wide = _lay(line, masked)
     sure = _lay(line, masked, certain=True)
     if wide is None or sure is None:
-        return masked
+        return masked, end_at
     marks = list(_MARKER.finditer(masked))
     held = current_held()
     spans: list[Span] | None = None
     known: Mapping[str, frozenset[tuple[str, str]]] | None = None
     sure_runs = set(sure)
     planned: list[tuple[str, str | None]] = []
+    room = None if limit is None else limit - end_at
+    position = 0
     for run in wide:
         start, end, found = run
         kind_key: tuple[str, str] | None = None
@@ -442,6 +485,13 @@ def mark_runs(
                     spans = declared.masker(frozenset(), held).spans(line)
                     known = _known(declared, held)
                 kind_key = _own_marker_run(line[start:end], start, end, spans, known)
+        if kind_key is not None and room is not None:
+            shown = position < len(marks) and marks[position].start() < end_at
+            extra = _extra(found[0], kind_key[0])
+            if not shown or extra > room:
+                kind_key = None
+            else:
+                room -= extra
         if kind_key is None:
             planned.extend((mark, None) for mark in found)
         else:
@@ -449,17 +499,21 @@ def mark_runs(
             planned.append(
                 (found[0], f"[REDACTED-{kind}~{call.token(kind, key, found[0], service)}]")
             )
+        position += len(found)
     if len(planned) != len(marks) or any(
         m.group(0) != p for m, (p, _) in zip(marks, planned, strict=True)
     ):
-        return masked
+        return masked, end_at
     out: list[str] = []
     done = 0
+    moved = end_at
     for match, (_, replacement) in zip(marks, planned, strict=True):
         out += (masked[done : match.start()], replacement or match.group(0))
         done = match.end()
+        if replacement and match.start() < end_at:
+            moved += len(replacement) - len(match.group(0))
     out.append(masked[done:])
-    return "".join(out)
+    return "".join(out), moved
 
 
 # --- stage 2: at the end of the call -----------------------------------------------------------
