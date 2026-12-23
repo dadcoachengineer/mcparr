@@ -55,11 +55,11 @@ def login_gate(
     a rename nor another spelling of its address frees it (#166).
 
     ``retry`` is the rejection mark (:meth:`Database.login_rejection_mark`) taken when the
-    administrator's password confirmed one more try (#46). Under the gate's lock, just before the
-    login, the retry claims it (:meth:`Database.claim_login_retry`), once: a rejection stored
-    since the mark, or another retry's claim made since, withholds it. The claimed rejections stay
-    in place, and withhold the credential from every other caller, until the login succeeds; only
-    then are they cleared. A ban, an error, a cancel or a crash leaves them.
+    administrator asked, by its own button, for one more try (#46). Under the gate's lock, just
+    before the login, the retry claims it (:meth:`Database.claim_login_retry`), once: a rejection
+    stored since the mark, or another retry's claim made since, withholds it. The claimed
+    rejections stay in place, and withhold the credential from every other caller, until the login
+    succeeds; only then are they cleared. A ban, an error, a cancel or a crash leaves them.
 
     The gate's lease, in the database and keyed by the credential like the lock, is held by one
     process at a time (#286), so the server and a ``--stdio`` process never both send a login

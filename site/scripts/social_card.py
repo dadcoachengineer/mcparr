@@ -17,7 +17,7 @@ WIDTH, HEIGHT = 1280, 640
 BACKGROUND, TEAL = "#141414", "#14b8a6"
 OUTPUT = Path(__file__).resolve().parent.parent / "assets" / "social-card.png"
 DOT = "\u00b7"  # SVG collapses runs of spaces, so the gaps around it are single spaces
-APPS = ("Sonarr", "Radarr", "Prowlarr", "qBittorrent", "Plex", "Tautulli", "Tdarr", "+15 more")
+APPS = ("Sonarr", "Radarr", "Prowlarr", "qBittorrent", "Plex", "Tautulli", "Tdarr", "+16 more")
 
 # MCParr's mark, as in site/assets/mark.svg, drawn at a scale.
 MARK = (
@@ -84,7 +84,7 @@ def card() -> str:
         text(
             72,
             600,
-            f"Open source {DOT} Read-only today {DOT} MCP server for 22 self-hosted apps",
+            f"Open source {DOT} Read-only today {DOT} MCP server for 23 self-hosted apps",
             22,
             "#9a9c9e",
             500,
