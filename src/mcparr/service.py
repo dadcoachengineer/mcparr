@@ -204,6 +204,17 @@ class _Cleaner:
         )
         return value if cleaned == plain else cleaned
 
+    def reach(self, text: str) -> tuple[int, ...]:
+        """How much of ``text`` the held values cover, leaving alone what :meth:`text` leaves: the
+        runs the check would hide and their length, and how often a held value is in it at all,
+        in any letter case and next to any character, which a short value is not hidden for, one
+        number for each value."""
+        found = self._label.match(text) if self._label is not None else None
+        start, end = found.span(1) if found is not None else (0, 0)
+        runs, covered = self.held.extent(text, start, end)
+        rest = (text[:start] + text[end:]).lower()
+        return runs, covered, *(rest.count(v.lower()) for v in self.held.values if v)
+
     def tree(self, value: object) -> object:
         if isinstance(value, str):
             return self.text(value)
@@ -703,7 +714,7 @@ def _cleaned_output(
         except ValidationError:
             _log.warning("%s: a cleaned result with numbers was refused", spec.name)
         else:
-            call.guard = final
+            call.guard = _Cleaner(final, None, kinds).reach
             return output
     cleaned = clean_result(spec.output_model, checked, final, None, kinds)
     return spec.output_model.model_validate_json(json.dumps(cleaned))
@@ -723,16 +734,19 @@ def _strings(value: Any) -> Iterator[str]:
 
 
 def _shows_more(
-    held: HeldSecrets,
+    reach: Callable[[str], tuple[int, ...]],
     call: markers.Call,
     result: types.CallToolResult,
     numbered: types.CallToolResult,
 ) -> bool:
-    """Whether a held value is in a string of ``numbered`` that its markers, as they were before
-    the numbers, do not show (#407): a value that is part of a marker as it reads with a number,
-    or that the number joins to the text around it. ``result`` is the call's result, which a
-    result cleaned of a held value may still have sentinels in; its strings are compared with the
-    numbered ones in the same order, and any difference in their count is taken as a yes."""
+    """Whether a held value covers more of a string of ``numbered`` than of the same string with
+    its markers as they were before the numbers (#407): a value that is part of a marker as it
+    reads with a number, or that the number joins to the text around it. ``reach`` is what the
+    last check would hide in a text, outside MCParr's own constants; it is measured on both and
+    not asked of the plain one alone, so a constant that holds a value does not hide a number
+    that shows one. ``result`` is the call's result, which may still have sentinels in it; its
+    strings are compared with the numbered ones in the same order, and any difference in their
+    count is taken as a yes."""
     before = markers.plain_result(call, result)
 
     def texts(value: types.CallToolResult) -> list[str]:
@@ -742,10 +756,10 @@ def _shows_more(
     after, plain = texts(numbered), texts(before)
     if len(after) != len(plain):
         return True
-    return any(
-        held.scrub(a, note=False) != a and held.scrub(p, note=False) == p
-        for a, p in zip(after, plain, strict=True)
-    )
+    for a, p in zip(after, plain, strict=True):
+        if any(more > less for more, less in zip(reach(a), reach(p), strict=True)):
+            return True
+    return False
 
 
 def _numbered(

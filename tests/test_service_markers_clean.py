@@ -245,3 +245,83 @@ def test_a_map_key_is_cleaned_like_a_value_and_one_left_as_it_was_keeps_its_sent
         },
         "rows": [{kept: "x", "k": [kept, "no [REDACTED]"]}],
     }
+
+
+AWKWARD = [
+    "IP-1",
+    "-1]",
+    "REDACTED",
+    "]",
+    "-",
+    ": x",
+    " x:",
+    "fakenum",
+    "deadbeef",
+    "[REDACTED-IP-1]",
+]
+
+
+def counted(held: str, shown: str) -> int:
+    """How often ``held`` is in ``shown``, not counting the kind's name at the front of a fence's
+    label, which is MCParr's own."""
+    return shown.replace("<<untrusted:fakenum.", "<<untrusted:").count(held)
+
+
+@pytest.mark.parametrize("held", AWKWARD)
+async def test_no_held_value_shows_over_http_that_the_plain_result_does_not(
+    tmp_path: Path, held: str
+) -> None:
+    """With the kind's name held (so every fence's label holds a value) and another value that
+    looks like a part of a marker, a sentinel or a number: what the result shows of it over HTTP,
+    with numbers, is no more than over stdio, with none."""
+    service = ms.make(tmp_path, key="fakenum")
+    service.hold_tested("main", [held])
+    case = ms.Case(texts=["at 192.0.2.5", f"x {held} 198.51.100.7 y"], raw_note="tv.fakenum.agents")
+    http = await ms.call(service, case, http=True)
+    stdio = await ms.call(service, case, http=False)
+    assert counted(held, everything(http)) <= counted(held, everything(stdio))
+    assert markers.SENTINEL.search(everything(http)) is None
+
+
+async def test_the_kind_name_held_and_a_number_that_shows_a_held_value_leave_the_result_plain(
+    tmp_path: Path,
+) -> None:
+    service = ms.make(tmp_path, key="fakenum")
+    service.hold_tested("main", ["IP-1"])
+    result = await ms.call(service, ms.Case(texts=["at 192.0.2.5"]))
+    assert result.structured_content is not None
+    assert result.structured_content["items"] == ["<<untrusted:fakenum.item>>at [REDACTED-IP]<</>>"]
+
+
+async def test_a_value_that_reaches_out_of_the_kind_name_in_a_label_is_hidden_with_it(
+    tmp_path: Path,
+) -> None:
+    service = ms.make(tmp_path, key="fakenum")
+    service.hold_tested("main", ["kenum.it"])
+    result = await ms.call(service, ms.Case(texts=["x"]))
+    assert "kenum.it" not in everything(result)
+
+
+async def test_only_a_dot_after_the_kind_name_marks_a_label(tmp_path: Path) -> None:
+    service = ms.make(tmp_path, key="fakenum")
+    result = await ms.call(
+        service, ms.Case(texts=["x"], raw_note="<<untrusted:fakenum-item>>y<</>>")
+    )
+    assert result.structured_content is not None
+    assert "fakenum" not in result.structured_content["note"]
+
+
+async def test_a_lookalike_that_loses_a_bracket_does_not_hide_a_number_that_shows_a_value(
+    tmp_path: Path,
+) -> None:
+    """Two held values, ``IP-1`` and ``]``: a text written like a sentinel is made to read as
+    text, and loses a ``]`` that the number then takes back by one. The values are compared one by
+    one, not as a sum."""
+    service = ms.make(tmp_path, key="fakenum")
+    service.hold_tested("main", ["IP-1", "]"])
+    for n in range(1, 11):
+        await ms.call(service, ms.Case(texts=[f"198.51.100.{n}"]))
+    case = ms.Case(texts=["192.0.2.50-up-[REDACTED-IP~deadbeef]"])
+    http = await ms.call(service, case, http=True)
+    stdio = await ms.call(service, case, http=False)
+    assert counted("ip-1", everything(http).lower()) <= counted("ip-1", everything(stdio).lower())
