@@ -103,6 +103,26 @@ def test_the_name_of_a_password_after_a_key_is_not_hidden_with_the_key(value: st
         assert "Pa55w0rd" not in (mask(f"fake-apikey-0000-AbC123 {value}", Declared(())) or "")
 
 
+@pytest.mark.parametrize(
+    ("value", "readings"),
+    [
+        ("GET /api?url=http%3A%2F%2Fnas.example.com%2Fdata%2Fmedia%2Ffilms HTTP/1.1", 1),
+        ("user@example.com%40abcdefghijklmnopqrstuvwxyz", 1),
+        (f"user@2001:db8::15%40{KEY}", 2),
+        (f"user@[2001:db8::15]%3A{KEY}", 2),
+    ],
+)
+def test_only_a_word_after_an_address_costs_a_second_reading(value: str, readings: int) -> None:
+    made: list[str] = []
+
+    def make() -> str:
+        made.append("")
+        return ""
+
+    redactor.with_joined_keys(value, make, lambda answer: answer)
+    assert len(made) == readings
+
+
 def test_an_answer_that_the_masker_cannot_give_is_never_replaced_or_taken() -> None:
     # None: the caller hides the whole text. The masker gives it for this one, as on main.
     value = (
