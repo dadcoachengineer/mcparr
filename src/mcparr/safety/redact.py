@@ -473,6 +473,7 @@ _EMAIL_V6: Final = re.compile(
 # see what follows it), and the most colons in one (``1:2:3:4:5:6:7::``), so that the ends of it
 # that are tried, and the work for each place, are bounded.
 _V6_RUN: Final = re.compile(r"[0-9A-Fa-f:.]{1,46}")
+_V6_START: Final = re.compile(r"\[?[0-9A-Fa-f]{0,4}:")
 _V6_ZONE: Final = re.compile(_V6_ZONE_TEXT)
 # ``%40`` and ``%3A`` are an ``@`` and a ``:``, and begin no interface's name. A key that one of
 # them joined to an address (``user@2001:db8::15%40`` and 40 hex digits) was read as a zone up to
@@ -482,12 +483,15 @@ _V6_ZONE: Final = re.compile(_V6_ZONE_TEXT)
 # key goes the next word, which the pass for a secret's name reads as the value after a ``=``. Any
 # other word after a ``%`` is a key if it is longer than a zone can be. To take in the start of
 # what follows could show the rest of that: this reading is one more output, given only where it
-# shows nothing that the one without it hides (see :func:`_outputs`).
+# shows nothing that the one without it hides (see :func:`with_joined_keys`).
 _KEY_CHAR: Final = r"[^\s&\"'`<>,;()\[\]{}]"
 _V6_JOINED: Final = re.compile(
     rf"%(?:(?:25)?(?:40|3[Aa]){_KEY_CHAR}{{20,}}|[0-9A-Za-z_~-]{{33,}})"
     rf"(?:(?<==)[ \t]{{1,8}}{_KEY_CHAR}+)?(?<![.:])"
 )
+# Where the second reading can differ at all: such a word after what an address can end in, so not
+# after ``http`` in an encoded URL (``http%3A%2F%2F``).
+_V6_JOINED_THERE: Final = re.compile(rf"(?<=[0-9A-Fa-f:.\]]){_V6_JOINED.pattern}")
 _READ_JOINED: Final[ContextVar[bool]] = ContextVar("mcparr_read_joined", default=False)
 _V6_COLONS: Final = 8
 _HEX_COLONS: Final = re.compile(r"[0-9A-Fa-f:]{0,45}$")
@@ -613,6 +617,8 @@ def _email_v6(text: str) -> str:
         # No login is known to start inside the address before it and not be skipped below: this
         # keeps the text from being written twice if one ever does.
         if match.start() < done:
+            continue
+        if _V6_START.match(text, match.end()) is None:
             continue
         # First what needs no look at the text after it: that can be read to the end of a long word
         # (see _V6_JOINED), and only a login that is replaced takes that word out of the way.
@@ -1619,10 +1625,41 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     return answer if keep_marks else last_step(answer)
 
 
+def with_joined_keys[T](text: str, make: Callable[[], T], shown: Callable[[T], str | None]) -> T:
+    """What ``make`` gives for ``text``; or, where a key may be joined to an IPv6 address, what it
+    gives with that key read (see _V6_JOINED), if ``shown`` of that shows nothing that ``shown`` of
+    the first hides (#380). Both are whole answers, each made of the outputs of one reading: what
+    the two disagree on says nothing about a secret, and a caller that hid it could hide the name
+    by which the last step finds a password. The last step reads such names too, so the answers
+    are compared without it and with it."""
+    first = make()
+    before = shown(first)
+    if before is None or _READ_JOINED.get() or _V6_JOINED_THERE.search(text) is None:
+        return first
+    token = _READ_JOINED.set(True)
+    try:
+        joined = make()
+    finally:
+        _READ_JOINED.reset(token)
+    after = shown(joined)
+    if after is None or shows_other(after, before) or shows_other(stepped(after), stepped(before)):
+        return first
+    return joined
+
+
 def _redact_main(
     text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool = False
 ) -> str:
-    """:func:`redact` without the last step: what main gives, to the pick among its outputs."""
+    """:func:`redact` without the last step: what main gives, to the pick among its outputs, or
+    that with a joined key read (see :func:`with_joined_keys`)."""
+    return with_joined_keys(
+        text,
+        lambda: _redact_once(text, max_length=max_length, keep_marks=keep_marks),
+        lambda answer: answer,
+    )
+
+
+def _redact_once(text: str, *, max_length: int, keep_marks: bool) -> str:
     # f2c9936 held fewer forms of a value. A mark where one held since stands can keep a pass
     # from masking the text beside it, where the form was left and that text masked: where this
     # output shows more than the same passes give with those forms alone, which show no more than
@@ -1647,26 +1684,6 @@ def _redacted(text: str, *, max_length: int, keep_marks: bool) -> str:
 
 
 def _outputs(text: str, *, max_length: int, keep_marks: bool) -> tuple[str, tuple[str, ...], bool]:
-    """What :func:`_outputs_once` gives for ``text``; or, where a key may be joined to an IPv6
-    address, what it gives with that key read (see _V6_JOINED), if that shows nothing that the
-    first hides (#380). The outputs are those of both."""
-    first = _outputs_once(text, max_length=max_length, keep_marks=keep_marks)
-    if _V6_JOINED.search(text) is None:
-        return first
-    token = _READ_JOINED.set(True)
-    try:
-        joined = _outputs_once(text, max_length=max_length, keep_marks=keep_marks)
-    finally:
-        _READ_JOINED.reset(token)
-    # The last step reads names that this reading can take in, so its answers are compared as well.
-    if shows_other(joined[0], first[0]) or shows_other(stepped(joined[0]), stepped(first[0])):
-        return first
-    return joined[0], _distinct(joined[0], *joined[1], *first[1]), first[2] or joined[2]
-
-
-def _outputs_once(
-    text: str, *, max_length: int, keep_marks: bool
-) -> tuple[str, tuple[str, ...], bool]:
     """What :func:`redact` gives for ``text``, every output the passes gave on the way, and
     whether it gives an older pass set's output where a fix since masks more (#333). The outputs
     are the one given first, then each other that differs, which can hide what it does not."""
