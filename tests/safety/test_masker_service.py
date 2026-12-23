@@ -36,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from mcparr import service
 from mcparr.kinds import KINDS
 from mcparr.safety import masker
+from mcparr.safety.fence import _cut, clean_text
 from mcparr.safety.masker import MARKERS
 from mcparr.safety.redact import REDACTED, HeldSecrets, holding, shows_other
 from safety.test_masker import SEEDS, encoded
@@ -633,8 +634,8 @@ def test_no_validation_error_shows_the_front_of_a_held_value_cut_from_a_key(kind
 def _label_of_the_whole_text(held: HeldSecrets, text: str) -> str:
     """What a label is when the whole text is masked, however long."""
     with holding(held):
-        cleaned = service.clean_text(service._for_record(text, lines=False))
-    return cleaned[: service._cut(cleaned, service.MAX_LABEL_LENGTH, MARKERS)].strip()
+        cleaned = clean_text(service._for_record(text, lines=False))
+    return cleaned[: _cut(cleaned, service.MAX_LABEL_LENGTH, MARKERS)].strip()
 
 
 def test_a_long_name_is_read_from_the_front_and_a_label_is_what_the_whole_text_gives() -> None:
