@@ -103,6 +103,16 @@ Tautulli, Seerr, Maintainerr, Kometa, ReadMeABook, Calibre-Web, OpenAudible, qBi
 others (Tdarr, Docker, autobrr) mask every kind as they always did, and an entry for them in
 `config.yaml` is ignored (a line in the application log says so) until they move.
 
+**What a bad `masking` section does.** A wrong entry never stops MCParr: an unknown service or kind is
+ignored, and a value that is not `show` or `mask`, or a service entry that is not a mapping, masks
+that kind or service, with one line in the application log. `services:` left empty (or set to
+`null`) means that every service shows nothing, not even a kind that is shown by default. A
+`config.yaml` that the strict loader refuses is another matter, in this section as anywhere in the
+file: a duplicate key, an alias, nesting over 32 levels or a key that is not a plain value makes the
+whole file unreadable. A start then fails with a message, and a reload keeps the policy that is
+running. A save on another settings page writes the section back as it was loaded, so it never
+changes what the section means.
+
 ## How a tool answers
 
 Each tool answers with structured content, as its output schema describes, and one text block: a
