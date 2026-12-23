@@ -88,6 +88,7 @@ from enum import StrEnum
 from itertools import accumulate
 from typing import Final, NamedTuple
 
+from mcparr.safety.encoded import encoded_in
 from mcparr.safety.fence import (
     TRUNCATION_MARKER,
     one_line,
@@ -719,6 +720,8 @@ class Masker:
     ) -> None:
         if not LOCKED.isdisjoint(shown):
             raise ValueError("a credential is never shown (R4)")
+        # A weak reference: a masker kept with its held set (see ``held_masker``) must not keep it.
+        self._held = None if held is None else weakref.ref(held)
         groups: dict[tuple[Category, str, bool], _Group] = {}
         literals = [(lit.value, lit.category, "", False) for lit in declared.literals]
         if held is not None:
@@ -756,6 +759,12 @@ class Masker:
                         found.append(Span(start, end, group.category, group.watched))
                 if shown and not group.exact:
                     found += group.whole_as_shown(view, text, kept)
+            if (held := None if self._held is None else self._held()) is not None:
+                # a held credential in Base64 (see encoded)
+                found += [
+                    Span(*view.span(s, e), Category.CREDENTIAL)
+                    for s, e in encoded_in(view.text, held, anywhere=True)
+                ]
         return found
 
 

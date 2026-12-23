@@ -74,6 +74,7 @@ from contextvars import ContextVar
 from typing import Final
 from urllib.parse import quote, quote_plus
 
+from mcparr.safety import encoded
 from mcparr.safety.fence import (
     MARKUP_ESCAPES,
     _cut,
@@ -1005,9 +1006,10 @@ class HeldSecrets:
         or with the characters a fence removes taken out: only such text is scrubbed otherwise
         than it was then (#134)."""
         added = self.added
-        return bool(added) and any(
-            f in added for view, _ in _views(text) for f in self._present(view)
-        )
+        views = _views(text)
+        return (
+            bool(added) and any(f in added for view, _ in views for f in self._present(view))
+        ) or any(encoded.holds(view, self) for view, _ in views)
 
     def __bool__(self) -> bool:
         return bool(self._forms)
@@ -1046,6 +1048,15 @@ class HeldSecrets:
         return search
 
     def _found(
+        self, text: str, start: int = 0, end: int | None = None, *, note: bool = True
+    ) -> list[tuple[int, int]]:
+        """:meth:`_plain`, and the runs of Base64 that hold a held value (see :mod:`encoded`)."""
+        found = encoded.held_in(text, self, start, end, note=note)
+        if _BOUND.get() is not None and any(f.encoded for f in found):
+            _differs()
+        return [(f.start, f.end) for f in found]
+
+    def _plain(
         self, text: str, start: int = 0, end: int | None = None, *, note: bool = True
     ) -> list[tuple[int, int]]:
         """Where each held value in ``text[start:end]`` is, overlapping ones included, so a value
@@ -1201,7 +1212,7 @@ class HeldSecrets:
         views = _views(text) if hidden else [(text, None)]
         spans = [_span(at, s, e) for view, at in views for s, e in self._found(view)]
         for view, at in views:
-            if end := self._head(view, least):
+            if end := max(self._head(view, least), encoded.edge(view, self, least) or 0):
                 spans.append((0, _span(at, 0, end)[1]))
         return _masked(text, spans, marker)
 
@@ -1216,7 +1227,10 @@ class HeldSecrets:
         views = _views(text) if hidden else [(text, None)]
         spans = [_span(at, s, e) for view, at in views for s, e in self._found(view)]
         for view, at in views:
-            if (start := self._tail(view, least)) < len(view):
+            start = self._tail(view, least)
+            if (run := encoded.edge(view, self, least, end=True)) is not None:
+                start = min(start, run)
+            if start < len(view):
                 spans.append((_span(at, start, len(view))[0], len(text)))
         return _masked(text, spans, marker)
 
@@ -1238,7 +1252,7 @@ class HeldSecrets:
     def appears_in(self, dumped: str) -> bool:
         """Whether a held value may appear in ``dumped``, a JSON text: a quick check before a
         result is cleaned (``service.clean_result``)."""
-        return any(form in dumped for form in self._in_json)
+        return any(form in dumped for form in self._in_json) or encoded.holds(dumped, self)
 
     def scrub_json(self, value: object) -> object:
         """``value``, a JSON value, with every string scrubbed, keys included. A tool's result is
@@ -1320,7 +1334,7 @@ def held_margin() -> int:
     """During a tool call, the length of the longest form of a held value; otherwise 0. Text
     read this far past a cut holds any value the cut would split."""
     held = _HELD.get()
-    return held.longest if held is not None else 0
+    return encoded.margin(held) if held is not None else 0
 
 
 def cut_held(text: str, limit: int) -> str:
@@ -1377,7 +1391,9 @@ def holds_held(text: str) -> bool:
     with the characters a fence removes taken out: where none is, no part of ``text`` holds one
     either, and scrubbing it changes nothing."""
     held = _HELD.get()
-    return held is not None and any(held._present(view) for view, _ in _views(text))
+    return held is not None and any(
+        held._present(view) or encoded.holds(view, held) for view, _ in _views(text)
+    )
 
 
 def watches_held(text: str) -> bool:
@@ -1498,7 +1514,7 @@ def bounded[T](
     output, end to end, so no step after the values are marked (a split, a cut, a pass that a
     mark keeps from masking what is beside it) shows what f2c9936's output hid (#134). Within it,
     each step runs without a bound of its own."""
-    if not held.added or _BOUND.get() is not None:
+    if not (held.added or encoded.enabled(held)) or _BOUND.get() is not None:
         return make(held)
     # The pick is made as on main, with no last step anywhere in it; if the step would change
     # the answer picked, ``make`` runs once more with it (#379).
