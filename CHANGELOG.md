@@ -45,7 +45,7 @@ heading to the next, as the notes of that version's GitHub Release.
     languages have their own words and word order. A technical token of that shape (`Argon2id`,
     `PostgreSQL16`) after one of those verbs is hidden too.
   - A `[REDACTED]` inside a password's word counts as one character, and as long as a password has
-    to be, so the rest of the word goes too.
+    to be. So the rest of the word goes too, if the whole then has the three kinds.
   - A capital word of 20 characters with an AWS prefix is masked, whatever it is, and so is an
     address with `%2540` after a colon (`mailto:support%2540example.com`). With the cookie goes
     all that is glued to it, to a space, a comma or a semicolon. A login with `%2540` is also

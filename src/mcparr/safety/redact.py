@@ -614,9 +614,12 @@ def _email_v6(text: str) -> str:
         # keeps the text from being written twice if one ever does.
         if match.start() < done:
             continue
+        # First what needs no look at the text after it: that can be read to the end of a long word
+        # (see _V6_JOINED), and only a login that is replaced takes that word out of the way.
+        if _ends_an_address(match, match.group(1) or match.group(2)):
+            continue
         end = ipv6_end(text, match.end())
-        local = match.group(1) or match.group(2)
-        if end is None or _ends_an_address(match, local):
+        if end is None:
             continue
         out += (text[done : match.start()], REDACTED_EMAIL)
         done = end
