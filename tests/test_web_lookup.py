@@ -29,7 +29,7 @@ import markers_service as ms
 import pytest
 import yaml
 
-from mcparr.cli import tool_names
+from mcparr.cli import tool_names, web_state
 from mcparr.credentials import new_mcp_token, open_credential_file, save_credential_file
 from mcparr.db import Database
 from mcparr.health import Health
@@ -107,7 +107,7 @@ class Lab:
             db=self.db,
             data_dir=data_dir,
             health=self.health,
-            markers=self.service.markers,
+            markers=lambda: self.service.markers,
             credentials=self.service.held_credentials,
             kinds=ms.KINDS,
             tools=tool_names(ms.KINDS),
@@ -477,7 +477,7 @@ async def test_a_question_of_the_largest_size_is_answered(lab: Lab) -> None:
 
 async def test_an_empty_table_and_a_process_with_no_numbers_say_so(tmp_path: Path) -> None:
     lab = Lab(tmp_path)
-    lab.state.markers = None
+    lab.state.markers = lambda: None
     async with lab.client() as c:
         headers = await signed_in(c)
         answer = await ask(c, headers, "[REDACTED-IP-1]")
@@ -514,10 +514,35 @@ async def test_a_number_never_given_a_number_forgotten_and_a_restart_each_say_wh
         assert answer["limits"]["per_kind"] == markers.TABLE_CAP
         # A restart: a new table. The number 2 is not known, and the page says since when.
         before = answer["started_at"]
-        lab.state.markers = markers.Table(started=before + 100)
+        lab.service.markers = markers.Table(started=before + 100)
         after = await ask(c, headers, "[REDACTED-IP-2]")
     assert after["results"][0]["status"] == "never"
     assert after["started_at"] == before + 100
+
+
+async def test_the_page_reads_the_table_a_reload_builds_and_not_the_old_one(tmp_path: Path) -> None:
+    """A reload that cannot clean the table builds a new one, whose numbers begin again. The page
+    asks the service for its table at each request: a number of the old table, shown as it was,
+    would be a number of nobody."""
+    lab = Lab(tmp_path)
+    built = web_state(lab.service, lab.db, tmp_path, lab.health, ms.KINDS, {})
+    old = lab.service.markers
+    assert built.markers() is old
+    assert old.number("IP", "192.0.2.9", ["fakenum"]) == 1
+    async with lab.client() as c:
+        headers = await signed_in(c)
+        before = await ask(c, headers, "[REDACTED-IP-1]")
+        assert before["results"][0]["status"] == "found"
+        assert before["results"][0]["value"] == "192.0.2.9"
+        lab.service._stop_numbering()
+        lab.service._hold_for_log()
+        assert lab.service.markers is not old
+        assert built.markers() is lab.service.markers
+        after = await ask(c, headers, "[REDACTED-IP-1]")
+    assert after["results"][0]["status"] == "never"
+    assert "value" not in after["results"][0]
+    assert after["counts"]["IP"] == 0
+    assert after["given"]["IP"] == 0
 
 
 async def test_a_number_pushed_out_is_never_given_to_another_value(tmp_path: Path) -> None:
@@ -551,7 +576,6 @@ async def test_two_values_with_one_number_in_two_chats_show_when_and_by_which_to
 ) -> None:
     clock = [1_000.0]
     lab.service.markers = markers.Table(clock=lambda: clock[0], started=1_000.0)
-    lab.state.markers = lab.service.markers
     clock[0] = 1_100.0
     await lab.call(ms.Case(texts=["192.0.2.1 192.0.2.2"]))
     clock[0] = 1_900.0
@@ -650,7 +674,7 @@ async def test_no_answer_holds_a_credential_whatever_is_asked_and_held(lab: Lab)
     async with lab.client() as c:
         headers = await signed_in(c)
         for _ in range(60):
-            table = lab.state.markers = markers.Table()
+            table = lab.service.markers = markers.Table()
             numbers = [
                 ("HOST", table.number("HOST", "nas.example", ["fakenum"])),
                 ("USER", table.number("USER", "alice", ["fakenum"])),
