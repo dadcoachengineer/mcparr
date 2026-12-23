@@ -49,6 +49,9 @@ MAX_LOG_LABEL: Final = 100
 # always recorded.
 MAX_MASKING_ROWS: Final = 50_000
 _DAY: Final = 86400.0
+# ``meta`` keys of the highest number given of each kind of numbered marker (#420), then the kind.
+_MARKER_HIGH: Final = "marker_high_"
+_TOO_HIGH: Final = 999_999_999
 
 _SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -343,8 +346,36 @@ class Database:
 
     # --- activity -------------------------------------------------------------------------------
 
-    def add_activity(self, entry: ActivityEntry) -> None:
+    def marker_highs(self) -> dict[str, int]:
+        """The highest number of each kind of numbered marker given so far (#420): counts only,
+        never a value, a tag or a key. A kind with none, as in a database from before numbers,
+        reads 0. Raises DatabaseError where the database cannot be read."""
         with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT key, value FROM meta WHERE key LIKE ?", (_MARKER_HIGH + "%",)
+            ).fetchall()
+        found: dict[str, int] = {}
+        for key, value in rows:
+            kind = key.removeprefix(_MARKER_HIGH)
+            # Anything that is not a plain count (a file edited by hand) is read as the largest
+            # number, so that no number is given again.
+            plain = value.isascii() and value.isdigit() and len(value) <= len(str(_TOO_HIGH))
+            found[kind] = int(value) if plain else _TOO_HIGH
+        return found
+
+    def add_activity(
+        self, entry: ActivityEntry, marker_highs: Mapping[str, int] | None = None
+    ) -> None:
+        """The row of a call. With ``marker_highs``, the highest numbers the process has given, in
+        the same transaction: each is kept only if it is above the one stored (#420)."""
+        with self._connect() as conn:
+            for kind, high in (marker_highs or {}).items():
+                conn.execute(
+                    "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE"
+                    " SET value = excluded.value WHERE"
+                    " CAST(excluded.value AS INTEGER) > CAST(value AS INTEGER)",
+                    (_MARKER_HIGH + kind, str(high)),
+                )
             conn.execute(
                 "INSERT INTO activity (time, client, tool, instance, arguments, outcome,"
                 " duration_ms, result_bytes, transport, address, masking_shown)"

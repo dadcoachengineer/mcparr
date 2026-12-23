@@ -13,12 +13,12 @@ test.describe("lookup", () => {
     await logIn(page);
     await page.getByRole("link", { name: "Lookup" }).click();
     await expect(page.getByRole("heading", { name: "Lookup" })).toBeAttached();
-    await expect(page.getByText("The assistant never gets the value.")).toBeVisible();
+    await expect(page.getByText("MCParr never gives the value to the assistant.")).toBeVisible();
     const box = page.getByLabel("Marker, or a sentence that holds one");
     await box.fill("The assistant said [REDACTED-IP-3] refuses connections");
     await expect(page.getByRole("heading", { name: /\[REDACTED-IP-3\]/ })).toBeVisible();
     await expect(page.getByText("not given", { exact: true })).toBeVisible();
-    await expect(page.getByText("Numbers are lost at a restart")).toBeVisible();
+    await expect(page.getByText("probably ran against another MCParr server")).toBeVisible();
     await box.fill("ip 4");
     await expect(page.getByRole("heading", { name: /\[REDACTED-IP-4\]/ })).toBeVisible();
     await box.fill("hello");
@@ -42,5 +42,108 @@ test.describe("lookup", () => {
     await expect(page.getByRole("button", { name: "Look up" })).toBeFocused();
     await page.getByText("How the numbers work").click();
     await expect(page.getByText("opens nothing here")).toBeVisible();
+  });
+
+  test("a found value says to keep it out of the chat, and a number never given does not", async ({
+    page,
+  }) => {
+    const base = {
+      available: true,
+      started_at: 1_700_000_000,
+      counts: { IP: 2 },
+      given: { IP: 2 },
+      limits: { per_kind: 4096, length: 320, markers: 20, text: 4000 },
+      kinds: { IP: "IP address" },
+      more: 0,
+      plain: false,
+      internal: false,
+      foreign: false,
+      asked: 1,
+    };
+    const found = (number: number): Record<string, unknown> => ({
+      marker: `[REDACTED-IP-${number}]`,
+      kind: "IP",
+      kind_label: "IP address",
+      number,
+      status: "found",
+      value: `192.0.2.${number}`,
+      services: ["qbittorrent"],
+      given_at: 1_700_000_100,
+      given_by: "qbittorrent_torrents",
+      last_seen: 1_700_000_200,
+      last_seen_by: "qbittorrent_torrents",
+    });
+    await page.route(/\/api\/v1\/lookup$/, async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.fallback();
+        return;
+      }
+      const text = (route.request().postDataJSON() as { text: string }).text;
+      const results = text.includes("1 and 2")
+        ? [found(1), found(2)]
+        : text.includes("found")
+          ? [found(1)]
+          : [{ ...found(9), status: "never", value: undefined }];
+      await route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ ...base, results }),
+      });
+    });
+    await logIn(page);
+    await page.getByRole("link", { name: "Lookup" }).click();
+    const box = page.getByLabel("Marker, or a sentence that holds one");
+    const keepOut = page.getByText(
+      "Keep this out of your chat: if you paste it there, the assistant has it.",
+    );
+    await expect(keepOut).toHaveCount(0);
+    await box.fill("ip 9");
+    await expect(page.getByText("not given", { exact: true })).toBeVisible();
+    await expect(keepOut).toHaveCount(0);
+    await box.fill("found ip 1");
+    await expect(page.getByText("192.0.2.1")).toBeVisible();
+    await expect(keepOut).toBeVisible();
+    // Several values found: the line is there once.
+    await box.fill("ip 1 and 2");
+    await expect(page.getByText("192.0.2.2")).toBeVisible();
+    await expect(keepOut).toHaveCount(1);
+  });
+
+  test("a marker in an Activity row links here, fills the box and is looked up", async ({
+    page,
+  }) => {
+    await page.route(/\/api\/v1\/activity\?/, async (route) => {
+      await route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          entries: [
+            {
+              id: 1,
+              time: 1_700_000_000,
+              client: "fake-client",
+              tool: "stack_find",
+              instance: null,
+              arguments: '{"query": "[REDACTED-HOST-2] refuses connections"}',
+              outcome: "ok",
+              duration_ms: 12,
+              result_bytes: 2048,
+              transport: "http",
+              address: null,
+              masking_shown: null,
+            },
+          ],
+          next_before: null,
+          values: { tool: ["stack_find"], instance: [], outcome: ["ok"] },
+        }),
+      });
+    });
+    await logIn(page);
+    await page.getByRole("link", { name: "Activity" }).click();
+    await page.getByRole("link", { name: "[REDACTED-HOST-2]" }).click();
+    await expect(page.getByRole("heading", { name: "Lookup" })).toBeAttached();
+    await expect(page.getByLabel("Marker, or a sentence that holds one")).toHaveValue(
+      "[REDACTED-HOST-2]",
+    );
+    await expect(page.getByRole("heading", { name: /\[REDACTED-HOST-2\]/ })).toBeVisible();
+    await expect(page.getByText("not given", { exact: true })).toBeVisible();
   });
 });

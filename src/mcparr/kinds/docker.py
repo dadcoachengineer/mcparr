@@ -29,6 +29,7 @@ Every log line is redacted and fenced.
 
 from __future__ import annotations
 
+import heapq
 import json
 import re
 import struct
@@ -167,6 +168,15 @@ def _name(value: object) -> str | None:
     return text(KIND, "container.name", value.removeprefix("/"), max_length=128)
 
 
+def _primary(names: list[Any]) -> object:
+    """The container's own name among the names Docker lists for it. A link adds names of the form
+    ``/parent/alias``, and the order of the list isn't promised, so a name with no second slash
+    is preferred and the smallest one is taken."""
+    strings = [n for n in names if isinstance(n, str)]
+    own = [n for n in strings if "/" not in n.removeprefix("/")]
+    return min(own or strings, default=None)
+
+
 def _compose(labels: object) -> tuple[str | None, str | None]:
     found = labels if isinstance(labels, dict) else {}
     return (
@@ -218,23 +228,39 @@ class ContainersInput(PagedInput):
     state: State | None = Field(default=None, description="Only containers in this state")
 
 
+MAX_PORTS: Final = 50
+MAX_MOUNTS: Final = 50
+
+
+def _port_key(item: object) -> tuple[int, str, int, str] | None:
+    """What orders a port, or None for one that is not shown: its container port, protocol and
+    published port (none first), then its host address, which is not returned but orders two
+    ports that are otherwise alike."""
+    if not isinstance(item, dict):
+        return None
+    private = whole(item.get("PrivatePort"))
+    if private is None or not 0 < private < 65536:
+        return None
+    public = whole(item.get("PublicPort"))
+    shown = public if public is not None and 0 < public < 65536 else 0
+    address = item.get("IP")
+    return (
+        private,
+        word(item.get("Type")) or "",
+        shown,
+        address if isinstance(address, str) else "",
+    )
+
+
 def _ports(value: object) -> list[Port]:
-    found: list[Port] = []
-    for item in _items(value)[:50]:
-        if not isinstance(item, dict):
-            continue
-        private = whole(item.get("PrivatePort"))
-        if private is None or not 0 < private < 65536:
-            continue
-        public = whole(item.get("PublicPort"))
-        found.append(
-            Port(
-                private=private,
-                public=public if public is not None and 0 < public < 65536 else None,
-                protocol=word(item.get("Type")),
-            )
-        )
-    return found
+    """A container's ports, by container port, protocol and published port. Docker doesn't keep
+    the order of its list from one call to the next, so the ports are sorted before the first
+    ``MAX_PORTS`` are taken, and the same ones are shown each time."""
+    keys = (key for key in map(_port_key, _items(value)) if key is not None)
+    return [
+        Port(private=private, public=public or None, protocol=protocol or None)
+        for private, protocol, public, _ in heapq.nsmallest(MAX_PORTS, keys)
+    ]
 
 
 def _created(value: object) -> str | None:
@@ -271,7 +297,7 @@ def _summary(item: Mapping[str, Any]) -> Container:
     project, service = _compose(item.get("Labels"))
     image, digest = _image(item.get("Image"))
     return Container(
-        name=_name(names[0]) if names else None,
+        name=_name(_primary(names)),
         image=image,
         image_digest=digest,
         state=_state(item.get("State")),
@@ -296,7 +322,8 @@ async def containers(context: ToolContext, arguments: ContainersInput) -> Contai
         key = c.state.value if c.state is not None else "unknown"
         counts[key] = counts.get(key, 0) + 1
     wanted = [c for c in every if arguments.state is None or c.state == arguments.state]
-    wanted.sort(key=lambda c: c.name or "")
+    # Docker keeps names unique, so the rest only orders containers that have none.
+    wanted.sort(key=lambda c: (c.name or "", c.image or c.image_digest or "", c.created or ""))
     shown = wanted[: arguments.limit]
     return Containers(
         instance=instance,
@@ -413,15 +440,27 @@ def _health(value: object) -> tuple[str | None, int | None, list[HealthCheck]]:
     return known, whole(value.get("FailingStreak")), checks
 
 
+def _mount_key(item: dict[str, Any]) -> tuple[str, str, bool]:
+    """What orders a mount: where it is mounted, its type, and whether it is writable."""
+    where, kind = item.get("Destination"), item.get("Type")
+    return (
+        where if isinstance(where, str) else "",
+        kind if isinstance(kind, str) else "",
+        item.get("RW") is True,
+    )
+
+
 def _mounts(value: object) -> list[Mount]:
+    """A container's mounts, by destination, then type. Docker builds the list from a map, so its
+    order changes between calls. The first ``MAX_MOUNTS`` are taken after the sort."""
+    found = [item for item in _items(value) if isinstance(item, dict)]
     return [
         Mount(
             destination=text(KIND, "mount.destination", item.get("Destination"), max_length=200),
             type=word(item.get("Type")),
             read_write=flag(item.get("RW")),
         )
-        for item in _items(value)[:50]
-        if isinstance(item, dict)
+        for item in heapq.nsmallest(MAX_MOUNTS, found, key=_mount_key)
     ]
 
 

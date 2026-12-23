@@ -333,6 +333,8 @@ export interface ToolView {
 
 export interface ToolList {
   revision: string | null;
+  // Only in the answer to a save: false when the change is saved and not yet applied (#408).
+  applied?: boolean;
   error?: string;
   // When config.yaml's only problem is switches for tools this MCParr does not have: their names,
   // and the revision of config.yaml they were read from.
@@ -562,6 +564,8 @@ export interface MaskingProblem {
 
 export interface MaskingSettings {
   revision: string | null;
+  // Only in the answer to a save: false when the change is saved and not yet applied (#408).
+  applied?: boolean;
   error?: string;
   services: MaskingService[];
   problems?: MaskingProblem[];
@@ -604,7 +608,7 @@ export function maskingChanges(limit: number, before?: number): Promise<MaskingC
 }
 
 // Lookup (#333, 4h): what a numbered marker stands for.
-export type LookupStatus = "found" | "gone" | "never";
+export type LookupStatus = "found" | "gone" | "before" | "never";
 
 export interface LookupResult {
   marker: string;
@@ -631,6 +635,10 @@ export interface LookupPage {
   // Values held now, and the highest number given so far, by kind.
   counts: Record<string, number>;
   given: Record<string, number>;
+  // The highest number of each kind given before this run of the server began.
+  before: Record<string, number>;
+  // False where the highest numbers could not be stored or read: they may begin again.
+  kept: boolean;
   limits: { per_kind: number; length: number; markers: number; text: number };
   kinds: Record<string, string>;
 }

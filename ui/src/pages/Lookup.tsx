@@ -12,8 +12,9 @@ import {
 import { ErrorNote, PageToolbar } from "../components/Layout";
 import { formatTime } from "../hooks";
 
-// Lookup (#333, 4h): what a marker such as [REDACTED-IP-3] stands for. The assistant never gets
-// the value; a person signed in to this page does. The numbers are in the server's memory only.
+// Lookup (#333, 4h): what a marker such as [REDACTED-IP-3] stands for. MCParr never gives the
+// value to the assistant; a person signed in to this page gets it.
+// The values are in the server's memory only.
 
 // A pause after the last key or paste, so a lookup is not sent for every character.
 const TYPING_MS = 300;
@@ -93,9 +94,11 @@ export function LookupPage(): ReactNode {
       <p className="hint page-hint">
         When an assistant reads a result from MCParr, a masked address, host name, email, user name,
         tracker name or person&apos;s name shows as a marker such as <code>[REDACTED-IP-3]</code>.
-        The assistant never gets the value. If it tells you that <code>[REDACTED-IP-3]</code>{" "}
-        refuses connections, paste the marker here, or the whole sentence, to see which machine
-        that is. Only you see this page, signed in. Each time you look, the value is checked against the credentials MCParr holds, and one that matches is not shown.
+        MCParr never gives the value to the assistant. If it tells you that{" "}
+        <code>[REDACTED-IP-3]</code> refuses connections, paste the marker here, or the whole
+        sentence, to see which machine that is. Only you see this page, signed in. Each time you
+        look, the value is checked against the credentials MCParr holds, and one that matches is
+        not shown.
       </p>
       <form
         className="lookup-form"
@@ -146,40 +149,44 @@ function Answers({ answer }: { answer: LookupAnswer }): ReactNode {
   if (!answer.available) {
     return (
       <p className="warn">
-        This MCParr process has no numbers to look up. Numbers are given in results that go to an
-        assistant over HTTP.
+        This MCParr has no numbers to look up. Numbers are given only in results sent to an
+        assistant over HTTP, so a <code>--stdio</code> MCParr has none.
       </p>
     );
   }
   return (
     <>
       {answer.results.length === 0 && <Nothing answer={answer} />}
+      {answer.results.some((r) => r.status === "found") && (
+        <p className="warn" id="lookup-keep-out">
+          Keep this out of your chat: if you paste it there, the assistant has it.
+        </p>
+      )}
       {answer.results.map((result) => (
         <Result key={result.marker} result={result} answer={answer} />
       ))}
       {answer.foreign && (
         <p className="warn">
-          That text holds a form that looks like a marker but is not one of MCParr&apos;s own: no
-          brackets, parentheses, another number form or another case. It was not looked up. It
-          may have been written by someone else, in a torrent&apos;s name for example. MCParr
-          writes <code>[REDACTED-IP-3]</code> exactly so, and a marker in a sentence is looked up
-          only in that form. To look up a marker you typed another way, put only it in the box.
+          That text holds something that looks like a marker but is not one of MCParr&apos;s own
+          (no brackets, another number form or another case), so it was not looked up. Someone
+          else may have written it, in a torrent&apos;s name for example. MCParr writes markers
+          exactly like <code>[REDACTED-IP-3]</code>. To look up one you typed another way, put only
+          it in the box.
         </p>
       )}
       {answer.results.some((r) => r.status === "found") && (
         <p className="hint">
           In this run of the server a number
           stands for one value in every chat and session of every assistant, and is never used for
-          another value. Only a restart starts the numbers over
-          {answer.started_at !== null && <> (this run began {formatTime(answer.started_at)})</>},
-          so a chat from before that may use the same number for something else: compare the time
-          a number was first given with the time of the chat.
+          another value, also after a restart
+          {answer.started_at !== null && <> (this run began {formatTime(answer.started_at)})</>}.
+          A number from before it is no longer known.
         </p>
       )}
       {answer.more > 0 && (
         <p className="warn">
-          {answer.more} more {answer.more === 1 ? "marker was" : "markers were"} left out: at most{" "}
-          {answer.limits.markers} are looked up at once.
+          {answer.more} more {answer.more === 1 ? "marker was" : "markers were"} left out: at
+          most {answer.limits.markers} are looked up at once.
         </p>
       )}
     </>
@@ -199,12 +206,11 @@ function Nothing({ answer }: { answer: LookupAnswer }): ReactNode {
   if (answer.plain) {
     return (
       <p className="warn">
-        A marker with no number, such as <code>[REDACTED]</code> or <code>[REDACTED-IP]</code>,
-        stands for nothing that MCParr keeps. It is a credential, which is never kept; or a value
-        that came after the first 16 of its kind in one result; or it was
-        written where numbers are not given (the log, Activity, the log export, or a{" "}
-        <code>--stdio</code> process). Ask the assistant to run the tool again over HTTP, or look
-        in the tool&apos;s own page.
+        A marker with no number, such as <code>[REDACTED]</code> or <code>[REDACTED-IP]</code>, has
+        nothing to look up. Either it hides a credential, which MCParr never keeps; or it was one
+        of more than 16 of its kind in one result, and only the first 16 get numbers; or it comes
+        from the log, Activity, the log export or a <code>--stdio</code> MCParr, which give no
+        numbers. For the last two, ask the assistant to run the tool again over HTTP.
       </p>
     );
   }
@@ -278,11 +284,18 @@ function Result({ result, answer }: { result: LookupResult; answer: LookupAnswer
       )}
       {result.status === "gone" && (
         <p>
-          This server gave <code>{result.marker}</code> earlier and no longer holds its value. It
-          keeps the {answer.limits.per_kind.toLocaleString()} values of each kind seen most
-          recently, and forgets a value that is, or has come to hold, a credential: a credential is
-          never shown. Ask the assistant to run the tool again: a value that may be shown gets a
-          new number, and an old number is never given to another value.
+          MCParr gave <code>{result.marker}</code> earlier but no longer holds its value. It keeps
+          only the {answer.limits.per_kind.toLocaleString()} values of each kind seen most
+          recently, and drops any value that is, or has become, a credential. Ask the assistant to
+          run the tool again for a new number. An old number is never used for another value.
+        </p>
+      )}
+      {result.status === "before" && (
+        <p>
+          This server gave <code>{result.marker}</code> before it started
+          {started !== null && <> ({formatTime(started)})</>}. It does not keep values over a
+          restart, so what it stood for is no longer known, and the number is never given to
+          another value. Ask the assistant to run the tool again and look up the new marker.
         </p>
       )}
       {result.status === "never" && (
@@ -292,9 +305,8 @@ function Result({ result, answer }: { result: LookupResult; answer: LookupAnswer
             ? ` yet: it has numbered no ${inSentence(result.kind_label)} since it started`
             : `: the highest ${inSentence(result.kind_label)} number it has given is ${given}`}
           {started !== null && <> (it started {formatTime(started)})</>}. The chat that wrote it
-          probably ran before the server last restarted, or against another MCParr server, or the
-          number was made up. Numbers are lost at a restart. Ask the assistant to run the tool
-          again and look up the new marker.
+          probably ran against another MCParr server, or the number was made up. Ask the assistant
+          to run the tool again and look up the new marker.
         </p>
       )}
     </section>
@@ -309,6 +321,7 @@ function inSentence(label: string): string {
 const STATUS: Record<LookupResult["status"], string> = {
   found: "known",
   gone: "not kept any more",
+  before: "no longer known",
   never: "not given",
 };
 
@@ -325,8 +338,15 @@ function Numbers({ info }: { info: LookupInfo | null }): ReactNode {
         {total === 0
           ? "No value has a number yet."
           : `${total.toLocaleString()} ${total === 1 ? "value has" : "values have"} a number.`}{" "}
-        {info.started_at !== null && <>The numbers began {formatTime(info.started_at)}, when the server started.</>}
+        {info.started_at !== null && <>The server started {formatTime(info.started_at)}.</>}
       </p>
+      {!info.kept && (
+        <p className="warn">
+          The highest numbers could not be stored or read. They go on in memory, and after the
+          next start they may begin again: a number from an older chat may then stand for another
+          value.
+        </p>
+      )}
       <table className="table lookup-counts">
         <thead>
           <tr>
@@ -366,9 +386,10 @@ function HowItWorks({ info }: { info: LookupInfo | null }): ReactNode {
           number.
         </li>
         <li>
-          The numbers are kept in the memory of the server only. They are in no file or database,
-          no log, no export, no Activity row and no tool result, and a restart forgets them. After
-          a restart the same number can mean another value, so check when it was first given.
+          The values are kept in the memory of the server only: in no file, log, export, Activity
+          row or tool result, and a restart forgets them. The database keeps only the highest
+          number of each kind, so a number is never given to another value, and one from before a
+          restart is no longer known.
         </li>
         <li>
           At most {limits.per_kind.toLocaleString()} values of a kind are kept, each up to{" "}
@@ -377,13 +398,14 @@ function HowItWorks({ info }: { info: LookupInfo | null }): ReactNode {
           next reload, and is checked again here.
         </li>
         <li>
-          One result numbers at most 16 values of a kind. The rest read <code>[REDACTED-IP]</code>,{" "}
-          <code>[REDACTED-EMAIL]</code> or <code>[REDACTED]</code>, and have nothing to look up.
-          A <code>--stdio</code> process gives no numbers.
+          One result numbers at most 16 values of a kind. The rest read{" "}
+          <code>[REDACTED-IP]</code>, <code>[REDACTED-EMAIL]</code> or <code>[REDACTED]</code>, and
+          have nothing to look up. A <code>--stdio</code> process gives no numbers.
         </li>
         <li>
           A credential, a login, and a user name that is also held as a credential are not kept, and
-          each lookup checks the value again against the credentials held now. A tracker or person&apos;s name is kept as first written, decoded and cleaned.
+          each lookup checks the value again against the credentials held now. A tracker or
+          person&apos;s name is kept as first written, decoded and cleaned.
         </li>
         <li>
           Only a person signed in to this web interface can look up. The token an assistant uses

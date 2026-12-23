@@ -17,7 +17,7 @@ import pytest
 import yaml
 from test_web_instances import PASSWORD, Site
 
-from mcparr.config import CONFIG_FILE
+from mcparr.config import CONFIG_FILE, parse_config
 from mcparr.db import Database, DatabaseError, MaskingChange, MaskingUpdate
 from mcparr.kinds import KINDS
 from mcparr.masking_audit import NOTE_MEANINGS, MaskingLog
@@ -218,6 +218,43 @@ async def test_a_request_the_page_would_never_send_is_refused(
         response = await put(c, services)
     assert response.status_code == 400
     assert word in response.json()["error"]
+    assert saved(site) is None
+    assert rows(site) == []
+
+
+async def test_too_many_services_the_page_does_not_know_refuse_the_save_and_say_why(
+    site: Site,
+) -> None:
+    strangers = {f"nosuch{n}": {"address": "show"} for n in range(64)}
+    write(site, {"masking": {"services": strangers}})
+    before = (site.data_dir / CONFIG_FILE).read_bytes()
+    async with site.client() as c:
+        response = await put(c, {"qbittorrent": {"address": "show"}})
+    message = response.json()["error"]
+    assert response.status_code == 400
+    assert "64 services" in message
+    assert "does not know" in message
+    assert "reads at most 64" in message
+    assert "Take them out of config.yaml" in message
+    assert "could not be written" not in message
+    assert (site.data_dir / CONFIG_FILE).read_bytes() == before
+    assert rows(site) == []
+
+
+async def test_a_save_that_would_be_written_as_something_else_is_refused(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The safety net: if the file would say something other than what was asked, whatever the
+    cause, nothing is written."""
+    real = parse_config
+    monkeypatch.setattr(
+        "mcparr.web.masking.parse_config",
+        lambda *a, **k: real(*a, **k).model_copy(update={"masking": None}),
+    )
+    async with site.client() as c:
+        response = await put(c, {"qbittorrent": {"address": "show"}})
+    assert response.status_code == 400
+    assert "could not be written as asked" in response.json()["error"]
     assert saved(site) is None
     assert rows(site) == []
 
@@ -576,6 +613,12 @@ def test_no_note_uses_words_a_newcomer_cannot_read() -> None:
     # A note that is a problem says what to do about it.
     for code in ("V1", "V5", "V9"):
         assert "config.yaml" in NOTE_MEANINGS[code]
+    # Only a service that follows these settings is masked whole, so a note must not say more.
+    assert "every kind of value on this page" in NOTE_MEANINGS["V1"]
+    assert "any service" not in NOTE_MEANINGS["V1"]
+    assert "every value" not in NOTE_MEANINGS["V9"]
+    # The startup note covers a save that was cut short as well as a hand edit.
+    assert "middle of a save" in NOTE_MEANINGS["startup"]
 
 
 async def test_the_changes_are_limited(site: Site) -> None:
@@ -826,3 +869,51 @@ def test_putting_the_old_file_back_leaves_a_file_edited_since(tmp_path: Path) ->
     path.write_bytes(b"edited by hand")
     inst.restore_config(tmp_path, b"old", b"written")
     assert path.read_bytes() == b"edited by hand"
+
+
+# --- applied when the save returns (#408) -------------------------------------------------------
+
+
+async def test_a_save_asks_the_reloader_to_apply_it_and_says_so(site: Site) -> None:
+    asked: list[float] = []
+
+    async def apply(seconds: float) -> bool:
+        asked.append(seconds)
+        return True
+
+    site.state.apply = apply
+    async with site.client() as c:
+        saved = await put(c, {"qbittorrent": {"address": "show"}})
+    assert saved.status_code == 200
+    assert saved.json()["applied"] is True
+    assert len(asked) == 1
+    assert 0 < asked[0] <= 60
+    assert rows(site) == [("qbittorrent", "address", "mask", "show", "web", "admin")]
+
+
+@pytest.mark.parametrize("failure", ["false", "timeout", "error"])
+async def test_a_save_that_cannot_be_applied_is_saved_and_says_it_is_not_applied(
+    site: Site, failure: str
+) -> None:
+    async def apply(seconds: float) -> bool:
+        if failure == "timeout":
+            raise TimeoutError
+        if failure == "error":
+            raise OSError("disk")
+        return False
+
+    site.state.apply = apply
+    async with site.client() as c:
+        saved = await put(c, {"qbittorrent": {"address": "show"}})
+        assert saved.status_code == 200
+        assert saved.json()["applied"] is False
+        assert states(saved.json(), "qbittorrent")["address"] == "show"
+        again = await view(c)
+    assert states(again, "qbittorrent")["address"] == "show"  # the file holds it
+    assert rows(site) == [("qbittorrent", "address", "mask", "show", "web", "admin")]
+
+
+async def test_without_a_reloader_the_answer_has_no_applied_field(site: Site) -> None:
+    async with site.client() as c:
+        saved = await put(c, {"qbittorrent": {"address": "show"}})
+    assert "applied" not in saved.json()

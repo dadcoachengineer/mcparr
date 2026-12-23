@@ -4,8 +4,10 @@ An assistant writes "``[REDACTED-IP-1]`` refuses connections"; a person logged i
 interface asks here which machine that is. The assistant never gets the value.
 
 What the page reads is the server process's table of numbers (:class:`mcparr.safety.markers.Table`):
-in memory only, so it is in no file, no database, no log, no export, no Activity row and no tool's
-result, and a restart empties it. The table keeps at most ``TABLE_CAP`` values of a kind, each of
+in memory only, so its values are in no file, no database, no log, no export, no Activity row and no
+tool's result, and a restart empties it. Only the highest number of each kind is stored, so a
+number from before the restart is answered as no longer known, and the numbers go on from there.
+The table keeps at most ``TABLE_CAP`` values of a kind, each of
 at most ``MAX_KEY`` characters. This module only reads it, and never writes a value anywhere: not
 into a log line, not into an error (a refusal says what was wrong with the question, never what
 was asked).
@@ -27,6 +29,7 @@ from mcparr.safety.fence import strip_invisible
 from mcparr.safety.markers import (
     KINDS,
     MAX_KEY,
+    MAX_NUMBER,
     TABLE_CAP,
     Entry,
     Table,
@@ -42,7 +45,7 @@ MAX_TEXT: Final = 32_000
 MAX_MARKERS: Final = 20
 # The largest number read: a marker of this size could not come from a call (it is at most
 # 4,096 per kind per process lifetime, but a restart-free server may count past that).
-MAX_DIGITS: Final = 9
+MAX_DIGITS: Final = len(str(MAX_NUMBER))
 
 LABELS: Final = {
     "IP": "IP address",
@@ -186,6 +189,10 @@ def answer(table: Table, kind: str, number: int, credentials: Collection[str]) -
             **_entry_view(entry),
             "mixed_script": mixed_script(kind, entry.written),
         }
+    if 0 < number <= table.base[kind]:
+        # Given before this table began (before the server started, or before a reload that built
+        # a new table): its value is not known, and the number is never given again.
+        return {**base, "status": "before"}
     return {**base, "status": "gone" if 0 < number <= table.counter(kind) else "never"}
 
 
@@ -215,6 +222,8 @@ def page_view(table: Table | None) -> dict[str, Any]:
         "started_at": table.started if table is not None else None,
         "counts": table.sizes() if table is not None else {},
         "given": {kind: table.counter(kind) for kind in KINDS} if table is not None else {},
+        "before": dict(table.base) if table is not None else {},
+        "kept": table.kept if table is not None else True,
         "limits": {
             "per_kind": TABLE_CAP,
             "length": MAX_KEY,

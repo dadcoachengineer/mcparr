@@ -29,7 +29,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from masking_timing import bound
 
 import mcparr.kinds
 from mcparr.kinds import common
@@ -91,7 +90,9 @@ def test_the_masker_ends_with_the_held_set() -> None:
     del held
     gc.collect()
     assert gone() is None
-    assert len(masker._HELD_ONLY) == before - 1
+    # At least this one's: a held set that an earlier test left in a reference cycle goes in the
+    # same collection, and takes its masker with it, so the count may fall by more than one.
+    assert len(masker._HELD_ONLY) <= before - 1
 
 
 def test_nothing_held_is_one_masker_that_finds_nothing() -> None:
@@ -452,7 +453,7 @@ def test_1500_text_calls_with_5_held_values_cost_at_most_1_5_times_main(
         old.append(_calls("svc", HeldSecrets(values)))
         monkeypatch.setattr(common, "_MASKER_KINDS", {"svc"})
         new.append(_calls("svc", HeldSecrets(values)))
-    assert min(new) <= bound(1.5) * min(old), (old, new)
+    assert min(new) <= 1.5 * min(old), (old, new)
 
 
 # --- an ASCII text with a control character in it ---

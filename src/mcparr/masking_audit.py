@@ -39,13 +39,15 @@ NOTE_MEANINGS: Final = {
     "known.",
     "moved": "This service has only now started to follow these settings. The entry was already "
     "in config.yaml, so it counts from now on.",
-    "startup": "Found when MCParr started: config.yaml was edited while MCParr was not running.",
-    "V1": "The masking section of config.yaml could not be read, so the assistant sees no real "
-    "values from any service. Fix the section, or save here to replace it.",
+    "startup": "Found when MCParr started: config.yaml changed while MCParr was off, or MCParr "
+    "stopped in the middle of a save.",
+    "V1": "The masking section of config.yaml could not be read, so every kind of value on this "
+    "page is masked, for each service listed here. Fix the section, or save here to replace it.",
     "V5": "This entry was neither show nor mask, so this kind of value stays masked. Fix it in "
     "config.yaml, or save here to replace it.",
-    "V9": "MCParr failed while reading the masking section, so it masks every value to be safe. "
-    "Check config.yaml, or save here to replace the section.",
+    "V9": "MCParr failed while reading the masking section, so every kind of value on this page "
+    "is masked, for each service listed here. Check config.yaml, or save here to replace the "
+    "section.",
 }
 
 
