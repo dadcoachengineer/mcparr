@@ -949,11 +949,8 @@ async def _test_instance(request: Request, state: WebState) -> Response:
             )
             # The same short reason the interface shows (a status or a cause), never a URL or
             # credential.
-            # A token the login gave is held too, for the lines below (the service holds it for
-            # every later call: see SessionCache.on_new).
-            with holding_also([*values.values(), *state.login_locks.sessions.held_values()]):
-                reason = f" ({redact(result.detail)})" if result.detail else ""
-                _log.info("instance %s tested: %s%s", plan.instance.name, result.state, reason)
+            reason = f" ({redact(result.detail)})" if result.detail else ""
+            _log.info("instance %s tested: %s%s", plan.instance.name, result.state, reason)
     finally:
         state.test_slots.release()
     return JSONResponse(
