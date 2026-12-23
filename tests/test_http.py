@@ -750,6 +750,12 @@ async def test_a_token_padded_with_a_no_break_space_is_refused(harness: Harness)
     assert accepted.status_code == 200
 
 
+# The longest a test waits for a stream that must end: only a hang reaches it. And how many chunks
+# a stream that must go on is watched for.
+HANG_GUARD_SECONDS = 30
+WATCHED_CHUNKS = 30
+
+
 class _Streaming:
     """Stands in for the MCP session manager: an event stream that sends a chunk at every turn
     until it is cancelled, as a client's open stream carries notifications and pings."""
@@ -769,12 +775,16 @@ async def _open_stream(
     harness: Harness, change: Any, *, after: int = 3, ends: bool = True, slow: bool = False
 ) -> list[MutableMapping[str, Any]]:
     """Run a stream on ``harness``'s app, call ``change`` once ``after`` chunks are out, and
-    return what reached the client by the time the app returns (or 2 s pass). With ``ends``,
-    the app must return by itself, its handler stopped at the next chunk. With ``slow``, the
-    client's send yields first, as a send waiting on a slow reader does."""
+    return what reached the client by the time the app returns. With ``ends``, the app must
+    return by itself, its handler stopped at the next chunk. Without it, the stream is watched
+    for ``WATCHED_CHUNKS`` chunks and then stopped. Neither waits a set time: the only clock is
+    a guard against a hang, so a stall of the machine cannot end the stream the test is
+    watching. With ``slow``, the client's send yields first, as a send waiting on a slow reader
+    does."""
     fake = _Streaming()
     harness.app.manager = fake  # type: ignore[assignment]
     sent: list[MutableMapping[str, Any]] = []
+    guard = anyio.CancelScope(deadline=anyio.current_time() + HANG_GUARD_SECONDS)
 
     async def receive() -> dict[str, Any]:
         await anyio.sleep_forever()
@@ -786,13 +796,15 @@ async def _open_stream(
         sent.append(message)
         if fake.chunks == after:
             change()
+        if not ends and fake.chunks >= WATCHED_CHUNKS:
+            guard.cancel()
 
     headers = [(b"host", b"localhost:9797"), (b"authorization", f"Bearer {harness.token}".encode())]
     scope = {"type": "http", "method": "GET", "path": "/mcp", "headers": headers}
-    with anyio.move_on_after(2) as timer:
+    with guard:
         await harness.app(scope, receive, send)
     if ends:
-        assert not timer.cancelled_caught, "the stream was not ended"
+        assert not guard.cancelled_caught, "the stream was not ended"
         assert fake.chunks == after + 1, "the handler went on after the stream ended"
     return sent
 

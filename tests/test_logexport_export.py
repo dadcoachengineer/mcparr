@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import select
 import socket
 import ssl
 import threading
@@ -188,6 +189,10 @@ async def test_a_restart_neither_loses_nor_repeats(db: Database) -> None:
             await until(lambda: db.export_cursors("collector") != {})
             add(db, "one", "two")
             await until(lambda: len(collected.lines()) == 2)
+            # The place is saved after the send. A restart before it is saved sends the batch
+            # again (documented for a process stopped between the two), so wait for it: the
+            # promise is for a restart that comes after the export has settled.
+            await until(lambda: db.export_cursors("collector").get("app") == 2)
             running.scope.cancel()
         # Written while no server runs, by a stdio process.
         add(Database(db.path), "three", process="stdio-7")
@@ -461,12 +466,19 @@ async def test_a_collector_that_closes_after_every_batch_backs_off(db: Database)
     port = listener.extra(anyio.abc.SocketAttribute.local_port)  # noqa: S610
     async with listener, anyio.create_task_group() as group:
         group.start_soon(listener.serve, one_batch)
-        running = await start(group, db, [dest(port)], health)
-        await until(lambda: db.export_cursors("collector") != {})
-        for n in range(30):
-            add(db, f"record {n}")
-            await anyio.sleep(0.05)
-        running.scope.cancel()
+        async with anyio.create_task_group() as exporting:
+            running = await start(exporting, db, [dest(port)], health)
+            await until(lambda: db.export_cursors("collector") != {})
+            for n in range(30):
+                add(db, f"record {n}")
+                await anyio.sleep(0.05)
+            running.scope.cancel()
+        # The exporter has stopped, so no connection is on its way. Stop the listener only when it
+        # holds none that it has not yet taken: asyncio's accept does not check that its future is
+        # still open, so cancelling it in the turn that a connection reaches it raises
+        # InvalidStateError out of the loop, and this collector connects again every backoff.
+        raw = listener.listeners[0].extra(anyio.abc.SocketAttribute.raw_socket)  # noqa: S610
+        await until(lambda: not select.select([raw], [], [], 0)[0])
         group.cancel_scope.cancel()
     # Backoff doubles from 0.05 s instead of starting over after each batch.
     assert connections <= 8

@@ -5,6 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Docker lists come in one order (#402):** `docker_containers` gives each container's ports by
+  container port, protocol, then published port, and `docker_container` gives its mounts by
+  destination, type, then access. Docker doesn't keep the order of either list between calls. The
+  sort comes before the cut to 50, so the same 50 are shown each time, however many Docker lists. A container's name is its own name, not a link's alias
+  (`/web/db`), whichever comes first. Networks, containers and health checks were already in a
+  fixed order, and log lines keep theirs.
 - **autobrr masks on the shared masker (#333, #311, #336):** the values of an IRC network (server,
   nick, NickServ account, proxy, passwords, invite words) are declared to it. A network of 1,000
   values and an error of 1 MB took 12 s to read and takes under 0.8 s (measured on one machine),
@@ -226,6 +232,12 @@ heading to the next, as the notes of that version's GitHub Release.
   form, one for texts with line breaks and a switch for each service, all off, so no other
   output changes
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
+- **A dialog's buttons wrap on a narrow screen (#385):** on a screen 320 pixels wide, the buttons at
+  the foot of an instance's dialog ran past its edge and Save was cut off (the dialog ended at 304
+  pixels, Save at 344). The footer now wraps, so no button passes the dialog's edge at 320 pixels
+  in the instance and log destination dialogs, with their delete and discard questions. Where the
+  buttons already fit on one line nothing moves (measured at 600, 768 and 1280 pixels); at 390 and
+  414 pixels the footers that did not fit, as the delete and discard questions, now wrap too.
 
 ## 0.4.4
 
