@@ -90,6 +90,8 @@ TOOL_HEALTH_PREFIX: Final = "tool:"
 SHORT_CREDENTIAL_HEALTH_PREFIX: Final = "short-credential:"
 # Kept apart from the instance's own, as a Test may name an instance that is not saved (#281).
 SHORT_UNSAVED_HEALTH_PREFIX: Final = "short-unsaved-credential:"
+# The health message that numbered markers have stopped (#333).
+NUMBERING_HEALTH_KEY: Final = "numbered-markers"
 # A held value shorter than this, such as a 4-digit PIN, masks every whole word equal to it, a
 # year say (#134).
 SHORT_CREDENTIAL_BELOW: Final = 5
@@ -1010,18 +1012,30 @@ class McpService:
         the table of numbered markers forgets each value that a credential now equals (#333)."""
         held = self._held
         hold_for_process(held)
-        if not self._numbering_off:
-            # If the table cannot be cleaned, it may still hold a value that a credential equals
-            # now, and no number is written again until the process is restarted.
-            marker_guard.attempt(
-                "forgetting held values", self._forget_held, self._stop_numbering, held
-            )
+        # If the table cannot be cleaned it may hold a value that a credential equals now, so no
+        # number is written until a later reload cleans a table of its own (see _renew_numbering).
+        marker_guard.attempt_apart(
+            "forgetting held values", self._renew_numbering, self._stop_numbering, held
+        )
 
-    def _forget_held(self, held: HeldSecrets) -> None:
+    def _renew_numbering(self, held: HeldSecrets) -> None:
+        if self._numbering_off:
+            # An earlier reload failed: try again with a new table, whose numbers begin again.
+            self.markers = markers.Table()
         self.markers.drop_equal(markers.credentials_of(held))
+        if self._numbering_off:
+            self._numbering_off = False
+            self._health.clear(NUMBERING_HEALTH_KEY)
 
     def _stop_numbering(self) -> None:
         self._numbering_off = True
+        self._health.set(
+            NUMBERING_HEALTH_KEY,
+            Severity.WARNING,
+            "numbered markers have stopped: MCParr could not clear its table of numbers after "
+            "a change of credentials, so results over HTTP read [REDACTED-IP] and the like "
+            "without numbers. The next reload tries again; a restart brings them back",
+        )
 
     def hold_tested(self, instance: str, values: Iterable[str]) -> None:
         """Hold the values the interface's Test uses for ``instance``, saved or not, after the
@@ -1123,6 +1137,12 @@ class McpService:
                     result, outcome, result_bytes = await self._run(spec, arguments, used, policy)
                 if numbered is not None:
                     result, result_bytes = _numbered(numbered, result, result_bytes)
+                elif isinstance(ctx.request, HTTPConnection):
+                    # A call over HTTP without numbers (off, or failed to start): text from
+                    # outside that is written like a numbered marker still reads as text, as a
+                    # client that has seen numbers would take it for ours. Over stdio no number
+                    # was ever given, so nothing there can be taken for one.
+                    result, result_bytes = _unnumbered(result, result_bytes)
             return result
         except anyio.get_cancelled_exc_class():
             outcome = "cancelled"

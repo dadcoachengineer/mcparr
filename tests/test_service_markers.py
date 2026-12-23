@@ -274,8 +274,8 @@ async def test_a_failure_of_the_numbering_returns_the_markers_without_numbers(
     assert not result.is_error
     everything = json.dumps(result.structured_content) + ms.text_of(result)
     assert markers.SENTINEL.search(everything) is None
-    # As over stdio: text a service wrote is left as it is where there are no numbers.
-    assert "<<untrusted:fakenum.item>>[REDACTED-IP] and [REDACTED-IP-4]<</>>" in everything
+    # Over HTTP, text a service wrote like a numbered marker reads as text, with numbers or not.
+    assert "<<untrusted:fakenum.item>>[REDACTED-IP] and (REDACTED-IP-4)<</>>" in everything
     assert "numbering failed in numbering a result" in caplog.text
 
 
