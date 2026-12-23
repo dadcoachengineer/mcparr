@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 
+import anyio
 import httpx
 import pytest
 
@@ -188,6 +189,54 @@ async def test_a_login_with_no_session_where_one_is_required_is_an_error() -> No
     with pytest.raises(ServiceError, match="unexpected login answer"):
         await client.send("status")
     await client.aclose()
+
+
+@pytest.mark.parametrize("failure", ["no answer in time", "read timeout", "too large"])
+async def test_a_login_with_no_answer_to_read_blocks_the_next_for_the_backoff(
+    failure: str,
+) -> None:
+    clock = Clock()
+    cache = SessionCache(clock=clock)
+    sent: list[str] = []
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.path)
+        if failure == "no answer in time":
+            await anyio.sleep_forever()
+        if failure == "read timeout":
+            raise httpx.ReadTimeout("timed out", request=request)
+        return httpx.Response(200, content=b"x" * 2_000)
+
+    def client() -> ServiceClient:
+        gate = LoginGate(
+            form=FORM,
+            credentials=CREDENTIALS,
+            is_rejected=lambda: False,
+            record_rejection=lambda: None,
+            sessions=cache,
+            session_key="digest",
+        )
+        return ServiceClient(
+            "main",
+            BASE,
+            REQUESTS,
+            transport=httpx.MockTransport(handle),
+            timeout=0.05,
+            deadline=0.1,
+            max_response_bytes=1_000,
+            login=gate,
+        )
+
+    first = client()
+    with pytest.raises(ServiceError) as raised:
+        await first.send("status")
+    assert not isinstance(raised.value, LoginPaused)
+    await first.aclose()
+    second = client()
+    with pytest.raises(LoginPaused):
+        await second.send("status")
+    await second.aclose()
+    assert sent == ["/login"]
 
 
 @pytest.mark.parametrize("status", [429, 500, 403])
