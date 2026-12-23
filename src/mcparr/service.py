@@ -50,7 +50,7 @@ from mcparr.logins import LoginLocks, login_gate
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import USER_NAME_PARTS, Runtime, UnsavedValues
-from mcparr.safety.fence import _cut, clean_text, one_line
+from mcparr.safety.fence import clean_text, one_line
 from mcparr.safety.masker import MARKERS, _as_much_as_redact, mask_text
 from mcparr.safety.redact import (
     REDACTED,
@@ -60,8 +60,11 @@ from mcparr.safety.redact import (
     hold_for_process,
     holding,
     holds_held,
+    last_step,
+    last_step_within,
     redact,
     redact_within,
+    unstepped,
 )
 from mcparr.tools.find import STACK_FIND
 from mcparr.tools.memory import DatabaseMemory
@@ -381,7 +384,7 @@ class _Context:
         )
 
 
-def _masked(text: str, *, lines: bool, max_length: int | None = None) -> str:
+def _masked(text: str, *, lines: bool, max_length: int | None = None, clean: bool = False) -> str:
     """``text`` with the values held for the current call (see :func:`holding`) and every secret
     shape masked, as :func:`mcparr.safety.masker.mask_text` does it: the one place this module
     calls the masker. ``lines`` keeps its line breaks. The marker alone where the whole text is
@@ -390,25 +393,46 @@ def _masked(text: str, *, lines: bool, max_length: int | None = None) -> str:
     Where the text holds a held value, what main gave for it stays hidden too: main removed the
     held values first and ran the redactor on what was left, and a shape can end where that text
     ended it and not where the marked one does (``user@[2001:db8::15]%40<hex>``). That is run
-    once more, and the masker never shows what it hides (see :func:`_as_much_as_redact`)."""
+    once more, and the masker never shows what it hides (see :func:`_as_much_as_redact`).
+
+    Every pick, and the cut, are made without the last step (#379): the two answers that are
+    compared (the masker's and main's) are made without it, the cut falls where it falls on the
+    answer picked, and the step is laid over what is left (``last_step_within``), so what is shown
+    is always a part of what the text shows without the step. With ``clean`` the answer is cleaned
+    as the fence cleans it before the cut."""
+    with unstepped():
+        answer = _masked_whole(text, lines)
+        if answer is not None and clean:
+            answer = clean_text(answer)
+    if answer is None:
+        return REDACTED
+    if max_length is None:
+        return last_step(answer)
+    return last_step_within(answer, max_length, MARKERS)[0]
+
+
+def _masked_whole(text: str, lines: bool) -> str | None:
+    """:func:`_masked` without the cut and the last step."""
     masked = mask_text(text, lines=lines)
     held = current_held()
     if masked is not None and held is not None and holds_held(text):
         masked = _as_much_as_redact(
             text if lines else one_line(text), masked, (_before(held, text, lines),)
         )
-    if masked is None:
-        return REDACTED
-    if max_length is not None and len(masked) > max_length:
-        return masked[: _cut(masked, max_length, MARKERS)]
     return masked
+
+
+def _redact_unstepped(text: str) -> str:
+    with unstepped():
+        return redact(text)
 
 
 def _before(held: HeldSecrets, text: str, lines: bool) -> str:
     """What the redactor gave for ``text`` after ``held``'s values were removed from it, as it
-    did before the masker: with no value held, cleaned first unless ``lines``."""
+    did before the masker: with no value held, cleaned first unless ``lines``. Without the last
+    step: it is one of the two answers :func:`_as_much_as_redact` compares."""
     scrubbed = held.scrub(text, note=False)
-    return contextvars.Context().run(redact, scrubbed if lines else clean_text(scrubbed))
+    return contextvars.Context().run(_redact_unstepped, scrubbed if lines else clean_text(scrubbed))
 
 
 # The text MCParr writes down (a label, an Activity entry) and the text it sends back to the
@@ -418,27 +442,33 @@ def _before(held: HeldSecrets, text: str, lines: bool) -> str:
 # masked once and used for both, and a text that goes to both is masked twice.
 
 
-def _for_record(text: str, *, lines: bool = False, max_length: int | None = None) -> str:
+def _for_record(
+    text: str, *, lines: bool = False, max_length: int | None = None, clean: bool = False
+) -> str:
     """``text`` as MCParr's own records keep it: every kind of value masked, always (see
     :func:`_masked`)."""
-    return _masked(text, lines=lines, max_length=max_length)
+    return _masked(text, lines=lines, max_length=max_length, clean=clean)
 
 
-def _for_assistant(text: str, *, lines: bool = False, max_length: int | None = None) -> str:
+def _for_assistant(
+    text: str, *, lines: bool = False, max_length: int | None = None, clean: bool = False
+) -> str:
     """``text`` as the assistant reads it in a tool's error (see :func:`_masked`)."""
-    return _masked(text, lines=lines, max_length=max_length)
+    return _masked(text, lines=lines, max_length=max_length, clean=clean)
 
 
 def _label(value: object, mask: Callable[..., str] | None = None) -> str:
     """A short, clean, masked single-line label from client-supplied text: the text masked as
     the client wrote it, with the values the call holds (``mask`` is :func:`_for_record` for a
     record and :func:`_for_assistant` in an error), then cleaned as the fence cleans, and cut to
-    :data:`MAX_LABEL_LENGTH` never through a marker. The whole text is read, as everywhere else:
-    a long name costs the client that sent it, in proportion to its length."""
+    :data:`MAX_LABEL_LENGTH` never through a marker, where the cut falls without the last step.
+    The whole text is read, as everywhere else: a long name costs the client that sent it, in
+    proportion to its length."""
     if not isinstance(value, str) or not value:
         return ""
-    cleaned = clean_text((mask or _for_record)(value, lines=False))
-    return cleaned[: _cut(cleaned, MAX_LABEL_LENGTH, MARKERS)].strip()
+    return (mask or _for_record)(
+        value, lines=False, max_length=MAX_LABEL_LENGTH, clean=True
+    ).strip()
 
 
 def _held_label(held: HeldSecrets, value: object, mask: Callable[..., str] | None = None) -> str:

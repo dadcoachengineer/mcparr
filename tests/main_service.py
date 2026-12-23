@@ -1,7 +1,7 @@
 """What ``mcparr.service`` did before error results, labels and Activity moved to the shared
-masker (#333, step 3, PR 5): its functions as main (edff057) wrote them, kept to compare with.
+masker (#333, step 3, PR 5): its functions as main (2f77ffa) wrote them, kept to compare with.
 
-``tests/safety/data/service_main_edff057.json`` holds what they returned for the corpus, and the
+``tests/safety/data/service_main_2f77ffa.json`` holds what they returned for the corpus, and the
 tests check that these give the same, so that what the new code is compared with is main's own
 code. Each has a form with no cut, which shows what main's cut left out; and ``held.as_before``
 gives them the values 0.4.1 held, for the bound the move replaced (#134).

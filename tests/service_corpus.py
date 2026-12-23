@@ -39,8 +39,8 @@ from mcparr import service
 from mcparr.safety.redact import HeldSecrets
 
 HERE = Path(__file__).parent
-SNAPSHOT = HERE / "safety" / "data" / "service_main_edff057.json"
-COMMIT = "edff057"
+SNAPSHOT = HERE / "safety" / "data" / "service_main_2f77ffa.json"
+COMMIT = "2f77ffa"
 
 KEY = "fake-apikey-0000-AbC123"
 PASSWORD = "fake-pass-1111"

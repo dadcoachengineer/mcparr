@@ -37,8 +37,9 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from mcparr import service
 from mcparr.kinds import KINDS
 from mcparr.safety import masker
+from mcparr.safety.fence import clean_text
 from mcparr.safety.masker import MARKERS
-from mcparr.safety.redact import REDACTED, HeldSecrets, holding, shows_other
+from mcparr.safety.redact import REDACTED, HeldSecrets, holding, redact, shows_other
 from safety.test_masker import SEEDS, encoded
 
 SNAPSHOT = json.loads(service_corpus.SNAPSHOT.read_text(encoding="utf-8"))
@@ -642,3 +643,69 @@ def test_a_held_value_in_nfd_references_after_invisible_characters_shows_nothing
         label = service._held_label(held, text)
         assert "pass" not in label, (padding, label)
         assert "&#" not in label, (padding, label)
+
+
+_STEP_ROWS = (
+    "x fake-apikey-0000-AbC123 user:hunter2x!tail@192.0.2.1 end",
+    "password=a&b then Tr0ub4dor&3x",
+    "key fake-apikey-0000-AbC123 user:hunter2x@localhost app:hunter2x@postgres:5432",
+)
+
+
+@pytest.mark.parametrize("text", _STEP_ROWS)
+def test_the_bound_is_made_without_the_last_step_and_the_step_goes_over_its_answer(
+    text: str,
+) -> None:
+    """#379: a text with a held value and a shape the last step widens is masked as main masks
+    it, the step included, in an error and in a label, and a cut (Activity) is of the stepped
+    answer, so no cut leaves the front of a password that the step hides."""
+    held = HeldSecrets(["fake-apikey-0000-AbC123", "Tr0ub4dor&3x"])
+    with holding(held):
+        assert service._masked(text, lines=True) == main_service.error_text(held, text)
+        for limit in range(1, len(text)):
+            cut = service._masked(text, lines=True, max_length=limit)
+            assert "hunter2x" not in cut, (limit, cut)
+            assert "a&b" not in cut, (limit, cut)
+
+
+_CUT_HELD = ["hunter2x", "S3cr3t", "Tr0ub4dor", "&knwP", "knwP", "a&b!c"]
+
+
+@pytest.mark.parametrize("held_on", [False, True])
+def test_a_cut_after_the_step_shows_nothing_main_hides(held_on: bool) -> None:
+    """#379: a long login first, then words, then a piece a pick masks, around the cut of a label
+    (64) and of Activity (2,000). The masker's picks are made on the whole text and the step
+    comes before the cut, so what the cut reaches is what the redactor's answer to the whole
+    text hides too: nothing shown that it hides, and no held value more often."""
+    from safety import oracle_kinds  # the cut texts of the last step's own tests
+
+    held = HeldSecrets(_CUT_HELD) if held_on else HeldSecrets([])
+    for text in oracle_kinds.cut_texts(7, 150):
+        whole = redact(clean_text(held.scrub(text)))
+        for limit in (64, 300, 2000):
+            with holding(held):
+                new = service._masked(text, lines=False, max_length=limit)
+            assert not shows_other(new, whole), (limit, text, new, whole)
+            for value in _CUT_HELD:
+                assert new.count(value) <= whole.count(value), (limit, text, new)
+
+
+@pytest.mark.parametrize("lines", [False, True])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "irc.example.net:hun$ter@2001:db8::1",
+        "password=Tr0ub4dor&b irc.example.net:hun$ter@2001:db8::1",
+    ],
+)
+def test_the_bound_of_main_is_made_with_no_last_step(text: str, lines: bool) -> None:
+    """#379: ``_before`` is the answer main's order gives, which the picks compare with: made with
+    the step on, it hides more than main's picks did, and the whole text goes (``[REDACTED]`` and
+    nothing else) where main, and this, give the login its marker."""
+    from safety import oracle_kinds
+
+    held = HeldSecrets(oracle_kinds.HELD, user_names=["jsmith"])
+    with holding(held):
+        shown = service._masked(text, lines=lines)
+    assert shown == main_service.error_text(held, text)
+    assert shown.endswith("[REDACTED]:[REDACTED-EMAIL]")
