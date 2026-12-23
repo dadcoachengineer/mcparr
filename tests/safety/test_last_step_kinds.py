@@ -14,11 +14,13 @@ All values are fake; addresses are documentation ones.
 
 from __future__ import annotations
 
+import html
 import re
 from contextlib import nullcontext
 
 import pytest
 
+from mcparr import service
 from mcparr.kinds import autobrr, common, tdarr
 from mcparr.safety import redact as redactor
 from mcparr.safety.redact import HeldSecrets, holding
@@ -253,10 +255,54 @@ def test_the_older_error_autobrr_gives_where_the_new_one_shows_more_has_the_step
         # In a fence: read as it was before the fence, the notice of a cut kept, then escaped.
         ("password=[REDACTED]&amp;cd…[truncated]", "password=[REDACTED]…[truncated]"),
         ("password=[REDACTED]&amp;amp;x &lt;b&gt;", "password=[REDACTED]&amp;amp;x &lt;b&gt;"),
-        ("a &amp;lt; b user:p!x@localhost", "a &amp;lt; b user:[REDACTED-EMAIL]"),
+        ("a &amp;lt; b user:p!wxyz@localhost", "a &amp;lt; b user:[REDACTED-EMAIL]"),
         ("nothing to hide &amp; no cut", "nothing to hide &amp; no cut"),
+        # A marker that the cut split is read as the whole one.
+        ("user:hun![REDACTED-E…[truncated]", "user:…[truncated]"),
+        ("user:hunter!2x![RED…[truncated]", "user:…[truncated]"),
+        ("user:hunter!2xyz![REDACTED…[truncated]", "user:[REDACTED-EMAIL]…[truncated]"),
+        ("the end [REDACTED-I…[truncated]", "the end [REDACTED-I…[truncated]"),
+        ("user:[REDACTED]!tail@[REDAC…[truncated]", "user:[REDACTED-EMAIL]…[truncated]"),
+        ("password=[REDACTED]&hun!ter[REDA…[truncated]", "password=[REDACTED]…[truncated]"),
+        ("user:hunter!2xyz@localhost [RED…[truncated]", "user:[REDACTED-EMAIL] [RED…[truncated]"),
+        ("a list [READ…[truncated]", "a list [READ…[truncated]"),
+        # No longer than it was, as that may be its limit, and no marker split by the cut.
+        ("a:b@x:1", "a:…[truncated]"),
+        ("a:b@x:1 c:d@y:2 " + "z" * 14, "a:[REDACTED-EMAIL]:1 c:…[truncated]"),
+        (
+            "a:b@x:1 " + "z" * 30 + "…[truncated]",
+            "a:[REDACTED-EMAIL]:1 " + "z" * 17 + "…[truncated]",
+        ),
     ],
 )
 def test_the_step_over_a_fenced_answer(answer: str, now: str) -> None:
     fenced = "<<untrusted:s.f>>{}<</>>"
     assert redactor._step_over(fenced.format(answer)) == fenced.format(now)
+
+
+@pytest.mark.parametrize("held", [[], ["a&b!c"]])
+def test_no_answer_goes_over_its_limit(held: list[str]) -> None:
+    """The finding of the sixth review of #379: a marker can be longer than what it hides."""
+    texts = ["a:b@x:1 " * 200, "u:p!@h.example.com " * 100, "password=a&b " * 150]
+    values = [text + end for text in texts for end in ("", "a%26b%21c")]
+    values += oracle_kinds.cut_texts(2, 20)
+    with holding(HeldSecrets(held)):
+        for value in values:
+            for limit in (100, 300, 500):
+                fenced = common.text("s", "f", value, max_length=limit)
+                assert len(html.unescape(common.unfenced(fenced))) <= limit + len("…[truncated]")
+            for error in autobrr._errors("error", [value]):
+                shown = html.unescape(common.unfenced(error))
+                assert len(shown) <= common.MESSAGE_LENGTH + len("…[truncated]")
+            assert len(service._held_label(HeldSecrets(held), value)) <= 64
+            assert len(service._activity_arguments(HeldSecrets(held), {"a": value})) <= 2_000
+
+
+def test_the_answer_is_made_again_with_the_step_where_that_shows_no_more() -> None:
+    # The cut of the answer splits this value, so the step over the answer as it stands could not
+    # tell it from a next parameter: made again, the value is hidden before the cut.
+    value = "x " * 140 + "password=ab&hun" + "y" * 60 + " z"
+    with holding(HeldSecrets(["a&b!c"])):
+        shown = common.text("s", "f", value, max_length=300)
+    assert shown is not None
+    assert "hun" not in shown

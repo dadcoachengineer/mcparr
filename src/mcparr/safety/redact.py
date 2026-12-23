@@ -79,6 +79,7 @@ from pydantic import BaseModel
 from mcparr.safety.fence import (
     MARKUP_ESCAPES,
     TRUNCATION_MARKER,
+    _cut,
     clean_text,
     strip_invisible,
     strip_invisible_map,
@@ -1739,21 +1740,44 @@ def stepped_answer[T](answer: T, again: Callable[[], T], shows: Callable[[T, T],
     return cast("T", _step_over(answer))
 
 
+_MARKERS: Final = (REDACTED, REDACTED_URL, REDACTED_EMAIL, REDACTED_IP, REDACTED_HOST)
 # A fence and the text in it (see mcparr.safety.fence.fence).
 _FENCED: Final = re.compile(r"(<<untrusted:[a-z0-9_.]+>>)(.*)(<</>>)", re.DOTALL)
+
+
+# The front of a marker that a cut split, at the end of a text.
+_MARKER_FRONT: Final = re.compile(r"\[RE[A-Z-]*\Z")
+
+
+def _step_within(text: str) -> str:
+    """The last step over ``text``, whose length may be its limit: no longer than it was, and cut
+    before a marker that the cut would split. A marker that is split already is read as each one
+    it can be, and the first that the step takes in counts."""
+    wholes = [text]
+    if (front := _MARKER_FRONT.search(text)) is not None:
+        marks = (REDACTED_EMAIL, *_MARKERS)
+        wholes += [text[: front.start()] + m for m in marks if m.startswith(front.group())]
+    for whole in wholes:
+        stepped = last_step(whole)
+        if stepped != whole:
+            return stepped[: _cut(stepped, len(text), _MARKERS)]
+    return text
 
 
 def _step_over(answer: object) -> object:
     """``answer`` with the last step over each text in it: a text by itself, the text in a fence as
     it was before the fence escaped it (``&amp;`` there is an ``&``), with the notice of a cut kept,
-    and each text of a list, a tuple or a model."""
+    and each text of a list, a tuple or a model. No text gets longer, as its length may be its
+    limit, and a marker can be longer than what it hides."""
     if isinstance(answer, str):
         if (fenced := _FENCED.fullmatch(answer)) is None:
-            return last_step(answer)
+            return _step_within(answer)
         start, inner, end = fenced.groups()
         body = inner.removesuffix(TRUNCATION_MARKER)
         text = body.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
-        return start + last_step(text).translate(MARKUP_ESCAPES) + inner[len(body) :] + end
+        shown = _step_within(text)
+        notice = inner[len(body) :] if shown == last_step(text) else TRUNCATION_MARKER
+        return start + shown.translate(MARKUP_ESCAPES) + notice + end
     if isinstance(answer, list):
         return [_step_over(each) for each in answer]
     if isinstance(answer, tuple):
