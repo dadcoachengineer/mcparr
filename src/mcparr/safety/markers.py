@@ -722,6 +722,13 @@ def _read_as_text(text: str, genuine: Callable[[str], str | None]) -> str:
     return "".join(out)
 
 
+def read_as_text(text: str) -> str:
+    """``text`` with each run written like a marker made to read as text: for a result over HTTP
+    that has no numbers (they are off, or failed), where a client that saw numbers would read
+    such a run as ours."""
+    return _read_as_text(text, lambda _: None)
+
+
 class Finisher:
     """Gives each sentinel of one call its number, in the order the strings are given to it, and
     makes outside text that is written like a marker read as text.
