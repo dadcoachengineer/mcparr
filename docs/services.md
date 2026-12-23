@@ -105,9 +105,9 @@ same result's text holds it (a torrent name that holds its tracker's host, a tit
 requester's name), in any case or written form. Where it shows the kind (the default for
 `tracker_name` and `display_name`) nothing is declared, and the result is what it was. A name the
 answer holds in no such field (an indexer named only in a health message) is not found, and is
-shown as any text is. A masked name is `[REDACTED]`, not numbered, so two masked names in one
-result read the same: the tools that list them (`prowlarr_indexers`, `prowlarr_history`) also give
-each indexer's `id`.
+shown as any text is. A masked tracker name reads `[REDACTED-TRACKER-1]` and a masked person's name
+`[REDACTED-NAME-1]` over HTTP, so two of them in one result can be told apart (stdio keeps
+`[REDACTED]`; the tools that list indexers also give each one's `id`).
 
 autobrr is on the masker. Each call declares the nicks (`irc_nick`) of the networks it reads and the
 indexer names (`tracker_name`) of the filters or releases, before it projects them. Each error is

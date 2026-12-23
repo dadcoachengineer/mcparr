@@ -42,6 +42,14 @@ heading to the next, as the notes of that version's GitHub Release.
   hid them. With values held, a line cut at 8 KiB loses the word the cut is in, and a first line
   of a stream that is also cut shows as one marker. A container, image, Compose or network name
   that is a held user name shows when the service's setting shows user names (#343).
+- **A page that says what a marker stands for, and numbers for tracker and person names (#333):**
+  the web interface has a Lookup page: paste `[REDACTED-IP-3]`, or a sentence that holds one, to see
+  the value, the services whose results held it, and when and by which tool the number was first
+  given and last seen. Only a signed-in person sees it (the MCP token opens nothing there). The
+  numbers stay in the server's memory, at most 4,096 values of a kind, and are lost at a restart.
+  A credential, or a value that has become one, is never kept or shown. A masked tracker name now
+  reads `[REDACTED-TRACKER-1]` and a masked person's name `[REDACTED-NAME-1]` over HTTP, with the
+  same rules as the other numbered markers.
 - **A service's results and errors follow its masking settings (#333):** `address`, `email` and
   `user_name` can be shown per service, and `file_path`, `tracker_name` (indexer names,
   tracker hosts) and `display_name` (Plex, Tautulli and Seerr users) masked, in `config.yaml`

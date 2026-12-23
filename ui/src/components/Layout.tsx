@@ -7,6 +7,7 @@ import {
   LogOut,
   Moon,
   Palette,
+  Search,
   ScrollText,
   Send,
   Server,
@@ -30,6 +31,7 @@ const TOP: readonly NavItem[] = [
   { route: "/activity", label: "Activity", icon: <History size={16} aria-hidden /> },
   { route: "/instances", label: "Instances", icon: <Boxes size={16} aria-hidden /> },
   { route: "/tools", label: "Tools", icon: <Wrench size={16} aria-hidden /> },
+  { route: "/lookup", label: "Lookup", icon: <Search size={16} aria-hidden /> },
 ];
 
 const SETTINGS: readonly NavItem[] = [

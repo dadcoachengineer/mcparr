@@ -6,6 +6,7 @@ export type Route =
   | "/activity"
   | "/instances"
   | "/tools"
+  | "/lookup"
   | "/settings/general"
   | "/settings/logging"
   | "/settings/masking"
@@ -17,6 +18,7 @@ const ROUTES: readonly Route[] = [
   "/activity",
   "/instances",
   "/tools",
+  "/lookup",
   "/settings/general",
   "/settings/logging",
   "/settings/masking",
@@ -26,7 +28,8 @@ const ROUTES: readonly Route[] = [
 ];
 
 function readRoute(): Route {
-  const path = window.location.hash.replace(/^#/, "");
+  // A route may carry a query (`#/lookup?m=[REDACTED-IP-3]`), which a page reads for itself.
+  const path = window.location.hash.replace(/^#/, "").split("?")[0] ?? "";
   return ROUTES.find((route) => route === path) ?? DEFAULT_ROUTE;
 }
 

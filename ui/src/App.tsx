@@ -16,6 +16,7 @@ import { LoginPage, SetupPage } from "./pages/Auth";
 import { ActivityPage } from "./pages/Activity";
 import { InstancesPage } from "./pages/Instances";
 import { LoggingSettingsPage } from "./pages/Logging";
+import { LookupPage } from "./pages/Lookup";
 import { MaskingSettingsPage } from "./pages/Masking";
 import { GeneralSettingsPage, UiSettingsPage } from "./pages/Settings";
 import { ToolsPage } from "./pages/Tools";
@@ -156,6 +157,8 @@ export function App(): ReactNode {
             <ActivityPage />
           ) : route === "/tools" ? (
             <ToolsPage />
+          ) : route === "/lookup" ? (
+            <LookupPage />
           ) : route === "/instances" ? (
             <InstancesPage />
           ) : route === "/system/logs" ? (

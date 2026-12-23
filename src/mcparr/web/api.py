@@ -25,7 +25,7 @@ import json
 import logging
 import platform
 import time
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -59,10 +59,12 @@ from mcparr.logexport.transport import EXPORT_ERRORS
 from mcparr.logins import LoginLocks
 from mcparr.masking_audit import MaskingLog
 from mcparr.masking_policy import KindMasking, capabilities, resolve
+from mcparr.safety.markers import Table
 from mcparr.safety.redact import holding_also, redact
 from mcparr.web import auth
 from mcparr.web import instances as inst
 from mcparr.web import logging_settings as logging_page
+from mcparr.web import lookup as lookup_page
 from mcparr.web import masking as masking_page
 from mcparr.web import settings as settings_page
 from mcparr.web import tools as tools_page
@@ -149,6 +151,11 @@ class WebState:
     login_locks: LoginLocks = field(default_factory=LoginLocks)
     # The MCP service's, so the values a Test sends stay held after it (#281).
     hold_tested: Callable[[str, Iterable[str]], None] = field(default=lambda _name, _values: None)
+    # The MCP service's table of numbered markers and its held credentials, which the Lookup page
+    # reads (#333, 4h). None where this process has no MCP service.
+    markers: Table | None = field(default=None, repr=False)
+    # Without it the page does not answer (fail closed): it must be given where the table is.
+    credentials: Callable[[], Collection[str]] | None = field(default=None, repr=False)
     # A refused login, setup or password check, once a minute each (#12): the throttle is
     # per client, and a client with many addresses could otherwise write a row per attempt.
     refusals: CoalescedLog = field(default_factory=lambda: CoalescedLog(_log, REFUSAL_LOG_SECONDS))
@@ -895,6 +902,36 @@ async def _masking_changes(request: Request, state: WebState) -> Response:
     )
 
 
+# --- Lookup (#333, 4h) ---------------------------------------------------------------------------
+
+
+async def _lookup_page(request: Request, state: WebState) -> Response:
+    return JSONResponse(lookup_page.page_view(state.markers))
+
+
+async def _lookup(request: Request, state: WebState) -> Response:
+    """What the markers in a question stand for. A POST, so that what a person pastes is in no
+    URL and so in no access log; it changes nothing. No refusal below repeats the question."""
+    body = await _json_object(request, required=frozenset({"text"}))
+    text = lookup_page.check(body)
+    if text is None:
+        raise _Refused(400, f"text must be a string of at most {lookup_page.MAX_TEXT} characters")
+    if state.markers is not None:
+        if state.credentials is None:
+            _log.error("the lookup page has no check against the credentials; it answers nothing")
+            raise _Refused(503, "the lookup is unavailable; see MCParr's log")
+        try:
+            held = state.credentials()
+        except Exception as error:  # noqa: BLE001 - nothing is shown that was not checked
+            _log.error(
+                "the lookup page could not read the held credentials: %s", type(error).__name__
+            )
+            raise _Refused(503, "the lookup is unavailable; see MCParr's log") from None
+    else:
+        held = ()
+    return JSONResponse(lookup_page.lookup_view(text, state.markers, held))
+
+
 async def _kinds(request: Request, state: WebState) -> Response:
     return JSONResponse({"kinds": inst.kind_views(state.kinds)})
 
@@ -1077,6 +1114,8 @@ def build_api(state: WebState, static_dir: Path = STATIC_DIR) -> ASGIApp:
             route("/settings/masking", _masking, ["GET"]),
             route("/settings/masking", _save_masking, ["PUT"]),
             route("/settings/masking/changes", _masking_changes, ["GET"]),
+            route("/lookup", _lookup_page, ["GET"]),
+            route("/lookup", _lookup, ["POST"]),
             route("/kinds", _kinds, ["GET"]),
             route("/instances", _instances, ["GET"]),
             route("/instances", _create_instance, ["POST"]),

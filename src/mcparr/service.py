@@ -23,7 +23,7 @@ import sqlite3
 import time
 import unicodedata
 import weakref
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
@@ -825,6 +825,11 @@ class McpService:
         hold_for_process(held)
         self.markers.drop_equal(markers.credentials_of(held))
 
+    def held_credentials(self) -> Collection[str]:
+        """The values the running configuration holds as a credential, for the lookup page's check
+        of what a number stands for (#333)."""
+        return markers.credentials_of(self._held)
+
     def hold_tested(self, instance: str, values: Iterable[str]) -> None:
         """Hold the values the interface's Test uses for ``instance``, saved or not, after the
         Test too (#281): those no instance has now, kept as :class:`UnsavedValues` says. One held
@@ -913,7 +918,7 @@ class McpService:
             # Numbered markers are for a result a client reads over HTTP: a stdio process has
             # numbers of its own, which no page of the server could look up (#333).
             with (
-                markers.numbering(self.markers)
+                markers.numbering(self.markers, tool)
                 if isinstance(ctx.request, HTTPConnection)
                 else contextlib.nullcontext()
             ) as numbered:

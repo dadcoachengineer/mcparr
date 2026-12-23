@@ -264,8 +264,9 @@ Each must be proven by a test.
   returned.
   Errors carry the service, instance and HTTP status, never the URL.
   **Numbered markers (#333).** In a result or an error sent over HTTP by a kind on the shared masker,
-  an address, host name, email or user name reads `[REDACTED-IP-1]`, `[REDACTED-HOST-1]`,
-  `[REDACTED-EMAIL-1]` or `[REDACTED-USER-1]`: one number for each value, the same in the structured
+  an address, host name, email, user name, tracker name or person's name reads `[REDACTED-IP-1]`,
+  `[REDACTED-HOST-1]`, `[REDACTED-EMAIL-1]`, `[REDACTED-USER-1]`, `[REDACTED-TRACKER-1]` or
+  `[REDACTED-NAME-1]`: one number for each value, the same in the structured
   data, the text and every call until MCParr restarts, and no way back to the value. A credential
   keeps `[REDACTED]`, also a user name that is held as one. At most 16 values of a kind are
   numbered in a call; a later one keeps the marker it has without numbers. Text from outside that is

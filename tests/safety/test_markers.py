@@ -26,7 +26,9 @@ from mcparr.safety.fence import fence, strip_invisible
 from mcparr.safety.masker import MARKERS, Category, Declared, Literal, mask
 from mcparr.safety.redact import HeldSecrets, holding
 
-ANY = re.compile(r"\[REDACTED(?:-(?:IP|EMAIL|HOST|USER)-[1-9][0-9]*|-IP|-EMAIL|-URL)?\]")
+ANY = re.compile(
+    r"\[REDACTED(?:-(?:IP|EMAIL|HOST|USER|TRACKER|NAME)-[1-9][0-9]*|-IP|-EMAIL|-URL)?\]"
+)
 
 
 def run(
@@ -275,7 +277,7 @@ def test_text_written_like_a_marker_reads_as_text(fake: str) -> None:
     assert markers.SENTINEL.search(strip_invisible(out)) is None
     assert out.startswith("before (")
     assert out.endswith(") after")
-    assert table.sizes() == {"IP": 0, "EMAIL": 0, "HOST": 0, "USER": 0}
+    assert table.sizes() == dict.fromkeys(markers.KINDS, 0)
 
 
 def test_a_genuine_marker_beside_a_fake_one_is_still_numbered() -> None:
@@ -446,7 +448,7 @@ def test_a_table_of_the_default_size_is_a_few_megabytes() -> None:
     used = tracemalloc.get_traced_memory()[0] - before
     tracemalloc.stop()
     assert all(size == markers.TABLE_CAP for size in table.sizes().values())
-    assert used < 8_000_000, used
+    assert used < 2_500_000 * len(markers.KINDS), used
 
 
 # --- normalizing, one function at a time --------------------------------------------------------
@@ -521,7 +523,7 @@ def test_a_cut_never_splits_a_marker_at_any_position_before_or_after_the_numbers
 def _whole_sentinels(out: str) -> bool:
     return all(
         markers.SENTINEL.match(out, m.start())
-        for m in re.finditer(r"\[REDACTED-(?:IP|EMAIL|HOST|USER)~", out)
+        for m in re.finditer(r"\[REDACTED-(?:IP|EMAIL|HOST|USER|TRACKER|NAME)~", out)
     )
 
 
@@ -768,3 +770,69 @@ def _unnumbered(done: str) -> str:
         lambda m: "[REDACTED]" if m.group(1) == "USER" else f"[REDACTED-{m.group(1)}]",
         done,
     )
+
+
+# --- a tracker's name and a person's name have numbers too ---------------------------------------
+
+NAMES = Declared(
+    (
+        Literal("Example Tracker", Category.TRACKER_NAME),
+        Literal("tracker.example.org", Category.TRACKER_NAME),
+        Literal("Pat Example", Category.DISPLAY_NAME),
+        Literal("Sam Example", Category.DISPLAY_NAME),
+    )
+)
+
+
+def test_a_tracker_name_and_a_person_name_are_numbered_by_value() -> None:
+    outs = run(
+        ["EXAMPLE TRACKER up", "tracker.example.org", "pat example", "Sam Example", "Pat Example"],
+        declared=NAMES,
+    )
+    assert numbers(outs) == [
+        ("TRACKER", 1),
+        ("TRACKER", 2),
+        ("NAME", 1),
+        ("NAME", 2),
+        ("NAME", 1),
+    ]
+    assert outs[0] == "[REDACTED-TRACKER-1] up"
+
+
+def test_the_kinds_of_names_keep_their_own_counters_and_a_credential_is_not_one() -> None:
+    both = Declared(
+        (
+            Literal("shared-name", Category.TRACKER_NAME),
+            Literal("shared-name", Category.CREDENTIAL),
+            Literal("Pat Example", Category.DISPLAY_NAME),
+        )
+    )
+    outs = run(["shared-name", "Pat Example"], declared=both)
+    assert outs == ["[REDACTED]", "[REDACTED-NAME-1]"]
+
+
+def test_a_name_is_dropped_from_the_table_when_it_becomes_a_credential() -> None:
+    table = markers.Table()
+    run(["Pat Example", "Example Tracker"], declared=NAMES, table=table)
+    assert table.drop_equal(["pat example", "EXAMPLE TRACKER"]) == 2
+    assert table.sizes()["NAME"] == table.sizes()["TRACKER"] == 0
+
+
+def test_the_cap_of_a_kind_of_name_is_16_and_the_rest_keep_the_plain_marker() -> None:
+    names = [f"Person {n}" for n in range(18)]
+    declared = Declared(tuple(Literal(n, Category.DISPLAY_NAME) for n in names))
+    outs = run(names, declared=declared)
+    assert [o for o in outs if o == "[REDACTED]"] == ["[REDACTED]", "[REDACTED]"]
+    assert outs[15] == "[REDACTED-NAME-16]"
+
+
+@pytest.mark.parametrize("text", ["", "a\nb", "has [REDACTED-IP] in it", "x" * 400, "tab\there"])
+def test_a_text_that_is_not_one_plain_name_is_not_stored(text: str) -> None:
+    assert markers.normalize_name(text) is None
+
+
+def test_a_name_is_not_numbered_where_a_cut_would_not_leave_room() -> None:
+    declared = Declared((Literal("Pat Example", Category.DISPLAY_NAME),))
+    out = text("svc", "f", "Pat Example", declared=declared, max_length=len("[REDACTED]"))
+    assert out is not None
+    assert "NAME" not in out
