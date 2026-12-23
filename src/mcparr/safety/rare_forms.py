@@ -135,12 +135,15 @@ _DOUBLE_HOST: Final = (
     r"|(?i:localhost)(?![A-Za-z0-9_-]|\.[A-Za-z0-9])"
     r"|(?=[0-9_-]{0,62}[A-Za-z])[A-Za-z0-9][A-Za-z0-9_-]{0,62}(?=:\d{1,5}(?![A-Za-z0-9])))"
 )
-_PASSWORD: Final = rf"(?:{_LOGIN_CHAR}|{_MARK}){{1,256}}"
+# An ``&`` is a part of the password here: a next parameter has a ``=``, at which this ends.
+_PASSWORD: Final = rf"(?:{_LOGIN_CHAR}|{_MARK}|&(?:amp;|#38;)?){{1,256}}"
 # Where autobrr's passes took ``2540example.com`` for a host, the text is ``%[REDACTED-HOST]``, and
 # where the pass for an address took ``2540::1`` for one, it is ``%[REDACTED-IP]``: read as the
 # same login only where the password holds a letter and a digit (``ab:90%`` is a percentage, as
 # redact._BEFORE_MARKED_HOST also leaves it).
-_MARKED_HOST: Final = rf"(?=[^\s%]*[A-Za-z])(?=[^\s%]*[0-9]){_PASSWORD}%\[REDACTED-(?:HOST|IP)\]"
+_MARKED_HOST: Final = (
+    rf"(?=[^\s%]{{0,256}}[A-Za-z])(?=[^\s%]{{0,256}}[0-9]){_PASSWORD}%\[REDACTED-(?:HOST|IP)\]"
+)
 _DOUBLE_ENCODED_LOGIN: Final = re.compile(
     rf"{_LOGIN_START}(?:{_PASSWORD}%2540{_DOUBLE_HOST}|{_MARKED_HOST})"
 )
