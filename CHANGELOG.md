@@ -5,6 +5,25 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Four rare forms of a credential are masked:** a password named in a sentence (`the password is
+  Tr0ub4dor&3xyz`), an AWS access key ID (`AKIA` and the other documented prefixes, then 16
+  capitals or digits, as a word of its own), a login whose `@` is written `%2540`, and a
+  qBittorrent cookie with an `&` after it (`QBT_SID_8080=abc123def&user=x`) showed their value.
+  Now each is `[REDACTED]` or `[REDACTED-EMAIL]`, in the same last step.
+  - The word after `password`, `passphrase`, `passcode` or `pwd` and `is`, `was`, `are`, `will
+    be`, `set to`, `reset to`, `changed to` or `updated to` (also `has been changed to`) is masked
+    when it has 8 to 128 characters, at least three of lower case, upper case, digit and other,
+    and a word with a letter and a digit or a symbol that is not last. "Password is required",
+    file names, release names, paths, URLs and addresses are as before. English only: other
+    languages have their own words and word order. A technical token of that shape (`Argon2id`,
+    `PostgreSQL16`) after one of those verbs is hidden too.
+  - A `[REDACTED]` inside a password's word counts as one character, and as long as a password has
+    to be. So the rest of the word goes too, if the whole then has the three kinds.
+  - A capital word of 20 characters with an AWS prefix is masked, whatever it is, and so is an
+    address with `%2540` after a colon (`mailto:support%2540example.com`). With the cookie goes
+    all that is glued to it, to a space, a comma or a semicolon. A login with `%2540` is also
+    masked where another pass made its host a marker.
+  ([#366](https://github.com/dadcoachengineer/mcparr/issues/366)).
 - **Errors, labels and Activity use the shared masker:** the error a tool returns, the tool,
   instance and client names Activity records, and a call's arguments in Activity are masked by the
   shared masker. A cut to 64 or 2,000 characters no longer splits a `[REDACTED]`. A held

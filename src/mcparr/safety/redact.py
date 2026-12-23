@@ -74,7 +74,7 @@ from contextvars import ContextVar
 from typing import Final
 from urllib.parse import quote, quote_plus
 
-from mcparr.safety import encoded
+from mcparr.safety import encoded, rare_forms
 from mcparr.safety.fence import (
     MARKUP_ESCAPES,
     _cut,
@@ -82,6 +82,7 @@ from mcparr.safety.fence import (
     strip_invisible,
     strip_invisible_map,
 )
+from mcparr.safety.rare_forms import replaced as _replaced
 
 REDACTED: Final = "[REDACTED]"
 REDACTED_URL: Final = "[REDACTED-URL]"
@@ -1786,19 +1787,6 @@ def _is_secret_name_before(text: str, pos: int) -> bool:
     return _NAME_FULL.fullmatch(text, start, end) is not None
 
 
-def _replaced(text: str, at: int, edits: Iterable[tuple[int, int, str]]) -> tuple[str, int]:
-    """``text`` with each edit (a run of it and what stands for it, in order), and where ``at`` is
-    then: after the new text, where it was inside a run."""
-    parts: list[str] = []
-    done, moved = 0, at
-    for start, end, new in edits:
-        parts += [text[done:start], new]
-        done = end
-        if start < at:
-            moved += len(new) - (min(end, at) - start)
-    return "".join(parts) + text[done:] if parts else text, moved
-
-
 def _widened(text: str) -> Iterator[tuple[int, int, str]]:
     """Where a secret's marker, or the place of a value of nothing, that an ``&`` follows, takes
     in what the value goes on with (see ``_NEXT_PARAMETER``)."""
@@ -1822,7 +1810,7 @@ def _last_step(text: str) -> str:
     """``text`` with the last step: where a secret's value goes on after an ``&`` the marker
     stops at, the marker takes it in; and a password before the marker for an address, or before
     ``localhost`` or one word with a port, is in the marker. A notice of a cut at the end is
-    never taken in."""
+    never taken in. Then the four rare forms of ``rare_forms`` (#366)."""
     return _stepped(text, len(text))[0]
 
 
@@ -1837,6 +1825,7 @@ def _stepped(text: str, at: int) -> tuple[str, int]:
     if "@" in body or "%40" in body or "%[REDACTED-HOST]" in body:
         for pattern in (_BEFORE_HOST, _BEFORE_MARKED_HOST, _BEFORE_WORD_HOST):
             body, at = _replaced(body, at, _logins(pattern, body))
+    body, at = rare_forms.apply(body, at)
     return body + notice, at
 
 

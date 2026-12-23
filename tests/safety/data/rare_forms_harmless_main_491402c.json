@@ -1,0 +1,3250 @@
+[
+[
+"Password is required.",
+"Password is required."
+],
+[
+"Password is wrong.",
+"Password is wrong."
+],
+[
+"Password is too short",
+"Password is too short"
+],
+[
+"Password is mandatory",
+"Password is mandatory"
+],
+[
+"Password is Case-Sensitive",
+"Password is Case-Sensitive"
+],
+[
+"Password is not set",
+"Password is not set"
+],
+[
+"Password is UNSET",
+"Password is UNSET"
+],
+[
+"Password is none",
+"Password is none"
+],
+[
+"Password is masked",
+"Password is masked"
+],
+[
+"Password is in config.xml",
+"Password is in config.xml"
+],
+[
+"Password is read from /config/auth.json",
+"Password is read from /config/auth.json"
+],
+[
+"Password is Not-Applicable",
+"Password is Not-Applicable"
+],
+[
+"Password is empty-string",
+"Password is empty-string"
+],
+[
+"Password is same_as_username",
+"Password is same_as_username"
+],
+[
+"Password is ABCDEFGH12345678",
+"Password is ABCDEFGH12345678"
+],
+[
+"Password is 0123456789abcdef",
+"Password is 0123456789abcdef"
+],
+[
+"Password is (none)",
+"Password is (none)"
+],
+[
+"Password is xxxxxxxxxxxx",
+"Password is xxxxxxxxxxxx"
+],
+[
+"Password was not set",
+"Password was not set"
+],
+[
+"Password was NOT_SET",
+"Password was NOT_SET"
+],
+[
+"Password was locked",
+"Password was locked"
+],
+[
+"Password was empty-string",
+"Password was empty-string"
+],
+[
+"Password was Show.Name.S01E02.1080p.WEB-DL.x264-GRP.mkv",
+"Password was Show.Name.S01E02.1080p.WEB-DL.x264-GRP.mkv"
+],
+[
+"Password was /etc/app/secret.txt",
+"Password was /etc/app/secret.txt"
+],
+[
+"Password was ABCDEFGH12345678",
+"Password was ABCDEFGH12345678"
+],
+[
+"Password was [REDACTED]",
+"Password was [REDACTED]"
+],
+[
+"Password are empty",
+"Password are empty"
+],
+[
+"Password are case-sensitive.",
+"Password are case-sensitive."
+],
+[
+"Password are Case-Sensitive",
+"Password are Case-Sensitive"
+],
+[
+"Password are unchanged",
+"Password are unchanged"
+],
+[
+"Password are UNSET",
+"Password are UNSET"
+],
+[
+"Password are Min.8-chars",
+"Password are Min.8-chars"
+],
+[
+"Password are expired",
+"Password are expired"
+],
+[
+"Password are user@example.com",
+"Password are [REDACTED-EMAIL]"
+],
+[
+"Password are NullReferenceException",
+"Password are NullReferenceException"
+],
+[
+"Password are Config.Auth.Min8Chars",
+"Password are Config.Auth.Min8Chars"
+],
+[
+"Password are 0123456789abcdef",
+"Password are 0123456789abcdef"
+],
+[
+"Password are PASSWORD123",
+"Password are PASSWORD123"
+],
+[
+"Password will be unchanged",
+"Password will be unchanged"
+],
+[
+"Password will be Invalid?",
+"Password will be Invalid?"
+],
+[
+"Password will be in config.xml",
+"Password will be in config.xml"
+],
+[
+"Password will be Optional",
+"Password will be Optional"
+],
+[
+"Password will be report-2024.pdf",
+"Password will be report-2024.pdf"
+],
+[
+"Password will be C:\\ProgramData\\app\\pw.txt",
+"Password will be C:\\ProgramData\\app\\pw.txt"
+],
+[
+"Password will be https://example.com/reset?t=Ab3dEf9h",
+"Password will be https://example.com/reset?t=Ab3dEf9h"
+],
+[
+"Password will be 0123456789abcdef",
+"Password will be 0123456789abcdef"
+],
+[
+"Password will be AAAAAAAA",
+"Password will be AAAAAAAA"
+],
+[
+"Password will be xxxxxxxxxxxx",
+"Password will be xxxxxxxxxxxx"
+],
+[
+"Password set to required.",
+"Password set to required."
+],
+[
+"Password set to empty",
+"Password set to empty"
+],
+[
+"Password set to none",
+"Password set to none"
+],
+[
+"Password set to read from /config/auth.json",
+"Password set to read from /config/auth.json"
+],
+[
+"Password set to unknown",
+"Password set to unknown"
+],
+[
+"Password set to expired",
+"Password set to expired"
+],
+[
+"Password set to empty-string",
+"Password set to empty-string"
+],
+[
+"Password set to same_as_username",
+"Password set to same_as_username"
+],
+[
+"Password set to config.production.yml",
+"Password set to config.production.yml"
+],
+[
+"Password set to Movie.Title.2021.2160p.BluRay.REMUX-GRP",
+"Password set to Movie.Title.2021.2160p.BluRay.REMUX-GRP"
+],
+[
+"Password set to /etc/app/secret.txt",
+"Password set to /etc/app/secret.txt"
+],
+[
+"Password set to 12345678",
+"Password set to 12345678"
+],
+[
+"Password set to AAAAAAAA",
+"Password set to AAAAAAAA"
+],
+[
+"Password set to Abcdefgh",
+"Password set to Abcdefgh"
+],
+[
+"Password set to PASSWORD123",
+"Password set to PASSWORD123"
+],
+[
+"Password set to x-x-x-x-x-x-x-x",
+"Password set to x-x-x-x-x-x-x-x"
+],
+[
+"Password set to xxxxxxxxxxxx",
+"Password set to xxxxxxxxxxxx"
+],
+[
+"Password changed to incorrect",
+"Password changed to incorrect"
+],
+[
+"Password changed to empty",
+"Password changed to empty"
+],
+[
+"Password changed to too weak",
+"Password changed to too weak"
+],
+[
+"Password changed to Invalid?",
+"Password changed to Invalid?"
+],
+[
+"Password changed to in config.xml",
+"Password changed to in config.xml"
+],
+[
+"Password changed to read from /config/auth.json",
+"Password changed to read from /config/auth.json"
+],
+[
+"Password changed to Optional",
+"Password changed to Optional"
+],
+[
+"Password changed to report-2024.pdf",
+"Password changed to report-2024.pdf"
+],
+[
+"Password changed to Movie.Title.2021.2160p.BluRay.REMUX-GRP",
+"Password changed to Movie.Title.2021.2160p.BluRay.REMUX-GRP"
+],
+[
+"Password changed to C:\\ProgramData\\app\\pw.txt",
+"Password changed to C:\\ProgramData\\app\\pw.txt"
+],
+[
+"Password changed to user@example.com",
+"Password changed to [REDACTED-EMAIL]"
+],
+[
+"Password changed to aaaaaaaa",
+"Password changed to aaaaaaaa"
+],
+[
+"Password changed to [hidden]",
+"Password changed to [hidden]"
+],
+[
+"Password reset to incorrect",
+"Password reset to incorrect"
+],
+[
+"Password reset to mandatory",
+"Password reset to mandatory"
+],
+[
+"Password reset to <hidden>",
+"Password reset to <hidden>"
+],
+[
+"Password reset to in config.xml",
+"Password reset to in config.xml"
+],
+[
+"Password reset to read from /config/auth.json",
+"Password reset to read from /config/auth.json"
+],
+[
+"Password reset to Show.Name.S01E02.1080p.WEB-DL.x264-GRP.mkv",
+"Password reset to Show.Name.S01E02.1080p.WEB-DL.x264-GRP.mkv"
+],
+[
+"Password reset to Movie.Title.2021.2160p.BluRay.REMUX-GRP",
+"Password reset to Movie.Title.2021.2160p.BluRay.REMUX-GRP"
+],
+[
+"Password reset to /etc/app/secret.txt",
+"Password reset to /etc/app/secret.txt"
+],
+[
+"Password reset to NullReferenceException",
+"Password reset to NullReferenceException"
+],
+[
+"Password reset to aaaaaaaa",
+"Password reset to aaaaaaaa"
+],
+[
+"Password reset to abcdefgh",
+"Password reset to abcdefgh"
+],
+[
+"Password reset to Abcdefgh",
+"Password reset to Abcdefgh"
+],
+[
+"Password: required.",
+"Password: [REDACTED]"
+],
+[
+"Password: incorrect",
+"Password: [REDACTED]"
+],
+[
+"Password: too weak",
+"Password: [REDACTED] weak"
+],
+[
+"Password: UNSET",
+"Password: [REDACTED]"
+],
+[
+"Password: none",
+"Password: [REDACTED]"
+],
+[
+"Password: N/A",
+"Password: [REDACTED]"
+],
+[
+"Password: Required!",
+"Password: [REDACTED]"
+],
+[
+"Password: Mandatory!",
+"Password: [REDACTED]"
+],
+[
+"Password: read from /config/auth.json",
+"Password: [REDACTED] from /config/auth.json"
+],
+[
+"Password: expired",
+"Password: [REDACTED]"
+],
+[
+"Password: same_as_username",
+"Password: [REDACTED]"
+],
+[
+"Password: config.production.yml",
+"Password: [REDACTED]"
+],
+[
+"Password: app-1.2.3-SNAPSHOT.jar",
+"Password: [REDACTED]"
+],
+[
+"Password: https://example.com/reset?t=Ab3dEf9h",
+"Password: [REDACTED]"
+],
+[
+"Password: settings.Auth.Password",
+"Password: [REDACTED]"
+],
+[
+"Password: ABCDEFGH12345678",
+"Password: [REDACTED]"
+],
+[
+"Password: AAAAAAAA",
+"Password: [REDACTED]"
+],
+[
+"Password: Abcdefgh",
+"Password: [REDACTED]"
+],
+[
+"Password: password123",
+"Password: [REDACTED]"
+],
+[
+"password is invalid",
+"password is invalid"
+],
+[
+"password is case-sensitive.",
+"password is case-sensitive."
+],
+[
+"password is <hidden>",
+"password is <hidden>"
+],
+[
+"password is Invalid?",
+"password is Invalid?"
+],
+[
+"password is in config.xml",
+"password is in config.xml"
+],
+[
+"password is Min.8-chars",
+"password is Min.8-chars"
+],
+[
+"password is 0123456789abcdef",
+"password is 0123456789abcdef"
+],
+[
+"password is [REDACTED]",
+"password is [REDACTED]"
+],
+[
+"password is x-x-x-x-x-x-x-x",
+"password is x-x-x-x-x-x-x-x"
+],
+[
+"password is xxxxxxxxxxxx",
+"password is xxxxxxxxxxxx"
+],
+[
+"password was required.",
+"password was required."
+],
+[
+"password was Case-Sensitive",
+"password was Case-Sensitive"
+],
+[
+"password was not set",
+"password was not set"
+],
+[
+"password was UNSET",
+"password was UNSET"
+],
+[
+"password was <hidden>",
+"password was <hidden>"
+],
+[
+"password was Expired.",
+"password was Expired."
+],
+[
+"password was Disabled",
+"password was Disabled"
+],
+[
+"password was Show.Name.S01E02.1080p.WEB-DL.x264-GRP.mkv",
+"password was Show.Name.S01E02.1080p.WEB-DL.x264-GRP.mkv"
+],
+[
+"password was AAAAAAAA",
+"password was AAAAAAAA"
+],
+[
+"password was Abcdefgh",
+"password was Abcdefgh"
+],
+[
+"password was password123",
+"password was password123"
+],
+[
+"password was [hidden]",
+"password was [hidden]"
+],
+[
+"password are too short",
+"password are too short"
+],
+[
+"password are too weak",
+"password are too weak"
+],
+[
+"password are Case-Sensitive",
+"password are Case-Sensitive"
+],
+[
+"password are not set",
+"password are not set"
+],
+[
+"password are UNSET",
+"password are UNSET"
+],
+[
+"password are none",
+"password are none"
+],
+[
+"password are stored in config.xml",
+"password are stored in config.xml"
+],
+[
+"password are Not-Applicable",
+"password are Not-Applicable"
+],
+[
+"password are unknown",
+"password are unknown"
+],
+[
+"password are expired",
+"password are expired"
+],
+[
+"password are locked",
+"password are locked"
+],
+[
+"password are C:\\ProgramData\\app\\pw.txt",
+"password are C:\\ProgramData\\app\\pw.txt"
+],
+[
+"password are AAAAAAAA",
+"password are AAAAAAAA"
+],
+[
+"password will be required.",
+"password will be required."
+],
+[
+"password will be empty",
+"password will be empty"
+],
+[
+"password will be unchanged",
+"password will be unchanged"
+],
+[
+"password will be hidden",
+"password will be hidden"
+],
+[
+"password will be Required!",
+"password will be Required!"
+],
+[
+"password will be in config.xml",
+"password will be in config.xml"
+],
+[
+"password will be read from /config/auth.json",
+"password will be read from /config/auth.json"
+],
+[
+"password will be Not-Applicable",
+"password will be Not-Applicable"
+],
+[
+"password will be Expired.",
+"password will be Expired."
+],
+[
+"password will be empty-string",
+"password will be empty-string"
+],
+[
+"password will be same_as_username",
+"password will be same_as_username"
+],
+[
+"password will be report-2024.pdf",
+"password will be report-2024.pdf"
+],
+[
+"password will be https://example.com/reset?t=Ab3dEf9h",
+"password will be https://example.com/reset?t=Ab3dEf9h"
+],
+[
+"password will be NullReferenceException",
+"password will be NullReferenceException"
+],
+[
+"password will be aaaaaaaa",
+"password will be aaaaaaaa"
+],
+[
+"password set to mandatory",
+"password set to mandatory"
+],
+[
+"password set to NOT_SET",
+"password set to NOT_SET"
+],
+[
+"password set to <hidden>",
+"password set to <hidden>"
+],
+[
+"password set to stored in config.xml",
+"password set to stored in config.xml"
+],
+[
+"password set to unknown",
+"password set to unknown"
+],
+[
+"password set to locked",
+"password set to locked"
+],
+[
+"password set to Disabled",
+"password set to Disabled"
+],
+[
+"password set to same_as_username",
+"password set to same_as_username"
+],
+[
+"password set to Show.Name.S01E02.1080p.WEB-DL.x264-GRP.mkv",
+"password set to Show.Name.S01E02.1080p.WEB-DL.x264-GRP.mkv"
+],
+[
+"password set to C:\\ProgramData\\app\\pw.txt",
+"password set to C:\\ProgramData\\app\\pw.txt"
+],
+[
+"password set to https://example.com/reset?t=Ab3dEf9h",
+"password set to https://example.com/reset?t=Ab3dEf9h"
+],
+[
+"password set to 0123456789abcdef",
+"password set to 0123456789abcdef"
+],
+[
+"password set to [REDACTED]",
+"password set to [REDACTED]"
+],
+[
+"password changed to incorrect",
+"password changed to incorrect"
+],
+[
+"password changed to invalid",
+"password changed to invalid"
+],
+[
+"password changed to too weak",
+"password changed to too weak"
+],
+[
+"password changed to none",
+"password changed to none"
+],
+[
+"password changed to same_as_username",
+"password changed to same_as_username"
+],
+[
+"password changed to https://example.com/reset?t=Ab3dEf9h",
+"password changed to https://example.com/reset?t=Ab3dEf9h"
+],
+[
+"password changed to 0123456789abcdef",
+"password changed to 0123456789abcdef"
+],
+[
+"password changed to 12345678",
+"password changed to 12345678"
+],
+[
+"password changed to xxxxxxxxxxxx",
+"password changed to xxxxxxxxxxxx"
+],
+[
+"password reset to required",
+"password reset to required"
+],
+[
+"password reset to invalid",
+"password reset to invalid"
+],
+[
+"password reset to too short",
+"password reset to too short"
+],
+[
+"password reset to mandatory",
+"password reset to mandatory"
+],
+[
+"password reset to case-sensitive.",
+"password reset to case-sensitive."
+],
+[
+"password reset to not set",
+"password reset to not set"
+],
+[
+"password reset to Not-Applicable",
+"password reset to Not-Applicable"
+],
+[
+"password reset to empty-string",
+"password reset to empty-string"
+],
+[
+"password reset to Show.Name.S01E02.1080p.WEB-DL.x264-GRP.mkv",
+"password reset to Show.Name.S01E02.1080p.WEB-DL.x264-GRP.mkv"
+],
+[
+"password reset to Movie.Title.2021.2160p.BluRay.REMUX-GRP",
+"password reset to Movie.Title.2021.2160p.BluRay.REMUX-GRP"
+],
+[
+"password reset to /etc/app/secret.txt",
+"password reset to /etc/app/secret.txt"
+],
+[
+"password reset to Abcdefgh",
+"password reset to Abcdefgh"
+],
+[
+"password reset to [hidden]",
+"password reset to [hidden]"
+],
+[
+"password reset to [REDACTED]",
+"password reset to [REDACTED]"
+],
+[
+"password reset to xxxxxxxxxxxx",
+"password reset to xxxxxxxxxxxx"
+],
+[
+"password: too weak",
+"password: [REDACTED] weak"
+],
+[
+"password: case-sensitive.",
+"password: [REDACTED]"
+],
+[
+"password: UNSET",
+"password: [REDACTED]"
+],
+[
+"password: masked",
+"password: [REDACTED]"
+],
+[
+"password: N/A",
+"password: [REDACTED]"
+],
+[
+"password: unknown",
+"password: [REDACTED]"
+],
+[
+"password: Expired.",
+"password: [REDACTED]"
+],
+[
+"password: /etc/app/secret.txt",
+"password: [REDACTED]"
+],
+[
+"password: user@example.com",
+"password: [REDACTED]"
+],
+[
+"Passphrase is empty",
+"Passphrase is empty"
+],
+[
+"Passphrase is too weak",
+"Passphrase is too weak"
+],
+[
+"Passphrase is hidden",
+"Passphrase is hidden"
+],
+[
+"Passphrase is N/A",
+"Passphrase is N/A"
+],
+[
+"Passphrase is Show.Name.S01E02.1080p.WEB-DL.x264-GRP.mkv",
+"Passphrase is Show.Name.S01E02.1080p.WEB-DL.x264-GRP.mkv"
+],
+[
+"Passphrase is Movie.Title.2021.2160p.BluRay.REMUX-GRP",
+"Passphrase is Movie.Title.2021.2160p.BluRay.REMUX-GRP"
+],
+[
+"Passphrase is user@example.com",
+"Passphrase is [REDACTED-EMAIL]"
+],
+[
+"Passphrase is settings.Auth.Password",
+"Passphrase is settings.Auth.Password"
+],
+[
+"Passphrase is [hidden]",
+"Passphrase is [hidden]"
+],
+[
+"Passphrase is x-x-x-x-x-x-x-x",
+"Passphrase is x-x-x-x-x-x-x-x"
+],
+[
+"Passphrase was required",
+"Passphrase was required"
+],
+[
+"Passphrase was wrong.",
+"Passphrase was wrong."
+],
+[
+"Passphrase was incorrect",
+"Passphrase was incorrect"
+],
+[
+"Passphrase was UNSET",
+"Passphrase was UNSET"
+],
+[
+"Passphrase was none",
+"Passphrase was none"
+],
+[
+"Passphrase was ********",
+"Passphrase was ********"
+],
+[
+"Passphrase was locked",
+"Passphrase was locked"
+],
+[
+"Passphrase was Movie.Title.2021.2160p.BluRay.REMUX-GRP",
+"Passphrase was Movie.Title.2021.2160p.BluRay.REMUX-GRP"
+],
+[
+"Passphrase was settings.Auth.Password",
+"Passphrase was settings.Auth.Password"
+],
+[
+"Passphrase was Abcdefgh",
+"Passphrase was Abcdefgh"
+],
+[
+"Passphrase was password123",
+"Passphrase was password123"
+],
+[
+"Passphrase was (none)",
+"Passphrase was (none)"
+],
+[
+"Passphrase are wrong.",
+"Passphrase are wrong."
+],
+[
+"Passphrase are unchanged",
+"Passphrase are unchanged"
+],
+[
+"Passphrase are NOT_SET",
+"Passphrase are NOT_SET"
+],
+[
+"Passphrase are hidden",
+"Passphrase are hidden"
+],
+[
+"Passphrase are Mandatory!",
+"Passphrase are Mandatory!"
+],
+[
+"Passphrase are in config.xml",
+"Passphrase are in config.xml"
+],
+[
+"Passphrase are expired",
+"Passphrase are expired"
+],
+[
+"Passphrase are locked",
+"Passphrase are locked"
+],
+[
+"Passphrase are same_as_username",
+"Passphrase are same_as_username"
+],
+[
+"Passphrase are report-2024.pdf",
+"Passphrase are report-2024.pdf"
+],
+[
+"Passphrase are https://example.com/reset?t=Ab3dEf9h",
+"Passphrase are https://example.com/reset?t=Ab3dEf9h"
+],
+[
+"Passphrase are 0123456789abcdef",
+"Passphrase are 0123456789abcdef"
+],
+[
+"Passphrase are password123",
+"Passphrase are password123"
+],
+[
+"Passphrase are (none)",
+"Passphrase are (none)"
+],
+[
+"Passphrase will be too short",
+"Passphrase will be too short"
+],
+[
+"Passphrase will be NOT_SET",
+"Passphrase will be NOT_SET"
+],
+[
+"Passphrase will be unknown",
+"Passphrase will be unknown"
+],
+[
+"Passphrase will be expired",
+"Passphrase will be expired"
+],
+[
+"Passphrase will be Expired.",
+"Passphrase will be Expired."
+],
+[
+"Passphrase will be empty-string",
+"Passphrase will be empty-string"
+],
+[
+"Passphrase will be report-2024.pdf",
+"Passphrase will be report-2024.pdf"
+],
+[
+"Passphrase will be docker-compose.override.yml",
+"Passphrase will be docker-compose.override.yml"
+],
+[
+"Passphrase will be AAAAAAAA",
+"Passphrase will be AAAAAAAA"
+],
+[
+"Passphrase set to required.",
+"Passphrase set to required."
+],
+[
+"Passphrase set to incorrect",
+"Passphrase set to incorrect"
+],
+[
+"Passphrase set to empty",
+"Passphrase set to empty"
+],
+[
+"Passphrase set to mandatory",
+"Passphrase set to mandatory"
+],
+[
+"Passphrase set to not set",
+"Passphrase set to not set"
+],
+[
+"Passphrase set to UNSET",
+"Passphrase set to UNSET"
+],
+[
+"Passphrase set to none",
+"Passphrase set to none"
+],
+[
+"Passphrase set to expired",
+"Passphrase set to expired"
+],
+[
+"Passphrase set to Movie.Title.2021.2160p.BluRay.REMUX-GRP",
+"Passphrase set to Movie.Title.2021.2160p.BluRay.REMUX-GRP"
+],
+[
+"Passphrase set to docker-compose.override.yml",
+"Passphrase set to docker-compose.override.yml"
+],
+[
+"Passphrase set to settings.Auth.Password",
+"Passphrase set to settings.Auth.Password"
+],
+[
+"Passphrase set to ABCDEFGH12345678",
+"Passphrase set to ABCDEFGH12345678"
+],
+[
+"Passphrase set to aaaaaaaa",
+"Passphrase set to aaaaaaaa"
+],
+[
+"Passphrase set to [REDACTED]",
+"Passphrase set to [REDACTED]"
+],
+[
+"Passphrase changed to required.",
+"Passphrase changed to required."
+],
+[
+"Passphrase changed to wrong.",
+"Passphrase changed to wrong."
+],
+[
+"Passphrase changed to invalid",
+"Passphrase changed to invalid"
+],
+[
+"Passphrase changed to unchanged",
+"Passphrase changed to unchanged"
+],
+[
+"Passphrase changed to read from /config/auth.json",
+"Passphrase changed to read from /config/auth.json"
+],
+[
+"Passphrase changed to Not-Applicable",
+"Passphrase changed to Not-Applicable"
+],
+[
+"Passphrase changed to expired",
+"Passphrase changed to expired"
+],
+[
+"Passphrase changed to locked",
+"Passphrase changed to locked"
+],
+[
+"Passphrase changed to report-2024.pdf",
+"Passphrase changed to report-2024.pdf"
+],
+[
+"Passphrase changed to config.production.yml",
+"Passphrase changed to config.production.yml"
+],
+[
+"Passphrase changed to Show.Name.S01E02.1080p.WEB-DL.x264-GRP.mkv",
+"Passphrase changed to Show.Name.S01E02.1080p.WEB-DL.x264-GRP.mkv"
+],
+[
+"Passphrase changed to app-1.2.3-SNAPSHOT.jar",
+"Passphrase changed to app-1.2.3-SNAPSHOT.jar"
+],
+[
+"Passphrase changed to C:\\ProgramData\\app\\pw.txt",
+"Passphrase changed to C:\\ProgramData\\app\\pw.txt"
+],
+[
+"Passphrase changed to (none)",
+"Passphrase changed to (none)"
+],
+[
+"Passphrase changed to [REDACTED]",
+"Passphrase changed to [REDACTED]"
+],
+[
+"Passphrase reset to required.",
+"Passphrase reset to required."
+],
+[
+"Passphrase reset to masked",
+"Passphrase reset to masked"
+],
+[
+"Passphrase reset to Invalid?",
+"Passphrase reset to Invalid?"
+],
+[
+"Passphrase reset to Expired.",
+"Passphrase reset to Expired."
+],
+[
+"Passphrase reset to same_as_username",
+"Passphrase reset to same_as_username"
+],
+[
+"Passphrase reset to app-1.2.3-SNAPSHOT.jar",
+"Passphrase reset to app-1.2.3-SNAPSHOT.jar"
+],
+[
+"Passphrase reset to settings.Auth.Password",
+"Passphrase reset to settings.Auth.Password"
+],
+[
+"Passphrase reset to NullReferenceException",
+"Passphrase reset to NullReferenceException"
+],
+[
+"Passphrase reset to AAAAAAAA",
+"Passphrase reset to AAAAAAAA"
+],
+[
+"Passphrase reset to PASSWORD123",
+"Passphrase reset to PASSWORD123"
+],
+[
+"Passphrase reset to x-x-x-x-x-x-x-x",
+"Passphrase reset to x-x-x-x-x-x-x-x"
+],
+[
+"Passphrase: required.",
+"Passphrase: required."
+],
+[
+"Passphrase: invalid",
+"Passphrase: invalid"
+],
+[
+"Passphrase: Mandatory!",
+"Passphrase: Mandatory!"
+],
+[
+"Passphrase: Invalid?",
+"Passphrase: Invalid?"
+],
+[
+"Passphrase: Min.8-chars",
+"Passphrase: Min.8-chars"
+],
+[
+"Passphrase: Optional",
+"Passphrase: Optional"
+],
+[
+"Passphrase: unknown",
+"Passphrase: unknown"
+],
+[
+"Passphrase: Expired.",
+"Passphrase: Expired."
+],
+[
+"Passphrase: report-2024.pdf",
+"Passphrase: report-2024.pdf"
+],
+[
+"Passphrase: config.production.yml",
+"Passphrase: config.production.yml"
+],
+[
+"Passphrase: Movie.Title.2021.2160p.BluRay.REMUX-GRP",
+"Passphrase: Movie.Title.2021.2160p.BluRay.REMUX-GRP"
+],
+[
+"Passphrase: docker-compose.override.yml",
+"Passphrase: docker-compose.override.yml"
+],
+[
+"Passphrase: app-1.2.3-SNAPSHOT.jar",
+"Passphrase: app-1.2.3-SNAPSHOT.jar"
+],
+[
+"Passphrase: C:\\ProgramData\\app\\pw.txt",
+"Passphrase: C:\\ProgramData\\app\\pw.txt"
+],
+[
+"Passphrase: ABCDEFGH12345678",
+"Passphrase: ABCDEFGH12345678"
+],
+[
+"Passphrase: 0123456789abcdef",
+"Passphrase: 0123456789abcdef"
+],
+[
+"Password is required.",
+"Password is required."
+],
+[
+"Your password was changed.",
+"Your password was changed."
+],
+[
+"Your password was changed on 2024-05-01 at 10:42.",
+"Your password was changed on 2024-05-01 at 10:42."
+],
+[
+"password: at least 8 characters, 1 digit",
+"password: [REDACTED] least 8 characters, 1 digit"
+],
+[
+"Password must be at least 8 characters and include 1 digit and 1 symbol.",
+"Password must be at least 8 characters and include 1 digit and 1 symbol."
+],
+[
+"Password must contain an upper case letter, a lower case letter, a number and a symbol (!@#$%).",
+"Password must contain an upper case letter, a lower case letter, a number and a symbol (!@#$%)."
+],
+[
+"The password is incorrect for user admin.",
+"The password is incorrect for user admin."
+],
+[
+"Login failed: the password is wrong or the account is locked.",
+"Login failed: the password is wrong or the account is locked."
+],
+[
+"Error: password is too short (minimum 8 characters).",
+"Error: password is too short (minimum 8 characters)."
+],
+[
+"Warning: password is empty, authentication is disabled.",
+"Warning: password is empty, authentication is disabled."
+],
+[
+"Your password was reset by an administrator. Sign in again.",
+"Your password was reset by an administrator. Sign in again."
+],
+[
+"Your password was last changed 90 days ago.",
+"Your password was last changed 90 days ago."
+],
+[
+"The password is case-sensitive.",
+"The password is case-sensitive."
+],
+[
+"Password: 8-128 characters, upper & lower case, 1 symbol",
+"Password: [REDACTED] characters, upper & lower case, 1 symbol"
+],
+[
+"passphrase is optional; leave blank to disable encryption",
+"passphrase is optional; leave blank to disable encryption"
+],
+[
+"passcode is 6 digits",
+"passcode is 6 digits"
+],
+[
+"pwd is not supported on this platform",
+"pwd is not supported on this platform"
+],
+[
+"Enter a new password. The password is stored hashed (bcrypt).",
+"Enter a new password. The password is stored hashed (bcrypt)."
+],
+[
+"The password is read from the environment variable APP_PASSWORD.",
+"The password is read from the environment variable APP_PASSWORD."
+],
+[
+"The password is set in Settings > General > Security.",
+"The password is set in Settings > General > Security."
+],
+[
+"password is set via PASSWORD_FILE=/run/secrets/app_password",
+"password is set via PASSWORD_FILE=/run/secrets/app_password"
+],
+[
+"Password was not updated: Authentication failed (401).",
+"Password was not updated: Authentication failed (401)."
+],
+[
+"Password changed for user alice (id 42).",
+"Password changed for user alice (id 42)."
+],
+[
+"WebUI\\Password_PBKDF2 is not set; using the default Adminadmin? Change it in Tools > Options > Web UI.",
+"WebUI\\Password_PBKDF2 is not set; using the default Adminadmin? Change it in Tools > Options > Web UI."
+],
+[
+"Tip: the default password is shown once at first start in the container log.",
+"Tip: the default password is shown once at first start in the container log."
+],
+[
+"Hint: the password is the one you chose during the setup wizard (step 3/5).",
+"Hint: the password is the one you chose during the setup wizard (step 3/5)."
+],
+[
+"If the password is Unknown, use Forgot password on the sign-in page.",
+"If the password is Unknown, use Forgot password on the sign-in page."
+],
+[
+"The old password is Incorrect-Value? No, the new password is Required.",
+"The old password is Incorrect-Value? No, the new password is Required."
+],
+[
+"Reset your password: the link is valid for 15 minutes (until 2024-05-01T10:57:00Z).",
+"Reset your password: [REDACTED] link is valid for 15 minutes (until 2024-05-01T10:57:00Z)."
+],
+[
+"Password policy: min 12 chars, 3 of 4 classes (a-z, A-Z, 0-9, symbols), no reuse of last 5.",
+"Password policy: min 12 chars, 3 of 4 classes (a-z, A-Z, 0-9, symbols), no reuse of last 5."
+],
+[
+"password: ******** (hidden)",
+"password: [REDACTED] (hidden)"
+],
+[
+"Password: <hidden>",
+"Password: [REDACTED]"
+],
+[
+"Password: [not shown]",
+"Password: [REDACTED] shown]"
+],
+[
+"Password: set (14 characters)",
+"Password: [REDACTED] (14 characters)"
+],
+[
+"The password was changed by user 'admin' from 203.0.113.9.",
+"The password was changed by user 'admin' from [REDACTED-IP]."
+],
+[
+"The password was Updated at 2024-05-01.",
+"The password was Updated at 2024-05-01."
+],
+[
+"API users: the password is the API key shown under Settings > General > Security > API Key.",
+"API users: the password is the API key shown under Settings > General > Security > API Key."
+],
+[
+"SMTP password is Not-Configured-Yet",
+"SMTP password is Not-Configured-Yet"
+],
+[
+"SMTP: password is Missing; mail will not be sent.",
+"SMTP: password is Missing; mail will not be sent."
+],
+[
+"Proxy password is Optional.",
+"Proxy password is Optional."
+],
+[
+"Indexer password is Required for private trackers.",
+"Indexer password is Required for private trackers."
+],
+[
+"Download client password is Invalid. Test failed with HTTP 403.",
+"Download client password is Invalid. Test failed with HTTP 403."
+],
+[
+"qBittorrent: WebUI password is Default (adminadmin). Change it!",
+"qBittorrent: WebUI password is Default (adminadmin). Change it!"
+],
+[
+"Jellyfin: the password is Empty for user 'guest'. Sign-in without a password is enabled.",
+"Jellyfin: the password is Empty for user 'guest'. Sign-in without a password is enabled."
+],
+[
+"Plex: password is Managed by plex.tv",
+"Plex: password is Managed by plex.tv"
+],
+[
+"Seerr: Local sign-in password is Disabled.",
+"Seerr: Local sign-in password is Disabled."
+],
+[
+"Sonarr/Radarr: Authentication Required is set to Enabled; password is Needed for remote access.",
+"Sonarr/Radarr: Authentication Required is set to Enabled; password is Needed for remote access."
+],
+[
+"pwd is /downloads/complete/Show.Name.S01E02.1080p.WEB-DL.x264-GRP",
+"pwd is /downloads/complete/Show.Name.S01E02.1080p.WEB-DL.x264-GRP"
+],
+[
+"pwd: /data/media/Movie.Title.2021.2160p.BluRay.REMUX-GRP",
+"pwd: [REDACTED]"
+],
+[
+"pwd: /config/Logs/app.2024-05-01.txt",
+"pwd: [REDACTED]"
+],
+[
+"cwd and pwd are the same: /app",
+"cwd and pwd are the same: /app"
+],
+[
+"PWD=/home/app/Show_Name.S03E04.720p.HDTV.x264-GRP",
+"PWD=[REDACTED]"
+],
+[
+"Passphrase: correct horse battery staple",
+"Passphrase: correct horse battery staple"
+],
+[
+"passphrase is Optional",
+"passphrase is Optional"
+],
+[
+"The passphrase was Rotated on 2024-05-01.",
+"The passphrase was Rotated on 2024-05-01."
+],
+[
+"The passcode was Entered incorrectly 3 times; locked for 15 minutes.",
+"The passcode was Entered incorrectly 3 times; locked for 15 minutes."
+],
+[
+"Passcode: 4821 (4 digits)",
+"Passcode: 4821 (4 digits)"
+],
+[
+"Password is Incorrect. Attempt 3/5. Next try allowed at 10:42:07.",
+"Password is Incorrect. Attempt 3/5. Next try allowed at 10:42:07."
+],
+[
+"Error 1045: Access denied for user 'app'@'localhost' (using password: YES)",
+"Error 1045: Access denied for user 'app'@'localhost' (using password: [REDACTED]"
+],
+[
+"Error 1045: Access denied for user 'app'@'localhost' (using password: NO)",
+"Error 1045: Access denied for user 'app'@'localhost' (using password: [REDACTED]"
+],
+[
+"FATAL: password authentication failed for user \"app\"",
+"FATAL: password authentication failed for user \"app\""
+],
+[
+"psycopg2.OperationalError: FATAL: password authentication failed for user \"mcparr\"",
+"psycopg2.OperationalError: FATAL: password authentication failed for user \"mcparr\""
+],
+[
+"ssh: Permission denied (publickey,password).",
+"ssh: Permission denied (publickey,password)."
+],
+[
+"sudo: 3 incorrect password attempts",
+"sudo: 3 incorrect password attempts"
+],
+[
+"Password for user@host: ",
+"Password for user@host: "
+],
+[
+"Enter passphrase for key '/home/app/.ssh/id_ed25519': ",
+"Enter passphrase for key '/home/app/.ssh/id_ed25519': "
+],
+[
+"Bad passphrase, try again for /home/app/.ssh/id_rsa:",
+"Bad passphrase, try again for /home/app/.ssh/id_rsa:"
+],
+[
+"The password is the same as the user name; choose a different one.",
+"The password is the same as the user name; choose a different one."
+],
+[
+"Password strength: Strong (score 4/4)",
+"Password strength: Strong (score 4/4)"
+],
+[
+"Password strength: Weak (score 1/4); add Symbols & Digits",
+"Password strength: Weak (score 1/4); add Symbols & Digits"
+],
+[
+"Password: Strong-Enough",
+"Password: [REDACTED]"
+],
+[
+"Password: Match",
+"Password: [REDACTED]"
+],
+[
+"Password: Mismatch!",
+"Password: [REDACTED]"
+],
+[
+"Password: OK",
+"Password: [REDACTED]"
+],
+[
+"Password: Changed",
+"Password: [REDACTED]"
+],
+[
+"Password: Never-Expires",
+"Password: [REDACTED]"
+],
+[
+"Password: Expires-In-30-Days",
+"Password: [REDACTED]"
+],
+[
+"Password: Last-Set-2024-05-01",
+"Password: [REDACTED]"
+],
+[
+"Password was Last-Changed-2024-05-01",
+"Password was Last-Changed-2024-05-01"
+],
+[
+"Password is Not-Required-For-Local-Addresses",
+"Password is Not-Required-For-Local-Addresses"
+],
+[
+"password is Case-Sensitive-And-Max-128-Chars",
+"password is Case-Sensitive-And-Max-128-Chars"
+],
+[
+"password is Between-8-And-128-Characters",
+"password is Between-8-And-128-Characters"
+],
+[
+"Passwort ist erforderlich.",
+"Passwort ist erforderlich."
+],
+[
+"Ihr Passwort wurde geändert.",
+"Ihr Passwort wurde geändert."
+],
+[
+"Passwort: mindestens 8 Zeichen, 1 Ziffer",
+"Passwort: mindestens 8 Zeichen, 1 Ziffer"
+],
+[
+"Das Passwort ist falsch.",
+"Das Passwort ist falsch."
+],
+[
+"La contraseña es obligatoria.",
+"La contraseña es obligatoria."
+],
+[
+"Su contraseña fue cambiada.",
+"Su contraseña fue cambiada."
+],
+[
+"contraseña: al menos 8 caracteres y 1 dígito",
+"contraseña: al menos 8 caracteres y 1 dígito"
+],
+[
+"Le mot de passe est obligatoire.",
+"Le mot de passe est obligatoire."
+],
+[
+"Votre mot de passe a été modifié.",
+"Votre mot de passe a été modifié."
+],
+[
+"mot de passe : au moins 8 caractères, 1 chiffre",
+"mot de passe : au moins 8 caractères, 1 chiffre"
+],
+[
+"A senha é obrigatória.",
+"A senha é obrigatória."
+],
+[
+"Sua senha foi alterada.",
+"Sua senha foi alterada."
+],
+[
+"senha: pelo menos 8 caracteres e 1 número",
+"senha: pelo menos 8 caracteres e 1 número"
+],
+[
+"Het wachtwoord is verplicht.",
+"Het wachtwoord is verplicht."
+],
+[
+"Uw wachtwoord is gewijzigd.",
+"Uw wachtwoord is gewijzigd."
+],
+[
+"wachtwoord: minimaal 8 tekens, 1 cijfer",
+"wachtwoord: minimaal 8 tekens, 1 cijfer"
+],
+[
+"Пароль обязателен.",
+"Пароль обязателен."
+],
+[
+"Ваш пароль был изменён.",
+"Ваш пароль был изменён."
+],
+[
+"пароль: не менее 8 символов, 1 цифра",
+"пароль: не менее 8 символов, 1 цифра"
+],
+[
+"パスワードは必須です。",
+"パスワードは必須です。"
+],
+[
+"パスワードが変更されました。",
+"パスワードが変更されました。"
+],
+[
+"密码是必填项。",
+"密码是必填项。"
+],
+[
+"您的密码已更改。",
+"您的密码已更改。"
+],
+[
+"密码：至少 8 个字符，1 个数字",
+"密码：至少 8 个字符，1 个数字"
+],
+[
+"비밀번호는 필수입니다.",
+"비밀번호는 필수입니다."
+],
+[
+"La password è obbligatoria.",
+"La password è obbligatoria."
+],
+[
+"La tua password è stata modificata.",
+"La tua password è stata modificata."
+],
+[
+"Hasło jest wymagane.",
+"Hasło jest wymagane."
+],
+[
+"Şifre gereklidir.",
+"Şifre gereklidir."
+],
+[
+"Lösenordet är obligatoriskt.",
+"Lösenordet är obligatoriskt."
+],
+[
+"Salasana on pakollinen.",
+"Salasana on pakollinen."
+],
+[
+"كلمة المرور مطلوبة.",
+"كلمة المرور مطلوبة."
+],
+[
+"Imported Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP",
+"Imported Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP"
+],
+[
+"Download complete: Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP",
+"Download complete: Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP"
+],
+[
+"Rename failed for Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP: file is in use",
+"Rename failed for Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP: file is in use"
+],
+[
+"Password reset email sent while importing Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP",
+"Password reset email sent while importing Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP"
+],
+[
+"Removed from queue: Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP (password protected archive: True)",
+"Removed from queue: Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP (password protected archive: True)"
+],
+[
+"Archive Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP.rar is password protected; skipping",
+"Archive Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP.rar is password protected; skipping"
+],
+[
+"The archive password is not set for Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP",
+"The archive password is not set for Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP"
+],
+[
+"password: Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP",
+"password: [REDACTED]"
+],
+[
+"Password is Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP",
+"Password is Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP"
+],
+[
+"Password was Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP",
+"Password was Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP"
+],
+[
+"user=admin pwd=Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP",
+"user=admin pwd=[REDACTED]"
+],
+[
+"path=/downloads/Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP/pwd.txt",
+"path=/downloads/Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP/pwd.txt"
+],
+[
+"Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP.nfo password: see nfo",
+"Show.Name.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP.nfo password: [REDACTED] nfo"
+],
+[
+"Imported Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR.HEVC-GRP",
+"Imported Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR.HEVC-GRP"
+],
+[
+"Download complete: Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR.HEVC-GRP",
+"Download complete: Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR.HEVC-GRP"
+],
+[
+"Rename failed for Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR.HEVC-GRP: file is in use",
+"Rename failed for Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR.HEVC-GRP: file is in use"
+],
+[
+"Password reset email sent while importing Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR.HEVC-GRP",
+"Password reset email sent while importing Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR.HEVC-GRP"
+],
+[
+"Removed from queue: Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR.HEVC-GRP (password protected archive: True)",
+"Removed from queue: Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR.HEVC-GRP (password protected archive: True)"
+],
+[
+"Archive Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR.HEVC-GRP.rar is password protected; skipping",
+"Archive Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR.HEVC-GRP.rar is password protected; skipping"
+],
+[
+"Unrar failed for Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR.HEVC-GRP.part01.rar: wrong password",
+"Unrar failed for Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR.HEVC-GRP.part01.rar: wrong password"
+],
+[
+"Password was Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR.HEVC-GRP",
+"Password was Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR.HEVC-GRP"
+],
+[
+"path=/downloads/Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR.HEVC-GRP/pwd.txt",
+"path=/downloads/Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR.HEVC-GRP/pwd.txt"
+],
+[
+"Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR.HEVC-GRP password.txt",
+"Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR.HEVC-GRP password.txt"
+],
+[
+"Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR.HEVC-GRP.nfo password: see nfo",
+"Movie.Title.2021.2160p.UHD.BluRay.REMUX.HDR.HEVC-GRP.nfo password: [REDACTED] nfo"
+],
+[
+"Grabbed Another.Show.S10E05.720p.HDTV.x264-GRP from the download client",
+"Grabbed Another.Show.S10E05.720p.HDTV.x264-GRP from the download client"
+],
+[
+"Rename failed for Another.Show.S10E05.720p.HDTV.x264-GRP: file is in use",
+"Rename failed for Another.Show.S10E05.720p.HDTV.x264-GRP: file is in use"
+],
+[
+"Password reset email sent while importing Another.Show.S10E05.720p.HDTV.x264-GRP",
+"Password reset email sent while importing Another.Show.S10E05.720p.HDTV.x264-GRP"
+],
+[
+"Archive Another.Show.S10E05.720p.HDTV.x264-GRP.rar is password protected; skipping",
+"Archive Another.Show.S10E05.720p.HDTV.x264-GRP.rar is password protected; skipping"
+],
+[
+"Unrar failed for Another.Show.S10E05.720p.HDTV.x264-GRP.part01.rar: wrong password",
+"Unrar failed for Another.Show.S10E05.720p.HDTV.x264-GRP.part01.rar: wrong password"
+],
+[
+"password: Another.Show.S10E05.720p.HDTV.x264-GRP",
+"password: [REDACTED]"
+],
+[
+"Password is Another.Show.S10E05.720p.HDTV.x264-GRP",
+"Password is Another.Show.S10E05.720p.HDTV.x264-GRP"
+],
+[
+"user=admin pwd=Another.Show.S10E05.720p.HDTV.x264-GRP",
+"user=admin pwd=[REDACTED]"
+],
+[
+"path=/downloads/Another.Show.S10E05.720p.HDTV.x264-GRP/pwd.txt",
+"path=/downloads/Another.Show.S10E05.720p.HDTV.x264-GRP/pwd.txt"
+],
+[
+"Another.Show.S10E05.720p.HDTV.x264-GRP.nfo password: see nfo",
+"Another.Show.S10E05.720p.HDTV.x264-GRP.nfo password: [REDACTED] nfo"
+],
+[
+"Imported Band_Name-Album_Title-2019-FLAC-GRP",
+"Imported Band_Name-Album_Title-2019-FLAC-GRP"
+],
+[
+"Grabbed Band_Name-Album_Title-2019-FLAC-GRP from the download client",
+"Grabbed Band_Name-Album_Title-2019-FLAC-GRP from the download client"
+],
+[
+"Download complete: Band_Name-Album_Title-2019-FLAC-GRP",
+"Download complete: Band_Name-Album_Title-2019-FLAC-GRP"
+],
+[
+"Removed from queue: Band_Name-Album_Title-2019-FLAC-GRP (password protected archive: True)",
+"Removed from queue: Band_Name-Album_Title-2019-FLAC-GRP (password protected archive: True)"
+],
+[
+"The archive password is not set for Band_Name-Album_Title-2019-FLAC-GRP",
+"The archive password is not set for Band_Name-Album_Title-2019-FLAC-GRP"
+],
+[
+"pwd: Band_Name-Album_Title-2019-FLAC-GRP",
+"pwd: [REDACTED]"
+],
+[
+"Password is Band_Name-Album_Title-2019-FLAC-GRP",
+"Password is Band_Name-Album_Title-2019-FLAC-GRP"
+],
+[
+"user=admin pwd=Band_Name-Album_Title-2019-FLAC-GRP",
+"user=admin pwd=[REDACTED]"
+],
+[
+"path=/downloads/Band_Name-Album_Title-2019-FLAC-GRP/pwd.txt",
+"path=/downloads/Band_Name-Album_Title-2019-FLAC-GRP/pwd.txt"
+],
+[
+"Imported Some-Movie-2018-1080p-BluRay-x265-10bit-GRP",
+"Imported Some-Movie-2018-1080p-BluRay-x265-10bit-GRP"
+],
+[
+"Password reset email sent while importing Some-Movie-2018-1080p-BluRay-x265-10bit-GRP",
+"Password reset email sent while importing Some-Movie-2018-1080p-BluRay-x265-10bit-GRP"
+],
+[
+"Removed from queue: Some-Movie-2018-1080p-BluRay-x265-10bit-GRP (password protected archive: True)",
+"Removed from queue: Some-Movie-2018-1080p-BluRay-x265-10bit-GRP (password protected archive: True)"
+],
+[
+"Archive Some-Movie-2018-1080p-BluRay-x265-10bit-GRP.rar is password protected; skipping",
+"Archive Some-Movie-2018-1080p-BluRay-x265-10bit-GRP.rar is password protected; skipping"
+],
+[
+"The archive password is not set for Some-Movie-2018-1080p-BluRay-x265-10bit-GRP",
+"The archive password is not set for Some-Movie-2018-1080p-BluRay-x265-10bit-GRP"
+],
+[
+"password: Some-Movie-2018-1080p-BluRay-x265-10bit-GRP",
+"password: [REDACTED]"
+],
+[
+"Password is Some-Movie-2018-1080p-BluRay-x265-10bit-GRP",
+"Password is Some-Movie-2018-1080p-BluRay-x265-10bit-GRP"
+],
+[
+"Password was Some-Movie-2018-1080p-BluRay-x265-10bit-GRP",
+"Password was Some-Movie-2018-1080p-BluRay-x265-10bit-GRP"
+],
+[
+"path=/downloads/Some-Movie-2018-1080p-BluRay-x265-10bit-GRP/pwd.txt",
+"path=/downloads/Some-Movie-2018-1080p-BluRay-x265-10bit-GRP/pwd.txt"
+],
+[
+"Some-Movie-2018-1080p-BluRay-x265-10bit-GRP.nfo password: see nfo",
+"Some-Movie-2018-1080p-BluRay-x265-10bit-GRP.nfo password: [REDACTED] nfo"
+],
+[
+"Imported Series.Title.2024.S02.COMPLETE.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-GRP",
+"Imported Series.Title.2024.S02.COMPLETE.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-GRP"
+],
+[
+"Password reset email sent while importing Series.Title.2024.S02.COMPLETE.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-GRP",
+"Password reset email sent while importing Series.Title.2024.S02.COMPLETE.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-GRP"
+],
+[
+"Removed from queue: Series.Title.2024.S02.COMPLETE.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-GRP (password protected archive: True)",
+"Removed from queue: Series.Title.2024.S02.COMPLETE.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-GRP (password protected archive: True)"
+],
+[
+"Archive Series.Title.2024.S02.COMPLETE.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-GRP.rar is password protected; skipping",
+"Archive Series.Title.2024.S02.COMPLETE.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-GRP.rar is password protected; skipping"
+],
+[
+"The archive password is not set for Series.Title.2024.S02.COMPLETE.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-GRP",
+"The archive password is not set for Series.Title.2024.S02.COMPLETE.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-GRP"
+],
+[
+"Unrar failed for Series.Title.2024.S02.COMPLETE.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-GRP.part01.rar: wrong password",
+"Unrar failed for Series.Title.2024.S02.COMPLETE.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-GRP.part01.rar: wrong password"
+],
+[
+"Password is Series.Title.2024.S02.COMPLETE.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-GRP",
+"Password is Series.Title.2024.S02.COMPLETE.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-GRP"
+],
+[
+"Password was Series.Title.2024.S02.COMPLETE.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-GRP",
+"Password was Series.Title.2024.S02.COMPLETE.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-GRP"
+],
+[
+"Series.Title.2024.S02.COMPLETE.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-GRP password.txt",
+"Series.Title.2024.S02.COMPLETE.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-GRP password.txt"
+],
+[
+"Series.Title.2024.S02.COMPLETE.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-GRP.nfo password: see nfo",
+"Series.Title.2024.S02.COMPLETE.1080p.NF.WEB-DL.DDP5.1.Atmos.H.264-GRP.nfo password: [REDACTED] nfo"
+],
+[
+"Grabbed Doc.Name.2020.1080p.AMZN.WEB-DL.DD+5.2.H.264-GRP from the download client",
+"Grabbed Doc.Name.2020.1080p.AMZN.WEB-DL.DD+5.2.H.264-GRP from the download client"
+],
+[
+"Password reset email sent while importing Doc.Name.2020.1080p.AMZN.WEB-DL.DD+5.2.H.264-GRP",
+"Password reset email sent while importing Doc.Name.2020.1080p.AMZN.WEB-DL.DD+5.2.H.264-GRP"
+],
+[
+"The archive password is not set for Doc.Name.2020.1080p.AMZN.WEB-DL.DD+5.2.H.264-GRP",
+"The archive password is not set for Doc.Name.2020.1080p.AMZN.WEB-DL.DD+5.2.H.264-GRP"
+],
+[
+"password: Doc.Name.2020.1080p.AMZN.WEB-DL.DD+5.2.H.264-GRP",
+"password: [REDACTED]"
+],
+[
+"pwd: Doc.Name.2020.1080p.AMZN.WEB-DL.DD+5.2.H.264-GRP",
+"pwd: [REDACTED]"
+],
+[
+"Password was Doc.Name.2020.1080p.AMZN.WEB-DL.DD+5.2.H.264-GRP",
+"Password was Doc.Name.2020.1080p.AMZN.WEB-DL.DD+5.2.H.264-GRP"
+],
+[
+"user=admin pwd=Doc.Name.2020.1080p.AMZN.WEB-DL.DD+5.2.H.264-GRP",
+"user=admin pwd=[REDACTED]"
+],
+[
+"path=/downloads/Doc.Name.2020.1080p.AMZN.WEB-DL.DD+5.2.H.264-GRP/pwd.txt",
+"path=/downloads/Doc.Name.2020.1080p.AMZN.WEB-DL.DD+5.2.H.264-GRP/pwd.txt"
+],
+[
+"Rename failed for The.Movie.1999.Remastered.1080p.BluRay.x264-GRP: file is in use",
+"Rename failed for The.Movie.1999.Remastered.1080p.BluRay.x264-GRP: file is in use"
+],
+[
+"Password reset email sent while importing The.Movie.1999.Remastered.1080p.BluRay.x264-GRP",
+"Password reset email sent while importing The.Movie.1999.Remastered.1080p.BluRay.x264-GRP"
+],
+[
+"Removed from queue: The.Movie.1999.Remastered.1080p.BluRay.x264-GRP (password protected archive: True)",
+"Removed from queue: The.Movie.1999.Remastered.1080p.BluRay.x264-GRP (password protected archive: True)"
+],
+[
+"The archive password is not set for The.Movie.1999.Remastered.1080p.BluRay.x264-GRP",
+"The archive password is not set for The.Movie.1999.Remastered.1080p.BluRay.x264-GRP"
+],
+[
+"Unrar failed for The.Movie.1999.Remastered.1080p.BluRay.x264-GRP.part01.rar: wrong password",
+"Unrar failed for The.Movie.1999.Remastered.1080p.BluRay.x264-GRP.part01.rar: wrong password"
+],
+[
+"password: The.Movie.1999.Remastered.1080p.BluRay.x264-GRP",
+"password: [REDACTED]"
+],
+[
+"Password was The.Movie.1999.Remastered.1080p.BluRay.x264-GRP",
+"Password was The.Movie.1999.Remastered.1080p.BluRay.x264-GRP"
+],
+[
+"The.Movie.1999.Remastered.1080p.BluRay.x264-GRP.nfo password: see nfo",
+"The.Movie.1999.Remastered.1080p.BluRay.x264-GRP.nfo password: [REDACTED] nfo"
+],
+[
+"Grabbed Show Name - S01E02 - Episode Title [WEBDL-1080p][EAC3 5.1][h264]-GRP from the download client",
+"Grabbed Show Name - S01E02 - Episode Title [WEBDL-1080p][EAC3 5.1][h264]-GRP from the download client"
+],
+[
+"Rename failed for Show Name - S01E02 - Episode Title [WEBDL-1080p][EAC3 5.1][h264]-GRP: file is in use",
+"Rename failed for Show Name - S01E02 - Episode Title [WEBDL-1080p][EAC3 5.1][h264]-GRP: file is in use"
+],
+[
+"Password reset email sent while importing Show Name - S01E02 - Episode Title [WEBDL-1080p][EAC3 5.1][h264]-GRP",
+"Password reset email sent while importing Show Name - S01E02 - Episode Title [WEBDL-1080p][EAC3 5.1][h264]-GRP"
+],
+[
+"Removed from queue: Show Name - S01E02 - Episode Title [WEBDL-1080p][EAC3 5.1][h264]-GRP (password protected archive: True)",
+"Removed from queue: Show Name - S01E02 - Episode Title [WEBDL-1080p][EAC3 5.1][h264]-GRP (password protected archive: True)"
+],
+[
+"Unrar failed for Show Name - S01E02 - Episode Title [WEBDL-1080p][EAC3 5.1][h264]-GRP.part01.rar: wrong password",
+"Unrar failed for Show Name - S01E02 - Episode Title [WEBDL-1080p][EAC3 5.1][h264]-GRP.part01.rar: wrong password"
+],
+[
+"password: Show Name - S01E02 - Episode Title [WEBDL-1080p][EAC3 5.1][h264]-GRP",
+"password: [REDACTED] Name - S01E02 - Episode Title [WEBDL-1080p][EAC3 5.1][h264]-GRP"
+],
+[
+"Password was Show Name - S01E02 - Episode Title [WEBDL-1080p][EAC3 5.1][h264]-GRP",
+"Password was Show Name - S01E02 - Episode Title [WEBDL-1080p][EAC3 5.1][h264]-GRP"
+],
+[
+"path=/downloads/Show Name - S01E02 - Episode Title [WEBDL-1080p][EAC3 5.1][h264]-GRP/pwd.txt",
+"path=/downloads/Show Name - S01E02 - Episode Title [WEBDL-1080p][EAC3 5.1][h264]-GRP/pwd.txt"
+],
+[
+"Imported Movie Title (2021) [imdb-tt0000000] [Bluray-1080p][DTS 5.1][x264]-GRP.mkv",
+"Imported Movie Title (2021) [imdb-tt0000000] [Bluray-1080p][DTS 5.1][x264]-GRP.mkv"
+],
+[
+"Grabbed Movie Title (2021) [imdb-tt0000000] [Bluray-1080p][DTS 5.1][x264]-GRP.mkv from the download client",
+"Grabbed Movie Title (2021) [imdb-tt0000000] [Bluray-1080p][DTS 5.1][x264]-GRP.mkv from the download client"
+],
+[
+"Password reset email sent while importing Movie Title (2021) [imdb-tt0000000] [Bluray-1080p][DTS 5.1][x264]-GRP.mkv",
+"Password reset email sent while importing Movie Title (2021) [imdb-tt0000000] [Bluray-1080p][DTS 5.1][x264]-GRP.mkv"
+],
+[
+"Archive Movie Title (2021) [imdb-tt0000000] [Bluray-1080p][DTS 5.1][x264]-GRP.mkv.rar is password protected; skipping",
+"Archive Movie Title (2021) [imdb-tt0000000] [Bluray-1080p][DTS 5.1][x264]-GRP.mkv.rar is password protected; skipping"
+],
+[
+"The archive password is not set for Movie Title (2021) [imdb-tt0000000] [Bluray-1080p][DTS 5.1][x264]-GRP.mkv",
+"The archive password is not set for Movie Title (2021) [imdb-tt0000000] [Bluray-1080p][DTS 5.1][x264]-GRP.mkv"
+],
+[
+"password: Movie Title (2021) [imdb-tt0000000] [Bluray-1080p][DTS 5.1][x264]-GRP.mkv",
+"password: [REDACTED] Title (2021) [imdb-tt0000000] [Bluray-1080p][DTS 5.1][x264]-GRP.mkv"
+],
+[
+"pwd: Movie Title (2021) [imdb-tt0000000] [Bluray-1080p][DTS 5.1][x264]-GRP.mkv",
+"pwd: [REDACTED] Title (2021) [imdb-tt0000000] [Bluray-1080p][DTS 5.1][x264]-GRP.mkv"
+],
+[
+"Password is Movie Title (2021) [imdb-tt0000000] [Bluray-1080p][DTS 5.1][x264]-GRP.mkv",
+"Password is Movie Title (2021) [imdb-tt0000000] [Bluray-1080p][DTS 5.1][x264]-GRP.mkv"
+],
+[
+"user=admin pwd=Movie Title (2021) [imdb-tt0000000] [Bluray-1080p][DTS 5.1][x264]-GRP.mkv",
+"user=admin pwd=[REDACTED] Title (2021) [imdb-tt0000000] [Bluray-1080p][DTS 5.1][x264]-GRP.mkv"
+],
+[
+"path=/downloads/Movie Title (2021) [imdb-tt0000000] [Bluray-1080p][DTS 5.1][x264]-GRP.mkv/pwd.txt",
+"path=/downloads/Movie Title (2021) [imdb-tt0000000] [Bluray-1080p][DTS 5.1][x264]-GRP.mkv/pwd.txt"
+],
+[
+"Imported Audiobook_Title_Part_3_of_12_v2.m4b",
+"Imported Audiobook_Title_Part_3_of_12_v2.m4b"
+],
+[
+"Rename failed for Audiobook_Title_Part_3_of_12_v2.m4b: file is in use",
+"Rename failed for Audiobook_Title_Part_3_of_12_v2.m4b: file is in use"
+],
+[
+"The archive password is not set for Audiobook_Title_Part_3_of_12_v2.m4b",
+"The archive password is not set for Audiobook_Title_Part_3_of_12_v2.m4b"
+],
+[
+"password: Audiobook_Title_Part_3_of_12_v2.m4b",
+"password: [REDACTED]"
+],
+[
+"pwd: Audiobook_Title_Part_3_of_12_v2.m4b",
+"pwd: [REDACTED]"
+],
+[
+"Password is Audiobook_Title_Part_3_of_12_v2.m4b",
+"Password is Audiobook_Title_Part_3_of_12_v2.m4b"
+],
+[
+"Password was Audiobook_Title_Part_3_of_12_v2.m4b",
+"Password was Audiobook_Title_Part_3_of_12_v2.m4b"
+],
+[
+"user=admin pwd=Audiobook_Title_Part_3_of_12_v2.m4b",
+"user=admin pwd=[REDACTED]"
+],
+[
+"path=/downloads/Audiobook_Title_Part_3_of_12_v2.m4b/pwd.txt",
+"path=/downloads/Audiobook_Title_Part_3_of_12_v2.m4b/pwd.txt"
+],
+[
+"Audiobook_Title_Part_3_of_12_v2.m4b password.txt",
+"Audiobook_Title_Part_3_of_12_v2.m4b password.txt"
+],
+[
+"Grabbed Linux.ISO.Distro.24.04.1.amd64.iso from the download client",
+"Grabbed Linux.ISO.Distro.24.04.1.amd64.iso from the download client"
+],
+[
+"Password reset email sent while importing Linux.ISO.Distro.24.04.1.amd64.iso",
+"Password reset email sent while importing Linux.ISO.Distro.24.04.1.amd64.iso"
+],
+[
+"Archive Linux.ISO.Distro.24.04.1.amd64.iso.rar is password protected; skipping",
+"Archive Linux.ISO.Distro.24.04.1.amd64.iso.rar is password protected; skipping"
+],
+[
+"The archive password is not set for Linux.ISO.Distro.24.04.1.amd64.iso",
+"The archive password is not set for Linux.ISO.Distro.24.04.1.amd64.iso"
+],
+[
+"Unrar failed for Linux.ISO.Distro.24.04.1.amd64.iso.part01.rar: wrong password",
+"Unrar failed for Linux.ISO.Distro.24.04.1.amd64.iso.part01.rar: wrong password"
+],
+[
+"password: Linux.ISO.Distro.24.04.1.amd64.iso",
+"password: [REDACTED]"
+],
+[
+"Password is Linux.ISO.Distro.24.04.1.amd64.iso",
+"Password is Linux.ISO.Distro.24.04.1.amd64.iso"
+],
+[
+"path=/downloads/Linux.ISO.Distro.24.04.1.amd64.iso/pwd.txt",
+"path=/downloads/Linux.ISO.Distro.24.04.1.amd64.iso/pwd.txt"
+],
+[
+"Imported Software-Suite_v12.3.1_x64_Setup.exe",
+"Imported Software-Suite_v12.3.1_x64_Setup.exe"
+],
+[
+"Password reset email sent while importing Software-Suite_v12.3.1_x64_Setup.exe",
+"Password reset email sent while importing Software-Suite_v12.3.1_x64_Setup.exe"
+],
+[
+"Removed from queue: Software-Suite_v12.3.1_x64_Setup.exe (password protected archive: True)",
+"Removed from queue: Software-Suite_v12.3.1_x64_Setup.exe (password protected archive: True)"
+],
+[
+"Archive Software-Suite_v12.3.1_x64_Setup.exe.rar is password protected; skipping",
+"Archive Software-Suite_v12.3.1_x64_Setup.exe.rar is password protected; skipping"
+],
+[
+"password: Software-Suite_v12.3.1_x64_Setup.exe",
+"password: [REDACTED]"
+],
+[
+"pwd: Software-Suite_v12.3.1_x64_Setup.exe",
+"pwd: [REDACTED]"
+],
+[
+"user=admin pwd=Software-Suite_v12.3.1_x64_Setup.exe",
+"user=admin pwd=[REDACTED]"
+],
+[
+"Software-Suite_v12.3.1_x64_Setup.exe password.txt",
+"Software-Suite_v12.3.1_x64_Setup.exe password.txt"
+],
+[
+"Grabbed Samples/Sample-Show.Name.S01E02.mkv from the download client",
+"Grabbed Samples/Sample-Show.Name.S01E02.mkv from the download client"
+],
+[
+"Rename failed for Samples/Sample-Show.Name.S01E02.mkv: file is in use",
+"Rename failed for Samples/Sample-Show.Name.S01E02.mkv: file is in use"
+],
+[
+"Password reset email sent while importing Samples/Sample-Show.Name.S01E02.mkv",
+"Password reset email sent while importing Samples/Sample-Show.Name.S01E02.mkv"
+],
+[
+"Removed from queue: Samples/Sample-Show.Name.S01E02.mkv (password protected archive: True)",
+"Removed from queue: Samples/Sample-Show.Name.S01E02.mkv (password protected archive: True)"
+],
+[
+"Archive Samples/Sample-Show.Name.S01E02.mkv.rar is password protected; skipping",
+"Archive Samples/Sample-Show.Name.S01E02.mkv.rar is password protected; skipping"
+],
+[
+"password: Samples/Sample-Show.Name.S01E02.mkv",
+"password: [REDACTED]"
+],
+[
+"pwd: Samples/Sample-Show.Name.S01E02.mkv",
+"pwd: [REDACTED]"
+],
+[
+"Password is Samples/Sample-Show.Name.S01E02.mkv",
+"Password is Samples/Sample-Show.Name.S01E02.mkv"
+],
+[
+"Password was Samples/Sample-Show.Name.S01E02.mkv",
+"Password was Samples/Sample-Show.Name.S01E02.mkv"
+],
+[
+"user=admin pwd=Samples/Sample-Show.Name.S01E02.mkv",
+"user=admin pwd=[REDACTED]"
+],
+[
+"path=/downloads/Samples/Sample-Show.Name.S01E02.mkv/pwd.txt",
+"path=/downloads/Samples/Sample-Show.Name.S01E02.mkv/pwd.txt"
+],
+[
+"Samples/Sample-Show.Name.S01E02.mkv password.txt",
+"Samples/Sample-Show.Name.S01E02.mkv password.txt"
+],
+[
+"Samples/Sample-Show.Name.S01E02.mkv.nfo password: see nfo",
+"Samples/Sample-Show.Name.S01E02.mkv.nfo password: [REDACTED] nfo"
+],
+[
+"password is in config.xml",
+"password is in config.xml"
+],
+[
+"password was moved to config.xml",
+"password was moved to config.xml"
+],
+[
+"pwd is config.xml",
+"pwd is config.xml"
+],
+[
+"Wrote config.xml (password hash updated)",
+"Wrote config.xml (password hash updated)"
+],
+[
+"password: config.xml",
+"password: [REDACTED]"
+],
+[
+"password is config.xml",
+"password is config.xml"
+],
+[
+"Password stored in config.production.yml",
+"Password stored in config.production.yml"
+],
+[
+"Password: config.production.yml",
+"Password: [REDACTED]"
+],
+[
+"Password stored in docker-compose.override.yml",
+"Password stored in docker-compose.override.yml"
+],
+[
+"password: see docker-compose.override.yml",
+"password: [REDACTED] docker-compose.override.yml"
+],
+[
+"password is in docker-compose.override.yml",
+"password is in docker-compose.override.yml"
+],
+[
+"pwd is docker-compose.override.yml",
+"pwd is docker-compose.override.yml"
+],
+[
+"Wrote docker-compose.override.yml (password hash updated)",
+"Wrote docker-compose.override.yml (password hash updated)"
+],
+[
+"password: docker-compose.override.yml",
+"password: [REDACTED]"
+],
+[
+"password is docker-compose.override.yml",
+"password is docker-compose.override.yml"
+],
+[
+"password: see app-1.2.3-SNAPSHOT.jar",
+"password: [REDACTED] app-1.2.3-SNAPSHOT.jar"
+],
+[
+"password is in app-1.2.3-SNAPSHOT.jar",
+"password is in app-1.2.3-SNAPSHOT.jar"
+],
+[
+"password was moved to app-1.2.3-SNAPSHOT.jar",
+"password was moved to app-1.2.3-SNAPSHOT.jar"
+],
+[
+"Wrote app-1.2.3-SNAPSHOT.jar (password hash updated)",
+"Wrote app-1.2.3-SNAPSHOT.jar (password hash updated)"
+],
+[
+"password: app-1.2.3-SNAPSHOT.jar",
+"password: [REDACTED]"
+],
+[
+"Password: app-1.2.3-SNAPSHOT.jar",
+"Password: [REDACTED]"
+],
+[
+"Password stored in Settings_v2.json",
+"Password stored in Settings_v2.json"
+],
+[
+"password: see Settings_v2.json",
+"password: [REDACTED] Settings_v2.json"
+],
+[
+"password is in Settings_v2.json",
+"password is in Settings_v2.json"
+],
+[
+"pwd is Settings_v2.json",
+"pwd is Settings_v2.json"
+],
+[
+"password: Settings_v2.json",
+"password: [REDACTED]"
+],
+[
+"password: see backup-2024-05-01_10-42-07.zip",
+"password: [REDACTED] backup-2024-05-01_10-42-07.zip"
+],
+[
+"password is in backup-2024-05-01_10-42-07.zip",
+"password is in backup-2024-05-01_10-42-07.zip"
+],
+[
+"password was moved to backup-2024-05-01_10-42-07.zip",
+"password was moved to backup-2024-05-01_10-42-07.zip"
+],
+[
+"Password stored in mcparr-0.5.0-py3-none-any.whl",
+"Password stored in mcparr-0.5.0-py3-none-any.whl"
+],
+[
+"password: see mcparr-0.5.0-py3-none-any.whl",
+"password: [REDACTED] mcparr-0.5.0-py3-none-any.whl"
+],
+[
+"password is in mcparr-0.5.0-py3-none-any.whl",
+"password is in mcparr-0.5.0-py3-none-any.whl"
+],
+[
+"password is mcparr-0.5.0-py3-none-any.whl",
+"password is mcparr-0.5.0-py3-none-any.whl"
+],
+[
+"password: see Dockerfile.Prod",
+"password: [REDACTED] Dockerfile.Prod"
+],
+[
+"password is in Dockerfile.Prod",
+"password is in Dockerfile.Prod"
+],
+[
+"password was moved to Dockerfile.Prod",
+"password was moved to Dockerfile.Prod"
+],
+[
+"pwd is Dockerfile.Prod",
+"pwd is Dockerfile.Prod"
+],
+[
+"Wrote Dockerfile.Prod (password hash updated)",
+"Wrote Dockerfile.Prod (password hash updated)"
+],
+[
+"password is Dockerfile.Prod",
+"password is Dockerfile.Prod"
+],
+[
+"password: see Passwords.Export.2024.csv",
+"password: [REDACTED] Passwords.Export.2024.csv"
+],
+[
+"pwd is Passwords.Export.2024.csv",
+"pwd is Passwords.Export.2024.csv"
+],
+[
+"Wrote Passwords.Export.2024.csv (password hash updated)",
+"Wrote Passwords.Export.2024.csv (password hash updated)"
+],
+[
+"password: Passwords.Export.2024.csv",
+"password: [REDACTED]"
+],
+[
+"Password: Passwords.Export.2024.csv",
+"Password: [REDACTED]"
+],
+[
+"password: see KeePass-2.55-Setup.exe",
+"password: [REDACTED] KeePass-2.55-Setup.exe"
+],
+[
+"Wrote KeePass-2.55-Setup.exe (password hash updated)",
+"Wrote KeePass-2.55-Setup.exe (password hash updated)"
+],
+[
+"password is KeePass-2.55-Setup.exe",
+"password is KeePass-2.55-Setup.exe"
+],
+[
+"Password: KeePass-2.55-Setup.exe",
+"Password: [REDACTED]"
+],
+[
+"password: see AppSettings.Production.json",
+"password: [REDACTED] AppSettings.Production.json"
+],
+[
+"password was moved to AppSettings.Production.json",
+"password was moved to AppSettings.Production.json"
+],
+[
+"pwd is AppSettings.Production.json",
+"pwd is AppSettings.Production.json"
+],
+[
+"password: AppSettings.Production.json",
+"password: [REDACTED]"
+],
+[
+"Password stored in Logs/app.2024-05-01.txt",
+"Password stored in Logs/app.2024-05-01.txt"
+],
+[
+"password: see Logs/app.2024-05-01.txt",
+"password: [REDACTED] Logs/app.2024-05-01.txt"
+],
+[
+"password is in Logs/app.2024-05-01.txt",
+"password is in Logs/app.2024-05-01.txt"
+],
+[
+"password was moved to Logs/app.2024-05-01.txt",
+"password was moved to Logs/app.2024-05-01.txt"
+],
+[
+"password: Logs/app.2024-05-01.txt",
+"password: [REDACTED]"
+],
+[
+"password is Logs/app.2024-05-01.txt",
+"password is Logs/app.2024-05-01.txt"
+],
+[
+"Password: Logs/app.2024-05-01.txt",
+"Password: [REDACTED]"
+],
+[
+"Password stored in /data/Media/TV/Show.Name/Season.01/Show.Name.S01E02.mkv",
+"Password stored in /data/Media/TV/Show.Name/Season.01/Show.Name.S01E02.mkv"
+],
+[
+"password: see /data/Media/TV/Show.Name/Season.01/Show.Name.S01E02.mkv",
+"password: [REDACTED] /data/Media/TV/Show.Name/Season.01/Show.Name.S01E02.mkv"
+],
+[
+"password was moved to /data/Media/TV/Show.Name/Season.01/Show.Name.S01E02.mkv",
+"password was moved to /data/Media/TV/Show.Name/Season.01/Show.Name.S01E02.mkv"
+],
+[
+"Wrote /data/Media/TV/Show.Name/Season.01/Show.Name.S01E02.mkv (password hash updated)",
+"Wrote /data/Media/TV/Show.Name/Season.01/Show.Name.S01E02.mkv (password hash updated)"
+],
+[
+"password: /data/Media/TV/Show.Name/Season.01/Show.Name.S01E02.mkv",
+"password: [REDACTED]"
+],
+[
+"password is /data/Media/TV/Show.Name/Season.01/Show.Name.S01E02.mkv",
+"password is /data/Media/TV/Show.Name/Season.01/Show.Name.S01E02.mkv"
+],
+[
+"Password: /data/Media/TV/Show.Name/Season.01/Show.Name.S01E02.mkv",
+"Password: [REDACTED]"
+],
+[
+"device ABCD6PJKZSP0P3EEOVOK online",
+"device ABCD6PJKZSP0P3EEOVOK online"
+],
+[
+"X-Request-Id: ABCDQ3YAI61O44R5AZFP",
+"X-Request-Id: ABCDQ3YAI61O44R5AZFP"
+],
+[
+"Transaction ABCDN1VDM6V2SS2IWT3I completed",
+"Transaction ABCDN1VDM6V2SS2IWT3I completed"
+],
+[
+"id=ABCDBGOXJ4ZDCHVUK2OT",
+"id=ABCDBGOXJ4ZDCHVUK2OT"
+],
+[
+"XKCDJQSCL6Y8JPZ64JTR",
+"XKCDJQSCL6Y8JPZ64JTR"
+],
+[
+"X-Request-Id: XKCDYJM19NRDLACGF936",
+"X-Request-Id: XKCDYJM19NRDLACGF936"
+],
+[
+"request-id: XKCDYMWSNB6XI1PCRL41",
+"request-id: XKCDYMWSNB6XI1PCRL41"
+],
+[
+"Customer ID: XKCDJV4O1E0G6WE9YZ6O",
+"Customer ID: XKCDJV4O1E0G6WE9YZ6O"
+],
+[
+"device ACCT7TEEFJINECFJI2P7 online",
+"device ACCT7TEEFJINECFJI2P7 online"
+],
+[
+"X-Request-Id: ACCTP2S8DRHP65WBCD3C",
+"X-Request-Id: ACCTP2S8DRHP65WBCD3C"
+],
+[
+"serial ACCTYWXP09NII3KJHOWQ",
+"serial ACCTYWXP09NII3KJHOWQ"
+],
+[
+"Ticket ACCTDXOZP9QWU3R2U7R6 opened",
+"Ticket ACCTDXOZP9QWU3R2U7R6 opened"
+],
+[
+"serial PROD7DIV2BR2NAZ1CSGN",
+"serial PROD7DIV2BR2NAZ1CSGN"
+],
+[
+"X-Request-Id: PRODGT9GY5BU7T9GIXCJ",
+"X-Request-Id: PRODGT9GY5BU7T9GIXCJ"
+],
+[
+"\"id\": \"PRODMTFF8RKIJLA8M5M1\"",
+"\"id\": \"PRODMTFF8RKIJLA8M5M1\""
+],
+[
+"\"id\": \"PROD1R5KMPZ0URM9K9IW\"",
+"\"id\": \"PROD1R5KMPZ0URM9K9IW\""
+],
+[
+"TXNM6MNA1ISGXPDHLVW3",
+"TXNM6MNA1ISGXPDHLVW3"
+],
+[
+"device TXN9PGMEYP5U5WXZZT88 online",
+"device TXN9PGMEYP5U5WXZZT88 online"
+],
+[
+"X-Request-Id: TXNVK8CUN03910EPT5U3",
+"X-Request-Id: TXNVK8CUN03910EPT5U3"
+],
+[
+"Transaction TXNQH3HCNL1ECFG9M7AD completed",
+"Transaction TXNQH3HCNL1ECFG9M7AD completed"
+],
+[
+"\"id\": \"ORDNU6BZL9FAN7SY81RL\"",
+"\"id\": \"ORDNU6BZL9FAN7SY81RL\""
+],
+[
+"Transaction ORD0GONOH7SE2HM2UMBP completed",
+"Transaction ORD0GONOH7SE2HM2UMBP completed"
+],
+[
+"Customer ID: ORDW6RE9OR747II3HZME",
+"Customer ID: ORDW6RE9OR747II3HZME"
+],
+[
+"serial ORDPHLPDVUNKIGB40BZA",
+"serial ORDPHLPDVUNKIGB40BZA"
+],
+[
+"\"id\": \"CUSTITA33LRICVYDKGC1\"",
+"\"id\": \"CUSTITA33LRICVYDKGC1\""
+],
+[
+"Customer ID: CUST2IB2NAP1UJQ0L3C1",
+"Customer ID: CUST2IB2NAP1UJQ0L3C1"
+],
+[
+"serial CUST4ACR4LR246O8H0T0",
+"serial CUST4ACR4LR246O8H0T0"
+],
+[
+"Ticket CUST8U02P8Q2YG6E35BT opened",
+"Ticket CUST8U02P8Q2YG6E35BT opened"
+],
+[
+"id=SKUG3VS62RG7E04I8QVR",
+"id=SKUG3VS62RG7E04I8QVR"
+],
+[
+"Order SKU0PD82G8XXZCYJ0998 shipped",
+"Order SKU0PD82G8XXZCYJ0998 shipped"
+],
+[
+"request-id: SKUD4CSGN4NM2N30KVFF",
+"request-id: SKUD4CSGN4NM2N30KVFF"
+],
+[
+"Ticket SKU1ZHGZMN8G9I7D430E opened",
+"Ticket SKU1ZHGZMN8G9I7D430E opened"
+],
+[
+"Customer ID: INVW55C6QWJZPROP9991",
+"Customer ID: INVW55C6QWJZPROP9991"
+],
+[
+"id=INVCGWG173729Y11QW0F",
+"id=INVCGWG173729Y11QW0F"
+],
+[
+"Transaction INVHGMWXUZ3FTVD0NCN4 completed",
+"Transaction INVHGMWXUZ3FTVD0NCN4 completed"
+],
+[
+"device INVAQ1XLG7C08DNSCFLM online",
+"device INVAQ1XLG7C08DNSCFLM online"
+],
+[
+"REF190ANAUZKA6V1UZ4Y",
+"REF190ANAUZKA6V1UZ4Y"
+],
+[
+"request-id: REFH2CIXRBFYUID0WMHU",
+"request-id: REFH2CIXRBFYUID0WMHU"
+],
+[
+"device REFP6MEZZDAUDD1E0TPX online",
+"device REFP6MEZZDAUDD1E0TPX online"
+],
+[
+"REF44KMACJ5JXMI9L01J",
+"REF44KMACJ5JXMI9L01J"
+],
+[
+"X-Request-Id: ASINXCNA689THUJNPLGI",
+"X-Request-Id: ASINXCNA689THUJNPLGI"
+],
+[
+"Order ASINFYAXSW618GFW1DZ1 shipped",
+"Order ASINFYAXSW618GFW1DZ1 shipped"
+],
+[
+"Customer ID: ASIN0QX8TD2C0OPL4GHR",
+"Customer ID: ASIN0QX8TD2C0OPL4GHR"
+],
+[
+"Transaction ASIN2JW3527M9KOVA9S5 completed",
+"Transaction ASIN2JW3527M9KOVA9S5 completed"
+],
+[
+"\"id\": \"BTIHZL3SQEHWVUA31PFA\"",
+"\"id\": \"BTIHZL3SQEHWVUA31PFA\""
+],
+[
+"request-id: BTIH8X60BIHUS9E33SL8",
+"request-id: BTIH8X60BIHUS9E33SL8"
+],
+[
+"License key ref BTIHL1QJ93UJMWWZ7X9X",
+"License key ref BTIHL1QJ93UJMWWZ7X9X"
+],
+[
+"Ticket BTIHUJFBPERKCC029GOS opened",
+"Ticket BTIHUJFBPERKCC029GOS opened"
+],
+[
+"Order UUIDC1P7PQA1577DVENH shipped",
+"Order UUIDC1P7PQA1577DVENH shipped"
+],
+[
+"\"id\": \"UUIDA4A2TL7H0YAG4GV1\"",
+"\"id\": \"UUIDA4A2TL7H0YAG4GV1\""
+],
+[
+"Invoice UUID19QWRMA3MMGMKCA9 paid",
+"Invoice UUID19QWRMA3MMGMKCA9 paid"
+],
+[
+"Customer ID: UUIDF9PF3E8OLSF4H0NQ",
+"Customer ID: UUIDF9PF3E8OLSF4H0NQ"
+],
+[
+"Invoice ZXCVHOW3LLDO0MYRB6K7 paid",
+"Invoice ZXCVHOW3LLDO0MYRB6K7 paid"
+],
+[
+"id=ZXCV1LOUI86GP2BCEOOW",
+"id=ZXCV1LOUI86GP2BCEOOW"
+],
+[
+"\"id\": \"ZXCVQ1NYAR2H7DX4M330\"",
+"\"id\": \"ZXCVQ1NYAR2H7DX4M330\""
+],
+[
+"Customer ID: ZXCVWX4IPWA61MUEWYD1",
+"Customer ID: ZXCVWX4IPWA61MUEWYD1"
+],
+[
+"request-id: AKIB18Y1ZC73K6OA907U",
+"request-id: AKIB18Y1ZC73K6OA907U"
+],
+[
+"License key ref AKIBW7M0JR0GQ9GNZ7I2",
+"License key ref AKIBW7M0JR0GQ9GNZ7I2"
+],
+[
+"X-Request-Id: AKIB4VFX7SE0TOU5H7HB",
+"X-Request-Id: AKIB4VFX7SE0TOU5H7HB"
+],
+[
+"Ticket AKIBJUDLSS2FWZIC25OG opened",
+"Ticket AKIBJUDLSS2FWZIC25OG opened"
+],
+[
+"device ASIBF3M96Q77ALWY4R6X online",
+"device ASIBF3M96Q77ALWY4R6X online"
+],
+[
+"Ticket ASIBT29HANXH5YA7XERC opened",
+"Ticket ASIBT29HANXH5YA7XERC opened"
+],
+[
+"Invoice ASIBLSMT7YQEKFOVQKGR paid",
+"Invoice ASIBLSMT7YQEKFOVQKGR paid"
+],
+[
+"request-id: ASIB6GIL0M2IG3I4NSWJ",
+"request-id: ASIB6GIL0M2IG3I4NSWJ"
+],
+[
+"AIDBOF49NU870HBI1RTB",
+"AIDBOF49NU870HBI1RTB"
+],
+[
+"device AIDBKZOJY9YNM0ASFI7X online",
+"device AIDBKZOJY9YNM0ASFI7X online"
+],
+[
+"Ticket AIDBJWMR6QLY0MWA34SX opened",
+"Ticket AIDBJWMR6QLY0MWA34SX opened"
+],
+[
+"Ticket AIDBOPI4X5BB66T70FPI opened",
+"Ticket AIDBOPI4X5BB66T70FPI opened"
+],
+[
+"Transaction BKIAFYW44CVNEUXE9ZBC completed",
+"Transaction BKIAFYW44CVNEUXE9ZBC completed"
+],
+[
+"id=BKIAKZCW1IFI0E8LFEZG",
+"id=BKIAKZCW1IFI0E8LFEZG"
+],
+[
+"License key ref BKIALUTKJG7YUFJFKQTS",
+"License key ref BKIALUTKJG7YUFJFKQTS"
+],
+[
+"request-id: BKIA5NLL475WRKR0AW90",
+"request-id: BKIA5NLL475WRKR0AW90"
+],
+[
+"License key ref AKIFTGGFRCEE8UVLPKFP",
+"License key ref AKIFTGGFRCEE8UVLPKFP"
+],
+[
+"request-id: AKIS76OHIMK3BB8YN0QY",
+"request-id: AKIS76OHIMK3BB8YN0QY"
+],
+[
+"request-id: AKIZ7LYD2RM2MVVXZFAF",
+"request-id: AKIZ7LYD2RM2MVVXZFAF"
+],
+[
+"X-Request-Id: AKINHWEXDXVIQUZ43428",
+"X-Request-Id: AKINHWEXDXVIQUZ43428"
+],
+[
+"id=SIAF4LNTE012JWSNF3XL",
+"id=SIAF4LNTE012JWSNF3XL"
+],
+[
+"Transaction SIARD74ML5TM2L1WWMNH completed",
+"Transaction SIARD74ML5TM2L1WWMNH completed"
+],
+[
+"Ticket SIAQ11ILMCZOL4210FXW opened",
+"Ticket SIAQ11ILMCZOL4210FXW opened"
+],
+[
+"device SIAR73FH9WC28XRAED7X online",
+"device SIAR73FH9WC28XRAED7X online"
+],
+[
+"Tracking AKIAHOSTING is not a key",
+"Tracking AKIAHOSTING is not a key"
+],
+[
+"ARN arn:aws:iam::123456789012:user/alice",
+"ARN arn:aws:iam::123456789012:user/alice"
+],
+[
+"Region ap-southeast-1 (ASIA PACIFIC)",
+"Region ap-southeast-1 (ASIA PACIFIC)"
+],
+[
+"Bucket AKIAHOSTEDFILES-backup",
+"Bucket AKIAHOSTEDFILES-backup"
+],
+[
+"ASIA_PACIFIC_REGION_CODE_001",
+"ASIA_PACIFIC_REGION_CODE_001"
+],
+[
+"AKIAIOSFODNN7EXAMPL",
+"AKIAIOSFODNN7EXAMPL"
+],
+[
+"AKIAIOSFODNN7EXAMPLEE",
+"AKIAIOSFODNN7EXAMPLEE"
+],
+[
+"akiaiosfodnn7example",
+"akiaiosfodnn7example"
+],
+[
+"xAKIAIOSFODNN7EXAMPLE",
+"xAKIAIOSFODNN7EXAMPLE"
+],
+[
+"AKIAIOSFODNN7EXAMPLEx",
+"AKIAIOSFODNN7EXAMPLEx"
+],
+[
+"AKIA IOSFODNN7EXAMPLE",
+"AKIA IOSFODNN7EXAMPLE"
+],
+[
+"AKIA-IOSFODNN7EXAMPLE",
+"AKIA-IOSFODNN7EXAMPLE"
+],
+[
+"AROAEXAMPLE is a role id prefix",
+"AROAEXAMPLE is a role id prefix"
+],
+[
+"AIDA prefix: IAM user ids start with AIDA",
+"AIDA prefix: IAM user ids start with AIDA"
+],
+[
+"Key prefixes: AKIA (long term), ASIA (temporary)",
+"Key prefixes: AKIA (long term), ASIA (temporary)"
+],
+[
+"https://example.com/redirect?to=user%2540example.com",
+"https://example.com/redirect?to=user%2540example.com"
+],
+[
+"https://example.com/u/%2540bob",
+"https://example.com/u/%2540bob"
+],
+[
+"https://example.com/search?q=%2540example.com",
+"https://example.com/search?q=%2540example.com"
+],
+[
+"https://example.com/track?email=jane.doe%2540example.com&campaign=Spring2024",
+"https://example.com/track?email=jane.doe%2540example.com&campaign=Spring2024"
+],
+[
+"https://example.com/a:b/c%2540example.com",
+"https://example.com/a:b/c%2540example.com"
+],
+[
+"Location: https://example.com/login?next=/u/%2540example.com",
+"Location: https://example.com/login?next=/u/%2540example.com"
+],
+[
+"https://example.com/%2540example.com/profile",
+"https://example.com/%2540example.com/profile"
+],
+[
+"https://example.com/feed?mention=%2540team&at=%2540example.com",
+"https://example.com/feed?mention=%2540team&at=%2540example.com"
+],
+[
+"http://example.com/path?x=1%2540y",
+"http://example.com/path?x=1%2540y"
+],
+[
+"https://example.com/redirect?to=user%2540example.org",
+"https://example.com/redirect?to=user%2540example.org"
+],
+[
+"https://example.com/share?addr=name%2540example.org&utm=1",
+"https://example.com/share?addr=name%2540example.org&utm=1"
+],
+[
+"https://social.example/%2540alice%2540example.org",
+"https://social.example/%2540alice%2540example.org"
+],
+[
+"https://example.com/u/%2540bob",
+"https://example.com/u/%2540bob"
+],
+[
+"GET /mailto/team%2540example.org HTTP/1.1",
+"GET /mailto/team%2540example.org HTTP/1.1"
+],
+[
+"https://example.com/track?email=jane.doe%2540example.org&campaign=Spring2024",
+"https://example.com/track?email=jane.doe%2540example.org&campaign=Spring2024"
+],
+[
+"https://example.com/%2540example.org/profile",
+"https://example.com/%2540example.org/profile"
+],
+[
+"https://example.com/feed?mention=%2540team&at=%2540example.org",
+"https://example.com/feed?mention=%2540team&at=%2540example.org"
+],
+[
+"https://example.com/track?email=jane.doe%2540mail.example.net&campaign=Spring2024",
+"https://example.com/track?email=jane.doe%2540mail.example.net&campaign=Spring2024"
+],
+[
+"Location: https://example.com/login?next=/u/%2540mail.example.net",
+"Location: https://example.com/login?next=/u/%2540mail.example.net"
+],
+[
+"http://mail.example.net/path?x=1%2540y",
+"http://mail.example.net/path?x=1%2540y"
+],
+[
+"https://example.com/share?addr=name%2540social.example&utm=1",
+"https://example.com/share?addr=name%2540social.example&utm=1"
+],
+[
+"https://example.com/u/%2540bob",
+"https://example.com/u/%2540bob"
+],
+[
+"https://example.com/%2540social.example/profile",
+"https://example.com/%2540social.example/profile"
+],
+[
+"https://example.com/feed?mention=%2540team&at=%2540social.example",
+"https://example.com/feed?mention=%2540team&at=%2540social.example"
+],
+[
+"http://social.example/path?x=1%2540y",
+"http://social.example/path?x=1%2540y"
+],
+[
+"https://example.com/share?addr=name%2540198.51.100.7&utm=1",
+"https://example.com/share?addr=name%2540198.51.100.7&utm=1"
+],
+[
+"https://example.com/u/%2540bob",
+"https://example.com/u/%2540bob"
+],
+[
+"GET /mailto/team%2540198.51.100.7 HTTP/1.1",
+"GET /mailto/team%2540198.51.100.7 HTTP/1.1"
+],
+[
+"https://example.com/track?email=jane.doe%2540198.51.100.7&campaign=Spring2024",
+"https://example.com/track?email=jane.doe%2540198.51.100.7&campaign=Spring2024"
+],
+[
+"Location: https://example.com/login?next=/u/%2540198.51.100.7",
+"Location: https://example.com/login?next=/u/%2540198.51.100.7"
+],
+[
+"https://example.com/%2540198.51.100.7/profile",
+"https://example.com/%2540198.51.100.7/profile"
+],
+[
+"http://198.51.100.7/path?x=1%2540y",
+"http://[REDACTED-IP]/path?x=1%2540y"
+],
+[
+"https://example.com/redirect?to=user%2540localhost",
+"https://example.com/redirect?to=user%2540localhost"
+],
+[
+"https://social.example/%2540alice%2540localhost",
+"https://social.example/%2540alice%2540localhost"
+],
+[
+"https://example.com/search?q=%2540localhost",
+"https://example.com/search?q=%2540localhost"
+],
+[
+"Location: https://example.com/login?next=/u/%2540localhost",
+"Location: https://example.com/login?next=/u/%2540localhost"
+],
+[
+"https://example.com/%2540localhost/profile",
+"https://example.com/%2540localhost/profile"
+],
+[
+"https://example.com/feed?mention=%2540team&at=%2540localhost",
+"https://example.com/feed?mention=%2540team&at=%2540localhost"
+],
+[
+"http://localhost/path?x=1%2540y",
+"http://localhost/path?x=1%2540y"
+],
+[
+"https://example.com/redirect?to=user%2540files.example.com:8080",
+"https://example.com/redirect?to=user%2540files.example.com:8080"
+],
+[
+"https://example.com/share?addr=name%2540files.example.com:8080&utm=1",
+"https://example.com/share?addr=name%2540files.example.com:8080&utm=1"
+],
+[
+"https://example.com/u/%2540bob",
+"https://example.com/u/%2540bob"
+],
+[
+"https://example.com/track?email=jane.doe%2540files.example.com:8080&campaign=Spring2024",
+"https://example.com/track?email=jane.doe%2540files.example.com:8080&campaign=Spring2024"
+],
+[
+"https://example.com/a:b/c%2540files.example.com:8080",
+"https://example.com/a:b/c%2540files.example.com:8080"
+],
+[
+"Location: https://example.com/login?next=/u/%2540files.example.com:8080",
+"Location: https://example.com/login?next=/u/%2540files.example.com:8080"
+],
+[
+"https://example.com/%2540files.example.com:8080/profile",
+"https://example.com/%2540files.example.com:8080/profile"
+],
+[
+"https://example.com/feed?mention=%2540team&at=%2540files.example.com:8080",
+"https://example.com/feed?mention=%2540team&at=%2540files.example.com:8080"
+],
+[
+"http://files.example.com:8080/path?x=1%2540y",
+"http://files.example.com:8080/path?x=1%2540y"
+],
+[
+"https://example.com:8443/api?cb=a%2540b",
+"https://example.com:8443/api?cb=a%2540b"
+],
+[
+"100%2540 discount",
+"100%2540 discount"
+],
+[
+"time:12:30%2540home",
+"time:12:30%2540home"
+],
+[
+"https://example.com/p?note=ratio:75%2540peak",
+"https://example.com/p?note=ratio:75%2540peak"
+],
+[
+"https://example.com/?a=b:c%2540d",
+"https://example.com/?a=b:c%2540d"
+],
+[
+"https://example.com/a%252540b",
+"https://example.com/a%252540b"
+],
+[
+"https://example.com/%252540",
+"https://example.com/%252540"
+],
+[
+"https://example.com/redirect?url=https%3A%2F%2Fexample.org%2Fu%2540alice",
+"https://example.com/redirect?url=https%3A%2F%2Fexample.org%2Fu%2540alice"
+],
+[
+"email=a%2540example.com&pw=",
+"email=a%2540example.com&pw="
+],
+[
+"key:value%2540host.example.com",
+"key:[REDACTED]"
+],
+[
+"QBT_SID_8080 is the cookie qBittorrent sets after login",
+"QBT_SID_8080 is the cookie qBittorrent sets after login"
+],
+[
+"Set-Cookie name: QBT_SID_8080; Path=/; HttpOnly",
+"Set-Cookie name: QBT_SID_8080; Path=/; HttpOnly"
+],
+[
+"?name=QBT_SID_8080&other=1",
+"?name=QBT_SID_8080&other=1"
+],
+[
+"cookies: QBT_SID_8080, theme, lang",
+"cookies: QBT_SID_8080, theme, lang"
+],
+[
+"QBT_SID_8080=&user=x",
+"QBT_SID_8080=&user=x"
+],
+[
+"QBT_SID_8080=; Max-Age=0&x=1",
+"QBT_SID_8080=; Max-Age=0&x=1"
+],
+[
+"GET /api/v2/app/version?QBT_SID_8080 HTTP/1.1",
+"GET /api/v2/app/version?QBT_SID_8080 HTTP/1.1"
+],
+[
+"cookie QBT_SID_8080 expired&retry=1",
+"cookie QBT_SID_8080 expired&retry=1"
+],
+[
+"QBT_SID_8080 &user=x",
+"QBT_SID_8080 &user=x"
+],
+[
+"QBT_SID_ is the prefix; the port follows, e.g. QBT_SID_8080&port=8080",
+"QBT_SID_ is the prefix; the port follows, e.g. QBT_SID_8080&port=8080"
+],
+[
+"Missing cookie QBT_SID_8080&user=x not found",
+"Missing cookie QBT_SID_8080&user=x not found"
+],
+[
+"QBT_SID_80800 is not valid",
+"QBT_SID_80800 is not valid"
+],
+[
+"QBT_SID_=x&y=1",
+"QBT_SID_=x&y=1"
+],
+[
+"MY_QBT_SID_8080=x&y=1",
+"MY_QBT_SID_8080=x&y=1"
+],
+[
+"xqbt_sid_8080=x&y=1",
+"xqbt_sid_8080=x&y=1"
+],
+[
+"?a=1&QBT_SID_8080=&b=2",
+"?a=1&QBT_SID_8080=&b=2"
+],
+[
+"GET /api/v2/torrents/info?filter=all&sort=name HTTP/1.1",
+"GET /api/v2/torrents/info?filter=all&sort=name HTTP/1.1"
+],
+[
+"GET /api/v2/sync/maindata?rid=0&sid=1 HTTP/1.1",
+"GET /api/v2/sync/maindata?rid=0&sid=[REDACTED] HTTP/1.1"
+],
+[
+"GET /api/v2/torrents/info?hashes=0123456789abcdef0123456789abcdef01234567&limit=10 HTTP/1.1",
+"GET /api/v2/torrents/info?hashes=[REDACTED]&limit=10 HTTP/1.1"
+],
+[
+"https://example.com/dl?sid_8080=notacookie&x=1",
+"https://example.com/dl?sid_8080=notacookie&x=1"
+],
+[
+"?theme=dark&lang=en&QBT_THEME=1&x=2",
+"?theme=dark&lang=en&QBT_THEME=1&x=2"
+],
+[
+"cookie=QBT_SID_8080&user=x",
+"cookie=[REDACTED]&user=x"
+],
+[
+"cookie QBT_SID_8080 set&user=x",
+"cookie QBT_SID_8080 set&user=x"
+],
+[
+"2024-05-01 10:42:07 INFO Sonarr: Imported Show.Name.S01E02.1080p.WEB-DL.x264-GRP in 2.3s",
+"2024-05-01 10:42:07 INFO Sonarr: Imported Show.Name.S01E02.1080p.WEB-DL.x264-GRP in 2.3s"
+],
+[
+"{\"queue\": 3, \"paused\": false, \"free_space\": \"1.2 TB\", \"version\": \"4.0.9.2244\"}",
+"{\"queue\": 3, \"paused\": false, \"free_space\": \"1.2 TB\", \"version\": \"4.0.9.2244\"}"
+],
+[
+"Radarr 5.8.3: 12 movies missing, 2 queued, 0 failing",
+"Radarr 5.8.3: 12 movies missing, 2 queued, 0 failing"
+],
+[
+"qBittorrent v5.0.2: 4 torrents, 1 stalled, DHT 312 nodes",
+"qBittorrent v5.0.2: 4 torrents, 1 stalled, DHT 312 nodes"
+],
+[
+"Download client Test failed: Connection refused (connect ECONNREFUSED 192.0.2.10:8080)",
+"Download client Test failed: Connection refused (connect ECONNREFUSED [REDACTED-IP]:8080)"
+],
+[
+"Health: IndexerStatusCheck - Indexers unavailable due to failures: Example Indexer",
+"Health: IndexerStatusCheck - Indexers unavailable due to failures: Example Indexer"
+],
+[
+"Disk /data: 3.4 TB free of 12 TB",
+"Disk /data: 3.4 TB free of 12 TB"
+],
+[
+"GET /api/v3/queue?page=1&pageSize=20&sortKey=timeleft HTTP/1.1 200 14ms",
+"GET /api/v3/queue?page=1&pageSize=20&sortKey=timeleft HTTP/1.1 200 14ms"
+],
+[
+"user-agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
+"user-agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"
+],
+[
+"ETag: W/\"33a64df551425fcc55e4d42a148795d9f25f89d4\"",
+"ETag: W/\"[REDACTED]\""
+],
+[
+"x-request-id: 1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d",
+"x-request-id: 1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d"
+],
+[
+"Tdarr: 1,204 files transcoded, 37 errors, queue 88",
+"Tdarr: 1,204 files transcoded, 37 errors, queue 88"
+],
+[
+"Scheduled task RefreshMonitoredDownloads finished in 00:00:01.234",
+"Scheduled task RefreshMonitoredDownloads finished in 00:00:01.234"
+],
+[
+"Updated Show Name (2019) - S03E04 [Bluray-1080p]",
+"Updated Show Name (2019) - S03E04 [Bluray-1080p]"
+]
+]
