@@ -14,14 +14,9 @@ A hand edit has no author MCParr can know. The row says ``file``, with no name, 
 noticed it. A change found when a process starts, made while MCParr was off, has the note
 ``startup``.
 
-Notes (comma-separated, from this list only):
-
-``first``    nothing was logged before: the first start after an upgrade, entry already in the file
-``moved``    the service has just moved to the masker, and an entry for it was already in the file
-``startup``  found when a process started, so made while MCParr was off or not yet logged
-``V1``       the section could not be read at all: every service shows nothing
-``V5``       the entry for this kind was not ``show`` or ``mask``: masked
-``V9``       MCParr failed on the section and fell to the strict side
+Notes are comma-separated codes from :data:`NOTE_MEANINGS`, which is what a page shows for each. A
+change a person made on the web page has none of ``first``, ``moved`` or ``startup``: those say
+how MCParr found a change in the file.
 """
 
 from __future__ import annotations
@@ -39,6 +34,16 @@ _log = logging.getLogger("mcparr.masking")
 SHOW: Final = "show"
 MASK: Final = "mask"
 SOURCES: Final = frozenset({"web", "file"})
+NOTE_MEANINGS: Final = {
+    "first": "Nothing was logged before: the first start after an upgrade, with this entry "
+    "already in the file.",
+    "moved": "The service has just moved to the shared masker, and this entry was already in "
+    "the file.",
+    "startup": "Found when MCParr started, so made while it was off or not yet logged.",
+    "V1": "The masking section could not be read at all: every service shows nothing.",
+    "V5": "The entry for this kind was neither show nor mask: the kind is masked.",
+    "V9": "MCParr failed on the masking section and fell to the strict side.",
+}
 
 
 def state_of(policy: MaskPolicy) -> dict[str, list[str]]:
@@ -52,6 +57,11 @@ def _kinds(names: list[str]) -> frozenset[ValueKind]:
     return frozenset(known[name] for name in names if name in known)
 
 
+def strictest(policy: MaskPolicy) -> MaskPolicy:
+    """``policy`` with every service showing nothing, not even a descriptive kind."""
+    return MaskPolicy({service: frozenset() for service in policy.shown})
+
+
 def widens(old: MaskPolicy, new: MaskPolicy) -> bool:
     """Whether ``new`` shows a kind of value that ``old`` did not."""
     return any(kinds - old.shown_for(service) for service, kinds in new.shown.items())
@@ -62,6 +72,7 @@ def _notes(
     kind: ValueKind,
     reports: tuple[Report, ...],
     *,
+    source: str,
     first: bool,
     moved: bool,
     startup: bool,
@@ -78,12 +89,13 @@ def _notes(
             and (not report.values or kind in report.values)
         ):
             codes.append("V5")
-    if first:
-        codes.append("first")
-    elif moved:
-        codes.append("moved")
-    if startup:
-        codes.append("startup")
+    if source == "file":
+        if first:
+            codes.append("first")
+        elif moved:
+            codes.append("moved")
+        if startup:
+            codes.append("startup")
     return ",".join(dict.fromkeys(codes)) or None
 
 
@@ -157,6 +169,7 @@ class MaskingLog:
                                 service,
                                 kind,
                                 reports,
+                                source=source,
                                 first=logged is None,
                                 moved=not known,
                                 startup=startup,

@@ -3,6 +3,8 @@
 import logging
 import os
 import sqlite3
+import subprocess
+import sys
 import threading
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -14,7 +16,7 @@ from mcparr.cli import logged_reload, record_start
 from mcparr.config import KindSchema
 from mcparr.db import MAX_MASKING_ROWS, Database, DatabaseError, MaskingChange, MaskingUpdate
 from mcparr.health import Health, Severity
-from mcparr.masking_audit import MaskingLog
+from mcparr.masking_audit import NOTE_MEANINGS, MaskingLog
 from mcparr.masking_policy import KindMasking, MaskPolicy, Problem, Report, ValueKind, defaults
 from mcparr.reload import Reloader, fingerprint
 from mcparr.runtime import Runtime, load_runtime, watch_candidates
@@ -456,7 +458,8 @@ def test_a_start_logs_what_changed_while_mcparr_was_off(harness: Harness, log: M
     harness.write({"moved": {"user_name": "show"}})
     before = fingerprint(config)
     runtime = harness.load()
-    assert record_start(log, runtime, before, harness.load, config) is runtime
+    started, logged = record_start(log, runtime, before, harness.load, config, harness.health)
+    assert (started is runtime, logged) == (True, True)
     assert rows(harness.db) == [("moved", "user_name", "mask", "show", "file", None, "startup")]
 
 
@@ -472,7 +475,8 @@ def test_a_start_reads_again_if_the_file_changes_while_it_is_logged_and_gives_up
         loads.append(1)
         return harness.load()
 
-    runtime = record_start(log, harness.load(), before, reload, config)
+    runtime, logged = record_start(log, harness.load(), before, reload, config, harness.health)
+    assert logged
     assert (len(loads), rows(harness.db)) == (
         1,
         [("moved", "address", "mask", "show", "file", None, "first,startup")],
@@ -484,9 +488,14 @@ def test_a_start_reads_again_if_the_file_changes_while_it_is_logged_and_gives_up
             return False
 
     with caplog.at_level(logging.WARNING, logger="mcparr.cli"):
-        record_start(Moving(harness.db, CAPABLE), runtime, before, reload, config)
+        served, logged = record_start(
+            Moving(harness.db, CAPABLE), runtime, before, reload, config, harness.health
+        )
     assert len(loads) == 4
     assert "kept changing" in caplog.text
+    assert not logged
+    assert served.policy.shown_for("moved") == frozenset()  # strictest, not the last reading
+    assert [m.severity for m in harness.health.messages()] == [Severity.ERROR]
 
 
 # --- the cap ------------------------------------------------------------------------------------
@@ -553,3 +562,120 @@ async def test_a_change_goes_out_by_the_log_export_with_none_of_the_files_text(
     assert "masking: moved address mask->show by file (first,startup)" in sent
     assert address not in sent
     assert secret not in sent
+
+
+# --- a start that cannot log -------------------------------------------------------------------
+
+
+def served_after_a_failed_start(harness: Harness, runtime: Runtime, logged: bool) -> None:
+    """The runtime is held back and the reloader reads the file again at its next poll, which logs
+    it, serves it and clears the health message."""
+    assert not logged
+    assert runtime.policy.shown_for("moved") == frozenset()
+    assert [m.severity for m in harness.health.messages()] == [Severity.ERROR]
+    reloader = Reloader(
+        runtime,
+        harness.load,
+        harness.on_change,
+        harness.health,
+        watch=lambda: watch_candidates(harness.data_dir),
+        audit=logged_reload(harness.log),
+    )
+    reloader.retry()
+    assert reloader.check()
+    assert harness.applied[-1].policy.shown_for("moved") == {V.ADDRESS, V.FILE_PATH}
+    assert harness.health.messages() == []
+    assert [r[1:4] for r in rows(harness.db)] == [("address", "mask", "show")]
+
+
+def test_a_start_that_cannot_write_the_log_serves_the_strictest_and_tries_again(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = harness.data_dir / "config.yaml"
+    harness.write({"moved": {"address": "show"}})
+    before = fingerprint(config)
+
+    def broken(decide: object) -> None:
+        raise DatabaseError("database error: OperationalError SQLITE_READONLY")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(harness.db, "update_masking", broken)
+        runtime, logged = record_start(
+            harness.log, harness.load(), before, harness.load, config, harness.health
+        )
+    served_after_a_failed_start(harness, runtime, logged)
+
+
+def test_a_start_whose_file_keeps_changing_serves_the_strictest_and_tries_again(
+    harness: Harness,
+) -> None:
+    config = harness.data_dir / "config.yaml"
+    harness.write({"moved": {"address": "show"}})
+    stale = fingerprint(config)
+    harness.write({"moved": {"address": "show", "email": "mask"}})  # not what was read
+
+    class Moving(MaskingLog):
+        def record(self, *args: object, **kwargs: object) -> bool:
+            return False
+
+    runtime, logged = record_start(
+        Moving(harness.db, CAPABLE),
+        harness.load(),
+        stale,
+        harness.load,
+        config,
+        harness.health,
+    )
+    served_after_a_failed_start(harness, runtime, logged)
+
+
+def test_a_start_while_another_process_holds_the_database_serves_the_strictest(
+    harness: Harness,
+) -> None:
+    config = harness.data_dir / "config.yaml"
+    harness.write({"moved": {"address": "show"}})
+    before = fingerprint(config)
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            "import sqlite3, sys\n"
+            "c = sqlite3.connect(sys.argv[1], isolation_level=None)\n"
+            "c.execute('BEGIN IMMEDIATE')\n"
+            "print('held', flush=True)\n"
+            "sys.stdin.readline()\n",
+            str(harness.db.path),
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout is not None
+        assert holder.stdout.readline().strip() == "held"
+        runtime, logged = record_start(
+            harness.log, harness.load(), before, harness.load, config, harness.health
+        )
+    finally:
+        assert holder.stdin is not None
+        holder.stdin.write("\n")
+        holder.stdin.flush()
+        holder.wait(timeout=30)
+    served_after_a_failed_start(harness, runtime, logged)
+
+
+# --- what a note means --------------------------------------------------------------------------
+
+
+def test_a_change_a_person_made_on_the_page_has_no_note_about_how_the_file_was_found(
+    db: Database,
+) -> None:
+    log = MaskingLog(db, CAPABLE)
+    log.record(policy(moved={V.ADDRESS}), source="web", actor="admin", startup=True)
+    log.record(MaskPolicy({**BASE, "legacy": frozenset({V.ADDRESS})}), source="web", actor="admin")
+    assert [r[6] for r in rows(db)] == [None, None, None]
+
+
+def test_every_note_a_row_can_carry_has_a_meaning() -> None:
+    assert set(NOTE_MEANINGS) == {"first", "moved", "startup", "V1", "V5", "V9"}

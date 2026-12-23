@@ -135,6 +135,11 @@ class Reloader:
         for path in extra:
             self._seen[path] = fingerprint(path)
 
+    def retry(self) -> None:
+        """Read the config file again at the next poll, though it has not changed: the runtime
+        being served was held back because its policy could not be logged."""
+        self._seen[self.runtime.watched[0]] = _RETRY
+
     def _log_unlogged(self) -> None:
         """Log a served policy that could not be logged when it was served, once the log works.
         A file that has changed since is logged by its newer reading, which also holds this."""
@@ -155,7 +160,6 @@ class Reloader:
         nothing more than the running one is served all the same, and one that shows more waits."""
         if self._audit is None:
             return True
-        config = self.runtime.watched[0]
         try:
             if self._audit(runtime, self._unchanged):
                 return True
@@ -165,7 +169,7 @@ class Reloader:
                 self._unlogged = (runtime, self._unchanged)
                 return True
             self._refuse(f"{type(error).__name__} while logging a masking change; see MCParr's log")
-        self._seen[config] = _RETRY
+        self.retry()
         return False
 
     def _apply(self, runtime: Runtime) -> bool:
