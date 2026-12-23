@@ -14,7 +14,8 @@ import string
 import time
 
 import pytest
-from masking_autobrr import read_errors, traced
+from masking_autobrr import read_errors
+from masking_timing import traced
 
 from mcparr.kinds import autobrr as ab
 from mcparr.safety.redact import REDACTED_HOST, HeldSecrets, holding

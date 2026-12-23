@@ -156,10 +156,10 @@ export function MaskingSettingsPage(): ReactNode {
         Masking keeps private details out of what the assistant reads: a masked value is replaced in
         the text by a marker such as <code>[REDACTED-IP]</code>. Here you choose, for each service
         and each kind of value, whether the assistant sees the value or the marker. A change applies
-        when you click Save. Activity, the logs and the log export always mask every kind of value,
-        whatever is chosen here. The tools that read several services at once,{" "}
-        <code>stack_find</code> and <code>stack_health</code>, follow no service&apos;s choice: they
-        mask as the defaults do.
+        when you click Save. Activity, the logs and the log export always hide passwords, addresses,
+        email addresses and user names, whatever is chosen here. The tools that read several services
+        at once, <code>stack_find</code> and <code>stack_health</code>, follow no service&apos;s
+        choice: they mask as the defaults do.
       </p>
       <Problems problems={problems} />
       {setUp.map((service) => (
@@ -280,9 +280,9 @@ function NoSettings({ services }: { services: MaskingService[] }): ReactNode {
       <h2 id="masking-none">No settings yet</h2>
       {waiting.length > 0 && (
         <p className="hint">
-          These services still mask as before and have no settings here. They get them when they
-          move to the shared masker, and anything written for them in config.yaml is ignored until
-          then: {names(waiting)}.{setUp.length > 0 && <> Set up here: {names(setUp)}.</>}
+          These services always use the default masking and have no settings here yet. Anything
+          written for them in config.yaml is ignored for now: {names(waiting)}.
+          {setUp.length > 0 && <> You have set up: {names(setUp)}.</>}
         </p>
       )}
       {nothing.length > 0 && (
@@ -371,6 +371,11 @@ function ValueRow(props: {
           )}
         </div>
         <div id={`${id}-warning`} aria-live="polite">
+          {!unsaved && wider && (
+            <span className="why">
+              More than the default: the assistant sees {value.what} from {service.title}.
+            </span>
+          )}
           {wider && unsaved && (
             <p className="warn">
               Once saved, the assistant will see {value.what} from {service.title} in every result

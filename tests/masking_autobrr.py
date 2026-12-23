@@ -17,8 +17,6 @@ Run it as ``python tests/masking_autobrr.py`` (see :mod:`masking_kinds`).
 
 from __future__ import annotations
 
-import sys
-
 import masking_kinds
 from masking_kinds import Answer, Row
 
@@ -254,11 +252,6 @@ HIDDEN_NAMES = (
     ("failed: Some.Release.Name.2023.1080p.WEB.H264-GRP", "Some.Release.Name.2023"),
     ("failed: /redirect/irc.example.net/x", "irc.example.net"),
 )
-
-
-def traced() -> bool:
-    """Whether a tracer is on (a run under coverage), which makes the code about 4 times slower."""
-    return sys.gettrace() is not None or bool(sys.monitoring.get_tool(sys.monitoring.COVERAGE_ID))
 
 
 def secrets(*values: str) -> Declared:
