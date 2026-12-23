@@ -155,6 +155,35 @@ def texts(seed: int, count: int) -> list[str]:
     return found
 
 
+_CUTS = [64, 120, 300, 500, 1000, 2000]
+_LONG = [
+    "u:P!{}@192.0.2.7",
+    "user:P!{}@db.example.com",
+    "user:hunter2x!{}@192.0.2.9",
+    "user:P!{}@localhost",
+    "password=a&{}",
+]
+
+
+def cut_texts(seed: int, count: int) -> list[str]:
+    """``count`` texts for the cut to length: a login or a value that the last step hides, of up to
+    250 characters, then words, then a piece that main's picks mask, near a length where one of the
+    functions cuts. What the step hides takes less room, so the cut reaches further into the text
+    than main's does (#379)."""
+    rng = random.Random(seed)  # noqa: S311
+    found: list[str] = []
+    for _ in range(count):
+        limit = rng.choice(_CUTS)
+        size = min(rng.choice([8, 30, 90, 150, 250]), limit // 2)
+        out = rng.choice(_LONG).format("".join(rng.choice("abXY09!/$") for _ in range(size)))
+        at = limit + rng.randint(-60, 40)
+        while len(out) < at:
+            out += " " + rng.choice(_WORDS)
+        out += " " + (_glued(rng) if rng.random() < 0.8 else rng.choice(_HELD_GLUED))
+        found.append(out + " end" * rng.choice([0, 30]))
+    return found
+
+
 def functions(value: str, held: HeldSecrets | None) -> dict[str, Callable[[], str]]:
     secrets = [HELD[0], "ab12cd34"]
     lines = [value, "frame= 12 fps=5 time=00:00:01.00", value]
@@ -168,6 +197,7 @@ def functions(value: str, held: HeldSecrets | None) -> dict[str, Callable[[], st
         "redact.scrubbed": lambda: redact(scrub_held(value)),
         "redact.trimmed": lambda: redact(trim_held(value, start=True, end=True, least=2)),
         "common.text": lambda: str(text("s", "f", value)),
+        "common.declared": lambda: str(text("s", "f", value, declared=declared)),
         "common.message": lambda: str(message("s", "f", value)),
         "common.bounded_text": lambda: str(bounded_text("s", "f", lambda: text("s", "f", value))),
         "autobrr.errors": lambda: json.dumps(autobrr._errors("error", [value], secrets)),

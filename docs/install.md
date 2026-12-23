@@ -7,12 +7,12 @@ MCParr from another machine, and the command line.
 ## The container image
 
 Each release is published as `ghcr.io/dadcoachengineer/mcparr`, for `linux/amd64` and
-`linux/arm64`. It's tagged with its version (`0.4.3`), its minor version (`0.4`, which moves to that
+`linux/arm64`. It's tagged with its version (`0.4.4`), its minor version (`0.4`, which moves to that
 minor version's newest release) and `latest`. Each image carries a signed build provenance
 attestation, which the GitHub CLI checks:
 
 ```sh
-gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.4.3 --owner dadcoachengineer
+gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.4.4 --owner dadcoachengineer
 ```
 
 **Upgrading.** A minor-version tag never moves to the next minor version: to go from 0.3 to 0.4,
@@ -29,10 +29,13 @@ the database afterwards: it names the columns it reads and writes, and its new r
 transport or address. 0.4.3 adds no configuration options, but an OpenAudible instance that already
 sets `library_file` is now searched by `stack_find`, which reads each book's title, author,
 narrator, series, year, length and audio types from that file; remove the option to keep its
-contents unread. Upgrade every MCParr process that shares a data directory, the server and any
-`--stdio` process, together: an older one stores rejected logins that a newer one's retry can't
-tell apart from earlier ones, it takes no lease before a login, so it can log in at the same
-instant as a newer one, and it records no transport or address.
+contents unread. Release 0.4.4 changes nothing in the data directory when it opens it, and adds no
+configuration options. When a user name changes, the old one that it keeps in the credential file is
+marked as a user name, and 0.4.3 reads that entry as before. Upgrade every MCParr process that
+shares a data directory, the server and any `--stdio` process, together: an older one stores
+rejected logins that a newer one's retry can't tell apart from earlier ones, it takes no lease
+before a login, so it can log in at the same instant as a newer one, and it records no transport or
+address.
 
 **After upgrading.** Recreate the container (with Compose, `docker compose up -d` after changing
 the tag), or restart the server where you installed it from PyPI, and restart or reconnect every MCP
@@ -46,7 +49,7 @@ Where MCParr is installed from PyPI and upgraded in place, as `pip install --upg
 upgrade` does, `stack_health` also notices a process that isn't the release installed. Its
 `installed_version` is the release installed on disk now, read from MCParr's own package metadata at
 each call; when that differs from `mcparr_version`, its messages start with a warning such as
-`MCParr 0.4.3 is running, but 0.4.4 is installed`. It lists the names in the folder MCParr is
+`MCParr 0.4.4 is running, but 0.4.5 is installed`. It lists the names in the folder MCParr is
 installed in, to find its own `dist-info` folder, reads the start of that folder's `METADATA`, and
 keeps or returns nothing else; it sends nothing. `installed_version` is null, with no warning, when
 the install can't be read: during an upgrade, say, or when the read takes more than 2 seconds. It is

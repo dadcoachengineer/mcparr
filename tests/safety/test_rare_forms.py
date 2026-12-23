@@ -89,7 +89,7 @@ def test_the_length_of_a_password_is_8_to_128_characters() -> None:
     assert not rare_forms._is_password_shaped("aB3-xyz")
     assert rare_forms._is_password_shaped("aB3-xyzz")
     long = "password is " + "aB3-" * 33
-    assert rare_forms.apply(long) == long
+    assert rare_forms.apply(long)[0] == long
 
 
 @pytest.mark.parametrize(
@@ -228,7 +228,7 @@ def test_the_rules_hold_in_an_autobrr_error(value: str, now: str) -> None:
     ],
 )
 def test_no_text_is_read_as_a_password_after_a_line_number(value: str) -> None:
-    assert rare_forms.apply(value) == value
+    assert rare_forms.apply(value)[0] == value
 
 
 def test_the_line_number_rule_is_the_redactors() -> None:
