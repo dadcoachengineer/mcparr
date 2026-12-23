@@ -14,7 +14,7 @@ from contextlib import contextmanager, nullcontext
 
 import pytest
 
-from mcparr.kinds.common import text, use_masker
+from mcparr.kinds.common import text
 from mcparr.masking_policy import MaskPolicy
 from mcparr.masking_policy import ValueKind as V
 from mcparr.safety import shown
@@ -22,7 +22,6 @@ from mcparr.safety.fence import fence
 from mcparr.safety.masker import Category, Declared, Literal, mask, mask_text
 from mcparr.safety.redact import HeldSecrets, holding
 
-use_masker("plex")
 OFFERED = frozenset({V.ADDRESS, V.EMAIL, V.USER_NAME, V.IRC_NICK, V.FILE_PATH, V.TRACKER_NAME})
 DEFAULT = frozenset({V.FILE_PATH, V.TRACKER_NAME})
 
@@ -459,7 +458,6 @@ def test_a_fixed_field_with_an_address_in_it_follows_the_address_setting() -> No
 
 
 def test_the_service_called_decides_not_the_name_a_text_carries() -> None:
-    use_masker("sonarr")
     pol = MaskPolicy(
         {"seerr": DEFAULT | {V.ADDRESS}, "sonarr": DEFAULT}, {"seerr": OFFERED, "sonarr": OFFERED}
     )

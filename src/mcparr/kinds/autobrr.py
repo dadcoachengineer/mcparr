@@ -55,7 +55,6 @@ from mcparr.kinds.common import (
     number,
     read,
     text,
-    use_masker,
     when,
     whole,
     word,
@@ -91,7 +90,6 @@ from mcparr.safety.shown import current_setting, declare, declared_names
 from mcparr.tools.registry import ToolContext, ToolItem, ToolSpec
 
 KIND: Final = "autobrr"
-use_masker(KIND)
 MAX_ERRORS: Final = 5
 
 # A DNS name: two or more labels, the last one letters (a TLS error can name a certificate's host).

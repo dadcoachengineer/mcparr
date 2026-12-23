@@ -52,7 +52,7 @@ from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import USER_NAME_PARTS, Runtime, UnsavedValues
 from mcparr.safety import marker_guard, markers, shown
 from mcparr.safety.fence import clean_text
-from mcparr.safety.masker import MARKERS, masked_whole
+from mcparr.safety.masker import MARKERS, held_in, mask_held, masked_whole
 from mcparr.safety.redact import (
     REDACTED,
     HeldSecrets,
@@ -186,20 +186,20 @@ def clean_result(model: type[BaseModel], value: object, held: HeldSecrets) -> ob
 def _cleaned(node: object, definitions: dict[str, Any], value: object, held: HeldSecrets) -> object:
     node = _resolved(node, definitions)
     if not isinstance(node, dict):
-        return held.scrub_json(value)
+        return _scrub_json(value, held)
     if isinstance(value, str):
-        return value if value in _fixed_values(node, definitions) else held.scrub(value)
+        return value if value in _fixed_values(node, definitions) else _scrub(value, held)
     branches = [node, *(_resolved(branch, definitions) for branch in node.get("anyOf") or [])]
     if isinstance(value, dict):
         objects = [b for b in branches if isinstance(b, dict) and b.get("type") == "object"]
         if len(objects) != 1:
-            return held.scrub_json(value)
+            return _scrub_json(value, held)
         properties: dict[str, Any] = objects[0].get("properties") or {}
         values = objects[0].get("additionalProperties")
         names = _resolved(objects[0].get("propertyNames"), definitions)
         fixed_keys = _own_fixed(names) if isinstance(names, dict) else set()
         return {
-            (key if key in properties or key in fixed_keys else held.scrub(key)): _cleaned(
+            (key if key in properties or key in fixed_keys else _scrub(key, held)): _cleaned(
                 properties.get(key, values), definitions, item, held
             )
             for key, item in value.items()
@@ -207,8 +207,28 @@ def _cleaned(node: object, definitions: dict[str, Any], value: object, held: Hel
     if isinstance(value, list):
         arrays = [b for b in branches if isinstance(b, dict) and b.get("type") == "array"]
         if len(arrays) != 1:
-            return held.scrub_json(value)
+            return _scrub_json(value, held)
         return [_cleaned(arrays[0].get("items"), definitions, item, held) for item in value]
+    return value
+
+
+def _scrub(text: str, held: HeldSecrets) -> str:
+    """``text`` with ``held``'s values removed: as the held set removes them, then as the masker
+    finds them (any case, any form), which a field no pass reads needs (#333)."""
+    return mask_held(held.scrub(text), held)
+
+
+def _scrub_json(value: object, held: HeldSecrets) -> object:
+    """:meth:`HeldSecrets.scrub_json` with :func:`_scrub` for each string, keys included."""
+    if isinstance(value, str):
+        return _scrub(value, held)
+    if isinstance(value, list):
+        return [_scrub_json(v, held) for v in value]
+    if isinstance(value, dict):
+        return {
+            _scrub(k, held) if isinstance(k, str) else k: _scrub_json(v, held)
+            for k, v in value.items()
+        }
     return value
 
 
@@ -1147,7 +1167,9 @@ class McpService:
         # Every string looked at as scrub sees it, hidden characters taken out too (#167), when the
         # dump shows one: it escapes them, so a value they split would not be seen there.
         if final and (
-            final.appears_in(looked) or (may_hide(looked) and final.scrub_json(checked) != checked)
+            final.appears_in(looked)
+            or held_in(looked, final)
+            or (may_hide(looked) and final.scrub_json(checked) != checked)
         ):
             # A value that reached the result without passing the redactor: removed from the
             # whole result, which must still be a valid result of its tool, or none is returned.

@@ -156,11 +156,9 @@ A setting reaches the results and errors of the service's own tools. `stack_find
 `stack_health` read several services and follow no service's setting: they mask as the defaults do,
 whatever a service shows or hides in its own tools. The page says so.
 
-Only the services on the shared masker take a setting: Uptime Kuma, qBittorrent, Nginx Proxy
-Manager, autobrr, Docker, Tdarr and the 14 that moved in step 3 (Sonarr, Radarr, Prowlarr, Bazarr,
-Recyclarr, Plex, Tautulli, Seerr, Maintainerr, Kometa, ReadMeABook, Calibre-Web, OpenAudible, qBit
-Manage). The others (FlareSolverr, MouseHole, Shelfmark, Threadfin) have no free text and no kinds,
-and an entry for them in `config.yaml` is ignored (a line in the application log says so).
+Every service with kinds of value takes a setting. FlareSolverr, MouseHole, Shelfmark and Threadfin
+have no free text and no kinds, and an entry for one in `config.yaml` is ignored (a line in the
+application log says so).
 
 **What a bad `masking` section does.** A wrong entry never stops MCParr: an unknown service or kind is
 ignored, and a value that is not `show` or `mask`, or a service entry that is not a mapping, masks

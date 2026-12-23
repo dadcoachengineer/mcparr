@@ -1428,6 +1428,20 @@ def held_masker(held: HeldSecrets | None) -> Masker:
         return found
 
 
+def held_in(text: str, held: HeldSecrets | None) -> bool:
+    """Whether ``text`` holds a value of ``held``, found as the masker finds one: in any case and
+    in any form of the module's docstring."""
+    return bool(held_masker(held).spans(text))
+
+
+def mask_held(text: str, held: HeldSecrets | None) -> str:
+    """``text`` with each value of ``held`` replaced by the marker, found as the masker finds it,
+    and nothing else changed: for a string that no pass reads, a field that an app fills from a
+    fixed list, which the result's last check still hides a credential in (#333)."""
+    spans = held_masker(held).spans(text)
+    return marked(text, spans, REDACTED) if spans else text
+
+
 def mask_text(
     value: str,
     *,

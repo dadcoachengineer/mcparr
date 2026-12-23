@@ -18,7 +18,6 @@ from mcparr.config import Config, KindSchema, parse_config
 from mcparr.health import Health
 from mcparr.kinds import KINDS
 from mcparr.masking_policy import (
-    DECLARING,
     DEFAULT_SHOWN,
     KindMasking,
     MaskPolicy,
@@ -28,7 +27,6 @@ from mcparr.masking_policy import (
     _digest,
     capabilities,
     log_reports,
-    on_masker,
     resolve,
 )
 from mcparr.reload import Reloader
@@ -45,9 +43,8 @@ def _fresh_log(monkeypatch: pytest.MonkeyPatch) -> None:
 
 ALL = frozenset(V) - {V.CREDENTIAL}
 KINDS_FAKE: Mapping[str, KindMasking] = {
-    "moved": KindMasking(frozenset({V.ADDRESS, V.EMAIL, V.FILE_PATH, V.TRACKER_NAME}), True),
-    "other": KindMasking(frozenset({V.ADDRESS, V.USER_NAME, V.DISPLAY_NAME}), True),
-    "legacy": KindMasking(frozenset({V.ADDRESS}), False),
+    "moved": KindMasking(frozenset({V.ADDRESS, V.EMAIL, V.FILE_PATH, V.TRACKER_NAME})),
+    "other": KindMasking(frozenset({V.ADDRESS, V.USER_NAME, V.DISPLAY_NAME})),
 }
 
 
@@ -63,11 +60,10 @@ def problems(raw: object) -> list[Problem]:
     return [r.problem for r in resolve(raw, KINDS_FAKE).reports]
 
 
-def test_no_section_gives_each_moved_service_its_defaults() -> None:
+def test_no_section_gives_each_service_its_defaults() -> None:
     policy = resolve(None, KINDS_FAKE).policy
     assert policy.shown_for("moved") == {V.FILE_PATH, V.TRACKER_NAME}
     assert policy.shown_for("other") == {V.DISPLAY_NAME}
-    assert policy.shown_for("legacy") == frozenset()
     assert policy.beyond_default("moved") == frozenset()
     assert resolve(None, KINDS_FAKE).reports == ()
 
@@ -102,13 +98,6 @@ def test_v2_an_unknown_service_is_ignored() -> None:
     assert shown(raw) == {V.FILE_PATH, V.TRACKER_NAME}
     (report,) = resolve(raw, KINDS_FAKE).reports
     assert (report.problem, report.count, report.services) == (Problem.UNKNOWN, 2, ())
-
-
-def test_v3_a_service_that_has_not_moved_is_ignored() -> None:
-    raw = {"services": {"legacy": {"address": "show"}}}
-    resolved = resolve(raw, KINDS_FAKE)
-    assert resolved.policy.shown_for("legacy") == frozenset()
-    assert [(r.problem, r.services) for r in resolved.reports] == [(Problem.NOT_MOVED, ("legacy",))]
 
 
 def test_v4_an_unknown_kind_of_value_or_one_the_service_lacks_is_ignored() -> None:
@@ -166,9 +155,9 @@ def test_v8_a_service_kind_that_declares_the_credential_cannot_be_built() -> Non
 # The shipped kinds, and a service that wrongly offers the credential, which no entry may show.
 CAPS = {
     **capabilities(KINDS),
-    "hostile": KindMasking(frozenset({V.CREDENTIAL, V.ADDRESS, V.FILE_PATH}), True),
+    "hostile": KindMasking(frozenset({V.CREDENTIAL, V.ADDRESS, V.FILE_PATH})),
 }
-MOVED = sorted(name for name, k in CAPS.items() if k.on_masker)
+MOVED = sorted(CAPS)
 JUNK: list[object] = [
     "show", "mask", "sho", "Show", "SHOW", " show", "yes", "no", "on", "", None, True, False, 0, 1,
     3.5, [], ["show"], {}, {"x": 1}, "credential", "unmask",
@@ -260,7 +249,7 @@ def test_random_sections_through_load_runtime_match_the_rules_written_by_hand(
 def test_a_credential_a_service_wrongly_offers_is_still_never_shown(
     tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
 ) -> None:
-    hostile = {"hostile": KindMasking(frozenset({V.CREDENTIAL, V.ADDRESS, V.FILE_PATH}), True)}
+    hostile = {"hostile": KindMasking(frozenset({V.CREDENTIAL, V.ADDRESS, V.FILE_PATH}))}
     raw = {"services": {"hostile": {"credential": "show", "address": "show"}}}
     (tmp_path / "config.yaml").write_text(yaml.safe_dump({"masking": raw}), encoding="utf-8")
     runtime = load_runtime(
@@ -371,14 +360,6 @@ def test_the_log_line_for_yes_says_yaml_reads_it_as_true(
 def test_every_shipped_kind_declares_values_and_no_credential() -> None:
     for name, kind in KINDS.items():
         assert V.CREDENTIAL not in kind.values, name
-    assert {name for name, kind in capabilities(KINDS).items() if kind.on_masker} == {
-        "kuma", "qbittorrent", "npm", "autobrr",  # they declare to the masker
-        "sonarr", "radarr", "prowlarr", "bazarr", "recyclarr",  # moved: step 3, PR 4
-        "plex", "tautulli", "seerr", "maintainerr", "kometa",
-        "readmeabook", "calibreweb", "openaudible", "qbitmanage",
-        "docker",  # moved: step 6
-        "tdarr",  # moved: step 5
-    }  # fmt: skip
     assert {name for name, kind in KINDS.items() if not kind.values} == {
         "flaresolverr",
         "mousehole",
@@ -514,7 +495,6 @@ def test_load_runtime_resolves_the_policy_and_logs_one_line_per_problem(
                             "user_name": "show",
                             secret: "show",
                         },
-                        "legacy": {"address": "show"},
                         secret: {"address": "show"},
                     },
                     secret: 1,
@@ -533,11 +513,9 @@ def test_load_runtime_resolves_the_policy_and_logs_one_line_per_problem(
             masking=KINDS_FAKE,
         )
     assert runtime.policy.shown_for("moved") == {V.ADDRESS, V.FILE_PATH, V.TRACKER_NAME}
-    assert runtime.policy.shown_for("legacy") == frozenset()
     lines = [r.getMessage() for r in caplog.records]
-    assert len(lines) == len(set(lines)) == 5  # unknown, not moved, not had, credential, bad value
+    assert len(lines) == len(set(lines)) == 4  # unknown, not had, credential, bad value
     assert not any(secret in line for line in lines)
-    assert any("has not moved to the shared masker (legacy)" in line for line in lines)
     assert any("credential" in line and "moved" in line for line in lines)
 
 
@@ -575,14 +553,3 @@ def uses_the_masker(module: str) -> bool:
     """Whether the kind's module hands what it declares to the masker: a ``declared=`` keyword."""
     tree = ast.parse(inspect.getsource(sys.modules[module]))
     return any(isinstance(node, ast.keyword) and node.arg == "declared" for node in ast.walk(tree))
-
-
-def test_a_kind_whose_text_goes_through_the_masker_is_marked_and_the_others_are_not() -> None:
-    from mcparr.kinds import common
-
-    declaring = {name for name in KINDS if uses_the_masker(f"mcparr.kinds.{name}")}
-    assert declaring == DECLARING  # a kind that declares to the masker is in the record
-    recorded = frozenset(getattr(common, "_MASKER_KINDS", ()))
-    assert on_masker() == DECLARING | recorded  # and the record holds nothing else
-    for name in set(KINDS) - declaring - recorded:
-        assert not capabilities(KINDS)[name].on_masker, name

@@ -7,7 +7,7 @@ import json
 import logging
 import unicodedata
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -29,6 +29,7 @@ from mcparr.kinds.readmeabook import READMEABOOK
 from mcparr.kinds.sonarr import SONARR
 from mcparr.logins import LoginLocks
 from mcparr.runtime import load_runtime
+from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.service import _Context, allowed_for, build_registry
 from mcparr.tools import find as fd
 from mcparr.tools.find import STACK_FIND, FindInput, StackFind
@@ -361,6 +362,21 @@ async def test_a_failing_source_is_reported_beside_the_others() -> None:
     assert "fake-api-key-0000" not in dumped(output) + output.text()
     assert "sonarr son: error" in output.text()
     assert {m.service for m in output.matches} == {"plex", "calibreweb", "readmeabook"}
+
+
+async def test_a_tool_error_that_holds_a_credential_is_masked_as_any_text_is() -> None:
+    # Both ``redact`` and the masker hide the key; only the masker hides it in any case and in
+    # every line (#333).
+    async def finder(*_: Any) -> Any:
+        raise ToolError("login failed for ZetaPlex\nsecond line")
+
+    with holding(HeldSecrets(["zetaplex"])):
+        [matches, source] = await fd._one(
+            cast(ToolContext, object()), "sonarr", finder, "son", "expanse", 5
+        )
+    assert matches == []
+    assert source.state == "error"
+    assert source.detail == "login failed for [REDACTED]\nsecond line"
 
 
 async def test_a_calibreweb_feed_over_the_cap_fails_that_source_alone() -> None:

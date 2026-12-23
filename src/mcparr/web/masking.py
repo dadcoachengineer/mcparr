@@ -195,17 +195,6 @@ def _section_problems(raw: object, caps: Mapping[str, KindMasking]) -> list[dict
             )
             continue
         title = _title(name)
-        if not offered.on_masker:
-            found.append(
-                _problem(
-                    "not_moved",
-                    f"{title}: config.yaml has settings for it. They do nothing until it follows "
-                    "these settings, and are kept.",
-                    "kept",
-                    name,
-                )
-            )
-            continue
         if not isinstance(entries, Mapping) or len(entries) > MAX_KINDS:
             found.append(
                 _problem(
@@ -289,26 +278,24 @@ def masking_view(ws: Workspace, caps: Mapping[str, KindMasking]) -> dict[str, An
     for name, offered in caps.items():
         shown = resolved.policy.shown_for(name)
         values = []
-        if offered.on_masker:
-            for kind, info in VALUES.items():
-                if kind in offered.values:
-                    values.append(
-                        {
-                            "kind": kind.value,
-                            "title": info.title,
-                            "covers": info.covers,
-                            "what": info.what,
-                            "note": info.note,
-                            "default": default_state(kind),
-                            "current": SHOW if kind in shown else MASK,
-                        }
-                    )
+        for kind, info in VALUES.items():
+            if kind in offered.values:
+                values.append(
+                    {
+                        "kind": kind.value,
+                        "title": info.title,
+                        "covers": info.covers,
+                        "what": info.what,
+                        "note": info.note,
+                        "default": default_state(kind),
+                        "current": SHOW if kind in shown else MASK,
+                    }
+                )
         services.append(
             {
                 "kind": name,
                 "title": _title(name),
                 "instances": counts.get(name, 0),
-                "on_masker": offered.on_masker,
                 "has_values": bool(offered.values),
                 "values": values,
             }
@@ -330,10 +317,6 @@ def _desired(data: object, caps: Mapping[str, KindMasking]) -> dict[str, dict[Va
         if offered is None:
             raise InstanceError(400, f"{_name(service)}: MCParr has no such service")
         title = _title(service)
-        if not offered.on_masker:
-            raise InstanceError(
-                400, f"{title} does not follow these settings yet, so it has none to change"
-            )
         if not isinstance(kinds, dict):
             raise InstanceError(400, f"{title}: its settings must be an object")
         chosen: dict[ValueKind, str] = {}

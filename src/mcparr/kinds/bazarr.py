@@ -37,7 +37,6 @@ from mcparr.kinds.common import (
     message,
     read,
     text,
-    use_masker,
     whole,
     word,
 )
@@ -49,7 +48,6 @@ from mcparr.safety.shown import fixed
 from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "bazarr"
-use_masker(KIND)
 _EPISODE_NUMBER: Final = re.compile(r"([0-9]{1,4})x([0-9]{1,5})")
 _LANGUAGE_CODE: Final = re.compile(r"[a-z]{2,3}(?:-[A-Za-z]{2,4})?")
 _LOCAL_TIME: Final = re.compile(r"[0-9][0-9/.:, -]{4,30}")

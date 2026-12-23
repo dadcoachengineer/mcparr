@@ -29,7 +29,7 @@ import masking_coverage
 import pytest
 from kind_harness import FAKE_KEY, call, dumped
 
-from mcparr.kinds import common, kometa, maintainerr, plex, radarr, seerr, sonarr, tautulli
+from mcparr.kinds import kometa, maintainerr, plex, radarr, seerr, sonarr, tautulli
 from mcparr.kinds.common import text, unfenced, word
 from mcparr.safety.fence import TRUNCATION_MARKER
 from mcparr.safety.masker import MARKERS
@@ -316,19 +316,14 @@ def _open(fenced: str | None) -> str:
     return match.group()
 
 
-def _on_masker(service: str) -> bool:
-    """Whether ``service``'s texts take the masker's path in this checkout."""
-    return service in common._MASKER_KINDS
-
-
 def _expected(scenario: str) -> list[str | None]:
     """Main's output for the corpus, with each difference of the table applied."""
     table = TABLES[scenario]
     found: list[str | None] = []
-    for (service, _, _, written), main in zip(
+    for (_service, _, _, written), main in zip(
         SNAPSHOT["entries"], SNAPSHOT["outputs"][scenario], strict=True
     ):
-        if written in table and main is not None and _on_masker(service):
+        if written in table and main is not None:
             found.append(_open(main) + table[written][0] + "<</>>")
         else:
             found.append(main)
@@ -343,10 +338,6 @@ def test_the_snapshot_is_main_s() -> None:
     }
     assert len(SNAPSHOT["entries"]) == 774
     assert {e[0] for e in SNAPSHOT["entries"]} == {*SERVICES, *ARR}
-
-
-def test_every_service_of_the_group_is_on_the_masker() -> None:
-    assert set(SERVICES) <= common._MASKER_KINDS
 
 
 @pytest.mark.parametrize("scenario", list(TABLES))
@@ -369,10 +360,9 @@ def test_each_row_of_the_table_is_used_and_the_changes_are_counted(
     assert len(changed) == CHANGED[scenario]
     # A title of the arr kinds differs from main only once its kind is on the masker.
     arr = [e[3] for e, a, b in rows if a != b and e[0] in ARR]
-    assert len(arr) == (ARR_CHANGED[scenario] if all(map(_on_masker, ARR)) else 0)
+    assert len(arr) == ARR_CHANGED[scenario]
     assert set(changed) | set(arr) <= set(TABLES[scenario])
-    if all(map(_on_masker, ARR)):
-        assert set(changed) | set(arr) == set(TABLES[scenario])
+    assert set(changed) | set(arr) == set(TABLES[scenario])
 
 
 def test_the_table_lists_the_kinds_and_each_row_has_one() -> None:
@@ -681,10 +671,7 @@ async def test_seerr_titles_are_masked_under_sonarr_and_radarr() -> None:
     shown = {r.title_from: r.title for r in output.requests}
     assert shown["tv"] == "<<untrusted:sonarr.title>>Show [REDACTED]<</>>"
     assert corpus.SEERR_KEY not in dumped(output)
-    if _on_masker("radarr"):
-        assert shown["films"] == "<<untrusted:radarr.title>>Film [REDACTED]<</>>"
-    else:
-        assert shown["films"] == "<<untrusted:radarr.title>>Film fake%2Dseerr%2Dkey%2D0000<</>>"
+    assert shown["films"] == "<<untrusted:radarr.title>>Film [REDACTED]<</>>"
 
 
 async def test_maintainerr_collections_mask_a_held_title_word() -> None:

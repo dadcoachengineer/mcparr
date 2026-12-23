@@ -38,7 +38,7 @@ ODD_KEYS = [
 
 
 def _section(rng: random.Random) -> str:
-    services = [n for n, k in CAPS.items() if k.on_masker]
+    services = list(CAPS)
     lines = ["masking:"]
     if rng.random() < 0.1:
         lines.append(f"  services: {rng.choice(ODD_VALUES)}")

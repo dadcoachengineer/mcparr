@@ -19,7 +19,6 @@ from collections.abc import Callable
 
 import pytest
 
-from mcparr.kinds import common
 from mcparr.kinds.common import text
 from mcparr.safety import markers
 from mcparr.safety.masker import Category, Declared, Literal, Masker, mask, mask_text
@@ -128,13 +127,6 @@ def test_the_pass_takes_the_markers_the_numbering_reads() -> None:
     assert "jdoe" not in done
     assert done.count("[REDACTED-USER-1]") == 2
     assert "[REDACTED-HOST]" in done
-
-
-def test_the_pass_is_for_the_masker_only() -> None:
-    with pytest.raises(ValueError, match="shared masker"):
-        text("never_moved", "f", "x", then=hide_host)
-    with pytest.raises(ValueError, match="shared masker"):
-        text("never_moved", "f", "x", edge="start")
 
 
 # --- B: anywhere -----------------------------------------------------------------------------
@@ -477,22 +469,6 @@ def test_the_masker_hides_the_edge_of_every_category_of_held_and_declared_value(
     # Found as the redactor finds a user name: in the case it was written, or all one case.
     assert edged("SER01 x", "start", users=("fakeuser01",)) == "[REDACTED] x"
     assert edged("Ser01 x", "start", users=("fakeuser01",)) == "Ser01 x"
-
-
-def test_the_edge_of_a_kind_that_has_moved_goes_too(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(common, "_MASKER_KINDS", {"moved"})
-    with holding(HeldSecrets([KEY])):
-        assert (
-            text("moved", "f", "key-0000 x", edge="start")
-            == "<<untrusted:moved.f>>[REDACTED] x<</>>"
-        )
-        assert (
-            text("moved", "f", "x fake-a", edge="end") == "<<untrusted:moved.f>>x [REDACTED]<</>>"
-        )
-        assert text("moved", "f", "key-0000 x") == "<<untrusted:moved.f>>key-0000 x<</>>"
-        assert text("moved", "f", "a corp-gw", then=hide_host) == (
-            "<<untrusted:moved.f>>a [REDACTED-HOST]<</>>"
-        )
 
 
 def test_what_a_fence_keeps_after_the_part_goes_with_it() -> None:

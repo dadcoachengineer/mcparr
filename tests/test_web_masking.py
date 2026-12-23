@@ -41,11 +41,11 @@ pytestmark = pytest.mark.anyio
 
 URL = API_PREFIX + "/settings/masking"
 CAPS = capabilities(KINDS)
-# Two kinds that follow the settings in this build, and one that does not.
-MOVED = sorted(name for name, caps in CAPS.items() if caps.on_masker)
+# A kind with kinds of value, and one with none: its results hold no free text.
+MOVED = sorted(name for name, caps in CAPS.items() if caps.values)
 assert "qbittorrent" in MOVED
 UNMOVED = "shelfmark"
-assert not CAPS[UNMOVED].on_masker
+assert not CAPS[UNMOVED].values
 
 
 @pytest.fixture
@@ -98,7 +98,6 @@ async def test_a_service_lists_the_kinds_it_has_and_no_credential(site: Site) ->
     async with site.client() as c:
         body = await view(c)
     qbit = service(body, "qbittorrent")
-    assert qbit["on_masker"] is True
     assert [v["kind"] for v in qbit["values"]] == [
         k.value for k in page.VALUES if k in CAPS["qbittorrent"].values
     ]
@@ -109,12 +108,10 @@ async def test_a_service_lists_the_kinds_it_has_and_no_credential(site: Site) ->
     assert isinstance(body["revision"], str)
 
 
-async def test_a_service_not_on_the_masker_says_so_and_has_no_rows(site: Site) -> None:
-    # Every service that has kinds has moved: the one that is not has no free text, so no kind.
+async def test_a_service_with_no_kinds_of_value_has_no_rows(site: Site) -> None:
     async with site.client() as c:
         body = await view(c)
     unmoved = service(body, UNMOVED)
-    assert unmoved["on_masker"] is False
     assert unmoved["values"] == []
     assert unmoved["has_values"] is False
 
@@ -200,7 +197,7 @@ async def test_saving_a_service_changes_no_other_service(site: Site) -> None:
     [
         ({"qbittorrent": {"credential": "show"}}, "can never be shown"),
         ({"qbittorrent": {"credential": "mask"}}, "can never be shown"),
-        ({UNMOVED: {"address": "show"}}, "does not follow"),
+        ({UNMOVED: {"address": "show"}}, "hold no"),
         ({"nosuch": {"address": "show"}}, "no such service"),
         ({"qbittorrent": {"nosuch": "show"}}, "not a kind"),
         ({"kuma": {"tracker_name": "show"}}, "hold no"),
@@ -393,7 +390,7 @@ async def test_entries_the_page_does_not_manage_are_listed_and_kept(site: Site) 
             [
                 ("unknown", "kept"),  # a key beside services
                 ("unknown", "kept"),  # a service
-                ("not_moved", "kept"),
+                ("not_had", "kept"),
                 ("not_had", "kept"),
                 ("unknown", "kept"),  # a kind in kuma
                 ("credential", "removed"),

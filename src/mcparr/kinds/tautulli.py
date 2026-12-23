@@ -56,7 +56,6 @@ from mcparr.kinds.common import (
     number,
     read,
     text,
-    use_masker,
     whole,
     word,
 )
@@ -68,7 +67,6 @@ from mcparr.safety.shown import declare, fixed
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "tautulli"
-use_masker(KIND)
 MAX_SESSIONS: Final = 100
 
 SCHEMA: Final = schema(KIND)

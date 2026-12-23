@@ -545,7 +545,6 @@ export interface MaskingService {
   kind: string;
   title: string;
   instances: number;
-  on_masker: boolean;
   // Whether its results can hold any kind of value that a setting covers.
   has_values: boolean;
   values: MaskingValue[];

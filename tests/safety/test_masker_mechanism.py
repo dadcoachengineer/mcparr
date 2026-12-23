@@ -1,14 +1,11 @@
-"""The mechanism of step 3 of #333 (PR 3): one held-only masker, a form for line breaks, a switch.
+"""The mechanism of step 3 of #333 (PR 3): one held-only masker, a form for line breaks.
 
 1. One masker for the values a call holds, built once and kept only as long as the held set.
 2. ``mask_text(lines=True)`` keeps a text's line breaks, and a cut never splits a marker.
-3. The switch (``use_masker``) is off for every kind, and off means main's output, byte for byte;
-   on, a realistic text is masked as on main and the held values are found in every encoding the
-   owner pinned.
+3. The held values are found in every encoding the owner pinned.
 4. The masker lets go of the space a pass writes after a header's colon, also where a text does
    not fall back: a text that main masked whole is masked in part, and hides all the redactor
    hides.
-5. The cost of 1,500 ``text()`` calls with 5 held values is at most 1.5 times main's.
 """
 
 from __future__ import annotations
@@ -29,7 +26,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from masking_timing import bound
 
 import mcparr.kinds
 from mcparr.kinds import common
@@ -50,9 +46,8 @@ PASSWORD = "fake-pass-1111"
 
 
 @pytest.fixture
-def moved(monkeypatch: pytest.MonkeyPatch) -> str:
-    """A kind that has moved to the masker."""
-    monkeypatch.setattr(common, "_MASKER_KINDS", {"svc"})
+def moved() -> str:
+    """A kind: every kind's text goes through the masker."""
     return "svc"
 
 
@@ -214,62 +209,12 @@ PR4_KINDS = frozenset(
 )
 
 
-def test_only_the_kinds_of_pr_4_have_moved() -> None:
-    assert list(_every_kind())
-    assert common._MASKER_KINDS <= PR4_KINDS
-
-
-def test_use_masker_moves_a_kind_and_only_that_kind(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(common, "_MASKER_KINDS", set())
-    common.use_masker("svc")
-    assert common._MASKER_KINDS == {"svc"}  # noqa: SIM300
-    used: list[str] = []
-    real = mask_text
-
-    def spy(value: str, **kwargs: Any) -> str | None:
-        used.append(value)
-        return real(value, **kwargs)
-
-    monkeypatch.setattr("mcparr.kinds.common.mask_text", spy)
-    common.text("svc", "field", "a title")
-    common.message("svc", "field", "a message")
-    common.text("other", "field", "a title")
-    common.text("svc", "field", "a title", declared=Declared())
-    assert used == ["a title", "a message"]
-
-
 _ROWS: list[dict[str, Any]] = json.loads(
     (Path(__file__).parent / "data" / "masker_main_6e5bef9.json").read_text()
 )
 # The 350 realistic lines of the table that declare nothing: the text of any kind, as each holds
 # values (a password, a user name, an address, an email, a login).
 _REALISTIC = [row for row in _ROWS[:364] if not row["declared"]]
-
-
-def _kind_output(on: bool, row: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> str | None:
-    monkeypatch.setattr(common, "_MASKER_KINDS", {"svc"} if on else set())
-    held = HeldSecrets(row["held"], watch=row["watch"], user_names=row["user_names"])
-    with holding(held):
-        return _text("svc", row["text"])
-
-
-def test_a_realistic_line_is_masked_as_on_main_with_the_switch_on(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    assert len(_REALISTIC) == 350
-    different = [
-        row["text"]
-        for row in _REALISTIC
-        if _kind_output(False, row, monkeypatch) != _kind_output(True, row, monkeypatch)
-    ]
-    assert different == []
-
-
-def test_the_switch_off_is_the_redactor_byte_for_byte(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(common, "_MASKER_KINDS", set())
-    value = f"Request failed for {KEY} at nas.example.net\nBearer abc123!2001:db8::1"
-    with holding(HeldSecrets([KEY])):
-        assert _text("svc", value) == fence("svc", "field", redact(one_line(value)))
 
 
 @pytest.mark.parametrize(
@@ -311,7 +256,6 @@ def test_a_session_cookie_that_main_shows_is_masked_with_nothing_held(
     value: str, expected: str, moved: str
 ) -> None:
     assert _text(moved, value) == fence(moved, "field", expected)
-    assert "abc123" in _text("not_moved", value)  # type: ignore[operator]
 
 
 def test_a_text_the_masker_cannot_read_is_masked_whole(moved: str) -> None:
@@ -440,21 +384,6 @@ def _calls(kind: str, held: HeldSecrets) -> float:
     return time.perf_counter() - start
 
 
-@pytest.mark.timing
-def test_1500_text_calls_with_5_held_values_cost_at_most_1_5_times_main(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    values = [*_HELD, "S3cr3t&P@ss/word+=2024!", "naïve-pässword-9"]
-    old: list[float] = []
-    new: list[float] = []
-    for _ in range(4):  # a held set starts cold, as after a reload; best of four, side by side
-        monkeypatch.setattr(common, "_MASKER_KINDS", set())
-        old.append(_calls("svc", HeldSecrets(values)))
-        monkeypatch.setattr(common, "_MASKER_KINDS", {"svc"})
-        new.append(_calls("svc", HeldSecrets(values)))
-    assert min(new) <= bound(1.5) * min(old), (old, new)
-
-
 # --- an ASCII text with a control character in it ---
 
 
@@ -500,20 +429,6 @@ def test_threads_sharing_a_masker_all_give_the_one_answer() -> None:
                 assert answer == alone
     finally:
         sys.setswitchinterval(interval)
-
-
-def test_a_cut_inside_a_marker_moves_back_to_before_it_and_main_shows_the_front_of_it() -> None:
-    """The one difference from main with nothing held: where the field's length falls inside a
-    marker, main shows its front (``[REDAC``) and the switch cuts before it."""
-    value = "x" * 20 + " jane.doe@example.com tail"
-    before = "<<untrusted:svc.field>>" + "x" * 20 + " "
-    main = _text("svc", value, max_length=27)
-    assert main == before + "[REDAC…[truncated]<</>>"
-    common.use_masker("svc")
-    try:
-        assert _text("svc", value, max_length=27) == before + "…[truncated]<</>>"
-    finally:
-        common._MASKER_KINDS.discard("svc")
 
 
 # --- the redactor is not run again where it marks what the masker marked ---

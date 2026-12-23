@@ -45,7 +45,6 @@ from mcparr.kinds.common import (
     flag,
     read,
     text,
-    use_masker,
     when,
     whole,
     word,
@@ -57,7 +56,6 @@ from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.tools.registry import ToolContext, ToolError, ToolOutput, ToolSpec
 
 KIND: Final = "maintainerr"
-use_masker(KIND)
 
 SCHEMA: Final = KindSchema(
     name=KIND, credential_parts=frozenset(), required_parts=frozenset(), options=NoOptions

@@ -87,7 +87,6 @@ from mcparr.kinds.common import (
     number,
     stepped_text,
     text,
-    use_masker,
     word,
 )
 from mcparr.masking_policy import ValueKind
@@ -109,7 +108,6 @@ from mcparr.tools.registry import (
 )
 
 KIND: Final = "tdarr"
-use_masker(KIND)
 
 
 @cache

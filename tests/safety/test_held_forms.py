@@ -377,10 +377,13 @@ def test_views_of_a_long_text_are_kept_only_within_a_call() -> None:
 
 def test_a_kind_text_cut_after_a_new_form_is_bounded() -> None:
     # The new form's marker is shorter than the form 0.4.1 showed, so the cut to length would
-    # show more of the words after it than 0.4.1's text did: the whole text is masked.
+    # show more of the words after it than 0.4.1's text did: the masker hides the form itself.
     value = "note caf&#233;-pass " + "word " * 80
     with holding(HeldSecrets(["caf\u00e9-pass"])):
-        assert common.text("svc", "note", value) == f"<<untrusted:svc.note>>{REDACTED}<</>>"
+        shown = common.text("svc", "note", value)
+    assert shown is not None
+    assert "pass" not in shown
+    assert REDACTED in shown
 
 
 def test_a_cut_that_finds_a_value_by_its_hidden_character_is_bounded() -> None:

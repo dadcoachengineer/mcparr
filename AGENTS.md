@@ -71,9 +71,11 @@ Activity, the application log or the log export: `_for_assistant` and `_for_reco
 writes back only the runs the default hid as that kind (`safety/shown.py`); a password before a
 shown address, and any run beside a held value, stays hidden.
 
-Adapters move to the shared masker (`src/mcparr/safety/masker.py`) one at a time; Uptime Kuma is
-the first, qBittorrent the second. An adapter on it writes no masking code of its own. For each
-call it declares every sensitive value it read, also from fields it drops (a URL it never
+Every kind's text goes through the shared masker (`src/mcparr/safety/masker.py`): `text()` and
+`message()` in `kinds/common.py` are its path, with nothing to switch on for a new kind. A kind
+writes no masking code of its own (`tests/test_kinds_use_the_masker.py` fails where one calls the
+redactor or the fence on text it returns). For each
+call a kind declares every sensitive value it read, also from fields it drops (a URL it never
 returns), as a `Literal` with its category (a URL's password is `credential`), and passes them to
 `text()` as `declared`, so each value is masked in every free-text field of the call. A URL is
 read by the shared reader, `src/mcparr/safety/urls.py`, not by an adapter's own code; a tracker's
@@ -110,9 +112,18 @@ it too, and so does the application log (`mask_for_log`: no setting reaches it, 
 numbers nothing). What the assistant reads (an error) and what MCParr writes down (a label, an
 Activity entry) are masked by two functions, `_for_assistant` and `_for_record`, each from the text as it
 came and never from the other's output, so that a service's settings can reach the first and not
-the second. Every kind is on the masker. A validation message's place has the held values removed
+the second. A validation message's place has the held values removed
 before it is cut. An error that the masker hides whole keeps the tool's masked name, and the cause
 where MCParr wrote it.
+
+A new kind declares two things: `values`, the kinds of value its results can hold (a setting
+offers exactly those; a kind with free text and none fails a test), and, for what it knows is
+sensitive beyond what a call holds, `declared=` literals on `text()`. A field filled from a fixed
+list (`word()`, `fixed()` and their like) is text from outside: the result's last check hides a
+held credential in it as in any text, in any case, and keeps what MCParr itself names (a kind, a
+tool, a `Literal` or enum of the result's schema) and numbers. A field whose exact value a client
+passes back (an id) can lose a part of it where it holds a held value: that is the cost, and it is
+rare.
 
 ### Before you change how text is masked
 

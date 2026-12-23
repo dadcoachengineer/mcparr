@@ -31,7 +31,7 @@ type Draft = Record<string, Record<string, MaskState>>;
 function draftOf(settings: MaskingSettings): Draft {
   return Object.fromEntries(
     settings.services
-      .filter((service) => service.on_masker)
+      .filter((service) => service.has_values)
       .map((service) => [
         service.kind,
         Object.fromEntries(service.values.map((value) => [value.kind, value.current])),
@@ -130,7 +130,7 @@ export function MaskingSettingsPage(): ReactNode {
     }
   }
 
-  const withSettings = services.filter((service) => service.on_masker);
+  const withSettings = services.filter((service) => service.has_values);
   const setUp = withSettings.filter((service) => service.instances > 0);
   const others = withSettings.filter((service) => service.instances === 0);
 
@@ -267,29 +267,18 @@ function names(services: MaskingService[]): string {
   return services.map((service) => service.title).join(", ");
 }
 
-// The services that have no settings here yet, said once for all of them.
+// The services whose results hold nothing a setting covers, said once for all of them.
 function NoSettings({ services }: { services: MaskingService[] }): ReactNode {
-  const waiting = services.filter((service) => !service.on_masker && service.has_values);
-  const nothing = services.filter((service) => !service.on_masker && !service.has_values);
-  if (waiting.length === 0 && nothing.length === 0) {
+  const nothing = services.filter((service) => !service.has_values);
+  if (nothing.length === 0) {
     return null;
   }
-  const setUp = waiting.filter((service) => service.instances > 0);
   return (
     <section className="card" aria-labelledby="masking-none">
-      <h2 id="masking-none">No settings yet</h2>
-      {waiting.length > 0 && (
-        <p className="hint">
-          These services always use the default masking and have no settings here yet. Anything
-          written for them in config.yaml is ignored for now: {names(waiting)}.
-          {setUp.length > 0 && <> You have set up: {names(setUp)}.</>}
-        </p>
-      )}
-      {nothing.length > 0 && (
-        <p className="hint">
-          Nothing to set for {names(nothing)}: their results hold none of these kinds of value.
-        </p>
-      )}
+      <h2 id="masking-none">Nothing to set</h2>
+      <p className="hint">
+        Nothing to set for {names(nothing)}: their results hold none of these kinds of value.
+      </p>
     </section>
   );
 }

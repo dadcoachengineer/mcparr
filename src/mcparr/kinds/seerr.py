@@ -41,7 +41,6 @@ from mcparr.kinds.common import (
     read,
     read_each,
     text,
-    use_masker,
     when,
     whole,
 )
@@ -53,7 +52,6 @@ from mcparr.safety.shown import declare
 from mcparr.tools.registry import ToolContext, ToolError, ToolOutput, ToolSpec
 
 KIND: Final = "seerr"
-use_masker(KIND)
 
 SCHEMA: Final = schema(KIND)
 

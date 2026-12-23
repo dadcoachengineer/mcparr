@@ -25,9 +25,8 @@ from mcparr.runtime import Runtime, load_runtime, watch_candidates
 
 V = ValueKind
 CAPABLE: Mapping[str, KindMasking] = {
-    "moved": KindMasking(frozenset({V.ADDRESS, V.EMAIL, V.FILE_PATH, V.USER_NAME}), True),
-    "other": KindMasking(frozenset({V.ADDRESS, V.FILE_PATH}), True),
-    "legacy": KindMasking(frozenset({V.ADDRESS}), False),
+    "moved": KindMasking(frozenset({V.ADDRESS, V.EMAIL, V.FILE_PATH, V.USER_NAME})),
+    "other": KindMasking(frozenset({V.ADDRESS, V.FILE_PATH})),
 }
 BASE = defaults(CAPABLE)
 DEFAULT = MaskPolicy(BASE)
@@ -154,30 +153,6 @@ def test_a_file_that_changes_back_and_forth_gives_one_row_for_each_change(
     ]
 
 
-def test_an_entry_for_a_service_not_on_the_masker_is_no_change_until_it_moves(
-    db: Database, log: MaskingLog
-) -> None:
-    # resolve() leaves a service that has not moved out of the policy, so a hand edit for it
-    # changes nothing that is logged.
-    log.record(DEFAULT)
-    log.record(DEFAULT)
-    assert rows(db) == []
-    # A later release moves "legacy": its entry now takes effect, and is logged then.
-    moved = MaskPolicy({**BASE, "legacy": frozenset({V.ADDRESS})})
-    log.record(moved, startup=True)
-    assert rows(db) == [("legacy", "address", "mask", "show", "file", None, "moved,startup")]
-
-
-def test_a_service_that_moves_with_only_defaults_in_the_file_logs_nothing(
-    db: Database, log: MaskingLog
-) -> None:
-    log = MaskingLog(db, {**CAPABLE, "legacy": KindMasking(frozenset({V.FILE_PATH}), True)})
-    log.record(DEFAULT)
-    log.record(MaskPolicy({**BASE, "legacy": frozenset({V.FILE_PATH})}), startup=True)
-    assert rows(db) == []
-    assert db.update_masking(lambda logged: None) is None  # and it is in the snapshot
-
-
 def test_a_section_that_cannot_be_read_logs_every_kind_it_hides_with_a_note(
     db: Database, log: MaskingLog
 ) -> None:
@@ -203,7 +178,7 @@ def test_a_logged_kind_the_service_no_longer_offers_is_no_change_and_no_crash(
     db: Database,
 ) -> None:
     # A release listed display_name for "moved"; a later one does not. The snapshot still names it.
-    earlier = {"moved": KindMasking(CAPABLE["moved"].values | {V.DISPLAY_NAME}, True)}
+    earlier = {"moved": KindMasking(CAPABLE["moved"].values | {V.DISPLAY_NAME})}
     MaskingLog(db, {**CAPABLE, **earlier}).record(
         MaskPolicy({**BASE, "moved": BASE["moved"] | {V.DISPLAY_NAME}})
     )
@@ -974,8 +949,7 @@ def test_a_change_a_person_made_on_the_page_has_no_note_about_how_the_file_was_f
 ) -> None:
     log = MaskingLog(db, CAPABLE)
     log.record(policy(moved={V.ADDRESS}), source="web", actor="admin", startup=True)
-    log.record(MaskPolicy({**BASE, "legacy": frozenset({V.ADDRESS})}), source="web", actor="admin")
-    assert [r[6] for r in rows(db)] == [None, None, None]
+    assert [r[6] for r in rows(db)] == [None]
 
 
 def test_every_note_a_row_can_carry_has_a_meaning() -> None:
