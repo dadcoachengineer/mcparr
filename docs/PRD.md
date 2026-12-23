@@ -266,7 +266,7 @@ Each must be proven by a test.
   puts in a tool argument that comes back in a masked text (a container's name for
   `docker_container`, a title for `sonarr_item`, `radarr_item`, `calibreweb_find` or `stack_find`)
   comes back as the number of that value, so it learns whether its guess is the value that was
-  masked. If the numbering fails, the call answers without numbers and logs one warning. A credential
+  masked. If the numbering fails, the call answers without numbers and logs one warning. Such a call, and any call over HTTP while numbers are off, still makes text from outside that is written like a numbered marker read as text. If a reload cannot clear the table of numbers, numbers stop and Health says so; the next reload tries again with a new table, whose numbers begin again. Near the 256 KiB limit a result over HTTP can hold one item fewer than over stdio, as a number is longer than a plain marker. A credential
   keeps `[REDACTED]`, also a user name that is held as one. At most 16 values of a kind are
   numbered in a call; a later one keeps the marker it has without numbers. Text from outside that is
   written like a numbered marker is made to read as text (its brackets become parentheses). Over
