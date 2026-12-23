@@ -1664,13 +1664,19 @@ _BEFORE_WORD_HOST: Final = re.compile(
 )
 # A password that ends in a mark an address's local part cannot hold (``user:hunter2x!@host``) has
 # no local part for the passes above: they read no address, and show it, and the host. The host is a
-# name with a dot that ends in a letter, or what they masked an address or a held host as.
+# name with a dot that ends in a letter.
 _BEFORE_HOST: Final = re.compile(
     rf"{_LOGIN_START}(?:{_LOGIN_CHAR}|{_MARK}){{0,255}}"
     r"[^A-Za-z0-9._%+\-\s\"'`@:,;&=|<>()\[\]{}]"
-    rf"{_AT}(?:\[?\[REDACTED(?:-IP)?\]\]?"
-    r"|(?:[A-Za-z0-9-]{1,63}\.){1,8}(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9-]{1,63}"
-    r"(?![A-Za-z0-9_@-]|%40|\.[A-Za-z0-9-]))"
+    rf"{_AT}(?:[A-Za-z0-9-]{{1,63}}\.){{1,8}}(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9-]{{1,63}}"
+    r"(?![A-Za-z0-9_@-]|%40|\.[A-Za-z0-9-])"
+)
+# The same where the host is what the passes made a marker (a held host, or an address): no pass
+# reads an address there, so a password with any mark an email's local part cannot hold shows. A
+# held host may be the end of a name (``my-[REDACTED]``).
+_BEFORE_MARKED_HOST: Final = re.compile(
+    rf"{_LOGIN_START}(?=[A-Za-z0-9._%+\-]*[^A-Za-z0-9._%+\-\s\"'`@:,;&=|<>()\[\]{{}}])"
+    rf"(?:{_LOGIN_CHAR}|{_MARK}){{1,256}}{_AT}(?:[A-Za-z0-9-]{{1,62}}-)?\[?\[REDACTED(?:-IP)?\]\]?"
 )
 _LAST_STEP: Final[ContextVar[bool]] = ContextVar("mcparr_last_step", default=True)
 
@@ -1723,6 +1729,7 @@ def _last_step(text: str) -> str:
         body = _BEFORE_ADDRESS.sub(_login, body)
     if "@" in body or "%40" in body:
         body = _BEFORE_HOST.sub(_login, body)
+        body = _BEFORE_MARKED_HOST.sub(_login, body)
         body = _BEFORE_WORD_HOST.sub(_login, body)
     return rare_forms.apply(body) + notice
 

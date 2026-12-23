@@ -148,3 +148,25 @@ def test_a_marker_stands_in_a_password_or_a_value(value: str, now: str) -> None:
 
 def test_a_kind_that_reads_the_marks_is_given_the_text_before_the_step() -> None:
     assert redact("password=a&b", keep_marks=True) == f"password={R}&b"
+
+
+@pytest.mark.parametrize(
+    ("value", "now"),
+    [
+        # The host is a marker: a password with a mark an email's local part cannot hold is masked.
+        ("ab:hun?ter2*x@[REDACTED]", f"ab:{E}"),
+        ("ab:hunter/2x%40[REDACTED]:5432", f"ab:{E}:5432"),
+        ("ab:hun$ter@[REDACTED-IP]", f"ab:{E}"),
+        ("ab:hun$ter@[[REDACTED-IP]]:5432", f"ab:{E}:5432"),
+        ("ab:hun$ter@my-[REDACTED]/path", f"ab:{E}/path"),
+        ("ab:hun$ter@my-[REDACTED-IP]", f"ab:{E}"),
+        # Letters, digits and dots only: an email's local part, as the passes give it.
+        ("ab:hunter2x@[REDACTED]", "ab:hunter2x@[REDACTED]"),
+        ("cc:bob.smith@[REDACTED]", "cc:bob.smith@[REDACTED]"),
+        # A path start, or white space or a quote, ends the password as it does before a name.
+        ("ab:/hun?ter@[REDACTED]", "ab:/hun?ter@[REDACTED]"),
+        ("ab:hun?ter x@[REDACTED]", "ab:hun?ter x@[REDACTED]"),
+    ],
+)
+def test_a_password_before_a_marker_for_the_host(value: str, now: str) -> None:
+    assert redactor._last_step(value) == now
