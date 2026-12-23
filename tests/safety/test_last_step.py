@@ -191,6 +191,10 @@ def test_the_step_can_be_left_out_to_give_what_the_passes_before_it_give() -> No
         ("plex=https://nas.example.net/api?apikey=6fFje&HB92HkC", "[REDACTED]=[REDACTED]"),
         ("plex=token: ab1cd&ef2gh end", "[REDACTED]=[REDACTED] [REDACTED] end"),
         ("plex=token: &ef2gh end", "[REDACTED]=[REDACTED] [REDACTED] end"),
+        ("plex:token: ab1cd&ef2gh end", "[REDACTED]:token: [REDACTED] end"),
+        ("plex%3Dtoken: ab1cd&ef2gh end", "[REDACTED]%3Dtoken: [REDACTED] end"),
+        # What stands before the ``=`` is a marker, and not any word that ends as one does.
+        ("arr[0]=&ef2gh end", "arr[0]=&ef2gh end"),
         ("plex=secret = &ef2gh end", "[REDACTED]=[REDACTED] = [REDACTED] end"),
         # The next parameter of an address and an HTML reference are no part of a value.
         ("plex=abc&page=2", "[REDACTED]=[REDACTED]&page=2"),
