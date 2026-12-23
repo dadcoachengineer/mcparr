@@ -422,6 +422,7 @@ async def test_the_files_looked_at_count_toward_the_budget(
         await search(write(tmp_path, rows), "example")
 
 
+@pytest.mark.timing
 async def test_returned_books_with_files_at_the_cap_are_searched_quickly(tmp_path: Path) -> None:
     # The most work the files lists can add: every book returned lists as many files as a book
     # may, each one read and kept, with as many distinct types as a book may list.
@@ -744,6 +745,7 @@ async def test_too_many_stuck_reads_is_an_error(
         await search(library, "voyage")
 
 
+@pytest.mark.timing
 async def test_a_hung_read_is_left_behind_at_the_deadline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -804,6 +806,7 @@ def test_the_library_option_says_what_is_read() -> None:
 # --- performance --------------------------------------------------------------------------------
 
 
+@pytest.mark.timing
 async def test_a_large_library_is_searched_quickly(tmp_path: Path) -> None:
     # Ten times the books of the install read (about 500), each with every field, made up here.
     rows = [

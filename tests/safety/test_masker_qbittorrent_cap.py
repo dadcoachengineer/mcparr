@@ -208,6 +208,7 @@ def _urls(start: int, count: int) -> str:
     )
 
 
+@pytest.mark.timing
 def test_a_far_larger_answer_than_the_cap_is_read_to_the_cap_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -220,6 +221,7 @@ def test_a_far_larger_answer_than_the_cap_is_read_to_the_cap_only(
     assert projected[0].name == f"{_N}{_HIDDEN}"
 
 
+@pytest.mark.timing
 def test_a_call_just_under_the_cap_is_masked_within_the_time_a_call_takes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

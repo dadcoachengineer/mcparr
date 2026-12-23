@@ -143,6 +143,7 @@ def test_a_byte_order_mark_is_dropped_as_a_whole_parse_drops_it() -> None:
     assert read([document[:1], document[1:2], document[2:]]) == json.loads(document)
 
 
+@pytest.mark.timing
 def test_a_long_element_in_small_pieces_costs_time_in_proportion_to_its_length() -> None:
     # Each piece is not a new full decode of everything so far: this would take minutes then.
     element = b'{"text": "' + b"x" * 900_000 + b'"}'

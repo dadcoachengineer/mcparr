@@ -1,7 +1,6 @@
 import { Plus, RefreshCw, Send } from "lucide-react";
 import {
   type FormEvent,
-  type KeyboardEvent,
   type ReactNode,
   useCallback,
   useEffect,
@@ -26,9 +25,7 @@ import { ErrorNote, PageToolbar } from "../components/Layout";
 import { Modal } from "../components/Modal";
 
 // Settings, Logging (PRD sections 7 and 8): the syslog destinations MCParr's application log and
-// activity log are sent to. Adding one, or changing where one sends, asks for the password again;
-// so does a Test of a destination that is not saved and on. Switching one off or removing it does
-// not.
+// activity log are sent to. A change applies when it is saved; none asks for the password.
 
 const FACILITIES: readonly string[] = [
   "kern",
@@ -210,10 +207,6 @@ function DestinationEditor({
   const [form, setForm] = useState<LogDestination>(original ?? NEW_DESTINATION);
   const [port, setPort] = useState(original?.port == null ? "" : String(original.port));
   const [maxBytes, setMaxBytes] = useState(String((original ?? NEW_DESTINATION).max_bytes));
-  const [password, setPassword] = useState("");
-  const [passwordPrompt, setPasswordPrompt] = useState<string | null>(null);
-  // The action the password prompt is for, so Enter in it repeats that action and no other.
-  const [pending, setPending] = useState<"save" | "test">("save");
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -239,73 +232,45 @@ function DestinationEditor({
     };
   }
 
-  async function run(
-    which: "save" | "test" | "delete",
-    action: (password: string | null) => Promise<void>,
-  ): Promise<void> {
+  async function run(action: () => Promise<void>): Promise<void> {
     if (running.current) {
-      return;
-    }
-    if (which !== "delete") {
-      // Enter in the password prompt repeats the last action tried, whatever became of it (#38).
-      setPending(which);
-    }
-    const asked = passwordPrompt !== null && which !== "delete";
-    if (asked && password === "") {
-      // An empty password would only count as a failed login.
-      setError("Enter your password");
       return;
     }
     running.current = true;
     setBusy(true);
     setError(null);
     try {
-      await action(asked ? password : null);
-      setPasswordPrompt(null);
-      setPassword("");
+      await action();
     } catch (caught) {
       if (caught instanceof FieldError) {
         setError(caught.message);
-      } else if (caught instanceof ApiError && caught.passwordRequired && which !== "delete") {
-        setPending(which);
-        setPasswordPrompt(caught.message);
       } else if (caught instanceof ApiError && caught.status === 409) {
         setError(`${caught.message}. Close this form and refresh the page.`);
       } else {
         setError(describeError(caught));
       }
-      setPassword("");
     } finally {
       running.current = false;
       setBusy(false);
     }
   }
 
-  // Enter in the password prompt repeats the action that asked for it; the Save button always
-  // saves.
-  function repeat(event: KeyboardEvent<HTMLInputElement>): void {
-    if (event.key === "Enter" && pending === "test") {
-      event.preventDefault();
-      test();
-    }
-  }
-
   function save(event: FormEvent): void {
     event.preventDefault();
-    void run("save", async (given) => {
+    void run(async () => {
       const changed = destination();
       const list =
         index === null
           ? [...destinations, changed]
           : destinations.map((d, i) => (i === index ? changed : d));
-      onSaved(await saveLoggingSettings(revision, list, given));
+      onSaved(await saveLoggingSettings(revision, list));
     });
   }
 
   function test(): void {
     setResult(null);
-    void run("test", async (given) => {
-      const answer = await testLogDestination(destination(), given);
+    void run(async () => {
+      const answer = await testLogDestination(destination());
       setResult(
         answer.ok
           ? { ok: true, text: "Test message sent" }
@@ -318,12 +283,11 @@ function DestinationEditor({
     if (index === null) {
       return;
     }
-    void run("delete", async () => {
+    void run(async () => {
       onSaved(
         await saveLoggingSettings(
           revision,
           destinations.filter((_, i) => i !== index),
-          null,
         ),
       );
     });
@@ -527,23 +491,6 @@ function DestinationEditor({
               />
             </label>
           </fieldset>
-        )}
-        {passwordPrompt !== null && (
-          <div className="password-prompt">
-            <p className="hint">{passwordPrompt}</p>
-            <label>
-              Your password
-              <input
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                onKeyDown={repeat}
-                required
-                autoFocus
-              />
-            </label>
-          </div>
         )}
       </form>
       <ErrorNote message={error} />

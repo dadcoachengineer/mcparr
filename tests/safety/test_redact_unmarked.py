@@ -11,14 +11,20 @@ but for the outputs in ``_FIXED_SINCE``, each of which shows no word or characte
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
 
 from mcparr.kinds import autobrr
 from mcparr.safety import redact as redact_module
-from mcparr.safety.redact import HELD_MARK, redact, redact_as_before, shows_more
+from mcparr.safety.redact import HELD_MARK, redact, redact_as_before
 
+_IP_AND_JWT = (
+    "=[REDACTED-IP]eyJdpfWkgMKn0Je.hLhb4aSmUk63.Pu6Mgqa.b@mail.example.org"
+    "920e23fc3103aadcca5da9e661c3a0f43c2x3u@example.com"
+    "acBP0Eg4Mi8a2zz2aax2cb7ca775077f411f2001a95a31725e1b57"
+)
 _CASES = json.loads(
     (Path(__file__).parent / "data" / "redact_unmarked_f2c9936.json").read_text(encoding="utf-8")
 )
@@ -27,6 +33,17 @@ _FIXED_SINCE: dict[str, str] = {
     # A tracker URL nested in another, after a keyed value and " = " (#288).
     "apikey=k = https://t.example/announce?u=https://inner.example/a&u=jsmith": (
         "apikey=[REDACTED] = [REDACTED-URL]"
+    ),
+    # A password with punctuation before an @ and a host, masked whole by the last step (#357).
+    "%%a.bx@3-1.com_.@db4.example.org:F2TUmv!byazcyy@4xe1y2b.y5d1xyc.example.org": (
+        "[REDACTED-EMAIL]_.@db4.example.org:[REDACTED-EMAIL]"
+    ),
+    # A marker for an address in the input, and what follows it up to the marker for an email's
+    # local part, which the last step takes in (#357).
+    _IP_AND_JWT: ("=[REDACTED-IP][REDACTED-EMAIL]@example.[REDACTED]"),
+    # A marker in the input, after what reads as a password (#357): it is taken in with it.
+    'apikey=Y1Z":65:62::9143a1:b:b9:a9d[REDACTED-EMAIL] =Pa55word': (
+        'apikey=[REDACTED]":65:62::9143a1:b:b9:[REDACTED-EMAIL] =Pa55word'
     ),
 }
 
@@ -42,7 +59,9 @@ def test_text_with_no_mark_is_redacted_as_before(text: str, expected: str) -> No
 def test_an_output_a_fix_changed_shows_no_more_than_before(text: str, now: str) -> None:
     [expected] = [out for case, out in _CASES["redact"] if case == text]
     assert now != expected
-    assert not shows_more(now, expected)
+    shown = re.compile(r"\[REDACTED(?:-[A-Z]+)?\]")
+    rest = iter(shown.sub("", expected))
+    assert all(char in rest for char in shown.sub("", now))
 
 
 # autobrr's own step for an address's local part masks a little more in any error (see

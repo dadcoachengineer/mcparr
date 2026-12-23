@@ -18,6 +18,75 @@ heading to the next, as the notes of that version's GitHub Release.
   keeps the token in memory only. It sends no other command. A rejected login is stored and not
   sent again, as for qBittorrent. Use a Threadfin user of its own with the API right alone:
   Threadfin has no read-only right.
+- **The web interface asks for your password again only to change the username or the password:**
+  saving settings, making a bearer token, adding or changing a log destination, saving or testing an
+  instance's address, and trying a rejected login again no longer ask. A line above the buttons names
+  the address a credential is about to go to. An address changed by hand in `config.yaml` is
+  confirmed by its own **Confirm address** button, not by a Save. What this gives up: a signed-in
+  browser, or anyone who holds its session, can point a stored credential at another server. The
+  client still sends a credential only to a confirmed address, a rejected login is still sent again
+  only by its own button, and a `password` sent with any other change is refused
+  ([#369](https://github.com/dadcoachengineer/mcparr/issues/369)).
+- **A header glued to a value is hidden in part, not whole:** in an Uptime Kuma monitor name or a
+  torrent name with a held credential in it, a header with no space after its colon
+  (`X-Plex-Token:abc123`) hid the whole text where the redactor hides only the value. Now only
+  the value and the held credential are `[REDACTED]`. The shared masker also gains a held-only
+  form, one for texts with line breaks and a switch for each service, all off, so no other
+  output changes
+  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
+
+## 0.4.4
+
+A patch release that masks more of what an app's text can give away, and hides less of the text
+around it. The names of qBittorrent torrents and Uptime Kuma monitors go through a new shared
+masker, which also hides a tracker's passkey or a monitor's password where a name holds one. Every
+other name reads as in 0.4.3. In text from any service, the redactor now masks a password before an
+IPv6 address or a `%40`, a bare IPv6 address with a colon after it, a password with punctuation in a
+login with no scheme, a password before `localhost` or one word with a port
+(`user:hunter2x@postgres:5432`), and the whole of a password that holds an `&`. A long list of
+torrents no longer holds up other requests: its masking runs beside them, for at most 10 seconds,
+and `qbittorrent_torrents` says in the new `note` when it had to hide names because of it.
+`kuma_status` and `tdarr_nodes` say more in their text. Release 0.4.4 opens the data directory of
+0.4.3 as it is and adds no configuration options. An old user name that it keeps in the credential
+file is marked as one, and 0.4.3 reads such an entry as before. Upgrade every MCParr process that
+shares a data directory, the server and any `--stdio` process, together. The image's minor-version
+tag stays `0.4`. Known and not fixed in it:
+[#311](https://github.com/dadcoachengineer/mcparr/issues/311),
+[#343](https://github.com/dadcoachengineer/mcparr/issues/343),
+[#365](https://github.com/dadcoachengineer/mcparr/issues/365),
+[#366](https://github.com/dadcoachengineer/mcparr/issues/366) and
+[#380](https://github.com/dadcoachengineer/mcparr/issues/380). They belong to the next steps of the
+shared masker ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
+
+- **A schemeless password with punctuation, a one-word host, or an `&` in a secret is masked
+  whole:** `user:hunter2x!tail@192.0.2.1` showed the password up to its last `!`,
+  `user:hunter2x@localhost` and `app:hunter2x@postgres:5432` (how Docker names a service) showed
+  it whole, and `password=a&b` and `?token=fake&pass0000&page=2` showed what follows the `&`.
+  Now each is `[REDACTED]` or `[REDACTED-EMAIL]`: the name before the colon and a port stay.
+  This is one last step over the answer of the passes that ran before it, every pick among their
+  outputs included. It only replaces text by a marker, or widens a marker, so it shows no
+  character that those passes hide, and a text that they mask whole is still masked whole. A
+  text that is cut to a length limit is cut where it was before. A result that is cut to a size,
+  such as a log, can hold more lines, as masked lines are shorter.
+  - A secret's value ends only where a next parameter starts (a name and `=`, as in `&page=2`),
+    at an HTML reference such as `&amp;`, or at the marks that ended it before. A harmless ending
+    with no `=` (`&flag`) is hidden with the value. A password that holds `&`, letters and `=`
+    in a row (`a&b=c`) can't be told from a next parameter, and is masked as far as the `&`.
+  - A password may hold any mark except white space, quotes, a backtick, `@` and these:
+    `: , ; & = | < > ( ) [ ] { }`. It does not start with `/` or `\`, or with hex digits and
+    dots and then `/`, or after a line number (`main.py:42:TODO/bob@example.com` keeps
+    `TODO/`). A package URL (`pkg:npm/foo@1.0.0`), an image reference
+    (`@sha256:0123`) and `word:word@word` with no port read as before. The host is a name with a
+    dot, an IPv4 or IPv6 address, `localhost`, or one word with a letter in it and a port of 1
+    to 5 digits (`user:hunter2x@nas`, with no port, still shows).
+  - A marker such as `[REDACTED]` that stands in the input is read as one the passes wrote, so a
+    login or a value before it may be hidden with it.
+  - Cost, beside the redactor without the step: the same for plain text, 1.1 to 1.8 times for text
+    dense with `&` and `@`, and linear in the length. A call that holds a value with `&`, a quote
+    or the like makes each answer that the step changes once more. For 1,500 texts that is 1.1
+    times the time for log lines, and 2.6 times where every text holds a login to hide.
+  ([#357](https://github.com/dadcoachengineer/mcparr/issues/357),
+  [#364](https://github.com/dadcoachengineer/mcparr/issues/364)).
 - **A session cookie or a bearer token in an error no longer hides the whole text:** in an Uptime
   Kuma monitor name or a torrent name, a text with a cookie such as `sid_1=abc123`, or a bearer
   value glued to an address, was hidden whole. Now only the words that carry it are `[REDACTED]`
@@ -33,6 +102,14 @@ heading to the next, as the notes of that version's GitHub Release.
   ([#335](https://github.com/dadcoachengineer/mcparr/issues/335),
   [#338](https://github.com/dadcoachengineer/mcparr/issues/338),
   [#339](https://github.com/dadcoachengineer/mcparr/issues/339)).
+- **A bare IPv6 address with a colon after it is masked, and so is a zone with punctuation in
+  brackets:** `dial tcp 2001:db8::1: i/o timeout`, `host 2001:db8:0:1:2:3:4:5: down` and
+  `mysql://user:password@2001:db8::1: refused` showed the address, and `[2001:db8::1%br-lan]` showed
+  `-lan]`. Now each address is `[REDACTED-IP]` and the colon stays. A colon that could belong to
+  the address (`2001:db8::1:8080`) is read as the longest address, so that port goes with it. Still
+  shown: an address followed by a port it can't take in (`2001:db8::1:65535`, or a port after an
+  address of 8 groups), and `2001:db8:1:2:3:4:5::`, which shows with or without a colon
+  ([#359](https://github.com/dadcoachengineer/mcparr/issues/359)).
 - **Names show nothing the redactor hides, and invisible characters hide less:** a torrent or
   monitor name with a declared value glued to other text could show a piece the redactor would
   have hidden; now it is hidden, and a name the masker can't line up with the redactor's output

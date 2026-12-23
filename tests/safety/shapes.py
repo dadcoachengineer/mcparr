@@ -31,6 +31,11 @@ LOGINS = [
     ("64 characters", "x" * 64),
     ("65 characters", "x" * 65),
     ("70 characters", "x" * 70),
+    # A name that ends in hex digits, before one colon and before two (``abc::pw``): with a
+    # password that starts with hex digits, the end of an IPv6 address (#357).
+    ("ends in hex digits", "svc-ab"),
+    ("ends in hex digits and ::", "abc:"),
+    ("ends in 4 hex digits and ::", "Z9svc:dead:"),
 ]
 # A login with no password: "name@host" (#356 broke an email before an IPv6 address).
 LOGINS_ONLY = [
@@ -46,8 +51,15 @@ PASSWORDS = [
     ("with $", "hun$ter2x"),
     ("with /", "hunter/2x"),
     ("with a colon", "hun:ter2x"),
+    ("with #", "hun#ter2x"),
+    ("with ? and *", "hun?ter2*x"),
+    ("with ~ and ^", "hun~ter2x^9"),
+    ("with a backslash", "hun\\ter2x"),
     ("mixed 14", "Zq7xW9pLmN2vB4"),
     ("100 characters", "q" * 100),
+    ("hex digits, then !", "ab!x"),
+    ("hex digits, then ^ and *", "cc^x*y"),
+    ("hex digits, then a dot", "ab.x"),
 ]
 
 # --- hosts and addresses as programs write them: (kind, written, planted) ----------------------
@@ -72,6 +84,10 @@ HOSTS = [
     ("IPv6, bare, zone, long", "2001:db8::1%enx001122334455-long.4000", "2001:db8::1"),
     ("IPv6, bare, zone, percent-encoded", "2001:db8::1%25br-lan", "2001:db8::1"),
     ("IPv6, bracketed, with a zone", "[2001:db8::1%br-lan]", "2001:db8::1"),
+    ("IPv6, bracketed, zone with a dot", "[2001:db8::1%eth0.100]", "2001:db8::1"),
+    ("IPv6, bracketed, zone with an underscore", "[2001:db8::1%wlan0_1]", "2001:db8::1"),
+    ("IPv6, bracketed, zone, percent-encoded", "[2001:db8::1%25br-lan]", "2001:db8::1"),
+    ("IPv6, bare, loopback", "::1", "::1"),
     (
         "IPv6, bare, zero padded",
         "2001:0db8:0000:0000:0000:0000:0000:0001",
@@ -87,7 +103,9 @@ HOSTS = [
     ("a name with dashes", "my-nas.example.com", ""),
     ("an upper case name", "NAS.EXAMPLE.COM", ""),
     ("one word", "nas", ""),
-    ("one word", "localhost", ""),
+    ("localhost", "localhost", ""),
+    ("one word with an underscore", "postgres_db", ""),
+    ("one word with a digit", "db1", ""),
     ("a name that holds an address", "192.0.2.1.nip.example", ""),
 ]
 # What follows an address or a host in a log, an error or a URL: (kind, text).
@@ -118,6 +136,18 @@ NOT_ADDRESSES = [
     ("a C++ scope", "std::vector<int>"),
     ("a ratio", "16:9"),
     ("two colons", "::"),
+]
+
+# Names that hold "::" twice or more, with parts that are all hex letters (#359), and two crafted
+# texts that run with held values: "::" and ":" beside a user name or a host the masker holds.
+COLON_NAMES = [
+    ("a Rust path", "use Dead::Beef::Run;"),
+    ("a Ruby constant", "Add::Bad::Name: failed"),
+    ("a Perl package", "my $x = Bad::Dead::Fed->new;"),
+    ("a C++ scope", "std::vector<int>::iterator: bad"),
+    ("two :: in a row", "1::2::x"),
+    ("a held host before ::", "nas.example.com::1@a::b:x"),
+    ("a held user name before ::", "jsmith::a[::1:@"),
 ]
 
 # --- "@" and its encodings, and what is before the login -----------------------------------------
@@ -211,25 +241,20 @@ HELD_FORMS = {
 # (issue, what it is, alternatives): a text is that gap when it has every tag of one alternative
 # (a kind of None: the text has no part of that slot).
 # Fixing one removes its line: delete the row when its issue is closed.
-_BARE_V6 = [kind for kind, _, planted in HOSTS if kind.startswith("IPv6, bare") and planted]
+_ONE_WORD = ["one word", "one word with an underscore", "one word with a digit"]
+_NO_PORT = [kind for kind, _ in AFTER if "port" not in kind]
+_ONE_WORD_HOSTS = [
+    *((kind, after) for kind in _ONE_WORD for after in _NO_PORT),
+    ("localhost", "a word glued on"),
+    ("localhost", "a long run glued on"),
+]
+_ONE_WORD_GAPS: list[dict[str, str | None]] = [
+    {"host": kind, "ending": after, "scheme": "none"} for kind, after in _ONE_WORD_HOSTS
+]
 KNOWN_GAPS: list[tuple[str, str, list[dict[str, str | None]]]] = [
     (
         "#357",
-        "a password before an @ and a one-word host, with no scheme",
-        [{"host": "one word", "scheme": "none"}],
-    ),
-    (
-        "#357",
-        "a password with punctuation before an @, with no scheme",
-        [{"password": kind, "scheme": "none"} for kind in ("with !", "with $", "with /")],
-    ),
-    (
-        "#359",
-        "a bare IPv6 address alone, with a colon after it",
-        [
-            {"host": kind, "ending": after, "login": None, "address before @": None}
-            for kind in _BARE_V6
-            for after in ("a colon", "a colon and a word")
-        ],
+        "a password before an @ and one word with no port as a host, with no scheme",
+        _ONE_WORD_GAPS,
     ),
 ]

@@ -8,10 +8,12 @@ The interface edits ``config.yaml`` and the credential file, and nothing else do
   since, by hand or from another tab, the change is refused, so nothing is overwritten unseen.
 - A stored credential goes to the credential file and never comes back: the form is told only
   whether one is set.
-- A credential is sent only to an origin the administrator has confirmed for it, and confirming
-  one (a new instance, a changed URL, a renamed instance, a reference named in another instance)
-  needs the administrator's password in the same request. Test follows the same rule but never
-  records a binding.
+- A credential is sent to a service only at an origin the administrator has confirmed for it. A
+  Save confirms the address it writes (a new instance, a changed URL, a renamed instance, a
+  reference named in another instance), with no password: the page names that address beside the
+  button first. An address changed by hand in ``config.yaml`` is confirmed only by
+  :func:`plan_confirm`, never by a Save that changes something else. Test sends the credential
+  too, and never records a binding.
 """
 
 from __future__ import annotations
@@ -19,13 +21,12 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import hashlib
-import hmac
 import json
 import os
 import stat
 import tempfile
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -80,11 +81,10 @@ _FILE_FORMATS: Final = ("raw", "dotenv", "yaml")
 class InstanceError(Exception):
     """A change or a Test the interface refuses. The message never holds a credential value."""
 
-    def __init__(self, status: int, message: str, *, password_required: bool = False) -> None:
+    def __init__(self, status: int, message: str) -> None:
         super().__init__(message)
         self.status = status
         self.message = message
-        self.password_required = password_required
 
 
 # --- reading and writing config.yaml --------------------------------------------------------------
@@ -526,7 +526,11 @@ def _carried(before: Instance | None, instance: Instance, part: str) -> bool:
 def _unbound(
     ws: Workspace, instance: Instance, before: Instance | None
 ) -> tuple[tuple[str, str], ...]:
-    """The bindings ``instance`` needs that the administrator has not confirmed."""
+    """The bindings a Save of ``instance`` confirms: the ones this change makes new or moves.
+
+    A part the form left as the saved instance has it (same name, same address, same source) and
+    that is not confirmed was changed by hand in ``config.yaml``. A Save that changes something
+    else does not confirm it: only :func:`plan_confirm` does."""
     if instance.url is None:
         return ()
     origin = origin_string(instance.url)
@@ -534,9 +538,41 @@ def _unbound(
     for part, source in instance.credential.items():
         identity = source_identity(source, instance=instance.name, part=part)
         fresh = isinstance(source, StoredCredential) and not _carried(before, instance, part)
-        if fresh or not ws.db.is_bound(identity, origin):
-            unbound.append((identity, origin))
+        if not fresh and (
+            ws.db.is_bound(identity, origin) or _left_as_saved(before, instance, part)
+        ):
+            continue
+        unbound.append((identity, origin))
     return tuple(unbound)
+
+
+def _left_as_saved(before: Instance | None, instance: Instance, part: str) -> bool:
+    """True if ``part`` has the same source, name and address as in ``before``."""
+    if before is None or before.name != instance.name or before.url is None or instance.url is None:
+        return False
+    old = before.credential.get(part)
+    return (
+        old is not None
+        and origin_string(before.url) == origin_string(instance.url)
+        and source_identity(old, instance=before.name, part=part)
+        == source_identity(instance.credential[part], instance=instance.name, part=part)
+    )
+
+
+def plan_confirm(ws: Workspace, name: str) -> tuple[Instance, tuple[tuple[str, str], ...]]:
+    """The saved instance ``name`` and the bindings its confirmation writes: every credential part
+    not yet bound to its address, as ``config.yaml`` has it now."""
+    instance = ws.config.instances[_find(ws.config, name)]
+    if instance.url is None:
+        return instance, ()
+    origin = origin_string(instance.url)
+    return instance, tuple(
+        (identity, origin)
+        for part, source in instance.credential.items()
+        if not ws.db.is_bound(
+            identity := source_identity(source, instance=instance.name, part=part), origin
+        )
+    )
 
 
 def _all_stored_identities(ws: Workspace, instance: Instance) -> set[str]:
@@ -568,8 +604,7 @@ def plan_save(
 
     A stored value the instance no longer has is kept in the credential file, held, for the
     configured days from ``now`` (#148). Credential references are resolved later, by
-    :func:`check_references`, once any needed password has been checked, so their errors tell a
-    session without it nothing about files."""
+    :func:`check_references`, after the plan, so a plan's refusals come first."""
     entries = _documents(ws.config)
     before: Instance | None = None
     if previous is None:
@@ -649,70 +684,23 @@ class TestPlan:
     instance: Instance
     kind: ServiceKind
     stored: Mapping[str, str] = field(repr=False)
-    unbound: tuple[tuple[str, str], ...]
-
-
-TEST_CONFIRMATION_SECONDS: Final = 300.0
-MAX_TEST_CONFIRMATIONS: Final = 64
-
-
-def confirmation_digest(unbound: tuple[tuple[str, str], ...], stored: Mapping[str, str]) -> str:
-    """A digest of the bindings a Test or a Save needs and the stored values it would send: the
-    same digest means the same credentials going to the same origins."""
-    data = json.dumps(
-        {"unbound": sorted(unbound), "stored": sorted(stored.items())}, separators=(",", ":")
-    )
-    return hashlib.sha256(data.encode("utf-8", "surrogatepass")).hexdigest()
-
-
-class TestConfirmations:
-    """The last Test of each session that the administrator's password confirmed, so the Save
-    that follows it, with the same values, does not ask for the password again: the password has
-    already confirmed those credentials for those origins. Only a digest is kept, in memory, for
-    ``TEST_CONFIRMATION_SECONDS``, and a Save uses it once. Record only after the password is
-    checked."""
-
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
-        self._clock = clock
-        self._entries: dict[str, tuple[float, str]] = {}
-
-    def record(self, session: str, digest: str) -> None:
-        now = self._clock()
-        self._entries = {k: v for k, v in self._entries.items() if v[0] > now}
-        self._entries.pop(session, None)
-        while len(self._entries) >= MAX_TEST_CONFIRMATIONS:
-            del self._entries[next(iter(self._entries))]
-        self._entries[session] = (now + TEST_CONFIRMATION_SECONDS, digest)
-
-    def take(self, session: str, digest: str) -> bool:
-        """True, once, if ``session``'s last confirmed Test had ``digest`` and has not expired."""
-        entry = self._entries.get(session)
-        if entry is None or entry[0] <= self._clock():
-            return False
-        if not hmac.compare_digest(entry[1], digest):
-            return False
-        del self._entries[session]
-        return True
 
 
 def plan_test(ws: Workspace, draft: Draft, previous: str | None) -> TestPlan:
     entries = _documents(ws.config)
-    before: Instance | None = None
     if previous is not None:
-        index = _find(ws.config, previous)
-        before = ws.config.instances[index]
-        entries[index] = draft.entry
+        entries[_find(ws.config, previous)] = draft.entry
     else:
         entries.append(draft.entry)
     config = _with_instances(ws, entries)
     instance = next(i for i in config.instances if i.name == draft.entry["name"])
     kind = ws.kinds[instance.kind]
     stored = _stored_values(instance, draft, previous, ws)
-    return TestPlan(instance, kind, stored, _unbound(ws, instance, before))
+    return TestPlan(instance, kind, stored)
 
 
 def test_values(ws: Workspace, plan: TestPlan) -> dict[str, str]:
-    """The credential values Test sends; call it only once the bindings are confirmed."""
+    """The credential values Test sends. Test records no binding and asks for none."""
     values, _ = _resolve(plan.instance, plan.stored, ws)
     return values
 
@@ -735,9 +723,9 @@ async def run_test(
 ) -> ProbeResult:
     """Send the kind's status request (never the app's own connection test), or check files.
 
-    ``retry_login`` is the rejection mark taken when the administrator's password confirmed a
-    retry: the credential's rejections up to it are claimed for one login, and cleared only if
-    that login succeeds (#46)."""
+    ``retry_login`` is the rejection mark taken when the administrator asked for a retry: the
+    credential's rejections up to it are claimed for one login, and cleared only if that login
+    succeeds (#46)."""
     kind, instance = plan.kind, plan.instance
     if kind.request_list is not None and kind.probe is not None and instance.url is not None:
         client = ServiceClient(
@@ -748,7 +736,7 @@ async def run_test(
             max_response_bytes=kind.max_response_bytes,
             transport=transport,
             # The same stored rejections as every tool call (R1): a credential whose login was
-            # rejected is not tried again by Test either, until it changes or a retry is confirmed.
+            # rejected is not tried again by Test either, until it changes or a retry is asked for.
             login=login_gate(
                 kind, instance.name, values, db, credential_file, login_locks, retry=retry_login
             ),

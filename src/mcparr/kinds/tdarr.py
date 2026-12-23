@@ -100,11 +100,13 @@ from mcparr.safety.redact import (
     cut_held,
     held_bounded,
     held_spans,
+    last_step_within,
     mark_room,
     note_held,
     redact,
     scrub_held,
     shows_other,
+    unstepped,
     watches_held,
 )
 from mcparr.tools.registry import (
@@ -314,6 +316,8 @@ _FOLDERS: Final = re.compile(
 )
 # A report line is cut to this before it is reduced; far more than the 500 characters returned.
 MAX_LINE_CHARS: Final = 2048
+# The most of a report's line that is shown.
+REPORT_LINE_LENGTH: Final = 500
 # Epoch times later than this are taken as milliseconds: in seconds it is the year 5138.
 _MILLISECONDS: Final = 10**11
 _EARLIEST: Final = datetime(2000, 1, 1, tzinfo=UTC).timestamp()
@@ -1710,8 +1714,14 @@ def _job_report(
     shown: list[str] = []
     for raw in reversed(lines[-wanted:]):
         # A report line is never blank (see _lines), so it is always fenced text.
-        line = fence(KIND, "report.line", redact(one_line(raw)))
-        cost = len(json.dumps(line)) + 2
+        # Charged as it is without the last step: a line that the step shortens makes no room for
+        # one that no bound has seen (#379).
+        with unstepped():
+            answer = redact(one_line(raw))
+        shown_line, cut = last_step_within(answer, REPORT_LINE_LENGTH)
+        line = fence(KIND, "report.line", shown_line, max_length=REPORT_LINE_LENGTH, cut=cut)
+        charged = fence(KIND, "report.line", answer, max_length=REPORT_LINE_LENGTH)
+        cost = max(len(json.dumps(line)), len(json.dumps(charged))) + 2
         if cost > budget[0]:
             break
         budget[0] -= cost
