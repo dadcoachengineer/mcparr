@@ -220,6 +220,9 @@ AMPERSANDS = [
         "curl -d 'password=fake&pass0000&x=1' https://app.example.com/login",
         ("fake&pass0000",),
     ),
+    # ``xq7`` is held in two of the configs: its marker hides the name of the secret (#333).
+    ("after a held word and =", "xq7=password=fake&pass0000 end", ("fake&pass0000",)),
+    ("after a held word and =, with a colon", "xq7=token: fake&pass0000", ("fake&pass0000",)),
     ("in a shell command with &&", "export TOKEN=fake&pass0000 && ./run.sh", ("fake&pass0000",)),
     ("in a quoted shell value", "export TOKEN='fake&pass0000' && ./run.sh", ("fake&pass0000",)),
     ("in JSON", '{"password": "fake&pass0000", "user": "x"}', ("fake&pass0000",)),
