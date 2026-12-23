@@ -40,6 +40,7 @@ from mcparr.credentials import (
     MAX_RETIRED_PER_INSTANCE,
     CredentialError,
     CredentialFile,
+    OwnDataError,
     open_credential_file,
     resolve_reference,
     source_identity,
@@ -354,13 +355,20 @@ def load_runtime(
             if isinstance(source, FileReference):
                 watched.append(source.file)
             if not instance.enabled:
-                values = _resolve_if_possible(source, instance.name, part, credentials, env)
+                values = _resolve_if_possible(
+                    source, instance.name, part, credentials, env, data_dir
+                )
                 also_held.extend(values)
                 held_as(instance.name, part, values)
                 by_instance.setdefault(instance.name, set()).update(values)
                 continue
             value = resolve_reference(
-                source, instance=instance.name, part=part, credentials=credentials, env=env
+                source,
+                instance=instance.name,
+                part=part,
+                credentials=credentials,
+                env=env,
+                data_dir=data_dir,
             )
             by_instance.setdefault(instance.name, set()).add(value)
             held_as(instance.name, part, [value])
@@ -393,15 +401,24 @@ def _resolve_if_possible(
     part: str,
     credentials: CredentialFile,
     env: Mapping[str, str],
+    data_dir: Path,
 ) -> list[str]:
     """A disabled instance's value, to hold; nothing if it does not resolve, which a disabled
-    instance may do without stopping startup."""
+    instance may do without stopping startup. A file source in MCParr's own data directory is
+    refused for a disabled instance too."""
     try:
         return [
             resolve_reference(
-                source, instance=instance, part=part, credentials=credentials, env=env
+                source,
+                instance=instance,
+                part=part,
+                credentials=credentials,
+                env=env,
+                data_dir=data_dir,
             )
         ]
+    except OwnDataError:
+        raise
     except CredentialError:
         return []
 

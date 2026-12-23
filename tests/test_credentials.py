@@ -15,6 +15,7 @@ from mcparr.credentials import (
     MAX_RETIRED_PER_INSTANCE,
     CredentialError,
     CredentialFile,
+    OwnDataError,
     fits,
     open_credential_file,
     prune_retired,
@@ -143,6 +144,7 @@ def resolve(
     source: object,
     env: dict[str, str] | None = None,
     stored: dict[str, dict[str, str]] | None = None,
+    data_dir: Path = Path("/nonexistent/mcparr-data"),
 ) -> str:
     return resolve_reference(
         source,  # type: ignore[arg-type]
@@ -150,6 +152,7 @@ def resolve(
         part="api_key",
         credentials=CredentialFile(b"s" * 32, stored or {}),
         env=env or {},
+        data_dir=data_dir,
     )
 
 
@@ -797,3 +800,72 @@ def test_a_file_of_exactly_the_largest_size_keeps_every_value(tmp_path: Path) ->
     assert read_credential_file(path).retired != {}
     save_credential_file(tmp_path, held(exact + 1))
     assert read_credential_file(path).retired == {}
+
+
+def _data_dir(tmp_path: Path) -> Path:
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "credentials.json").write_text(f'{{"secret": "{FAKE}"}}', encoding="utf-8")
+    (data / "config.yaml").write_text(f"key: {FAKE}\n", encoding="utf-8")
+    (data / "mcparr.db").write_bytes(b"SQLite format 3\x00")
+    return data
+
+
+@pytest.mark.parametrize("name", ["credentials.json", "config.yaml", "mcparr.db", "new-file"])
+def test_a_file_source_in_the_data_directory_is_refused(tmp_path: Path, name: str) -> None:
+    data = _data_dir(tmp_path)
+    ref = file_ref(data / name, FileFormat.RAW)
+    with pytest.raises(OwnDataError, match="own data directory"):
+        resolve(ref, data_dir=data)
+
+
+def test_a_file_source_in_a_subfolder_of_the_data_directory_is_refused(tmp_path: Path) -> None:
+    data = _data_dir(tmp_path)
+    (data / "sub").mkdir()
+    (data / "sub" / "k").write_text(FAKE, encoding="utf-8")
+    with pytest.raises(OwnDataError):
+        resolve(file_ref(data / "sub" / "k", FileFormat.RAW), data_dir=data)
+
+
+def test_a_dotted_path_into_the_data_directory_is_refused(tmp_path: Path) -> None:
+    data = _data_dir(tmp_path)
+    (tmp_path / "other").mkdir()
+    sneaky = tmp_path / "other" / ".." / "data" / "config.yaml"
+    with pytest.raises(OwnDataError):
+        resolve(file_ref(sneaky, FileFormat.YAML, "key"), data_dir=data)
+
+
+def test_a_link_to_the_data_directory_is_refused(tmp_path: Path) -> None:
+    data = _data_dir(tmp_path)
+    link = tmp_path / "link.json"
+    link.symlink_to(data / "credentials.json")
+    dir_link = tmp_path / "dirlink"
+    dir_link.symlink_to(data, target_is_directory=True)
+    with pytest.raises(OwnDataError):
+        resolve(file_ref(link, FileFormat.RAW), data_dir=data)
+    with pytest.raises(OwnDataError):
+        resolve(file_ref(dir_link / "config.yaml", FileFormat.RAW), data_dir=data)
+    # The data directory itself reached through a link: the refusal does not depend on its spelling.
+    via_link = tmp_path / "datalink"
+    via_link.symlink_to(data, target_is_directory=True)
+    with pytest.raises(OwnDataError):
+        resolve(file_ref(data / "config.yaml", FileFormat.RAW), data_dir=via_link)
+
+
+def test_a_hard_link_to_a_data_file_is_refused(tmp_path: Path) -> None:
+    data = _data_dir(tmp_path)
+    outside = tmp_path / "hard"
+    os.link(data / "credentials.json", outside)
+    with pytest.raises(OwnDataError):
+        resolve(file_ref(outside, FileFormat.RAW), data_dir=data)
+
+
+def test_a_file_next_to_the_data_directory_is_read(tmp_path: Path) -> None:
+    data = _data_dir(tmp_path)
+    (tmp_path / "data-other").mkdir()
+    ok = tmp_path / "data-other" / "key"
+    ok.write_text(FAKE, encoding="utf-8")
+    assert resolve(file_ref(ok, FileFormat.RAW), data_dir=data) == FAKE
+    sibling = tmp_path / "data2"
+    sibling.write_text(FAKE, encoding="utf-8")
+    assert resolve(file_ref(sibling, FileFormat.RAW), data_dir=data) == FAKE

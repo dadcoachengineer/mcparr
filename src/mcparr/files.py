@@ -67,15 +67,23 @@ async def read_in_thread[*Args, Result](read: Callable[[*Args], Result], *args: 
         raise
 
 
-def read_regular(path: Path, max_bytes: int) -> bytes:
+def read_regular(
+    path: Path, max_bytes: int, *, check: Callable[[os.stat_result], None] | None = None
+) -> bytes:
     """The bytes of the regular file at ``path`` (symbolic links followed), at most ``max_bytes``.
+
+    ``check`` is called with the opened file's ``fstat`` before any byte is read, and may raise to
+    refuse it: it judges the file that is read, not a path that may change after.
 
     Raises OSError (FileNotFoundError, NotRegularFileError, ...) or FileTooLargeError.
     """
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
             raise NotRegularFileError(f"{path.name} is not a regular file")
+        if check is not None:
+            check(info)
         chunks: list[bytes] = []
         size = 0
         while size <= max_bytes:

@@ -51,6 +51,12 @@ class Harness:
 
 
 @pytest.fixture
+def outside(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A folder that is not the data directory, for the files a reference names."""
+    return tmp_path_factory.mktemp("outside")
+
+
+@pytest.fixture
 def harness(tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]) -> Harness:
     return Harness(tmp_path, kinds, tools)
 
@@ -82,8 +88,8 @@ def test_an_invalid_change_keeps_the_running_config_until_fixed(harness: Harness
     assert harness.health.messages() == []
 
 
-def test_a_referenced_file_change_triggers_a_reload(harness: Harness, tmp_path: Path) -> None:
-    key_file = tmp_path / "key"
+def test_a_referenced_file_change_triggers_a_reload(harness: Harness, outside: Path) -> None:
+    key_file = outside / "key"
     key_file.write_text("fake-one", encoding="utf-8")
     harness.write(
         {
@@ -103,11 +109,9 @@ def test_a_referenced_file_change_triggers_a_reload(harness: Harness, tmp_path: 
     assert harness.applied[-1].resolved["a"]["api_key"].value == "fake-two"
 
 
-def test_a_changed_credential_is_still_held_after_a_reload(
-    harness: Harness, tmp_path: Path
-) -> None:
+def test_a_changed_credential_is_still_held_after_a_reload(harness: Harness, outside: Path) -> None:
     # #148: an app's log can still hold the old value after it changes.
-    key_file = tmp_path / "key"
+    key_file = outside / "key"
     key_file.write_text("fake-one", encoding="utf-8")
     instance = {
         "kind": "fakearr",
@@ -160,10 +164,8 @@ async def test_run_polls_and_applies_on_the_loop(harness: Harness) -> None:
     assert harness.applied[-1].config.server.log_level == "error"
 
 
-def test_a_referenced_file_that_appears_later_is_picked_up(
-    harness: Harness, tmp_path: Path
-) -> None:
-    later = tmp_path / "later.secret"
+def test_a_referenced_file_that_appears_later_is_picked_up(harness: Harness, outside: Path) -> None:
+    later = outside / "later.secret"
     harness.write(
         {
             "instances": [

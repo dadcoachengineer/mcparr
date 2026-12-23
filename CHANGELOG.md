@@ -10,8 +10,14 @@ heading to the next, as the notes of that version's GitHub Release.
   instance's address, and trying a rejected login again no longer ask. A line above the buttons names
   the address a credential is about to go to. An address changed by hand in `config.yaml` is
   confirmed by its own **Confirm address** button, not by a Save. What this gives up: a signed-in
-  browser, or anyone who holds its session, can point a stored credential at another server. The
-  client still sends a credential only to a confirmed address, a rejected login is still sent again
+  browser, or anyone who holds its session, can point a stored credential at another server. They can
+  also name an environment variable or a file as a credential's source and send its value to an
+  address of their choice, by Test or by saving an instance, make a new MCP token, add a log
+  destination, and change the allowlists, the trusted proxies and the address the server listens on.
+  A session ends after a day idle or seven days, signing out ends it, and HTTPS and the Origin and
+  CSRF checks guard it. A file source can no longer read MCParr's own data directory
+  (`credentials.json`, the database, `config.yaml`), also through a link or `..`: it is refused at
+  Save, at Test and at use. The client still sends a credential only to a confirmed address, a rejected login is still sent again
   only by its own button, and a `password` sent with any other change is refused
   ([#369](https://github.com/dadcoachengineer/mcparr/issues/369)).
 - **A header glued to a value is hidden in part, not whole:** in an Uptime Kuma monitor name or a

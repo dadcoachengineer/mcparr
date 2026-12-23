@@ -35,6 +35,12 @@ from mcparr.runtime import (
 FAKE = "fake-api-key-0000"
 
 
+@pytest.fixture
+def outside(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A folder that is not the data directory, for credential files a reference names."""
+    return tmp_path_factory.mktemp("outside")
+
+
 def write_config(data_dir: Path, instances: list[dict[str, object]]) -> None:
     (data_dir / "config.yaml").write_text(
         yaml.safe_dump({"instances": instances}), encoding="utf-8"
@@ -73,9 +79,9 @@ def test_an_old_value_listed_twice_once_as_a_user_name_is_not_a_held_user_name(
 
 
 def test_references_resolve_at_load(
-    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+    tmp_path: Path, outside: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
 ) -> None:
-    key_file = tmp_path / "arr.env"
+    key_file = outside / "arr.env"
     key_file.write_text(f"KEY={FAKE}\n", encoding="utf-8")
     write_config(
         tmp_path,
@@ -113,9 +119,9 @@ def test_a_bad_config_stops_startup(
 
 
 def test_a_disabled_instance_is_not_resolved_but_is_watched(
-    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+    tmp_path: Path, outside: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
 ) -> None:
-    missing = tmp_path / "not-yet"
+    missing = outside / "not-yet"
     write_config(
         tmp_path, [arr("a", "http://192.0.2.10:8989", {"file": str(missing)}, enabled=False)]
     )
@@ -281,12 +287,12 @@ def test_watch_candidates_with_a_fifo_config(tmp_path: Path) -> None:
 
 
 def test_held_values_are_every_part_of_every_instance(
-    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+    tmp_path: Path, outside: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
 ) -> None:
     # GHSA-g586-q6f4-wwfc: stored, file and environment values, of enabled and disabled
     # instances alike, the user name included: a password typed in its place, which an app
     # writes back with each failed login, is held too.
-    key_file = tmp_path / "arr.env"
+    key_file = outside / "arr.env"
     key_file.write_text("KEY=fake-file-key-0000\n", encoding="utf-8")
     credentials = open_credential_file(tmp_path, create=True)
     save_credential_file(
@@ -452,7 +458,7 @@ def test_a_renamed_user_name_stays_a_user_name_while_it_is_held(
 
 
 def test_a_disabled_reference_that_does_not_resolve_is_skipped_and_stray_values_held(
-    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+    tmp_path: Path, outside: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
 ) -> None:
     credentials = open_credential_file(tmp_path, create=True)
     save_credential_file(
@@ -469,7 +475,7 @@ def test_a_disabled_reference_that_does_not_resolve_is_skipped_and_stray_values_
             arr(
                 "gone-file",
                 "http://192.0.2.14:7878",
-                {"file": str(tmp_path / "absent")},
+                {"file": str(outside / "absent")},
                 enabled=False,
             ),
         ],
@@ -775,3 +781,14 @@ def test_a_value_sent_again_counts_as_sent_last() -> None:
     kept = unsaved.held(now=101.0)["a"]
     assert "fake-first-0000" in kept
     assert "fake-sent-00" not in kept
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_a_hand_edited_file_source_in_the_data_directory_stops_the_load(
+    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str], enabled: bool
+) -> None:
+    load(tmp_path, kinds, tools, {})
+    source = {"file": str(tmp_path / "x" / ".." / CREDENTIAL_FILE)}
+    write_config(tmp_path, [arr("a", "http://192.0.2.10:8989", source, enabled=enabled)])
+    with pytest.raises(CredentialError, match="own data directory"):
+        load_runtime(tmp_path, kinds=kinds, tools=tools, env={})
