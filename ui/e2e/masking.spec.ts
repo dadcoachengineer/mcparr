@@ -51,7 +51,9 @@ test.describe("masking", () => {
     await expect(page.locator("input[type=password], input[type=checkbox]")).toHaveCount(0);
     await expect(page.getByText("Always masked").first()).toBeVisible();
     await expect(page.getByText(/always hide passwords, addresses, email addresses/)).toBeVisible();
-    await expect(page.getByText("always use the default masking")).toBeVisible();
+    // Every service follows its settings now, so no service waits for them: the sentence that
+    // lists such services is not there.
+    await expect(page.getByText("always use the default masking")).toHaveCount(0);
     // The credential row has no control: its row holds no select, button or input.
     const credentials = page.getByRole("row", { name: /^Credentials/ }).first();
     await expect(credentials.locator("select, button, input")).toHaveCount(0);
