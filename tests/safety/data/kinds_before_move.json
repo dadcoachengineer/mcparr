@@ -1,0 +1,602 @@
+{
+ "docker": [
+  {
+   "scenario": "none",
+   "row": 49,
+   "answer": [
+    "<<untrusted:docker.log.line>>dsn: user:[REDACTED-EMAIL] failed<</>>"
+   ]
+  },
+  {
+   "scenario": "none",
+   "row": 50,
+   "answer": [
+    "<<untrusted:docker.log.line>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>"
+   ]
+  },
+  {
+   "scenario": "none",
+   "row": 51,
+   "answer": [
+    "<<untrusted:docker.log.line>>-e DB=app:[REDACTED-EMAIL]:5432/app<</>>"
+   ]
+  },
+  {
+   "scenario": "none",
+   "row": 52,
+   "answer": [
+    "<<untrusted:docker.log.line>>redis connect user:[REDACTED-EMAIL] refused<</>>"
+   ]
+  },
+  {
+   "scenario": "none",
+   "row": 54,
+   "answer": [
+    "<<untrusted:docker.log.line>>postgres user:[REDACTED-EMAIL]:5432 refused<</>>"
+   ]
+  },
+  {
+   "scenario": "none",
+   "row": 55,
+   "answer": [
+    "<<untrusted:docker.log.line>>GET /login?user=admin&amp;password=[REDACTED]&amp;next=/home HTTP/1.1\" 401<</>>"
+   ]
+  },
+  {
+   "scenario": "none",
+   "row": 56,
+   "answer": [
+    "<<untrusted:docker.log.line>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>"
+   ]
+  },
+  {
+   "scenario": "none",
+   "row": 57,
+   "answer": [
+    "<<untrusted:docker.log.line>>mount error: password=[REDACTED]&amp;user=x rejected<</>>"
+   ]
+  },
+  {
+   "scenario": "none",
+   "row": 58,
+   "answer": [
+    "<<untrusted:docker.log.line>>form body: username=admin&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 49,
+   "answer": [
+    "<<untrusted:docker.log.line>>dsn: user:[REDACTED-EMAIL] failed<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 50,
+   "answer": [
+    "<<untrusted:docker.log.line>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 51,
+   "answer": [
+    "<<untrusted:docker.log.line>>-e DB=app:[REDACTED-EMAIL]:5432/app<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 52,
+   "answer": [
+    "<<untrusted:docker.log.line>>redis connect user:[REDACTED-EMAIL] refused<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 54,
+   "answer": [
+    "<<untrusted:docker.log.line>>postgres user:[REDACTED-EMAIL]:5432 refused<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 55,
+   "answer": [
+    "<<untrusted:docker.log.line>>GET /login?user=admin&amp;password=[REDACTED]&amp;next=/home HTTP/1.1\" 401<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 56,
+   "answer": [
+    "<<untrusted:docker.log.line>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 57,
+   "answer": [
+    "<<untrusted:docker.log.line>>mount error: password=[REDACTED]&amp;user=x rejected<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 58,
+   "answer": [
+    "<<untrusted:docker.log.line>>form body: username=admin&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 49,
+   "answer": [
+    "<<untrusted:docker.log.line>>dsn: user:[REDACTED-EMAIL] failed<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 50,
+   "answer": [
+    "<<untrusted:docker.log.line>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 51,
+   "answer": [
+    "<<untrusted:docker.log.line>>-e DB=app:[REDACTED-EMAIL]:5432/app<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 52,
+   "answer": [
+    "<<untrusted:docker.log.line>>redis connect user:[REDACTED-EMAIL] refused<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 54,
+   "answer": [
+    "<<untrusted:docker.log.line>>postgres user:[REDACTED-EMAIL]:5432 refused<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 55,
+   "answer": [
+    "<<untrusted:docker.log.line>>GET /login?user=[REDACTED]&amp;password=[REDACTED]&amp;next=/home HTTP/1.1\" 401<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 56,
+   "answer": [
+    "<<untrusted:docker.log.line>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 57,
+   "answer": [
+    "<<untrusted:docker.log.line>>mount error: password=[REDACTED]&amp;user=x rejected<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 58,
+   "answer": [
+    "<<untrusted:docker.log.line>>form body: username=[REDACTED]&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
+   ]
+  }
+ ],
+ "tdarr": [
+  {
+   "scenario": "none",
+   "row": 82,
+   "answer": [
+    "<<untrusted:tdarr.report.error>>dsn: user:[REDACTED-EMAIL] failed<</>>",
+    "<<untrusted:tdarr.report.error>>dsn: user:[REDACTED-EMAIL] failed<</>>",
+    "<<untrusted:tdarr.report.line>>dsn: user:[REDACTED-EMAIL] failed<</>>"
+   ]
+  },
+  {
+   "scenario": "none",
+   "row": 83,
+   "answer": [
+    "<<untrusted:tdarr.report.error>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>",
+    "<<untrusted:tdarr.report.error>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>",
+    "<<untrusted:tdarr.report.line>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>"
+   ]
+  },
+  {
+   "scenario": "none",
+   "row": 84,
+   "answer": [
+    "",
+    "",
+    "<<untrusted:tdarr.report.line>>-e DB=app:[REDACTED-EMAIL]:5432/app<</>>"
+   ]
+  },
+  {
+   "scenario": "none",
+   "row": 85,
+   "answer": [
+    "",
+    "",
+    "<<untrusted:tdarr.report.line>>redis connect user:[REDACTED-EMAIL] refused<</>>"
+   ]
+  },
+  {
+   "scenario": "none",
+   "row": 87,
+   "answer": [
+    "",
+    "",
+    "<<untrusted:tdarr.report.line>>postgres user:[REDACTED-EMAIL]:5432 refused<</>>"
+   ]
+  },
+  {
+   "scenario": "none",
+   "row": 89,
+   "answer": [
+    "<<untrusted:tdarr.report.error>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>",
+    "<<untrusted:tdarr.report.error>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>",
+    "<<untrusted:tdarr.report.line>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>"
+   ]
+  },
+  {
+   "scenario": "none",
+   "row": 90,
+   "answer": [
+    "<<untrusted:tdarr.report.error>>mount error: password=[REDACTED]&amp;user=x rejected<</>>",
+    "<<untrusted:tdarr.report.error>>mount error: password=[REDACTED]&amp;user=x rejected<</>>",
+    "<<untrusted:tdarr.report.line>>mount error: password=[REDACTED]&amp;user=x rejected<</>>"
+   ]
+  },
+  {
+   "scenario": "none",
+   "row": 91,
+   "answer": [
+    "",
+    "",
+    "<<untrusted:tdarr.report.line>>form body: username=admin&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 82,
+   "answer": [
+    "<<untrusted:tdarr.report.error>>dsn: user:[REDACTED-EMAIL] failed<</>>",
+    "<<untrusted:tdarr.report.error>>dsn: user:[REDACTED-EMAIL] failed<</>>",
+    "<<untrusted:tdarr.report.line>>dsn: user:[REDACTED-EMAIL] failed<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 83,
+   "answer": [
+    "<<untrusted:tdarr.report.error>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>",
+    "<<untrusted:tdarr.report.error>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>",
+    "<<untrusted:tdarr.report.line>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 84,
+   "answer": [
+    "",
+    "",
+    "<<untrusted:tdarr.report.line>>-e DB=app:[REDACTED-EMAIL]:5432/app<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 85,
+   "answer": [
+    "",
+    "",
+    "<<untrusted:tdarr.report.line>>redis connect user:[REDACTED-EMAIL] refused<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 87,
+   "answer": [
+    "",
+    "",
+    "<<untrusted:tdarr.report.line>>postgres user:[REDACTED-EMAIL]:5432 refused<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 89,
+   "answer": [
+    "<<untrusted:tdarr.report.error>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>",
+    "<<untrusted:tdarr.report.error>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>",
+    "<<untrusted:tdarr.report.line>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 90,
+   "answer": [
+    "<<untrusted:tdarr.report.error>>mount error: password=[REDACTED]&amp;user=x rejected<</>>",
+    "<<untrusted:tdarr.report.error>>mount error: password=[REDACTED]&amp;user=x rejected<</>>",
+    "<<untrusted:tdarr.report.line>>mount error: password=[REDACTED]&amp;user=x rejected<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 91,
+   "answer": [
+    "",
+    "",
+    "<<untrusted:tdarr.report.line>>form body: username=admin&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 82,
+   "answer": [
+    "<<untrusted:tdarr.report.error>>dsn: user:[REDACTED-EMAIL] failed<</>>",
+    "<<untrusted:tdarr.report.error>>dsn: user:[REDACTED-EMAIL] failed<</>>",
+    "<<untrusted:tdarr.report.line>>dsn: user:[REDACTED-EMAIL] failed<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 83,
+   "answer": [
+    "<<untrusted:tdarr.report.error>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>",
+    "<<untrusted:tdarr.report.error>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>",
+    "<<untrusted:tdarr.report.line>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 84,
+   "answer": [
+    "",
+    "",
+    "<<untrusted:tdarr.report.line>>-e DB=app:[REDACTED-EMAIL]:5432/app<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 85,
+   "answer": [
+    "",
+    "",
+    "<<untrusted:tdarr.report.line>>redis connect user:[REDACTED-EMAIL] refused<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 87,
+   "answer": [
+    "",
+    "",
+    "<<untrusted:tdarr.report.line>>postgres user:[REDACTED-EMAIL]:5432 refused<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 89,
+   "answer": [
+    "<<untrusted:tdarr.report.error>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>",
+    "<<untrusted:tdarr.report.error>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>",
+    "<<untrusted:tdarr.report.line>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 90,
+   "answer": [
+    "<<untrusted:tdarr.report.error>>mount error: password=[REDACTED]&amp;user=x rejected<</>>",
+    "<<untrusted:tdarr.report.error>>mount error: password=[REDACTED]&amp;user=x rejected<</>>",
+    "<<untrusted:tdarr.report.line>>mount error: password=[REDACTED]&amp;user=x rejected<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 91,
+   "answer": [
+    "",
+    "",
+    "<<untrusted:tdarr.report.line>>form body: username=[REDACTED]&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
+   ]
+  }
+ ],
+ "autobrr": [
+  {
+   "scenario": "none",
+   "row": 95,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>dsn: user:[REDACTED-EMAIL] failed<</>>"
+   ]
+  },
+  {
+   "scenario": "none",
+   "row": 96,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>"
+   ]
+  },
+  {
+   "scenario": "none",
+   "row": 97,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>-e DB=app:[REDACTED-EMAIL]:5432/app<</>>"
+   ]
+  },
+  {
+   "scenario": "none",
+   "row": 98,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>redis connect user:[REDACTED-EMAIL] refused<</>>"
+   ]
+  },
+  {
+   "scenario": "none",
+   "row": 100,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>postgres user:[REDACTED-EMAIL]:5432 refused<</>>"
+   ]
+  },
+  {
+   "scenario": "none",
+   "row": 101,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>GET /login?user=admin&amp;password=[REDACTED]&amp;next=/home HTTP/1.1\" 401<</>>"
+   ]
+  },
+  {
+   "scenario": "none",
+   "row": 102,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>"
+   ]
+  },
+  {
+   "scenario": "none",
+   "row": 103,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>mount error: password=[REDACTED]&amp;user=x rejected<</>>"
+   ]
+  },
+  {
+   "scenario": "none",
+   "row": 104,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>form body: username=admin&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 95,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>dsn: user:[REDACTED-EMAIL] failed<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 96,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 97,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>-e DB=app:[REDACTED-EMAIL]:5432/app<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 98,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>redis connect user:[REDACTED-EMAIL] refused<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 100,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>postgres user:[REDACTED-EMAIL]:5432 refused<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 101,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>GET /login?user=admin&amp;password=[REDACTED]&amp;next=/home HTTP/1.1\" 401<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 102,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 103,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>mount error: password=[REDACTED]&amp;user=x rejected<</>>"
+   ]
+  },
+  {
+   "scenario": "keys",
+   "row": 104,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>form body: username=admin&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 95,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>dsn: user:[REDACTED-EMAIL] failed<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 96,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 97,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>-e DB=app:[REDACTED-EMAIL]:5432/app<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 98,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>redis connect user:[REDACTED-EMAIL] refused<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 100,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>postgres user:[REDACTED-EMAIL]:5432 refused<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 101,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>GET /login?user=[REDACTED]&amp;password=[REDACTED]&amp;next=/home HTTP/1.1\" 401<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 102,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 103,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>mount error: password=[REDACTED]&amp;user=x rejected<</>>"
+   ]
+  },
+  {
+   "scenario": "short",
+   "row": 104,
+   "answer": [
+    "<<untrusted:autobrr.network.error>>form body: username=[REDACTED]&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
+   ]
+  }
+ ]
+}
