@@ -12,6 +12,7 @@ from pathlib import Path
 import markers_service as ms
 import pytest
 
+from mcparr import service as service_module
 from mcparr.applog import RedactingFormatter
 from mcparr.safety.redact import HeldSecrets, hold_for_process
 from mcparr.service import McpService
@@ -111,3 +112,47 @@ async def test_the_application_log_still_masks_a_held_word_in_a_tool_name(
         assert RedactingFormatter("%(message)s").format(record) == "[REDACTED]_read failed"
     finally:
         hold_for_process(HeldSecrets([]))
+
+
+async def test_a_held_value_that_begins_at_the_colon_is_found_in_the_error(
+    tmp_path: Path,
+) -> None:
+    service = make(tmp_path, key=": boom")
+    result = await ms.call(service, ms.Case(error="boom"))
+    assert "boom" not in ms.text_of(result)
+    assert ms.text_of(result).startswith(TOOL)
+
+
+def test_an_error_hidden_whole_keeps_the_cause_that_mcparr_wrote() -> None:
+    held = HeldSecrets(["hunter2x"])
+    result = service_module._error_result(f"{TOOL}: hunter2x", held, tool=TOOL, cause="timed out")
+    assert ms.text_of(result) == f"{TOOL}: timed out"
+
+
+def test_an_error_hidden_whole_with_a_held_colon_keeps_the_cause_too() -> None:
+    held = HeldSecrets([": hunter2x"])
+    result = service_module._error_result(f"{TOOL}: hunter2x", held, tool=TOOL, cause="timed out")
+    assert ms.text_of(result) == f"{TOOL}: timed out"
+
+
+AWKWARD = ["IP-1", "-1]", "REDACTED", "]", "-", ": x", " x:", "fakenum", "deadbeef", "read:", "x:"]
+
+
+@pytest.mark.parametrize("held", AWKWARD)
+async def test_an_error_shows_no_more_of_a_held_value_than_the_message_masked_whole_would(
+    tmp_path: Path, held: str
+) -> None:
+    """Whatever is held next to the name, what follows the name shows no more of it than the same
+    text masked by itself, from its separator on."""
+    service = make(tmp_path, key=held)
+    only = HeldSecrets([held])
+    for message in ("x", "boom", f"a {held} b", f": {held}", f"{held}: x", "x: x"):
+        shown = ms.text_of(await ms.call(service, ms.Case(error=message)))
+        assert shown.startswith(TOOL) or TOOL not in shown
+        rest = shown[len(TOOL) :] if shown.startswith(TOOL) else shown
+        alone = only.scrub(f": {message}", note=False)
+        assert rest.lower().count(held.lower()) <= alone.lower().count(held.lower()), (
+            held,
+            message,
+            shown,
+        )

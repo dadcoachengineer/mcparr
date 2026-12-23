@@ -1342,7 +1342,7 @@ async def test_a_real_call_masks_for_the_assistant_and_for_the_record_apart(
     text = unknown.content[0].text  # type: ignore[union-attr]
     assert text == "A(no tool named 'A(zz)' is offered)"
     assert ghost.content[0].text == (  # type: ignore[union-attr]
-        "fakearr_status: A(no enabled fakearr instance named 'ghost')"
+        "fakearr_statusA(: no enabled fakearr instance named 'ghost')"
     )
     assert (refused.tool, refused.instance, refused.client) == (
         "R(zz)",

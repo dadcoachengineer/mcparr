@@ -711,11 +711,19 @@ def _error_result(
         if named is not None and (at := message.find(repr(named))) >= 0:
             kept.append((at + 1, at + 1 + len(named)))
         answer = _assistant_around(message, kept, lines=True) if kept else None
-        if answer is not None and tool is not None and kept[0] == (0, len(tool)):
-            rest = _for_assistant(message[len(tool) + 2 :], lines=True)
-            if rest == REDACTED:
-                rest = REDACTED if cause is None else cause
-            answer = f"{tool}: {rest}"
+        # The rest is masked with its separator, so a held value that begins at the colon is
+        # found: ": boom" held, "boom" in the error.
+        if (
+            answer is not None
+            and tool is not None
+            and kept[0] == (0, len(tool))
+            and REDACTED
+            in (
+                _for_assistant(message[len(tool) :], lines=True),
+                _for_assistant(message[len(tool) + 2 :], lines=True),
+            )
+        ):
+            answer = f"{tool}: {REDACTED if cause is None else cause}"
         if answer is None:
             answer = _for_assistant(message, lines=True)
             if answer == REDACTED and tool is not None:
