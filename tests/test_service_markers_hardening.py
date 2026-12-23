@@ -8,6 +8,7 @@ from __future__ import annotations
 import inspect
 import json
 import logging
+import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -18,7 +19,7 @@ import pytest
 
 from mcparr.safety import markers
 from mcparr.safety.masker import Category, Literal
-from mcparr.service import MAX_RESULT_BYTES
+from mcparr.service import MAX_RESULT_BYTES, NUMBERING_HEALTH_KEY
 
 pytestmark = pytest.mark.anyio
 
@@ -173,8 +174,15 @@ def numbering_functions() -> Iterator[tuple[str, object, str, Any]]:
 
 
 FUNCTIONS = list(numbering_functions())
-ERRORS = ["192.0.2.2 refused, and then 192.0.2.1 did"]
-SHAPES = ["192.0.2.1 up", "mail bob@example.com", "user ALICE", "nas.example at 192.0.2.1:80"]
+ERRORS = ["192.0.2.2 refused, and then 192.0.2.1 did, said [REDACTED-USER-79]"]
+# The last text of each call is written by a service like a numbered marker: it must read as text.
+SHAPES = [
+    "192.0.2.1 up",
+    "mail bob@example.com",
+    "user ALICE",
+    "nas.example at 192.0.2.1:80",
+    "seen [REDACTED-IP-77] and [redacted-host-78]",
+]
 DECLARED = [Literal("alice", Category.USER_NAME), Literal("nas.example", Category.ADDRESS)]
 
 
@@ -182,12 +190,24 @@ def scenario() -> list[ms.Case]:
     return [
         ms.Case(texts=SHAPES, declared=DECLARED, note="and 192.0.2.3"),
         ms.Case(error=ERRORS[0]),
-        ms.Case(texts=[" ".join(f"198.51.100.{n}" for n in range(1, 30))], max_length=2000),
+        ms.Case(
+            texts=[" ".join(f"198.51.100.{n}" for n in range(1, 30)) + " [REDACTED-EMAIL-80]"],
+            max_length=2000,
+        ),
     ]
 
 
 def snapshot(result: types.CallToolResult) -> str:
     return json.dumps(result.structured_content) + "|" + ms.text_of(result)
+
+
+FORGED = re.compile(r"\[(REDACTED-(?:IP|EMAIL|HOST|USER)-[0-9]+)\]", re.IGNORECASE)
+
+
+def as_text(shown: str) -> str:
+    """What a call over HTTP without numbers answers: the answer over stdio, where a run that a
+    service wrote like a numbered marker reads as text."""
+    return FORGED.sub(r"(\1)", shown)
 
 
 async def run_case(
@@ -236,7 +256,9 @@ async def test_with_any_one_function_of_the_numbering_raising_the_call_answers_w
     answer, no exception text is, and a call logs at most one warning."""
     cases = scenario()
     numbered = [(await run_case(tmp_path / f"n{i}", c, http=True))[0] for i, c in enumerate(cases)]
-    plain = [(await run_case(tmp_path / f"p{i}", c, http=False))[0] for i, c in enumerate(cases)]
+    plain = [
+        as_text((await run_case(tmp_path / f"p{i}", c, http=False))[0]) for i, c in enumerate(cases)
+    ]
     [(_, owner, name, original)] = [f for f in FUNCTIONS if f[0] == label]
     monkeypatch.setattr(
         owner, name, property(broken(label)) if isinstance(original, property) else broken(label)
@@ -249,6 +271,55 @@ async def test_with_any_one_function_of_the_numbering_raising_the_call_answers_w
             assert "internal error" not in got
             assert markers.SENTINEL.search(got) is None
             assert "failed on" not in got
+            assert not re.search(r"\[REDACTED-(IP|EMAIL|HOST|USER)-(77|78|79|80)\]", got, re.I)
             assert len(warnings) <= (2 if reload else 1), [w.getMessage() for w in warnings]
             assert all("192.0.2.99" not in w.getMessage() for w in warnings)
             assert got in (numbered[i], plain[i]), (label, i, reload, got)
+
+
+# --- numbers off, and back -----------------------------------------------------------------------
+
+
+async def test_a_reload_that_cannot_clear_the_table_stops_numbers_says_so_and_tries_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    service = ms.make(tmp_path)
+    case = ms.Case(texts=["192.0.2.1 and [REDACTED-IP-77]"])
+    hidden = ms.Case(texts=["192.0.2.1 and [REDACTED\u200b-HOST-5]"])
+    first = snapshot(await ms.call(service, case))
+    assert "[REDACTED-IP-1]" in first
+    drop = markers.Table.drop_equal
+    monkeypatch.setattr(markers.Table, "drop_equal", lambda *a: (_ for _ in ()).throw(KeyError()))
+    with caplog.at_level(logging.WARNING):
+        service.use(ms.load(tmp_path, key="fake-key-0000"))
+    assert [m.key for m in service._health.messages()].count(NUMBERING_HEALTH_KEY) == 1
+    [message] = [m for m in service._health.messages() if m.key == NUMBERING_HEALTH_KEY]
+    assert "restart" in message.message
+    off = snapshot(await ms.call(service, case))
+    # No number, and a run a service wrote like one reads as text, also with an invisible letter.
+    assert markers.MARKER.search(off) is None
+    assert markers.SENTINEL.search(off) is None
+    assert "(REDACTED-IP-77)" in off
+    assert "[REDACTED-IP-77]" not in off
+    invisible = snapshot(await ms.call(service, hidden))
+    assert "[REDACTED-HOST-5]" not in invisible
+    assert "(REDACTED-HOST-5)" in invisible
+    old = service.markers
+    monkeypatch.setattr(markers.Table, "drop_equal", drop)
+    service.use(ms.load(tmp_path, key="fake-key-0000"))
+    assert NUMBERING_HEALTH_KEY not in [m.key for m in service._health.messages()]
+    assert service.markers is not old
+    back = snapshot(await ms.call(service, case))
+    assert "[REDACTED-IP-1]" in back  # a new table: the numbers begin again
+
+
+def test_the_map_keys_of_a_result_without_numbers_are_read_as_text_too() -> None:
+    from mcparr.safety import marker_guard
+
+    out = marker_guard.plain_markers(
+        {
+            "[REDACTED-IP~12345678]": ["[REDACTED-USER^01234567]"],
+            "[REDACTED-IP-9]": "[redacted-ip-9]",
+        }
+    )
+    assert out == {"[REDACTED-IP]": ["[REDACTED]"], "(REDACTED-IP-9)": "(redacted-ip-9)"}
