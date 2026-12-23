@@ -1124,7 +1124,10 @@ async def test_a_validation_error_shows_no_more_than_with_0_4_1_forms(setup: Set
         invalid = await c.call_tool("fakearr_status", {"instance": "main", "Fake&Key%3C1%3E:": 1})
     [entry] = setup.db.recent_activity()
     assert entry.outcome == "invalid"
-    assert invalid.content[0].text == REDACTED  # type: ignore[union-attr]
+    # The key is masked in the message, and the "::" there is the key's colon and the separator.
+    assert invalid.content[0].text == (  # type: ignore[union-attr]
+        "fakearr_status: invalid arguments: [REDACTED]:: Extra inputs are not permitted"
+    )
     assert "%3C1" not in entry.arguments
 
 

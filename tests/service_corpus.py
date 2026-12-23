@@ -200,6 +200,37 @@ ECHOES: tuple[Callable[[str], str], ...] = (
     lambda x: "word " * 90 + x + " tail words after the cut",
 )
 
+# Texts a random comparison found where main hid a character that the masker alone showed: main
+# removed the held values before it redacted (a shape ended where the marked text ended it, not
+# where the original does), and the redactor leaves 8 hex characters after ``@[ipv6]%40``.
+FOUND_TEXTS = (
+    "20797/GET /api/v3/queue HTTP/1.1\r\nHost: radarr.example.com\r\n"
+    "X-Api-Key:0123456789abcdef0123456789abcdef\r\nCookie:SID=abc123def456\r\n"
+    "Authorization: Bearer abcdef0123456789abcdef0123456789\r\n%40Movies (4K)\r\n"
+    "2001:db8::15%40s3cr3t&p@ss/word+=2024!Admin of the Dead (2020)\\exa\ufe0fmple.com\n"
+    "mo\u6771vies%40Plex=",
+    "fake&#45;pass&#45;1111:\u200b:admin'f\x00ake-;B\n192.0.2.?47701: "
+    "5BFC1af495f9df839138E37aD8009f37<",
+    "S3cr3t&P@ss/word+=2024!@2001:db8::15%406deeD56a576B80b51851fB3a495DAAAD0DeDE0 ",
+    "https://user:\u6771pw@[2001:db8::15]/x/ plex-main",
+)
+FOUND_ARGUMENTS: tuple[dict[str, Any], ...] = (
+    {
+        "title": "90676?MOVIES/",
+        "instance": [
+            "S3cr3t&#x26;P&#x40;ss&#x2f;word&#x2b;&#x3d;2024&#x21;\nna\xefve&#x2d;p\xe4ssword&#x2d;9"
+            '"plex-mainhttps://user:\u6771pw@[2001:db8::15]/x/\xad|jsmith?FAKE-PASS-1111(',
+            None,
+            True,
+        ],
+    },
+    {
+        "limit": {
+            "n": "S3cr3t&P@ss/word+=2024!@2001:db8::15%406deeD56a576B80b51851fB3a495DAAAD0DeDE0 "
+        }
+    },
+)
+
 
 def errors() -> list[str]:
     rows = [shape(piece) for shape in SHAPES for piece in PIECES]
@@ -216,6 +247,7 @@ def errors() -> list[str]:
         "title: give at least one letter, digit or other mark that is not a space",
     ]
     rows += [echo(form) for value in HELD for form in forms(value) for echo in ECHOES]
+    rows += FOUND_TEXTS
     return rows
 
 
@@ -227,11 +259,20 @@ def labels() -> list[str]:
     rows += ["w" * 50 + value + "tail" for value in HELD]
     rows += ["w" * 60 + form for form in forms(KEY)]
     rows += ["w" * 250 + form for form in forms(KEY)]
+    rows += FOUND_TEXTS
     return rows
 
 
 def client_names() -> list[str]:
-    return [*CLIENT_NAMES, *PIECES[:20], *forms(KEY), *forms(PASSWORD), *forms("plex"), ""]
+    return [
+        *CLIENT_NAMES,
+        *PIECES[:20],
+        *forms(KEY),
+        *forms(PASSWORD),
+        *forms("plex"),
+        *FOUND_TEXTS,
+        "",
+    ]
 
 
 def arguments() -> list[dict[str, Any]]:
@@ -250,6 +291,7 @@ def arguments() -> list[dict[str, Any]]:
     rows += [{"q": "w" * 1990 + form} for form in forms(KEY)]
     rows += [{"q": "w" * 1900 + f"{form} then more text after the cut " * 3} for form in forms(KEY)]
     rows += [{"q": f"x Bearer abcdef123!2001:db8::1 y {value}"} for value in HELD]
+    rows += [*FOUND_ARGUMENTS, *({"q": text} for text in FOUND_TEXTS)]
     return rows
 
 

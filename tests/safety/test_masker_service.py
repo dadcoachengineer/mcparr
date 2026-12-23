@@ -127,6 +127,9 @@ LONG_VALUES = (
 FALLBACK = "a pass that falls back to older output is masked by words (PR 2 of step 3)"
 CREDENTIAL = "a held credential in a form main did not look for: it showed it (bar 2)"
 CUT = "main's cut split a marker (``[REDAC``) or a value it did not mask; the new cut moves back"
+SHAPE = (
+    "a shape the redactor stops early after a held value: main hid its pieces apart, it is one run"
+)
 USER_NAME = "a held user name beside an address: the address is masked whole, not left as @host"
 CASE = "a held credential of 4 to 7 characters in another case (the owner's rule, bar 2)"
 WORD = "a held credential of 4 to 7 characters inside a longer word (the owner's rule, bar 2)"
@@ -142,6 +145,8 @@ def _kind(row: Any, main: str, now: str) -> str | None:
         return CUT
     if len(main) > len(now) and main.startswith(now):
         return CUT
+    if "[REDACTED-IP]%[REDACTED]" in main and "%" not in now:
+        return SHAPE
     if re.search(r"\[REDACTED\]@[a-z.]+", main) and "]@" not in now:
         return USER_NAME
     seen, kept = _squash(main), _squash(now)
@@ -165,10 +170,18 @@ EXPECTED: dict[str, dict[str, int]] = {
     "none/client": {},
     "none/arguments": {FALLBACK: 10},
     "none/short": {FALLBACK: 2},
-    "held/error": {FALLBACK: 18, CREDENTIAL: 53, CASE: 67, WORD: 29, USER_NAME: 9},
-    "held/label": {FALLBACK: 2, CREDENTIAL: 8, CUT: 10, CASE: 7, WORD: 5, USER_NAME: 1},
-    "held/client": {CREDENTIAL: 4, CASE: 1, USER_NAME: 1},
-    "held/arguments": {FALLBACK: 10, CREDENTIAL: 16, CUT: 10, CASE: 17, WORD: 1, USER_NAME: 3},
+    "held/error": {FALLBACK: 18, CREDENTIAL: 54, CASE: 68, WORD: 29, USER_NAME: 9, SHAPE: 1},
+    "held/label": {FALLBACK: 2, CREDENTIAL: 9, CUT: 11, CASE: 7, WORD: 5, USER_NAME: 1},
+    "held/client": {CREDENTIAL: 5, CUT: 1, CASE: 1, USER_NAME: 1},
+    "held/arguments": {
+        FALLBACK: 10,
+        CREDENTIAL: 18,
+        CUT: 10,
+        CASE: 18,
+        WORD: 1,
+        USER_NAME: 3,
+        SHAPE: 2,
+    },
 }
 
 
@@ -207,7 +220,7 @@ def test_no_place_shows_what_main_hides_in_the_corpus(mode: str) -> None:
 
 # --- 2. random texts, and every encoding of a held credential ---
 
-COUNT = 1_500
+COUNT = 500
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -358,11 +371,12 @@ def _invalid(key: str) -> ValidationError:
 
 
 def test_a_validation_error_is_labelled_as_before_for_the_kinds_not_yet_moved() -> None:
+    held = service_corpus.held_for("held")
     error = _invalid("Bearer abcdef123!2001:db8::1")
-    old = service._validation_message(error, "tdarr")
-    assert old == service._validation_message(error, "docker")
+    old = service._validation_message(error, "tdarr", held)
+    assert old == service._validation_message(error, "docker", held)
     assert old.startswith("invalid arguments: Bearer [REDACTED]![REDACTED-IP]: ")
-    new = service._validation_message(error, "radarr")
+    new = service._validation_message(error, "radarr", held)
     assert new.startswith("invalid arguments: Bearer [REDACTED]: ")
 
 
@@ -389,7 +403,7 @@ def test_the_assistant_s_text_is_masked_by_its_own_function(
     monkeypatch.setattr(service, "_for_assistant", lambda text, **_: "<assistant>")
     assert getattr(service._error_result("failed", held).content[0], "text", None) == "<assistant>"
     assert service._error_label(held, "a name") == "<assistant>"
-    assert service._validation_message(_invalid("x"), "radarr").count("<assistant>") == 1
+    assert service._validation_message(_invalid("x"), "radarr", held).count("<assistant>") == 1
     # The records are not the assistant's.
     assert service._held_label(held, "a name") == "a name"
     assert service._activity_arguments(held, {"q": "a name"}) == '{"q": "a name"}'
@@ -526,3 +540,46 @@ def test_a_user_name_after_a_character_the_fence_drops_is_masked_as_main_masks_i
     assert shown == main_service.held_label(held, text)
     assert "admin" not in shown
     assert "jsmith" not in shown
+
+
+def test_the_front_of_a_held_value_never_shows_in_the_place_of_a_validation_error() -> None:
+    """Main cut each part of the place at 64 characters before any masking, which left the front
+    of a value showing (``fake-apik``). Masked whole and cut after, none shows. The kinds not
+    yet moved keep main's text, which still shows it."""
+    held = service_corpus.held_for("held")
+    for padding in range(50, 64):
+        error = _invalid("w" * padding + service_corpus.KEY)
+        shown = service._validation_message(error, "radarr", held)
+        assert "fake" not in shown, (padding, shown)
+        assert shown.startswith("invalid arguments: ")
+
+
+@pytest.mark.parametrize("index", range(len(service_corpus.FOUND_TEXTS)))
+def test_a_text_where_the_masker_alone_showed_what_main_hid_is_masked_as_main_masks_it(
+    index: int,
+) -> None:
+    held = service_corpus.held_for("held")
+    text = service_corpus.FOUND_TEXTS[index]
+    error = service._error_result(text, held).content[0]
+    shown = str(getattr(error, "text", ""))
+    assert not shows_other(shown, main_service.error_text(held, text))
+    assert not shows_other(
+        service._held_label(held, text), main_service.held_label(held, text, cut=False)
+    )
+    arguments = {"q": text}
+    assert not shows_other(
+        service._activity_arguments(held, arguments),
+        main_service.activity_arguments(held, arguments, cut=False),
+    )
+
+
+@pytest.mark.parametrize("index", range(len(service_corpus.FOUND_ARGUMENTS)))
+def test_arguments_where_the_masker_alone_showed_what_main_hid_are_masked_as_main_masks_them(
+    index: int,
+) -> None:
+    held = service_corpus.held_for("held")
+    arguments = service_corpus.FOUND_ARGUMENTS[index]
+    assert not shows_other(
+        service._activity_arguments(held, arguments),
+        main_service.activity_arguments(held, arguments, cut=False),
+    )

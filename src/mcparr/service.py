@@ -14,6 +14,7 @@ handshake-era clients as a notification on their session, and to 2026-07-28 clie
 
 from __future__ import annotations
 
+import contextvars
 import functools
 import json
 import logging
@@ -49,14 +50,16 @@ from mcparr.logins import LoginLocks, login_gate
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import USER_NAME_PARTS, Runtime, UnsavedValues
-from mcparr.safety.fence import _cut, clean_text
-from mcparr.safety.masker import MARKERS, mask_text
+from mcparr.safety.fence import _cut, clean_text, one_line
+from mcparr.safety.masker import MARKERS, _as_much_as_redact, mask_text
 from mcparr.safety.redact import (
     REDACTED,
     HeldSecrets,
     bounded,
+    current_held,
     hold_for_process,
     holding,
+    holds_held,
     redact,
 )
 from mcparr.tools.find import STACK_FIND
@@ -381,9 +384,30 @@ def _masked(text: str, *, lines: bool, max_length: int | None = None) -> str:
     """``text`` with the values held for the current call (see :func:`holding`) and every secret
     shape masked, as :func:`mcparr.safety.masker.mask_text` does it: the one place this module
     calls the masker. ``lines`` keeps its line breaks. The marker alone where the whole text is
-    to go, and a cut to ``max_length`` never splits a marker (#333)."""
-    masked = mask_text(text, lines=lines, max_length=max_length)
-    return REDACTED if masked is None else masked
+    to go, and a cut to ``max_length`` never splits a marker (#333).
+
+    Where the text holds a held value, what main gave for it stays hidden too: main removed the
+    held values first and ran the redactor on what was left, and a shape can end where that text
+    ended it and not where the marked one does (``user@[2001:db8::15]%40<hex>``). That is run
+    once more, and the masker never shows what it hides (see :func:`_as_much_as_redact`)."""
+    masked = mask_text(text, lines=lines)
+    held = current_held()
+    if masked is not None and held is not None and holds_held(text):
+        masked = _as_much_as_redact(
+            text if lines else one_line(text), masked, (_before(held, text, lines),)
+        )
+    if masked is None:
+        return REDACTED
+    if max_length is not None and len(masked) > max_length:
+        return masked[: _cut(masked, max_length, MARKERS)]
+    return masked
+
+
+def _before(held: HeldSecrets, text: str, lines: bool) -> str:
+    """What the redactor gave for ``text`` after ``held``'s values were removed from it, as it
+    did before the masker: with no value held, cleaned first unless ``lines``."""
+    scrubbed = held.scrub(text, note=False)
+    return contextvars.Context().run(redact, scrubbed if lines else clean_text(scrubbed))
 
 
 # The text MCParr writes down (a label, an Activity entry) and the text it sends back to the
@@ -487,16 +511,20 @@ _HIDDEN_CATEGORIES: Final = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zs", "Zl",
 _BLANK_LETTERS: Final = frozenset({0x115F, 0x1160, 0x2800, 0x3164, 0xFFA0})
 
 
-def _validation_message(error: ValidationError, kind: str) -> str:
-    label = (
-        _redactor_label
-        if kind in _REDACTOR_KINDS
-        else functools.partial(_label, mask=_for_assistant)
-    )
+def _validation_message(error: ValidationError, kind: str, held: HeldSecrets) -> str:
+    """The first five faults of ``error``, each place named by a label. The kinds not yet moved
+    cut each part of a place at 64 characters before it is redacted, as before; for the others
+    the place is masked whole with ``held``'s values and cut after, so a cut cannot leave the
+    front of a value showing."""
     parts = []
     for item in error.errors()[:5]:
-        location = ".".join(str(p)[:MAX_LABEL_LENGTH] for p in item["loc"][:4]) or "(arguments)"
-        parts.append(f"{label(location)}: {item['msg'][:200]}")
+        if kind in _REDACTOR_KINDS:
+            place = ".".join(str(p)[:MAX_LABEL_LENGTH] for p in item["loc"][:4]) or "(arguments)"
+            label = _redactor_label(place)
+        else:
+            place = ".".join(str(p) for p in item["loc"][:4]) or "(arguments)"
+            label = _held_label(held, place, _for_assistant)
+        parts.append(f"{label}: {item['msg'][:200]}")
     return "invalid arguments: " + "; ".join(parts)
 
 
@@ -842,7 +870,7 @@ class McpService:
             # enumerations from their values.
             parsed = spec.input_model.model_validate_json(json.dumps(arguments))
         except ValidationError as error:
-            invalid = f"{spec.name}: {_validation_message(error, spec.service)}"
+            invalid = f"{spec.name}: {_validation_message(error, spec.service, self._held)}"
             return _error_result(invalid, self._held, spec.service), "invalid", 0
         context = _Context(
             self.runtime,
