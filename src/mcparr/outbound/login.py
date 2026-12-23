@@ -3,7 +3,7 @@
 qBittorrent bans an address after repeated failed logins, so a rejected login is stored in the
 shared database, found by an HMAC of the credential alone (section 8, #166), and every process
 reads it before logging in: no login with that credential is sent again until it changes or the
-administrator confirms one retry with their password (#46), whatever the instance is called or
+administrator asks for one retry by its own button (#46), whatever the instance is called or
 however its address is written. A login with one credential is sent by one process at a time, under
 a lease in that database, so another process waits for its outcome (#286).
 

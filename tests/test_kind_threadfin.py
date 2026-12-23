@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from mcparr.kinds import KINDS
 from mcparr.kinds.threadfin import (
     LOGIN,
+    MAX_COUNT,
     REQUESTS,
     SENTENCES,
     THREADFIN,
@@ -24,10 +25,11 @@ from mcparr.kinds.threadfin import (
     Finding,
     Status,
 )
-from mcparr.outbound.client import ServiceClient, ServiceError
+from mcparr.outbound.client import Response, ServiceClient, ServiceError
 from mcparr.outbound.login import LoginGate
 from mcparr.outbound.rules import RequestNotAllowed, build_request
 from mcparr.tools.registry import ToolError
+from mcparr.tools.stack import ProbeResult, run_probe
 from mcparr.web.instances import kind_views
 
 pytestmark = pytest.mark.anyio
@@ -213,6 +215,7 @@ FIELDS = {
     "tuner_setting",
     "rebuilding",
     "api",
+    "api_http_status",
     "playlist_streams",
     "filtered_streams",
     "guide_source",
@@ -249,6 +252,7 @@ async def test_pms_with_the_api_on_gives_the_filtered_streams_and_no_xepg_count(
         "tuner_setting": 2,
         "rebuilding": False,
         "api": "read",
+        "api_http_status": None,
         "playlist_streams": 480,
         "filtered_streams": 120,
         "guide_source": "PMS",
@@ -288,13 +292,14 @@ async def test_a_count_threadfin_leaves_out_is_zero() -> None:
 
 # One case for each value of the finding, with the answers that give it.
 LOADED = {"streams.all": 50, "streams.active": 10, "streams.xepg": 4}
+EMPTY = {"streams.all": 0, "streams.active": 0, "streams.xepg": 0}
 
 
 def finding_cases() -> list[tuple[str, dict[str, Any]]]:
     return [
         ("rebuilding", {"lineup": {**LINEUP_STATUS, "ScanInProgress": 1}, "status": api()}),
         ("counts_unknown", {"status": {"status": False, "err": "Login incorrect"}}),
-        ("no_playlist_loaded", {"status": api(**{**LOADED, "streams.all": 0})}),
+        ("no_playlist_loaded", {"status": api(**EMPTY)}),
         ("all_filtered_out", {"status": api(**{**LOADED, "streams.active": 0})}),
         ("no_xepg_channel", {"status": api(**{**LOADED, "streams.xepg": 0})}),
         ("nothing_seen", {"status": api(**LOADED)}),
@@ -316,9 +321,7 @@ def test_every_finding_has_a_case_and_a_sentence() -> None:
 
 
 async def test_a_rebuild_wins_over_empty_counts() -> None:
-    output = await status_of(
-        lineup={**LINEUP_STATUS, "ScanInProgress": 1}, status=api(**{**LOADED, "streams.all": 0})
-    )
+    output = await status_of(lineup={**LINEUP_STATUS, "ScanInProgress": 1}, status=api(**EMPTY))
     assert output.model_dump()["finding"] == "rebuilding"
 
 
@@ -385,10 +388,84 @@ async def test_an_api_that_wants_a_sign_in_is_refused_and_its_text_is_not_shown(
     assert "fake-password-0000" not in shown
 
 
-async def test_another_api_failure_is_an_error_not_a_reading() -> None:
-    broken = {"/api/": lambda _: httpx.Response(500, text="boom")}
+@pytest.mark.parametrize("code", [301, 302, 404, 500, 503])
+async def test_a_redirect_a_404_or_a_500_from_the_api_keeps_the_tuners_data(code: int) -> None:
+    broken = {"/api/": lambda _: httpx.Response(code, text="boom")}
+    output, _ = await call(THREADFIN, "threadfin_status", {**answers(), **broken}, credentials={})
+    data = output.model_dump()
+    assert (data["api"], data["api_http_status"]) == ("failed", code)
+    assert (data["version"], data["tuner_setting"], data["rebuilding"]) == ("1.2.40", 2, False)
+    assert data["finding"] == "counts_unknown"
+    assert f"HTTP {code}" in output.text()
+    assert "boom" not in dumped(output) + output.text()
+
+
+async def test_an_api_that_cannot_be_reached_is_still_an_error() -> None:
+    def down(_: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down")
+
     with pytest.raises(ServiceError):
-        await call(THREADFIN, "threadfin_status", {**answers(), **broken}, credentials={})
+        await call(THREADFIN, "threadfin_status", {**answers(), "/api/": down}, credentials={})
+
+
+async def test_a_status_false_answer_with_a_version_is_not_a_reading() -> None:
+    output = await status_of(status=api(status=False))
+    data = output.model_dump()
+    assert (data["api"], data["finding"], data["playlist_streams"]) == (
+        "refused",
+        "counts_unknown",
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"streams.all": MAX_COUNT + 1},
+        {"streams.all": -1},
+        {"streams.active": MAX_COUNT + 1},
+        {"streams.all": "many"},
+    ],
+)
+async def test_a_count_out_of_range_is_unknown_not_a_number(override: dict[str, object]) -> None:
+    output = await status_of(status=api(**override))
+    assert output.model_dump()["finding"] == "counts_unknown"
+    assert "unknown" in output.text()
+
+
+async def test_a_count_of_exactly_the_most_is_read() -> None:
+    output = await status_of(status=api(**{"streams.all": MAX_COUNT, "streams.active": MAX_COUNT}))
+    assert output.model_dump()["playlist_streams"] == MAX_COUNT
+
+
+async def test_more_streams_passing_the_filters_than_there_are_is_unknown() -> None:
+    output = await status_of(status=api(**{"streams.all": 10, "streams.active": 11}))
+    data = output.model_dump()
+    assert (data["filtered_streams"], data["finding"]) == (None, "counts_unknown")
+    ok = await status_of(status=api(**{"streams.all": 10, "streams.active": 10}))
+    assert ok.model_dump()["finding"] == "nothing_seen"
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"lineup": {**LINEUP_STATUS, "ScanInProgress": 5}},
+        {"lineup": {**LINEUP_STATUS, "ScanInProgress": "yes"}},
+        {"status": api(**{"epg.source": "Other"})},
+        {"status": {k: v for k, v in api().items() if k != "epg.source"}},
+        {"status": api(**{"epg.source": "XEPG", "streams.xepg": "many"})},
+        {"status": api(**{"epg.source": "XEPG", "streams.xepg": MAX_COUNT + 1})},
+    ],
+)
+async def test_an_answer_that_cannot_be_read_is_unknown_never_nothing_wrong(
+    kwargs: dict[str, Any],
+) -> None:
+    output = await status_of(**kwargs)
+    assert output.model_dump()["finding"] == "counts_unknown"
+    text = output.text()
+    assert "Nothing wrong" not in text
+    assert "None" not in text
+    assert "unknown" in text
 
 
 async def test_an_answer_that_is_not_threadfins_is_refused() -> None:
@@ -474,6 +551,9 @@ def test_the_description_names_what_to_pair_it_with_and_what_it_cannot_show() ->
         assert name in {t for k in KINDS.values() for t in (s.name for s in k.tools)}
     for limit in ("who is watching", "age", "counts are unknown, not fine"):
         assert limit in text
+    # What every request does to Threadfin's memory, in one sentence.
+    assert "keep the Host it was sent" in text
+    assert "stream, guide and image addresses" in text
 
 
 def client_for(handler: Any) -> ServiceClient:
@@ -498,10 +578,8 @@ async def test_the_probe_sends_only_the_tuner_read_and_reports_the_version() -> 
     assert [(r.method, r.url.path) for r in sent] == [("GET", "/discover.json")]
 
 
-async def test_the_probe_cannot_send_the_api_command() -> None:
+async def test_the_probe_cannot_send_the_lineup_read() -> None:
     client = client_for(lambda _: httpx.Response(200, json=discover()))
-    with pytest.raises(RequestNotAllowed):
-        await client.send("api_status")
     with pytest.raises(RequestNotAllowed):
         await client.send("lineup_status")
 
@@ -645,11 +723,12 @@ async def test_an_api_that_is_off_answers_the_login_with_423_and_nothing_is_stor
 
 async def test_a_login_that_fails_otherwise_is_an_error_and_nothing_is_stored() -> None:
     context = context_for(sign_in_answers(login=lambda _: httpx.Response(500, text="boom")))
-    with pytest.raises(ServiceError) as raised:
-        await run(context)
+    output = await run(context)
+    data = output.model_dump()
+    assert (data["api"], data["api_http_status"], data["version"]) == ("failed", 500, "1.2.40")
     assert not context.rejected
-    for held in (USER, SECRET):
-        assert held not in str(raised.value)
+    for held in (USER, SECRET, "boom"):
+        assert held not in dumped(output) + output.text()
 
 
 @pytest.mark.parametrize(
@@ -820,10 +899,144 @@ async def test_after_a_login_that_failed_with_an_http_error_none_is_sent_for_a_m
         return httpx.Response(502, text="bad gateway")
 
     context = context_for(sign_in_answers(login=login))
-    with pytest.raises(ServiceError):
-        await run(context)
+    first = (await run(context)).model_dump()
+    assert (first["api"], first["api_http_status"]) == ("failed", 502)
     for _ in range(2):
         output = await run(context)
         assert output.model_dump()["api"] == "sign_in_unexpected"
     assert [b["cmd"] for b in bodies(context)] == ["login"]  # one login, then none
     assert not context.rejected
+
+
+@pytest.mark.parametrize(
+    ("token", "kept"),
+    [
+        ("a" * 8, True),
+        ("a" * 7, False),
+        ("a" * 128, True),
+        ("a" * 129, False),
+        ("Ab-_09zZ", True),
+        ("abcdefg h", False),
+        ("abcdefgh=", False),
+        ("abcdefgh\n", False),
+        ("abcdefgh.", False),
+    ],
+)
+def test_a_token_is_kept_only_if_it_has_the_shape_threadfin_gives(token: str, kept: bool) -> None:
+    body = json.dumps({"status": True, "token": token}).encode()
+    assert LOGIN.session(Response(200, body, httpx.Headers())) == (token if kept else None)
+
+
+# --- what Test says ------------------------------------------------------------------------------
+
+
+def api_handler(
+    *, login: Any = None, status: Any = None, tuner: Any = None
+) -> tuple[Any, list[dict[str, Any]]]:
+    """A Threadfin that answers the tuner read and, by the command in the body, the API."""
+    posted: list[dict[str, Any]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/discover.json":
+            return httpx.Response(200, json=tuner or discover())
+        body = json.loads(request.content)
+        posted.append(body)
+        answer = login if body["cmd"] == "login" else status
+        if answer is None:
+            answer = {"status": True, "token": TOKEN} if body["cmd"] == "login" else api()
+        if callable(answer):
+            response: httpx.Response = answer()
+            return response
+        return httpx.Response(200, json=answer)
+
+    return handle, posted
+
+
+async def probed(handler: Any, *, user: bool = True, withheld: bool = False) -> ProbeResult:
+    """What the Test button concludes, for an instance with or without a user name."""
+    stored: list[bool] = []
+    gate = LoginGate(
+        form=LOGIN,
+        credentials=SIGN_IN,
+        is_rejected=lambda: withheld or bool(stored),
+        record_rejection=lambda: stored.append(True),
+    )
+    client = ServiceClient(
+        "main",
+        BASE_URL,
+        THREADFIN.narrowed(THREADFIN.probe_requests),
+        transport=httpx.MockTransport(handler),
+        login=gate if user else None,
+    )
+    return await run_probe(THREADFIN, client, "main")
+
+
+@pytest.mark.parametrize(
+    ("login", "status", "words"),
+    [
+        (
+            {"status": False, "err": "User authentication failed"},
+            None,
+            "refused the instance's user",
+        ),
+        ({"status": False, "err": "No authorization"}, None, "lacks the API right"),
+        (lambda: httpx.Response(423, text="Locked"), None, "its API is off"),
+        (lambda: httpx.Response(401), None, "in front of Threadfin"),
+        (lambda: httpx.Response(200, text="<html>"), None, "not one it gives"),
+        (lambda: httpx.Response(404), None, "failed with an error or a redirect"),
+        (lambda: httpx.Response(302), None, "failed with an error or a redirect"),
+        ({"status": True, "token": TOKEN}, {"status": False, "err": "x"}, "refused the status"),
+    ],
+)
+async def test_test_says_why_a_sign_in_did_not_work(login: Any, status: Any, words: str) -> None:
+    handler, _ = api_handler(login=login, status=status)
+    result = await probed(handler)
+    assert result.state == "error"
+    assert result.version == "1.2.40"
+    assert result.detail is not None
+    assert words in result.detail
+    for held in (USER, SECRET, TOKEN, "User authentication failed"):
+        assert held not in result.detail
+
+
+async def test_test_signs_in_and_reads_the_status_for_an_instance_with_a_user_name() -> None:
+    handler, posted = api_handler()
+    result = await probed(handler)
+    assert (result.state, result.version, result.detail) == ("ok", "1.2.40", None)
+    assert posted == [{"cmd": "login", **SIGN_IN}, {"cmd": "status", "token": TOKEN}]
+
+
+async def test_test_is_ok_when_threadfin_has_turned_its_sign_in_off() -> None:
+    handler, posted = api_handler(login={"status": True})
+    result = await probed(handler)
+    assert (result.state, result.version) == ("ok", "1.2.40")
+    assert result.detail is not None
+    assert "needs no sign-in" in result.detail
+    assert posted == [{"cmd": "login", **SIGN_IN}, {"cmd": "status"}]
+
+
+@pytest.mark.parametrize("code", [423, 404, 500])
+async def test_a_tuner_that_works_never_fails_test_on_its_api_without_a_user_name(
+    code: int,
+) -> None:
+    handler, posted = api_handler(
+        login=lambda: httpx.Response(code), status=lambda: httpx.Response(code)
+    )
+    result = await probed(handler, user=False)
+    assert (result.state, result.version, result.detail) == ("ok", "1.2.40", None)
+    assert posted == []  # the API is not touched at all
+
+
+async def test_test_says_a_withheld_sign_in_is_not_sent_again() -> None:
+    handler, posted = api_handler()
+    result = await probed(handler, withheld=True)
+    assert result.state == "error"
+    assert result.detail is not None
+    assert "not sent again" in result.detail
+    assert posted == []
+
+
+async def test_test_still_fails_for_a_tuner_that_is_not_threadfin() -> None:
+    handler, _ = api_handler(tuner=discover(DeviceAuth="xteve"))
+    assert (await probed(handler)).state == "error"
+    assert (await probed(handler, user=False)).state == "error"

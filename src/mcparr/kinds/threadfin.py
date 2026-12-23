@@ -213,12 +213,6 @@ def _tuner(data: dict[str, object], instance: str) -> tuple[str | None, int | No
     return clean_version(data.get("FirmwareVersion")), _count(data.get("TunerCount"))
 
 
-async def probe(client: ServiceClient) -> Probe:
-    data = as_dict(await get_json(client, "discover"), KIND, client.instance)
-    version, _ = _tuner(data, client.instance)
-    return Probe(version=version)
-
-
 class Api(StrEnum):
     read = "read"
     off = "off"
@@ -228,6 +222,7 @@ class Api(StrEnum):
     sign_in_unexpected = "sign_in_unexpected"
     sign_in_rejected = "sign_in_rejected"
     no_api_right = "no_api_right"
+    failed = "failed"
 
 
 class Finding(StrEnum):
@@ -244,7 +239,8 @@ class Finding(StrEnum):
 SENTENCES: Final[dict[Finding, str]] = {
     Finding.rebuilding: "Threadfin is rebuilding its channels now (or saving a mapping), so "
     "its counts can be partial: read again in a minute.",
-    Finding.counts_unknown: "The stream counts are unknown, so nothing can be said about its "
+    Finding.counts_unknown: "The counts, or an answer they depend on, are unknown (the API was "
+    "not read, or Threadfin's answer could not be read), so nothing can be said about its "
     "playlists or channels from here.",
     Finding.no_playlist_loaded: "No stream is in any playlist: none has loaded, or its source "
     "sent none.",
@@ -271,7 +267,31 @@ NOTES: Final[dict[Api, str]] = {
     Api.sign_in_rejected: "its user name or password was refused, and is not sent again until "
     "changed or retried from the instance's Test",
     Api.no_api_right: "the instance's Threadfin user lacks the API right",
+    Api.failed: "its API answered with an error or a redirect (see api_http_status)",
 }
+
+# What Test says when the instance has a user name and the API sign-in did not work: one sentence
+# each. An instance with no user name never touches the API, so Test cannot fail on it.
+PROBLEMS: Final[dict[Api, str]] = {
+    Api.off: "Threadfin answers, but its API is off, so the sign-in could not be tried: turn the "
+    "API on in its settings, or remove the user name and password from the instance",
+    Api.refused: "Threadfin answers, but its API did not give a status: check its API settings",
+    Api.refused_signed_in: "Threadfin accepted the sign-in but its API refused the status "
+    "command: check that the user has the API right and that its API settings are on",
+    Api.blocked: "something in front of Threadfin (a proxy or a login page) refused the request "
+    "to its API, so the sign-in was not judged",
+    Api.sign_in_unexpected: "Threadfin's answer to the sign-in was not one it gives (something "
+    "in front of it may have answered): nothing was stored",
+    Api.sign_in_rejected: "Threadfin refused the instance's user name or password: change them, "
+    "or retry from Test once Threadfin accepts them; they are not sent again until then",
+    Api.no_api_right: "Threadfin accepted the user name and password, but the user lacks the "
+    "API right: give it that right in Threadfin",
+    Api.failed: "Threadfin answers, but its API failed with an error or a redirect",
+}
+NO_SIGN_IN_NEEDED: Final = (
+    "Threadfin's API needs no sign-in (its API authentication is off), so the user name and "
+    "password are not used"
+)
 
 
 class Status(ToolOutput):
@@ -289,7 +309,8 @@ class Status(ToolOutput):
     api: Api = Field(
         description="read: the counts below are Threadfin's; off: its API is off in its settings; "
         "refused: its API wanted a sign-in (add a user name and password to the instance), "
-        "refused the command or did not answer in JSON; sign_in_rejected: its user name or "
+        "refused the command or did not answer in JSON; failed: its API answered with an error "
+        "or a redirect (api_http_status says which); sign_in_rejected: its user name or "
         "password was refused, and MCParr will not send it again until it is changed or retried "
         "from the instance's Test; no_api_right: the user lacks Threadfin's API right; "
         "refused_signed_in: the sign-in was accepted but the status command was refused; "
@@ -297,6 +318,10 @@ class Status(ToolOutput):
         "does on its API, so no credential was judged; sign_in_unexpected: the answer to the "
         "sign-in was not one Threadfin gives, or the last sign-in failed and none is sent for a "
         "minute"
+    )
+    api_http_status: int | None = Field(
+        default=None,
+        description="The HTTP status its API answered with, when api is failed; None otherwise",
     )
     playlist_streams: int | None = Field(
         description="Streams in all its playlists (None unless api is read). 0 means no playlist "
@@ -313,9 +338,9 @@ class Status(ToolOutput):
         "Threadfin does not keep this count current"
     )
     finding: Finding = Field(
-        description="What the numbers show: rebuilding, counts_unknown (the API was not read: "
-        "never read it as nothing wrong), no_playlist_loaded, all_filtered_out, no_xepg_channel "
-        "or nothing_seen"
+        description="What the numbers show: rebuilding, counts_unknown (the API was not read, or "
+        "an answer could not be read: never read it as nothing wrong), no_playlist_loaded, "
+        "all_filtered_out, no_xepg_channel or nothing_seen"
     )
 
     def text(self) -> str:
@@ -324,20 +349,27 @@ class Status(ToolOutput):
             parts.append(f"Tuner setting {self.tuner_setting} (a buffered playlist has its own)")
         line = ", ".join(parts)
         if self.api is Api.read:
-            given = (
-                f"{self.xepg_channels} XEPG channels enabled"
-                if self.guide_source == "XEPG"
-                else f"{self.filtered_streams} filtered streams"
-            )
+            if self.guide_source == "XEPG":
+                given = f"the {_shown(self.xepg_channels)} XEPG channels enabled"
+            elif self.guide_source == "PMS":
+                given = f"the {_shown(self.filtered_streams)} filtered streams"
+            else:
+                given = "an unknown number of channels"
             line += (
-                f"; {self.playlist_streams} streams in its playlists, {self.filtered_streams} "
-                f"after its filters, guide source {self.guide_source or 'unknown'}: the media "
-                f"server is given the {given}"
+                f"; {_shown(self.playlist_streams)} streams in its playlists, "
+                f"{_shown(self.filtered_streams)} after its filters, guide source "
+                f"{self.guide_source or 'unknown'}: the media server is given {given}"
             )
         else:
             note = NOTES[self.api]
+            if self.api is Api.failed and self.api_http_status is not None:
+                note = f"{note[:-1]}, HTTP {self.api_http_status})"
             line += f"; stream counts unavailable: {note}"
         return f"{line}. {SENTENCES[self.finding]}"
+
+
+def _shown(count: int | None) -> str:
+    return "unknown" if count is None else str(count)
 
 
 def _finding(
@@ -350,7 +382,15 @@ def _finding(
 ) -> Finding:
     if rebuilding:
         return Finding.rebuilding
-    if api is not Api.read or streams is None or filtered is None:
+    # Anything that could not be read is unknown, never "nothing wrong".
+    if (
+        rebuilding is None
+        or api is not Api.read
+        or streams is None
+        or filtered is None
+        or source is None
+        or (source == "XEPG" and xepg is None)
+    ):
         return Finding.counts_unknown
     if streams == 0:
         return Finding.no_playlist_loaded
@@ -361,32 +401,49 @@ def _finding(
     return Finding.nothing_seen
 
 
-async def _api(client: ServiceClient) -> tuple[Api, dict[str, object]]:
-    """The status answer of Threadfin's API, or why there is none. A 423 is how Threadfin says its
-    API is off: expected, not a failure."""
+async def _api(client: ServiceClient) -> tuple[Api, dict[str, object], int | None]:
+    """The status answer of Threadfin's API, or why there is none, and the HTTP status of a
+    failure. A 423 is how Threadfin says its API is off: expected, not a failure. Any other
+    status (a redirect, a 404, a 500) leaves the tuner's data intact."""
     try:
         data = as_dict(await get_json(client, "api_status"), KIND, client.instance)
     except LoginWithheld:
-        return Api.sign_in_rejected, {}
+        return Api.sign_in_rejected, {}, None
     except LoginPaused:
-        return Api.sign_in_unexpected, {}
+        return Api.sign_in_unexpected, {}, None
     except ServiceError as error:
         if error.status == API_OFF:
-            return Api.off, {}
+            return Api.off, {}, None
         if error.status in IN_FRONT:
-            return Api.blocked, {}
+            return Api.blocked, {}, None
         if error.reason == UNEXPECTED_LOGIN:
-            return Api.sign_in_unexpected, {}
+            return Api.sign_in_unexpected, {}, None
         if error.reason == WRONG_LOGIN_REASON:
-            return Api.sign_in_rejected, {}
+            return Api.sign_in_rejected, {}, None
         if error.reason == NO_RIGHT_REASON:
-            return Api.no_api_right, {}
+            return Api.no_api_right, {}, None
+        if error.status is not None:
+            return Api.failed, {}, error.status
         raise
     except ToolError:
-        return Api.refused, {}
+        return Api.refused, {}, None
     if flag(data.get("status")) is not True or "version.threadfin" not in data:
-        return (Api.refused_signed_in if client.signed_in else Api.refused), {}
-    return Api.read, data
+        return (Api.refused_signed_in if client.signed_in else Api.refused), {}, None
+    return Api.read, data, None
+
+
+async def probe(client: ServiceClient) -> Probe:
+    """Test and ``stack_health``: the tuner's answer, and, if the instance has a user name, the
+    API sign-in too, so a rejected one can be retried from Test. With no user name the API is
+    not touched, whether it is on or off."""
+    data = as_dict(await get_json(client, "discover"), KIND, client.instance)
+    version, _ = _tuner(data, client.instance)
+    if not client.can_sign_in:
+        return Probe(version=version)
+    api, _, _ = await _api(client)
+    if api is not Api.read:
+        return Probe(version=version, problem=PROBLEMS[api])
+    return Probe(version=version, note=None if client.holds_token else NO_SIGN_IN_NEEDED)
 
 
 async def status(context: ToolContext, arguments: InstanceInput) -> Status:
@@ -395,7 +452,7 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
     try:
         tuner = as_dict(await get_json(client, "discover"), KIND, instance)
         lineup = as_dict(await get_json(client, "lineup_status"), KIND, instance)
-        api, counts = await _api(client)
+        api, counts, http_status = await _api(client)
     finally:
         await client.aclose()
     version, tuner_setting = _tuner(tuner, instance)
@@ -406,6 +463,8 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
     read = api is Api.read
     streams = _count(counts.get("streams.all", 0)) if read else None
     filtered = _count(counts.get("streams.active", 0)) if read else None
+    if streams is not None and filtered is not None and filtered > streams:
+        filtered = None  # more pass the filters than there are: the answer is not to be trusted
     source = _source(counts.get("epg.source")) if read else None
     xepg = _count(counts.get("streams.xepg", 0)) if read and source == "XEPG" else None
     return Status(
@@ -414,6 +473,7 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
         tuner_setting=tuner_setting,
         rebuilding=rebuilding,
         api=api,
+        api_http_status=http_status,
         playlist_streams=streams,
         filtered_streams=filtered,
         guide_source=source,
@@ -436,9 +496,11 @@ TOOLS: Final = (
             "wrong seen; with its API off or refused the counts are unknown, not fine (if its API "
             "wants a sign-in, the instance needs a Threadfin user name and password). It does "
             "not show who is watching, how many tuners are in use, a playlist's or the guide's "
-            "age, or a stream that fails to open. When live TV fails, pair it with plex_sessions "
-            "or tautulli_activity (what the media server is streaming now), docker_containers "
-            "(whether Threadfin's container is up or restarting) and docker_logs (its log, if "
+            "age, or a stream that fails to open. Each request makes Threadfin keep the Host it "
+            "was sent, and a rebuild it starts later writes that into its stream, guide and image "
+            "addresses. When live TV fails, pair it with plex_sessions or tautulli_activity (what "
+            "the media server is streaming now), docker_containers (whether Threadfin's container "
+            "is up or restarting) and docker_logs (its log, if "
             "its container is listed in the Docker instance). No playlist or guide is fetched and "
             "no address is returned."
         ),
@@ -454,7 +516,7 @@ THREADFIN: Final = ServiceKind(
     schema=SCHEMA,
     request_list=REQUESTS,
     probe=probe,
-    probe_requests=("discover",),
+    probe_requests=("discover", "api_status"),
     tools=TOOLS,
     login=LOGIN,
 )
