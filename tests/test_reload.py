@@ -1,5 +1,6 @@
 """Reload on change: a good change applies; a bad one keeps the running config (section 7)."""
 
+import logging
 import os
 from collections.abc import Mapping
 from pathlib import Path
@@ -8,6 +9,7 @@ import anyio
 import pytest
 import yaml
 
+from mcparr import reload as reload_module
 from mcparr.config import KindSchema
 from mcparr.credentials import CredentialFile, save_credential_file
 from mcparr.health import Health, Severity
@@ -320,7 +322,9 @@ async def test_notify_follows_a_successful_apply_only(harness: Harness) -> None:
 
 
 @pytest.mark.anyio
-async def test_reload_applies_a_change_at_once_and_tells_clients_once(harness: Harness) -> None:
+async def test_reload_applies_a_change_at_once_and_clients_are_told_once_after(
+    harness: Harness,
+) -> None:
     told: list[str] = []
 
     async def notify() -> None:
@@ -334,7 +338,77 @@ async def test_reload_applies_a_change_at_once_and_tells_clients_once(harness: H
     # asked again, with nothing new: nothing is applied and no one is told again
     assert await harness.reloader.reload() is True
     assert len(harness.applied) == 1
+    assert told == []  # the answer to a save does not wait for clients
+    await harness.reloader.tell_clients()
+    await harness.reloader.tell_clients()
     assert told == ["tools"]
+
+
+@pytest.mark.anyio
+async def test_a_client_that_does_not_answer_does_not_hold_a_save(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = anyio.Event()
+
+    async def silent() -> None:
+        started.set()
+        await anyio.sleep(60)
+
+    harness.reloader._notify = silent
+    harness.write({"server": {"log_level": "error"}})
+    began = anyio.current_time()
+    assert await harness.reloader.reload(timeout=5) is True
+    assert anyio.current_time() - began < 2
+    # the loop gives up on the client after the limit, and goes on polling
+    monkeypatch.setattr(reload_module, "NOTIFY_SECONDS", 0.1)
+    with anyio.fail_after(5):
+        await harness.reloader.tell_clients()
+    assert started.is_set()
+
+
+@pytest.mark.anyio
+async def test_a_load_that_fails_for_a_reason_other_than_the_file_is_tried_again(
+    harness: Harness, caplog: pytest.LogCaptureFixture
+) -> None:
+    original = harness.reloader._load
+    failures = 3
+
+    def flaky() -> Runtime:
+        nonlocal failures
+        if failures:
+            failures -= 1
+            raise OSError("disk went away")
+        return original()
+
+    harness.reloader._load = flaky
+    harness.write({"server": {"log_level": "error"}})
+    with caplog.at_level(logging.WARNING, logger="mcparr.reload"):
+        assert await harness.reloader.reload() is False
+        assert await harness.reloader.reload() is False
+        assert await harness.reloader.reload() is False
+        assert await harness.reloader.reload() is True  # the file never changed in between
+    assert [r.config.server.log_level for r in harness.applied] == ["error"]
+    # the same reason is said once, not at every try
+    assert sum("unexpected OSError" in r.getMessage() for r in caplog.records) == 1
+    assert sum(r.getMessage() == "configuration not reloaded" for r in caplog.records) == 1
+    assert harness.health.messages() == []
+
+
+@pytest.mark.anyio
+async def test_a_file_that_is_wrong_is_not_read_again_until_it_changes(harness: Harness) -> None:
+    original = harness.reloader._load
+    reads = 0
+
+    def counted() -> Runtime:
+        nonlocal reads
+        reads += 1
+        return original()
+
+    harness.reloader._load = counted
+    harness.write({"server": {"log_level": "nonsense"}})
+    for _ in range(3):
+        assert await harness.reloader.reload() is False
+    assert reads == 1
 
 
 @pytest.mark.anyio
@@ -445,3 +519,44 @@ async def test_a_reload_that_waits_for_the_poll_past_the_time_limit_gives_up(
             await harness.reloader.reload(timeout=0.2)
         release.set()
     assert len(harness.applied) == 1
+
+
+@pytest.mark.anyio
+async def test_a_timeout_says_so_in_the_health_message_once_and_serving_clears_it(
+    harness: Harness, caplog: pytest.LogCaptureFixture
+) -> None:
+    import threading
+
+    release = threading.Event()
+    original = harness.reloader._load
+    harness.reloader._load = lambda: (release.wait(10), original())[1]
+    harness.write({"server": {"log_level": "error"}})
+    with caplog.at_level(logging.WARNING, logger="mcparr.reload"):
+        for _ in range(2):
+            with pytest.raises(TimeoutError):
+                await harness.reloader.reload(timeout=0.1)
+    [message] = harness.health.messages()
+    assert "applied as soon as it can be" in message.message
+    assert sum("applied as soon as it can be" in r.getMessage() for r in caplog.records) == 1
+    release.set()
+    assert await harness.reloader.reload() is True
+    assert harness.health.messages() == []
+
+
+def test_settled_is_false_while_a_loaded_runtime_is_not_served(harness: Harness) -> None:
+    assert harness.reloader.settled() is True
+    harness.reloader._ready = harness.reloader.runtime
+    assert harness.reloader.settled() is False
+
+
+@pytest.mark.anyio
+async def test_settled_is_false_when_a_file_changed_after_the_reload(harness: Harness) -> None:
+    harness.write({"server": {"log_level": "error"}})
+    assert await harness.reloader.reload() is True
+    harness.write({"server": {"log_level": "warning"}})
+    assert harness.reloader.settled() is False
+
+
+def test_settled_does_not_wait_for_a_worker_thread(harness: Harness) -> None:
+    with harness.reloader._busy:
+        assert harness.reloader.settled() is False

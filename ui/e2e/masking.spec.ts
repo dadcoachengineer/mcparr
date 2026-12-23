@@ -122,7 +122,7 @@ test.describe("masking", () => {
     await page.keyboard.press("s");
     await page.getByRole("button", { name: "Save" }).click();
     await expect(notice).toBeVisible();
-    await expect(page.getByRole("status")).toContainText("tries again at its next check");
+    await expect(page.getByRole("status")).toContainText("System says why");
     await expect.poll(configText).toMatch(/address: show/);
     // The next save that applies takes the notice away.
     await page.unroute("**/api/v1/settings/masking");

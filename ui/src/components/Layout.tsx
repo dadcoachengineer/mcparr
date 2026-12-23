@@ -186,9 +186,9 @@ export function PageToolbar({ title, children }: ToolbarProps): ReactNode {
 export function NotAppliedNote({ shown }: { shown: boolean }): ReactNode {
   return shown ? (
     <p className="not-applied" role="status">
-      Saved, but not applied yet. MCParr could not apply the change when you saved it. It keeps the
-      old setting and tries again at its next check, a few seconds from now. See System for why it
-      has not.
+      Saved, but not applied yet. The change is in config.yaml and MCParr keeps the old setting for
+      now. System says why. Unless the file itself is the cause, MCParr applies it by itself within
+      a few seconds.
     </p>
   ) : null;
 }

@@ -31,6 +31,8 @@ from mcparr.runtime import Runtime, carry_changed
 HEALTH_KEY: Final = "config"
 DEFAULT_INTERVAL_SECONDS: Final = 2.0
 MAX_HASHED_BYTES: Final = 1024 * 1024
+# How long telling MCP clients about a new tool list may take before it is given up.
+NOTIFY_SECONDS: Final = 10.0
 
 type Fingerprint = tuple[int, int, str] | None
 # Logs a runtime's masking policy. It gets the runtime and a test that its config file has not
@@ -90,6 +92,10 @@ class Reloader:
         self._ready: Runtime | None = None
         # Reloads, the poll's and a save's, run one at a time, from the load to the notice.
         self._turn = anyio.Lock()
+        # Set when a runtime was served and clients have not been told about the tool list.
+        # :meth:`tell_clients` says it, in the poll's loop: the answer to a save never waits for a
+        # client.
+        self._to_tell = False
         self._load = load
         self._on_change = on_change
         self._notify = notify
@@ -121,8 +127,13 @@ class Reloader:
             self._refuse(str(error))
             return None
         except Exception as error:  # noqa: BLE001 - a failed reload must keep the running config
-            _log.exception("configuration not reloaded")
-            self._refuse(f"unexpected {type(error).__name__}; see MCParr's log")
+            # Not the file's own contents (an unreadable file, a full disk): the file may be fine,
+            # so it is read again at the next poll. The log and the health message say it once.
+            reason = f"unexpected {type(error).__name__}; see MCParr's log"
+            if reason != self._last_refusal:
+                _log.exception("configuration not reloaded")
+            self._refuse(reason, once=True)
+            self.retry()
             return None
         self._seen = self._fingerprints(runtime.watched)
         self._unchanged = lambda: fingerprint(config) == before
@@ -236,22 +247,32 @@ class Reloader:
 
     def settled(self) -> bool:
         """Whether the files that are watched are as the served runtime was read from them, and no
-        refusal stands: what a save that asked for a reload can tell the person."""
-        with self._busy:
+        refusal stands: what a save that asked for a reload can tell the person. False, without
+        waiting, while a worker thread is still at work."""
+        if not self._busy.acquire(blocking=False):
+            return False
+        try:
             return (
                 self._ready is None
                 and self._last_refusal is None
                 and self._fingerprints(list(self._seen)) == self._seen
             )
+        finally:
+            self._busy.release()
 
     async def reload(self, timeout: float | None = None) -> bool:
         """Look for a change now, as the poll does: load and log in a worker thread, serve on the
-        loop, then tell MCP clients. One reload at a time, whoever asks: a save that comes while the
-        poll is at work waits for it, then looks again. Returns whether the served runtime is the
-        one of the files now (:meth:`settled`). Raises ``TimeoutError`` if waiting for its turn and
-        the load take longer than ``timeout`` seconds: the worker thread then finishes on its own,
-        and the next reload serves what it loaded."""
-        await self._cycle(timeout)
+        loop. One reload at a time, whoever asks: a save that comes while the poll is at work waits
+        for it, then looks again. Returns whether the served runtime is the one of the files now
+        (:meth:`settled`). Raises ``TimeoutError`` if waiting for its turn and the load take longer
+        than ``timeout`` seconds: the worker thread then finishes on its own, the next reload
+        serves what it loaded, and the health message says the change is waiting. MCP clients are
+        not waited for: see :meth:`tell_clients`."""
+        try:
+            await self._cycle(timeout)
+        except TimeoutError:
+            self._refuse("the change is saved and is applied as soon as it can be", once=True)
+            raise
         return await anyio.to_thread.run_sync(self.settled)
 
     async def _cycle(self, timeout: float | None) -> None:
@@ -266,19 +287,27 @@ class Reloader:
             with anyio.fail_after(left()):
                 await anyio.to_thread.run_sync(self.load_and_log, abandon_on_cancel=True)
             runtime, self._ready = self._ready, None
-            if runtime is not None and self.serve(runtime) and self._notify is not None:
-                try:
-                    await self._notify()
-                except Exception:  # noqa: BLE001 - a lost notification must not end reloading
-                    _log.exception("clients not told about the new tool list")
+            if runtime is not None and self.serve(runtime):
+                self._to_tell = True
         finally:
             self._turn.release()
 
-    async def run(self, interval: float = DEFAULT_INTERVAL_SECONDS) -> None:
-        """Check forever, every ``interval`` seconds, as :meth:`reload` does.
+    async def tell_clients(self) -> None:
+        """Tell MCP clients that the tool list changed, if a runtime was served since they were
+        told. A client that does not answer is given up on after :data:`NOTIFY_SECONDS`."""
+        if not self._to_tell or self._notify is None:
+            return
+        self._to_tell = False
+        try:
+            with anyio.fail_after(NOTIFY_SECONDS):
+                await self._notify()
+        except Exception:  # noqa: BLE001 - a lost notification must not end reloading
+            _log.exception("clients not told about the new tool list")
 
-        After a new runtime is applied, ``notify`` (if given) is awaited, to tell MCP clients.
-        """
+    async def run(self, interval: float = DEFAULT_INTERVAL_SECONDS) -> None:
+        """Check forever, every ``interval`` seconds, as :meth:`reload` does, and tell MCP clients
+        of a new tool list, whether the poll or a save served it."""
         while True:
             await anyio.sleep(interval)
             await self._cycle(None)
+            await self.tell_clients()

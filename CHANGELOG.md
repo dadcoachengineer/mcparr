@@ -9,9 +9,11 @@ heading to the next, as the notes of that version's GitHub Release.
   again every 2 seconds, so for up to that long after the page said it was saved, a tool that was
   switched off could still be called, and one switched on was not offered. The save now asks the
   server's own reloader to apply it before the answer returns (a `--stdio` process still finds it
-  within its poll). If it can't be applied (a file that is refused, a log of changes that can't be
-  written, or more than 8 seconds), the answer says it is saved and not yet applied, and the page
-  shows that.
+  within its poll). If it can't be applied (a log of changes that can't be written, a file that
+  can't be read, or more than 8 seconds), the answer says it is saved and not yet applied, the page
+  shows that, and System says why. MCParr keeps the old setting and applies the saved one by itself
+  within a few seconds, unless the file itself is the cause (a file that is refused stays so until
+  it is changed). The answer does not wait for MCP clients.
 - **Activity and an error keep the name of a tool (#409):** a held password that is a word in a
   tool's name (`plex` in `plex_libraries`) hid it as `[REDACTED]_libraries` in Activity's rows and
   filter list and at the front of an error. The name of a tool MCParr has is its own constant, and
