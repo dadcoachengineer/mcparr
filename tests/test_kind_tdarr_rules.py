@@ -84,8 +84,8 @@ def test_a_report_of_five_thousand_lines_is_read_whole() -> None:
 
 
 async def test_reports_stop_being_read_ten_seconds_before_the_calls_deadline() -> None:
-    # With 5 seconds left, the 10 seconds' margin is already gone: every report is counted unread.
-    with anyio.move_on_after(5.0):
+    # With 9 seconds left, the 10 seconds' margin is already gone: every report is counted unread.
+    with anyio.move_on_after(9.0):
         short, context = await call(TDARR, "tdarr_failed", failed_answers())
     assert isinstance(short, td.Failed)
     assert [f.error for f in short.files] == [None, None, None]
@@ -94,7 +94,8 @@ async def test_reports_stop_being_read_ten_seconds_before_the_calls_deadline() -
 
 
 async def test_reports_are_read_when_more_than_ten_seconds_are_left() -> None:
-    with anyio.move_on_after(60.0):
+    # 4 seconds more than the margin, which a slow machine needs to get to the reports.
+    with anyio.move_on_after(14.0):
         long, _ = await call(TDARR, "tdarr_failed", failed_answers())
     assert isinstance(long, td.Failed)
     assert long.files[0].error is not None
