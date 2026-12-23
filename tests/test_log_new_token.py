@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 import pytest
 import yaml
+from held_log import redact_for_log
 from mcp import Client
 from test_web_instances import Site
 
@@ -25,7 +26,7 @@ from mcparr.db import Database
 from mcparr.health import Health
 from mcparr.kinds.npm import NPM
 from mcparr.runtime import load_runtime
-from mcparr.safety.redact import HeldSecrets, holding, holding_for_log, redact_for_log
+from mcparr.safety.redact import HeldSecrets, holding, holding_for_log
 from mcparr.service import McpService
 
 pytestmark = pytest.mark.anyio
@@ -226,3 +227,23 @@ def test_a_value_the_call_holds_as_a_credential_is_not_a_user_name_in_the_union(
     call = HeldSecrets(["fakeuser01"])
     process = HeldSecrets(["fakeuser01"], user_names=["fakeuser01"])
     assert redact._both(call, process).user_names == frozenset()
+
+
+def test_a_user_name_a_call_logs_is_noted_on_the_call_s_own_set() -> None:
+    """The health message about user names (#300) reads the call's set: a record written in the
+    call is masked with the call's values and the process's together (the process holds a token
+    more, which the call does not), and what that finds must be noted on the call's set, or the
+    message goes quiet."""
+    from mcparr.safety import redact
+
+    call = HeldSecrets(["fakeuser01"], watch=["fakeuser01"])
+    process = HeldSecrets(["fakeuser01", "login-token-0004"], watch=["fakeuser01"])
+    redact.hold_for_process(process)
+    try:
+        with holding(call), holding_for_log():
+            assert redact._held_together(call, process) is not None
+            assert "fakeuser01" not in redact_for_log("log x fakeuser01 y")
+            assert call.seen == set()
+        assert call.seen == {"fakeuser01"}
+    finally:
+        redact.hold_for_process(HeldSecrets(()))
