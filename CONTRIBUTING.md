@@ -66,11 +66,11 @@ The interface is a React and TypeScript (strict) app in `ui/`, built with Vite i
 it with hot reload and sends `/api` to a server on port 9797. Start that server with
 `MCPARR_ALLOWED_ORIGINS=http://localhost:5173`, so the dev page passes the Origin allowlist.
 
-`uv run pytest` runs the whole suite on one process. CI runs it on four, with
-`uv run pytest -n 4 --dist loadgroup`, so a test must not share a port, a file, an environment
-variable or a module's state with another. A test that asserts how long a call takes (linear in the
-length of the text, under N seconds) is marked `@pytest.mark.timing`: those all run on one worker,
-one after another, and start first.
+`uv run pytest` runs the whole suite in one process. CI runs it in two parts: `uv run pytest -n 4
+-m "not timing" --cov-fail-under=0` in four processes, so a test must not share a port, a file, an
+environment variable or a module's state with another, and then `uv run pytest -m timing
+--cov-append` in one. A test that asserts how long a call takes (linear in the length of the text,
+under N seconds) is marked `@pytest.mark.timing`.
 
 Every behaviour has a test that checks the behaviour, not the implementation, and coverage stays at
 or above the floor in `pyproject.toml`. Each of the PRD's hard rules (R1 to R7) has a test that

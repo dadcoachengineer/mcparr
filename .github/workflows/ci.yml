@@ -59,7 +59,9 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: uv sync --locked
-      - run: uv run pytest -n 4 --dist loadgroup
+      - run: uv run pytest -n 4 -m "not timing" --cov-fail-under=0
+      # By themselves, as they assert how long a call takes. The coverage floor is for both runs.
+      - run: uv run pytest -m timing --cov-append
 
   interface:
     name: Interface

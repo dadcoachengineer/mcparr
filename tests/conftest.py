@@ -52,17 +52,3 @@ def _logging_restored() -> Iterator[None]:
     for handler in [h for h in root.handlers if type(h).__module__.startswith("mcparr.")]:
         root.removeHandler(handler)
         handler.close()
-
-
-def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Under ``--dist loadgroup``, the tests marked ``timing`` (they assert how long a call takes)
-    all run on one worker, one after another, and start first so that they do not end the run. No
-    two of them share a core, and the other workers, one core each on a four-core runner, run the
-    rest. Without that option the order is left as it is."""
-    if not config.getoption("loadgroup", False):
-        return
-    timing = [item for item in items if item.get_closest_marker("timing")]
-    for item in timing:
-        item.add_marker(pytest.mark.xdist_group("timing"))
-    first = set(timing)
-    items[:] = [*timing, *(item for item in items if item not in first)]
