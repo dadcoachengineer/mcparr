@@ -1753,6 +1753,9 @@ def _redact_once(text: str, *, max_length: int, keep_marks: bool) -> str:
     with _noting(held) as noted:
         shown = _redacted(text, max_length=max_length, keep_marks=keep_marks)
     with holding(held.as_before):
+        # One reading, with no joined key read: a joined reading is given only where it shows
+        # nothing that this one hides (see with_joined_keys), so what is found against this bound
+        # for the joined answer would be found for the first, and the other way only hides more.
         bound = _redacted(text, max_length=max_length, keep_marks=keep_marks)
     if shows_other(shown, bound):
         return REDACTED
