@@ -1129,6 +1129,13 @@ class HeldSecrets:
             spans += found if at is None else [(at[s], at[e - 1] + 1) for s, e in found]
         return spans
 
+    def crosses(self, text: str, *points: int) -> bool:
+        """Whether a held value in ``text`` has one of ``points`` (indexes into it) inside it,
+        not at its edge: a value that a cut there would split."""
+        if not self:
+            return False
+        return any(a < p < b for a, b in self._spans(text, note=False) for p in points)
+
     def scrub_outside(self, text: str, start: int, end: int) -> str:
         """``text`` with every held value replaced by the marker, except one that lies wholly
         inside ``text[start:end]``: MCParr's own constant text there. A value that reaches out of

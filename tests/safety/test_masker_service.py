@@ -515,8 +515,9 @@ def test_a_validation_error_is_labelled_by_the_masker() -> None:
 _WHOLE = "userFake%26Key%3c1%3e@example.com"  # main hid this whole, with the key held
 
 
-def test_an_error_hidden_whole_keeps_the_masked_name_of_its_tool_and_a_cause_mcparr_wrote() -> None:
-    # A held value can be a part of the tool's name (``radarr``): the name is masked as any is.
+def test_an_error_hidden_whole_keeps_the_name_of_its_tool_and_a_cause_mcparr_wrote() -> None:
+    # A held value can be a part of the tool's name (``radarr``): the name is MCParr's constant
+    # and stays (#409), unless a held value stands across its edge.
     held = HeldSecrets(["Fake&Key<1>", "radarr"])
     message = f"radarr_queue: {_WHOLE}"
     assert main_service.error_text(held, message) == REDACTED
@@ -526,12 +527,16 @@ def test_an_error_hidden_whole_keeps_the_masked_name_of_its_tool_and_a_cause_mcp
         return str(getattr(result.content[0], "text", ""))
 
     # The cause is kept where MCParr wrote it, and the marker stands where text of an app is.
-    assert shown("radarr", None) == f"{REDACTED}_queue: {REDACTED}"
-    assert shown("radarr", "timed out") == f"{REDACTED}_queue: timed out"
+    assert shown("radarr", None) == f"radarr_queue: {REDACTED}"
+    assert shown("radarr", "timed out") == "radarr_queue: timed out"
     # No tool given: main's answer, the marker alone. The kind changes neither name nor cause.
     assert shown("radarr", None, tool=None) == REDACTED
-    assert shown("autobrr", "timed out") == f"{REDACTED}_queue: timed out"
+    assert shown("autobrr", "timed out") == "radarr_queue: timed out"
     assert shown(None, None, tool=None) == REDACTED
+    # A held value across the end of the name: the whole message, name included, is masked.
+    across = HeldSecrets(["queue: userFake", "radarr"])
+    result = service._error_result(message, across, "radarr", tool="radarr_queue", cause="x")
+    assert "queue" not in str(getattr(result.content[0], "text", ""))
 
 
 def _registered_tools() -> list[Any]:

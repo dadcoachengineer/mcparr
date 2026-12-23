@@ -159,11 +159,16 @@ FAKENUM = ServiceKind(
 KINDS = {KIND: FAKENUM}
 
 
-def load(data_dir: Path, key: str | None = None, name: str = "main") -> Runtime:
+def load(
+    data_dir: Path, key: str | None = None, name: str = "main", *, off: Sequence[str] = ()
+) -> Runtime:
     config: dict[str, Any] = {"kind": KIND, "name": name}
     if key is not None:
         config["credential"] = {"api_key": {"env": "NUM_KEY"}}
-    (data_dir / "config.yaml").write_text(json.dumps({"instances": [config]}), encoding="utf-8")
+    (data_dir / "config.yaml").write_text(
+        json.dumps({"instances": [config], "tools": {"overrides": dict.fromkeys(off, "disabled")}}),
+        encoding="utf-8",
+    )
     return load_runtime(
         data_dir,
         kinds={k: v.schema for k, v in KINDS.items()},
@@ -173,9 +178,11 @@ def load(data_dir: Path, key: str | None = None, name: str = "main") -> Runtime:
     )
 
 
-def make(data_dir: Path, key: str | None = None, name: str = "main") -> McpService:
+def make(
+    data_dir: Path, key: str | None = None, name: str = "main", *, off: Sequence[str] = ()
+) -> McpService:
     return McpService(
-        runtime=load(data_dir, key, name),
+        runtime=load(data_dir, key, name, off=off),
         kinds=KINDS,
         db=Database(data_dir / "mcparr.db"),
         health=Health(),
@@ -194,12 +201,17 @@ def context(*, http: bool) -> Any:
 
 
 async def call(
-    service: McpService, case: Case, *, http: bool = True, name: str = "fakenum_read"
+    service: McpService,
+    case: Case,
+    *,
+    http: bool = True,
+    name: str = "fakenum_read",
+    arguments: dict[str, Any] | None = None,
 ) -> types.CallToolResult:
     global CASE
     CASE = case
     return await service._call_tool(
-        context(http=http), types.CallToolRequestParams(name=name, arguments={})
+        context(http=http), types.CallToolRequestParams(name=name, arguments=arguments or {})
     )
 
 

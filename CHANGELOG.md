@@ -5,6 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Activity and an error keep the name of a tool (#409):** a held password that is a word in a
+  tool's name (`plex` in `plex_libraries`) hid it as `[REDACTED]_libraries` in Activity's rows and
+  filter list and at the front of an error. The name of a tool MCParr has is its own constant, and
+  is now recorded and shown as it is, a tool that is switched off included. Rows already in
+  Activity stay as they were. A name that a client sent and that is no tool of MCParr's is masked
+  as before, and so is the application log.
 - **autobrr masks on the shared masker (#333, #311, #336):** the values of an IRC network (server,
   nick, NickServ account, proxy, passwords, invite words) are declared to it. A network of 1,000
   values and an error of 1 MB took 12 s to read and takes under 0.8 s (measured on one machine),
