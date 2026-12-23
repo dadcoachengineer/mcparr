@@ -134,11 +134,14 @@ def test_a_user_name_is_not_noted_in_text_masked_whole_and_is_in_text_masked_in_
         assert scrub_held(text) == HELD_MARK
         assert tdarr._file_name("/x/" + text) == f"<<untrusted:tdarr.worker.file>>{REDACTED}<</>>"
     assert held.seen == set()
-    arguments = {"q": "fakeuser01 Fake%2526Key%253C1%253E@example.com"}
     held = HeldSecrets(["Fake&Key<1>", "fakeuser01"], watch=["fakeuser01"])
-    # The masker masks the address and the user name in it, and not the whole text (#333): the
-    # name is found, so it is noted, as it is where the redactor finds it and masks the rest.
-    assert service._activity_arguments(held, arguments) == '{"q": "[REDACTED] [REDACTED-EMAIL]"}'
+    # Main's bound hid this whole, so does the masker, and the name in it is not noted (#300).
+    whole = {"q": "fakeuser01 Fake%2526Key%253C1%253E@example.com"}
+    assert service._activity_arguments(held, whole) == REDACTED
+    assert held.seen == set()
+    # Masked in words, the name is found, so it is noted, as where the redactor finds it.
+    words = {"q": "fakeuser01 and Fake&Key<1>"}
+    assert service._activity_arguments(held, words) == '{"q": "[REDACTED] and [REDACTED]"}'
     assert held.seen == {"fakeuser01"}
     held.seen.clear()
     # Shown, it is noted.
