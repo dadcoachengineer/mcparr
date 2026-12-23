@@ -77,16 +77,43 @@ def test_the_text_after_a_base64_key_reads() -> None:
     assert redact(f"user@2001:db8::15%40{key}x== next word") == f"{E} word"
 
 
-def test_what_either_reading_is_unsure_of_stays_hidden_in_the_masker() -> None:
-    # Main's masker hides the whole of these, as its outputs differ. So does this one, though the
-    # reading with the key would show a part.
+def test_a_text_that_the_masker_hides_whole_shows_nothing_with_a_key_in_it() -> None:
     value = "hunter2x00+a0_bb~user@2540::1%40dP1X2ChrbFRe==::1@Tr0ub4dor&3xyz:8080"
     with holding(HeldSecrets(("hunter2x",))):
         assert mask(value, Declared(())) == "[REDACTED]"
     value = (
         "user@::1%3aGxIA1kY3WmU=QBT_SID_8080=user@2001:db8::192.0.2.1%253A36f68jzI/0Mbirfs2dWnBNc="
     )
-    assert mask(value, Declared(())) == "[REDACTED]"
+    assert mask(value, Declared(())) == E
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        f'admin:pw@2001:db8::1%2540{KEY[:33]}&pwd updated to Pa55w0rd; QBT_SID_8080="abc"&x',
+        f'user@2001:db8::1%40{KEY}&password is Pa55w0rd1! then QBT_SID_8080="abc"&x',
+    ],
+)
+def test_the_name_of_a_password_after_a_key_is_not_hidden_with_the_key(value: str) -> None:
+    # The two readings disagree on the end of the key, and "&pwd" is glued to it. The masker that
+    # hid what they disagree on hid that name, by which the last step finds the password.
+    for output in _outputs(value):
+        assert "Pa55w0rd" not in output
+    with holding(HeldSecrets(("fake-apikey-0000-AbC123",))):
+        assert "Pa55w0rd" not in (mask(f"fake-apikey-0000-AbC123 {value}", Declared(())) or "")
+
+
+def test_an_answer_that_the_masker_cannot_give_is_never_replaced_or_taken() -> None:
+    # None: the caller hides the whole text. The masker gives it for this one, as on main.
+    value = (
+        "user@2001:db8::15%2540JEj78Q1anTGM4BwIAWXhvzEKyQMxBlmR6IWKQBT_SID_8080="
+        "Tr0ub4dor&3xyzpassword=[REDACTED]"
+    )
+    assert mask(value, Declared(())) is None
+    answers: list[str | None] = [None, "shown"]
+    assert redactor.with_joined_keys(value, lambda: answers.pop(0), lambda made: made) is None
+    answers = ["shown", None]
+    assert redactor.with_joined_keys(value, lambda: answers.pop(0), lambda made: made) == "shown"
 
 
 def test_the_two_readings_are_compared_before_the_last_step_too() -> None:
@@ -102,8 +129,8 @@ def test_the_wider_reading_is_given_only_where_it_shows_nothing_more() -> None:
     key = "rAEe76zahdasAKb6XkqODyU=="
     value = f"user@[2001:db8::1%eth0]%40{key})CQYJcX89wGI="
     assert "CQYJcX89wGI" not in redact(value)
-    first = redactor._outputs_once(value, max_length=1000, keep_marks=False)[0]
-    assert redactor._outputs(value, max_length=1000, keep_marks=False)[0] == first
+    first = redactor._redact_once(value, max_length=1000, keep_marks=False)
+    assert redactor._redact_main(value) == first
     # The last step hides "&url" as the value of "token", which this reading takes in.
     value = "alice.b@1:2:3:4:5:6:7:8%254141BF99E57E4F463EEDABF0B2F39Ftoken:&url x"
     assert "url" not in redact(value)
