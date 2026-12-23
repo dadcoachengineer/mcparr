@@ -474,15 +474,21 @@ _EMAIL_V6: Final = re.compile(
 # that are tried, and the work for each place, are bounded.
 _V6_RUN: Final = re.compile(r"[0-9A-Fa-f:.]{1,46}")
 _V6_ZONE: Final = re.compile(_V6_ZONE_TEXT)
-# A zone is 32 characters at most, as an interface name is not longer. A key that ``%40`` or ``%3A``
-# joined to an address (``user@2001:db8::15%40`` and 40 hex digits) was read as such a zone up to
-# that limit, and what was left of it showed (#380). A word after the ``%`` that is longer than the
-# limit is no name: the zone takes in all of it, to a character that an address, another login or a
-# parameter goes on with (that is not the end of a key, and the later passes read it as they did).
-# A shorter word is a zone as before, which ends at its last letter or digit.
-_V6_ZONE_WORD: Final = re.compile(r"[0-9A-Za-z._~-]*[0-9A-Za-z_~-]")
-_V6_ZONE_WORD_STOPS: Final = tuple("@%+:[=")
-_V6_ZONE_LIMIT: Final = 32
+# ``%40`` and ``%3A`` are an ``@`` and a ``:``, and begin no interface's name. A key that one of
+# them joined to an address (``user@2001:db8::15%40`` and 40 hex digits) was read as a zone up to
+# the zone's 32 characters, or to the first ``/`` or ``+`` in it, and what was left of it showed
+# (#380). So a word after one of them, of as many characters as the token pass reads as a key on,
+# goes with the login to its end, a port or a name glued to it too. After the padding of a Base64
+# key goes the next word, which the pass for a secret's name reads as the value after a ``=``. Any
+# other word after a ``%`` is a key if it is longer than a zone can be. To take in the start of
+# what follows could show the rest of that: this reading is one more output, given only where it
+# shows nothing that the one without it hides (see :func:`_outputs`).
+_KEY_CHAR: Final = r"[^\s&\"'`<>,;()\[\]{}]"
+_V6_JOINED: Final = re.compile(
+    rf"%(?:(?:25)?(?:40|3[Aa]){_KEY_CHAR}{{20,}}|[0-9A-Za-z_~-]{{33,}})"
+    rf"(?:(?<==)[ \t]{{1,8}}{_KEY_CHAR}+)?(?<![.:])"
+)
+_READ_JOINED: Final[ContextVar[bool]] = ContextVar("mcparr_read_joined", default=False)
 _V6_COLONS: Final = 8
 _HEX_COLONS: Final = re.compile(r"[0-9A-Fa-f:]{0,45}$")
 # Run after the token-like pass, on what it left: an address beside a held value's mark, which is
@@ -557,19 +563,22 @@ def ipv6_end(text: str, start: int) -> int | None:
         end = begin + length
         zone = _V6_ZONE.match(text, end)
         after = zone.end() if zone else end
-        word = _V6_ZONE_WORD.match(text, zone.start() + 1) if zone else None
-        if word and len(word[0]) > _V6_ZONE_LIMIT:
-            stop = text[word.end() : word.end() + 1]
-            after = word.end() if stop not in _V6_ZONE_WORD_STOPS else after
         if bracket:
             if text.startswith("]", after):
-                return after + 1
+                return _joined_end(text, after + 1)
             continue
         following = text[end : end + 1]
         if following.isascii() and following.isalnum():
             continue
-        return after
+        return max(after, _joined_end(text, end))
     return None
+
+
+def _joined_end(text: str, end: int) -> int:
+    """Where the key ends that a ``%`` joins to the address that ends at ``end`` (see _V6_JOINED),
+    while that is read; or ``end``."""
+    joined = _V6_JOINED.match(text, end) if _READ_JOINED.get() else None
+    return joined.end() if joined else end
 
 
 def _ends_an_address(match: re.Match[str], local: str) -> bool:
@@ -1635,6 +1644,26 @@ def _redacted(text: str, *, max_length: int, keep_marks: bool) -> str:
 
 
 def _outputs(text: str, *, max_length: int, keep_marks: bool) -> tuple[str, tuple[str, ...], bool]:
+    """What :func:`_outputs_once` gives for ``text``; or, where a key may be joined to an IPv6
+    address, what it gives with that key read (see _V6_JOINED), if that shows nothing that the
+    first hides (#380). The outputs are those of both."""
+    first = _outputs_once(text, max_length=max_length, keep_marks=keep_marks)
+    if _V6_JOINED.search(text) is None:
+        return first
+    token = _READ_JOINED.set(True)
+    try:
+        joined = _outputs_once(text, max_length=max_length, keep_marks=keep_marks)
+    finally:
+        _READ_JOINED.reset(token)
+    # The last step reads names that this reading can take in, so its answers are compared as well.
+    if shows_other(joined[0], first[0]) or shows_other(stepped(joined[0]), stepped(first[0])):
+        return first
+    return joined[0], _distinct(joined[0], *joined[1], *first[1]), first[2] or joined[2]
+
+
+def _outputs_once(
+    text: str, *, max_length: int, keep_marks: bool
+) -> tuple[str, tuple[str, ...], bool]:
     """What :func:`redact` gives for ``text``, every output the passes gave on the way, and
     whether it gives an older pass set's output where a fix since masks more (#333). The outputs
     are the one given first, then each other that differs, which can hide what it does not."""
