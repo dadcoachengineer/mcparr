@@ -7,10 +7,11 @@ heading to the next, as the notes of that version's GitHub Release.
 
 - **Errors, labels and Activity use the shared masker:** the error a tool returns, the tool,
   instance and client names Activity records, and a call's arguments in Activity are masked by the
-  shared masker. A cut to 64 or 2,000 characters no longer splits a `[REDACTED]`. A held credential written as an HTML reference (`&#45;`) or in another
-  case, which showed before, is masked. The errors of Tdarr, Docker and autobrr stay as they were
-  until those services move, but for the place named in an invalid-arguments message, which no
-  longer shows the front of a held value. An error that is hidden whole keeps the tool's name
+  shared masker. A cut to 64 or 2,000 characters no longer splits a `[REDACTED]`. A held
+  credential written as an HTML reference (`&#45;`) or in another case, which showed before, is
+  masked. The errors of Tdarr, Docker and autobrr stay as they were until those services move, but
+  for the place named in an invalid-arguments message, which no longer shows the front of a held
+  value. An error that is hidden whole keeps the tool's name
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **A held password, key or token written in Base64 is masked:** a value of 4 or more
   characters that a text holds as Base64 (standard or URL alphabet, with or without padding, at
