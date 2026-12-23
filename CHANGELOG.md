@@ -98,9 +98,9 @@ heading to the next, as the notes of that version's GitHub Release.
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **A held word in front of a secret no longer shows the secret's end:** with `plex` held as a
   password, `plex=password=ab&cd` gave `[REDACTED]=[REDACTED]&cd`, as the marker had hidden the
-  name that the last step looks for. What a raw `&` joins to a marker is hidden with it now, but
-  for a next parameter (`&page=2`) and an HTML reference (`&amp;`). So `plex&chill` is
-  `[REDACTED]` as a whole ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
+  name that the last step looks for. A marker before the value counts as a name now, and the
+  whole value is hidden. The next parameter of an address (`&page=2`) still shows
+  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **Sonarr, Radarr, Prowlarr, Bazarr and Recyclarr use the shared masker:** the text they return
   (release names, queue, health and subtitle messages, indexer and instance names, log records)
   is masked as before, with two more things hidden: a held key written as a percent escape, a

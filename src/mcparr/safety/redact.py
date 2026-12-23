@@ -1788,9 +1788,10 @@ def with_last_step(make: Callable[[], str | None]) -> str | None:
 
 
 def _is_secret_name_before(text: str, pos: int) -> bool:
-    """Whether a secret's name and its separator end at ``pos``, or a marker that has hidden them:
-    after a held value and a ``=``, a pass reads the name as a value (``plex=token: &ab`` and
-    ``plex=secret = &ab`` with ``plex`` held)."""
+    """Whether a secret's name and its separator end at ``pos``, or what has hidden them. After a
+    held value and a ``=`` a pass reads the name as a value: with ``plex`` held,
+    ``plex=password=ab&cd`` is ``[REDACTED]=[REDACTED]&cd`` to it, and ``plex=token: ab&cd`` is
+    ``[REDACTED]=[REDACTED] [REDACTED]&cd``. So a marker is a name here."""
     if _HIDDEN_NAME.search(text, max(0, pos - _HIDDEN_REACH), pos):
         return True
     head = text[max(0, pos - _SEP_REACH) : pos]
@@ -1810,12 +1811,10 @@ def _is_secret_name_before(text: str, pos: int) -> bool:
 
 def _widened(text: str) -> Iterator[tuple[int, int, str]]:
     """Where a secret's marker, or the place of a value of nothing, that an ``&`` follows, takes
-    in what the value goes on with (see ``_NEXT_PARAMETER``). A marker that an ``&`` touches needs
-    no name before it: the marker of a held value can have hidden the name with the start of the
-    secret (``plex=password=ab&cd`` with ``plex`` held is ``[REDACTED]=[REDACTED]&cd``)."""
+    in what the value goes on with (see ``_NEXT_PARAMETER``)."""
     done = 0
     for hit in _AMPERSAND_AFTER.finditer(text):
-        if hit.start() < done or not (hit.group() or _is_secret_name_before(text, hit.start())):
+        if hit.start() < done or not _is_secret_name_before(text, hit.start()):
             continue
         if (tail := _VALUE_TAIL.match(text, hit.end())) is None:
             continue
