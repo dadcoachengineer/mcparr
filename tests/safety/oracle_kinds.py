@@ -108,7 +108,7 @@ def _glued(rng: random.Random) -> str:
     """A held value in a form that only a fix since f2c9936 holds (percent-encoded twice, or
     HTML-escaped), with a run of letters and digits glued before it (after a name and an ``&``)
     and one after it, in a line of plain words: the redactor must pick between its outputs, and
-    one of them shows a piece that another hides, so it masks the whole text. About 1 in 20 are
+    one of them shows a piece that another hides, so it masks the whole text. About 1 in 130 are
     masked whole by main."""
     value = rng.choice(HELD[5:] if rng.random() < 0.85 else HELD)
     form = rng.choice([quote(quote(value, safe=""), safe=""), quote(value, safe="")])

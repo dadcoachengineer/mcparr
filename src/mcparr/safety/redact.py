@@ -1681,11 +1681,14 @@ _BEFORE_HOST: Final = re.compile(
     r"(?![A-Za-z0-9_@-]|%40|\.[A-Za-z0-9-])"
 )
 # The same where the host is what the passes made a marker (a held host, or an address): no pass
-# reads an address there, so a password with any mark an email's local part cannot hold shows. A
-# held host may be the end of a name (``my-[REDACTED]``).
+# reads an address there, so a password with any mark an email's local part cannot hold shows, also
+# where a part of it is a marker (a held value in it). A held host may be the end of a name
+# (``my-[REDACTED]``), and autobrr takes the ``40`` of a ``%40`` for the start of one.
 _BEFORE_MARKED_HOST: Final = re.compile(
-    rf"{_LOGIN_START}(?=[A-Za-z0-9._%+\-]*[^A-Za-z0-9._%+\-\s\"'`@:,;&=|<>()\[\]{{}}])"
-    rf"(?:{_LOGIN_CHAR}|{_MARK}){{1,256}}{_AT}(?:[A-Za-z0-9-]{{1,62}}-)?\[?\[REDACTED(?:-IP|-HOST)?\]\]?"
+    rf"{_LOGIN_START}"
+    rf"(?=(?:{_MARK}|[A-Za-z0-9._%+\-])*[^A-Za-z0-9._%+\-\s\"'`@:,;&=|<>()\[\]{{}}])"
+    rf"(?:{_LOGIN_CHAR}|{_MARK}){{1,256}}(?:{_AT}|%(?=\[REDACTED-HOST\]))"
+    r"(?:[A-Za-z0-9-]{1,62}-)?\[?\[REDACTED(?:-IP|-HOST)?\]\]?"
 )
 _LAST_STEP: Final[ContextVar[bool]] = ContextVar("mcparr_last_step", default=True)
 
@@ -1772,7 +1775,7 @@ def _last_step(text: str) -> str:
         body = _widened(body)
     if REDACTED_EMAIL in body:
         body = _BEFORE_ADDRESS.sub(_login, body)
-    if "@" in body or "%40" in body:
+    if "@" in body or "%40" in body or "%[REDACTED-HOST]" in body:
         body = _BEFORE_HOST.sub(_login, body)
         body = _BEFORE_MARKED_HOST.sub(_login, body)
         body = _BEFORE_WORD_HOST.sub(_login, body)
