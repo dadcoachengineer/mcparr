@@ -17,6 +17,7 @@ import base64
 import json
 import random
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -131,6 +132,7 @@ def test_the_wider_reading_is_given_only_where_it_shows_nothing_more() -> None:
         ("(user@::1%253A_1E9OOdE6yTO8PxYDqU=)", f"({E})"),
         # A word that is too long for a zone, with no "%40" before it.
         (f"user@2001:db8::15%{KEY}", E),
+        (f"user@2001:db8::15%{'e' * 32}-", E),
         # A key that a bare address or an IPv4 host takes as before.
         (f"2001:db8::15%40{KEY}", "[REDACTED-IP]%[REDACTED]"),
         (f"user@192.0.2.1%40{KEY}", f"{E}%[REDACTED]"),
@@ -187,3 +189,31 @@ def test_no_text_that_a2efbae_hides_shows() -> None:
         rest = iter(_MARKER.sub("", was))
         assert all(char in rest for char in _MARKER.sub("", now)), (source, was, now)
     assert changed >= 100
+
+
+@pytest.mark.timing
+@pytest.mark.parametrize(
+    "part",
+    [
+        # A login that ends an address is left as it is: what follows it may be read once only.
+        "::1%40",
+        "::1@::1%40:",
+        "u@::1%40",
+        "%40",
+        f"u@::1%{'e' * 33}",
+        f"u@::1%40{'a' * 30}== ",
+        "u@::1%40" + ":" * 30,
+    ],
+)
+def test_the_time_is_linear_in_the_length(part: str) -> None:
+    def best(line: str) -> float:
+        times = []
+        for _ in range(3):
+            start = time.perf_counter()
+            redact(line, max_length=len(line) + 1)
+            times.append(time.perf_counter() - start)
+        return min(times)
+
+    small, large = best(part * (5_000 // len(part))), best(part * (40_000 // len(part)))
+    # Eight times the text: linear is about 8, and a square would be 64.
+    assert large < 24 * max(small, 0.002), (small, large)
