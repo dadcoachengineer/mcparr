@@ -324,18 +324,18 @@ def test_shows_other_is_by_character_and_by_piece_not_by_word() -> None:
     ("arguments", "kept"),
     [
         # 0.4.1 masked the address, which began after the form; the mark is glued to it.
-        ({"q": "Fake%2526Key%253C1%253E@example.com"}, '{"q": "[REDACTED-EMAIL]"}'),
+        ({"q": "Fake%2526Key%253C1%253E@example.com"}, REDACTED),
         # 0.4.1 masked the token, which began after the form.
         (
             {"q": "token cafe\u0301-pass-eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0NTY3.c2lnbmF0dXJl"},
-            '{"q": "token [REDACTED].[REDACTED].c2lnbmF0dXJl"}',
+            REDACTED,
         ),
     ],
 )
 def test_activity_arguments_that_would_show_what_0_4_1_hid_are_masked(
     arguments: dict[str, str], kept: str
 ) -> None:
-    # The masker masks the words that differ, not the whole text (#333): what 0.4.1 hid is hid.
+    # Main hid the whole text where its answer showed what 0.4.1's forms hide, and so does this.
     held = HeldSecrets(["Fake&Key<1>", "caf\u00e9-pass"])
     shown = service._activity_arguments(held, arguments)
     assert shown == kept
@@ -351,9 +351,10 @@ def test_activity_arguments_with_a_held_form_and_nothing_more_are_kept() -> None
 def test_a_label_and_an_error_that_would_show_what_0_4_1_hid_are_masked() -> None:
     held = HeldSecrets(["Fake&Key<1>"])
     text = "Fake%2526Key%253C1%253E@example.com"
-    assert service._held_label(held, text) == "[REDACTED-EMAIL]"
+    # Main hid each whole, as the bound did where an answer showed what 0.4.1's forms hid.
+    assert service._held_label(held, text) == REDACTED
     error = service._error_result(f"no tool named {text!r}", held).content[0]
-    assert getattr(error, "text", None) == "no tool named '[REDACTED-EMAIL]'"
+    assert getattr(error, "text", None) == REDACTED
 
 
 def test_a_piece_found_only_inside_a_marker_is_shown_more() -> None:

@@ -24,7 +24,7 @@ import time
 import unicodedata
 import weakref
 from collections.abc import Callable, Iterable, Mapping
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
@@ -57,10 +57,13 @@ from mcparr.safety.masker import MARKERS, masked_whole
 from mcparr.safety.redact import (
     REDACTED,
     HeldSecrets,
+    _noting,
+    current_held,
     hold_for_process,
     holding,
     last_step,
     last_step_at,
+    shows_other,
     unstepped,
 )
 from mcparr.tools.find import STACK_FIND
@@ -388,6 +391,7 @@ def _masked(
     max_length: int | None = None,
     clean: bool = False,
     assistant: bool = False,
+    redacted_first: bool = False,
 ) -> str:
     """``text`` with the values held for the current call (see :func:`holding`) and every secret
     shape masked, as :func:`mcparr.safety.masker.mask_text` does it: the one place this module
@@ -403,13 +407,21 @@ def _masked(
     compared (the masker's and main's) are made without it, the cut falls where it falls on the
     answer picked, and the step is laid over what is left (``last_step_at``), so what is shown is
     always a part of what the text shows without the step. With ``clean`` the answer is cleaned
-    as the fence cleans it before the cut.
+    as the fence cleans it before the cut. With ``redacted_first`` main redacted the text before
+    it removed the held values (a validation message's place, which was made into a label
+    first), and what it gave that way stays hidden too.
 
     With ``assistant``, what the call's service shows beyond the default is read over the answer
     (:func:`mcparr.safety.shown.read_over`) at the place of the cut, so it moves no cut; a record
     never is."""
-    with unstepped():
-        answer = masked_whole(text, lines)
+    held = current_held()
+    # The user names found are noted only where the answer shows the text and not the marker
+    # alone, as where main's bound noted them (#300).
+    gathering: AbstractContextManager[set[str]] = (
+        _noting(held) if held is not None else nullcontext(set())
+    )
+    with unstepped(), gathering as noted:
+        answer, mains = masked_whole(text, lines, redacted_first=redacted_first)
         if answer is not None and clean:
             answer = clean_text(answer)
     if answer is None:
@@ -419,6 +431,13 @@ def _masked(
         at = len(stepped)
     else:
         stepped, at, _ = last_step_at(answer, max_length, MARKERS)
+    # The step ran over an answer that is not main's, so it can leave a character showing that the
+    # step hid in main's: then the whole text goes. Main's answers are the ones laid above, each
+    # with the step it had, where this is called with one.
+    if any(shows_other(stepped[:at], last_step(main)) for main in mains):
+        return REDACTED
+    if held is not None:
+        held._noted(noted)
     if not assistant:
         return stepped[:at]
     line = clean_text(text) if clean else text
@@ -442,11 +461,29 @@ def _for_record(
 
 
 def _for_assistant(
-    text: str, *, lines: bool = False, max_length: int | None = None, clean: bool = False
+    text: str,
+    *,
+    lines: bool = False,
+    max_length: int | None = None,
+    clean: bool = False,
+    redacted_first: bool = False,
 ) -> str:
     """``text`` as the assistant reads it in a tool's error (see :func:`_masked`): the one place
     the call's settings reach, besides a service's own texts."""
-    return _masked(text, lines=lines, max_length=max_length, clean=clean, assistant=True)
+    return _masked(
+        text,
+        lines=lines,
+        max_length=max_length,
+        clean=clean,
+        assistant=True,
+        redacted_first=redacted_first,
+    )
+
+
+def _for_place(text: str, **kwargs: Any) -> str:
+    """:func:`_for_assistant` of the place that an invalid-arguments message names: main redacted
+    it before it removed the held values, and what it gave that way stays hidden too."""
+    return _for_assistant(text, redacted_first=True, **kwargs)
 
 
 def _label(value: object, mask: Callable[..., str] | None = None) -> str:
@@ -527,13 +564,13 @@ _BLANK_LETTERS: Final = frozenset({0x115F, 0x1160, 0x2800, 0x3164, 0xFFA0})
 
 
 def _validation_message(error: ValidationError, held: HeldSecrets) -> str:
-    """The first five faults of ``error``, each place named by a label, masked whole with
-    ``held``'s values, so a cut leaves no front of a value showing."""
+    """The first five faults of ``error``, each place named by a label: MCParr's own text about
+    what the client sent, so it is masked with ``held``'s values for every kind of tool, whole
+    and then cut, so that a cut leaves no front of a value showing (see :func:`_for_place`)."""
     parts = []
     for item in error.errors()[:5]:
         place = ".".join(str(p) for p in item["loc"][:4]) or "(arguments)"
-        label = _held_label(held, place, _for_assistant)
-        parts.append(f"{label}: {item['msg'][:200]}")
+        parts.append(f"{_held_label(held, place, _for_place)}: {item['msg'][:200]}")
     return "invalid arguments: " + "; ".join(parts)
 
 
@@ -558,13 +595,30 @@ def _fit(output: ToolOutput) -> tuple[ToolOutput, dict[str, Any], int] | None:
 
 
 def _error_result(
-    message: str, held: HeldSecrets | None = None, kind: str | None = None
+    message: str,
+    held: HeldSecrets | None = None,
+    kind: str | None = None,
+    *,
+    tool: str | None = None,
+    cause: str | None = None,
 ) -> types.CallToolResult:
     """An error result of ``message``, as the assistant reads it, masked with line breaks kept;
     with ``held``, its values too (#134, #333). Where the call is numbered, an
-    address or an email in it is too, with the numbers of the call's results (#333)."""
+    address or an email in it is too, with the numbers of the call's results (#333).
+
+    ``message`` is ``"<tool>: <cause>"`` when ``tool`` is given. Where the masker hides the whole
+    of it, the result keeps the tool's name, masked as any name is, and then ``cause`` where
+    MCParr wrote it itself and nothing of a client or an app is in it; else the marker."""
     with holding(held) if held is not None else nullcontext():
         answer = _for_assistant(message, lines=True)
+        if answer == REDACTED and tool is not None:
+            name = (
+                _held_label(held, tool, _for_assistant)
+                if held is not None
+                else _label(tool, _for_assistant)
+            )
+            if name:
+                answer = f"{name}: {REDACTED if cause is None else cause}"
     answer = markers.mark_runs(message, answer, None, kind or "", lines=True)
     if (line := shown.kinds_line()) is not None:
         answer = f"{line}\n{answer}"
@@ -953,7 +1007,8 @@ class McpService:
             parsed = spec.input_model.model_validate_json(json.dumps(arguments))
         except ValidationError as error:
             invalid = f"{spec.name}: {_validation_message(error, self._held)}"
-            return _error_result(invalid, self._held, spec.service), "invalid", 0
+            result = _error_result(invalid, self._held, spec.service, tool=spec.name)
+            return result, "invalid", 0
         context = _Context(
             self.runtime,
             self._db,
@@ -968,24 +1023,30 @@ class McpService:
         final = shown.checked_for(held)
         output: ToolOutput | None = None
         message: str | None = None
+        cause: str | None = None
         try:
             # Within the call, the redactor also removes every value MCParr holds, before any text
             # is cut to length.
             with holding(held), anyio.move_on_after(CALL_DEADLINE_SECONDS):
                 output = await spec.run(context, parsed)
             if output is None:
-                message = f"{spec.name}: timed out"
+                cause = "timed out"
         except (ToolError, ServiceError) as error:
             message = f"{spec.name}: {error}"
         except RequestNotAllowed:
             _log.exception("%s sent a request that is not on its R1 list", spec.name)
-            message = f"{spec.name}: a request was refused by MCParr's request list"
+            cause = "a request was refused by MCParr's request list"
         except Exception:  # noqa: BLE001 - the tool boundary: no exception text reaches a client
             _log.exception("%s failed", spec.name)
-            message = f"{spec.name}: internal error; see MCParr's log"
+            cause = "internal error; see MCParr's log"
         self._note_user_names(held, runtime)
         if output is None:
-            return _error_result(message or f"{spec.name}: failed", held, spec.service), "error", 0
+            if message is None:
+                cause = cause or "failed"
+                message = f"{spec.name}: {cause}"
+            # Where the whole error is hidden, only a cause that MCParr wrote is kept.
+            result = _error_result(message, held, spec.service, tool=spec.name, cause=cause)
+            return result, "error", 0
         structured = output.model_dump(mode="json")
         dumped = json.dumps(structured)
         # A numbered result is looked at as it will be written, its sentinels as the markers they
@@ -1009,7 +1070,11 @@ class McpService:
                 _log.warning("%s: a result that held a credential could not be cleaned", spec.name)
                 return (
                     _error_result(
-                        f"{spec.name}: the result could not be returned", None, spec.service
+                        f"{spec.name}: the result could not be returned",
+                        None,
+                        spec.service,
+                        tool=spec.name,
+                        cause="the result could not be returned",
                     ),
                     "error",
                     0,
@@ -1023,7 +1088,13 @@ class McpService:
             if fitted is None:
                 _log.warning("%s returned %d bytes, over the limit", spec.name, size)
                 return (
-                    _error_result(f"{spec.name}: the result is too large", None, spec.service),
+                    _error_result(
+                        f"{spec.name}: the result is too large",
+                        None,
+                        spec.service,
+                        tool=spec.name,
+                        cause="the result is too large",
+                    ),
                     "error",
                     size,
                 )
