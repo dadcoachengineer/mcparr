@@ -1288,12 +1288,21 @@ def test_a_long_name_costs_time_in_proportion_to_its_length(unit: str) -> None:
     assert cost(100_000) < 1.0
 
 
-@pytest.mark.timing
-@pytest.mark.parametrize("unit", ["1-", "a--", "192-0-2-5 "])
-async def test_a_name_no_person_gave_is_not_shown_and_costs_a_tool_no_time(unit: str) -> None:
-    long = unit * 100_000
+async def test_a_name_no_person_gave_is_not_shown_and_nothing_of_it_is_declared(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Each address of a name that is read is declared, and each costs time in every text.
+    declared: list[masker.Literal] = []
+    real = npm._declare
+
+    def spy(found: set[masker.Literal]) -> masker.Declared:
+        declared.extend(lit for lit in found if lit.category is masker.Category.ADDRESS)
+        return real(found)
+
+    monkeypatch.setattr(npm, "_declare", spy)
+    long = " ".join(f"192-0-2-{i}" for i in range(1, 200))
     just = "n" * npm.MAX_NAME
-    start = time.perf_counter()
+    assert len(long) > npm.MAX_NAME
     output, _ = await call(
         NPM,
         "npm_proxy_hosts",
@@ -1314,7 +1323,7 @@ async def test_a_name_no_person_gave_is_not_shown_and_costs_a_tool_no_time(unit:
     )
     [entry] = output.model_dump(mode="json")["access_lists"]
     assert entry["name"] is None
-    assert time.perf_counter() - start < 2.0
+    assert declared == []
 
 
 def test_the_dashed_forms_are_declared_as_addresses_for_the_setting() -> None:
