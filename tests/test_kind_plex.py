@@ -568,7 +568,8 @@ async def test_sessions_are_projected_without_addresses_devices_or_ids() -> None
         "/transcode/",
     ):
         assert secret not in text, secret
-    assert "2 sessions" in output.text()
+    assert output.live_unknown == 2
+    assert output.text().splitlines()[0].endswith("2 sessions")
     assert "25%, transcoding" in output.text()
 
 
@@ -583,6 +584,86 @@ async def test_sessions_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     output, _ = await call(PLEX, "plex_sessions", answers())
     assert isinstance(output, px.Sessions)
     assert (len(output.sessions), output.more_sessions, output.count) == (1, True, 2)
+
+
+def _live_answers(*marks: object, other_app: bool = False) -> dict[str, Any]:
+    """PLAYING sessions, each with a ``live`` of ``marks`` ("missing" leaves it out)."""
+    metadata = []
+    for number, mark in enumerate(marks):
+        meta: dict[str, Any] = {**PLAYING, "ratingKey": str(100 + number)}
+        if mark != "missing":
+            meta["live"] = mark
+        if other_app:
+            meta["Player"] = {"state": "playing", "product": "Example Player"}
+        metadata.append(meta)
+    return answers(**{"/status/sessions": container(size=len(metadata), Metadata=metadata)})
+
+
+@pytest.mark.parametrize(
+    ("mark", "expected"),
+    [
+        (1, True),
+        ("1", True),
+        (True, True),
+        (0, False),
+        ("0", False),
+        (False, False),
+        ("missing", None),  # Plex says nothing: not "not live"
+        (None, None),
+        ("", None),
+        ("true", None),
+        (2, None),
+        ([1], None),
+    ],
+)
+async def test_a_session_is_live_only_as_plex_says(mark: object, expected: bool | None) -> None:
+    output, _ = await call(PLEX, "plex_sessions", _live_answers(mark))
+    assert isinstance(output, px.Sessions)
+    assert output.sessions[0].live is expected
+    assert (output.live_count, output.live_unknown) == (
+        int(expected is True),
+        int(expected is None),
+    )
+
+
+async def test_a_live_session_has_no_progress_and_says_so_in_the_text() -> None:
+    output, _ = await call(PLEX, "plex_sessions", _live_answers(1, 0))
+    assert isinstance(output, px.Sessions)
+    live, not_live = output.sessions
+    assert live.progress_percent is None
+    assert not_live.progress_percent == 25.0
+    lines = output.text().splitlines()
+    assert lines[0].endswith("2 sessions (1 live)")
+    assert "(playing, live, transcoding)" in lines[1]
+    assert "(playing, 25%, transcoding)" in lines[2]
+
+
+async def test_a_live_session_of_another_app_is_read_by_the_same_field() -> None:
+    output, _ = await call(PLEX, "plex_sessions", _live_answers(1, "missing", other_app=True))
+    assert isinstance(output, px.Sessions)
+    assert [s.live for s in output.sessions] == [True, None]
+    assert output.sessions[0].product == fenced("session.product", "Example Player")
+
+
+async def test_the_live_count_covers_the_sessions_that_are_cut(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(px, "MAX_SESSIONS", 1)
+    output, _ = await call(PLEX, "plex_sessions", _live_answers(0, 1, 1, "missing"))
+    assert isinstance(output, px.Sessions)
+    assert (len(output.sessions), output.more_sessions, output.count) == (1, True, 4)
+    assert (output.live_count, output.live_unknown) == (2, 1)
+
+
+async def test_an_unknown_progress_reads_question_mark_percent() -> None:
+    output, _ = await call(PLEX, "plex_sessions", answers())
+    assert isinstance(output, px.Sessions)
+    assert "(paused, ?%)" in output.text()
+
+
+def test_a_live_flag_is_not_invented_for_a_missing_field() -> None:
+    assert "live" not in PLAYING
+    assert "threadfin" not in " ".join(t.name for t in PLEX.tools)
 
 
 @pytest.mark.parametrize(
