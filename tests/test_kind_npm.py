@@ -1040,7 +1040,7 @@ async def test_text_from_npm_is_fenced_and_cannot_close_its_fence() -> None:
 
 
 async def test_a_long_domain_name_is_cut() -> None:
-    rows = [host(1, ["a" * 1000 + ".example.com"])]
+    rows = [host(1, ["a" * 900 + ".example.com"])]
     output, _ = await call(
         NPM, "npm_proxy_hosts", answers(**{HOSTS: rows}), credentials=CREDENTIALS
     )
@@ -1216,6 +1216,9 @@ async def test_a_search_may_hold_an_underscore() -> None:
         ("256-0-2-5.example.com", "256-0-2-5.example.com"),
         ("xn--abc.example.com", "xn--abc.example.com"),
         ("dead-beef.example.com", "dead-beef.example.com"),
+        ("xn--dead-beef.example.com", "xn--dead-beef.example.com"),
+        ("nas---bece-f91f-91d0-0-c5dd-4922.example.com", "nas-[REDACTED].example.com"),
+        ("x-c0000205.dyn.example.net", "x-[REDACTED].dyn.example.net"),
         ("sonarr", "sonarr"),
     ],
 )
@@ -1254,6 +1257,7 @@ async def test_an_address_written_with_dashes_or_0x_is_masked_in_a_name_and_an_u
         ("Tunnel 2001-db8--5", "Tunnel [REDACTED]"),
         ("Renewed 2026-12-22 for app-1-2-3", "Renewed 2026-12-22 for app-1-2-3"),
         ("Home 192-0\u200b-2-5", "Home [REDACTED]"),
+        ("Old --ffff-c000-205.sslip.io", "Old [REDACTED].sslip.io"),
         ("Cafe " + "-" * 40 + " Zone", "Cafe " + "-" * 40 + " Zone"),
     ],
 )
@@ -1282,6 +1286,44 @@ def test_a_long_name_costs_time_in_proportion_to_its_length(unit: str) -> None:
         return time.perf_counter() - start
 
     assert cost(100_000) < 1.0
+
+
+async def test_a_name_no_person_gave_is_not_shown_and_nothing_of_it_is_declared(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Each address of a name that is read is declared, and each costs time in every text.
+    declared: list[masker.Literal] = []
+    real = npm._declare
+
+    def spy(found: set[masker.Literal]) -> masker.Declared:
+        declared.extend(lit for lit in found if lit.category is masker.Category.ADDRESS)
+        return real(found)
+
+    monkeypatch.setattr(npm, "_declare", spy)
+    long = " ".join(f"192-0-2-{i}" for i in range(1, 200))
+    just = "n" * npm.MAX_NAME
+    assert len(long) > npm.MAX_NAME
+    output, _ = await call(
+        NPM,
+        "npm_proxy_hosts",
+        answers(**{HOSTS: [host(1, [long, just], forward_host="app")]}),
+        credentials=CREDENTIALS,
+    )
+    [shown] = output.model_dump(mode="json")["hosts"]
+    assert len(shown["domain_names"]) == 1
+    certs = [{"id": 1, "nice_name": long, "domain_names": [long], "expires_on": ENDS}]
+    output, _ = await call(
+        NPM, "npm_certificates", answers(**{CERTS: certs}), credentials=CREDENTIALS
+    )
+    [cert] = output.model_dump(mode="json")["certificates"]
+    assert (cert["nice_name"], cert["domain_names"]) == (None, [])
+    lists = [{"id": 1, "name": long, "items": [], "clients": []}]
+    output, _ = await call(
+        NPM, "npm_access_lists", answers(**{LISTS: lists}), credentials=CREDENTIALS
+    )
+    [entry] = output.model_dump(mode="json")["access_lists"]
+    assert entry["name"] is None
+    assert declared == []
 
 
 def test_the_dashed_forms_are_declared_as_addresses_for_the_setting() -> None:
