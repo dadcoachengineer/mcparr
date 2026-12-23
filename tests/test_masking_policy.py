@@ -372,13 +372,16 @@ def test_every_shipped_kind_declares_values_and_no_credential() -> None:
     for name, kind in KINDS.items():
         assert V.CREDENTIAL not in kind.values, name
     assert {name for name, kind in capabilities(KINDS).items() if kind.on_masker} == {
-        "kuma",
-        "qbittorrent",
-    }
+        "kuma", "qbittorrent", "npm",  # they declare to the masker
+        "sonarr", "radarr", "prowlarr", "bazarr", "recyclarr",  # moved: step 3, PR 4
+        "plex", "tautulli", "seerr", "maintainerr", "kometa",
+        "readmeabook", "calibreweb", "openaudible", "qbitmanage",
+    }  # fmt: skip
     assert {name for name, kind in KINDS.items() if not kind.values} == {
         "flaresolverr",
         "mousehole",
         "shelfmark",
+        "threadfin",  # no free text: its answers are numbers and fixed words
     }
 
 
@@ -426,7 +429,7 @@ DOC_NAMES = {
     "Kometa": "kometa", "Recyclarr": "recyclarr", "OpenAudible": "openaudible",
     "qBit Manage": "qbitmanage", "Maintainerr": "maintainerr", "Uptime Kuma": "kuma",
     "ReadMeABook": "readmeabook", "FlareSolverr": "flaresolverr", "MouseHole": "mousehole",
-    "Shelfmark": "shelfmark",
+    "Shelfmark": "shelfmark", "Nginx Proxy Manager": "npm", "Threadfin": "threadfin",
 }  # fmt: skip
 
 
@@ -461,7 +464,8 @@ def test_defaults_are_the_descriptive_kinds_a_service_has() -> None:
     policy = resolve(None, caps).policy
     assert policy.shown_for("qbittorrent") == {V.TRACKER_NAME}
     assert policy.shown_for("kuma") == frozenset()
-    assert policy.shown_for("plex") == frozenset()  # not on the shared masker
+    assert policy.shown_for("plex") == {V.DISPLAY_NAME}  # moved to the shared masker (step 3)
+    assert policy.shown_for("tdarr") == frozenset()  # not on the shared masker yet
     assert {V.FILE_PATH, V.TRACKER_NAME, V.DISPLAY_NAME} == DEFAULT_SHOWN
 
 

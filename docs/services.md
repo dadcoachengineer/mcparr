@@ -94,12 +94,14 @@ and `display_name` are shown, and a credential is never shown. The rule for a ki
 | Docker | `file_path` | a mount's destination field; container logs, by shape |
 | Kometa, Recyclarr | `file_path` | log lines, by shape |
 | OpenAudible | `file_path` | status and log text, by shape |
-| qBit Manage, Maintainerr, Uptime Kuma, ReadMeABook | none | titles and names only; no field is a path, a name or a tracker |
-| FlareSolverr, MouseHole, Shelfmark | no kinds at all | no free text |
+| qBit Manage, Maintainerr, Uptime Kuma, ReadMeABook, Nginx Proxy Manager | none | titles and names only; no field is a path, a name or a tracker |
+| FlareSolverr, MouseHole, Shelfmark, Threadfin | no kinds at all | no free text |
 
-Only Uptime Kuma and qBittorrent are on the shared masker so far, so only they take a setting.
-The others mask every kind as they always did, and an entry for them in `config.yaml` is ignored
-(a line in the application log says so) until they move.
+Only the services on the shared masker take a setting: Uptime Kuma, qBittorrent, Nginx Proxy
+Manager and the 14 that moved in step 3 (Sonarr, Radarr, Prowlarr, Bazarr, Recyclarr, Plex,
+Tautulli, Seerr, Maintainerr, Kometa, ReadMeABook, Calibre-Web, OpenAudible, qBit Manage). The
+others (Tdarr, Docker, autobrr) mask every kind as they always did, and an entry for them in
+`config.yaml` is ignored (a line in the application log says so) until they move.
 
 ## How a tool answers
 
