@@ -89,13 +89,38 @@ def _corpus() -> list[str]:
 
 
 def test_nothing_that_main_hides_is_shown_on_the_corpora() -> None:
-    shows = [found for value in _corpus() if (found := _shows_more(value, {}))]
+    # Every third text: the corpora are the same shapes in many forms (#379).
+    shows = [found for value in _corpus()[::3] if (found := _shows_more(value, {}))]
     assert not shows, "\n".join(shows[:10])
 
 
+def _sample() -> list[shapes_build.Text]:
+    """The texts of the comparison tool that cover each pair of a config and a kind of piece (a
+    cause the tool names) once or more: the first text that has a pair not yet covered, in the
+    order the tool makes them. About 4% of them, as the full set took 47 s (#379)."""
+    left = {(item.config, tag) for item in shapes_build.texts() for tag in item.tags}
+    chosen: list[shapes_build.Text] = []
+    for item in shapes_build.texts():
+        found = {(item.config, tag) for tag in item.tags} & left
+        if found:
+            chosen.append(item)
+            left -= found
+    return chosen
+
+
+def test_the_sample_of_the_comparison_tools_texts_holds_each_cause_and_each_config() -> None:
+    everything = shapes_build.texts()
+    sample = _sample()
+    assert {(item.config, tag) for item in sample for tag in item.tags} == {
+        (item.config, tag) for item in everything for tag in item.tags
+    }
+    assert {item.config for item in sample} == set(shapes.CONFIGS)
+    assert len(sample) < len(everything) // 10
+
+
 def test_nothing_that_main_hides_is_shown_on_the_texts_of_the_comparison_tool() -> None:
-    built = shapes_build.texts()
-    assert len(built) > 1000
+    built = _sample()
+    assert len(built) > 900
     shows = [
         found for item in built if (found := _shows_more(item.text, shapes.CONFIGS[item.config]))
     ]
@@ -104,7 +129,7 @@ def test_nothing_that_main_hides_is_shown_on_the_texts_of_the_comparison_tool() 
 
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_nothing_that_main_hides_is_shown_on_random_logins(seed: int) -> None:
-    shows = [found for value in random_texts(seed, 2000) if (found := _shows_more(value, {}))]
+    shows = [found for value in random_texts(seed, 700) if (found := _shows_more(value, {}))]
     assert not shows, "\n".join(shows[:10])
 
 

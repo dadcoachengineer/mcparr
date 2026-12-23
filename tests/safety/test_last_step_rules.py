@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import pytest
 
+from mcparr.kinds import autobrr
 from mcparr.safety import redact as redactor
-from mcparr.safety.redact import TRUNCATED, redact
+from mcparr.safety.redact import TRUNCATED, HeldSecrets, holding, redact
 
 R = "[REDACTED]"
 E = "[REDACTED-EMAIL]"
@@ -160,6 +161,14 @@ def test_a_kind_that_reads_the_marks_is_given_the_text_before_the_step() -> None
         ("ab:hun$ter@[[REDACTED-IP]]:5432", f"ab:{E}:5432"),
         ("ab:hun$ter@my-[REDACTED]/path", f"ab:{E}/path"),
         ("ab:hun$ter@my-[REDACTED-IP]", f"ab:{E}"),
+        # So is one that a marker is a part of: a held value in the password.
+        ("ab:[REDACTED]!@[REDACTED-IP]", f"ab:{E}"),
+        ("ab:x[REDACTED]_X!@[REDACTED]", f"ab:{E}"),
+        ("ab:[REDACTED]x@[REDACTED]", "ab:[REDACTED]x@[REDACTED]"),
+        # autobrr reads the "40" of an encoded "@" as the start of the host's name.
+        ("ab:hun$ter!%[REDACTED-HOST]", f"ab:{E}"),
+        ("disk 90%[REDACTED-HOST]", "disk 90%[REDACTED-HOST]"),
+        ("ab:90%[REDACTED-HOST]", "ab:90%[REDACTED-HOST]"),
         # Letters, digits and dots only: an email's local part, as the passes give it.
         ("ab:hunter2x@[REDACTED]", "ab:hunter2x@[REDACTED]"),
         ("cc:bob.smith@[REDACTED]", "cc:bob.smith@[REDACTED]"),
@@ -170,3 +179,65 @@ def test_a_kind_that_reads_the_marks_is_given_the_text_before_the_step() -> None
 )
 def test_a_password_before_a_marker_for_the_host(value: str, now: str) -> None:
     assert redactor._last_step(value) == now
+
+
+@pytest.mark.parametrize("at", ["@", "%40"])
+@pytest.mark.parametrize("host", ["192.0.2.7", "2001:db8::1", "db.example.com", "localhost"])
+@pytest.mark.parametrize("password", ["{}!", "!{}", "a!{}_X!", "{}x!y"])
+def test_a_password_that_a_held_value_is_a_part_of_is_masked_whole(
+    password: str, host: str, at: str
+) -> None:
+    value = "user:" + password.format("m07Gq") + at + host
+    with holding(HeldSecrets(["m07Gq"])):
+        outputs = [redact(value), *autobrr._errors("error", [value])]
+    for output in outputs:
+        assert "!" not in output
+        assert "X" not in output
+        assert "user:[REDACTED-EMAIL]" in output
+
+
+@pytest.mark.parametrize(
+    ("value", "now"),
+    [
+        # A password that ends in a mark an email's local part can hold is read as one (or not at
+        # all) by the passes before the step; one that ends in another mark is masked.
+        ("jsmith::1347%40db.example.com x", "jsmith::1347%40db.example.com x"),
+        ("jsmith::134!%40db.example.com x", f"jsmith::{E} x"),
+        ("jsmith:13!47%40db.example.com x", f"jsmith:{E} x"),
+    ],
+)
+def test_a_password_before_a_dotted_host_ends_in_a_mark_an_address_cannot_hold(
+    value: str, now: str
+) -> None:
+    assert redact(value) == now
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "main.py:42:TODO/bob@example.com",
+        "lib/x.rs:10:5:note/alice@example.com",
+        "app.js:3:7:fix!bob@example.com",
+        "a/b/c.go:1234:5:wip!/carol@example.com: declared and not used",
+        "pkg/mod.ts:7:3:#hack$bob@example.com",
+        "README.md:5:ping/dev@example.com",
+        "tests/test_a.py:88:TODO(bob)/bob@example.com",
+        "config.yaml:12:contact/alice@example.com",
+        "src/app.c:120:15: error: undeclared identifier (reported by bob@example.com)",
+        "src/main.py:42:TODO/bob@localhost",
+        "big.log:123456:wip!bob@example.com",
+    ],
+)
+def test_text_after_a_file_name_and_a_line_number_is_not_a_password(line: str) -> None:
+    # Compilers, linters, stack traces and grep write ``file:line:`` before the text: it is
+    # given as the passes give it, with nothing before the address taken into the marker.
+    with redactor.unstepped():
+        main = redact(line)
+    assert redact(line) == main
+    assert "TODO/" in redact("main.py:42:TODO/bob@example.com")
+
+
+def test_a_login_still_starts_after_digits_that_no_line_number_ends() -> None:
+    # Seven digits are not a line number, and a name with digits is not a file.
+    assert redact("a.c:1234567:wip!bob@example.com") == f"a.c:1234567:{E}"
+    assert redact("jsmith:1347!x@db.example.com") == f"jsmith:{E}"

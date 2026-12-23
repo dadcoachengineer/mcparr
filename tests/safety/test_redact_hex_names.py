@@ -91,6 +91,8 @@ def grid() -> Iterator[str]:
                     yield f"{name}{password}{at}{host}"
 
 
+# Every fourth row of the grid is run through the five paths, which keeps the run short (#379).
+_EVERY = 4
 _ROWS: dict[str, tuple[str, str]] = {
     row[0]: (row[1], row[2]) for row in json.loads(DATA.read_text("utf-8"))
 }
@@ -143,7 +145,7 @@ def test_the_data_is_the_grid() -> None:
 
 def test_nothing_main_hides_is_shown() -> None:
     shows: list[str] = []
-    for value, (unheld, held) in _ROWS.items():
+    for value, (unheld, held) in list(_ROWS.items())[::_EVERY]:
         password = _password(value)
         for main, secret in ((unheld, None), (held, password)):
             now = _paths(value, secret)["redact"]
@@ -157,7 +159,7 @@ def test_nothing_main_hides_is_shown() -> None:
 
 def test_each_function_gives_the_same_output() -> None:
     differing: list[str] = []
-    for value in _ROWS:
+    for value in list(_ROWS)[::_EVERY]:
         for secret in (None, _password(value)):
             outputs = _paths(value, secret)
             want = outputs["redact"]

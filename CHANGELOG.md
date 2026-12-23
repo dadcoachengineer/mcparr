@@ -10,22 +10,26 @@ heading to the next, as the notes of that version's GitHub Release.
   `user:hunter2x@localhost` and `app:hunter2x@postgres:5432` (how Docker names a service) showed
   it whole, and `password=a&b` and `?token=fake&pass0000&page=2` showed what follows the `&`.
   Now each is `[REDACTED]` or `[REDACTED-EMAIL]`: the name before the colon and a port stay.
-  This is one last step over the output of the passes that ran before it. It only replaces text
-  by a marker, or widens a marker, so it shows no character that those passes hide.
+  This is one last step over the answer of the passes that ran before it, every pick among their
+  outputs included. It only replaces text by a marker, or widens a marker, so it shows no
+  character that those passes hide, and a text that they mask whole is still masked whole. A
+  text cut to a length limit can reach a little further, as what is hidden takes less room.
   - A secret's value ends only where a next parameter starts (a name and `=`, as in `&page=2`),
     at an HTML reference such as `&amp;`, or at the marks that ended it before. A harmless ending
     with no `=` (`&flag`) is hidden with the value. A password that holds `&`, letters and `=`
     in a row (`a&b=c`) can't be told from a next parameter, and is masked as far as the `&`.
   - A password may hold any mark except white space, quotes, a backtick, `@` and these:
     `: , ; & = | < > ( ) [ ] { }`. It does not start with `/` or `\`, or with hex digits and
-    dots and then `/`. A package URL (`pkg:npm/foo@1.0.0`), an image reference
+    dots and then `/`, or after a line number (`main.py:42:TODO/bob@example.com` keeps
+    `TODO/`). A package URL (`pkg:npm/foo@1.0.0`), an image reference
     (`@sha256:0123`) and `word:word@word` with no port read as before. The host is a name with a
     dot, an IPv4 or IPv6 address, `localhost`, or one word with a letter in it and a port of 1
     to 5 digits (`user:hunter2x@nas`, with no port, still shows).
   - A `[REDACTED]` or `[REDACTED-EMAIL]` that stands in the input is read as one the passes
     wrote, so a login or a value before it may be hidden with it.
-  - Cost, measured on 256 KB: 1.02 times the time of the passes before it for log text, 1.14 times
-    for text dense with `&` and `@`, and linear in the length.
+  - Cost, beside the redactor without the step: the same for plain text, 1.1 to 1.5 times for text
+    dense with `&` and `@`, and linear in the length. A call that holds a value with `&`, a quote
+    or the like makes an answer that the step changes once more: 1.2 to 1.5 times the time.
   ([#357](https://github.com/dadcoachengineer/mcparr/issues/357),
   [#364](https://github.com/dadcoachengineer/mcparr/issues/364)).
 - **Four rare forms of a credential are masked:** a password named in a sentence

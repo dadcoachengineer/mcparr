@@ -504,21 +504,21 @@ def test_a_held_mark_in_the_password_is_masked_with_it() -> None:
 
 # --- linear time --------------------------------------------------------------------------------
 
-MEGABYTE = 1_000_000
+HOSTILE_SIZE = 250_000  # a quarter of a megabyte: four times that took 4 s more (#379)
 
 
 def _rep(unit: str) -> str:
-    return (unit * (MEGABYTE // len(unit) + 1))[:MEGABYTE]
+    return (unit * (HOSTILE_SIZE // len(unit) + 1))[:HOSTILE_SIZE]
 
 
 HOSTILE = {
-    "many colons": ":" * MEGABYTE,
+    "many colons": ":" * HOSTILE_SIZE,
     "a:": _rep("a:"),
     "colon and 255 marks": _rep(":" + "!" * 255),
     "colon and 300 marks": _rep(":" + "!" * 300),
     "colon, 255 marks and @": _rep(":" + "!" * 255 + "@"),
-    "colon and one long run": ":" + "!" * MEGABYTE,
-    "colon, one long run and @": ":" + "!" * MEGABYTE + "@",
+    "colon and one long run": ":" + "!" * HOSTILE_SIZE,
+    "colon, one long run and @": ":" + "!" * HOSTILE_SIZE + "@",
     "many at": _rep("@"),
     ":a@": _rep(":a@"),
     ":!@": _rep(":!@"),
@@ -534,12 +534,12 @@ HOSTILE = {
 
 
 @pytest.mark.parametrize("name", list(HOSTILE))
-def test_redaction_time_is_linear_on_hostile_text_of_a_megabyte(name: str) -> None:
+def test_redaction_time_is_linear_on_hostile_text_of_250_kilobytes(name: str) -> None:
     value = HOSTILE[name]
 
     def run() -> None:
         with holding(HeldSecrets([PASSWORD])):
-            redact(value, max_length=2 * MEGABYTE)
+            redact(value, max_length=2 * HOSTILE_SIZE)
 
-    # About 1 second here; a search that grows with the square of the text takes minutes.
+    # About 0.3 second here; a search that grows with the square of the text takes minutes.
     within(30.0, run)

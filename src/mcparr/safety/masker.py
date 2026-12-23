@@ -99,6 +99,7 @@ from mcparr.safety.redact import (
     redact,
     redact_as_before,
     redact_strict_outputs,
+    with_last_step,
     written_forms,
 )
 
@@ -1065,6 +1066,11 @@ def mask(value: str, declared: Declared, *, shown: frozenset[Category] = frozens
     be masked. Where the redactor would hide more of a text than that, the more is masked too (see
     :func:`_as_much_as_redact`). Each held user name it finds is noted (see
     :meth:`HeldSecrets.note_values`), as the redactor notes it, unless the whole text is masked."""
+    return with_last_step(lambda: _masked(value, declared, shown))
+
+
+def _masked(value: str, declared: Declared, shown: frozenset[Category]) -> str | None:
+    """:func:`mask` without the last step, which :func:`mask` puts over this answer (#379)."""
     line = one_line(value)
     held = current_held()
     masker = declared.masker(shown, held)
