@@ -17,7 +17,7 @@ from mcparr.kinds.common import message, text, unfenced
 from mcparr.safety import rare_forms
 from mcparr.safety import redact as redactor
 from mcparr.safety.masker import Declared, mask
-from mcparr.safety.redact import redact
+from mcparr.safety.redact import HeldSecrets, holding, redact
 
 R = "[REDACTED]"
 E = "[REDACTED-EMAIL]"
@@ -71,7 +71,15 @@ DATA = Path(__file__).parent / "data"
         ("password is C:\\Users\\Hunter2!x", "password is C:\\Users\\Hunter2!x"),
         ("password is Show-Name-S01E02-GRP", "password is Show-Name-S01E02-GRP"),
         ("password is Movie-2021-Remux-GRP", "password is Movie-2021-Remux-GRP"),
-        # A marker in the word (a held value a pass found in it) is one character of it.
+        ("password is Sonarr-Backup_v4.zip", "password is Sonarr-Backup_v4.zip"),
+        ("password has been changed to Hunter2!xyz9", f"password has been changed to {R}"),
+        ("password was reset to Hunter2!xyz9", f"password was reset to {R}"),
+        ("password updated to: Hunter2!xyz9", f"password updated to: {R}"),
+        ("password was changed to protect it", "password was changed to protect it"),
+        # A marker in the word (a held value a pass found in it) is one character of it, and
+        # long enough for the whole: the rest goes, however short.
+        ("password is [REDACTED]!tail9", f"password is {R}"),
+        ("password is [REDACTED]!", "password is [REDACTED]!"),
         ("password is Tr0ub4dor[REDACTED]", f"password is {R}"),
         ("password is Hu[REDACTED]2!xyz9.", f"password is {R}."),
         ("password is Required[REDACTED]", "password is Required[REDACTED]"),
@@ -160,6 +168,11 @@ def test_an_access_key_id_is_a_word_of_its_own(value: str, now: str) -> None:
         ("http://u:Pass1234%2540example.com/x", f"http://u:{E}/x"),
         ("http://u:Pa$$w0rd%2540198.51.100.7:8080/x", f"http://u:{E}:8080/x"),
         ("http://u:Pa$$w0rd%2540[2001:db8::1]/x", f"http://u:{E}/x"),
+        # An IPv6 host with no brackets: the passes find an address in some of these, not in others.
+        ("user:hunter2x%25402001:db8::1", f"user:{E}"),
+        ("user:hunter2x%2540fe80::1 tail", f"user:{E} tail"),
+        ("user:hunter2x%2540::1", f"user:{E}"),
+        ("user:hunter2x%2540::ffff:192.0.2.7", f"user:{E}"),
         ("http://u:Pa$$w0rd%2540localhost/x", f"http://u:{E}/x"),
         ("http://u:Pa$$w0rd%2540db:5432/x", f"http://u:{E}:5432/x"),
         ("http://u:p%2540ss%2540example.com/x", f"http://u:{E}/x"),
@@ -183,17 +196,26 @@ def test_a_login_with_an_at_encoded_twice(value: str, now: str) -> None:
 @pytest.mark.parametrize(
     ("value", "now"),
     [
-        ("QBT_SID_8080=abc123def&user=x", f"{R}&user=x"),
-        ("qbt_sid_8080=abc123def&user=x", f"{R}&user=x"),
-        ("QBT_SID_8080: abc123def&x=1", f"{R}&x=1"),
-        ("QBT_SID_8080%3Dabc123def&x=1", f"{R}&x=1"),
-        ("a=1&QBT_SID_8080=abc123def&user=x", f"a=1&{R}&user=x"),
+        # All that is glued to it goes, however the "&" is written.
+        ("QBT_SID_8080=abc123def&user=x tail", f"{R} tail"),
+        ("qbt_sid_8080=abc123def&user=x", R),
+        ("QBT_SID_8080: abc123def&x=1", R),
+        ("QBT_SID_8080%3Dabc123def&x=1", R),
+        ("a=1&QBT_SID_8080=abc123def&user=x", f"a=1&{R}"),
         ("QBT_SID_8080=abc123def; x=1&y=2", f"{R}; x=1&y=2"),
-        # No next parameter, or no value, or not a cookie's name.
-        ("QBT_SID_8080=abc123def&", "QBT_SID_8080=abc123def&"),
-        ("QBT_SID_8080=abc123def&&x=1", "QBT_SID_8080=abc123def&&x=1"),
-        ("QBT_SID_8080=abc123def&x", "QBT_SID_8080=abc123def&x"),
-        ("QBT_SID_8080=abc123def&amp;x=1", "QBT_SID_8080=abc123def&amp;x=1"),
+        ("QBT_SID_8080=abc123def&", R),
+        ("QBT_SID_8080=abc123def&&x=1", R),
+        ("QBT_SID_8080=abc123def&x", R),
+        ("QBT_SID_8080=abc123def&amp;x=1 tail", f"{R} tail"),
+        ("QBT_SID_8080=abc123def&#38;x=1&amp;y=2; z=3", f"{R}; z=3"),
+        ("QBT_SID_8080=abc123def%26x=1", R),
+        ('QBT_SID_8080="abc123def"&x=1', R),
+        ("'QBT_SID_8080=abc123def&x=1' failed", f"'{R}' failed"),
+        ('{"c":"QBT_SID_8080=abc123def&x=1","d":2}', f'{{"c":"{R}","d":2}}'),
+        ("(QBT_SID_8080=abc123def&x=1).", f"({R})."),
+        ("QBT_SID_8080=abc123def&amp;QBT_SID_8081=ab12&amp;y=2 tail", f"{R} tail"),
+        ("QBT_SID_8080=abc123def&x=1,QBT_SID_8081=ab12&y=2", f"{R},{R}"),
+        # Not a cookie's name, or no value.
         ("QBT_SID_8080=&user=x", "QBT_SID_8080=&user=x"),
         ("QBT_SID_8080&user=x", "QBT_SID_8080&user=x"),
         ("xQBT_SID_8080=abc123def&user=x", "xQBT_SID_8080=abc123def&user=x"),
@@ -201,7 +223,7 @@ def test_a_login_with_an_at_encoded_twice(value: str, now: str) -> None:
         ("QBT_SID_808080=abc123def&user=x", "QBT_SID_808080=abc123def&user=x"),
     ],
 )
-def test_a_qbittorrent_cookie_that_a_next_parameter_follows(value: str, now: str) -> None:
+def test_a_qbittorrent_cookie_with_an_ampersand_after_it(value: str, now: str) -> None:
     assert redact(value) == now
 
 
@@ -249,6 +271,15 @@ def test_the_rules_hold_on_every_path() -> None:
             assert secret not in output
 
 
+@pytest.mark.parametrize("tail", ["&user=x", "&ref=Zx9Qw3Er", '"&a=b', "&amp;a=b"])
+def test_a_held_value_beside_a_cookie_shows_no_more_than_with_none_held(tail: str) -> None:
+    value = f"hunter2x QBT_SID_8080=abc123def{tail}"
+    declared = Declared(())
+    with holding(HeldSecrets(("hunter2x",))):
+        assert unfenced(text("s", "f", value, declared=declared)) == f"{R} {R}"
+        assert redact(value) == f"{R} {R}"
+
+
 def test_the_markers_of_the_module_are_the_redactors() -> None:
     assert rare_forms._MARKER == redactor.REDACTED
     assert rare_forms._LOGIN_MARKER == redactor.REDACTED_EMAIL
@@ -291,6 +322,13 @@ def test_harmless_text_that_the_rules_cannot_tell_from_a_credential(value: str, 
         ":a%2540b.c" * 20_000,
         "QBT_SID_1=a" + "&b=c" * 50_000,
         ("QBT_SID_1=a&" * 50_000),
+        ("QBT_SID_1=a&amp;" * 40_000),
+        "QBT_SID_1=a&" + "]" * 400_000,
+        "QBT_SID_1=a&" + "&amp;" * 80_000,
+        ":a1%2540" * 50_000,
+        ":a1%2540" + "1:" * 200_000,
+        ":a1%[REDACTED-IP]" * 20_000,
+        "password was changed to " * 20_000,
     ],
 )
 def test_the_time_stays_linear(value: str) -> None:
