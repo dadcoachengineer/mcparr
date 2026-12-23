@@ -788,7 +788,7 @@ def test_a_hand_edited_file_source_in_the_data_directory_stops_the_load(
     tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str], enabled: bool
 ) -> None:
     load(tmp_path, kinds, tools, {})
-    source = {"file": str(tmp_path / "x" / ".." / CREDENTIAL_FILE)}
+    source: dict[str, object] = {"file": str(tmp_path / "x" / ".." / CREDENTIAL_FILE)}
     write_config(tmp_path, [arr("a", "http://192.0.2.10:8989", source, enabled=enabled)])
     with pytest.raises(CredentialError, match="own data directory"):
         load_runtime(tmp_path, kinds=kinds, tools=tools, env={})
