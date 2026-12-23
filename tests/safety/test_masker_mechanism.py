@@ -640,3 +640,20 @@ def test_a_call_that_finds_its_masker_does_not_wait_for_the_lock() -> None:
         thread.join(timeout=5)
         assert not thread.is_alive()
     assert got == [built]
+
+
+@pytest.mark.parametrize(
+    ("value", "now"),
+    [
+        ("apikey=q&&#104;unter2x(fake\u00adKey0000 end)", "apikey=[REDACTED] end)"),
+        ("x password=a&&#104;&#117;nter2x(fake\u00adKey0000)) y", "x password=[REDACTED] y"),
+    ],
+)
+def test_every_pick_is_made_without_the_last_step_with_a_length_limit_too(
+    value: str, now: str
+) -> None:
+    # Made with the step, a pick among the outputs is another one, and the text it gives differs
+    # from the one without a limit (#379).
+    with holding(HeldSecrets(["hunter2x", "fakeKey0000"])):
+        assert mask_text(value) == now
+        assert mask_text(value, max_length=1_000) == now

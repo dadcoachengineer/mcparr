@@ -53,8 +53,15 @@ The Instances page edits `config.yaml` and the credential file for you.
   doesn't do it for you. Test still sends the credential to an unconfirmed address, and confirms
   nothing.
   What this gives up: someone at a browser that's signed in, or who has taken its session, can
-  point a stored credential at another server. The session, the CSRF check and the limits on
-  sign-in attempts are what stop that, so keep MCParr behind a login you trust.
+  point a stored credential at another server. They can also name an environment variable or a file
+  as a credential's source and send its value to an address of their choice, by Test or by saving an
+  instance, make a new MCP token, add a log destination, and change the allowlists, the trusted
+  proxies and the address the server listens on. A file source may not read one of MCParr's own
+  files (`credentials.json`, the database, `config.yaml`, the setup token and their backups and
+  temporary files): the form and a hand-edited `config.yaml` are both refused, with a sentence that
+  says so. A key file you keep in the data directory is still read. A session ends after a day idle or
+  seven days, and signing out ends it. Serve the page over HTTPS, and keep MCParr behind a login you
+  trust: the Origin and CSRF checks and the limits on sign-in attempts do the rest.
 - **A rejected login is not sent again** (qBittorrent bans an address after repeated failed
   logins). If Test says a login with this credential was rejected, fix the cause first: a wrong
   password, or a reverse proxy or a host check that refused it. Then click **Send one login again**
@@ -129,7 +136,8 @@ it as it is.
 
 **General** edits the `server` section of `config.yaml`, makes the HTTP transport's bearer token,
 and changes the administrator's login. Only changing the username or the password asks for your
-password again. Every other change applies when you save it.
+password again. Every other change applies when you save it, except replacing a bearer token that
+is already set: that asks once more in place, with no password, since it disconnects every client.
 
 - The bind address, port and URL base apply at the next restart. New retention periods apply at the
   next hourly prune. Everything else applies at once.
