@@ -19,7 +19,7 @@ from contextlib import nullcontext
 
 import pytest
 
-from mcparr.kinds import autobrr, common
+from mcparr.kinds import autobrr, common, tdarr
 from mcparr.safety import redact as redactor
 from mcparr.safety.redact import HeldSecrets, holding
 from safety import oracle_kinds
@@ -122,6 +122,29 @@ def test_the_step_is_put_over_the_answer_as_it_stands_where_a_cut_would_reach_fu
     assert now.endswith("…[truncated]<</>>")
 
 
+@pytest.mark.parametrize("held", [[], ["abc"], ["Hunter2Hunter2!"]])
+@pytest.mark.parametrize(
+    "secret", ["password=ab&cdef", "?token=Zk3&cdef&page=2", "user:p!cdef/x@192.0.2.1"]
+)
+def test_a_text_that_a_cut_shortens_has_the_step_whatever_is_held(
+    secret: str, held: list[str]
+) -> None:
+    """The finding of the fifth review of #379: the step over a fenced answer reads the text as it
+    was before the fence escaped it, and an answer that is no text has it over each text in it."""
+    value = f"error: {secret} <b> & " + "word " * 40
+    long = f"{value}{'word ' * 140}Hunter2Hunter2%21 end"
+    secrets = HeldSecrets(held)
+    with holding(secrets):
+        # A stored name is redacted when it is shown: only held values are taken out before.
+        functions = oracle_kinds.functions(long, secrets)
+        found = [call() for name, call in functions.items() if name != "tdarr.stored_name"]
+        report = {"text": f"{value}\n{long}\nerror: {long}"}
+        job = tdarr.ReportName(name="n", kind="transcode", job_id="1", started=None)
+        found.append(repr(tdarr._bounded_job_report(job, report, 5, [100_000])))
+    for output in found:
+        assert "cdef" not in output
+
+
 _WHOLE = {
     "redact": "[REDACTED]",
     "common.text": "<<untrusted:s.f>>[REDACTED]<</>>",
@@ -222,3 +245,18 @@ def test_the_older_error_autobrr_gives_where_the_new_one_shows_more_has_the_step
 ) -> None:
     # The older error is the answer here, and the step is over it as over the other.
     assert autobrr._errors("error", [value]) == [now]
+
+
+@pytest.mark.parametrize(
+    ("answer", "now"),
+    [
+        # In a fence: read as it was before the fence, the notice of a cut kept, then escaped.
+        ("password=[REDACTED]&amp;cd…[truncated]", "password=[REDACTED]…[truncated]"),
+        ("password=[REDACTED]&amp;amp;x &lt;b&gt;", "password=[REDACTED]&amp;amp;x &lt;b&gt;"),
+        ("a &amp;lt; b user:p!x@localhost", "a &amp;lt; b user:[REDACTED-EMAIL]"),
+        ("nothing to hide &amp; no cut", "nothing to hide &amp; no cut"),
+    ],
+)
+def test_the_step_over_a_fenced_answer(answer: str, now: str) -> None:
+    fenced = "<<untrusted:s.f>>{}<</>>"
+    assert redactor._step_over(fenced.format(answer)) == fenced.format(now)

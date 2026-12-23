@@ -74,8 +74,11 @@ from contextvars import ContextVar
 from typing import Final, cast
 from urllib.parse import quote, quote_plus
 
+from pydantic import BaseModel
+
 from mcparr.safety.fence import (
     MARKUP_ESCAPES,
+    TRUNCATION_MARKER,
     clean_text,
     strip_invisible,
     strip_invisible_map,
@@ -1727,13 +1730,37 @@ def last_step(text: str) -> str:
 def stepped_answer[T](answer: T, again: Callable[[], T], shows: Callable[[T, T], bool]) -> T:
     """``again()``, which makes ``answer`` once more with the last step in it: or, where that
     shows a character or a piece that ``answer`` does not (``shows``), the step over ``answer`` as
-    it stands. What the step hides takes less room, so a cut to length after it reaches text that
-    the cut of ``answer`` left out, and no pick has seen that text: it can hold what a pick would
-    have masked (#379)."""
+    it stands (see _step_over). What the step hides takes less room, so a cut to length after it
+    reaches text that the cut of ``answer`` left out, and no pick has seen that text: it can hold
+    what a pick would have masked (#379)."""
     stepped = again()
     if not shows(stepped, answer):
         return stepped
-    return cast("T", last_step(answer)) if isinstance(answer, str) else answer
+    return cast("T", _step_over(answer))
+
+
+# A fence and the text in it (see mcparr.safety.fence.fence).
+_FENCED: Final = re.compile(r"(<<untrusted:[a-z0-9_.]+>>)(.*)(<</>>)", re.DOTALL)
+
+
+def _step_over(answer: object) -> object:
+    """``answer`` with the last step over each text in it: a text by itself, the text in a fence as
+    it was before the fence escaped it (``&amp;`` there is an ``&``), with the notice of a cut kept,
+    and each text of a list, a tuple or a model."""
+    if isinstance(answer, str):
+        if (fenced := _FENCED.fullmatch(answer)) is None:
+            return last_step(answer)
+        start, inner, end = fenced.groups()
+        body = inner.removesuffix(TRUNCATION_MARKER)
+        text = body.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+        return start + last_step(text).translate(MARKUP_ESCAPES) + inner[len(body) :] + end
+    if isinstance(answer, list):
+        return [_step_over(each) for each in answer]
+    if isinstance(answer, tuple):
+        return tuple(_step_over(each) for each in answer)
+    if isinstance(answer, BaseModel):
+        return answer.model_copy(update={name: _step_over(each) for name, each in answer})
+    return answer
 
 
 def with_last_step(make: Callable[[], str | None]) -> str | None:

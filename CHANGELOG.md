@@ -28,7 +28,7 @@ heading to the next, as the notes of that version's GitHub Release.
     to 5 digits (`user:hunter2x@nas`, with no port, still shows).
   - A marker such as `[REDACTED]` that stands in the input is read as one the passes wrote, so a
     login or a value before it may be hidden with it.
-  - Cost, beside the redactor without the step: the same for plain text, 1.1 to 1.5 times for text
+  - Cost, beside the redactor without the step: the same for plain text, 1.1 to 1.6 times for text
     dense with `&` and `@`, and linear in the length. A call that holds a value with `&`, a quote
     or the like makes each answer that the step changes once more. For 1,500 texts that is 1.1
     times the time for log lines, and 2.7 times where every text holds a login to hide.
