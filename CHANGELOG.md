@@ -15,7 +15,10 @@ heading to the next, as the notes of that version's GitHub Release.
   text is found by its shape and masked whole, spaces in its names included (an absolute, drive,
   UNC or home path, a file URL, a quoted or percent-encoded path); an address in a field an app
   fills from a fixed list (Plex's agent and guid, Tautulli's quality profile, Bazarr's time and
-  score) is now dropped unless addresses are shown.
+  score) is now dropped unless addresses are shown. An entry in `masking` that can't be read masks
+  the kind (or is ignored) and is one line in the application log. An older MCParr refuses a
+  `config.yaml` that has a `masking` section (it does not know the key), so take the section out
+  before going back to an older release.
 - **Masked addresses, host names, emails and user names have numbers over HTTP:** for a service on
   the shared masker, `[REDACTED-IP-1]` in one result and in another is the same address, and
   `[REDACTED-IP-2]` another, so an assistant can tell that two services name one machine without
@@ -30,13 +33,6 @@ heading to the next, as the notes of that version's GitHub Release.
   and the table refuses `UPDATE` and `DELETE`. It holds at most 50,000 rows: past that, the
   oldest rows are deleted as the newest are added, so the newest change is always recorded
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
-- **`masking` in `config.yaml` is read, and does nothing yet:** the file may hold, per service, which
-  kinds of value its results show (`address`, `email`, `user_name`, `irc_nick`, `file_path`,
-  `tracker_name`, `display_name`; never a credential). An entry that can't be read masks the kind,
-  or is ignored, and is one line in the application log. The masker will use it in a later
-  release ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)). An older MCParr refuses
-  a `config.yaml` that has a `masking` section (it does not know the key), so take the section out
-  before going back to an older release.
 - **Plex and Tautulli say which streams are live TV:** `plex_sessions` and `tautulli_activity`
   give each stream a `live`, a count of live streams beside the count of all, and, for Tautulli,
   the channel's name and call sign as outside text. When Plex does not say, `live` is null in
