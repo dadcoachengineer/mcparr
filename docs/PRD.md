@@ -181,7 +181,8 @@ Each must be proven by a test.
   value for that service in `config.yaml` (`masking:`, written by the web interface), no user email,
   user name or IP address either. A result from a service that shows more than its defaults opens
   with `Kinds shown: ...`, and Activity records the same list; Activity, the application log and
-  the log export mask every kind always. A masked tracker or indexer name, display name or path is
+  the log export always hide credentials, addresses, email addresses and user names, whatever a
+  setting shows (the assistant wrote a call's arguments, so a path in them reads in Activity). A masked tracker or indexer name, display name or path is
   hidden in its field and wherever else the same result holds it. A tool that reads several
   services (`stack_find`, `stack_health`) follows no service's setting: it masks as the defaults
   do. Structured results are projected by allowlist. A log
@@ -267,7 +268,13 @@ Each must be proven by a test.
   **Numbered markers (#333).** In a result or an error sent over HTTP by a kind on the shared masker,
   an address, host name, email or user name reads `[REDACTED-IP-1]`, `[REDACTED-HOST-1]`,
   `[REDACTED-EMAIL-1]` or `[REDACTED-USER-1]`: one number for each value, the same in the structured
-  data, the text and every call until MCParr restarts, and no way back to the value. A credential
+  data, the text and every call until MCParr restarts. A client cannot read the value from its
+  marker. It can learn that two markers are one value, in which order values were first seen in the
+  process, and how many distinct values the process has met. It can also test a guess: a value it
+  puts in a tool argument that comes back in a masked text (a container's name for
+  `docker_container`, a title for `sonarr_item`, `radarr_item`, `calibreweb_find` or `stack_find`)
+  comes back as the number of that value, so it learns whether its guess is the value that was
+  masked. If the numbering fails, the call answers without numbers and logs one warning. A credential
   keeps `[REDACTED]`, also a user name that is held as one. At most 16 values of a kind are
   numbered in a call; a later one keeps the marker it has without numbers. Text from outside that is
   written like a numbered marker is made to read as text (its brackets become parentheses). Over

@@ -22,8 +22,9 @@ from pydantic import Field
 
 from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.rules import ArgValue, Scalar
+from mcparr.safety import marker_guard
 from mcparr.safety.fence import FENCE_CLOSE, fence, one_line
-from mcparr.safety.markers import MARKER_FORMS, mark_runs_within
+from mcparr.safety.markers import mark_runs_within
 from mcparr.safety.masker import MARKERS, Declared, mask, mask_text
 from mcparr.safety.redact import (
     REDACTED,
@@ -221,15 +222,24 @@ def text(
             masked = mask(value, declared) if declared is not None else mask_text(value)
         stepped, at, cut = last_step_at(REDACTED if masked is None else masked, max_length, MARKERS)
         read, at = read_over(service, value, declared, masked, stepped, at, max_length)
-        shown, at = mark_runs_within(
-            value, read, declared, service, at=at, limit=max_length, lines=False
+        shown, at = marker_guard.attempt(
+            "numbering a text",
+            mark_runs_within,
+            lambda: (read, at),
+            value,
+            read,
+            declared,
+            service,
+            at=at,
+            limit=max_length,
+            lines=False,
         )
         return fence(
             service,
             field,
             shown[:at],
             max_length=max(max_length, at),
-            whole=(*MARKERS, MARKER_FORMS),
+            whole=MARKERS,
             cut=cut or at < len(shown),
         )
     # Redacted as one line, as the fence shows it: a line break the fence turns into a space must
