@@ -1,7 +1,7 @@
 # ruff: noqa: E501  (the table holds texts as the apps write them, one row each)
 """Plex, Tautulli, Seerr, Maintainerr and Kometa on the shared masker (#333, step 3, PR 4).
 
-1. Realistic text is as main (``2871863``) gave it: ``masking_corpus_media`` holds 686 texts a
+1. Realistic text is as main (``2871863``) gave it: ``masking_corpus_media`` holds 734 texts a
    tool of these services passes to ``text()``, under four sets of held values and three hash
    seeds. Each text that now reads otherwise is in a table below with what it reads and why, and
    every difference hides more than main did. The kinds of difference are the ones the working
@@ -29,7 +29,7 @@ import masking_coverage
 import pytest
 from kind_harness import FAKE_KEY, call, dumped
 
-from mcparr.kinds import common, kometa, maintainerr, plex, seerr, tautulli
+from mcparr.kinds import common, kometa, maintainerr, plex, radarr, seerr, sonarr, tautulli
 from mcparr.kinds.common import text, unfenced, word
 from mcparr.safety.fence import TRUNCATION_MARKER
 from mcparr.safety.masker import MARKERS
@@ -40,6 +40,11 @@ from safety.test_masker import encoded
 SNAPSHOT = json.loads(corpus.SNAPSHOT.read_text(encoding="utf-8"))
 SEEDS = ("0", "42", "random")
 SERVICES = ("plex", "tautulli", "seerr", "maintainerr", "kometa")
+# Seerr's titles are Sonarr's and Radarr's: ``text(kind, "title", ...)`` with the library's kind.
+# Those two kinds move to the masker in the arr group's branch (#333, PR 5), which merges before
+# this one. So each test below passes whether or not that branch is in: a text of these kinds is
+# main's output while the kind is not on the masker, and the table's output once it is.
+ARR = (sonarr.KIND, radarr.KIND)
 pytestmark = pytest.mark.anyio
 
 CASE = (
@@ -278,7 +283,8 @@ USERS: Table = {
 
 TABLES: dict[str, Table] = {"nothing": NOTHING, "keys": KEYS, "short": SHORT, "users": USERS}
 # How many of the corpus's lines (an entry is one field's text) differ from main, per set.
-CHANGED = {"nothing": 1, "keys": 9, "short": 194, "users": 79}
+ARR_CHANGED = {"nothing": 0, "keys": 2, "short": 20, "users": 10}  # both kinds together
+CHANGED = {"nothing": 1, "keys": 8, "short": 184, "users": 74}
 
 
 @pytest.fixture(scope="module")
@@ -308,14 +314,19 @@ def _open(fenced: str | None) -> str:
     return match.group()
 
 
+def _on_masker(service: str) -> bool:
+    """Whether ``service``'s texts take the masker's path in this checkout."""
+    return service in common._MASKER_KINDS
+
+
 def _expected(scenario: str) -> list[str | None]:
     """Main's output for the corpus, with each difference of the table applied."""
     table = TABLES[scenario]
     found: list[str | None] = []
-    for (_, _, _, written), main in zip(
+    for (service, _, _, written), main in zip(
         SNAPSHOT["entries"], SNAPSHOT["outputs"][scenario], strict=True
     ):
-        if written in table and main is not None:
+        if written in table and main is not None and _on_masker(service):
             found.append(_open(main) + table[written][0] + "<</>>")
         else:
             found.append(main)
@@ -328,8 +339,8 @@ def test_the_snapshot_is_main_s() -> None:
     assert SNAPSHOT["scenarios"] == {
         k: [list(v[0]), list(v[1])] for k, v in corpus.SCENARIOS.items()
     }
-    assert len(SNAPSHOT["entries"]) == 686
-    assert {e[0] for e in SNAPSHOT["entries"]} == set(SERVICES)
+    assert len(SNAPSHOT["entries"]) == 734
+    assert {e[0] for e in SNAPSHOT["entries"]} == {*SERVICES, *ARR}
 
 
 def test_every_service_of_the_group_is_on_the_masker() -> None:
@@ -351,9 +362,15 @@ def test_each_row_of_the_table_is_used_and_the_changes_are_counted(
 ) -> None:
     got = seeded["0"][scenario]
     main = SNAPSHOT["outputs"][scenario]
-    changed = [e[3] for e, a, b in zip(SNAPSHOT["entries"], main, got, strict=True) if a != b]
+    rows = list(zip(SNAPSHOT["entries"], main, got, strict=True))
+    changed = [e[3] for e, a, b in rows if a != b and e[0] not in ARR]
     assert len(changed) == CHANGED[scenario]
-    assert set(changed) == set(TABLES[scenario])
+    # A title of the arr kinds differs from main only once its kind is on the masker.
+    arr = [e[3] for e, a, b in rows if a != b and e[0] in ARR]
+    assert len(arr) == (ARR_CHANGED[scenario] if all(map(_on_masker, ARR)) else 0)
+    assert set(changed) | set(arr) <= set(TABLES[scenario])
+    if all(map(_on_masker, ARR)):
+        assert set(changed) | set(arr) == set(TABLES[scenario])
 
 
 def test_the_table_lists_the_kinds_and_each_row_has_one() -> None:
@@ -361,6 +378,42 @@ def test_the_table_lists_the_kinds_and_each_row_has_one() -> None:
     rows = [row for table in TABLES.values() for row in table.values()]
     assert all(row[1] and set(row[1]) <= kinds for row in rows)
     assert {k for row in rows for k in row[1]} == kinds
+
+
+def _held_values() -> tuple[str, ...]:
+    return (*corpus.KEYS, *corpus.SHORT_PASSWORDS)
+
+
+def _is_true_of(kind: str, written: str, shown: str) -> bool:
+    """Whether the kind of difference is what ``written`` and ``shown`` show: a necessary
+    condition, so a row given the wrong kind fails (a test of the kinds' names alone would not)."""
+    held = _held_values()
+    if kind == CASE:
+        return any(
+            m.group() != value
+            for value in held
+            for m in re.finditer(re.escape(value), written, re.IGNORECASE)
+        )
+    if kind == INSIDE:
+        return any(
+            re.search(rf"\w{re.escape(v)}|{re.escape(v)}\w", written, re.IGNORECASE)
+            for v in held
+            if 4 <= len(v) <= 7
+        )
+    if kind == ENCODED:
+        return "%" in written
+    if kind == SPACE:
+        return re.search(r"[A-Za-z]:[^\s/\\]", written) is not None
+    if kind == MARKER:
+        return any(marker in written for marker in MARKERS)
+    return shown.endswith(TRUNCATION_MARKER)  # CUT
+
+
+def test_each_kind_of_a_row_is_true_of_the_row() -> None:
+    for table in TABLES.values():
+        for written, (shown, kinds) in table.items():
+            for kind in kinds:
+                assert _is_true_of(kind, written, shown), (kind, written)
 
 
 _LITERAL = re.compile(r"\[REDACTED(?:-[A-Z]+)?\]")
@@ -421,7 +474,9 @@ def test_a_user_name_keeps_main_s_matching() -> None:
 
 
 MODULES = (plex, tautulli, seerr, maintainerr, kometa)
-CASES = [(e[0], e[1], e[3]) for e in SNAPSHOT["entries"]]
+# The check reads a call's field and counts it as the module's: Seerr's titles are held as
+# Sonarr's and Radarr's, the kinds the call passes, and count here as Seerr's.
+CASES = [("seerr" if e[0] in ARR else e[0], e[1], e[3]) for e in SNAPSHOT["entries"]]
 # Text these services return that goes through neither ``text()`` nor ``message()``, on main too,
 # and is left alone on purpose. Each is a value of a fixed shape, not free text, and the service's
 # last check, ``McpService._run`` (it looks for held values in the whole result and
@@ -445,7 +500,7 @@ LEFT_ALONE = {
 def test_every_text_call_of_the_services_is_in_the_corpus() -> None:
     """Seerr's titles call ``text(kind, "title", ...)`` with Sonarr's or Radarr's name as the
     service, which the check can't read: it reads the field, and counts it as Seerr's, whose
-    settings will cover it in step 4."""
+    settings will cover it in step 4. The corpus holds them as ``sonarr`` and ``radarr``."""
     assert masking_coverage.uncovered(MODULES, CASES) == set()
     called = {f"{m.KIND}.{f}" for m in MODULES for f in masking_coverage.called_fields(m)}
     assert called == {f"{s}.{f}" for s, f, _ in CASES}
@@ -583,6 +638,35 @@ async def test_seerr_requests_mask_a_held_display_name() -> None:
     assert isinstance(output, Requests)
     assert output.requests[0].requester == "<<untrusted:seerr.request.requester>>[REDACTED]<</>>"
     assert corpus.SEERR_KEY not in dumped(output)
+
+
+async def test_seerr_titles_are_masked_under_sonarr_and_radarr() -> None:
+    """The tool's own function passes the library's kind, ``sonarr`` or ``radarr``. A held key as
+    written is hidden either way (the redactor does it too). A percent-encoded key only once the
+    kind is on the masker, which the arr group's branch does: so this test holds with or without
+    it."""
+    from test_kind_seerr import answers, libraries
+
+    from mcparr.kinds.seerr import SEERR, Requests
+
+    series = [{"id": 1, "title": f"Show {corpus.SEERR_KEY}", "tvdbId": 81189}]
+    movies = [{"id": 77, "title": "Film fake%2Dseerr%2Dkey%2D0000", "tmdbId": 603}]
+    with holding(corpus._held(corpus.KEYS)):
+        output, _ = await call(
+            SEERR,
+            "seerr_requests",
+            answers(),
+            {"limit": 3},
+            others=libraries(series=series, movies=movies),
+        )
+    assert isinstance(output, Requests)
+    shown = {r.title_from: r.title for r in output.requests}
+    assert shown["tv"] == "<<untrusted:sonarr.title>>Show [REDACTED]<</>>"
+    assert corpus.SEERR_KEY not in dumped(output)
+    if _on_masker("radarr"):
+        assert shown["films"] == "<<untrusted:radarr.title>>Film [REDACTED]<</>>"
+    else:
+        assert shown["films"] == "<<untrusted:radarr.title>>Film fake%2Dseerr%2Dkey%2D0000<</>>"
 
 
 async def test_maintainerr_collections_mask_a_held_title_word() -> None:
