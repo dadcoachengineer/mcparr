@@ -206,7 +206,18 @@ def stepped_text(
     stepped, at, cut = last_step_at(masked, limit, MARKERS)
     declared = declared_names()
     read, at = read_over(service, value, declared, masked, stepped, at, limit, lines=lines)
-    shown, at = mark_runs_within(value, read, declared, service, at=at, limit=limit, lines=lines)
+    shown, at = marker_guard.attempt(
+        "numbering a text",
+        mark_runs_within,
+        lambda: (read, at),
+        value,
+        read,
+        declared,
+        service,
+        at=at,
+        limit=limit,
+        lines=lines,
+    )
     return shown[:at], cut or at < len(shown)
 
 
