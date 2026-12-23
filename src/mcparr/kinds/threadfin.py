@@ -153,8 +153,8 @@ NO_RIGHT_REASON: Final = "login lacks the API right"
 def _session(response: Response) -> str | None:
     """The token of a login's answer; None if there is none (Threadfin's API sign-in is off, and
     the login answers ``{"status":true}``); LoginRejected for a wrong user name or password, or
-    for a user without the API right. Any other answer is no token, and the status then reports
-    what the API makes of it."""
+    for a user without the API right. LoginAnswerUnexpected for an answer that doesn't say the
+    login was accepted, another refusal too: nothing is stored, and a stored rejection stays."""
     try:
         data = json.loads(response.content)
     except (UnicodeDecodeError, ValueError, RecursionError):
@@ -167,7 +167,8 @@ def _session(response: Response) -> str | None:
             raise LoginRejected(WRONG_LOGIN_REASON)
         if error == _NO_RIGHT:
             raise LoginRejected(NO_RIGHT_REASON)
-        return None
+    if data.get("status") is not True:
+        raise LoginAnswerUnexpected
     token = data.get("token")
     return token if isinstance(token, str) and _TOKEN.fullmatch(token) else None
 
