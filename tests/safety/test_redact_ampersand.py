@@ -341,6 +341,7 @@ def _best(line: str) -> float:
     return best
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     "part",
     [

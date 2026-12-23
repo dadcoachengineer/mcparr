@@ -533,6 +533,7 @@ HOSTILE = {
 }
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("name", list(HOSTILE))
 def test_redaction_time_is_linear_on_hostile_text_of_250_kilobytes(name: str) -> None:
     value = HOSTILE[name]
