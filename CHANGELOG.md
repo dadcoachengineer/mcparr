@@ -60,8 +60,10 @@ heading to the next, as the notes of that version's GitHub Release.
   A session ends after a day idle or seven days, signing out ends it, and HTTPS and the Origin and
   CSRF checks guard it. A file source can no longer read one of MCParr's own files
   (`credentials.json`, the database, `config.yaml`, the setup token, their backups and temporary
-  files), also through a link, `..` or a hard link: it is refused at Save, at Test and at use. Other
-  files in the data directory are read as before. The client still sends a credential only to a confirmed address, a rejected login is still sent again
+  files), also through a link, `..` or a hard link: it is refused at Save, at Test and at use. If an
+  enabled instance names one already, MCParr doesn't start until its source is changed, as with a
+  file that is missing. Other files in the data directory are read as before. Outside Test, the
+  client still sends a credential only to a confirmed address, a rejected login is still sent again
   only by its own button, and a `password` sent with any other change is refused
   ([#369](https://github.com/dadcoachengineer/mcparr/issues/369)).
 - **A header glued to a value is hidden in part, not whole:** in an Uptime Kuma monitor name or a
