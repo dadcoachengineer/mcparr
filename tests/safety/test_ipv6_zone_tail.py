@@ -23,8 +23,9 @@ import pytest
 
 from mcparr.kinds import autobrr
 from mcparr.kinds.common import message, text, unfenced
+from mcparr.safety import redact as redactor
 from mcparr.safety.masker import Declared, mask
-from mcparr.safety.redact import redact
+from mcparr.safety.redact import HeldSecrets, holding, redact
 
 E = "[REDACTED-EMAIL]"
 KEY = "0123456789abcdef0123456789abcdef01234567"
@@ -64,15 +65,47 @@ def test_a_base64_key_is_masked_to_its_end(joint: str, host: str, size: int) -> 
         key = base64.b64encode(rng.randbytes(size)).decode()
         for output in _outputs(f"see user@{host}{joint}{key} now"):
             shown = output.removeprefix(f"see {E}").removesuffix(" now")
-            assert shown.removeprefix("%[REDACTED]").strip("=") == "", (key, output)
+            assert shown.removeprefix("%[REDACTED]").strip("=") in ("", " now"), (key, output)
 
 
 def test_the_text_after_a_base64_key_reads() -> None:
     key = "ab+c/" * 6
-    for tail in (", next", "; next", ". next", "&x=1", '" next', " next", ") next"):
-        assert redact(f"user@2001:db8::15%40{key}x=={tail}") == f"{E}{tail}"
-    # A word that is too short for a key, and an encoded port with a path.
-    assert redact("user@2001:db8::15%3A8080/api/x") == f"{E}/api/x"
+    for tail in (", next", "; next", ". next", "&x=1", '" next', ") next"):
+        assert redact(f"(user@2001:db8::15%40{key}x{tail}") == f"({E}{tail}"
+    # The word after the padding is hidden, as main hides it.
+    assert redact(f"user@2001:db8::15%40{key}x== next word") == f"{E} word"
+
+
+def test_what_either_reading_is_unsure_of_stays_hidden_in_the_masker() -> None:
+    # Main's masker hides the whole of these, as its outputs differ. So does this one, though the
+    # reading with the key would show a part.
+    value = "hunter2x00+a0_bb~user@2540::1%40dP1X2ChrbFRe==::1@Tr0ub4dor&3xyz:8080"
+    with holding(HeldSecrets(("hunter2x",))):
+        assert mask(value, Declared(())) == "[REDACTED]"
+    value = (
+        "user@::1%3aGxIA1kY3WmU=QBT_SID_8080=user@2001:db8::192.0.2.1%253A36f68jzI/0Mbirfs2dWnBNc="
+    )
+    assert mask(value, Declared(())) == "[REDACTED]"
+
+
+def test_the_two_readings_are_compared_before_the_last_step_too() -> None:
+    value = (
+        "eth0[REDACTED]u%40%2540user@example.com:089f8b17d4e764aauser@[fe80::1%eth0]%256VXlYHIfCSQ"
+        "-t0uFcV_Efio4LkXqcX83egKOvqwAkBNTpW5NIx8OY8mJaYCOp6VPBPl1MqCONuQwryQ=AKIAIOSFODNN7EXAMPLE"
+    )
+    assert redact(value) == f"eth0[REDACTED]{E}:{E}%[REDACTED]=[REDACTED]"
+
+
+def test_the_wider_reading_is_given_only_where_it_shows_nothing_more() -> None:
+    # Main read "==)CQYJcX89wGI=" as a name with a value, and hid it.
+    key = "rAEe76zahdasAKb6XkqODyU=="
+    value = f"user@[fe80::1%eth0]%40{key})CQYJcX89wGI="
+    assert "CQYJcX89wGI" not in redact(value)
+    first = redactor._outputs_once(value, max_length=1000, keep_marks=False)[0]
+    assert redactor._outputs(value, max_length=1000, keep_marks=False)[0] == first
+    # The last step hides "&url" as the value of "token", which this reading takes in.
+    value = "alice.b@1:2:3:4:5:6:7:8%254141BF99E57E4F463EEDABF0B2F39Ftoken:&url x"
+    assert "url" not in redact(value)
 
 
 @pytest.mark.parametrize(
@@ -88,6 +121,16 @@ def test_the_text_after_a_base64_key_reads() -> None:
         # A key that ends in a mark that a key may end in.
         (f"user@2001:db8::15%40{'a' * 33}-", E),
         (f"user@2001:db8::15%40{'a' * 33}_ x", f"{E} x"),
+        # What is glued to the key goes with it.
+        (f"user@2001:db8::15%40{KEY}[x]", f"{E}[x]"),
+        (f"user@2001:db8::15%40{KEY}=1 x", f"{E} x"),
+        (f"user@2001:db8::15%40{KEY}%40x", E),
+        (f"user@2001:db8::15%40{KEY}:8080/x y", f"{E} y"),
+        (f"user@2001:db8::15%40{KEY}+svc-sonarr@2001:db8::15%25eth0", E),
+        # A joint that is encoded twice, with a key that has padding.
+        ("(user@::1%253A_1E9OOdE6yTO8PxYDqU=)", f"({E})"),
+        # A word that is too long for a zone, with no "%40" before it.
+        (f"user@2001:db8::15%{KEY}", E),
         # A key that a bare address or an IPv4 host takes as before.
         (f"2001:db8::15%40{KEY}", "[REDACTED-IP]%[REDACTED]"),
         (f"user@192.0.2.1%40{KEY}", f"{E}%[REDACTED]"),
@@ -120,15 +163,12 @@ def test_a_zone_that_is_cut_takes_in_the_rest_of_the_word(value: str, now: str) 
             f"user@2001:db8::15.{KEY}",
             "user@2001:db8::15.[REDACTED]",
         ),
-        # A zone that a key fills, and what goes on with the key after it: left as it was.
-        (f"user@2001:db8::15%40{KEY}[x]", f"{E}ef01234567[x]"),
-        (f"user@2001:db8::15%40{KEY}=1", f"{E}ef01234567=1"),
-        (f"user@2001:db8::15%40{KEY}%40x", f"{E}ef01234567%40x"),
-        (f"user@2001:db8::15%40{KEY}:8080", f"{E}ef01234567:8080"),
+        # A real zone and a path, however long.
         (
-            f"user@2001:db8::15%40{KEY}+svc-sonarr@2001:db8::15%25eth0",
-            f"{E}ef01234567+svc-sonarr@[REDACTED-IP]",
+            "user@2001:db8::1%25eth0/media/films/Some.Movie.2024/x",
+            f"{E}/media/films/Some.Movie.2024/x",
         ),
+        ("user@2001:db8::15%3A8080/api/x", f"{E}/api/x"),
     ],
 )
 def test_what_is_not_the_rest_of_a_key_is_as_on_a2efbae(value: str, now: str) -> None:

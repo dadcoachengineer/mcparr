@@ -27,8 +27,8 @@ heading to the next, as the notes of that version's GitHub Release.
 - **The end of a key after an IPv6 login is masked:** `user@2001:db8::15%40` and a key (also with
   `%3A`) showed the end of the key, because the login read it as an interface zone up to its
   32-character limit, or to the first `/` or `+` of a Base64 key. Now the login takes in the whole
-  key. Where a port, a `=`, a bracket, an address or another login follows the key with no space,
-  the text is as before. A real zone (`2001:db8::1%eth0`) is as before, too
+  word, with a port or a name glued to the key, unless that would show something that was hidden.
+  A real zone (`2001:db8::1%eth0`) is as before
   ([#380](https://github.com/dadcoachengineer/mcparr/issues/380)).
 - **Errors, labels and Activity use the shared masker:** the error a tool returns, the tool,
   instance and client names Activity records, and a call's arguments in Activity are masked by the
