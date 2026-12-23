@@ -6,9 +6,11 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from mcparr import files
 from mcparr.config import EnvReference, FileFormat, FileReference, StoredCredential
 from mcparr.credentials import (
     CREDENTIAL_FILE,
@@ -17,6 +19,7 @@ from mcparr.credentials import (
     CredentialFile,
     OwnDataError,
     fits,
+    is_own_file,
     open_credential_file,
     prune_retired,
     read_credential_file,
@@ -871,6 +874,40 @@ def test_a_hard_link_to_an_own_file_is_refused(tmp_path: Path) -> None:
     os.link(data / "credentials.json", outside)
     with pytest.raises(OwnDataError):
         resolve(file_ref(outside, FileFormat.RAW), data_dir=data)
+
+
+@pytest.mark.parametrize("name", ["credentials.json", "config.yaml", "mcparr.db", "setup-token"])
+def test_an_own_file_that_is_itself_a_link_is_refused_by_either_path(
+    tmp_path: Path, name: str
+) -> None:
+    data = _data_dir(tmp_path)
+    target = tmp_path / "mounted"
+    target.write_text(FAKE, encoding="utf-8")
+    (data / name).unlink()
+    (data / name).symlink_to(target)
+    for path in (data / name, target):
+        assert is_own_file(path, data)
+        with pytest.raises(OwnDataError):
+            resolve(file_ref(path, FileFormat.RAW), data_dir=data)
+
+
+def test_an_own_file_replaced_just_before_the_opening_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = _data_dir(tmp_path)
+    path = tmp_path / "key"
+    path.write_text(FAKE, encoding="utf-8")
+    real = files.read_regular
+
+    def replaced(target: Path, limit: int, **kwargs: Any) -> bytes:
+        # Between the first check and the opening: the file is made one of MCParr's own.
+        (data / "credentials.json").unlink()
+        os.link(path, data / "credentials.json")
+        return real(target, limit, **kwargs)
+
+    monkeypatch.setattr("mcparr.credentials.read_regular", replaced)
+    with pytest.raises(OwnDataError):
+        resolve(file_ref(path, FileFormat.RAW), data_dir=data)
 
 
 @pytest.mark.parametrize(

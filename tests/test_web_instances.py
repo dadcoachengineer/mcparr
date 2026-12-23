@@ -6,6 +6,7 @@ import contextlib
 import dataclasses
 import json
 import logging
+import os
 import threading
 import time
 from collections.abc import AsyncIterator, Mapping
@@ -1512,7 +1513,10 @@ async def test_save_and_test_refuse_a_file_source_naming_an_own_file(
 ) -> None:
     link = tmp_path / "elsewhere"
     link.symlink_to(site.data_dir, target_is_directory=True)
+    hard = tmp_path / "hard"
+    os.link(site.data_dir / "mcparr.db", hard)
     for path in (
+        hard,
         site.data_dir / CREDENTIAL_FILE,
         site.data_dir / "mcparr.db",
         site.data_dir / CONFIG_FILE,
