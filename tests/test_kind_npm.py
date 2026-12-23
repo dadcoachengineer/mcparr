@@ -1220,6 +1220,31 @@ async def test_an_address_written_with_dashes_or_0x_is_masked_in_a_name_and_an_u
     assert cert["nice_name"] == fenced("certificate.nice_name", shown)
 
 
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [
+        ("Home 192-0-2-5", "Home [REDACTED]"),
+        ("Home (ip-192-0-2-5), old", "Home ([REDACTED]), old"),
+        ("NAS_192-0-2-5", "NAS_[REDACTED]"),
+        ("Tunnel 2001-db8--5", "Tunnel [REDACTED]"),
+        ("Renewed 2026-12-22 for app-1-2-3", "Renewed 2026-12-22 for app-1-2-3"),
+    ],
+)
+async def test_a_dashed_address_in_a_name_of_several_words_is_hidden(name: str, shown: str) -> None:
+    certs = [{"id": 1, "nice_name": name, "domain_names": [], "expires_on": ENDS}]
+    output, _ = await call(
+        NPM, "npm_certificates", answers(**{CERTS: certs}), credentials=CREDENTIALS
+    )
+    [cert] = output.model_dump(mode="json")["certificates"]
+    assert cert["nice_name"] == fenced("certificate.nice_name", shown)
+    lists = [{"id": 1, "name": name, "items": [], "clients": []}]
+    output, _ = await call(
+        NPM, "npm_access_lists", answers(**{LISTS: lists}), credentials=CREDENTIALS
+    )
+    [entry] = output.model_dump(mode="json")["access_lists"]
+    assert entry["name"] == fenced("access_list.name", shown)
+
+
 def test_the_dashed_forms_are_declared_as_addresses_for_the_setting() -> None:
     assert npm.address_forms("sonarr.192-0-2-5.sslip.io") == [
         masker.Literal("192-0-2-5", masker.Category.ADDRESS)

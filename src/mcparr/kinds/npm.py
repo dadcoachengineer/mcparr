@@ -49,7 +49,9 @@ The reads (every list has no paging: NPM ignores ``limit`` and ``offset``, so MC
 - ``GET /api/nginx/certificates`` (``routes/nginx/certificates.js`` 32-57,
   ``internal/certificate.js`` 655-684) for ``npm_certificates``. NPM removes
   ``meta.certificate_key`` and ``meta.dns_provider_credentials`` from it (182-184); MCParr reads
-  neither ``meta`` nor anything else it does not return.
+  neither ``meta`` nor anything else it does not return. ``expires_on`` is written with no time
+  zone, in the local time of NPM's process (362, 857, 1201). MCParr can't know that zone and reads
+  it as UTC, so for an NPM that runs in another one it is off by that zone's hours.
 - ``GET /api/nginx/access-lists`` with ``expand=items,clients`` (``routes/nginx/access_lists.js``
   30-55, ``internal/access-list.js`` 384-422) for ``npm_access_lists``: only to count the entries.
   An item's ``password`` is blanked by NPM, but its ``hint`` is the password's first character
@@ -189,8 +191,9 @@ def _session(response: Response) -> Session | None:
 # What NPM's error answer says for a wrong login (``internal/token.js`` 9 and 51 at v2.17.1; the
 # same text at v2.12.6 and v2.13.0 to v2.14.0, and at v2.9.22 ``Invalid password`` or ``No relevant
 # user found``): ``{"error": {"code": 400, "message": "Invalid email or password", ...}}``. A 400 is
-# also a validation error and nginx's "plain HTTP request was sent to HTTPS port", and a 401 can
-# come from a proxy in front: those say something else, and are an error with a pause, no rejection.
+# also a validation error and nginx's "plain HTTP request was sent to HTTPS port": those say
+# something else, and are an error with a pause, no rejection. A 401 is a rejection whatever it
+# says, one of a proxy in front too: NPM before v2.13.0 answers a wrong login with it.
 _WRONG_LOGIN: Final = frozenset(
     {"Invalid email or password", "Invalid password", "No relevant user found"}
 )
@@ -424,6 +427,8 @@ _HOST_NAME: Final = re.compile(
 
 _OCTET: Final = r"(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[0-9]{1,2})"
 _DASHED_V4: Final = re.compile(rf"(?:ip-)?({_OCTET}(?:-{_OCTET}){{3}})")
+# A label of a host name, or a word of a name that a person wrote (``Home 192-0-2-5``).
+_LABEL: Final = re.compile(r"[^\W_]+(?:-+[^\W_]+)*")
 _HEX_RUN: Final = re.compile(
     r"(?<![A-Za-z0-9_-])(?:0[xX][0-9A-Fa-f]+|[0-9]+)(?:\.(?:0[xX][0-9A-Fa-f]+|[0-9]+)){3}"
     r"(?![A-Za-z0-9_-])"
@@ -446,7 +451,7 @@ def address_forms(name: object) -> list[masker.Literal]:
     if not isinstance(name, str):
         return []
     found: list[masker.Literal] = []
-    for label in name.split("."):
+    for label in _LABEL.findall(name):
         body = label.removeprefix("ip-")
         if _DASHED_V4.fullmatch(label):
             found.append(masker.Literal(label.removeprefix("ip-"), masker.Category.ADDRESS))
@@ -727,7 +732,11 @@ def _access_list(row: dict[str, Any], declared: masker.Declared) -> AccessList:
 
 
 def _access_lists(rows: list[Any], tokens: tuple[str, ...]) -> list[AccessList]:
-    declared = _declare(_tokens(tokens))
+    forms = _tokens(tokens)
+    for row in rows[:MAX_ROWS]:
+        if isinstance(row, dict):
+            forms.update(address_forms(row.get("name")))
+    declared = _declare(forms)
     found = []
     for row in rows[:MAX_ROWS]:
         check_cancelled()
@@ -786,7 +795,8 @@ TOOLS: Final = (
         title="Nginx Proxy Manager certificates",
         description=(
             "Certificates, the soonest to expire first: id, name, domain names, provider "
-            "(letsencrypt or other), expiry time and days until it. Never a certificate, a key "
+            "(letsencrypt or other), expiry time and days until it. The time can be hours off if "
+            "NPM runs in a time zone other than UTC. Never a certificate, a key "
             "or a DNS provider's credentials. Join its id to a proxy host's certificate id from "
             "npm_proxy_hosts."
         ),
