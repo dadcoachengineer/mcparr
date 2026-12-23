@@ -1,0 +1,254 @@
+"""Numbered markers through the service (#333, step 4c), the review's findings: the size limit is
+measured on what the client gets, and a failure of any one function of the numbering never fails a
+call, a reload or a log line (the call answers as it does without numbers).
+"""
+
+from __future__ import annotations
+
+import inspect
+import json
+import logging
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import markers_service as ms
+import mcp_types as types
+import pytest
+
+from mcparr.safety import markers
+from mcparr.safety.masker import Category, Literal
+from mcparr.service import MAX_RESULT_BYTES
+
+pytestmark = pytest.mark.anyio
+
+
+def structured_of(result: types.CallToolResult) -> dict[str, Any]:
+    assert result.structured_content is not None
+    return dict(result.structured_content)
+
+
+def wire(result: types.CallToolResult) -> int:
+    return len(json.dumps(structured_of(result)))
+
+
+# --- the size limit is measured on the form the client gets ------------------------------------
+
+
+async def test_a_list_that_fits_numbered_is_not_cut_because_its_sentinels_are_longer(
+    tmp_path: Path,
+) -> None:
+    """Over HTTP the result is measured as the client gets it. A result of 4,900 items, one
+    address each, is 4,900 x 50 bytes numbered and 4,900 x 57 as the first stage writes it."""
+    service = ms.make(tmp_path)
+    one = await ms.call(service, ms.Case(texts=["192.0.2.1"]))
+    each = len(json.dumps(structured_of(one)["items"][0])) + 2  # the item and ", "
+    fits = (MAX_RESULT_BYTES - 200) // each
+    case = ms.Case(texts=["192.0.2.1"] * fits)
+    http = await ms.call(service, case, http=True)
+    stdio = await ms.call(service, case, http=False)
+    assert wire(http) <= MAX_RESULT_BYTES
+    assert wire(stdio) <= MAX_RESULT_BYTES
+    # The sentinel form of that result is over the limit, and neither client has it cut.
+    assert structured_of(http)["truncated"] is False
+    assert structured_of(stdio)["truncated"] is False
+    assert structured_of(http)["returned"] == fits
+
+
+async def test_a_list_that_does_not_fit_is_cut_to_the_most_items_that_do_as_the_client_gets_it(
+    tmp_path: Path,
+) -> None:
+    service = ms.make(tmp_path)
+    one = await ms.call(service, ms.Case(texts=["192.0.2.1"]))
+    each = len(json.dumps(structured_of(one)["items"][0])) + 2
+    count = MAX_RESULT_BYTES // each + 50
+    http = await ms.call(service, ms.Case(texts=["192.0.2.1"] * count), http=True)
+    out = structured_of(http)
+    assert out["truncated"] is True
+    assert wire(http) <= MAX_RESULT_BYTES
+    # One item more would not have fitted.
+    assert wire(http) + each > MAX_RESULT_BYTES
+
+
+async def test_a_new_value_is_measured_with_the_number_it_will_get(tmp_path: Path) -> None:
+    """The second new value of a call gets the next number after the first: 9, then 10, which is
+    one character longer. A list of the second value is cut to the most items that fit as the
+    client gets them, and is numbered."""
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+    probe = ms.make(tmp_path / "a")
+    probe.markers._next["IP"] = 8
+    first = await ms.call(probe, ms.Case(texts=["192.0.2.1", "192.0.2.2"]))
+    each = len(json.dumps(structured_of(first)["items"][1])) + 2  # [REDACTED-IP-10]
+    service = ms.make(tmp_path / "b")
+    service.markers._next["IP"] = 8
+    count = (MAX_RESULT_BYTES - 120) // each + 50
+    result = await ms.call(service, ms.Case(texts=["192.0.2.1"] + ["192.0.2.2"] * count))
+    out = structured_of(result)
+    assert out["truncated"] is True
+    assert out["items"][0].count("[REDACTED-IP-9]") == 1
+    assert out["items"][-1].count("[REDACTED-IP-10]") == 1
+    assert wire(result) <= MAX_RESULT_BYTES < wire(result) + each
+
+
+async def test_a_number_that_is_wider_than_the_table_gave_when_measured_is_never_over_the_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another call may take numbers between the measuring and the end of this call, and a number
+    of two digits where one was measured makes each marker longer by one. A result that would then
+    be over the limit is returned as it is without numbers, which is never longer."""
+    service = ms.make(tmp_path)
+    service.markers._next["IP"] = 3
+    one = await ms.call(service, ms.Case(texts=["192.0.2.1"]))
+    each = len(json.dumps(structured_of(one)["items"][0])) + 2
+    fits = (MAX_RESULT_BYTES - 400) // each
+    tree = markers.Finisher.tree
+
+    def measured(self: markers.Finisher, value: Any) -> Any:
+        done = tree(self, value)
+        if self._dry and isinstance(value, dict):  # the whole result, not a part of it
+            self._call.table._next["IP"] = 49  # taken by another call, after the size was measured
+        return done
+
+    (tmp_path / "other").mkdir()
+    other = ms.make(tmp_path / "other")
+    other.markers._next["IP"] = 3
+    monkeypatch.setattr(markers.Finisher, "tree", measured)
+    result = await ms.call(other, ms.Case(texts=["192.0.2.2"] * fits))
+    assert not result.is_error
+    assert wire(result) <= MAX_RESULT_BYTES
+    assert structured_of(result)["returned"] == fits  # not cut: it fitted as it was measured
+    assert markers.SENTINEL.search(json.dumps(structured_of(result)) + ms.text_of(result)) is None
+
+
+async def test_two_threads_that_fail_together_log_one_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import contextvars
+    import threading
+
+    from mcparr.safety import marker_guard
+
+    barrier = threading.Barrier(2)
+
+    def fails() -> str:
+        barrier.wait()
+        raise RuntimeError("boom 192.0.2.99")
+
+    def one() -> str:
+        return marker_guard.attempt("a step", fails, lambda: "plain")
+
+    with caplog.at_level(logging.WARNING), marker_guard.contained(None):
+        results: list[str] = []
+        contexts = [contextvars.copy_context() for _ in range(2)]
+        threads = [
+            threading.Thread(target=lambda c=c: results.append(c.run(one))) for c in contexts
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert marker_guard.failed()
+    assert results == ["plain", "plain"]
+    assert [r.levelno for r in caplog.records] == [logging.WARNING]
+    assert "192.0.2.99" not in caplog.text
+
+
+# --- a failure of any one function of the numbering --------------------------------------------
+
+_SKIP = {"__repr__", "__init__", "__class_getitem__"}
+
+
+def numbering_functions() -> Iterator[tuple[str, object, str, Any]]:
+    """Each function and method the module defines: ``(label, owner, name, original)``."""
+    for name, fn in inspect.getmembers(markers, inspect.isfunction):
+        if fn.__module__ == markers.__name__:
+            yield name, markers, name, fn
+    for cls in (markers.Entry, markers.Table, markers.Call, markers.Finisher):
+        for name, member in vars(cls).items():
+            if name in _SKIP:
+                continue
+            if inspect.isfunction(member) or isinstance(member, property):
+                yield f"{cls.__name__}.{name}", cls, name, member
+
+
+FUNCTIONS = list(numbering_functions())
+ERRORS = ["192.0.2.2 refused, and then 192.0.2.1 did"]
+SHAPES = ["192.0.2.1 up", "mail bob@example.com", "user ALICE", "nas.example at 192.0.2.1:80"]
+DECLARED = [Literal("alice", Category.USER_NAME), Literal("nas.example", Category.ADDRESS)]
+
+
+def scenario() -> list[ms.Case]:
+    return [
+        ms.Case(texts=SHAPES, declared=DECLARED, note="and 192.0.2.3"),
+        ms.Case(error=ERRORS[0]),
+        ms.Case(texts=[" ".join(f"198.51.100.{n}" for n in range(1, 30))], max_length=2000),
+    ]
+
+
+def snapshot(result: types.CallToolResult) -> str:
+    return json.dumps(result.structured_content) + "|" + ms.text_of(result)
+
+
+async def run_case(
+    folder: Path, case: ms.Case, *, http: bool, reload: bool = False
+) -> tuple[str, list[logging.LogRecord]]:
+    """One case of the scenario on a service of its own (the numbers are the process's, so each
+    case starts from an empty table), after a reload of what is held if asked; what it answers
+    and the warnings the reload and the call logged."""
+    folder.mkdir()
+    service = ms.make(folder)
+    handler = Records()
+    logging.getLogger().addHandler(handler)
+    try:
+        if reload:
+            service.hold_tested("main", ["fake-held-value-0000"])
+            service.use(ms.load(folder, key="fake-key-0000"))
+        result = await ms.call(service, case, http=http)
+    finally:
+        logging.getLogger().removeHandler(handler)
+    return snapshot(result), [r for r in handler.records if r.levelno >= logging.WARNING]
+
+
+class Records(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__(logging.DEBUG)
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
+def broken(label: str) -> Callable[..., Any]:
+    def boom(*args: object, **kwargs: object) -> Any:
+        raise RuntimeError(f"{label} failed on 192.0.2.99")
+
+    return boom
+
+
+@pytest.mark.parametrize("label", [f[0] for f in FUNCTIONS])
+async def test_with_any_one_function_of_the_numbering_raising_the_call_answers_without_numbers(
+    label: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The numbering is on, and one function of it raises, at a reload and in each of three
+    calls (texts, an error, a text with 29 addresses). Each call answers as it does without
+    numbers, or, where it never reaches the function, as it does with them; no sentinel is in an
+    answer, no exception text is, and a call logs at most one warning."""
+    cases = scenario()
+    numbered = [(await run_case(tmp_path / f"n{i}", c, http=True))[0] for i, c in enumerate(cases)]
+    plain = [(await run_case(tmp_path / f"p{i}", c, http=False))[0] for i, c in enumerate(cases)]
+    [(_, owner, name, original)] = [f for f in FUNCTIONS if f[0] == label]
+    monkeypatch.setattr(
+        owner, name, property(broken(label)) if isinstance(original, property) else broken(label)
+    )
+    for i, case in enumerate(cases):
+        for reload in (False, True):
+            got, warnings = await run_case(
+                tmp_path / f"t{i}{reload}", case, http=True, reload=reload
+            )
+            assert "internal error" not in got
+            assert markers.SENTINEL.search(got) is None
+            assert "failed on" not in got
+            assert len(warnings) <= (2 if reload else 1), [w.getMessage() for w in warnings]
+            assert all("192.0.2.99" not in w.getMessage() for w in warnings)
+            assert got in (numbered[i], plain[i]), (label, i, reload, got)
