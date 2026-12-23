@@ -11,8 +11,8 @@ heading to the next, as the notes of that version's GitHub Release.
   JSON escape or an HTML reference, and a held password of 4 to 7 characters inside a longer word
   or in another case. Where a held password is a word of a header's name, as in
   `X-Plex-Token: ...`, the space after the colon goes. A cut to length no longer leaves half a
-  marker. In 1,156 lines of realistic text, nothing held changed 6 lines (the cut), and with keys
-  held 82
+  marker. The titles that `seerr_requests` takes from Sonarr and Radarr change in the same way. In
+  1,156 lines of realistic text, nothing held changed 6 lines (the cut), and with keys held 82
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **Nginx Proxy Manager, read-only:** four tools, `npm_status`, `npm_proxy_hosts` (with a search
   by domain name), `npm_certificates` (soonest to expire first, with days left) and
