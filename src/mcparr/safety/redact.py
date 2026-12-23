@@ -1411,7 +1411,8 @@ _PROCESS_HELD: HeldSecrets | None = None
 
 
 def hold_for_process(held: HeldSecrets) -> None:
-    """Make ``held`` the values :func:`redact_for_log` removes outside a tool call."""
+    """Make ``held`` the values MCParr's own log removes outside a tool call (see
+    :func:`holding_for_log`)."""
     global _PROCESS_HELD
     _PROCESS_HELD = held
 
@@ -1488,13 +1489,6 @@ def holding_for_log() -> Iterator[None]:
                 yield
             finally:
                 current.seen |= both.seen
-
-
-def redact_for_log(text: str) -> str:
-    """:func:`redact` for a line of MCParr's own log: held values are removed in or out of a tool
-    call, so one that reaches a log line through an error's text is not written down (#134)."""
-    with holding_for_log():
-        return redact(text)
 
 
 def held_margin() -> int:
