@@ -24,6 +24,7 @@ from collections import Counter
 from collections.abc import Callable
 from typing import Any
 
+import main_service
 import masking_docker
 import pytest
 from kind_harness import call, dumped
@@ -289,12 +290,12 @@ def test_the_errors_of_docker_s_tools_are_masked_by_the_masker() -> None:
     assert "docker" not in service._REDACTOR_KINDS
     held = HeldSecrets([PASSWORD])
     text = "docker_logs: docker instance 'Bearer abcdef123!2001:db8::1': unreachable (hunter2x)"
-    old = service._error_result(text, held, "autobrr").content[0]
+    old = main_service.error_text(held, text)
     new = service._error_result(text, held, "docker").content[0]
     assert getattr(new, "text", None) == getattr(
         service._error_result(text, held, "radarr").content[0], "text", None
     )
-    assert getattr(new, "text", None) != getattr(old, "text", None)
+    assert getattr(new, "text", None) != old
     with pytest.raises(ValidationError) as error:
         _Arguments.model_validate({"Bearer abcdef123!2001:db8::1": 1})
     place = service._validation_message(error.value, "docker", held)
