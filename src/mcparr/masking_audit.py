@@ -35,14 +35,19 @@ SHOW: Final = "show"
 MASK: Final = "mask"
 SOURCES: Final = frozenset({"web", "file"})
 NOTE_MEANINGS: Final = {
-    "first": "Nothing was logged before: the first start after an upgrade, with this entry "
-    "already in the file.",
-    "moved": "The service has just moved to the shared masker, and this entry was already in "
-    "the file.",
-    "startup": "Found when MCParr started, so made while it was off or not yet logged.",
-    "V1": "The masking section could not be read at all: every service shows nothing.",
-    "V5": "The entry for this kind was neither show nor mask: the kind is masked.",
-    "V9": "MCParr failed on the masking section and fell to the strict side.",
+    "first": "Logging began after this was already in config.yaml, so who set it and when is not "
+    "known.",
+    "moved": "This service has only now started to follow these settings. The entry was already "
+    "in config.yaml, so it counts from now on.",
+    "startup": "Found when MCParr started: config.yaml changed while MCParr was off, or MCParr "
+    "stopped in the middle of a save.",
+    "V1": "The masking section of config.yaml could not be read, so every kind of value on this "
+    "page is masked, for each service listed here. Fix the section, or save here to replace it.",
+    "V5": "This entry was neither show nor mask, so this kind of value stays masked. Fix it in "
+    "config.yaml, or save here to replace it.",
+    "V9": "MCParr failed while reading the masking section, so every kind of value on this page "
+    "is masked, for each service listed here. Check config.yaml, or save here to replace the "
+    "section.",
 }
 
 
@@ -116,6 +121,49 @@ class MaskingLog:
         self._offered = {name: k.values for name, k in kinds.items()}
         self._clock = clock
 
+    def _diff(
+        self,
+        logged: dict[str, list[str]] | None,
+        policy: MaskPolicy,
+        *,
+        source: str,
+        actor: str | None,
+        reports: tuple[Report, ...],
+        startup: bool,
+        now: float,
+    ) -> list[MaskingChange]:
+        """The rows that take the policy last logged (``logged``) to ``policy``."""
+        changes: list[MaskingChange] = []
+        for service, shown_now in sorted(policy.shown.items()):
+            known = logged is not None and service in logged
+            before = (
+                _kinds(logged[service]) & self._offered.get(service, frozenset())
+                if logged is not None and known
+                else self._baseline.get(service, frozenset())
+            )
+            for kind in sorted(shown_now ^ before):
+                changes.append(
+                    MaskingChange(
+                        time=now,
+                        service=service,
+                        kind=kind.value,
+                        from_state=SHOW if kind in before else MASK,
+                        to_state=SHOW if kind in shown_now else MASK,
+                        source=source,
+                        actor=actor if source == "web" else None,
+                        note=_notes(
+                            service,
+                            kind,
+                            reports,
+                            source=source,
+                            first=logged is None,
+                            moved=not known,
+                            startup=startup,
+                        ),
+                    )
+                )
+        return changes
+
     def record(
         self,
         policy: MaskPolicy,
@@ -125,12 +173,26 @@ class MaskingLog:
         reports: tuple[Report, ...] = (),
         startup: bool = False,
         current: Callable[[], bool] | None = None,
+        file_held: tuple[MaskPolicy, tuple[Report, ...]] | None = None,
+        apply: Callable[[], None] | None = None,
+        undo: Callable[[], None] | None = None,
     ) -> bool:
         """Log what differs between ``policy`` and the policy last logged, one row for each
         service and kind, and make ``policy`` the one last logged. Returns False, logging nothing,
         if ``current`` says the file ``policy`` came from has changed again since it was read (the
         caller then reads it again); a later reading is the one that is logged, so a slow process
         cannot write an older state over a newer one.
+
+        A web save passes what the file held before it (``file_held``, a policy and its reports).
+        If that differs from the log, a hand edit that no process has reloaded yet, it is logged
+        first as a ``file`` change, and the save's own rows, by ``web``, then name only what the
+        person changed on the page.
+
+        ``apply`` is a change that goes with this one, a web save's ``config.yaml``. It runs after
+        the rows are inserted and before they are committed, so the file and the log are both
+        changed or both as they were: if it raises, nothing is logged, and if the commit fails
+        after it, ``undo`` puts the file back. A process that dies between the two leaves the file
+        changed and the log not, which the next start logs as a ``file`` change.
         """
         if source not in SOURCES:
             raise ValueError("source is web or file")
@@ -142,39 +204,36 @@ class MaskingLog:
             if current is not None and not current():
                 stale = True
                 return None
-            if logged == new:
-                return None
             now = self._clock()
             changes: list[MaskingChange] = []
-            for service, shown_now in sorted(policy.shown.items()):
-                known = logged is not None and service in logged
-                before = (
-                    _kinds(logged[service]) & self._offered.get(service, frozenset())
-                    if logged is not None and known
-                    else self._baseline.get(service, frozenset())
+            from_state = logged
+            if file_held is not None:
+                held, held_reports = file_held
+                changes += self._diff(
+                    logged,
+                    held,
+                    source="file",
+                    actor=None,
+                    reports=held_reports,
+                    startup=startup,
+                    now=now,
                 )
-                for kind in sorted(shown_now ^ before):
-                    changes.append(
-                        MaskingChange(
-                            time=now,
-                            service=service,
-                            kind=kind.value,
-                            from_state=SHOW if kind in before else MASK,
-                            to_state=SHOW if kind in shown_now else MASK,
-                            source=source,
-                            actor=actor if source == "web" else None,
-                            note=_notes(
-                                service,
-                                kind,
-                                reports,
-                                source=source,
-                                first=logged is None,
-                                moved=not known,
-                                startup=startup,
-                            ),
-                        )
-                    )
-            return MaskingUpdate(new, changes)
+                from_state = state_of(held)
+            if from_state != new:
+                changes += self._diff(
+                    from_state,
+                    policy,
+                    source=source,
+                    actor=actor,
+                    reports=reports,
+                    startup=startup,
+                    now=now,
+                )
+            if logged == new:
+                if apply is None:
+                    return None
+                return MaskingUpdate(new, [], apply, undo, store=False)
+            return MaskingUpdate(new, changes, apply, undo)
 
         stored = self._db.update_masking(decide)
         if stale:

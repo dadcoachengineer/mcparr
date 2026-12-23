@@ -170,6 +170,7 @@ class MaskingChange:
     source: str  # 'web' or 'file'
     actor: str | None  # the administrator for 'web'; None for 'file', which cannot say
     note: str | None  # fixed codes, comma-separated (see masking_audit)
+    id: int = 0  # the row's place in the log, for paging; 0 until it is stored
 
 
 @dataclass(frozen=True)
@@ -178,6 +179,12 @@ class MaskingUpdate:
 
     policy: dict[str, list[str]]
     changes: list[MaskingChange]
+    # A change made elsewhere that goes with this one (a web save's ``config.yaml``): ``apply`` runs
+    # after the rows are inserted and before the commit, and ``undo`` puts it back if the commit
+    # then fails. With ``store`` False nothing is inserted and only ``apply`` runs.
+    apply: Callable[[], None] | None = None
+    undo: Callable[[], None] | None = None
+    store: bool = True
 
 
 @dataclass(frozen=True)
@@ -759,49 +766,66 @@ class Database:
         nothing. Returns the rows stored. At :data:`MAX_MASKING_ROWS` the oldest rows are deleted,
         in the same transaction, so a change is always recorded.
         """
-        with self._connect() as conn:
-            row = conn.execute("SELECT policy, revision FROM masking_snapshot").fetchone()
-            logged = _read_snapshot(row[0]) if row is not None else None
-            update = decide(logged)
-            if update is None:
-                return None
-            stored = update.changes[-MAX_MASKING_ROWS:]
-            for change in stored:
-                conn.execute(
-                    "INSERT INTO masking_changes"
-                    " (time, service, kind, from_state, to_state, source, actor, note)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        change.time,
-                        change.service,
-                        change.kind,
-                        change.from_state,
-                        change.to_state,
-                        change.source,
-                        change.actor,
-                        change.note,
-                    ),
-                )
-            conn.execute(
-                "INSERT INTO masking_snapshot (id, policy, revision) VALUES (1, ?, 1)"
-                " ON CONFLICT (id) DO UPDATE SET policy = excluded.policy,"
-                " revision = masking_snapshot.revision + 1",
-                (json.dumps(update.policy, sort_keys=True),),
-            )
-            excess = conn.execute("SELECT COUNT(*) FROM masking_changes").fetchone()[0]
-            if excess > MAX_MASKING_ROWS:
-                _trim_masking_log(conn, excess - MAX_MASKING_ROWS)
-            return stored
+        applied: MaskingUpdate | None = None
+        try:
+            with self._connect() as conn:
+                row = conn.execute("SELECT policy, revision FROM masking_snapshot").fetchone()
+                logged = _read_snapshot(row[0]) if row is not None else None
+                update = decide(logged)
+                if update is None:
+                    return None
+                stored: list[MaskingChange] = []
+                if update.store:
+                    stored = update.changes[-MAX_MASKING_ROWS:]
+                    for change in stored:
+                        conn.execute(
+                            "INSERT INTO masking_changes"
+                            " (time, service, kind, from_state, to_state, source, actor, note)"
+                            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                            (
+                                change.time,
+                                change.service,
+                                change.kind,
+                                change.from_state,
+                                change.to_state,
+                                change.source,
+                                change.actor,
+                                change.note,
+                            ),
+                        )
+                    conn.execute(
+                        "INSERT INTO masking_snapshot (id, policy, revision) VALUES (1, ?, 1)"
+                        " ON CONFLICT (id) DO UPDATE SET policy = excluded.policy,"
+                        " revision = masking_snapshot.revision + 1",
+                        (json.dumps(update.policy, sort_keys=True),),
+                    )
+                    excess = conn.execute("SELECT COUNT(*) FROM masking_changes").fetchone()[0]
+                    if excess > MAX_MASKING_ROWS:
+                        _trim_masking_log(conn, excess - MAX_MASKING_ROWS)
+                if update.apply is not None:
+                    update.apply()
+                    applied = update
+                return stored if update.store else None
+        except BaseException:
+            # The rows were rolled back, or the commit failed: the change made with them goes too.
+            if applied is not None and applied.undo is not None:
+                applied.undo()
+            raise
 
-    def masking_changes(self, limit: int = 200) -> list[MaskingChange]:
-        """The newest changes first."""
+    def masking_changes(self, limit: int = 200, before: int | None = None) -> list[MaskingChange]:
+        """The newest changes first; with ``before``, those stored before the row with that id."""
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT time, service, kind, from_state, to_state, source, actor, note"
-                " FROM masking_changes ORDER BY id DESC LIMIT ?",
-                (limit,),
+                "SELECT time, service, kind, from_state, to_state, source, actor, note, id"
+                " FROM masking_changes WHERE id < ? ORDER BY id DESC LIMIT ?",
+                (before if before is not None else 2**63 - 1, limit),
             ).fetchall()
         return [MaskingChange(*row) for row in rows]
+
+    def masking_change_count(self) -> int:
+        with self._connect() as conn:
+            count = conn.execute("SELECT COUNT(*) FROM masking_changes").fetchone()[0]
+        return int(count)
 
     # --- retention ------------------------------------------------------------------------------
 
