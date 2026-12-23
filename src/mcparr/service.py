@@ -58,7 +58,6 @@ from mcparr.safety.masker import MARKERS, _as_much_as_redact, mask_text
 from mcparr.safety.redact import (
     REDACTED,
     HeldSecrets,
-    bounded,
     current_held,
     hold_for_process,
     holding,
@@ -66,7 +65,6 @@ from mcparr.safety.redact import (
     last_step,
     last_step_at,
     redact,
-    redact_within,
     unstepped,
 )
 from mcparr.tools.find import STACK_FIND
@@ -506,17 +504,6 @@ def _error_label(held: HeldSecrets, value: object) -> str:
     return _held_label(held, value, _for_assistant)
 
 
-# The kinds that still redact their own text with the redactor and keep their errors as they were
-# until they move (#333, steps 5 to 7): their errors are not masked by the masker.
-_REDACTOR_KINDS: Final[frozenset[str]] = frozenset()
-
-
-def _redactor_label(value: object) -> str:
-    """:func:`_label` as it was before the masker, for the errors of :data:`_REDACTOR_KINDS`."""
-    text = value if isinstance(value, str) else ""
-    return redact_within(clean_text(text[: MAX_LABEL_LENGTH * 4]), MAX_LABEL_LENGTH)[0].strip()
-
-
 def _client_name(ctx: ServerRequestContext[Any], held: HeldSecrets) -> str:
     params = ctx.session.client_params
     return _held_label(held, params.client_info.name if params is not None else "") or "unknown"
@@ -567,20 +554,13 @@ _HIDDEN_CATEGORIES: Final = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zs", "Zl",
 _BLANK_LETTERS: Final = frozenset({0x115F, 0x1160, 0x2800, 0x3164, 0xFFA0})
 
 
-def _validation_message(error: ValidationError, kind: str, held: HeldSecrets) -> str:
-    """The first five faults of ``error``, each place named by a label. The kinds not yet moved
-    redact the place as before, after ``held``'s values are removed from it whole; the others
-    mask it whole with them. Either way a cut leaves no front of a value showing."""
+def _validation_message(error: ValidationError, held: HeldSecrets) -> str:
+    """The first five faults of ``error``, each place named by a label, masked whole with
+    ``held``'s values, so a cut leaves no front of a value showing."""
     parts = []
     for item in error.errors()[:5]:
-        if kind in _REDACTOR_KINDS:
-            # Not as main did it: the held values are removed before the cut, which left the
-            # front of a value showing, and this is MCParr's text, not the service's.
-            place = ".".join(str(p) for p in item["loc"][:4]) or "(arguments)"
-            label = _redactor_label(held.scrub(place))
-        else:
-            place = ".".join(str(p) for p in item["loc"][:4]) or "(arguments)"
-            label = _held_label(held, place, _for_assistant)
+        place = ".".join(str(p) for p in item["loc"][:4]) or "(arguments)"
+        label = _held_label(held, place, _for_assistant)
         parts.append(f"{label}: {item['msg'][:200]}")
     return "invalid arguments: " + "; ".join(parts)
 
@@ -609,17 +589,10 @@ def _error_result(
     message: str, held: HeldSecrets | None = None, kind: str | None = None
 ) -> types.CallToolResult:
     """An error result of ``message``, as the assistant reads it, masked with line breaks kept;
-    with ``held``, its values too (#134, #333). An error of one of :data:`_REDACTOR_KINDS` (the
-    ``kind`` of the tool that failed) is redacted as before. Where the call is numbered, an
+    with ``held``, its values too (#134, #333). Where the call is numbered, an
     address or an email in it is too, with the numbers of the call's results (#333)."""
-    if kind in _REDACTOR_KINDS:
-        if held is None:
-            answer = redact(message)
-        else:
-            answer = bounded(held, lambda using: redact(using.scrub(message)), REDACTED)
-    else:
-        with holding(held) if held is not None else nullcontext():
-            answer = _for_assistant(message, lines=True)
+    with holding(held) if held is not None else nullcontext():
+        answer = _for_assistant(message, lines=True)
     answer = markers.mark_runs(message, answer, None, kind or "", lines=True)
     if (line := shown.kinds_line()) is not None:
         answer = f"{line}\n{answer}"
@@ -1007,7 +980,7 @@ class McpService:
             # enumerations from their values.
             parsed = spec.input_model.model_validate_json(json.dumps(arguments))
         except ValidationError as error:
-            invalid = f"{spec.name}: {_validation_message(error, spec.service, self._held)}"
+            invalid = f"{spec.name}: {_validation_message(error, self._held)}"
             return _error_result(invalid, self._held, spec.service), "invalid", 0
         context = _Context(
             self.runtime,

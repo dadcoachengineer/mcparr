@@ -345,16 +345,6 @@ def test_the_error_of_a_kind_that_has_moved_is_the_masker_s() -> None:
     assert getattr(new, "text", None) != old
 
 
-def test_the_errors_and_validation_labels_of_tdarr_are_the_masker_s() -> None:
-    held = service_corpus.held_for("held")
-    text = "radarr_queue: radarr instance 'Bearer abcdef123!2001:db8::1': unreachable"
-    assert service._error_result(text, held, "tdarr") == service._error_result(text, held, "radarr")
-    error = _invalid("Bearer abcdef123!2001:db8::1")
-    assert service._validation_message(error, "tdarr", held) == service._validation_message(
-        error, "radarr", held
-    )
-
-
 class _Arguments(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     limit: int = 1
@@ -371,7 +361,7 @@ def _invalid(key: str) -> ValidationError:
 def test_a_validation_error_is_labelled_by_the_masker() -> None:
     held = service_corpus.held_for("held")
     error = _invalid("Bearer abcdef123!2001:db8::1")
-    new = service._validation_message(error, "radarr", held)
+    new = service._validation_message(error, held)
     assert new.startswith("invalid arguments: Bearer [REDACTED]: ")
 
 
@@ -393,7 +383,7 @@ def test_the_assistant_s_text_is_masked_by_its_own_function(
     monkeypatch.setattr(service, "_for_assistant", lambda text, **_: "<assistant>")
     assert getattr(service._error_result("failed", held).content[0], "text", None) == "<assistant>"
     assert service._error_label(held, "a name") == "<assistant>"
-    assert service._validation_message(_invalid("x"), "radarr", held).count("<assistant>") == 1
+    assert service._validation_message(_invalid("x"), held).count("<assistant>") == 1
     # The records are not the assistant's.
     assert service._held_label(held, "a name") == "a name"
     assert service._activity_arguments(held, {"q": "a name"}) == '{"q": "a name"}'
@@ -573,7 +563,7 @@ def test_the_front_of_a_held_value_never_shows_in_the_place_of_a_validation_erro
     held = service_corpus.held_for("held")
     for padding in range(50, 64):
         error = _invalid("w" * padding + service_corpus.KEY)
-        shown = service._validation_message(error, "radarr", held)
+        shown = service._validation_message(error, held)
         assert "fake" not in shown, (padding, shown)
         assert shown.startswith("invalid arguments: ")
 
@@ -617,7 +607,7 @@ def test_no_validation_error_shows_the_front_of_a_held_value_cut_from_a_key(kind
     held = service_corpus.held_for("held")
     for padding in range(50, 64):
         error = _invalid("w" * padding + service_corpus.KEY)
-        shown = service._validation_message(error, kind, held)
+        shown = service._validation_message(error, held)
         assert "fake" not in shown, (kind, padding, shown)
     main = main_service.label("w" * 60 + service_corpus.KEY)
     assert "wfake" in main
