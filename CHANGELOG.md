@@ -5,6 +5,41 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Switching a tool off or on applies when you save it (#408):** the server read `config.yaml`
+  again every 2 seconds, so for up to that long after the page said it was saved, a tool that was
+  switched off could still be called, and one switched on was not offered. The save now asks the
+  server's own reloader to apply it before the answer returns (a `--stdio` process still finds it
+  within its poll). If it can't be applied (a log of changes that can't be written, a file that
+  can't be read, or more than 8 seconds), the answer says it is saved and not yet applied, the page
+  shows that, and System says why. MCParr keeps the old setting and applies the saved one by itself
+  within a few seconds, unless the file itself is the cause (a file that is refused stays so until
+  it is changed). The answer does not wait for MCP clients.
+- **Activity and an error keep the name of a tool (#409):** a held password that is a word in a
+  tool's name (`plex` in `plex_libraries`) hid it as `[REDACTED]_libraries` in Activity's rows and
+  filter list and at the front of an error. The name of a tool MCParr has is its own constant, and
+  is now recorded and shown as it is, a tool that is switched off included. Rows already in
+  Activity stay as they were. A name that a client sent and that is no tool of MCParr's is masked
+  as before, and so is the application log. The rest of an error is masked with its separator,
+  so a held value that begins at the colon is found.
+- **A release name's codec and group is no longer hidden as a key (#383):** `Show.2160p.WEB.H265-LongExampleGr0up` showed as `Show.2160p.WEB.[REDACTED]`. A run that starts with a known codec, source or audio tag and a dash (`x265-`, `H.264-`, `WEB-`), or is the dash and group after a bracketed tag (`[x264]-Group`), now shows when the group is under 20 characters, the run stands after a dot, a space, `[` or `(`, no `=` follows it, its word has no `?` or `&`, and no credential name (`key`, `token`, `password`) comes before it. A group of 20 or more is hidden as before, so a key of 20 or more characters after a tag is hidden as it is on its own; a key of 16 to 19 shows as it does on its own. Measured on 6,500 made-up names and 480,000 random keys (hex, Base64, Base64url, base62; 16 to 128 characters; after `.`, a space, `[`, `-`, `=`, `:`, `/` and after a tag): of 4,407 names with a group of 2 to 19 characters, 423 were hidden and 4 are (those hold an address-like `3.5.1.10`); 1,820 more keys show a part, all after a tag and a dash and none with 20 or more characters in a row; 110,000 random texts through `redact()`, `text()`, `mask()` and `mask_text()`, with nothing held and with values held, differ from the code before only in release tails. Names joined with underscores (`Show_S01E01_720p_WEB_x265-Group`) stay hidden as before.
+- **autobrr shows a release's file name (#384):** a name is no longer hidden as a host name if it
+  proves to be a release or an episode: it ends in the extension of a media, subtitle, archive or
+  torrent file, has a sign as a label of its own after the first (a resolution such as `1080p`, an
+  episode such as `S01E02`, a known source or codec, or a year), every label before the sign is a
+  word as a title has them (no mix of cases or of letters and digits, as a key has), and every label
+  after it is one a release has (an episode's title may stand after the episode). A site's address
+  before a name (`www.example.org.Some.Movie.2023.mkv`) is hidden with the front of the name, up to
+  the last label that is `www` or the end of an address (`com`, `net`, `org`, `to`, `me`, `cc` and
+  a few more), so `Come.to.Me.2015.1080p.WEB.mkv` reads from `.2015` on. Anything else stays hidden
+  as before: `report.mkv`, `irc.torrent`, a key with an extension, a name with no extension, and a
+  host name wherever it stands. A host name glued to a title by a dot, with none of those words,
+  reads with the title.
+- **Docker lists come in one order (#402):** `docker_containers` gives each container's ports by
+  container port, protocol, then published port, and `docker_container` gives its mounts by
+  destination, type, then access. Docker doesn't keep the order of either list between calls. The
+  sort comes before the cut to 50, so the same 50 are shown each time, however many Docker lists.
+  A container's name is its own name, not a link's alias (`/web/db`), whichever comes first.
+  Networks, containers and health checks were already in a fixed order, and log lines keep theirs.
 - **autobrr masks on the shared masker (#333, #311, #336):** the values of an IRC network (server,
   nick, NickServ account, proxy, passwords, invite words) are declared to it. A network of 1,000
   values and an error of 1 MB took 12 s to read and takes under 0.8 s (measured on one machine),
@@ -228,6 +263,12 @@ heading to the next, as the notes of that version's GitHub Release.
   form, one for texts with line breaks and a switch for each service, all off, so no other
   output changes
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
+- **A dialog's buttons wrap on a narrow screen (#385):** on a screen 320 pixels wide, the buttons at
+  the foot of an instance's dialog ran past its edge and Save was cut off (the dialog ended at 304
+  pixels, Save at 344). The footer now wraps, so no button passes the dialog's edge at 320 pixels
+  in the instance and log destination dialogs, with their delete and discard questions. Where the
+  buttons already fit on one line nothing moves (measured at 600, 768 and 1280 pixels); at 390 and
+  414 pixels the footers that did not fit, as the delete and discard questions, now wrap too.
 
 ## 0.4.4
 

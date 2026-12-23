@@ -36,6 +36,30 @@ test("a tool switch is saved to config.yaml, and survives a reload", async ({ pa
   await expect.poll(configText).not.toMatch(/stack_health/);
 });
 
+test("a tool switch the server could not apply yet says it is saved and not applied", async ({
+  page,
+}) => {
+  await toolsPage(page);
+  await page.route("**/api/v1/tools", async (route) => {
+    if (route.request().method() !== "PUT") {
+      await route.fallback();
+      return;
+    }
+    const real = await route.fetch();
+    await route.fulfill({ response: real, json: { ...(await real.json()), applied: false } });
+  });
+  const notice = page.getByText("Saved, but not applied yet");
+  await page.getByLabel("Offer stack_health").uncheck();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(notice).toBeVisible();
+  await expect.poll(configText).toMatch(/stack_health: disabled/);
+  await page.unroute("**/api/v1/tools");
+  await page.getByLabel("Offer stack_health").check();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(notice).toHaveCount(0);
+  await expect.poll(configText).not.toMatch(/stack_health/);
+});
+
 test("the default for new tools moves every tool that follows it", async ({ page }) => {
   await toolsPage(page);
   await page.getByLabel("New tools").selectOption("disabled");

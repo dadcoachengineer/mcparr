@@ -717,7 +717,10 @@ label.inline {
 .modal-body {
   padding: 28px;
 }
+/* Where the buttons do not fit on one line (a 320 pixel screen, or a question beside them), they
+   wrap onto the next, so none passes the dialog's edge (#385). */
 .modal-footer {
+  flex-wrap: wrap;
   border-top: 1px solid var(--border);
 }
 .spacer {
@@ -1207,4 +1210,12 @@ button.danger {
   .lookup-form {
     max-width: none;
   }
+}
+
+/* A save that is written and not yet applied by the server (#408). */
+.not-applied {
+  margin: 12px 0 0;
+  padding: 8px 12px;
+  border-left: 4px solid var(--warning);
+  background: var(--surface);
 }

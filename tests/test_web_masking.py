@@ -869,3 +869,51 @@ def test_putting_the_old_file_back_leaves_a_file_edited_since(tmp_path: Path) ->
     path.write_bytes(b"edited by hand")
     inst.restore_config(tmp_path, b"old", b"written")
     assert path.read_bytes() == b"edited by hand"
+
+
+# --- applied when the save returns (#408) -------------------------------------------------------
+
+
+async def test_a_save_asks_the_reloader_to_apply_it_and_says_so(site: Site) -> None:
+    asked: list[float] = []
+
+    async def apply(seconds: float) -> bool:
+        asked.append(seconds)
+        return True
+
+    site.state.apply = apply
+    async with site.client() as c:
+        saved = await put(c, {"qbittorrent": {"address": "show"}})
+    assert saved.status_code == 200
+    assert saved.json()["applied"] is True
+    assert len(asked) == 1
+    assert 0 < asked[0] <= 60
+    assert rows(site) == [("qbittorrent", "address", "mask", "show", "web", "admin")]
+
+
+@pytest.mark.parametrize("failure", ["false", "timeout", "error"])
+async def test_a_save_that_cannot_be_applied_is_saved_and_says_it_is_not_applied(
+    site: Site, failure: str
+) -> None:
+    async def apply(seconds: float) -> bool:
+        if failure == "timeout":
+            raise TimeoutError
+        if failure == "error":
+            raise OSError("disk")
+        return False
+
+    site.state.apply = apply
+    async with site.client() as c:
+        saved = await put(c, {"qbittorrent": {"address": "show"}})
+        assert saved.status_code == 200
+        assert saved.json()["applied"] is False
+        assert states(saved.json(), "qbittorrent")["address"] == "show"
+        again = await view(c)
+    assert states(again, "qbittorrent")["address"] == "show"  # the file holds it
+    assert rows(site) == [("qbittorrent", "address", "mask", "show", "web", "admin")]
+
+
+async def test_without_a_reloader_the_answer_has_no_applied_field(site: Site) -> None:
+    async with site.client() as c:
+        saved = await put(c, {"qbittorrent": {"address": "show"}})
+    assert "applied" not in saved.json()

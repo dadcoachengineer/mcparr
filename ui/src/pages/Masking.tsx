@@ -15,7 +15,7 @@ import {
   type MaskState,
   saveMaskingSettings,
 } from "../api";
-import { ErrorNote, PageToolbar } from "../components/Layout";
+import { ErrorNote, NotAppliedNote, PageToolbar } from "../components/Layout";
 import { formatTime } from "../hooks";
 
 // Settings, Masking (#333): which kinds of value each service shows the assistant. A change applies
@@ -48,6 +48,7 @@ export function MaskingSettingsPage(): ReactNode {
   const [settings, setSettings] = useState<MaskingSettings | null>(null);
   const [draft, setDraft] = useState<Draft>({});
   const [changes, setChanges] = useState<MaskingChanges | null>(null);
+  const [notApplied, setNotApplied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Set at once, not at the next render: a held Enter repeats faster than a render.
@@ -68,6 +69,7 @@ export function MaskingSettingsPage(): ReactNode {
   }, []);
 
   const load = useCallback(async (): Promise<void> => {
+    setNotApplied(false);
     try {
       show(await maskingSettings());
     } catch (caught) {
@@ -102,8 +104,11 @@ export function MaskingSettingsPage(): ReactNode {
     running.current = true;
     setBusy(true);
     setError(null);
+    setNotApplied(false);
     try {
-      show(await saveMaskingSettings(revision, draft));
+      const answer = await saveMaskingSettings(revision, draft);
+      show(answer);
+      setNotApplied(answer.applied === false);
       await loadChanges();
     } catch (caught) {
       const message = describeError(caught);
@@ -152,6 +157,7 @@ export function MaskingSettingsPage(): ReactNode {
         </button>
       </PageToolbar>
       <ErrorNote message={error} />
+      <NotAppliedNote shown={notApplied} />
       <p className="hint page-hint">
         Masking keeps private details out of what the assistant reads: a masked value is replaced in
         the text by a marker such as <code>[REDACTED-IP]</code>. Here you choose, for each service

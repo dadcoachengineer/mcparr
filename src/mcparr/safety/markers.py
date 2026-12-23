@@ -444,6 +444,10 @@ class Call:
         self._by_token: dict[str, tuple[str, str, str]] = {}
         self._services: dict[tuple[str, str], set[str]] = {}
         self._written: dict[tuple[str, str], str] = {}
+        # Set where the last check cleaned a result and left sentinels in it (#407): how much of a
+        # text the held values cover, outside MCParr's own constants. The numbered result is
+        # looked at again with it (``service._shows_more``).
+        self.guard: Callable[[str], tuple[int, ...]] | None = None
         # The widest number, in digits, that a value of each kind can have at the end of this
         # call: the counter, and at most CALL_CAP new values. Room is kept for that many digits
         # in a text with a limit, and a number wider than that (another call took numbers while

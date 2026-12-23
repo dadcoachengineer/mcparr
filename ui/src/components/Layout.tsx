@@ -182,6 +182,17 @@ export function PageToolbar({ title, children }: ToolbarProps): ReactNode {
   );
 }
 
+// A save that is written to config.yaml and not yet applied by the server (#408).
+export function NotAppliedNote({ shown }: { shown: boolean }): ReactNode {
+  return shown ? (
+    <p className="not-applied" role="status">
+      Saved, but not applied yet. The change is in config.yaml and MCParr keeps the old setting for
+      now. System says why. Unless the file itself is the cause, MCParr applies it by itself within
+      a few seconds.
+    </p>
+  ) : null;
+}
+
 export function ErrorNote({ message }: { message: string | null }): ReactNode {
   return message === null ? null : (
     <p className="error" role="alert">

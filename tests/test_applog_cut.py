@@ -14,12 +14,13 @@ from __future__ import annotations
 import base64
 
 import pytest
+from held_log import redact_for_log
 from test_applog_masker import KEY, PASSWORD
 
 from mcparr.safety import masker as masker_module
 from mcparr.safety import redact
 from mcparr.safety.masker import LOG_MAX_LENGTH, mask_for_log
-from mcparr.safety.redact import HeldSecrets, redact_for_log, redact_strict_outputs
+from mcparr.safety.redact import HeldSecrets, redact_strict_outputs
 from mcparr.safety.redact import redact as redact_text
 
 NOTICE = "…[truncated]"

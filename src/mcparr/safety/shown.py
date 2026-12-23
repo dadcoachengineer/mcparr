@@ -666,8 +666,9 @@ def _grow(joined: str, start: int, end: int, hold: str, *, stops: bool = True) -
     A word with a slash or a backslash in it that does not begin another path or a URL belongs to
     it (the last such word, within :data:`_REACH` words, ends its directories). Its file name goes
     on through the words up to the one with an extension, within :data:`_FILE_REACH`; where none
-    has one, through the words that begin with a capital, a digit or a bracket (a directory has
-    no extension, and a word in lower case could begin the text after the path). A word with a
+    has one, through the words that begin with a capital, a digit, a letter without case (as
+    Japanese or Arabic have them) or a bracket (a directory has no extension, and a word in lower
+    case could begin the text after the path). A word with a
     quote, an angle bracket or a pipe in it ends the path, and so does one of MCParr's markers
     (``hold`` stands for each) unless ``stops`` is False: a text that has no markers, or where
     what each marker stands for is not known, is read with them as words."""
@@ -696,9 +697,8 @@ def _grow(joined: str, start: int, end: int, hold: str, *, stops: bool = True) -
             through = named
         else:
             for first, last in rest:
-                if not (
-                    joined[first].isupper() or joined[first].isdigit() or joined[first] in "([{"
-                ):
+                begins = joined[first]
+                if not ((begins.isalnum() and not begins.islower()) or begins in "([{"):
                     break
                 through = last
     while through > start:
