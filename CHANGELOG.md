@@ -5,6 +5,14 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Plex, Tautulli, Seerr, Maintainerr and Kometa mask on the shared masker:** their titles, user
+  and display names, library names, product names and Kometa's problem messages are masked as one
+  pass over the values MCParr holds. A held credential in another case, percent-encoded, or (at 4
+  to 7 characters) inside a longer word is now `[REDACTED]`. A held `plex` or `movies` now hides
+  `Plex` and `Movies` too, and one written with JSON escapes or HTML references is hidden as well.
+  A value held only as a user name is matched as before. A cut to length no longer leaves half a
+  marker. The titles `seerr_requests` takes from Sonarr and Radarr are masked under their names
+  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **A held word beside a secret no longer shows a part of the secret:** with `plex` held as a
   password, `plex=password=ab&cd` gave `[REDACTED]=[REDACTED]&cd`, and `X-Plex-Token: a#b` showed
   `#b`, as the marker for `plex` had hidden or split the secret's name. The shared masker reads
