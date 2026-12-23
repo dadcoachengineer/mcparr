@@ -41,7 +41,7 @@ import uvicorn
 from mcp.server.stdio import stdio_server
 
 from mcparr import __version__
-from mcparr.applog import configure_logging, set_level
+from mcparr.applog import configure_logging, mask_early_records, set_level
 from mcparr.config import CONFIG_FILE, Bind, Config, ConfigError
 from mcparr.credentials import (
     CredentialError,
@@ -327,6 +327,7 @@ async def serve_stdio(
     env: Mapping[str, str],
 ) -> None:
     before = fingerprint(data_dir / CONFIG_FILE)
+    mask_early_records()
     runtime = _load(data_dir, kinds, env, first_start=True)
     # Its log removes held values from its first line (#134); the service keeps them current.
     hold_for_process(HeldSecrets(runtime.held_values()))
@@ -483,6 +484,7 @@ async def serve_http(
 ) -> None:
     """Run the server process until it is stopped by a signal or, in tests, by ``stop``."""
     before = fingerprint(data_dir / CONFIG_FILE)
+    mask_early_records()
     runtime = _load(data_dir, kinds, env, first_start=True)
     # The port is opened first, before anything is logged or started: a port in use ends the
     # start with one line (#12).
@@ -569,6 +571,7 @@ def create_admin_command(
     username: str,
     prompt: Callable[[str], str],
 ) -> int:
+    mask_early_records()
     # Load as the server does first, so the credential file exists before mcparr.db does.
     _load(data_dir, kinds, env, first_start=True)
     db = Database(data_dir / DATABASE_FILE)

@@ -137,9 +137,16 @@ heading to the next, as the notes of that version's GitHub Release.
   instance and client names Activity records, and a call's arguments in Activity are masked by the
   shared masker. An error keeps its line breaks, and a cut to 64 or 2,000 characters no longer
   splits a `[REDACTED]`. A held credential written as an HTML reference (`&#45;`) or in another
-  case, which showed before, is masked. The errors of autobrr stay as they were
-  until it moves, but for the place named in an invalid-arguments message, which no
-  longer shows the front of a held value
+  case, which showed before, is masked. The place named in an invalid-arguments
+  message no longer shows the front of a held value
+- **MCParr's own log uses the shared masker:** the console, the database rows that the Log page
+  and the export read, and records written before the settings are read. A held value a log
+  record carries in any of the forms the masker finds is masked, also in a library's record and in
+  a traceback with its causes, and a held HTML-decimal key, which showed, is hidden. Line breaks
+  stay. Every kind of value is masked, whatever a service shows, and no marker is numbered. A
+  record the masker fails on is written whole as `[REDACTED]`, one that can't be formatted is
+  written with the class of the error, and one logged while another is written waits for it. The
+  log keeps the first 65,536 characters of a record's masked text.
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **ReadMeABook, Calibre-Web, OpenAudible and qbit_manage mask their text with the shared
   masker:** a held key written percent-encoded or as HTML character references now shows as

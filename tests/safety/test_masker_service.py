@@ -423,7 +423,7 @@ def test_each_call_of_the_masker_is_given_the_text_as_it_came(
         given.append(text)
         return real(text, **kwargs)
 
-    monkeypatch.setattr(service, "mask_text", spy)
+    monkeypatch.setattr(masker, "mask_text", spy)
     name = f"no_such_tool {service_corpus.KEY}"
     service._held_label(held, name)
     service._error_label(held, name)

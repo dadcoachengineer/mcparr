@@ -15,7 +15,6 @@ handshake-era clients as a notification on their session, and to 2026-07-28 clie
 from __future__ import annotations
 
 import contextlib
-import contextvars
 import functools
 import json
 import logging
@@ -53,16 +52,14 @@ from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import USER_NAME_PARTS, Runtime, UnsavedValues
 from mcparr.safety import markers, shown
-from mcparr.safety.fence import clean_text, one_line
-from mcparr.safety.masker import MARKERS, _as_much_as_redact, mask_text
+from mcparr.safety.fence import clean_text
+from mcparr.safety.masker import MARKERS, masked_whole
 from mcparr.safety.redact import (
     REDACTED,
     HeldSecrets,
     bounded,
-    current_held,
     hold_for_process,
     holding,
-    holds_held,
     last_step,
     last_step_at,
     redact,
@@ -415,7 +412,7 @@ def _masked(
     (:func:`mcparr.safety.shown.read_over`) at the place of the cut, so it moves no cut; a record
     never is."""
     with unstepped():
-        answer = _masked_whole(text, lines)
+        answer = masked_whole(text, lines)
         if answer is not None and clean:
             answer = clean_text(answer)
     if answer is None:
@@ -430,30 +427,6 @@ def _masked(
     line = clean_text(text) if clean else text
     read, at = shown.read_over(None, line, None, answer, stepped, at, max_length, lines=lines)
     return read[:at]
-
-
-def _masked_whole(text: str, lines: bool) -> str | None:
-    """:func:`_masked` without the cut and the last step."""
-    masked = mask_text(text, lines=lines)
-    held = current_held()
-    if masked is not None and held is not None and holds_held(text):
-        masked = _as_much_as_redact(
-            text if lines else one_line(text), masked, (_before(held, text, lines),)
-        )
-    return masked
-
-
-def _redact_unstepped(text: str) -> str:
-    with unstepped():
-        return redact(text)
-
-
-def _before(held: HeldSecrets, text: str, lines: bool) -> str:
-    """What the redactor gave for ``text`` after ``held``'s values were removed from it, as it
-    did before the masker: with no value held, cleaned first unless ``lines``. Without the last
-    step: it is one of the two answers :func:`_as_much_as_redact` compares."""
-    scrubbed = held.scrub(text, note=False)
-    return contextvars.Context().run(_redact_unstepped, scrubbed if lines else clean_text(scrubbed))
 
 
 # The text MCParr writes down (a label, an Activity entry) and the text it sends back to the
