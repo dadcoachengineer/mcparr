@@ -171,6 +171,7 @@ def parts() -> list[Part]:
         *shapes_keys.MULTILINE,
         *shapes_keys.MARKERS,
         *shapes_keys.QUOTED_HEADERS,
+        *shapes_keys.AMPERSANDS,
     ]:
         found.append(Part(text, planted, "line breaks and markers", (("text", kind),)))
     for kind, email in shapes.EMAILS:

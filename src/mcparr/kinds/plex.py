@@ -56,6 +56,7 @@ from mcparr.kinds.common import (
     get_json,
     number,
     text,
+    use_masker,
     whole,
     word,
 )
@@ -64,6 +65,7 @@ from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "plex"
+use_masker(KIND)
 MAX_LIBRARIES: Final = 200
 MAX_SESSIONS: Final = 100
 MAX_EXTERNAL_IDS: Final = 10

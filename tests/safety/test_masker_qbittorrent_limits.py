@@ -158,6 +158,7 @@ async def test_kuma_does_not_wait_behind_qbittorrent() -> None:
 # --- a call that is cancelled stops, and frees its slot ---------------------------------------
 
 
+@pytest.mark.timing
 async def test_a_cancelled_call_ends_its_thread_at_the_next_check() -> None:
     started = threading.Event()
     checks: list[int] = []

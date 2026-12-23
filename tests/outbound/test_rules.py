@@ -936,3 +936,59 @@ def test_a_strict_utf_8_json_body_still_matches() -> None:
         headers={"content-type": "application/json"},
     )
     assert TDARR.match(request).name == "file"
+
+
+def test_a_path_may_end_in_one_slash_and_then_only_that_path_matches() -> None:
+    rule = RequestRule("r", "POST", "/api/", body=BodyKind.JSON, fixed_body={"cmd": "status"})
+    requests = RequestList(kind="svc", rules=(rule,))
+    built = build_request(requests, "r", "http://192.0.2.10:1")
+    assert built.url.raw_path == b"/api/"
+    assert requests.match(built) is rule
+    for path in ("/api", "/api//", "/api/x", "/"):
+        other = httpx.Request("POST", f"http://192.0.2.10:1{path}", json={"cmd": "status"})
+        with pytest.raises(RequestNotAllowed):
+            requests.match(other)
+
+
+@pytest.mark.parametrize("path", ["/", "//", "/a//", "/a///", "/a//b", "//a"])
+def test_any_other_empty_segment_in_a_rule_path_is_refused(path: str) -> None:
+    with pytest.raises(ValueError, match="bad path segment"):
+        RequestRule("r", "GET", path)
+
+
+def test_a_closing_slash_rule_works_under_a_base_url_with_a_path() -> None:
+    rule = RequestRule("r", "POST", "/api/", body=BodyKind.JSON, fixed_body={"cmd": "status"})
+    requests = RequestList(kind="svc", rules=(rule,))
+    base = "http://192.0.2.10:1/tf"
+    built = build_request(requests, "r", base)
+    assert built.url.raw_path == b"/tf/api/"
+    assert requests.match(built, "/tf") is rule
+    for path in ("/tf/api", "/api/", "/tf/tf/api/", "/tfx/api/", "/tf//api/"):
+        other = httpx.Request("POST", f"http://192.0.2.10:1{path}", json={"cmd": "status"})
+        with pytest.raises(RequestNotAllowed):
+            requests.match(other, "/tf")
+
+
+@pytest.mark.parametrize(
+    "path", ["/api/.", "/api/..", "/api/%2e", "/api/%2E%2E", "/api%2F", "/api/%2F"]
+)
+def test_a_closing_slash_rule_refuses_a_dot_or_an_encoded_slash_after_it(path: str) -> None:
+    rule = RequestRule("r", "POST", "/api/", body=BodyKind.JSON, fixed_body={"cmd": "status"})
+    requests = RequestList(kind="svc", rules=(rule,))
+    request = httpx.Request("POST", f"http://192.0.2.10:1{path}", json={"cmd": "status"})
+    with pytest.raises(RequestNotAllowed):
+        requests.match(request)
+
+
+def test_a_trailing_slash_is_part_of_a_pinned_path() -> None:
+    rules = RequestList(kind="slash", rules=(RequestRule("status", "GET", "/api/"),))
+    assert rules.match(httpx.Request("GET", f"{BASE}/api/")).name == "status"
+    for path in ("/api", "/api//", "/api/x", "/"):
+        with pytest.raises(RequestNotAllowed):
+            rules.match(httpx.Request("GET", f"{BASE}{path}"))
+
+
+@pytest.mark.parametrize("path", ["/", "//", "/api//", "/a//b", "//api"])
+def test_an_empty_segment_other_than_one_trailing_slash_is_not_a_valid_pin(path: str) -> None:
+    with pytest.raises(ValueError, match="bad path segment"):
+        RequestRule("x", "GET", path)
