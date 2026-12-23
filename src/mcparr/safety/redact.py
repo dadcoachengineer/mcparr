@@ -1647,8 +1647,6 @@ _NAME_SET: Final = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwx
 _VALUE_TAIL: Final = re.compile(
     rf"(?i)(?:{_NEXT_PARAMETER}(?:{_MARK}|[^\s&;,\"'#%]|%(?!26|3[Bb]))*)+"
 )
-_HIDDEN_NAME: Final = re.compile(r"\[REDACTED\](?:[=:]|%3[DdAa])\[REDACTED\]\s{0,8}\Z")
-_HIDDEN_REACH: Final = 40  # more than two markers, a separator and the white space take
 _SEP_REACH: Final = 20  # what a separator and its white space take, at most
 _NAME_REACH: Final = 140  # more than a name of 64 characters and its suffix can take
 # A password is what is between the ``:`` of a login and the marker for the address that followed
@@ -1758,12 +1756,7 @@ def with_last_step(make: Callable[[], str | None]) -> str | None:
 
 
 def _is_secret_name_before(text: str, pos: int) -> bool:
-    """Whether a secret's name and its separator end at ``pos``, or what has hidden them. After a
-    held value and a ``=`` a pass reads the name as a value: with ``plex`` held,
-    ``plex=password=ab&cd`` is ``[REDACTED]=[REDACTED]&cd`` to it, and ``plex=token: ab&cd`` is
-    ``[REDACTED]=[REDACTED] [REDACTED]&cd``. So a marker is a name here."""
-    if _HIDDEN_NAME.search(text, max(0, pos - _HIDDEN_REACH), pos):
-        return True
+    """Whether a secret's name and its separator end at ``pos``."""
     head = text[max(0, pos - _SEP_REACH) : pos]
     if (sep := _SEP_BEFORE.search(head)) is None:
         return False
@@ -1772,8 +1765,6 @@ def _is_secret_name_before(text: str, pos: int) -> bool:
     while start > 0 and text[start - 1].isspace() and end - start < 8:
         start -= 1
     end = start
-    if text.endswith(REDACTED, 0, end):
-        return True
     while start > 0 and text[start - 1] in _NAME_SET and end - start <= _NAME_REACH:
         start -= 1
     return _NAME_FULL.fullmatch(text, start, end) is not None
@@ -1831,6 +1822,12 @@ def _stepped(text: str, at: int) -> tuple[str, int]:
         for pattern in (_BEFORE_HOST, _BEFORE_MARKED_HOST, _BEFORE_WORD_HOST):
             body, at = _replaced(body, at, _logins(pattern, body))
     return body + notice, at
+
+
+def stepped(text: str) -> str:
+    """``text`` with the last step, within :func:`unstepped` too: for a caller that asks what the
+    step would hide, and shows no part of the answer."""
+    return _last_step(text)
 
 
 def _distinct(given: str, *others: str) -> tuple[str, ...]:

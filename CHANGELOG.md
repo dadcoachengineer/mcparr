@@ -5,10 +5,10 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
-- **A held word in front of a secret no longer shows the secret's end:** with `plex` held as a
+- **A held word beside a secret no longer shows the secret's end:** with `plex` held as a
   password, `plex=password=ab&cd` gave `[REDACTED]=[REDACTED]&cd`, as the marker had hidden the
-  name that the last step looks for. A marker before the value counts as a name now, and the
-  whole value is hidden. The next parameter of an address (`&page=2`) still shows
+  name that the last step looks for. The shared masker looks for the end of such a secret before
+  it hides anything, and hides it with the held values
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **Sonarr, Radarr, Prowlarr, Bazarr and Recyclarr use the shared masker:** the text they return
   (release names, queue, health and subtitle messages, indexer and instance names, log records)

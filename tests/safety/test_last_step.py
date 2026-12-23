@@ -23,6 +23,7 @@ import pytest
 
 from mcparr.kinds.common import message, text, unfenced
 from mcparr.safety import redact as redactor
+from mcparr.safety.fence import strip_invisible
 from mcparr.safety.masker import Category, Declared, Literal, mask, mask_text
 from mcparr.safety.redact import TRUNCATED, HeldSecrets, holding, redact
 from safety import shapes, shapes_build
@@ -179,53 +180,65 @@ def test_the_step_can_be_left_out_to_give_what_the_passes_before_it_give() -> No
         assert redact("password=a&b") == "password=[REDACTED]"
 
 
-# --- a held value in the place of a secret's name -------------------------------------------------
+# --- a held value beside a secret that MCParr does not hold (#333) --------------------------------
 
 
 @pytest.mark.parametrize(
     ("line", "now"),
     [
-        # The word that is held stands before a ``=``, and hides the name of the secret after it.
-        ("plex=password=ab1cd&ef2gh end", "[REDACTED]=[REDACTED] end"),
+        # The word that is held stands before a ``=``, and its marker takes in the secret's name.
+        ("plex=password=ab1cd&ef2gh end", "[REDACTED] end"),
         ("Plex=api_key%3D24&cJaH5k8d end", "[REDACTED]=[REDACTED] end"),
-        ("plex=https://nas.example.net/api?apikey=6fFje&HB92HkC", "[REDACTED]=[REDACTED]"),
+        ("plex=https://nas.example.net/api?apikey=6fFje&HB92HkC", "[REDACTED]"),
         ("plex=token: ab1cd&ef2gh end", "[REDACTED]=[REDACTED] [REDACTED] end"),
         ("plex=token: &ef2gh end", "[REDACTED]=[REDACTED] [REDACTED] end"),
-        ("plex:token: ab1cd&ef2gh end", "[REDACTED]:token: [REDACTED] end"),
-        ("plex%3Dtoken: ab1cd&ef2gh end", "[REDACTED]%3Dtoken: [REDACTED] end"),
-        # What stands before the ``=`` is a marker, and not any word that ends as one does.
-        ("arr[0]=&ef2gh end", "arr[0]=&ef2gh end"),
         ("plex=secret = &ef2gh end", "[REDACTED]=[REDACTED] = [REDACTED] end"),
-        # The next parameter of an address and an HTML reference are no part of a value.
+        ("plex:token: ab1cd&ef2gh end", "[REDACTED]:token: [REDACTED] end"),
+        # The secret has a ``=`` of its own, or the word stands a second time after it.
+        ("plex==password=d=C&bA5cJ&aEa end", "[REDACTED] end"),
+        ("plex=password=ab1cd&ef2gh Plex", "[REDACTED] [REDACTED]"),
+        # A login's password, up to the address after it.
+        ("plex=token:4Bf&67#@nas.example.net/x", "[REDACTED]=[REDACTED]"),
+        ("plex user:hunter2x!a@192.0.2.1 end", "[REDACTED] user:[REDACTED-EMAIL] end"),
+        # A piece of it that stands in the line twice is shown by no way to read the answer.
+        ("plexu:x!a@192.0.2.1abx!plex#a", "[REDACTED]u:[REDACTED]#a"),
+        # Characters that are not shown stand before the secret's end.
+        ("plex=" + "\u200b" * 9 + "password=ab1cd&ef2gh end", "[REDACTED] end"),
+        # The next parameter of an address and an HTML reference are no part of a value, and
+        # neither is a word beside a held one that is no name.
         ("plex=abc&page=2", "[REDACTED]=[REDACTED]&page=2"),
         ("a plex&amp;more", "a [REDACTED]&amp;more"),
-        # Nor is a word beside a held one that is no name.
         ("plex&chill", "[REDACTED]&chill"),
         ("plex & chill", "[REDACTED] & chill"),
     ],
 )
-def test_a_value_goes_on_after_an_ampersand_where_a_held_word_hides_its_name(
-    line: str, now: str
-) -> None:
+def test_a_secret_beside_a_held_word_is_hidden_to_its_end(line: str, now: str) -> None:
     with holding(HeldSecrets(["plex"])):
         assert mask_text(line) == now
-        if "Plex" not in line:  # redact() finds a value of four letters in its own case alone
-            assert redact(line) == now
+        # A log's or an error's text keeps its line breaks, and the characters that aren't shown.
+        assert strip_invisible(mask_text(line, lines=True) or "") == now
 
 
-def test_a_held_word_beside_a_secret_shows_no_more_of_it_than_with_nothing_held() -> None:
+@pytest.mark.parametrize("held", [["plex", "movies"], ["fake-api-key-0000", "plex"]])
+def test_a_held_word_beside_a_secret_shows_no_more_of_it_than_with_nothing_held(
+    held: list[str],
+) -> None:
     rng = random.Random(5)  # noqa: S311
+    words = ["Plex", "plex", "movies", "MovIEs", "xplexy", "plexamp"]
+    marks = ["=", "==", ": ", ":", " ", "&", "%3D", '="', "; "]
     names = ["apikey=", "token: ", "token:", "password=", "api_key%3D", "?passkey=", "secret = "]
     names += ["https://nas.example.net/api?apikey=", "X-Api-Key: ", "Authorization: Bearer "]
-    # No ``=``: a secret that has one can be one marker with the name before it, up to the ``&``.
-    letters = "ABCDEFGHJKabcdefghjk23456789" * 2 + "&<>;!'\"/+"
+    names += ["https://u:", "user:", "pass=", "Cookie: sid="]
+    ends = ["", " end", "&page=1", " Plex", "; plex MovIEs", "@nas.example.net/x"]
+    ends += ["@192.0.2.1 Plex", " plexamp", " plex=token: x&y"]
+    letters = "ABCDEFGHJKabcdefghjk23456789" * 2 + "&=<>;%!'\"/@+#"
 
     def most(shown: str | None, secret: str) -> int:
-        """The length of the longest piece of ``secret``, of three characters or more, shown."""
+        """The length of the longest piece of ``secret``, of two characters or more, shown."""
         return max(
             (
                 size
-                for size in range(3, len(secret) + 1)
+                for size in range(2, len(secret) + 1)
                 for at in range(len(secret) - size + 1)
                 if secret[at : at + size] in (shown or "")
             ),
@@ -233,9 +246,9 @@ def test_a_held_word_beside_a_secret_shows_no_more_of_it_than_with_nothing_held(
         )
 
     for _ in range(3_000):
-        secret = "".join(rng.choice(letters) for _ in range(rng.randint(8, 18)))
-        word = rng.choice(["Plex", "plex", "xplexy"]) + rng.choice(["=", "==", ": ", ":", " ", "&"])
-        line = f"x {word}{rng.choice(names)}{secret}{rng.choice(['', ' end', '&page=1'])}"
+        secret = "".join(rng.choice(letters) for _ in range(rng.randint(4, 20)))
+        before = rng.choice(["", "x ", "plex "]) + rng.choice(words) + rng.choice(marks)
+        line = before + rng.choice(names) + secret + rng.choice(ends)
         alone = most(mask_text(line), secret)
-        with holding(HeldSecrets(["plex"])):
+        with holding(HeldSecrets(held)):
             assert most(mask_text(line), secret) <= alone, line
