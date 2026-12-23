@@ -135,7 +135,8 @@ _DOUBLE_HOST: Final = (
     r"|(?i:localhost)(?![A-Za-z0-9_-]|\.[A-Za-z0-9])"
     r"|(?=[0-9_-]{0,62}[A-Za-z])[A-Za-z0-9][A-Za-z0-9_-]{0,62}(?=:\d{1,5}(?![A-Za-z0-9])))"
 )
-_PASSWORD: Final = rf"(?:{_LOGIN_CHAR}|{_MARK}){{1,256}}"
+# An ``&`` is a part of the password here: a next parameter has a ``=``, at which this ends.
+_PASSWORD: Final = rf"(?:{_LOGIN_CHAR}|{_MARK}|&(?:amp;|#38;)?){{1,256}}"
 # Where autobrr's passes took ``2540example.com`` for a host, the text is ``%[REDACTED-HOST]``, and
 # where the pass for an address took ``2540::1`` for one, it is ``%[REDACTED-IP]``: read as the
 # same login only where the password holds a letter and a digit (``ab:90%`` is a percentage, as
