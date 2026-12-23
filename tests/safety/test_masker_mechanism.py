@@ -90,7 +90,9 @@ def test_the_masker_ends_with_the_held_set() -> None:
     del held
     gc.collect()
     assert gone() is None
-    assert len(masker._HELD_ONLY) == before - 1
+    # At least this one's: a held set that an earlier test left in a reference cycle goes in the
+    # same collection, and takes its masker with it, so the count may fall by more than one.
+    assert len(masker._HELD_ONLY) <= before - 1
 
 
 def test_nothing_held_is_one_masker_that_finds_nothing() -> None:

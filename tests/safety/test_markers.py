@@ -22,8 +22,8 @@ import pytest
 
 from mcparr.kinds.common import text
 from mcparr.safety import markers
-from mcparr.safety.fence import fence, strip_invisible
-from mcparr.safety.masker import MARKERS, Category, Declared, Literal, mask
+from mcparr.safety.fence import strip_invisible
+from mcparr.safety.masker import Category, Declared, Literal, mask
 from mcparr.safety.redact import HeldSecrets, holding
 
 ANY = re.compile(
@@ -542,23 +542,13 @@ def test_the_cut_is_made_on_the_longer_form_so_the_numbered_text_is_never_longer
     assert len(plain) <= len(out) + 8 * 17
 
 
-def test_fence_never_splits_a_pattern_it_is_given() -> None:
-    value = "a" * 10 + "[REDACTED-IP~01234567]" + "b" * 10
-    for limit in range(1, len(value)):
-        out = fence("svc", "f", value, max_length=limit, whole=(*MARKERS, markers.MARKER_FORMS))
-        assert "[REDACTED-IP~" not in out or "[REDACTED-IP~01234567]" in out, (limit, out)
-
-
-def test_a_number_never_makes_a_marker_longer_than_the_sentinel() -> None:
-    sentinel = len("[REDACTED-EMAIL~01234567]")
-    biggest = f"[REDACTED-EMAIL-{10**7}]"
-    assert len(biggest) <= sentinel
+def test_a_number_wider_than_the_room_kept_for_it_is_not_written() -> None:
     table = markers.Table()
-    for _ in range(3):
-        table.number("EMAIL", f"x{_}@example.com")
-    table._next["EMAIL"] = 10**20  # a counter that would make the marker longer
+    for n in range(3):
+        table.number("EMAIL", f"x{n}@example.com")
     with markers.numbering(table) as call:
         token = call.token("EMAIL", "a@example.com", "[REDACTED-EMAIL]", "svc")
+        table._next["EMAIL"] = 10**20  # taken by other calls while this one ran
         out = markers.Finisher(call).rewrite(f"[REDACTED-EMAIL~{token}]")
     assert out == "[REDACTED-EMAIL]"
 

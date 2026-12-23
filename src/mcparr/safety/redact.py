@@ -30,7 +30,9 @@ lines, error bodies). It replaces, in this order:
    left intact);
 9. long hexadecimal runs (32 or more) and random-looking token runs (20 or more letters and
    digits, mixing upper case, lower case and digits, changing class on at least a third of the
-   characters, so a release name such as ``Spider-Man-No-Way-Home-2021-1080p`` is left intact).
+   characters, so a release name such as ``Spider-Man-No-Way-Home-2021-1080p`` is left intact; and
+   the codec and group at its end, ``x265-Group``, where the group is under 20 characters: see
+   :mod:`mcparr.safety.release_tail`).
 10. a value after a marker and an ``=`` (``[REDACTED] = x``), which a scheme word that took a
     key's name as its value leaves behind.
 
@@ -85,6 +87,7 @@ from mcparr.safety.fence import (
     strip_invisible_map,
 )
 from mcparr.safety.rare_forms import replaced as _replaced
+from mcparr.safety.release_tail import Tails
 
 REDACTED: Final = "[REDACTED]"
 REDACTED_URL: Final = "[REDACTED-URL]"
@@ -475,16 +478,27 @@ _EMAIL_V6: Final = re.compile(
 # see what follows it), and the most colons in one (``1:2:3:4:5:6:7::``), so that the ends of it
 # that are tried, and the work for each place, are bounded.
 _V6_RUN: Final = re.compile(r"[0-9A-Fa-f:.]{1,46}")
+_V6_START: Final = re.compile(r"\[?[0-9A-Fa-f]{0,4}:")
 _V6_ZONE: Final = re.compile(_V6_ZONE_TEXT)
-# A zone is 32 characters at most, as an interface name is not longer. A key that ``%40`` or ``%3A``
-# joined to an address (``user@2001:db8::15%40`` and 40 hex digits) was read as such a zone up to
-# that limit, and what was left of it showed (#380). A word after the ``%`` that is longer than the
-# limit is no name: the zone takes in all of it, to a character that an address, another login or a
-# parameter goes on with (that is not the end of a key, and the later passes read it as they did).
-# A shorter word is a zone as before, which ends at its last letter or digit.
-_V6_ZONE_WORD: Final = re.compile(r"[0-9A-Za-z._~-]*[0-9A-Za-z_~-]")
-_V6_ZONE_WORD_STOPS: Final = tuple("@%+:[=")
-_V6_ZONE_LIMIT: Final = 32
+# ``%40`` and ``%3A`` are an ``@`` and a ``:``, and begin no interface's name. A key that one of
+# them joined to an address (``user@2001:db8::15%40`` and 40 hex digits) was read as a zone up to
+# the zone's 32 characters, or to the first ``/`` or ``+`` in it, and what was left of it showed
+# (#380). So a word after one of them, of as many characters as the token pass reads as a key on,
+# goes with the login to its end, a port or a name glued to it too. After the padding of a Base64
+# key goes the next word, which the pass for a secret's name reads as the value after a ``=``. Any
+# other word after a ``%`` is a key if it is longer than a zone can be. To take in the start of
+# what follows could show the rest of that: this reading is one more output, given only where it
+# shows nothing that the one without it hides (see :func:`with_joined_keys`).
+_KEY_CHAR: Final = r"[^\s&\"'`<>,;()\[\]{}]"
+_V6_JOINED: Final = re.compile(
+    rf"%(?:(?:25)?(?:40|3[Aa]){_KEY_CHAR}{{20,}}|[0-9A-Za-z_~-]{{33,}})"
+    rf"(?:(?<==)[ \t]{{1,8}}{_KEY_CHAR}+)?(?<![.:])"
+)
+# Where the second reading can differ at all: such a word after what an address can end in, so not
+# after ``http`` in an encoded URL (``http%3A%2F%2F``).
+# It begins with the ``%``, so that a text without one costs nothing.
+_V6_JOINED_THERE: Final = re.compile(_V6_JOINED.pattern.replace("%", r"%(?<=[0-9A-Fa-f:.\]]%)", 1))
+_READ_JOINED: Final[ContextVar[bool]] = ContextVar("mcparr_read_joined", default=False)
 _V6_COLONS: Final = 8
 _HEX_COLONS: Final = re.compile(r"[0-9A-Fa-f:]{0,45}$")
 # Run after the token-like pass, on what it left: an address beside a held value's mark, which is
@@ -559,19 +573,22 @@ def ipv6_end(text: str, start: int) -> int | None:
         end = begin + length
         zone = _V6_ZONE.match(text, end)
         after = zone.end() if zone else end
-        word = _V6_ZONE_WORD.match(text, zone.start() + 1) if zone else None
-        if word and len(word[0]) > _V6_ZONE_LIMIT:
-            stop = text[word.end() : word.end() + 1]
-            after = word.end() if stop not in _V6_ZONE_WORD_STOPS else after
         if bracket:
             if text.startswith("]", after):
-                return after + 1
+                return _joined_end(text, after + 1)
             continue
         following = text[end : end + 1]
         if following.isascii() and following.isalnum():
             continue
-        return after
+        return max(after, _joined_end(text, end))
     return None
+
+
+def _joined_end(text: str, end: int) -> int:
+    """Where the key ends that a ``%`` joins to the address that ends at ``end`` (see _V6_JOINED),
+    while that is read; or ``end``."""
+    joined = _V6_JOINED.match(text, end) if _READ_JOINED.get() else None
+    return joined.end() if joined else end
 
 
 def _ends_an_address(match: re.Match[str], local: str) -> bool:
@@ -607,9 +624,14 @@ def _email_v6(text: str) -> str:
         # keeps the text from being written twice if one ever does.
         if match.start() < done:
             continue
+        if _V6_START.match(text, match.end()) is None:
+            continue
+        # First what needs no look at the text after it: that can be read to the end of a long word
+        # (see _V6_JOINED), and only a login that is replaced takes that word out of the way.
+        if _ends_an_address(match, match.group(1) or match.group(2)):
+            continue
         end = ipv6_end(text, match.end())
-        local = match.group(1) or match.group(2)
-        if end is None or _ends_an_address(match, local):
+        if end is None:
             continue
         out += (text[done : match.start()], REDACTED_EMAIL)
         done = end
@@ -659,23 +681,43 @@ def _looks_random(run: str) -> bool:
     return changes * 3 >= len(run)
 
 
-def _token_like(match: re.Match[str]) -> str:
+def _token_pass(text: str) -> str:
+    """The token pass over ``text``: a run that looks random is hidden, but for the tail of a
+    release name (#383)."""
+    tails = Tails(text, is_credential_name)
+    return _TOKEN_LIKE.sub(lambda match: _token_like(match, tails), text)
+
+
+def _token_pass_marked(text: str) -> str:
+    tails = Tails(text, is_credential_name)
+    return _TOKEN_LIKE.sub(lambda match: _token_like_marked(match, tails), text)
+
+
+def _tail_of(match: re.Match[str], tails: Tails) -> bool:
+    """Whether a run that looks random is the tail of a release name (see ``release_tail``), asked
+    of no run that the pass would show."""
+    return tails.is_tail(match.start(), match.end())
+
+
+def _token_like(match: re.Match[str], tails: Tails | None = None) -> str:
     # A held value's mark is letters, which would make a run look less random than the text it
     # stands in for: the run is judged without the marks, and each part beside a mark on its own,
     # each of them without a "-" or "_" at its ends (what joined a part to the value).
     run = match.group(0)
     if HELD_MARK not in run:
-        return REDACTED if _looks_random(run) else run
+        if not _looks_random(run):
+            return run
+        return run if tails is not None and _tail_of(match, tails) else REDACTED
     parts = [run.replace(HELD_MARK, ""), *run.split(HELD_MARK)]
     return REDACTED if any(_looks_random(part.strip("_-")) for part in parts) else run
 
 
-def _token_like_marked(match: re.Match[str]) -> str:
+def _token_like_marked(match: re.Match[str], tails: Tails | None = None) -> str:
     # As _token_like, and a part beside a mark holding a long hex run is taken as random too, so
     # the whole run is masked, not just the hex beside the mark (#212).
     run = match.group(0)
     if HELD_MARK not in run:
-        return REDACTED if _looks_random(run) else run
+        return _token_like(match, tails)
     parts = [run.replace(HELD_MARK, ""), *run.split(HELD_MARK)]
     random = any(_looks_random(p.strip("_-")) or _HEX_RUN.search(p) for p in parts[1:])
     return REDACTED if random or _looks_random(parts[0].strip("_-")) else run
@@ -1711,10 +1753,44 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     return answer if keep_marks else last_step(answer)
 
 
+def with_joined_keys[T](text: str, make: Callable[[], T], shown: Callable[[T], str | None]) -> T:
+    """What ``make`` gives for ``text``; or, where a key may be joined to an IPv6 address, what it
+    gives with that key read (see _V6_JOINED), if ``shown`` of that shows nothing that ``shown`` of
+    the first hides (#380). Both are whole answers, each made of the outputs of one reading: what
+    the two disagree on says nothing about a secret, and a caller that hid it could hide the name
+    by which the last step finds a password. The last step reads such names too, so the answers
+    are compared without it and with it."""
+    first = make()
+    before = shown(first)
+    if before is None or _READ_JOINED.get() or "%" not in text:
+        return first
+    # As the passes read it: an invisible character parts no address from a key.
+    if _V6_JOINED_THERE.search(strip_invisible(text)) is None:
+        return first
+    token = _READ_JOINED.set(True)
+    try:
+        joined = make()
+    finally:
+        _READ_JOINED.reset(token)
+    after = shown(joined)
+    if after is None or shows_other(after, before) or shows_other(stepped(after), stepped(before)):
+        return first
+    return joined
+
+
 def _redact_main(
     text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool = False
 ) -> str:
-    """:func:`redact` without the last step: what main gives, to the pick among its outputs."""
+    """:func:`redact` without the last step: what main gives, to the pick among its outputs, or
+    that with a joined key read (see :func:`with_joined_keys`)."""
+    return with_joined_keys(
+        text,
+        lambda: _redact_once(text, max_length=max_length, keep_marks=keep_marks),
+        lambda answer: answer,
+    )
+
+
+def _redact_once(text: str, *, max_length: int, keep_marks: bool) -> str:
     # f2c9936 held fewer forms of a value. A mark where one held since stands can keep a pass
     # from masking the text beside it, where the form was left and that text masked: where this
     # output shows more than the same passes give with those forms alone, which show no more than
@@ -1726,6 +1802,9 @@ def _redact_main(
     with _noting(held) as noted:
         shown = _redacted(text, max_length=max_length, keep_marks=keep_marks)
     with holding(held.as_before):
+        # One reading, with no joined key read: a joined reading is given only where it shows
+        # nothing that this one hides (see with_joined_keys), so what is found against this bound
+        # for the joined answer would be found for the first, and the other way only hides more.
         bound = _redacted(text, max_length=max_length, keep_marks=keep_marks)
     if shows_other(shown, bound):
         return REDACTED
@@ -2073,7 +2152,7 @@ def _redact_marked(text: str, *, keep_marks: bool) -> str:
     text = _IPV6.sub(_ipv6, text)
     text = _IPV4.sub(_ipv4, text)
     text = _LONG_HEX.sub(REDACTED, text)
-    text = _TOKEN_LIKE.sub(_token_like_marked, text)
+    text = _token_pass_marked(text)
     text = _IPV6_AT_MARK.sub(_ipv6_at_mark, text)
     if keep_marks:
         return _close_nested(text, mask=False)
@@ -2139,7 +2218,7 @@ _TAIL: Final[tuple[_Pass, ...]] = (
     _sub(_IPV6, _ipv6),
     _sub(_IPV4, _ipv4),
     _sub(_LONG_HEX, REDACTED),
-    _sub(_TOKEN_LIKE, _token_like),
+    _token_pass,
 )
 # Each pair also with the words without which its two passes give the same text, found in the
 # text folded as an IGNORECASE pattern reads it (see _folded): passes only ever take text out and
