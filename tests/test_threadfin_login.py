@@ -184,3 +184,22 @@ async def test_a_retry_that_is_refused_again_withholds_the_login_again(tmp_path:
         assert (await press_test(c))["login_withheld"] is True
         assert net.commands == ["login", "login"]
     assert stack.rejected()
+
+
+async def test_a_good_test_ends_the_pause_that_a_failed_sign_in_left(tmp_path: Path) -> None:
+    net = Threadfin()
+    accepted, net.login = {"status": True}, {"status": False, "err": "not ready"}
+    stack = Stack(tmp_path, net)
+    assert (await stack.status())["api"] == "sign_in_unexpected"
+    net.login = accepted
+    # Threadfin works again, but no sign-in is sent for a minute, and each text says that it may
+    # be the last one that failed.
+    async with Client(stack.service.server, mode="legacy") as client:
+        health: types.CallToolResult = await client.call_tool("stack_health", {})
+    assert "none is sent for a minute" in json.dumps(health.structured_content)
+    assert (await stack.status())["api"] == "sign_in_unexpected"
+    assert net.commands == ["login"]
+    async with interface(stack) as c:
+        await press_test(c)
+    assert (await stack.status())["api"] == "read"
+    assert net.commands == ["login", "login", "status", "login", "status"]
