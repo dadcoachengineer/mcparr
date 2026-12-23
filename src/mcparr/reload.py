@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import stat
+import threading
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Final
@@ -24,6 +25,7 @@ from mcparr.config import ConfigError
 from mcparr.credentials import CredentialError
 from mcparr.files import FileTooLargeError, NotRegularFileError, read_regular
 from mcparr.health import Health, Severity
+from mcparr.masking_audit import widens
 from mcparr.runtime import Runtime, carry_changed
 
 HEALTH_KEY: Final = "config"
@@ -31,6 +33,12 @@ DEFAULT_INTERVAL_SECONDS: Final = 2.0
 MAX_HASHED_BYTES: Final = 1024 * 1024
 
 type Fingerprint = tuple[int, int, str] | None
+# Logs a runtime's masking policy. It gets the runtime and a test that its config file has not
+# changed since it was read, and returns False, having logged nothing, if the test fails.
+type Audit = Callable[[Runtime, Callable[[], bool]], bool]
+
+# What a file is marked with to be read again at the next poll.
+_RETRY: Final[Fingerprint] = (-1, -1, "retry")
 
 _log = logging.getLogger("mcparr.reload")
 
@@ -63,8 +71,20 @@ class Reloader:
         health: Health,
         watch: Callable[[], Sequence[Path]] | None = None,
         notify: Callable[[], Awaitable[None]] | None = None,
+        audit: Audit | None = None,
     ) -> None:
         self.runtime = runtime
+        self._audit = audit
+        self._unchanged: Callable[[], bool] = lambda: True
+        # A served runtime whose masking policy could not be logged (a narrowing), and the test
+        # that its file is unchanged; logged at a later poll.
+        self._unlogged: tuple[Runtime, Callable[[], bool]] | None = None
+        # The last reason a load, a log write or an apply was refused. Asked again for the same
+        # reason (a widening held back by a locked database, poll after poll), the warning and the
+        # health message are not repeated.
+        self._last_refusal: str | None = None
+        # Loading and logging run in a worker thread, one at a time.
+        self._busy = threading.Lock()
         self._load = load
         self._on_change = on_change
         self._notify = notify
@@ -78,10 +98,13 @@ class Reloader:
 
     def _poll(self) -> Runtime | None:
         """A new runtime if a watched file changed and loads; otherwise None."""
+        self._log_unlogged()
         current = self._fingerprints(list(self._seen))
         if current == self._seen:
             return None
         self._seen = current
+        config = self.runtime.watched[0]
+        before = current.get(config)
         try:
             runtime = self._load()
             if runtime.credentials.install_secret != self.runtime.credentials.install_secret:
@@ -97,11 +120,16 @@ class Reloader:
             self._refuse(f"unexpected {type(error).__name__}; see MCParr's log")
             return None
         self._seen = self._fingerprints(runtime.watched)
+        self._unchanged = lambda: fingerprint(config) == before
         # A credential that changed is still held for a while: old log lines may hold it (#148).
         return carry_changed(self.runtime, runtime)
 
-    def _refuse(self, reason: str) -> None:
-        """Keep the running runtime, say why, and also watch the files the failed config names."""
+    def _refuse(self, reason: str, *, once: bool = False) -> None:
+        """Keep the running runtime, say why, and also watch the files the failed config names.
+        With ``once``, nothing is said again if the last refusal had this very reason."""
+        if once and reason == self._last_refusal:
+            return
+        self._last_refusal = reason
         self._health.set(
             HEALTH_KEY,
             Severity.ERROR,
@@ -118,34 +146,96 @@ class Reloader:
         for path in extra:
             self._seen[path] = fingerprint(path)
 
-    def _apply(self, runtime: Runtime) -> bool:
+    def retry(self) -> None:
+        """Read the config file again at the next poll, though it has not changed: the runtime
+        being served was held back because its policy could not be logged."""
+        self._seen[self.runtime.watched[0]] = _RETRY
+
+    def _log_unlogged(self) -> None:
+        """Log a served policy that could not be logged when it was served, once the log works.
+        A file that has changed since is logged by its newer reading, which also holds this."""
+        if self._unlogged is None or self._audit is None:
+            return
+        runtime, unchanged = self._unlogged
+        try:
+            self._audit(runtime, unchanged)
+        except Exception as error:  # noqa: BLE001 - try again at the next poll
+            _log.warning("masking change still not logged: %s", type(error).__name__)
+            return
+        self._unlogged = None
+
+    def _log_masking(self, runtime: Runtime) -> bool:
+        """Log the runtime's masking policy before it is served, so no setting takes effect before
+        it can be logged. False means do not serve it now. A file that changed again since it was
+        read is read again at the next poll. If the log cannot be written, a policy that shows
+        nothing more than the running one is served all the same, and one that shows more waits."""
+        if self._audit is None:
+            return True
+        try:
+            if self._audit(runtime, self._unchanged):
+                return True
+        except Exception as error:  # noqa: BLE001 - a log that cannot be written must not stop a narrowing
+            if not widens(self.runtime.policy, runtime.policy):
+                _log.warning("masking change not logged: %s", type(error).__name__)
+                self._unlogged = (runtime, self._unchanged)
+                return True
+            self._refuse(
+                f"{type(error).__name__} while logging a masking change; see MCParr's log",
+                once=True,
+            )
+        self.retry()
+        return False
+
+    def load_and_log(self) -> Runtime | None:
+        """The part of a reload that touches the disk and the database: for a worker thread, never
+        the event loop. Loads a changed config and logs its masking policy. Returns the runtime to
+        serve, or None if nothing changed or it must not be served now (a load that failed, a file
+        that changed again, a log that cannot be written for a policy that shows more). Logged
+        first, then served: no policy that shows more is returned before it is logged."""
+        with self._busy:
+            runtime = self._poll()
+            if runtime is None or not self._log_masking(runtime):
+                return None
+            return runtime
+
+    def serve(self, runtime: Runtime) -> bool:
+        """Serve a runtime that :meth:`load_and_log` returned: for the event loop, with no disk or
+        database access of its own beyond what ``on_change`` does. True if it is now served.
+
+        If ``on_change`` fails, the log already holds this runtime's policy, so the running one
+        stays and the file is read again at the next poll. That poll logs nothing (the policy is
+        the logged one) and tries to serve it again."""
         try:
             self._on_change(runtime)
         except Exception as error:  # noqa: BLE001 - a failed apply must keep the running config
             _log.exception("configuration not applied")
-            self._refuse(f"unexpected {type(error).__name__} while applying; see MCParr's log")
+            self._refuse(
+                f"unexpected {type(error).__name__} while applying; see MCParr's log", once=True
+            )
+            self.retry()
             return False
         self.runtime = runtime
+        self._last_refusal = None
         self._health.clear(HEALTH_KEY)
         _log.info("configuration reloaded")
         return True
 
     def check(self) -> bool:
-        """Reload if a watched file changed. Returns True if a new runtime was applied."""
-        runtime = self._poll()
-        if runtime is None:
-            return False
-        return self._apply(runtime)
+        """Reload if a watched file changed, all in the calling thread. Returns True if a new
+        runtime was applied."""
+        runtime = self.load_and_log()
+        return runtime is not None and self.serve(runtime)
 
     async def run(self, interval: float = DEFAULT_INTERVAL_SECONDS) -> None:
-        """Check forever, every ``interval`` seconds: load in a worker thread, apply on the loop.
+        """Check forever, every ``interval`` seconds: load and log in a worker thread (a locked
+        database holds up only that thread), serve on the loop.
 
         After a new runtime is applied, ``notify`` (if given) is awaited, to tell MCP clients.
         """
         while True:
             await anyio.sleep(interval)
-            runtime = await anyio.to_thread.run_sync(self._poll)
-            if runtime is None or not self._apply(runtime) or self._notify is None:
+            runtime = await anyio.to_thread.run_sync(self.load_and_log)
+            if runtime is None or not self.serve(runtime) or self._notify is None:
                 continue
             try:
                 await self._notify()

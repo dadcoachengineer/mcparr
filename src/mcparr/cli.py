@@ -22,6 +22,7 @@ config directory. It is created with mode ``0700`` if missing.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import functools
 import getpass
 import ipaddress
@@ -41,7 +42,7 @@ from mcp.server.stdio import stdio_server
 
 from mcparr import __version__
 from mcparr.applog import configure_logging, set_level
-from mcparr.config import Bind, Config, ConfigError
+from mcparr.config import CONFIG_FILE, Bind, Config, ConfigError
 from mcparr.credentials import (
     CredentialError,
     new_mcp_token,
@@ -54,9 +55,15 @@ from mcparr.health import Health, Severity
 from mcparr.http import HttpApp
 from mcparr.kinds import KINDS, ServiceKind
 from mcparr.logexport.exporter import Exporter
+from mcparr.masking_audit import MaskingLog, strictest
 from mcparr.masking_policy import capabilities
-from mcparr.reload import Reloader
-from mcparr.runtime import Runtime, is_new_data_dir, load_runtime, watch_candidates
+from mcparr.reload import HEALTH_KEY, Audit, Fingerprint, Reloader, fingerprint
+from mcparr.runtime import (
+    Runtime,
+    is_new_data_dir,
+    load_runtime,
+    watch_candidates,
+)
 from mcparr.safety.redact import HeldSecrets, hold_for_process
 from mcparr.service import McpService, build_registry
 from mcparr.tools.stack import StackSources, check_install
@@ -220,6 +227,63 @@ def _load(
     )
 
 
+MASKING_START_READS: Final = 3
+
+
+def masking_log(db: Database, kinds: Mapping[str, ServiceKind]) -> MaskingLog:
+    """The log of changes to the masking policy: a service with no entry is taken to have shown
+    its defaults before it was first logged."""
+    return MaskingLog(db, capabilities(kinds))
+
+
+def logged_reload(log: MaskingLog) -> Audit:
+    """What the reloader runs before it serves a reloaded runtime: log its masking policy."""
+
+    def audit(runtime: Runtime, current: Callable[[], bool]) -> bool:
+        return log.record(runtime.policy, reports=runtime.masking_reports, current=current)
+
+    return audit
+
+
+def record_start(
+    log: MaskingLog,
+    runtime: Runtime,
+    before: Fingerprint,
+    reload: Callable[[], Runtime],
+    config: Path,
+    health: Health,
+) -> tuple[Runtime, bool]:
+    """Log the masking policy a process starts with, which can differ from the one last logged:
+    the file was edited while MCParr was off, or this is the first start after an upgrade.
+    ``before`` is ``config``'s fingerprint from before ``runtime`` was read. If the file changes
+    again while it is being logged, it is read again, up to :data:`MASKING_START_READS` times.
+
+    Returns the runtime to serve and whether its policy is logged. If it could not be (the file
+    kept changing, or the database is locked, read-only or full), the runtime serves the strictest
+    policy, a health message says so, and the caller makes the reloader try again at its next
+    poll, as :meth:`Reloader._log_masking` does for a reload."""
+    reason = "config.yaml kept changing"
+    try:
+        for _ in range(MASKING_START_READS):
+            unchanged = (lambda seen: lambda: fingerprint(config) == seen)(before)
+            if log.record(
+                runtime.policy, reports=runtime.masking_reports, startup=True, current=unchanged
+            ):
+                return runtime, True
+            before = fingerprint(config)
+            runtime = reload()
+    except (DatabaseError, sqlite3.Error) as error:
+        reason = f"the database could not be written ({type(error).__name__})"
+    _log.warning("masking policy not logged at start, so every service shows nothing: %s", reason)
+    health.set(
+        HEALTH_KEY,
+        Severity.ERROR,
+        f"the masking settings could not be logged ({reason}): every service shows nothing "
+        "until they can be",
+    )
+    return dataclasses.replace(runtime, policy=strictest(runtime.policy)), False
+
+
 def process_reloader(
     service: McpService,
     data_dir: Path,
@@ -228,6 +292,7 @@ def process_reloader(
     health: Health,
     *,
     also: Callable[[Runtime], None] | None = None,
+    audit: Audit | None = None,
 ) -> Reloader:
     """The reloader of an MCParr process (the server or a stdio one): on a change it serves the
     new runtime, applies its log level, then runs ``also``."""
@@ -245,6 +310,7 @@ def process_reloader(
         health,
         watch=lambda: watch_candidates(data_dir),
         notify=service.notify_tools_changed,
+        audit=audit,
     )
 
 
@@ -260,6 +326,7 @@ async def serve_stdio(
     kinds: Mapping[str, ServiceKind],
     env: Mapping[str, str],
 ) -> None:
+    before = fingerprint(data_dir / CONFIG_FILE)
     runtime = _load(data_dir, kinds, env, first_start=True)
     # Its log removes held values from its first line (#134); the service keeps them current.
     hold_for_process(HeldSecrets(runtime.held_values()))
@@ -267,7 +334,16 @@ async def serve_stdio(
     log = configure_logging(
         db, process=f"stdio-{os.getpid()}", level=runtime.config.server.log_level, stdio=True
     )
+    changes = masking_log(db, kinds)
     health = Health()
+    runtime, logged = record_start(
+        changes,
+        runtime,
+        before,
+        lambda: _load(data_dir, kinds, env),
+        data_dir / CONFIG_FILE,
+        health,
+    )
     # A process that only serves stdio has no hourly prune: it drops at its start what tools kept
     # of instances that are no longer configured.
     try:
@@ -275,7 +351,9 @@ async def serve_stdio(
     except (DatabaseError, sqlite3.Error):
         log.exception("tool memory not pruned")
     service = McpService(runtime=runtime, kinds=kinds, db=db, health=health)
-    reloader = process_reloader(service, data_dir, kinds, env, health)
+    reloader = process_reloader(service, data_dir, kinds, env, health, audit=logged_reload(changes))
+    if not logged:
+        reloader.retry()
     log.info("mcparr %s serving MCP over stdio", __version__)
     async with anyio.create_task_group() as group:
         group.start_soon(reloader.run)
@@ -404,6 +482,7 @@ async def serve_http(
     stop: anyio.Event | None = None,
 ) -> None:
     """Run the server process until it is stopped by a signal or, in tests, by ``stop``."""
+    before = fingerprint(data_dir / CONFIG_FILE)
     runtime = _load(data_dir, kinds, env, first_start=True)
     # The port is opened first, before anything is logged or started: a port in use ends the
     # start with one line (#12).
@@ -415,7 +494,16 @@ async def serve_http(
         log = configure_logging(
             db, process="server", level=runtime.config.server.log_level, stdio=False
         )
+        changes = masking_log(db, kinds)
         health = Health()
+        runtime, logged = record_start(
+            changes,
+            runtime,
+            before,
+            lambda: _load(data_dir, kinds, env),
+            data_dir / CONFIG_FILE,
+            health,
+        )
         service = McpService(runtime=runtime, kinds=kinds, db=db, health=health)
         web = build_api(web_state(service, db, data_dir, health, kinds, env))
         app = HttpApp(service.server, lambda: service.runtime, web)
@@ -423,8 +511,16 @@ async def serve_http(
         has_admin = admin_setup(db, data_dir, health)
 
         reloader = process_reloader(
-            service, data_dir, kinds, env, health, also=lambda new: transport_health(new, health)
+            service,
+            data_dir,
+            kinds,
+            env,
+            health,
+            also=lambda new: transport_health(new, health),
+            audit=logged_reload(changes),
         )
+        if not logged:
+            reloader.retry()
         settings = runtime.config.server
         bind = runtime.bind.value
         warning = unreachable_warning(runtime)

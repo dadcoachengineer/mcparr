@@ -113,6 +113,11 @@ whole file unreadable. A start then fails with a message, and a reload keeps the
 running. A save on another settings page writes the section back as it was loaded, so it never
 changes what the section means.
 
+**The log of changes.** Each change to what a service shows is a row in the database. It holds at most
+50,000 rows. Past that, the oldest rows are deleted in the same transaction that adds the newest,
+so the newest change is always recorded. The table refuses `UPDATE` and `DELETE` from any other
+statement. That guards against a bug, not against someone who can write the database file.
+
 ## How a tool answers
 
 Each tool answers with structured content, as its output schema describes, and one text block: a
