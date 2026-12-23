@@ -25,31 +25,26 @@ async function general(page: Page): Promise<Locator> {
   return page.getByRole("form", { name: "Server" });
 }
 
-async function saveServer(form: Locator, password: string): Promise<void> {
-  await form.getByLabel("Your password").fill(password);
+async function saveServer(form: Locator): Promise<void> {
   await form.getByRole("button", { name: "Save" }).click();
 }
 
-test("a server setting needs the password, and is written to config.yaml", async ({ page }) => {
+test("a server setting asks for no password, and is written to config.yaml", async ({ page }) => {
   const form = await general(page);
   await expect(form.getByText("In force (set here): 127.0.0.1")).toBeVisible();
   const save = form.getByRole("button", { name: "Save" });
   await expect(save).toBeDisabled();
 
   await form.getByLabel("Log level").selectOption("debug");
-  await saveServer(form, "not-the-password-0000");
-  await expect(form.getByRole("alert")).toHaveText("the password is wrong");
-  expect(configText()).not.toMatch(/log_level/);
-  await expect(form.getByLabel("Your password")).toHaveValue("");
-
-  await saveServer(form, PASSWORD);
+  await expect(form.getByLabel("Your password")).toHaveCount(0);
+  await saveServer(form);
   await expect.poll(configText).toMatch(/log_level: debug/);
   // The file is written before the answer arrives: wait for the save to finish.
   await expect(page.getByRole("form", { name: "Server" })).toHaveAttribute("aria-busy", "false");
 
   const again = page.getByRole("form", { name: "Server" });
   await again.getByLabel("Log level").selectOption("info");
-  await saveServer(again, PASSWORD);
+  await saveServer(again);
   await expect.poll(configText).not.toMatch(/log_level/);
   await expect(page.getByRole("form", { name: "Server" })).toHaveAttribute("aria-busy", "false");
 });
@@ -57,7 +52,7 @@ test("a server setting needs the password, and is written to config.yaml", async
 test("a change that would refuse this page is refused", async ({ page }) => {
   const form = await general(page);
   await form.getByLabel("Allowed hosts, one per line").fill("mcparr.example.com");
-  await saveServer(form, PASSWORD);
+  await saveServer(form);
   await expect(form.getByRole("alert")).toHaveText(
     "the allowed hosts must include 127.0.0.1 you are using now",
   );
@@ -67,7 +62,7 @@ test("a change that would refuse this page is refused", async ({ page }) => {
 test("a new port is saved for the next restart, and says so", async ({ page }) => {
   const form = await general(page);
   await form.getByLabel("Port").fill("9800");
-  await saveServer(form, PASSWORD);
+  await saveServer(form);
   await expect(page.getByRole("status")).toContainText("applies when MCParr restarts");
   await expect.poll(configText).toMatch(/port: 9800/);
   await expect(page.getByRole("form", { name: "Server" })).toHaveAttribute("aria-busy", "false");
@@ -87,7 +82,7 @@ test("a new port is saved for the next restart, and says so", async ({ page }) =
   // Still served where it started; put it back.
   const again = page.getByRole("form", { name: "Server" });
   await again.getByLabel("Port").fill("9799");
-  await saveServer(again, PASSWORD);
+  await saveServer(again);
   await expect.poll(configText).toMatch(/port: 9799/);
   await expect(page.getByRole("form", { name: "Server" })).toHaveAttribute("aria-busy", "false");
 });
@@ -101,7 +96,7 @@ test("a space added to the bind address is no change that needs a restart", asyn
   const saved = page.waitForResponse(
     (response) => response.request().method() === "PUT" && response.ok(),
   );
-  await saveServer(form, PASSWORD);
+  await saveServer(form);
   await saved;
   await expect(page.getByRole("form", { name: "Server" })).toHaveAttribute("aria-busy", "false");
   await expect(page.getByText("applies when MCParr restarts")).toBeHidden();
@@ -141,7 +136,7 @@ test("a bad number is refused in the form, and nothing is sent", async ({ page }
     }
   });
   await form.getByLabel("Keep activity (days)").fill("thirty");
-  await saveServer(form, PASSWORD);
+  await saveServer(form);
   await expect(form.getByRole("alert")).toHaveText("Activity retention must be a whole number");
   expect(puts).toEqual([]);
 });
@@ -149,7 +144,7 @@ test("a bad number is refused in the form, and nothing is sent", async ({ page }
 test("a new bearer token is shown once and only its hash is kept", async ({ page }) => {
   await general(page);
   const form = page.getByRole("form", { name: "Bearer token" });
-  await form.getByLabel("Your password").fill(PASSWORD);
+  await expect(form.getByLabel("Your password")).toHaveCount(0);
   await form.getByRole("button", { name: "Make a new token" }).click();
   const shown = form.getByLabel("New bearer token");
   await expect(shown).toBeVisible();
@@ -161,6 +156,71 @@ test("a new bearer token is shown once and only its hash is kept", async ({ page
   }
   await page.reload();
   await expect(page.getByRole("form", { name: "Bearer token" }).getByText(token)).toHaveCount(0);
+});
+
+test("replacing a token that is set asks once more, in place, and a cancel puts it back", async ({
+  page,
+}) => {
+  await general(page);
+  const form = page.getByRole("form", { name: "Bearer token" });
+  const make = form.getByRole("button", { name: "Make a new token" });
+  const replace = form.getByRole("button", { name: "Replace the token" });
+  const cancel = form.getByRole("button", { name: "Cancel" });
+  const puts = (): number => posts.length;
+  const posts: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/settings/token")) {
+      posts.push(request.url());
+    }
+  });
+  // Making the first token is one click, when none is set.
+  if (await form.getByText("No token is set.").isVisible()) {
+    await make.click();
+    await expect(form.getByLabel("New bearer token")).toBeVisible();
+  }
+  const before = posts.length;
+
+  // One click only asks.
+  await make.click();
+  await expect(form.getByRole("alert")).toContainText("clients stop working");
+  await expect(replace).toBeVisible();
+  await expect(cancel).toBeFocused();
+  expect(puts()).toBe(before);
+  // Cancel puts the button back.
+  await cancel.click();
+  await expect(make).toBeVisible();
+  await expect(replace).toHaveCount(0);
+  await expect(form.getByRole("alert")).toHaveCount(0);
+  expect(puts()).toBe(before);
+
+  // The keyboard: Enter asks, focus lands on Cancel, Escape goes back with focus on the button.
+  await make.focus();
+  await page.keyboard.press("Enter");
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(make).toBeVisible();
+  await expect(make).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(make).toBeFocused();
+  expect(puts()).toBe(before);
+
+  // Tab to the replace button and confirm: a new token, and the button is back to its first state.
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Shift+Tab");
+  await expect(replace).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(puts).toBe(before + 1);
+  await expect(make).toBeVisible();
+  await expect(replace).toHaveCount(0);
+  // The pressed button is gone: the keyboard is on the new token's copy button.
+  await expect(form.getByRole("button", { name: "Copy" })).toBeFocused();
+  await expect(form.getByLabel("New bearer token")).toBeVisible();
+  // Set now, so the next click asks again.
+  await make.click();
+  await expect(replace).toBeVisible();
+  await cancel.click();
 });
 
 test("changing the login keeps this session and ends every other", async ({ page, browser }) => {
@@ -253,12 +313,11 @@ test("an untouched field is sent back as loaded, and an environment list is read
   await form.getByLabel("Hide changed credentials (days)").fill("7");
   // #157: the hint says an old value can go before its time.
   await expect(form.getByText(/At most 16 are kept for an\s+instance/)).toBeVisible();
-  await saveServer(form, PASSWORD);
+  await saveServer(form);
   await expect.poll(() => sent.length).toBe(1);
   expect(sent[0]).toEqual({
     revision: "r1",
     server: { ...server, log_retention_days: 21, changed_credentials_held_days: 7 },
-    password: PASSWORD,
   });
 });
 
@@ -271,8 +330,9 @@ test("a copy the browser refuses says so", async ({ page }) => {
   });
   await general(page);
   const form = page.getByRole("form", { name: "Bearer token" });
-  await form.getByLabel("Your password").fill(PASSWORD);
   await form.getByRole("button", { name: "Make a new token" }).click();
+  // An earlier test left a token set, so this one asks once more.
+  await form.getByRole("button", { name: "Replace the token" }).click();
   await expect(form.getByLabel("New bearer token")).toBeVisible();
   await form.getByRole("button", { name: "Copy" }).click();
   await expect(form.getByRole("button", { name: "Copy failed" })).toBeVisible();

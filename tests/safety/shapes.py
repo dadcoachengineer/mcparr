@@ -31,6 +31,11 @@ LOGINS = [
     ("64 characters", "x" * 64),
     ("65 characters", "x" * 65),
     ("70 characters", "x" * 70),
+    # A name that ends in hex digits, before one colon and before two (``abc::pw``): with a
+    # password that starts with hex digits, the end of an IPv6 address (#357).
+    ("ends in hex digits", "svc-ab"),
+    ("ends in hex digits and ::", "abc:"),
+    ("ends in 4 hex digits and ::", "Z9svc:dead:"),
 ]
 # A login with no password: "name@host" (#356 broke an email before an IPv6 address).
 LOGINS_ONLY = [
@@ -46,8 +51,15 @@ PASSWORDS = [
     ("with $", "hun$ter2x"),
     ("with /", "hunter/2x"),
     ("with a colon", "hun:ter2x"),
+    ("with #", "hun#ter2x"),
+    ("with ? and *", "hun?ter2*x"),
+    ("with ~ and ^", "hun~ter2x^9"),
+    ("with a backslash", "hun\\ter2x"),
     ("mixed 14", "Zq7xW9pLmN2vB4"),
     ("100 characters", "q" * 100),
+    ("hex digits, then !", "ab!x"),
+    ("hex digits, then ^ and *", "cc^x*y"),
+    ("hex digits, then a dot", "ab.x"),
 ]
 
 # --- hosts and addresses as programs write them: (kind, written, planted) ----------------------
@@ -91,7 +103,9 @@ HOSTS = [
     ("a name with dashes", "my-nas.example.com", ""),
     ("an upper case name", "NAS.EXAMPLE.COM", ""),
     ("one word", "nas", ""),
-    ("one word", "localhost", ""),
+    ("localhost", "localhost", ""),
+    ("one word with an underscore", "postgres_db", ""),
+    ("one word with a digit", "db1", ""),
     ("a name that holds an address", "192.0.2.1.nip.example", ""),
 ]
 # What follows an address or a host in a log, an error or a URL: (kind, text).
@@ -237,15 +251,20 @@ HELD_FORMS = {
 # (issue, what it is, alternatives): a text is that gap when it has every tag of one alternative
 # (a kind of None: the text has no part of that slot).
 # Fixing one removes its line: delete the row when its issue is closed.
+_ONE_WORD = ["one word", "one word with an underscore", "one word with a digit"]
+_NO_PORT = [kind for kind, _ in AFTER if "port" not in kind]
+_ONE_WORD_HOSTS = [
+    *((kind, after) for kind in _ONE_WORD for after in _NO_PORT),
+    ("localhost", "a word glued on"),
+    ("localhost", "a long run glued on"),
+]
+_ONE_WORD_GAPS: list[dict[str, str | None]] = [
+    {"host": kind, "ending": after, "scheme": "none"} for kind, after in _ONE_WORD_HOSTS
+]
 KNOWN_GAPS: list[tuple[str, str, list[dict[str, str | None]]]] = [
     (
         "#357",
-        "a password before an @ and a one-word host, with no scheme",
-        [{"host": "one word", "scheme": "none"}],
-    ),
-    (
-        "#357",
-        "a password with punctuation before an @, with no scheme",
-        [{"password": kind, "scheme": "none"} for kind in ("with !", "with $", "with /")],
+        "a password before an @ and one word with no port as a host, with no scheme",
+        _ONE_WORD_GAPS,
     ),
 ]

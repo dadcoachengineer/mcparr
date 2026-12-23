@@ -68,7 +68,7 @@ import string
 import unicodedata
 from array import array
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from typing import Final
@@ -77,6 +77,7 @@ from urllib.parse import quote, quote_plus
 from mcparr.safety import encoded
 from mcparr.safety.fence import (
     MARKUP_ESCAPES,
+    _cut,
     clean_text,
     strip_invisible,
     strip_invisible_map,
@@ -1455,11 +1456,11 @@ def _bounded(held: HeldSecrets, marked: str, before: str, noted: set[str]) -> st
     names ``noted`` in marking it are let go, as none is shown (#134, #300)."""
     if marked != before:
         with holding(held.as_before):
-            bound = redact(before)
+            bound = _redact_main(before)
         # Read only to compare: what it notes is noted when the text given is redacted, as far
         # as the caller shows it (a Tdarr line's folders are dropped first) (#331).
         with _noting(held):
-            shown = redact(marked)
+            shown = _redact_main(marked)
         if shows_other(shown, bound):
             return HELD_MARK
     held._noted(noted)
@@ -1515,19 +1516,33 @@ def bounded[T](
     each step runs without a bound of its own."""
     if not (held.added or encoded.enabled(held)) or _BOUND.get() is not None:
         return make(held)
-    saw = [False]
-    token = _BOUND.set(saw)
+    # The pick is made as on main, with no last step anywhere in it; if the step would change
+    # the answer picked, ``make`` runs once more with it (#379).
+    stepping = _LAST_STEP.get()
+    saw, note = [False], [False]
+    tokens = _BOUND.set(saw), _STEP_NOTE.set(note)
     try:
-        with _noting(held) as noted:
+        with unstepped(), _noting(held) as noted:
             made = make(held)
     finally:
-        _BOUND.reset(token)
+        _STEP_NOTE.reset(tokens[1])
+        _BOUND.reset(tokens[0])
     if saw[0]:
-        bound = (before or make)(held.as_before)
+        with unstepped():
+            bound = (before or make)(held.as_before)
         if (shows or _shows_text)(made, bound):
             return fallback
     held._noted(noted)
-    return made
+    if not stepping or not note[0]:
+        return made
+    # No pick is needed again: with the step ``make`` shows a part of what it showed, as a cut to
+    # length falls where it did (see last_step_within).
+    token = _BOUND.set([False])
+    try:
+        with _noting(held):
+            return make(held)
+    finally:
+        _BOUND.reset(token)
 
 
 def held_bounded[T](
@@ -1571,7 +1586,17 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     """Return ``text`` with every secret-shaped value, and every held one, replaced by a marker.
     With ``keep_marks``, a held value keeps its mark (see HELD_MARK), for a kind's own pattern to
     read after this; the text must then pass :func:`redact` again, which turns it into the
-    marker."""
+    marker. The answer is what the passes give, every pick among their outputs made, and then the
+    last step (see :func:`last_step`) over it, so it shows no character that the answer without
+    the step hides; a text kept for another pass has no step."""
+    answer = _redact_main(text, max_length=max_length, keep_marks=keep_marks)
+    return answer if keep_marks else last_step(answer)
+
+
+def _redact_main(
+    text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool = False
+) -> str:
+    """:func:`redact` without the last step: what main gives, to the pick among its outputs."""
     # f2c9936 held fewer forms of a value. A mark where one held since stands can keep a pass
     # from masking the text beside it, where the form was left and that text masked: where this
     # output shows more than the same passes give with those forms alone, which show no more than
@@ -1619,6 +1644,200 @@ def _outputs(text: str, *, max_length: int, keep_marks: bool) -> tuple[str, tupl
     if shows_more(found, given):
         return given, _distinct(given, before, plain, found), True
     return found, _distinct(found, before, plain), weaker
+
+
+# The last step (#357, #364): over what the passes above give, which it only ever takes shown text
+# out of, for a marker, or widens a marker, so it shows no character that they hide. It reads the
+# output, in which a marker has taken the place of what it hid.
+_MARK: Final = r"\[REDACTED(?:-(?:IP|EMAIL|HOST))?\]"
+_NEXT_PARAMETER: Final = (
+    r"&(?!(?:Bearer |Basic |Authorization)|[^\s&=;,\"'#]{1,128}(?:=|%3[Dd])"
+    r"|(?:amp|lt|gt|quot|apos|nbsp|#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6});)"
+)
+# After a secret's name and the marker for its value, what follows an ``&`` that starts no next
+# parameter and no HTML reference is more of the value (``password=Tr0ub4dor&3xyz``) (#364).
+_AMPERSAND_AFTER: Final = re.compile(r"\[REDACTED\](?=&)|(?=&)")
+_SEP_BEFORE: Final = re.compile(r"(?:[=:]|%3[DdAa])\s{0,8}\Z")
+_NAME_FULL: Final = re.compile(rf"(?i)[{_NAME_CHARS}]{{0,64}}(?:{_CREDENTIAL_SUFFIXES_WIDE})")
+_NAME_SET: Final = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-")
+_VALUE_TAIL: Final = re.compile(
+    rf"(?i)(?:{_NEXT_PARAMETER}(?:{_MARK}|[^\s&;,\"'#%]|%(?!26|3[Bb]))*)+"
+)
+_SEP_REACH: Final = 20  # what a separator and its white space take, at most
+_NAME_REACH: Final = 140  # more than a name of 64 characters and its suffix can take
+# A password is what is between the ``:`` of a login and the marker for the address that followed
+# it, which masked the part of it an address's local part may hold (``user:hunter2x![...]``) (#357).
+_LOGIN_CHAR: Final = r"[^\s\"'`@:,;&=|<>()\[\]{}]"
+# A ``:`` that follows a line number (``main.py:42:``, ``main.py:42:7:``): no password starts there.
+_AFTER_LINE: Final = (
+    r"(?<!:[0-9])(?<!:[0-9]{2})(?<!:[0-9]{3})(?<!:[0-9]{4})(?<!:[0-9]{5})(?<!:[0-9]{6})"
+)
+# Where a login's password starts, kept as it is: after the ``:`` (not of a package URL or a line
+# number, and not a path or an address and a path), or after the marker for an address that its
+# name ended in.
+_LOGIN_START: Final = (
+    rf"((?<!pkg){_AFTER_LINE}:(?![/\\]|[0-9A-Fa-f.]{{1,16}}/)|\[REDACTED-IP\](?![/\\]))"
+)
+_BEFORE_ADDRESS: Final = re.compile(
+    rf"{_LOGIN_START}(?:{_LOGIN_CHAR}|{_MARK}){{0,256}}\[REDACTED-EMAIL\]"
+)
+# ``localhost``, or one word with a port of 1 to 5 digits, which no pass reads as an address: the
+# password before it is masked with it, and the port stays. Not the name of a hash before a port.
+_BEFORE_WORD_HOST: Final = re.compile(
+    rf"{_LOGIN_START}(?:{_LOGIN_CHAR}|{_MARK}){{1,256}}{_AT}"
+    r"(?:(?i:localhost)(?![A-Za-z0-9_-]|\.[A-Za-z0-9])"
+    r"|(?!(?i:sha-?\d|md\d|blake))(?=[0-9_-]{0,62}[A-Za-z])[A-Za-z0-9][A-Za-z0-9_-]{0,62}"
+    r"(?=:\d{1,5}(?![A-Za-z0-9])))"
+)
+# A password that ends in a mark an address's local part cannot hold (``user:hunter2x!@host``) has
+# no local part for the passes above: they read no address, and show it, and the host. The host is a
+# name with a dot that ends in a letter.
+_BEFORE_HOST: Final = re.compile(
+    rf"{_LOGIN_START}(?:{_LOGIN_CHAR}|{_MARK}){{0,255}}"
+    r"[^A-Za-z0-9._%+\-\s\"'`@:,;&=|<>()\[\]{}]"
+    rf"{_AT}(?:[A-Za-z0-9-]{{1,63}}\.){{1,8}}(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9-]{{1,63}}"
+    r"(?![A-Za-z0-9_@-]|%40|\.[A-Za-z0-9-])"
+)
+# The same where the host is what the passes made a marker (a held host, or an address): no pass
+# reads an address there, so a password with any mark an email's local part cannot hold shows, also
+# where a part of it is a marker (a held value in it). A held host may be the end of a name
+# (``my-[REDACTED]``), and autobrr takes the ``40`` of a ``%40`` for the start of one.
+_BEFORE_MARKED_HOST: Final = re.compile(
+    rf"{_LOGIN_START}"
+    rf"(?=(?:{_MARK}|[A-Za-z0-9._%+\-]){{0,256}}[^A-Za-z0-9._%+\-\s\"'`@:,;&=|<>()\[\]{{}}])"
+    rf"(?:{_LOGIN_CHAR}|{_MARK}){{1,256}}(?:{_AT}|%(?=\[REDACTED-HOST\]))"
+    r"(?:[A-Za-z0-9-]{1,62}-)?\[?\[REDACTED(?:-IP|-HOST)?\]\]?"
+)
+_MARKERS: Final = (REDACTED, REDACTED_URL, REDACTED_EMAIL, REDACTED_IP, REDACTED_HOST)
+_LAST_STEP: Final[ContextVar[bool]] = ContextVar("mcparr_last_step", default=True)
+
+
+# Within :func:`bounded`, where the last step would change an answer given with it off.
+_STEP_NOTE: ContextVar[list[bool] | None] = ContextVar("mcparr_step_note", default=None)
+
+
+@contextmanager
+def unstepped() -> Iterator[None]:
+    """Within this block the answers are those of the passes alone, with no last step. Every pick
+    among outputs (a bound, a fallback) is made here, as it is on main, and the step is applied to
+    the answer picked, so it can change no pick (#379)."""
+    token = _LAST_STEP.set(False)
+    try:
+        yield
+    finally:
+        _LAST_STEP.reset(token)
+
+
+def last_step(text: str) -> str:
+    """``text`` with the last step (see :func:`_last_step`), the final operation on an answer:
+    it only takes shown text into a marker, so nothing main hides is shown by it. Within
+    :func:`unstepped` it gives ``text``, and notes for :func:`bounded` if it would change it."""
+    if _LAST_STEP.get():
+        return _last_step(text)
+    note = _STEP_NOTE.get()
+    if note is not None and not note[0] and _last_step(text) != text:
+        note[0] = True
+    return text
+
+
+def last_step_within(answer: str, limit: int, whole: Collection[str] = ()) -> tuple[str, bool]:
+    """``answer`` with the last step, cut to ``limit`` characters where ``answer`` itself would be
+    cut (at the start of one of ``whole`` that the cut would split), and whether it was cut. What
+    the step hides takes less room than it did, so a cut of the stepped text would show text that
+    the cut of ``answer`` left out: that no pick among outputs has seen, or that an earlier cut
+    has split so that no pass knows it. Here it shows a part of ``answer`` as cut, whatever was
+    done to the text before (#379)."""
+    cut = len(answer) > limit
+    at = _cut(answer, limit, whole) if cut else len(answer)
+    if last_step(answer) == answer:
+        return answer[:at], cut
+    stepped, at = _stepped(answer, at)
+    shown = stepped[:at]
+    if len(shown) > limit:  # a marker can be longer than what it hides
+        return shown[: _cut(shown, limit, _MARKERS)], True
+    return shown, cut
+
+
+def redact_within(text: str, limit: int) -> tuple[str, bool]:
+    """:func:`redact`, cut to ``limit`` characters (see :func:`last_step_within`)."""
+    return last_step_within(_redact_main(text), limit)
+
+
+def with_last_step(make: Callable[[], str | None]) -> str | None:
+    """``make()`` without the step inside, and the step over its answer: for a function that
+    picks among outputs of its own (the shared masker)."""
+    with unstepped():
+        answer = make()
+    return None if answer is None else last_step(answer)
+
+
+def _is_secret_name_before(text: str, pos: int) -> bool:
+    """Whether a secret's name and its separator end at ``pos``."""
+    head = text[max(0, pos - _SEP_REACH) : pos]
+    if (sep := _SEP_BEFORE.search(head)) is None:
+        return False
+    end = pos - len(head) + sep.start()
+    start = end
+    while start > 0 and text[start - 1].isspace() and end - start < 8:
+        start -= 1
+    end = start
+    while start > 0 and text[start - 1] in _NAME_SET and end - start <= _NAME_REACH:
+        start -= 1
+    return _NAME_FULL.fullmatch(text, start, end) is not None
+
+
+def _replaced(text: str, at: int, edits: Iterable[tuple[int, int, str]]) -> tuple[str, int]:
+    """``text`` with each edit (a run of it and what stands for it, in order), and where ``at`` is
+    then: after the new text, where it was inside a run."""
+    parts: list[str] = []
+    done, moved = 0, at
+    for start, end, new in edits:
+        parts += [text[done:start], new]
+        done = end
+        if start < at:
+            moved += len(new) - (min(end, at) - start)
+    return "".join(parts) + text[done:] if parts else text, moved
+
+
+def _widened(text: str) -> Iterator[tuple[int, int, str]]:
+    """Where a secret's marker, or the place of a value of nothing, that an ``&`` follows, takes
+    in what the value goes on with (see ``_NEXT_PARAMETER``)."""
+    done = 0
+    for hit in _AMPERSAND_AFTER.finditer(text):
+        if hit.start() < done or not _is_secret_name_before(text, hit.start()):
+            continue
+        if (tail := _VALUE_TAIL.match(text, hit.end())) is None:
+            continue
+        yield hit.start(), tail.end(), REDACTED
+        done = tail.end()
+
+
+def _logins(pattern: re.Pattern[str], text: str) -> Iterator[tuple[int, int, str]]:
+    # What starts the password stays, and the password is the marker.
+    for match in pattern.finditer(text):
+        yield match.end(1), match.end(), REDACTED_EMAIL
+
+
+def _last_step(text: str) -> str:
+    """``text`` with the last step: where a secret's value goes on after an ``&`` the marker
+    stops at, the marker takes it in; and a password before the marker for an address, or before
+    ``localhost`` or one word with a port, is in the marker. A notice of a cut at the end is
+    never taken in."""
+    return _stepped(text, len(text))[0]
+
+
+def _stepped(text: str, at: int) -> tuple[str, int]:
+    """:func:`_last_step`, and where the place ``at`` of ``text`` is in it."""
+    body = text.removesuffix(TRUNCATED)
+    notice = text[len(body) :]
+    if "&" in body:
+        body, at = _replaced(body, at, _widened(body))
+    if REDACTED_EMAIL in body:
+        body, at = _replaced(body, at, _logins(_BEFORE_ADDRESS, body))
+    if "@" in body or "%40" in body or "%[REDACTED-HOST]" in body:
+        for pattern in (_BEFORE_HOST, _BEFORE_MARKED_HOST, _BEFORE_WORD_HOST):
+            body, at = _replaced(body, at, _logins(pattern, body))
+    return body + notice, at
 
 
 def _distinct(given: str, *others: str) -> tuple[str, ...]:

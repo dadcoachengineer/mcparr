@@ -20,7 +20,7 @@ from mcparr.credentials import (
     read_credential_file,
     save_credential_file,
 )
-from mcparr.web import api, auth
+from mcparr.web import api
 
 pytestmark = pytest.mark.anyio
 
@@ -76,14 +76,13 @@ async def test_general_shows_the_settings_and_where_the_allowlists_come_from(sit
     assert body["username"] == "admin"
 
 
-async def test_a_change_needs_the_password(site: Site) -> None:
+async def test_a_change_needs_no_password_and_takes_none(site: Site) -> None:
     async with site.client() as c:
-        missing = await save(c, {"log_level": "debug"})
-        wrong = await save(c, {"log_level": "debug"}, password="fake-wrong-password-0")
-    for response in (missing, wrong):
-        assert response.status_code == 403
-        assert response.json()["password_required"] is True
-    assert not (site.data_dir / CONFIG_FILE).exists()
+        applied = await save(c, {"log_level": "debug"})
+        refused = await save(c, {"log_level": "info"}, password=PASSWORD)
+    assert applied.status_code == 200
+    assert refused.status_code == 400
+    assert site.runtime().config.server.log_level == "debug"
 
 
 async def test_a_change_is_written_and_loads(site: Site) -> None:
@@ -94,7 +93,7 @@ async def test_a_change_is_written_and_loads(site: Site) -> None:
         "http_transport": {"enabled": True},
     }
     async with site.client() as c:
-        response = await save(c, changes, password=PASSWORD)
+        response = await save(c, changes)
     assert response.status_code == 200
     assert response.json()["server"]["activity_retention_days"] == 7
     server = site.runtime().config.server
@@ -117,7 +116,7 @@ async def test_a_change_that_would_lock_out_this_page_is_refused(
     site: Site, changes: dict[str, Any], message: str
 ) -> None:
     async with site.client() as c:
-        response = await save(c, changes, password=PASSWORD)
+        response = await save(c, changes)
     assert response.status_code == 400
     assert message in response.json()["error"]
     assert not (site.data_dir / CONFIG_FILE).exists()
@@ -126,7 +125,7 @@ async def test_a_change_that_would_lock_out_this_page_is_refused(
 async def test_a_new_port_is_saved_when_this_origin_stays_allowed(site: Site) -> None:
     changes = {"port": 9898, "allowed_origins": [ORIGIN, "http://localhost:9898"]}
     async with site.client() as c:
-        response = await save(c, changes, password=PASSWORD)
+        response = await save(c, changes)
     assert response.status_code == 200
     assert site.runtime().config.server.port == 9898
 
@@ -134,7 +133,7 @@ async def test_a_new_port_is_saved_when_this_origin_stays_allowed(site: Site) ->
 async def test_the_environment_wins_over_the_hosts_in_the_file(tmp_path: Path) -> None:
     site = Site(tmp_path, env={ENV_ALLOWED_HOSTS: "localhost"})
     async with site.client() as c:
-        response = await save(c, {"allowed_hosts": ["mcparr.example.com"]}, password=PASSWORD)
+        response = await save(c, {"allowed_hosts": ["mcparr.example.com"]})
     assert response.status_code == 200
     assert response.json()["effective"]["allowed_hosts"] == {
         "values": ["localhost"],
@@ -152,7 +151,7 @@ async def test_an_unusable_environment_allowlist_is_shown_and_refuses_a_save(
     site.state.env = {ENV_ALLOWED_HOSTS: "not a host!"}
     async with site.client() as c:
         effective = (await general(c))["effective"]
-        response = await save(c, {"allowed_hosts": ["localhost"]}, password=PASSWORD)
+        response = await save(c, {"allowed_hosts": ["localhost"]})
     assert list(effective) == ["error"]
     assert effective["error"].startswith("allowlist:")
     assert response.status_code == 400
@@ -168,7 +167,7 @@ async def test_the_bind_in_force_and_where_it_comes_from(tmp_path: Path) -> None
             "source": "default",
         }
     async with Site(tmp_path / "b", env={ENV_BIND: "::"}).client() as c:
-        response = await save(c, {"bind": "192.0.2.4"}, password=PASSWORD)
+        response = await save(c, {"bind": "192.0.2.4"})
         assert response.status_code == 200
         # The file keeps what was saved; the environment's value is what is in force.
         assert response.json()["server"]["bind"] == "192.0.2.4"
@@ -181,7 +180,7 @@ async def test_the_bind_in_force_and_where_it_comes_from(tmp_path: Path) -> None
 )
 async def test_an_invalid_setting_is_refused(site: Site, changes: dict[str, Any]) -> None:
     async with site.client() as c:
-        response = await save(c, changes, password=PASSWORD)
+        response = await save(c, changes)
     assert response.status_code == 400
     assert not (site.data_dir / CONFIG_FILE).exists()
 
@@ -189,10 +188,10 @@ async def test_an_invalid_setting_is_refused(site: Site, changes: dict[str, Any]
 async def test_a_stale_settings_revision_is_refused(site: Site) -> None:
     async with site.client() as c:
         stale = (await general(c))["revision"]
-        await save(c, {"log_level": "debug"}, password=PASSWORD)
+        await save(c, {"log_level": "debug"})
         response = await c.put(
             "/api/v1/settings/general",
-            json={"revision": stale, "server": {}, "password": PASSWORD},
+            json={"revision": stale, "server": {}},
         )
     assert response.status_code == 409
 
@@ -208,11 +207,9 @@ async def test_settings_need_a_session(site: Site) -> None:
 
 async def test_a_new_token_is_shown_once_and_kept_as_a_hash(site: Site) -> None:
     async with site.client() as c:
-        refused = await c.post("/api/v1/settings/token", json={})
-        first = await c.post("/api/v1/settings/token", json={"password": PASSWORD})
-        second = await c.post("/api/v1/settings/token", json={"password": PASSWORD})
+        first = await c.post("/api/v1/settings/token", json={})
+        second = await c.post("/api/v1/settings/token", json={})
         listed = await general(c)
-    assert refused.status_code == 403
     assert first.status_code == 200
     assert first.headers["cache-control"] == "no-store"
     old, new = first.json()["token"], second.json()["token"]
@@ -224,24 +221,25 @@ async def test_a_new_token_is_shown_once_and_kept_as_a_hash(site: Site) -> None:
     assert new not in (site.data_dir / "credentials.json").read_text()
 
 
-async def test_a_new_token_keeps_a_change_written_while_the_password_is_checked(
+async def test_a_new_token_keeps_a_change_written_after_the_files_were_checked(
     site: Site, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # #25: the file is read again after the password check, the slow step.
-    checked = auth.login_matches
+    # #25: the credential file is read again just before the token is written.
+    checked = api._workspace
 
-    def meanwhile(*args: Any) -> bool:
+    def meanwhile(state: api.WebState) -> Any:
+        found = checked(state)
         path = site.data_dir / CREDENTIAL_FILE
         current = read_credential_file(path)
         save_credential_file(
             site.data_dir,
             dataclasses.replace(current, stored={"other": {"api_key": "fake-api-key-0000"}}),
         )
-        return checked(*args)
+        return found
 
     async with site.client() as c:
-        monkeypatch.setattr(auth, "login_matches", meanwhile)
-        response = await c.post("/api/v1/settings/token", json={"password": PASSWORD})
+        monkeypatch.setattr(api, "_workspace", meanwhile)
+        response = await c.post("/api/v1/settings/token", json={})
     assert response.status_code == 200
     credentials = read_credential_file(site.data_dir / CREDENTIAL_FILE)
     assert credentials.stored == {"other": {"api_key": "fake-api-key-0000"}}
@@ -251,15 +249,16 @@ async def test_a_new_token_keeps_a_change_written_while_the_password_is_checked(
 async def test_a_new_token_is_refused_when_the_file_breaks_meanwhile(
     site: Site, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    checked = auth.login_matches
+    checked = api._workspace
 
-    def meanwhile(*args: Any) -> bool:
+    def meanwhile(state: api.WebState) -> Any:
+        found = checked(state)
         (site.data_dir / CREDENTIAL_FILE).write_text("{not json")
-        return checked(*args)
+        return found
 
     async with site.client() as c:
-        monkeypatch.setattr(auth, "login_matches", meanwhile)
-        response = await c.post("/api/v1/settings/token", json={"password": PASSWORD})
+        monkeypatch.setattr(api, "_workspace", meanwhile)
+        response = await c.post("/api/v1/settings/token", json={})
     assert response.status_code == 409
     assert "fix the credential file first" in response.json()["error"]
     assert (site.data_dir / CREDENTIAL_FILE).read_text() == "{not json"
@@ -269,15 +268,16 @@ async def test_a_new_token_is_refused_when_the_file_goes_meanwhile(
     site: Site, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # A new file would hold a new install secret, which resets every stored login rejection (R1).
-    checked = auth.login_matches
+    checked = api._workspace
 
-    def meanwhile(*args: Any) -> bool:
+    def meanwhile(state: api.WebState) -> Any:
+        found = checked(state)
         (site.data_dir / CREDENTIAL_FILE).unlink()
-        return checked(*args)
+        return found
 
     async with site.client() as c:
-        monkeypatch.setattr(auth, "login_matches", meanwhile)
-        response = await c.post("/api/v1/settings/token", json={"password": PASSWORD})
+        monkeypatch.setattr(api, "_workspace", meanwhile)
+        response = await c.post("/api/v1/settings/token", json={})
     assert response.status_code == 409
     assert not (site.data_dir / CREDENTIAL_FILE).exists()
 
@@ -291,8 +291,12 @@ async def test_changing_the_login_needs_the_password_and_ends_every_other_sessio
     async with site.client() as c, site.client() as other:
         old_cookie = c.cookies.get("mcparr_session")
         old_csrf = c.headers["x-csrf-token"]
-        refused = await c.put(
+        missing = await c.put(
             "/api/v1/settings/login", json={"username": "admin", "new_password": NEW_PASSWORD}
+        )
+        wrong = await c.put(
+            "/api/v1/settings/login",
+            json={"username": "admin", "new_password": NEW_PASSWORD, "password": "fake-wrong-0000"},
         )
         changed = await c.put(
             "/api/v1/settings/login",
@@ -309,7 +313,8 @@ async def test_changing_the_login_needs_the_password_and_ends_every_other_sessio
         fresh = await c.put(
             "/api/v1/settings/login", json={"username": "owner", "password": NEW_PASSWORD}
         )
-    assert refused.status_code == 403
+    assert missing.status_code == 400
+    assert wrong.status_code == 403
     assert changed.status_code == 200
     assert changed.json()["username"] == "owner"
     assert changed.headers.get("cache-control") == "no-store"
@@ -360,7 +365,7 @@ async def test_the_server_section_must_be_an_object(site: Site) -> None:
         revision = (await general(c))["revision"]
         response = await c.put(
             "/api/v1/settings/general",
-            json={"revision": revision, "server": "all", "password": PASSWORD},
+            json={"revision": revision, "server": "all"},
         )
     assert response.status_code == 400
     assert "must be an object" in response.json()["error"]
@@ -377,10 +382,10 @@ async def test_zero_days_takes_old_credential_values_off_the_disk_at_once(site: 
         ),
     )
     async with site.client() as c:
-        kept = await save(c, {"log_level": "debug"}, password=PASSWORD)
+        kept = await save(c, {"log_level": "debug"})
         assert kept.status_code == 200
         assert read_credential_file(path).retired == {"main": {"fake-old-0007": 4_000_000_000}}
-        off = await save(c, {"changed_credentials_held_days": 0}, password=PASSWORD)
+        off = await save(c, {"changed_credentials_held_days": 0})
     assert off.status_code == 200
     assert read_credential_file(path).retired == {}
     assert "fake-old-0007" not in path.read_text()
@@ -394,7 +399,7 @@ async def test_a_credential_file_that_cannot_be_pruned_does_not_fail_the_save(
 
     monkeypatch.setattr(api, "prune_retired", broken)
     async with site.client() as c:
-        response = await save(c, {"changed_credentials_held_days": 0}, password=PASSWORD)
+        response = await save(c, {"changed_credentials_held_days": 0})
     assert response.status_code == 200
     assert site.runtime().config.server.changed_credentials_held_days == 0
     assert "old credential values could not be pruned: CredentialError" in caplog.text
