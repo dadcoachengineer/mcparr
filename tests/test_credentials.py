@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from mcparr import credentials as credentials_module
+from mcparr import files
 from mcparr.config import EnvReference, FileFormat, FileReference, StoredCredential
 from mcparr.credentials import (
     CREDENTIAL_FILE,
@@ -897,7 +897,7 @@ def test_an_own_file_replaced_just_before_the_opening_is_refused(
     data = _data_dir(tmp_path)
     path = tmp_path / "key"
     path.write_text(FAKE, encoding="utf-8")
-    real = credentials_module.read_regular
+    real = files.read_regular
 
     def replaced(target: Path, limit: int, **kwargs: Any) -> bytes:
         # Between the first check and the opening: the file is made one of MCParr's own.
@@ -905,7 +905,7 @@ def test_an_own_file_replaced_just_before_the_opening_is_refused(
         os.link(path, data / "credentials.json")
         return real(target, limit, **kwargs)
 
-    monkeypatch.setattr(credentials_module, "read_regular", replaced)
+    monkeypatch.setattr("mcparr.credentials.read_regular", replaced)
     with pytest.raises(OwnDataError):
         resolve(file_ref(path, FileFormat.RAW), data_dir=data)
 
