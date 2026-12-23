@@ -427,6 +427,7 @@ def _calls(kind: str, held: HeldSecrets) -> float:
     return time.perf_counter() - start
 
 
+@pytest.mark.timing
 def test_1500_text_calls_with_5_held_values_cost_at_most_1_5_times_main(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
