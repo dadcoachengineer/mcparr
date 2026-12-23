@@ -223,6 +223,12 @@ heading to the next, as the notes of that version's GitHub Release.
   form, one for texts with line breaks and a switch for each service, all off, so no other
   output changes
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
+- **A dialog's buttons wrap on a narrow screen (#385):** on a screen 320 pixels wide, the buttons at
+  the foot of an instance's dialog ran past its edge and Save was cut off (the dialog ended at 304
+  pixels, Save at 344). The footer now wraps, so no button passes the dialog's edge at 320 pixels
+  in the instance and log destination dialogs, with their delete and discard questions. Where the
+  buttons already fit on one line nothing moves (measured at 600, 768 and 1280 pixels); at 390 and
+  414 pixels the footers that did not fit, as the delete and discard questions, now wrap too.
 
 ## 0.4.4
 
