@@ -97,7 +97,7 @@ addopts = [
     "--cov-fail-under=90",
 ]
 markers = [
-    "timing: asserts how long a call takes, so the parallel run leaves it to a second, serial run",
+    "timing: asserts how long a call takes, so a parallel run gives them all to one worker",
 ]
 
 [tool.coverage.run]
