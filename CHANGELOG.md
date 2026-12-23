@@ -3,7 +3,28 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## Unreleased
+## 0.4.4
+
+A patch release that masks more of what an app's text can give away, and hides less of the text
+around it. The names of qBittorrent torrents and Uptime Kuma monitors go through a new shared
+masker, which also hides a tracker's passkey or a monitor's password where a name holds one. Every
+other name reads as in 0.4.3. In text from any service, the redactor now masks a password before an
+IPv6 address or a `%40`, a bare IPv6 address with a colon after it, a password with punctuation in a
+login with no scheme, a password before `localhost` or one word with a port
+(`user:hunter2x@postgres:5432`), and the whole of a password that holds an `&`. A long list of
+torrents no longer holds up other requests: its masking runs beside them, for at most 10 seconds,
+and `qbittorrent_torrents` says in the new `note` when it had to hide names because of it.
+`kuma_status` and `tdarr_nodes` say more in their text. Release 0.4.4 opens the data directory of
+0.4.3 as it is and adds no configuration options. An old user name that it keeps in the credential
+file is marked as one, and 0.4.3 reads such an entry as before. Upgrade every MCParr process that
+shares a data directory, the server and any `--stdio` process, together. The image's minor-version
+tag stays `0.4`. Known and not fixed in it:
+[#311](https://github.com/dadcoachengineer/mcparr/issues/311),
+[#343](https://github.com/dadcoachengineer/mcparr/issues/343),
+[#365](https://github.com/dadcoachengineer/mcparr/issues/365),
+[#366](https://github.com/dadcoachengineer/mcparr/issues/366) and
+[#380](https://github.com/dadcoachengineer/mcparr/issues/380). They belong to the next steps of the
+shared masker ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 
 - **A schemeless password with punctuation, a one-word host, or an `&` in a secret is masked
   whole:** `user:hunter2x!tail@192.0.2.1` showed the password up to its last `!`,
