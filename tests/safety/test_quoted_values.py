@@ -250,7 +250,7 @@ def test_a_closed_value_that_the_passes_read_is_left_to_them() -> None:
 
 def test_a_value_ends_at_the_end_of_its_line_in_a_text() -> None:
     assert redact('password="abc def\nnext line') == f"password={R}\nnext line"
-    assert redact("password='abc def\r\nnext line") == f"password={R}\r\nnext line"
+    assert redact("password='Abc def\r\nnext line") == f"password={R}\r\nnext line"
 
 
 @pytest.mark.parametrize(
@@ -312,6 +312,139 @@ def test_letters_glued_to_a_closed_value_are_hidden_with_it() -> None:
     assert "tail" in line
 
 
+def escaped(value: str, depth: int) -> str:
+    """``value`` as it reads inside a JSON string, ``depth`` times."""
+    for _ in range(depth):
+        value = json.dumps(value)[1:-1]
+    return value
+
+
+TOKEN = "Qv7zK2m9xLpWq0aB"
+
+
+@pytest.mark.parametrize("depth", range(0, 4))
+@pytest.mark.parametrize(
+    "written",
+    [
+        'password="ab\\", "token": "{T}"',
+        "password='ab\\', 'token': '{T}'",
+        'password="ab\\", "token":"{T}", "x": 1',
+        'password="a b c\\", "api_key": "{T}"',
+        "password='ab\\', 'secret' : '{T}'",
+    ],
+)
+def test_a_value_that_ends_in_a_backslash_does_not_take_the_next_key_s_quote(
+    written: str, depth: int
+) -> None:
+    line = escaped(written.replace("{T}", TOKEN), depth)
+    assert TOKEN not in redact(line)
+    assert TOKEN not in activity({"q": line})
+
+
+def test_the_next_key_is_found_by_its_colon_and_its_quote() -> None:
+    assert redact('password="x", "y": 1') == f'password={R}, "y": 1'
+    keys = quoted_values._opens_a_key
+    assert keys('"a\\", "token": "v"', 6, 0, 18)
+    assert not keys('"a", "token", "v"', 5, 0, 17)
+    assert not keys('"a", "to ken": "v"', 5, 0, 18)
+    assert not keys('"a", "token\': "v"', 5, 0, 18)
+
+
+def valid(arguments: dict[str, Any], held: tuple[str, ...] = ()) -> dict[str, Any]:
+    shown = json.loads(activity(arguments, held))
+    assert isinstance(shown, dict)
+    return shown
+
+
+@pytest.mark.parametrize(
+    "argument",
+    [
+        "the show's token: 'forgotten",
+        "secret: 'tis a long story about tokens",
+        "don't use 'secret' here",
+    ],
+)
+def test_an_apostrophe_before_a_word_of_small_letters_is_no_quote(argument: str) -> None:
+    arguments = {"a": argument, "limit": 5, "z": "last"}
+    assert valid(arguments) == arguments
+
+
+@pytest.mark.parametrize(
+    "argument",
+    [
+        f"the show's token: '{SECRET}",
+        f"x token: '{SECRET} and more",
+        f"x password='{SECRET}",
+        f'x password="{SECRET}',
+        f'x password="{SECRET} y',
+        f"x password='{SECRET}' and more",
+        f'x token: \'{SECRET}", then "q": "it\'s"',
+    ],
+)
+def test_an_unclosed_quote_ends_where_its_json_string_ends(argument: str) -> None:
+    shown = valid({"a": argument, "limit": 5, "b": "it's fine", "z": "last"})
+    assert SECRET not in json.dumps(shown)
+    assert shown["limit"] == 5
+    assert shown["b"] == "it's fine"
+    assert shown["z"] == "last"
+    assert isinstance(shown["a"], str)
+
+
+@pytest.mark.parametrize("depth", range(1, 4))
+def test_an_unclosed_escaped_quote_ends_at_the_quote_of_its_string(depth: int) -> None:
+    inner = escaped(f'x password="{SECRET} tail', depth - 1)
+    shown = valid({"a": inner, "limit": 5, "z": "last"})
+    assert SECRET not in json.dumps(shown)
+    assert shown["limit"] == 5
+    assert shown["z"] == "last"
+
+
+def test_whole_calls_keep_their_other_arguments() -> None:
+    rng = random.Random(386)  # noqa: S311 - a repeatable test table, not a secret
+    harmless = ["main", "a harmless query", "it's fine", 'Show "Name" 2020', 7, True, None, [1, 2]]
+    forms = [
+        'password="{S}" tail',
+        "password='{S}' tail",
+        'password="{S}',
+        "x token: '{S}",
+        'password="{S}\\", "token": "{S}"',
+        "api_key='{S}",
+    ]
+    for _ in range(400):
+        arguments: dict[str, Any] = {
+            f"h{i}": rng.choice(harmless) for i in range(rng.randint(1, 4))
+        }
+        depth = rng.randint(0, 3)
+        secret = "Zq9" + "".join(
+            rng.choice(string.ascii_letters + string.digits) for _ in range(12)
+        )
+        written = escaped(rng.choice(forms).replace("{S}", secret), depth)
+        arguments["q"] = written if depth == 0 else json.dumps({"n": 1, "v": written})
+        shown = valid(arguments)
+        assert secret not in json.dumps(shown)
+        for name, value in arguments.items():
+            if name != "q":
+                assert shown[name] == value
+
+
+def test_a_double_quote_inside_an_apostrophe_s_value_is_not_the_end_of_a_string() -> None:
+    # Only a quote that a comma, a bracket, a colon or the end of the line follows ends the string.
+    shown = redact(f'{{"a": "x password=\'Zq9"{SECRET} more')
+    assert SECRET not in shown
+    assert "Zq9" not in shown
+
+
+def test_a_double_quote_in_plain_text_is_not_a_string_end() -> None:
+    # No JSON string is open before the apostrophe, so the value goes on to its own closing quote.
+    assert redact("api_key='Zq9\",gp' tail") == f"api_key={R} tail"
+    assert redact('x\nname="a"\napi_key=\'Zq9",gp\' tail') == f'x\nname="a"\napi_key={R} tail'
+
+
+def test_a_key_opens_with_the_quote_of_its_depth() -> None:
+    written = '\\"a\\", \\"token": "v"'
+    assert not quoted_values._opens_a_key(written, written.index('"t'), 1, len(written))
+
+
 def test_a_name_that_holds_no_secret_is_left() -> None:
     assert redact('{\\"ratingKey\\": \\"1234\\"}') == '{\\"ratingKey\\": \\"1234\\"}'
     assert redact('ratingKey="12 34"') == 'ratingKey="12 34"'
@@ -345,6 +478,10 @@ def test_a_random_password_in_a_random_depth_is_never_shown() -> None:
         '\\"password\\": \\"a\\", ',
         'Authorization: \\"x ',
         "password='a ",
+        "token: 'forgotten ",
+        'token=\'Ab "c"d ',
+        "it's token='Ab\" x ",
+        'password="ab\\", "token": "x" ',
         'x password="' + "\\" * 40 + " ",
         "\\" * 1000 + '" ',
         "key=\\" + '"' + "\\\\" * 100 + '" ',

@@ -341,8 +341,7 @@ _ESCAPED_PREFIXES: Final = (
 )
 
 
-_WORD_RUN: Final = re.compile(r"[A-Za-z0-9]{0,4096}")
-_GLUED: Final = re.compile(r"""[^\s&;,"'#%=:]{0,4096}[=:]""")
+_GLUED: Final = re.compile(r"""[^\s&;,"'#%=:]{0,4096}[=:]|\\""")
 
 
 def _escaped_quotes(text: str) -> str:
@@ -361,14 +360,10 @@ def _escaped_quotes(text: str) -> str:
     parts: list[str] = []
     last = 0
     for start, end in spans:
-        # Letters and digits glued to the end of the value are most likely more of it (a password
-        # with a quote in it), and a pass after this one would read them with the marker anyway.
-        run = _WORD_RUN.match(text, end)
-        end = run.end() if run is not None else end
         marker = _marker(text[start:end], REDACTED)
-        # A name glued to the end of the value (``"x"\\nX-Plex-Token='y'``) would be read with the
-        # marker as the value by a pass after this one, and the key's own value would show: a
-        # space keeps them apart.
+        # A name or a backslash glued to the end of the value (``"x"\\nX-Plex-Token='y'``) would
+        # be read with the marker as the value by a pass after this one, and the key's own value
+        # would show: a space keeps them apart.
         glued = end < len(text) and _GLUED.match(text, end) is not None
         parts += (text[last:start], marker, " " if glued else "")
         last = end
