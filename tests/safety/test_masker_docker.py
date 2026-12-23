@@ -297,8 +297,8 @@ def test_the_errors_of_docker_s_tools_are_masked_by_the_masker() -> None:
     assert getattr(new, "text", None) != getattr(old, "text", None)
     with pytest.raises(ValidationError) as error:
         _Arguments.model_validate({"Bearer abcdef123!2001:db8::1": 1})
-    place = service._validation_message(error.value, "docker", held)
-    assert place == service._validation_message(error.value, "radarr", held)
+    # One text for every kind: the message does not depend on the kind of tool.
+    assert service._validation_message(error.value, held).startswith("invalid arguments: ")
 
 
 # --- the cost -----------------------------------------------------------------------------------

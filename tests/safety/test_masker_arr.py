@@ -379,7 +379,8 @@ def test_only_seerr_masks_a_text_under_a_name_that_is_not_its_own() -> None:
 
 
 @pytest.mark.parametrize("scenario", masking_arr.SCENARIOS)
-def test_a_title_seerr_shows_is_masked_as_every_text_of_its_service(scenario: str) -> None:
+def test_a_title_is_masked_as_every_text_of_its_service(scenario: str) -> None:
+    """The field that Seerr's titles have. ``tests/test_kind_seerr.py`` makes the call itself."""
     rows = [row for row in ROWS if row[0] in ("sonarr", "radarr")]
     titles = [[row[0], "title", *row[2:]] for row in rows]
     assert len(titles) > 100

@@ -942,3 +942,16 @@ def test_a_held_set_is_freed_after_its_base64_search_was_made(anywhere: bool) ->
     del held
     gc.collect()
     assert gone() is None
+
+
+def test_two_runs_beside_each_other_are_not_read_as_one_text() -> None:
+    # The first ends in the front of the held value, and the second starts with the rest of it.
+    # What is decoded is searched joined, with a character between that no held value has. Each
+    # run has letters of the value enough to be read at all.
+    held = HeldSecrets(["hunter plum"])
+    parts = ("lump hunt men hunter", "plum tree rent hump")
+    first, second = (base64.b64encode(part.encode()).decode() for part in parts)
+    for between in (" ", "\n", ", "):
+        assert encoded_in(f"{first}{between}{second}", held) == []
+    whole = base64.b64encode(" ".join(parts).encode()).decode()
+    assert len(encoded_in(whole, held)) == 1
