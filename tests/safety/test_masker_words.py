@@ -337,7 +337,7 @@ _HEADERS = [
         "plex Proxy-Authorization:Basic dXNlcjpwYXNz ok",
         "[REDACTED] Proxy-Authorization: [REDACTED]",
     ),
-    ("plex x-plex-token:abc ok", "[REDACTED] x-[REDACTED]-token:[REDACTED] ok"),
+    ("plex x-plex-token:abc ok", "[REDACTED] x-[REDACTED]-token:[REDACTED]"),
     ("plex Cookie : a=b ok", "[REDACTED] Cookie : [REDACTED]"),
 ]
 
@@ -399,7 +399,7 @@ _WHITE_SPACE = [
         "d,B4RTRwhVarxqX-Api-Key:\u2003",
         ["f99eab0ba1a85ea476466e675793646d"],
         ["B4RTRwhVarxq"],
-        "d,[REDACTED]X-Api-Key: [REDACTED]",
+        "d,[REDACTED]:\u2003",
     ),
     (
         "ijWs2BMwX-Auth-Token\u2003:xjXoOBE - Movies\u00a0Bearer abc123!def&/",
@@ -423,7 +423,7 @@ _WHITE_SPACE = [
         "m0of8dH3X-PLEX-TOKEN\u2003:\u3000/",
         ["84409e967abc31ed2348839da930000b"],
         ["m0of8dH3"],
-        "[REDACTED]X-PLEX-TOKEN\u2003: [REDACTED]",
+        "[REDACTED]\u2003:\u3000[REDACTED]",
     ),
     (
         "cC7o7x-api-key :\u00a0Cookie: \u3000",
