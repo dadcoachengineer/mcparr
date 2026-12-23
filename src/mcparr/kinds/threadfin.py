@@ -159,8 +159,8 @@ NO_RIGHT_REASON: Final = "login lacks the API right"
 def _session(response: Response) -> str | None:
     """The token of a login's answer; None if there is none (Threadfin's API sign-in is off, and
     the login answers ``{"status":true}``); LoginRejected for a wrong user name or password, or
-    for a user without the API right. Any other answer is no token, and the status then reports
-    what the API makes of it."""
+    for a user without the API right. LoginAnswerUnexpected for an answer that doesn't say the
+    login was accepted, another refusal too: nothing is stored, and a stored rejection stays."""
     try:
         data = json.loads(response.content)
     except (UnicodeDecodeError, ValueError, RecursionError):
@@ -173,7 +173,8 @@ def _session(response: Response) -> str | None:
             raise LoginRejected(WRONG_LOGIN_REASON)
         if error == _NO_RIGHT:
             raise LoginRejected(NO_RIGHT_REASON)
-        return None
+    if data.get("status") is not True:
+        raise LoginAnswerUnexpected
     token = data.get("token")
     return token if isinstance(token, str) and _TOKEN.fullmatch(token) else None
 
@@ -281,7 +282,8 @@ PROBLEMS: Final[dict[Api, str]] = {
     Api.blocked: "something in front of Threadfin (a proxy or a login page) refused the request "
     "to its API, so the sign-in was not judged",
     Api.sign_in_unexpected: "Threadfin's answer to the sign-in was not one it gives (something "
-    "in front of it may have answered): nothing was stored",
+    "in front of it may have answered), or the last sign-in failed and none is sent for a "
+    "minute: nothing was stored",
     Api.sign_in_rejected: "Threadfin refused the instance's user name or password: change them, "
     "or retry from Test once Threadfin accepts them; they are not sent again until then",
     Api.no_api_right: "Threadfin accepted the user name and password, but the user lacks the "
