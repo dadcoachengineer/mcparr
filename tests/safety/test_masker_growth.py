@@ -52,3 +52,16 @@ def test_the_time_grows_in_line_with_the_length(form: str) -> None:
         long = _best_of(_text(unit, _LONG))
     # A floor on the short time keeps a very fast run from making the ratio noise.
     assert long <= 6 * max(short, 0.005), (form, short, long)
+
+
+_MANY = [f"key{n:02d}x" for n in range(40)]
+
+
+@pytest.mark.parametrize("form", sorted(_FORMS))
+def test_the_time_grows_in_line_with_the_length_with_many_held_values(form: str) -> None:
+    """One run of escapes with a different held value after another in it."""
+    unit = "".join(_FORMS[form](value) for value in _MANY)
+    with holding(HeldSecrets(_MANY)):
+        short = _best_of(_text(unit, _SHORT))
+        long = _best_of(_text(unit, _LONG))
+    assert long <= 6 * max(short, 0.005), (form, short, long)
