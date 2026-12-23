@@ -40,7 +40,14 @@ from mcparr.kinds import KINDS
 from mcparr.safety import masker
 from mcparr.safety.fence import clean_text
 from mcparr.safety.masker import MARKERS
-from mcparr.safety.redact import REDACTED, HeldSecrets, holding, redact, shows_other
+from mcparr.safety.redact import (
+    REDACTED,
+    HeldSecrets,
+    holding,
+    redact,
+    shows_other,
+    unstepped,
+)
 from safety.test_masker import SEEDS, encoded
 
 SNAPSHOT = json.loads(service_corpus.SNAPSHOT.read_text(encoding="utf-8"))
@@ -244,6 +251,100 @@ def test_random_texts_show_nothing_main_hides(mode: str, seed: int) -> None:
         )
 
 
+WIDE_SEEDS = (201, 202, 203)
+WIDE_COUNT = 600
+
+
+def _error_text(held: HeldSecrets, message: str) -> str:
+    return str(getattr(service._error_result(message, held).content[0], "text", ""))
+
+
+def _place_of(error: ValidationError, held: HeldSecrets) -> str:
+    message = service._validation_message(error, held)
+    return message.removeprefix("invalid arguments: ").removesuffix(
+        ": Extra inputs are not permitted"
+    )
+
+
+def _answers(place: str, held: HeldSecrets, row: Any) -> tuple[str, str, str]:
+    """What ``place`` returns for ``row``, what main's code returned for it (with the cut and the
+    bound on how far it read taken out, and the last step it had), and the same with the values
+    0.4.1 held and no last step."""
+    if place == "error":
+        new = _error_text(held, row)
+        main: Callable[[HeldSecrets], str] = lambda h: main_service.error_text(h, row)  # noqa: E731
+    elif place == "label":
+        new = service._held_label(held, row)
+        main = lambda h: main_service.held_label(h, row, cut=False)  # noqa: E731
+    elif place == "client":
+        new = service._client_name(service_corpus.client_context(row), held)
+        main = lambda h: main_service.held_label(h, row, cut=False) or "unknown"  # noqa: E731
+    elif place == "name in an error":
+        new = service._error_label(held, row)
+        main = lambda h: main_service.held_label(h, row, cut=False)  # noqa: E731
+    elif place == "place of a validation error":
+        # Main made the label with no value held and removed them from the whole message.
+        new = _place_of(_invalid(row), held)
+        main = lambda h: main_service.error_text(  # noqa: E731
+            h, main_service.label(row, cut=False)
+        )
+    else:
+        new = service._activity_arguments(held, row)
+        main = lambda h: main_service.activity_arguments(h, row, cut=False)  # noqa: E731
+    with unstepped():
+        before = main(held.as_before)
+    return new, main(held), before
+
+
+WIDE_PLACES = (
+    "error",
+    "label",
+    "client",
+    "name in an error",
+    "place of a validation error",
+    "arguments",
+)
+
+
+@pytest.mark.parametrize("place", WIDE_PLACES)
+@pytest.mark.parametrize("seed", WIDE_SEEDS)
+def test_texts_with_held_values_written_again_show_nothing_main_hides(
+    place: str, seed: int
+) -> None:
+    """The random texts hold each held value as :func:`service_corpus.written` writes it: in
+    Base64, glued to an address, as JSON inside JSON, between tabs, and a password with every
+    character a written form changes, and a key with an invisible character in it. Where main's
+    answer hid more than this shows, main hid the text whole (``[REDACTED]``) or a piece of it
+    that its own forms hid, and so must this."""
+    held = service_corpus.wide_held()
+    if place == "arguments":
+        rows: list[Any] = list(service_corpus.random_arguments(seed, WIDE_COUNT))
+        rows += [{"q": text} for text in service_corpus.WIDE_FOUND]
+    else:
+        rows = [t for t in service_corpus.random_texts(seed, WIDE_COUNT) if t]
+        rows += service_corpus.WIDE_FOUND
+    for row in rows:
+        new, main, before = _answers(place, held, row)
+        assert not shows_other(new, main), (place, row, new, main)
+        assert not shows_other(new, before), (place, row, new, before)
+
+
+@pytest.mark.parametrize("place", WIDE_PLACES)
+def test_each_held_value_written_again_shows_nothing_main_hides(place: str) -> None:
+    """Every held value, user names alone included, in each form that follows from writing it
+    again, alone and after an address and a Base64 form of the password (the texts the random
+    ones found), in every place."""
+    held = service_corpus.wide_held()
+    glue = "base64@example.com"
+    for value in service_corpus.WIDE_HELD:
+        for form in service_corpus.written(value):
+            for text in (form, f"{glue} {form}", f"{form} {glue}", f"it said {form}\tand ended"):
+                row: Any = {"q": text} if place == "arguments" else text
+                new, main, before = _answers(place, held, row)
+                assert not shows_other(new, main), (place, text, new, main)
+                assert not shows_other(new, before), (place, text, new, before)
+
+
 def _values() -> list[str]:
     """The credentials: a value held only as a user name keeps main's matching until the
     per-service toggle lands (the owner's rule on #333)."""
@@ -373,14 +474,36 @@ def _invalid(key: str) -> ValidationError:
     raise AssertionError("valid")
 
 
-def test_a_validation_error_is_labelled_as_before_for_the_kinds_not_yet_moved() -> None:
+def test_a_validation_error_names_its_place_as_the_masker_masks_it() -> None:
+    """The place is MCParr's text about what the client sent, masked the same for every kind
+    (the kinds not yet moved keep the redactor for the service's text only)."""
     held = service_corpus.held_for("held")
     error = _invalid("Bearer abcdef123!2001:db8::1")
-    old = service._validation_message(error, "tdarr", held)
-    assert old == service._validation_message(error, "docker", held)
-    assert old.startswith("invalid arguments: Bearer [REDACTED]![REDACTED-IP]: ")
-    new = service._validation_message(error, "radarr", held)
-    assert new.startswith("invalid arguments: Bearer [REDACTED]: ")
+    assert service._validation_message(error, held).startswith(
+        "invalid arguments: Bearer [REDACTED]: "
+    )
+
+
+_WHOLE = "userFake%26Key%3c1%3e@example.com"  # main hid this whole, with the key held
+
+
+def test_an_error_hidden_whole_keeps_the_masked_name_of_its_tool_and_a_cause_mcparr_wrote() -> None:
+    # A held value can be a part of the tool's name (``radarr``): the name is masked as any is.
+    held = HeldSecrets(["Fake&Key<1>", "radarr"])
+    message = f"radarr_queue: {_WHOLE}"
+    assert main_service.error_text(held, message) == REDACTED
+
+    def shown(kind: str | None, cause: str | None, tool: str | None = "radarr_queue") -> str:
+        result = service._error_result(message, held, kind, tool=tool, cause=cause)
+        return str(getattr(result.content[0], "text", ""))
+
+    # The cause is kept where MCParr wrote it, and the marker stands where text of an app is.
+    assert shown("radarr", None) == f"{REDACTED}_queue: {REDACTED}"
+    assert shown("radarr", "timed out") == f"{REDACTED}_queue: timed out"
+    # No tool given, or a kind not yet moved: main's answer, the marker alone.
+    assert shown("radarr", None, tool=None) == REDACTED
+    assert shown("tdarr", "timed out") == REDACTED
+    assert shown(None, None, tool=None) == REDACTED
 
 
 def test_the_kinds_not_yet_moved_are_kinds() -> None:
@@ -406,7 +529,7 @@ def test_the_assistant_s_text_is_masked_by_its_own_function(
     monkeypatch.setattr(service, "_for_assistant", lambda text, **_: "<assistant>")
     assert getattr(service._error_result("failed", held).content[0], "text", None) == "<assistant>"
     assert service._error_label(held, "a name") == "<assistant>"
-    assert service._validation_message(_invalid("x"), "radarr", held).count("<assistant>") == 1
+    assert service._validation_message(_invalid("x"), held).count("<assistant>") == 1
     # The records are not the assistant's.
     assert service._held_label(held, "a name") == "a name"
     assert service._activity_arguments(held, {"q": "a name"}) == '{"q": "a name"}'
@@ -430,13 +553,13 @@ def test_each_call_of_the_masker_is_given_the_text_as_it_came(
 ) -> None:
     """No text is masked once and the result masked again for the other reader."""
     given: list[str] = []
-    real = masker.mask_text
+    real = masker.mask_text_found
 
-    def spy(text: str, **kwargs: Any) -> str | None:
+    def spy(text: str, **kwargs: Any) -> tuple[str | None, bool]:
         given.append(text)
         return real(text, **kwargs)
 
-    monkeypatch.setattr(service, "mask_text", spy)
+    monkeypatch.setattr(service, "mask_text_found", spy)
     name = f"no_such_tool {service_corpus.KEY}"
     service._held_label(held, name)
     service._error_label(held, name)
@@ -463,8 +586,8 @@ _TITLES = (
 _FIVE = [*service_corpus.HELD[:3], "S3cr3t&P@ss/word+=2024!", "fk-apikey-8Qw2LmZp7XtR4vWc"]
 
 
-def _timed(call: Callable[[HeldSecrets, str], object]) -> float:
-    held = HeldSecrets(_FIVE)  # a held set starts cold, as after a reload
+def _timed(call: Callable[[HeldSecrets, str], object], values: list[str] = _FIVE) -> float:
+    held = HeldSecrets(values)  # a held set starts cold, as after a reload
     start = time.perf_counter()
     for n in range(1_500):
         call(held, f"{_TITLES[n % len(_TITLES)]} {n}")
@@ -490,13 +613,16 @@ def _timed(call: Callable[[HeldSecrets, str], object]) -> float:
     ],
     ids=["error", "label", "arguments"],
 )
-def test_1500_calls_with_5_held_values_cost_at_most_1_5_times_main(
-    old: Callable[[HeldSecrets, str], object], new: Callable[[HeldSecrets, str], object]
+@pytest.mark.parametrize("values", [_FIVE, []], ids=["5 held values", "nothing held"])
+def test_1500_calls_cost_at_most_1_5_times_main_when_no_text_holds_a_value(
+    old: Callable[[HeldSecrets, str], object],
+    new: Callable[[HeldSecrets, str], object],
+    values: list[str],
 ) -> None:
     # In turns, so a busy moment of the machine meets both.
     before = after = math.inf
     for _ in range(8):
-        before, after = min(before, _timed(old)), min(after, _timed(new))
+        before, after = min(before, _timed(old, values)), min(after, _timed(new, values))
         if after <= 1.5 * before:
             break
     assert after <= 1.5 * before, (before, after)
@@ -585,14 +711,14 @@ def test_a_user_name_after_a_character_the_fence_drops_is_masked_as_main_masks_i
 
 def test_the_front_of_a_held_value_never_shows_in_the_place_of_a_validation_error() -> None:
     """Main cut each part of the place at 64 characters before any masking, which left the front
-    of a value showing (``fake-apik``). Masked whole and cut after, none shows. The kinds not
-    yet moved keep main's text, which still shows it."""
+    of a value showing (``fake-apik``). Masked whole and cut after, none shows, for every kind."""
     held = service_corpus.held_for("held")
     for padding in range(50, 64):
         error = _invalid("w" * padding + service_corpus.KEY)
-        shown = service._validation_message(error, "radarr", held)
+        shown = service._validation_message(error, held)
         assert "fake" not in shown, (padding, shown)
         assert shown.startswith("invalid arguments: ")
+    assert "wfake" in main_service.label("w" * 60 + service_corpus.KEY)
 
 
 @pytest.mark.parametrize("index", range(len(service_corpus.FOUND_TEXTS)))
@@ -624,20 +750,6 @@ def test_arguments_where_the_masker_alone_showed_what_main_hid_are_masked_as_mai
         service._activity_arguments(held, arguments),
         main_service.activity_arguments(held, arguments, cut=False),
     )
-
-
-@pytest.mark.parametrize("kind", ["tdarr", "docker", "autobrr", "radarr"])
-def test_no_validation_error_shows_the_front_of_a_held_value_cut_from_a_key(kind: str) -> None:
-    """Differs from main on purpose for the kinds not yet moved: main cut each part of the place
-    at 64 characters before any masking, and showed ``fake-apik``. The place is MCParr's text,
-    not the service's, so the held values are removed from it before the cut."""
-    held = service_corpus.held_for("held")
-    for padding in range(50, 64):
-        error = _invalid("w" * padding + service_corpus.KEY)
-        shown = service._validation_message(error, kind, held)
-        assert "fake" not in shown, (kind, padding, shown)
-    main = main_service.label("w" * 60 + service_corpus.KEY)
-    assert "wfake" in main
 
 
 def test_a_held_value_in_nfd_references_after_invisible_characters_shows_nothing_of_itself() -> (
