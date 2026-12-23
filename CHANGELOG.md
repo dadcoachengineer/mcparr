@@ -9,10 +9,9 @@ heading to the next, as the notes of that version's GitHub Release.
   and display names, library names, product names and Kometa's problem messages are masked as one
   pass over the values MCParr holds. A held credential in another case, percent-encoded, or (at 4
   to 7 characters) inside a longer word is now `[REDACTED]`. A held `plex` or `movies` now hides
-  `Plex` and `Movies` too. A value held only as a user name is matched as before. The titles
-  `seerr_requests` takes from Sonarr and Radarr are masked under their names, once both are on the
-  masker. Where the old passes fell back and hid a whole text, only the words in question are
-  hidden now and the rest shows
+  `Plex` and `Movies` too, and one written with JSON escapes or HTML references is hidden as well.
+  A value held only as a user name is matched as before. A cut to length no longer leaves half a
+  marker. The titles `seerr_requests` takes from Sonarr and Radarr are masked under their names
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **Sonarr, Radarr, Prowlarr, Bazarr and Recyclarr use the shared masker:** the text they return
   (release names, queue, health and subtitle messages, indexer and instance names, log records)
