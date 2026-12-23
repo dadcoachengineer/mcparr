@@ -1,5 +1,14 @@
 import { Copy, KeyRound, RefreshCw, Save, UserRound } from "lucide-react";
-import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useState } from "react";
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 
 import {
   type Allowlist,
@@ -18,8 +27,8 @@ import { ErrorNote, PageToolbar } from "../components/Layout";
 import { type DateFormat, formatTime, type Theme, type TimeFormat, useFormats } from "../hooks";
 
 // Settings (PRD section 7). General edits config.yaml's server section, makes the HTTP transport's
-// bearer token and changes the login; each needs the administrator's password again. UI holds
-// this browser's own preferences.
+// bearer token and changes the login. Only changing the username or the password asks for the
+// password again. UI holds this browser's own preferences.
 
 const LOG_LEVELS: readonly LogLevel[] = ["debug", "info", "warning", "error"];
 
@@ -248,7 +257,6 @@ function ServerForm({
   const server = settings.server as ServerSettings;
   const [initial] = useState<Draft>(() => draftOf(server));
   const [draft, setDraft] = useState<Draft>(initial);
-  const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const heading = useId();
@@ -275,10 +283,6 @@ function ServerForm({
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
-    if (password === "") {
-      setError("Enter your password");
-      return;
-    }
     let next: ServerSettings;
     try {
       next = serverOf(server, initial, draft);
@@ -296,11 +300,9 @@ function ServerForm({
     setBusy(true);
     setError(null);
     try {
-      const saved = await saveGeneralSettings(settings.revision as string, next, password);
-      setPassword("");
+      const saved = await saveGeneralSettings(settings.revision as string, next);
       onSaved(saved, needsRestart);
     } catch (caught) {
-      setPassword("");
       setError(refusal(caught));
     } finally {
       setBusy(false);
@@ -454,7 +456,6 @@ function ServerForm({
           </span>
         </label>
       </fieldset>
-      <PasswordField value={password} onChange={setPassword} />
       <ErrorNote message={error} />
       <div className="form-actions">
         <button type="submit" className="primary" disabled={!dirty || busy}>
@@ -467,35 +468,66 @@ function ServerForm({
 }
 
 function TokenForm({ tokenSet }: { tokenSet: boolean }): ReactNode {
-  const [password, setPassword] = useState("");
   const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<"no" | "yes" | "failed">("no");
   const [busy, setBusy] = useState(false);
+  // Replacing a token that is set asks once more, in place: the old one cannot be brought back.
+  const [armed, setArmed] = useState(false);
+  const first = useRef<HTMLButtonElement>(null);
+  const copyButton = useRef<HTMLButtonElement>(null);
+  const shown = useRef<HTMLElement>(null);
   const heading = useId();
+  const hasToken = token !== null || tokenSet;
+
+  // The button that was pressed is gone once a token is shown: keep the keyboard on the result.
+  useEffect(() => {
+    if (token !== null) {
+      (copyButton.current ?? shown.current)?.focus();
+    }
+  }, [token]);
+
+  function disarm(): void {
+    setArmed(false);
+    // The button that was pressed is back; keep the keyboard where it was.
+    setTimeout(() => first.current?.focus(), 0);
+  }
+
+  function cancelOnEscape(event: KeyboardEvent): void {
+    if (event.key === "Escape" && armed) {
+      event.preventDefault();
+      event.stopPropagation();
+      disarm();
+    }
+  }
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
-    if (password === "") {
-      setError("Enter your password");
+    if (hasToken && !armed) {
+      setArmed(true);
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      setToken((await newBearerToken(password)).token);
+      setToken((await newBearerToken()).token);
+      setArmed(false);
       setCopied("no");
     } catch (caught) {
       setError(refusal(caught));
     } finally {
-      setPassword("");
       setBusy(false);
     }
   }
 
   const clipboard = typeof navigator.clipboard?.writeText === "function";
   return (
-    <form className="card form settings" aria-labelledby={heading} onSubmit={(e) => void submit(e)}>
+    <form
+      className="card form settings"
+      aria-labelledby={heading}
+      onSubmit={(e) => void submit(e)}
+      onKeyDown={cancelOnEscape}
+    >
       <h2 id={heading}>Bearer token</h2>
       <p className="hint">
         MCP clients send this token to reach /mcp over HTTP. Only its hash is kept, so a new token
@@ -505,9 +537,12 @@ function TokenForm({ tokenSet }: { tokenSet: boolean }): ReactNode {
       {token !== null && (
         <div className="token" role="status">
           <span>Copy it now: it is not shown again.</span>
-          <code aria-label="New bearer token">{token}</code>
+          <code ref={shown} tabIndex={-1} aria-label="New bearer token">
+            {token}
+          </code>
           {clipboard && (
             <button
+              ref={copyButton}
               type="button"
               onClick={() =>
                 void navigator.clipboard.writeText(token).then(
@@ -522,13 +557,30 @@ function TokenForm({ tokenSet }: { tokenSet: boolean }): ReactNode {
           )}
         </div>
       )}
-      <PasswordField value={password} onChange={setPassword} />
       <ErrorNote message={error} />
+      {armed && (
+        <p className="address-line" role="alert">
+          Replace the token: clients stop working until they have the new one. The old token cannot
+          be brought back.
+        </p>
+      )}
       <div className="form-actions">
-        <button type="submit" disabled={busy}>
-          <KeyRound size={16} aria-hidden />
-          Make a new token
-        </button>
+        {armed ? (
+          <>
+            <button type="submit" className="danger" disabled={busy}>
+              <KeyRound size={16} aria-hidden />
+              Replace the token
+            </button>
+            <button type="button" autoFocus disabled={busy} onClick={disarm}>
+              Cancel
+            </button>
+          </>
+        ) : (
+          <button ref={first} type="submit" disabled={busy}>
+            <KeyRound size={16} aria-hidden />
+            Make a new token
+          </button>
+        )}
       </div>
     </form>
   );

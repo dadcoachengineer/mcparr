@@ -21,7 +21,7 @@ from pydantic import BaseModel
 
 from mcparr.kinds.base import ServiceKind
 from mcparr.outbound.client import ServiceClient
-from mcparr.outbound.login import LoginGate
+from mcparr.outbound.login import LoginGate, SessionCache
 from mcparr.tools.registry import (
     MAX_MEMORY_KEY,
     MAX_MEMORY_VALUE,
@@ -91,8 +91,12 @@ class FakeContext(ToolContext):
         credentials: Mapping[str, str] | None = None,
         memory: ToolMemory | None = None,
         other_options: Mapping[str, Mapping[str, Any]] | None = None,
+        sessions: SessionCache | None = None,
     ) -> None:
-        """``other_options`` holds the options of instances in ``others``, by instance."""
+        """``other_options`` holds the options of instances in ``others``, by instance;
+        ``sessions`` is the cache a kind whose login gives a token with an end time keeps it in,
+        shared by every client the context makes, as the server's is."""
+        self.sessions = sessions if sessions is not None else SessionCache()
         self._kind = kind
         self._other_options = dict(other_options or {})
         self._memory = memory if memory is not None else DictMemory()
@@ -152,6 +156,8 @@ class FakeContext(ToolContext):
                 credentials=credentials,
                 is_rejected=lambda: self.rejected,
                 record_rejection=self._reject,
+                sessions=self.sessions,
+                session_key="fake-credential",
             )
         return ServiceClient(
             instance,

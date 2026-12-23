@@ -48,6 +48,11 @@ pytestmark = pytest.mark.anyio
 
 # --- bar 1: realistic text is unchanged ---------------------------------------------------------
 
+_IP_AND_JWT = (
+    "=[REDACTED-IP]eyJdpfWkgMKn0Je.hLhb4aSmUk63.Pu6Mgqa.b@mail.example.org"
+    "920e23fc3103aadcca5da9e661c3a0f43c2x3u@example.com"
+    "acBP0Eg4Mi8a2zz2aax2cb7ca775077f411f2001a95a31725e1b57"
+)
 _USERINFO = "the password of a tracker URL's userinfo, masked wherever it stands (bar 3)"
 _PARAM = "the value of a tracker URL's credential-named parameter, masked wherever it stands"
 _PASSKEY = "a passkey of a tracker's URL, masked wherever it stands (the definition on #333)"
@@ -56,9 +61,22 @@ _SHAPE = (
     "and a digit): an accepted difference, the definition on #333 lists it"
 )
 _FORMS = "a passkey in a form main did not look for (bar 2): other case, percent-encoded, split"
+_PASSWORD = "a password with punctuation before an @ and a host, masked whole (#357)"
 # Each corpus name ``qbittorrent_torrents`` now returns otherwise than main, with and without held
 # values: what it returns, and why. Every one masks more.
 DIFFERENCES: dict[str, tuple[str, str]] = {
+    _IP_AND_JWT: (
+        f"{_N}=[REDACTED-IP][REDACTED-EMAIL]@example.[REDACTED]<</>>",
+        _PASSWORD,
+    ),
+    'apikey=Y1Z":65:62::9143a1:b:b9:a9d[REDACTED-EMAIL] =Pa55word': (
+        f'{_N}apikey=[REDACTED]":65:62::9143a1:b:b9:[REDACTED-EMAIL] =Pa55word<</>>',
+        _PASSWORD,
+    ),
+    "%%a.bx@3-1.com_.@db4.example.org:F2TUmv!byazcyy@4xe1y2b.y5d1xyc.example.org": (
+        f"{_N}[REDACTED-EMAIL]_.@db4.example.org:[REDACTED-EMAIL]<</>>",
+        _PASSWORD,
+    ),
     "Backups fake-password-0000": (f"{_N}Backups [REDACTED]<</>>", _USERINFO),
     "Push fake-token-0000": (f"{_N}Push [REDACTED]<</>>", _PARAM),
     "Long " * 39 + "fake-password-0000 end": (f"{_N}{'Long ' * 39}[REDACTED] end<</>>", _USERINFO),
