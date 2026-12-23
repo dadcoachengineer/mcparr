@@ -8,8 +8,8 @@ heading to the next, as the notes of that version's GitHub Release.
 - **Plex and Tautulli say which streams are live TV:** `plex_sessions` and `tautulli_activity` give
   each stream a `live` (null if the app does not say, never false by default), a count of live
   streams beside the count of all, and, for Tautulli, the channel's name and call sign as outside
-  text. A live stream has no progress. `tautulli_history` marks live plays and no longer shows one as
-  100% watched
+  text. A live stream has no progress. `tautulli_history` marks live plays and no longer shows one
+  as 100% watched
   ([#373](https://github.com/dadcoachengineer/mcparr/issues/373)).
 - **Plex, Tautulli, Seerr, Maintainerr and Kometa mask on the shared masker:** their titles, user
   and display names, library names, product names and Kometa's problem messages are masked as one

@@ -568,7 +568,7 @@ async def test_sessions_are_projected_without_addresses_devices_or_ids() -> None
         "/transcode/",
     ):
         assert secret not in text, secret
-    assert "2 sessions (0 live, 2 not saying)" in output.text()
+    assert "2 sessions (0 live, 2 not saying whether live)" in output.text()
     assert "25%, transcoding" in output.text()
 
 
@@ -652,6 +652,12 @@ async def test_the_live_count_covers_the_sessions_that_are_cut(
     assert isinstance(output, px.Sessions)
     assert (len(output.sessions), output.more_sessions, output.count) == (1, True, 4)
     assert (output.live_count, output.live_unknown) == (2, 1)
+
+
+async def test_an_unknown_progress_reads_question_mark_percent() -> None:
+    output, _ = await call(PLEX, "plex_sessions", answers())
+    assert isinstance(output, px.Sessions)
+    assert "(paused, ?%)" in output.text()
 
 
 def test_a_live_flag_is_not_invented_for_a_missing_field() -> None:

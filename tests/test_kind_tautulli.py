@@ -15,6 +15,7 @@ from mcparr.kinds import tautulli as tt
 from mcparr.kinds.tautulli import REQUESTS, TAUTULLI
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.safety.fence import TRUNCATION_MARKER
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -339,7 +340,10 @@ async def test_activity_is_projected_without_addresses_devices_or_emails() -> No
         "fake-api-key-6666",
     ):
         assert secret not in text, secret
-    assert "2 streams (0 live, 1 direct play, 0 direct stream, 1 transcode)" in output.text()
+    assert (
+        "2 streams (0 live, 2 not saying whether live, 1 direct play, 0 direct stream, 1 transcode)"
+        in output.text()
+    )
 
 
 async def test_no_activity_when_tautulli_cannot_reach_plex() -> None:
@@ -759,3 +763,45 @@ async def test_history_of_live_plays_asks_for_the_live_media_type() -> None:
 
 def test_no_tool_here_depends_on_threadfin() -> None:
     assert "threadfin" not in " ".join(t.name for t in TAUTULLI.tools)
+
+
+async def test_the_text_says_how_many_streams_do_not_say_whether_live() -> None:
+    output, _ = await call(
+        TAUTULLI, "tautulli_activity", _activity(SESSION, {**SESSION, "live": 0}, LIVE)
+    )
+    assert isinstance(output, tt.Activity)
+    assert "(1 live, 1 not saying whether live, " in output.text().splitlines()[0]
+    output, _ = await call(TAUTULLI, "tautulli_activity", _activity(LIVE, {**SESSION, "live": 0}))
+    assert isinstance(output, tt.Activity)
+    assert "not saying" not in output.text()
+
+
+async def test_a_channel_name_and_call_sign_are_cut_at_100_characters() -> None:
+    long = {**LIVE, "channel_title": "news " * 100, "channel_call_sign": "kexm " * 100}
+    output, _ = await call(TAUTULLI, "tautulli_activity", _activity(long))
+    assert isinstance(output, tt.Activity)
+    [one] = output.sessions
+    for value, field, letter in (
+        (one.channel, "channel", "news "),
+        (one.channel_call_sign, "channel_call_sign", "kexm "),
+    ):
+        assert value is not None
+        head = f"<<untrusted:tautulli.session.{field}>>"
+        assert value.startswith(head)
+        assert value.endswith("<</>>")
+        shown = value.removeprefix(head).removesuffix("<</>>")
+        assert shown.endswith(TRUNCATION_MARKER)
+        kept = shown.removesuffix(TRUNCATION_MARKER)
+        assert 80 < len(kept) <= 100
+        assert shown.startswith(letter * 15)
+
+
+async def test_a_stream_that_is_not_live_shows_no_channel_in_the_text() -> None:
+    sessions = (
+        {**LIVE, "live": 0},
+        {**LIVE, "live": None},
+    )
+    output, _ = await call(TAUTULLI, "tautulli_activity", _activity(*sessions))
+    assert isinstance(output, tt.Activity)
+    assert all(s.channel is not None for s in output.sessions)
+    assert " on <<untrusted" not in output.text()

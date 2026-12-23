@@ -714,10 +714,10 @@ class Sessions(ToolOutput):
     more_sessions: bool
 
     def text(self) -> str:
-        unknown = f", {self.live_unknown} not saying" if self.live_unknown else ""
+        unknown = f", {self.live_unknown} not saying whether live" if self.live_unknown else ""
         lines = [f"{KIND} {self.instance}: {self.count} sessions ({self.live_count} live{unknown})"]
         for s in self.sessions:
-            progress = "?" if s.progress_percent is None else f"{s.progress_percent:.0f}%"
+            progress = "?%" if s.progress_percent is None else f"{s.progress_percent:.0f}%"
             if s.live:
                 progress = "live"
             lines.append(

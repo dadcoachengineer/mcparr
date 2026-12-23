@@ -200,9 +200,11 @@ class Activity(ToolOutput):
     more_sessions: bool
 
     def text(self) -> str:
+        unknown = f", {self.live_unknown} not saying whether live" if self.live_unknown else ""
         lines = [
-            f"{KIND} {self.instance}: {self.stream_count} streams ({self.live_count} live, "
-            f"{self.direct_play or 0} direct play, {self.direct_stream or 0} direct stream, "
+            f"{KIND} {self.instance}: {self.stream_count} streams "
+            f"({self.live_count} live{unknown}, {self.direct_play or 0} direct play, "
+            f"{self.direct_stream or 0} direct stream, "
             f"{self.transcode or 0} transcode)"
         ]
         for s in self.sessions:
