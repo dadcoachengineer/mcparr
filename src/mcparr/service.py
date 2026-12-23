@@ -61,6 +61,7 @@ from mcparr.safety.redact import (
     holding,
     holds_held,
     redact,
+    redact_within,
 )
 from mcparr.tools.find import STACK_FIND
 from mcparr.tools.memory import DatabaseMemory
@@ -461,7 +462,7 @@ _REDACTOR_KINDS: Final = frozenset({"tdarr", "docker", "autobrr"})
 def _redactor_label(value: object) -> str:
     """:func:`_label` as it was before the masker, for the errors of :data:`_REDACTOR_KINDS`."""
     text = value if isinstance(value, str) else ""
-    return redact(clean_text(text[: MAX_LABEL_LENGTH * 4]))[:MAX_LABEL_LENGTH].strip()
+    return redact_within(clean_text(text[: MAX_LABEL_LENGTH * 4]), MAX_LABEL_LENGTH)[0].strip()
 
 
 def _client_name(ctx: ServerRequestContext[Any], held: HeldSecrets) -> str:
@@ -597,6 +598,9 @@ class McpService:
         self._transport = transport
         # Shared with the interface's Test in a process that serves both (cli.web_state).
         self.login_locks = LoginLocks()
+        # A token a login gave is held (masked everywhere) from the moment it is kept.
+        self.login_locks.sessions.on_new = self._hold_for_log
+        self._held_sessions = 0
         self.registry = build_registry(
             kinds,
             StackSources(
@@ -698,6 +702,7 @@ class McpService:
         if (
             self._held_from is not self.runtime
             or self._held_revision != self.unsaved.revision
+            or self._held_sessions != self.login_locks.sessions.revision
             or now >= self._held_ends
         ):
             unsaved = self.unsaved.held(now=now)
@@ -705,12 +710,20 @@ class McpService:
             basic = _basic_credentials(self.runtime, self._kinds)
             self._user_names = _user_names(self.runtime)
             self._held_secrets = HeldSecrets(
-                dict.fromkeys([*self.runtime.held_values(), *basic, *values]),
+                dict.fromkeys(
+                    [
+                        *self.runtime.held_values(),
+                        *basic,
+                        *values,
+                        *self.login_locks.sessions.held_values(),
+                    ]
+                ),
                 watch=self._user_names,
                 user_names=self.runtime.held_user_names() - {*basic, *values},
             )
             self._held_from = self.runtime
             self._held_revision = self.unsaved.revision
+            self._held_sessions = self.login_locks.sessions.revision
             self._held_ends = min(
                 (until for held in unsaved.values() for until in held.values()), default=math.inf
             )

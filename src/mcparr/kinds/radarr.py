@@ -39,6 +39,7 @@ from mcparr.kinds.common import (
     read_each,
     records,
     text,
+    use_masker,
     when,
     whole,
     word,
@@ -64,6 +65,7 @@ from mcparr.tools.registry import (
 )
 
 KIND: Final = "radarr"
+use_masker(KIND)
 MAX_ITEMS: Final = 10
 
 SCHEMA: Final = schema(KIND)

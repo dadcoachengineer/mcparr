@@ -749,7 +749,7 @@ def plan_for(folder: Path | None) -> inst.TestPlan:
     instance = Instance(
         kind="calibreweb", name="main", url="http://192.0.2.10:8083", options=options
     )
-    return inst.TestPlan(instance, CALIBREWEB, {}, ())
+    return inst.TestPlan(instance, CALIBREWEB, {})
 
 
 async def run_test(tmp_path: Path, plan: inst.TestPlan, status: int) -> tuple[str, str | None]:

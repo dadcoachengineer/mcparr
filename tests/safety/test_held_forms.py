@@ -144,6 +144,7 @@ def _best_of_three(run: Callable[[], object]) -> float:
     return min(times)
 
 
+@pytest.mark.timing
 def test_many_held_values_cost_little_more_than_the_one_a_line_holds() -> None:
     # Before, each line holding one value was searched with every form of every value at every
     # place: about ten times the cost of the one value alone, with 180 values.
@@ -166,6 +167,7 @@ def test_a_run_of_the_character_a_value_is_made_of_is_masked_whole() -> None:
     assert held.scrub("aaaaaaab" * 3) == "aaaaaaab" * 3
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("hidden", [ZWSP, "\u00ad", ZWSP * 3])
 def test_a_cut_through_a_value_with_a_hidden_character_leaves_no_part(hidden: str) -> None:
     value = "s3cretValue99"
@@ -179,6 +181,7 @@ def test_a_cut_through_a_value_with_a_hidden_character_leaves_no_part(hidden: st
         assert cut_held(text, len(text) - 2) == text[:-2]
 
 
+@pytest.mark.timing
 def test_a_cut_through_overlapping_values_one_with_a_hidden_character_leaves_neither() -> None:
     alpha, bravo = "alpha-fake-key", "key-bravo-fake-9"
     text = f"pre alpha-fake-key-bra{ZWSP}vo-fake-9 end"
@@ -313,6 +316,7 @@ def test_a_user_name_is_noted_only_from_the_autobrr_errors_returned() -> None:
     assert held.seen == {"fakeuser01"}
 
 
+@pytest.mark.timing
 def test_an_autobrr_error_with_a_run_of_overlaps_is_read_in_linear_time() -> None:
     # Each "abab" overlaps the one before it, back to the held value: checked against all taken
     # so far, 4 KB took about 30 s.
@@ -322,6 +326,7 @@ def test_an_autobrr_error_with_a_run_of_overlaps_is_read_in_linear_time() -> Non
     assert errors == [f"<<untrusted:autobrr.network.error>>{REDACTED}<</>>"]
 
 
+@pytest.mark.timing
 def test_a_cut_steps_back_over_a_run_of_values_in_linear_time() -> None:
     # With the hidden character taken out, each value crosses the cut the one after it made:
     # every value of the text checked at each step back, a megabyte took about 3 s, so these
@@ -343,6 +348,7 @@ def test_an_also_match_overlapping_a_held_value_past_a_shorter_one_is_masked() -
     assert held.scrub("fakeheld01xx end", "#", also=also) == "# end"
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     "values",
     [
