@@ -1317,7 +1317,7 @@ class McpService:
         dumped = json.dumps(structured)
         # A numbered result is looked at as it will be written, its sentinels as the markers they
         # stand for: what a held value looks for is the text, not a call's random tags (#333).
-        call = markers.active()
+        call = marker_guard.attempt("finding the call numbering", markers.active, lambda: None)
         checked = marker_guard.attempt(
             "reading a result",
             _demoted,
