@@ -176,8 +176,15 @@ Each must be proven by a test.
   scalar at a key the R1 list pins with the collection `FileJSONDB` and the mode `getById`, so Tdarr
   looks up that one record; it must be a full path from a root with no `.` or `..` part and no
   control character (Unicode category Cc), at most 200 characters.
-- R4. **No secrets out.** No API key, password, cookie, session id, passkey, announce URL, Plex token,
-  user email or IP address in any result or error. Structured results are projected by allowlist. A log
+- R4. **No secrets out.** No API key, password, cookie, session id, passkey, announce URL or Plex
+  token in any result or error, whatever a setting says; and, unless the operator shows that kind of
+  value for that service in `config.yaml` (`masking:`, written by the web interface), no user email,
+  user name or IP address either. A result from a service that shows more than its defaults opens
+  with `Kinds shown: ...`, and Activity records the same list; Activity, the application log and
+  the log export mask every kind always. A masked tracker or indexer name, display name or path is
+  hidden in its field and wherever else the same result holds it. A tool that reads several
+  services (`stack_find`, `stack_health`) follows no service's setting: it masks as the defaults
+  do. Structured results are projected by allowlist. A log
   read from a known format returns only an allowlist of record types and fields (for OpenAudible, whose
   log holds Audible decryption keys and the account name, only records of known kinds). All free text
   (log lines, error bodies) then passes a value-shape redactor as a backstop: query parameters such as `apikey`, `token`

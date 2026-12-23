@@ -5,6 +5,17 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A service's results and errors follow its masking settings (#333):** `address`, `email` and
+  `user_name` can be shown per service, and `file_path`, `tracker_name` (indexer names,
+  tracker hosts) and `display_name` (Plex, Tautulli and Seerr users) masked, in `config.yaml`
+  under `masking:`. A masked name is hidden in its field and wherever else the same result holds
+  it. A result from a service that shows more than its defaults opens with
+  `Kinds shown: ...`, and Activity has a column for it. With the defaults nothing changes. A
+  credential is never shown, and Activity, the log and the export mask every kind. A path in free
+  text is found by its shape and masked whole, spaces in its names included (an absolute, drive,
+  UNC or home path, a file URL, a quoted or percent-encoded path); an address in a field an app
+  fills from a fixed list (Plex's agent and guid, Tautulli's quality profile, Bazarr's time and
+  score) is now dropped unless addresses are shown.
 - **Masked addresses, host names, emails and user names have numbers over HTTP:** for a service on
   the shared masker, `[REDACTED-IP-1]` in one result and in another is the same address, and
   `[REDACTED-IP-2]` another, so an assistant can tell that two services name one machine without

@@ -127,6 +127,7 @@ class Category(StrEnum):
     IRC_NICK = "irc_nick"
     FILE_PATH = "file_path"
     TRACKER_NAME = "tracker_name"
+    DISPLAY_NAME = "display_name"
 
 
 # The categories no policy can show (R4).

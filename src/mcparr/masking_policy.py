@@ -14,7 +14,7 @@ This module resolves ``config.yaml``'s ``masking`` section to a :class:`MaskPoli
 raises on what a person wrote there: an entry that cannot be read fails to the strict side (the
 kind is masked, or the entry is ignored), and each kind of problem is one line in the application
 log that names only what MCParr itself has (a service, a kind of value), never the file's text.
-Nothing reads the policy yet: the masker takes it in a later step.
+The policy is read for each call of a tool, once, by :mod:`mcparr.safety.shown`.
 
 ::
 
@@ -129,6 +129,10 @@ class MaskPolicy:
     """
 
     shown: Mapping[str, frozenset[ValueKind]] = field(default_factory=dict)
+    # The kinds of value each of those services can show (:class:`KindMasking`): a kind a person
+    # has not shown, and the service offers, is masked, also where it is shown by default. Not part
+    # of what makes two policies equal.
+    offered: Mapping[str, frozenset[ValueKind]] = field(default_factory=dict, compare=False)
 
     def __post_init__(self) -> None:
         if any(not LOCKED.isdisjoint(kinds) for kinds in self.shown.values()):
@@ -136,6 +140,9 @@ class MaskPolicy:
 
     def shown_for(self, service: str) -> frozenset[ValueKind]:
         return self.shown.get(service, frozenset())
+
+    def offered_for(self, service: str) -> frozenset[ValueKind]:
+        return self.offered.get(service, frozenset())
 
     def beyond_default(self, service: str) -> frozenset[ValueKind]:
         """The kinds this service shows that it does not show by default."""
@@ -146,6 +153,10 @@ class MaskPolicy:
 class Resolved:
     policy: MaskPolicy
     reports: tuple[Report, ...] = ()
+
+
+def _offers(kinds: Mapping[str, KindMasking]) -> dict[str, frozenset[ValueKind]]:
+    return {name: k.values for name, k in kinds.items() if k.on_masker}
 
 
 def defaults(kinds: Mapping[str, KindMasking]) -> dict[str, frozenset[ValueKind]]:
@@ -160,7 +171,9 @@ def resolve(raw: object, kinds: Mapping[str, KindMasking]) -> Resolved:
         return _resolve(raw, kinds)
     except Exception:  # noqa: BLE001 - nothing a person wrote may stop MCParr or widen a policy
         return Resolved(
-            MaskPolicy({name: frozenset() for name, k in kinds.items() if k.on_masker}),
+            MaskPolicy(
+                {name: frozenset() for name, k in kinds.items() if k.on_masker}, _offers(kinds)
+            ),
             (Report(Problem.UNREADABLE, 1),),
         )
 
@@ -172,9 +185,9 @@ def _resolve(raw: object, kinds: Mapping[str, KindMasking]) -> Resolved:
     strictest policy: nothing shown, not even a descriptive kind.
     """
     if raw is None:
-        return Resolved(MaskPolicy(defaults(kinds)))
+        return Resolved(MaskPolicy(defaults(kinds), _offers(kinds)))
     strictest = Resolved(
-        MaskPolicy({name: frozenset() for name, k in kinds.items() if k.on_masker}),
+        MaskPolicy({name: frozenset() for name, k in kinds.items() if k.on_masker}, _offers(kinds)),
         (Report(Problem.STRUCTURE, 1),),
     )
     if not isinstance(raw, Mapping):
@@ -240,7 +253,7 @@ def _resolve(raw: object, kinds: Mapping[str, KindMasking]) -> Resolved:
         for problem in Problem
         if counts[problem]
     )
-    return Resolved(MaskPolicy(shown), reports)
+    return Resolved(MaskPolicy(shown, _offers(kinds)), reports)
 
 
 _LINES: Final = {

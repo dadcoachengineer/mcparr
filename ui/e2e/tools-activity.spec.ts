@@ -177,6 +177,7 @@ test("activity is listed as text, filtered and paged", async ({ page }) => {
             result_bytes: 2048,
             transport: older ? null : "http",
             address: older ? null : "192.0.2.40",
+            masking_shown: older ? null : "address,email",
           },
         ],
         next_before: older ? null : 2,
@@ -193,6 +194,9 @@ test("activity is listed as text, filtered and paged", async ({ page }) => {
   // #324: the transport and the client's address, under the client's name.
   const newest = page.locator("table.activity tbody tr").first();
   await expect(newest.locator(".via")).toHaveText("http 192.0.2.40");
+  // #333: the kinds of value the call showed beyond its service's defaults, and none for a call
+  // that showed none.
+  await expect(newest.locator(".pill")).toHaveText(["address", "email"]);
 
   await page.getByRole("button", { name: "Load older calls" }).click();
   await expect(page.getByRole("cell", { name: "{}" })).toBeVisible();

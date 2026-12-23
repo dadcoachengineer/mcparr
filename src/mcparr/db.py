@@ -61,7 +61,8 @@ CREATE TABLE IF NOT EXISTS activity (
     duration_ms INTEGER NOT NULL,
     result_bytes INTEGER NOT NULL,
     transport TEXT,
-    address TEXT
+    address TEXT,
+    masking_shown TEXT
 );
 CREATE INDEX IF NOT EXISTS activity_time ON activity (time);
 -- The Activity page's filter lists (#23): each list reads its index, not the table.
@@ -201,6 +202,9 @@ class ActivityEntry:
     # Over HTTP, the client's address after server.trusted_proxies; never returned by an MCP tool
     # or sent by log export.
     address: str | None = None
+    # The kinds of value the call's service showed beyond its defaults, as a comma list (#333);
+    # None where it showed none, and in a row recorded before MCParr kept it.
+    masking_shown: str | None = None
 
 
 @dataclass(frozen=True)
@@ -334,8 +338,8 @@ class Database:
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO activity (time, client, tool, instance, arguments, outcome,"
-                " duration_ms, result_bytes, transport, address)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " duration_ms, result_bytes, transport, address, masking_shown)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     entry.time,
                     entry.client,
@@ -347,6 +351,7 @@ class Database:
                     entry.result_bytes,
                     entry.transport,
                     entry.address,
+                    entry.masking_shown,
                 ),
             )
 
@@ -354,7 +359,8 @@ class Database:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT time, client, tool, instance, arguments, outcome, duration_ms,"
-                " result_bytes, transport, address FROM activity ORDER BY id DESC LIMIT ?",
+                " result_bytes, transport, address, masking_shown FROM activity"
+                " ORDER BY id DESC LIMIT ?",
                 (limit,),
             ).fetchall()
         return [ActivityEntry(*row) for row in rows]
@@ -375,7 +381,7 @@ class Database:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT id, time, client, tool, instance, arguments, outcome, duration_ms,"
-                " result_bytes, transport, address FROM activity"
+                " result_bytes, transport, address, masking_shown FROM activity"
                 " WHERE (:before IS NULL OR id < :before)"
                 " AND (:tool IS NULL OR tool = :tool)"
                 " AND (:instance IS NULL OR instance = :instance)"
@@ -863,11 +869,12 @@ def _add_rejection_seq(conn: sqlite3.Connection) -> None:
 
 
 def _add_activity_transport(conn: sqlite3.Connection) -> None:
-    """Add ``activity.transport`` and ``activity.address`` to a database made before them (#324):
+    """Add ``activity.transport``, ``activity.address`` and ``activity.masking_shown`` to a database
+    made before them (#324, #333):
     older rows read as NULL, unknown. The schema version stays 2: an older MCParr names its
     columns, so it never reads these and its rows leave them NULL."""
     columns = {row[1] for row in conn.execute("PRAGMA table_info(activity)")}
-    for column in ("transport", "address"):
+    for column in ("transport", "address", "masking_shown"):
         if column not in columns:
             conn.execute(f"ALTER TABLE activity ADD COLUMN {column} TEXT")
 

@@ -100,6 +100,7 @@ from mcparr.outbound.login import LoginForm, LoginRejected
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety import masker
 from mcparr.safety.redact import current_held
+from mcparr.safety.shown import hides
 from mcparr.safety.urls import Budget, OverBudget, readings, url_literals
 from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput, ToolSpec
 
@@ -215,10 +216,10 @@ def _time(value: object) -> str | None:
     return datetime.fromtimestamp(seconds, tz=UTC).isoformat().replace("+00:00", "Z")
 
 
-def _tracker_host(value: object, declared: masker.Declared | None) -> str | None:
-    """Only the host of a tracker URL: its path or query can hold a passkey. None for one that is
-    no host name, or is longer than one can be: masking it is one step, which the clock below can
-    not stop (#352)."""
+def _host_of(value: object) -> str | None:
+    """The host of a tracker URL: its path or query can hold a passkey. None for one that is no
+    host name, or is longer than one can be: masking it is one step, which the clock below can not
+    stop (#352)."""
     if not isinstance(value, str) or not value:
         return None
     try:
@@ -227,7 +228,13 @@ def _tracker_host(value: object, declared: masker.Declared | None) -> str | None
         return None
     if host is None or len(host) > _LONGEST_HOST or not _HOST.fullmatch(host):
         return None
-    return _text("torrent.tracker", host, declared)
+    return host
+
+
+def _tracker_host(value: object, declared: masker.Declared | None) -> str | None:
+    """Only the host of a tracker URL (see :func:`_host_of`)."""
+    host = _host_of(value)
+    return None if host is None else _text("torrent.tracker", host, declared)
 
 
 # --- qbittorrent_transfer -------------------------------------------------------------------------
@@ -444,6 +451,9 @@ def _declared(
     chars, ordinary, dear = MAX_CHARS, MAX_ORDINARY, MAX_DEAR
     found: set[masker.Literal] = set()
     read: set[str] = set()
+    # Where the setting hides tracker names, each tracker's host is declared, in the field and
+    # wherever else it stands (a torrent's name); it is shown by default, and then it is not.
+    named = hides(ValueKind.TRACKER_NAME)
     try:
         for item in listed:
             if not isinstance(item, dict):
@@ -453,6 +463,8 @@ def _declared(
                     continue
                 read.add(url)
                 _check(deadline)
+                if named and (host := _host_of(url)) is not None:
+                    found.add(masker.Literal(host, masker.Category.TRACKER_NAME))
                 for literal in url_literals(url, passkeys=True, budget=budget):
                     if literal in found:
                         continue

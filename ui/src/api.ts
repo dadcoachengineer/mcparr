@@ -373,6 +373,9 @@ export interface ActivityEntry {
   transport: string | null;
   // Over HTTP, the client's address after server.trusted_proxies.
   address: string | null;
+  // The kinds of value the call's service showed beyond its defaults (#333), as a comma list;
+  // null where it showed none.
+  masking_shown: string | null;
 }
 
 export type ActivityFilter = "tool" | "instance" | "outcome";

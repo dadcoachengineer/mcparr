@@ -45,6 +45,7 @@ from mcparr.kinds.common import (
 from mcparr.kinds.servarr import Status, headers, probe, read_status, schema
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.rules import RequestList, RequestRule
+from mcparr.safety.shown import declare
 from mcparr.tools.registry import ToolContext, ToolItem, ToolSpec
 
 KIND: Final = "prowlarr"
@@ -121,6 +122,7 @@ async def indexers(context: ToolContext, arguments: PagedInput) -> Indexers:
         if isinstance(entry, dict) and (indexer_id := whole(entry.get("indexerId"))) is not None:
             state[indexer_id] = entry
     items = [i for i in listed if isinstance(i, dict)]
+    declare(ValueKind.TRACKER_NAME, (i.get("name") for i in items))
     projected = []
     for item in items[: arguments.limit]:
         indexer_id = whole(item.get("id"))
@@ -225,6 +227,7 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         for item in listed
         if isinstance(item, dict) and (indexer_id := whole(item.get("id"))) is not None
     }
+    declare(ValueKind.TRACKER_NAME, names.values())
     projected = []
     for item in items[: arguments.limit]:
         raw = item.get("data")

@@ -558,14 +558,16 @@ def test_the_last_check_covers_a_held_key_in_a_path_left_alone() -> None:
     assert corpus.TAUTULLI_KEY not in json.dumps(clean_result(plex.Sessions, structured, held))
 
 
-def test_a_path_left_alone_can_hold_an_address_that_nothing_holds() -> None:
-    """The gap that remains: the last check removes what MCParr holds, and no masker reads these
-    fields. A pattern that allows dots lets an IPv4 address through (Tautulli's quality profile,
-    Plex's agent), and ``word()`` a login or a host name written with dashes. The apps set these
-    from fixed lists, so only an app that is hostile or wrong writes one; reported on #333."""
-    assert tautulli._profile("192.0.2.5") == "192.0.2.5"
-    assert plex._agent("192.0.2.5") == "192.0.2.5"
-    assert plex._guid("plex://192.0.2.5/x") == "plex://192.0.2.5/x"
+def test_a_path_left_alone_holds_an_address_only_where_the_setting_shows_one() -> None:
+    """The gap #333 reported, closed by step 4b: the last check removes what MCParr holds, and no
+    masker reads these fields, so a pattern that allows dots let an IPv4 address through
+    (Tautulli's quality profile, Plex's agent and guid). They follow the ``address`` setting now
+    (tests/test_masking_apply.py). ``word()`` still takes a login or host name written with
+    dashes, which has no shape to find."""
+    assert tautulli._profile("192.0.2.5") is None
+    assert plex._agent("192.0.2.5") is None
+    assert plex._guid("plex://192.0.2.5/x") is None
+    assert tautulli._profile("1.5 Mbps 480p") == "1.5 Mbps 480p"
     assert word("nas-example-net") == "nas-example-net"
 
 

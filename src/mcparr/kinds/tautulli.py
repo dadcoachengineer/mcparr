@@ -64,6 +64,7 @@ from mcparr.kinds.servarr import schema
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
+from mcparr.safety.shown import declare, fixed
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "tautulli"
@@ -156,7 +157,7 @@ _PROFILE: Final = re.compile(r"[0-9A-Za-z][0-9A-Za-z. ]{0,39}")
 
 def _profile(value: object) -> str | None:
     """A quality profile (``Original``, ``1.5 Mbps 480p``, ``0.096 Mbps``: ``common.py``)."""
-    return value if isinstance(value, str) and _PROFILE.fullmatch(value) else None
+    return fixed(value if isinstance(value, str) and _PROFILE.fullmatch(value) else None)
 
 
 def _media_type(value: object) -> str | None:
@@ -258,6 +259,7 @@ async def activity(context: ToolContext, arguments: InstanceInput) -> Activity:
     items = [i for i in as_list(found.get("sessions", []), KIND, instance) if isinstance(i, dict)]
     count = _int(found.get("stream_count"))
     marks = [marked(i.get("live")) for i in items]
+    declare(ValueKind.DISPLAY_NAME, (i.get("friendly_name") for i in items))
     return Activity(
         instance=instance,
         stream_count=count if count is not None else len(items),
@@ -372,6 +374,7 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
     rows, total = _table(
         _data(await read(context, instance, "history", query=query), instance), instance
     )
+    declare(ValueKind.DISPLAY_NAME, (r.get("friendly_name") for r in rows[: arguments.limit]))
     plays = [_play(r) for r in rows[: arguments.limit]]
     return History(
         instance=instance,

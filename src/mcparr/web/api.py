@@ -447,6 +447,7 @@ async def _activity(request: Request, state: WebState) -> Response:
                     "result_bytes": r.entry.result_bytes,
                     "transport": r.entry.transport,
                     "address": r.entry.address,
+                    "masking_shown": r.entry.masking_shown,
                 }
                 for r in records
             ],

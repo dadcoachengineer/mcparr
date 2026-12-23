@@ -63,11 +63,13 @@ The ratings set the handling:
   rating, and capped in length.
 - A field that answers no question the tool is for is not returned at all.
 
-Once the shared masker (#333) lands, each masked kind of field becomes a category the operator can
-switch per service in the web interface, and these ratings set its default. Today PRD rule R4 allows
-no email or IP address in any result, whatever a setting says. Letting an operator show addresses
-changes R4, and that change is made in `docs/PRD.md` in the PR that lands #333. Until then, R4
-applies as written.
+Each masked kind of field is a category the operator can switch per service in the web interface
+(`masking:` in `config.yaml`), and these ratings set its default. A credential can never be shown
+(PRD rule R4). A setting reaches the results and errors a tool returns to the assistant, and not
+Activity, the application log or the log export: `_for_assistant` and `_for_record` in
+`service.py` are the two ways text is masked, and only the first reads a setting. Showing a kind
+writes back only the runs the default hid as that kind (`safety/shown.py`); a password before a
+shown address, and any run beside a held value, stays hidden.
 
 Adapters move to the shared masker (`src/mcparr/safety/masker.py`) one at a time; Uptime Kuma is
 the first, qBittorrent the second. An adapter on it writes no masking code of its own. For each

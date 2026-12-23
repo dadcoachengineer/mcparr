@@ -33,6 +33,7 @@ from mcparr.safety.redact import (
     shows_other,
     unstepped,
 )
+from mcparr.safety.shown import declared_names, read_over
 from mcparr.tools.registry import ToolContext, ToolError, ToolInput, ToolOutput
 
 DEFAULT_LIMIT: Final = 50
@@ -202,19 +203,26 @@ def text(
     (:mod:`mcparr.safety.markers`), a masked address, host name, email or user name is written so
     that the call's last step gives it its number. The cut to ``max_length`` falls where it falls
     on the masker's answer without the last step, and a number is given only where its text still
-    fits (see :func:`mcparr.safety.markers.mark_runs_within`).
+    fits (see :func:`mcparr.safety.markers.mark_runs_within`). What the call's service shows
+    beyond the default is read over the masker's answer (:func:`mcparr.safety.shown.read_over`)
+    before that, at the place of the cut of the default's answer: it moves no cut. With no
+    ``declared``, the values the call's service declared by kind (see
+    :func:`mcparr.safety.shown.declare`) are the ones declared.
     """
     if not isinstance(value, str) or value == "":
         return None
+    if declared is None:
+        declared = declared_names()
     if declared is not None or service in _MASKER_KINDS:
         # Every pick, and the cut, are made on the answer without the last step: the cut falls
-        # where it falls there, and the step and the numbers are laid over what is left, each
-        # within the room the cut leaves (#379).
+        # where it falls there, and the step, the setting and the numbers are laid over what is
+        # left, each within the room the cut leaves (#379).
         with unstepped():
             masked = mask(value, declared) if declared is not None else mask_text(value)
         stepped, at, cut = last_step_at(REDACTED if masked is None else masked, max_length, MARKERS)
+        read, at = read_over(service, value, declared, masked, stepped, at, max_length)
         shown, at = mark_runs_within(
-            value, stepped, declared, service, at=at, limit=max_length, lines=False
+            value, read, declared, service, at=at, limit=max_length, lines=False
         )
         return fence(
             service,

@@ -84,22 +84,65 @@ and `display_name` are shown, and a credential is never shown. The rule for a ki
 
 | Service | Kinds beyond `address`, `email`, `user_name` | Where it comes from |
 |---|---|---|
-| Sonarr, Radarr, Prowlarr | `file_path`, `tracker_name` | `file_path`: health and queue messages (a missing root folder), by shape. `tracker_name`: the queue item's `indexer` field, an indexer's `name` field |
+| Sonarr, Radarr, Prowlarr | `file_path`, `tracker_name` | `file_path`: health and queue messages (a missing root folder), by shape. `tracker_name`: the queue item's `indexer` field (Sonarr, Radarr), an indexer's `name` field (Prowlarr, in its indexer list and in its history by indexer) |
 | Bazarr | `file_path` | a health issue's `object` field and a root folder's `path` field |
-| Plex, Tautulli, Seerr | `display_name` | the session's, play's or request's user display-name field |
-| qBittorrent | `tracker_name` | a tracker's host field |
-| autobrr | `irc_nick`, `tracker_name` | `irc_nick`: the IRC nick, NickServ account, proxy user and invite bot fields of a network, which an error text builds from. `tracker_name`: the indexer name field |
+| Plex, Tautulli, Seerr | `display_name` | the session user's `title` field (Plex), the `friendly_name` field of a session or a play (Tautulli), the request's `requestedBy.displayName` field (Seerr) |
+| qBittorrent | `tracker_name` | a torrent's tracker host field, and the host of each `tr=` of its magnet link |
+| autobrr | `irc_nick`, `tracker_name` | `irc_nick`: the IRC nick, NickServ account, proxy user and invite bot fields of a network, which an error text builds from. `tracker_name`: the indexer name field. Not offered until autobrr moves (see below) |
 | Tdarr | `file_path` | a file's name field, cut from its path; report lines, by shape |
 | Calibre-Web | `file_path` | an ingest file's path inside the ingest folder |
 | Docker | `file_path` | a mount's destination field; container logs, by shape |
 | Kometa, Recyclarr | `file_path` | log lines, by shape |
 | OpenAudible | `file_path` | status and log text, by shape |
-| qBit Manage, Maintainerr, Uptime Kuma, ReadMeABook | none | titles and names only; no field is a path, a name or a tracker |
-| FlareSolverr, MouseHole, Shelfmark | no kinds at all | no free text |
+| qBit Manage, Maintainerr, Uptime Kuma, ReadMeABook, Nginx Proxy Manager | none | titles and names only; no field is a path, a name or a tracker |
+| FlareSolverr, MouseHole, Shelfmark, Threadfin | no kinds at all | no free text |
 
-Only Uptime Kuma and qBittorrent are on the shared masker so far, so only they take a setting.
-The others mask every kind as they always did, and an entry for them in `config.yaml` is ignored
-(a line in the application log says so) until they move.
+A name kind (`tracker_name`, `display_name`, `irc_nick`) is found by value: the tool reads its
+answer, declares the values of the fields above (`shown.declare`), and then projects it. Where the
+setting masks the kind, the masker hides each declared value in its field and wherever else the
+same result's text holds it (a torrent name that holds its tracker's host, a title that holds a
+requester's name), in any case or written form. Where it shows the kind (the default for
+`tracker_name` and `display_name`) nothing is declared, and the result is what it was. A name the
+answer holds in no such field (an indexer named only in a health message) is not found, and is
+shown as any text is. A masked name is `[REDACTED]`, not numbered, so two masked names in one
+result read the same: the tools that list them (`prowlarr_indexers`, `prowlarr_history`) also give
+each indexer's `id`.
+
+autobrr has not moved to the masker, so none of its kinds is offered and `config.yaml` entries for
+it are ignored. What its builder has to do: read each network's IRC values (nick, NickServ account,
+proxy user, invite bot) and each filter's and release's indexer name from the answer, call
+`shown.declare(ValueKind.IRC_NICK, ...)` and `shown.declare(ValueKind.TRACKER_NAME, ...)` with
+them before projecting, project every text through `text()` (so the declared values reach it), add
+a case for each kind to `tests/masking_names_cases.py` (the test fails until each kind a moved
+service offers has one), and add autobrr to the masker's kinds (`use_masker`).
+
+Where the operator masks `file_path`, a path in free text is found by its shape and masked whole,
+names with spaces in them included. Found: an absolute POSIX path, a Windows drive path, a UNC path
+(`\\nas\share` or `//nas/share/x`), a home path, a `file://` URL, and a path written
+percent-encoded (`%2Fmnt%2Fmedia`). One that a quote or a backtick opens is masked up to the quote
+that closes it. An unquoted one is masked on through spaces for as long as what follows is still a
+path: each following word with a slash or a backslash in it (up to 12 words on), then its file name
+through the word that has an extension (up to 6 words on) or, with none, through the words that begin
+with a capital or a digit. It ends before a quote, an angle bracket or a pipe, and before another
+path or a URL. Where in doubt it masks more. Still shown:
+
+- a relative path (`media/tv/x`), and a path glued to the end of a word or of a masked value
+  (`host/data/x` reads as a URL path or a relative path);
+- the path of a URL, a date, a fraction, `and/or`, a network such as `192.0.2.0/24`;
+- the words of a directory's last name that begin in lower case, where the name has no extension
+  (`/tv/the lord of the rings`: only `/tv/the` is found), and anything after a path that is cut by
+  the 12 and 6 word limits;
+- a path with a name that holds a quote, an angle bracket or a pipe.
+
+A setting reaches the results and errors of the service's own tools. `stack_find` and
+`stack_health` read several services and follow no service's setting: they mask as the defaults do,
+whatever a service shows or hides in its own tools. The page says so.
+
+Only the services on the shared masker take a setting: Uptime Kuma, qBittorrent, Nginx Proxy
+Manager and the 14 that moved in step 3 (Sonarr, Radarr, Prowlarr, Bazarr, Recyclarr, Plex,
+Tautulli, Seerr, Maintainerr, Kometa, ReadMeABook, Calibre-Web, OpenAudible, qBit Manage). The
+others (Tdarr, Docker, autobrr) mask every kind as they always did, and an entry for them in
+`config.yaml` is ignored (a line in the application log says so) until they move.
 
 ## How a tool answers
 
