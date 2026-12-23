@@ -50,7 +50,7 @@ _TAGS: Final = (
     r"|aac|ac3|eac3|ddp|dts|truehd|flac|opus|atmos|10bit|8bit|hdr|hdr10"
 )
 _TAG_DASH: Final = re.compile(rf"(?i)(?:^|(?<=[_-]))(?:{_TAGS})-")
-_BRACKETED: Final = re.compile(rf"(?i)(?:^|[\[(._ -])(?:{_TAGS})[\]) ]\Z")
+_BRACKETED: Final = re.compile(rf"(?i)(?:^|[\[(._ -])(?:{_TAGS})[\]) ]{{1,2}}\Z")
 _DOT_BEFORE_NUMBER: Final = re.compile(r"(?i)[hx]\.\Z")
 _BEFORE: Final = frozenset(".[(")
 _SKIPPED: Final = frozenset(":=.[(")
@@ -106,18 +106,18 @@ class Tails:
 
     def _in_query(self, start: int) -> bool:
         """Whether the word of ``start`` (between white space) holds a ``?`` or an ``&``."""
-        text = self._text
-        if "?" not in text and "&" not in text:
-            return False
         if self._queries is None:
             starts: list[int] = []
             ends: list[int] = []
-            for word in _WORD.finditer(text):
-                if "?" in word.group() or "&" in word.group():
-                    starts.append(word.start())
-                    ends.append(word.end())
+            if "?" in self._text or "&" in self._text:
+                for word in _WORD.finditer(self._text):
+                    if "?" in word.group() or "&" in word.group():
+                        starts.append(word.start())
+                        ends.append(word.end())
             self._queries = (starts, ends)
         starts, ends = self._queries
+        if not starts:
+            return False
         i = bisect.bisect_right(starts, start) - 1
         return i >= 0 and start < ends[i]
 
