@@ -42,7 +42,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mcparr import __version__
 from mcparr.applog import REFUSAL_LOG_SECONDS, CoalescedLog
-from mcparr.config import Config, ConfigError, LogDestination
+from mcparr.config import Config, ConfigError
 from mcparr.credentials import (
     CredentialError,
     new_mcp_token,
@@ -146,12 +146,9 @@ class WebState:
     login_locks: LoginLocks = field(default_factory=LoginLocks)
     # The MCP service's, so the values a Test sends stay held after it (#281).
     hold_tested: Callable[[str, Iterable[str]], None] = field(default=lambda _name, _values: None)
-    # A refused login, setup or password confirmation, once a minute each (#12): the throttle is
+    # A refused login, setup or password check, once a minute each (#12): the throttle is
     # per client, and a client with many addresses could otherwise write a row per attempt.
     refusals: CoalescedLog = field(default_factory=lambda: CoalescedLog(_log, REFUSAL_LOG_SECONDS))
-    test_confirmations: inst.TestConfirmations = field(default_factory=inst.TestConfirmations)
-    # The same for a log destination's Test and the Save that adds it (#38), kept apart.
-    logging_confirmations: inst.TestConfirmations = field(default_factory=inst.TestConfirmations)
 
 
 class _Refused(Exception):
@@ -496,37 +493,29 @@ def _workspace(state: WebState) -> inst.Workspace:
         tools=state.tools,
         env=state.env,
         db=state.db,
+        data_dir=state.data_dir,
     )
 
 
 def _instance_error(error: inst.InstanceError) -> Response:
-    body: dict[str, Any] = {"error": error.message}
-    if error.password_required:
-        body["password_required"] = True
-    return JSONResponse(body, status_code=error.status)
+    return JSONResponse({"error": error.message}, status_code=error.status)
 
 
-def _confirm_with_password(
-    request: Request,
-    state: WebState,
-    password: object,
-    reason: str = "sending a credential to a new address needs your password",
-) -> None:
-    """Check the administrator's password, sent again to confirm a sensitive change.
+def _check_password(request: Request, state: WebState, password: str) -> None:
+    """Check the administrator's password, sent again to change the username or the password: the
+    only change that asks for it.
 
     It counts against the login limits, so a stolen session cannot guess it."""
-    if password is None:
-        raise inst.InstanceError(403, reason, password_required=True)
     admin = state.db.admin()
-    if not isinstance(password, str) or admin is None:
-        raise inst.InstanceError(403, "the password is wrong", password_required=True)
+    if admin is None:
+        raise _Refused(403, "the password is wrong")
     client = _client(request, state.trusted_proxies())
     wait = state.logins.reserve(client)
     if wait:
         raise _Refused(429, "too many failed logins; try again later", {"Retry-After": str(wait)})
     if not auth.login_matches(state.db, admin.username, password):
-        state.refusals("password confirmation refused")
-        raise inst.InstanceError(403, "the password is wrong", password_required=True)
+        state.refusals("password check refused")
+        raise _Refused(403, "the password is wrong")
     state.logins.succeeded(client)
 
 
@@ -558,11 +547,7 @@ def _apply(state: WebState, ws: inst.Workspace, change: inst.Change) -> str:
     try:
         for identity in change.removed_identities:
             state.db.remove_bindings(identity)
-        for identity, origin in change.unbound:
-            if identity.startswith("stored:"):
-                # A stored value is bound to one origin only, so no older binding can return.
-                state.db.remove_bindings(identity)
-            state.db.confirm_binding(identity, origin)
+        _bind(state, change.unbound)
         # Written if it differs from the file on disk, in its stored values or only in the old
         # values it holds (#148): an expired value leaves the file at any save of an instance (a
         # delete drops only its own).
@@ -574,6 +559,15 @@ def _apply(state: WebState, ws: inst.Workspace, change: inst.Change) -> str:
             500, f"the change could not be written: {type(error).__name__}; see MCParr's log"
         ) from None
     return inst.revision_of(raw)
+
+
+def _bind(state: WebState, unbound: Iterable[tuple[str, str]]) -> None:
+    """Confirm each credential for its address."""
+    for identity, origin in unbound:
+        if identity.startswith("stored:"):
+            # A stored value is bound to one origin only, so no older binding can return.
+            state.db.remove_bindings(identity)
+        state.db.confirm_binding(identity, origin)
 
 
 def _restore_credentials(state: WebState, ws: inst.Workspace) -> None:
@@ -664,9 +658,6 @@ async def _drop_unknown_overrides(request: Request, state: WebState) -> Response
     return await _tools(request, state)
 
 
-_SETTINGS_REASON: Final = "changing these settings needs your password"
-
-
 def _single_header(request: Request, name: str) -> str | None:
     values = request.headers.getlist(name)
     return values[0] if len(values) == 1 else None
@@ -684,9 +675,7 @@ async def _general(request: Request, state: WebState) -> Response:
 
 
 async def _save_general(request: Request, state: WebState) -> Response:
-    body = await _json_object(
-        request, required=frozenset({"revision", "server"}), optional=frozenset({"password"})
-    )
+    body = await _json_object(request, required=frozenset({"revision", "server"}))
     try:
         ws = _workspace(state)
         _revision(body, ws)
@@ -694,7 +683,6 @@ async def _save_general(request: Request, state: WebState) -> Response:
         settings_page.check_reachable(
             config, state.env, _single_header(request, "host"), _single_header(request, "origin")
         )
-        _confirm_with_password(request, state, body.get("password"), _SETTINGS_REASON)
         try:
             raw = inst.write_config(state.data_dir, config, ws.raw)
         except OSError as error:
@@ -703,6 +691,7 @@ async def _save_general(request: Request, state: WebState) -> Response:
                 500, f"the change could not be written: {type(error).__name__}; see MCParr's log"
             ) from None
         written = dataclasses.replace(ws, raw=raw, config=config)
+        _log.info("the general settings (the server section of config.yaml) were saved")
         # 0 takes every old credential value off the disk now (#148). A shorter time does not:
         # each value's time was fixed when it was stored, and the hourly prune takes it off.
         try:
@@ -720,14 +709,12 @@ async def _save_general(request: Request, state: WebState) -> Response:
 
 
 async def _new_token(request: Request, state: WebState) -> Response:
-    body = await _json_object(request, required=frozenset(), optional=frozenset({"password"}))
+    await _json_object(request, required=frozenset())
     try:
-        # Kept for its checks: a config.yaml or credential file it cannot use is refused (409)
-        # before the password is asked for.
+        # Kept for its checks: a config.yaml or credential file it cannot use is refused (409).
         _workspace(state)
-        _confirm_with_password(request, state, body.get("password"), _SETTINGS_REASON)
-        # Read again after the password check, the slow step, so a change written meanwhile by
-        # another process (mcparr token, say) is kept (#25).
+        # Read fresh, so a change written meanwhile by another process (mcparr token, say) is
+        # kept (#25).
         try:
             current = open_credential_file(state.data_dir, create=False)
         except CredentialError as error:
@@ -750,18 +737,17 @@ async def _new_token(request: Request, state: WebState) -> Response:
 async def _change_login(request: Request, state: WebState) -> Response:
     body = await _json_object(
         request,
-        required=frozenset({"username"}),
-        optional=frozenset({"password", "new_password"}),
+        required=frozenset({"username", "password"}),
+        optional=frozenset({"new_password"}),
     )
-    username, new_password = body["username"], body.get("new_password")
-    if not isinstance(username, str) or not (new_password is None or isinstance(new_password, str)):
-        raise _Refused(400, "username and new_password must be text")
-    try:
-        _confirm_with_password(
-            request, state, body.get("password"), "changing the login needs your password"
-        )
-    except inst.InstanceError as error:
-        return _instance_error(error)
+    username, password, new_password = body["username"], body["password"], body.get("new_password")
+    if (
+        not isinstance(username, str)
+        or not isinstance(password, str)
+        or not (new_password is None or isinstance(new_password, str))
+    ):
+        raise _Refused(400, "username, password and new_password must be text")
+    _check_password(request, state, password)
     try:
         auth.change_login(state.db, username, new_password)
     except auth.AuthError as error:
@@ -776,9 +762,6 @@ async def _change_login(request: Request, state: WebState) -> Response:
     return _logged_in(request, state, admin.username, status=200)
 
 
-_LOGGING_REASON: Final = "sending logs to a new destination needs your password"
-
-
 async def _logging(request: Request, state: WebState) -> Response:
     try:
         ws = _workspace(state)
@@ -788,18 +771,11 @@ async def _logging(request: Request, state: WebState) -> Response:
 
 
 async def _save_logging(request: Request, state: WebState) -> Response:
-    body = await _json_object(
-        request, required=frozenset({"revision", "destinations"}), optional=frozenset({"password"})
-    )
+    body = await _json_object(request, required=frozenset({"revision", "destinations"}))
     try:
         ws = _workspace(state)
         _revision(body, ws)
         config = logging_page.plan_logging(ws, body["destinations"])
-        new = logging_page.new_destinations(ws.config.log_export, config.log_export)
-        # A password given is checked, even after a Test that confirmed the destination.
-        given = body.get("password")
-        if new and (given is not None or not _logging_confirmed_by_test(request, state, new)):
-            _confirm_with_password(request, state, given, _LOGGING_REASON)
         try:
             raw = inst.write_config(state.data_dir, config, ws.raw)
         except OSError as error:
@@ -808,22 +784,10 @@ async def _save_logging(request: Request, state: WebState) -> Response:
                 500, f"the change could not be written: {type(error).__name__}; see MCParr's log"
             ) from None
         written = dataclasses.replace(ws, raw=raw, config=config)
+        _log.info("the log export settings (the log destinations) were saved")
     except inst.InstanceError as error:
         return _instance_error(error)
     return JSONResponse(logging_page.logging_view(written, state.health))
-
-
-def _logging_confirmed_by_test(
-    request: Request, state: WebState, new: list[LogDestination]
-) -> bool:
-    """True if the one new destination is the one this session's last Test, confirmed by the
-    password, sent to (#38): the password has already confirmed it."""
-    if len(new) != 1 or not state.logging_confirmations.take(
-        _session_key(request), logging_page.destination_digest(new[0])
-    ):
-        return False
-    _log.info("the log destination was confirmed by this session's Test just before the Save")
-    return True
 
 
 def _take_test_slot(request: Request, state: WebState) -> None:
@@ -839,19 +803,9 @@ def _take_test_slot(request: Request, state: WebState) -> None:
 
 async def _test_logging(request: Request, state: WebState) -> Response:
     """Send one test record to a destination, saved or not (PRD section 7)."""
-    body = await _json_object(
-        request, required=frozenset({"destination"}), optional=frozenset({"password"})
-    )
+    body = await _json_object(request, required=frozenset({"destination"}))
     try:
         destination = logging_page.parse_destination(body["destination"])
-        ws = _workspace(state)
-        # A destination switched off can be saved without the password, so only an enabled one
-        # (already confirmed) may be tested without it.
-        if not destination.enabled or destination not in ws.config.log_export:
-            _confirm_with_password(request, state, body.get("password"), _LOGGING_REASON)
-            state.logging_confirmations.record(
-                _session_key(request), logging_page.destination_digest(destination)
-            )
     except inst.InstanceError as error:
         return _instance_error(error)
     # Counted with the instances' Tests (#38).
@@ -888,13 +842,11 @@ async def _instances(request: Request, state: WebState) -> Response:
 
 
 async def _save(request: Request, state: WebState, previous: str | None) -> Response:
-    body = await _json_object(request, frozenset({"revision", "instance"}), frozenset({"password"}))
+    body = await _json_object(request, frozenset({"revision", "instance"}))
     try:
         ws = _workspace(state)
         _revision(body, ws)
         change = inst.plan_save(ws, inst.parse_draft(body["instance"]), previous)
-        if change.unbound and not _confirmed_by_test(request, state, change):
-            _confirm_with_password(request, state, body.get("password"))
         inst.check_references(ws, change)
         revision = _apply(state, ws, change)
     except inst.InstanceError as error:
@@ -908,18 +860,6 @@ async def _save(request: Request, state: WebState, previous: str | None) -> Resp
         },
         status_code=201 if previous is None else 200,
     )
-
-
-def _session_key(request: Request) -> str:
-    return auth.session_key(request.cookies.get(SESSION_COOKIE, ""))
-
-
-def _confirmed_by_test(request: Request, state: WebState, change: inst.Change) -> bool:
-    digest = inst.confirmation_digest(change.unbound, change.stored)
-    if not state.test_confirmations.take(_session_key(request), digest):
-        return False
-    _log.info("the address was confirmed by this session's Test just before the Save")
-    return True
 
 
 async def _create_instance(request: Request, state: WebState) -> Response:
@@ -944,12 +884,35 @@ async def _delete_instance(request: Request, state: WebState) -> Response:
     return JSONResponse({"revision": revision})
 
 
-_RETRY_LOGIN_REASON: Final = "trying a rejected login again needs your password"
+async def _confirm_instance(request: Request, state: WebState) -> Response:
+    """Confirm the saved instance's address for its credentials: the one act that does it for an
+    address changed by hand in ``config.yaml``. It names the revision the page showed, so it
+    confirms that address and no other."""
+    body = await _json_object(request, frozenset({"revision"}))
+    name = request.path_params["name"]
+    try:
+        ws = _workspace(state)
+        _revision(body, ws)
+        instance, unbound = inst.plan_confirm(ws, name)
+        # Read again just before the binding, as a Save does when it writes: an edit made since
+        # the page loaded is not confirmed unseen.
+        inst.ensure_unchanged(state.data_dir, ws.raw)
+        try:
+            _bind(state, unbound)
+        except OSError as error:
+            _log.error("the address could not be confirmed: %s", type(error).__name__)
+            raise inst.InstanceError(
+                500, f"the address could not be confirmed: {type(error).__name__}; see MCParr's log"
+            ) from None
+    except inst.InstanceError as error:
+        return _instance_error(error)
+    _log.info("the address of instance %s was confirmed for its credentials", name)
+    return JSONResponse({"instance": inst.instance_view(instance, ws.credentials, state.db)})
 
 
 async def _test_instance(request: Request, state: WebState) -> Response:
     body = await _json_object(
-        request, frozenset({"instance"}), frozenset({"original", "password", "retry_login"})
+        request, frozenset({"instance"}), frozenset({"original", "retry_login"})
     )
     original = body.get("original")
     if original is not None and not isinstance(original, str):
@@ -960,22 +923,10 @@ async def _test_instance(request: Request, state: WebState) -> Response:
     try:
         ws = _workspace(state)
         plan = inst.plan_test(ws, inst.parse_draft(body["instance"]), original)
-        retry_mark: int | None = None
-        if retry_login:
-            # A retry sends a credential the app refused once already, so it always needs the
-            # password, even for a confirmed address (R1, #46). The mark is taken once it is
-            # checked: this retry may claim no rejection, or other retry's claim, made after it.
-            _confirm_with_password(request, state, body.get("password"), _RETRY_LOGIN_REASON)
-            retry_mark = state.db.login_rejection_mark()
-        if plan.unbound:
-            # Test sends the credential too, so it needs the same confirmation. It records no
-            # binding, but a Save of the same values from this session soon after needs no second
-            # password (see TestConfirmations).
-            if not retry_login:
-                _confirm_with_password(request, state, body.get("password"))
-            state.test_confirmations.record(
-                _session_key(request), inst.confirmation_digest(plan.unbound, plan.stored)
-            )
+        # A retry sends a credential the app refused once already, so it is its own request, and
+        # a Test without it never sends one (R1, #46). The mark is taken here: this retry may
+        # claim no rejection, or other retry's claim, made after it.
+        retry_mark = state.db.login_rejection_mark() if retry_login else None
         values = inst.test_values(ws, plan)
     except inst.InstanceError as error:
         return _instance_error(error)
@@ -1052,6 +1003,7 @@ def build_api(state: WebState, static_dir: Path = STATIC_DIR) -> ASGIApp:
             route("/instances", _create_instance, ["POST"]),
             route("/instances/test", _test_instance, ["POST"]),
             route("/instances/{name}", _replace_instance, ["PUT"]),
+            route("/instances/{name}/confirm", _confirm_instance, ["POST"]),
             route("/instances/{name}", _delete_instance, ["DELETE"]),
             Route(f"{API_PREFIX}/{{rest:path}}", api_fallback, methods=_ALL_METHODS),
             Route(API_PREFIX, api_fallback, methods=_ALL_METHODS),

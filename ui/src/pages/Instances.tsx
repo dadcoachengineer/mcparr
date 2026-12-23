@@ -1,7 +1,6 @@
-import { Plus, RefreshCw, ShieldAlert, SlidersHorizontal } from "lucide-react";
+import { Plus, RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import {
   type FormEvent,
-  type KeyboardEvent,
   type ReactNode,
   useCallback,
   useEffect,
@@ -12,6 +11,7 @@ import {
 
 import {
   ApiError,
+  confirmInstance,
   type CredentialPart,
   deleteInstance,
   describeError,
@@ -56,11 +56,22 @@ interface SourceForm {
   key: string;
 }
 
-const UNCONFIRMED = "Nothing is sent to it until you confirm its address with your password";
+const UNCONFIRMED = "Nothing is sent to it until you confirm its address";
 const RETRY_LOGIN =
   "The app rejected a login with this credential, so MCParr sends it no more. Fix the cause " +
   "(a wrong password, or a proxy or host check that refused it), then MCParr sends one login: " +
   "if it is rejected again, MCParr stops again.";
+
+// The part of an address a credential is confirmed for. Null if it is not an address yet.
+function originOf(address: string): string | null {
+  try {
+    return new URL(address.trim()).origin;
+  } catch {
+    return null;
+  }
+}
+
+const SAME_SOURCE: readonly (keyof SourceForm)[] = ["source", "env", "file", "format", "key"];
 
 const SOURCE_LABELS: Record<Source, string> = {
   none: "Not set",
@@ -346,10 +357,6 @@ function InstanceEditor({
   );
   // Options the administrator changed; the rest are sent back exactly as the instance has them.
   const [touched, setTouched] = useState<ReadonlySet<string>>(() => new Set());
-  const [password, setPassword] = useState("");
-  const [passwordPrompt, setPasswordPrompt] = useState<string | null>(null);
-  // The action the password prompt is for, so Enter in it repeats that action and no other.
-  const [pending, setPending] = useState<"save" | "test" | "retry">("save");
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<TestResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -375,86 +382,86 @@ function InstanceEditor({
     return kind.url_required ? { ...built, url: url.trim() } : built;
   }
 
-  async function run(
-    which: "save" | "test" | "retry" | "delete",
-    action: (password: string | null) => Promise<void>,
-  ): Promise<void> {
-    const asked = passwordPrompt !== null && which !== "delete";
-    if (asked && password === "") {
-      // An empty password would only count as a failed login.
-      setError("Enter your password");
-      return;
-    }
+  async function run(action: () => Promise<void>): Promise<void> {
     setBusy(true);
     setError(null);
     try {
-      await action(asked ? password : null);
-      setPasswordPrompt(null);
-      setPassword("");
+      await action();
     } catch (caught) {
       if (caught instanceof FieldError) {
         setError(caught.message);
-      } else if (caught instanceof ApiError && caught.passwordRequired && which !== "delete") {
-        setPending(which);
-        setPasswordPrompt(caught.message);
       } else if (caught instanceof ApiError && caught.status === 409) {
         setError(`${caught.message}. Close this form and refresh the page.`);
       } else {
         setError(describeError(caught));
       }
-      setPassword("");
     } finally {
       setBusy(false);
     }
   }
 
-  // Enter in the password prompt repeats the action that asked for it; the Save button always
-  // saves.
-  function repeat(event: KeyboardEvent<HTMLInputElement>): void {
-    if (busy || event.repeat) {
-      // One press, one request: a held or doubled Enter must not send a second retry (#46).
-      if (event.key === "Enter") {
-        event.preventDefault();
-      }
-      return;
-    }
-    if (event.key === "Enter" && pending !== "save") {
-      event.preventDefault();
-      if (pending === "retry") {
-        retryLogin();
-      } else {
-        test();
-      }
-    }
-  }
-
   function save(event: FormEvent): void {
     event.preventDefault();
-    void run("save", async (given) => {
-      await saveInstance(original, revision, draft(), given);
+    void run(async () => {
+      await saveInstance(original, revision, draft());
       onSaved();
     });
   }
 
   function test(): void {
     setResult(null);
-    void run("test", async (given) => setResult(await testInstance(draft(), original, given)));
+    void run(async () => setResult(await testInstance(draft(), original)));
   }
 
-  // Sends the credential's login once more, clearing its rejection only if it succeeds (#46):
-  // always asks for the password. The result stays until the answer, so its button can send the
-  // password.
+  // Sends the credential's login once more, clearing its rejection only if it succeeds (#46).
+  // Only this button does it: a Test never does.
   function retryLogin(): void {
-    void run("retry", async (given) =>
-      setResult(await testInstance(draft(), original, given, true)),
-    );
+    void run(async () => setResult(await testInstance(draft(), original, true)));
+  }
+
+  // Confirms the address the instance is saved with, for its credentials. A separate act from
+  // Save: an address changed by hand in config.yaml is confirmed only by this.
+  function confirmAddress(): void {
+    if (original === null) {
+      return;
+    }
+    void run(async () => {
+      await confirmInstance(original, revision);
+      onSaved();
+    });
+  }
+
+  // Where the credentials go when the form is tested or saved, if that is an address they are not
+  // confirmed for: a new instance, a new name or address, another source, or an address changed
+  // by hand. Null if nothing is sent or nothing is new.
+  function newAddress(): { address: string; saved: boolean; unconfirmed: boolean } | null {
+    const target = originOf(url);
+    const sends = kind.credential_parts.some((part) => (sources[part.name]?.source ?? "none") !== "none");
+    if (!kind.url_required || target === null || !sends) {
+      return null;
+    }
+    if (instance === null) {
+      return { address: target, saved: false, unconfirmed: false };
+    }
+    const unchanged =
+      name.trim() === instance.name &&
+      target === originOf(instance.url ?? "") &&
+      kind.credential_parts.every((part) => {
+        const now = sources[part.name];
+        const was = sourceForm(instance, part);
+        return now !== undefined && SAME_SOURCE.every((key) => now[key] === was[key]);
+      });
+    if (instance.confirmed && unchanged) {
+      return null;
+    }
+    return { address: target, saved: unchanged, unconfirmed: !instance.confirmed };
   }
 
   function remove(): void {
     if (original === null) {
       return;
     }
-    void run("delete", async () => {
+    void run(async () => {
       await deleteInstance(original, revision);
       onSaved();
     });
@@ -466,6 +473,7 @@ function InstanceEditor({
       return form === undefined ? current : { ...current, [part]: { ...form, ...change } };
     });
 
+  const sending = newAddress();
   const footer = (
     <>
       {original !== null &&
@@ -654,25 +662,31 @@ function InstanceEditor({
             ))}
           </fieldset>
         )}
-        {passwordPrompt !== null && (
-          <div className="password-prompt">
-            <p className="hint">{passwordPrompt}</p>
-            <label>
-              Your password
-              <input
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                onKeyDown={repeat}
-                disabled={busy}
-                required
-                autoFocus
-              />
-            </label>
-          </div>
-        )}
       </form>
+      {sending !== null && (
+        <p className="address-line" role="note">
+          {sending.saved
+            ? `Test sends the credential to ${sending.address}, which is not confirmed. Save does not confirm it.`
+            : sending.unconfirmed
+              ? `${sending.address} is not confirmed yet. Saving these changes, a rename included, confirms it for the credential. Test sends the credential there without confirming it.`
+              : `Test sends the credential to ${sending.address}. Save confirms that address for it.`}
+        </p>
+      )}
+      {original !== null && instance !== null && !instance.confirmed && (
+        <div className="confirm-address">
+          <p className="hint">
+            {instance.url === null
+              ? "This instance has no address to confirm."
+              : `The saved address ${instance.url} is not confirmed. MCParr sends no credential to it until you do. Confirming closes this form, so save any edits first.`}
+          </p>
+          {instance.url !== null && (
+            <button type="button" disabled={busy} onClick={confirmAddress}>
+              <ShieldCheck size={16} aria-hidden />
+              Confirm address {instance.url}
+            </button>
+          )}
+        </div>
+      )}
       <ErrorNote message={error} />
       {result !== null && (
         <p className={`test-result test-${result.state}`} role="status">

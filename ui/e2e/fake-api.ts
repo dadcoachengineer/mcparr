@@ -2,16 +2,14 @@ import type { Page, Request } from "@playwright/test";
 
 // The pages that edit instances are tested against a fake of the instance API, routed in the
 // browser, so a Test never reaches a real app and the kinds stay fixed. Login and the session stay
-// real. The fake keeps
-// the real server's rules where the page depends on them (src/mcparr/web/api.py): a stale revision
-// is a 409; the password is asked for (403, password_required) only for a new instance, a new name
-// or URL, or a Test of an address not yet confirmed; a wrong one is a 403; too many is a 429.
+// real. The fake keeps the real server's rules where the page depends on them
+// (src/mcparr/web/api.py): a stale revision is a 409; no request carries a password, and one that
+// does is a 400, as the server refuses an unknown field; a Save confirms the address it writes,
+// except for an unconfirmed instance saved as it was (changed by hand in config.yaml), which only
+// the confirm request confirms; a Test sends the credential and confirms nothing.
 //
-// It is stricter than the server in two ways, which the tests rely on and which are safe (#27): it
-// asks for the password on any change to the URL's text and for every new instance, where the
-// server compares origins and asks only when a credential would go somewhere it has not; and it
-// does not run the server's checks of a draft (parse_draft), so a value the server would refuse
-// with a 400 is accepted here. Tests of those rules run against the real server, in Python.
+// It does not run the server's checks of a draft (parse_draft), so a value the server would
+// refuse with a 400 is accepted here. Tests of those rules run against the real server, in Python.
 
 export const PASSWORD = "e2e-fake-password-0000";
 
@@ -59,14 +57,10 @@ export class FakeInstances {
   instances: Json[] = [];
   revision = "r1";
   testDetail = "unreachable";
-  // The credential's login was rejected before; a retry the password confirms clears it (#46).
+  // The credential's login was rejected before; a retry clears it (#46).
   loginWithheld = false;
   // How long a retry's answer takes, so a test can press keys while it is in flight.
   retryDelayMs = 0;
-  rateLimited = false;
-  // The draft of the last Test the password confirmed: a Save of the same draft needs no second
-  // password, once (TestConfirmations in src/mcparr/web/instances.py).
-  private confirmedTest: string | null = null;
 
   async install(page: Page): Promise<void> {
     await page.route(/\/api\/v1\/(kinds|instances)(\/[^?]*)?(\?.*)?$/, async (route) => {
@@ -91,40 +85,27 @@ export class FakeInstances {
     return this.instances.find((instance) => instance["name"] === name);
   }
 
-  // The server's rule (plan_save and plan_test in src/mcparr/web/instances.py): every credential
-  // must already be confirmed for the address. A stored value counts only if the instance keeps
-  // its name, its address and that part as stored; an environment variable or a file counts if
-  // the instance already named it for that address. A new instance always asks.
-  private needsPassword(call: Call, before: Json | undefined): boolean {
-    const draft = call.body?.["instance"] as Json;
-    if (before === undefined || before["confirmed"] !== true) {
-      return true;
+  // The server's rule (_unbound in src/mcparr/web/instances.py): a Save leaves an unconfirmed
+  // instance unconfirmed when the draft changes none of its name, address or credential sources.
+  private leavesAsSaved(before: Json | undefined, draft: Json): boolean {
+    if (before === undefined || before["confirmed"] === true) {
+      return false;
     }
     if (before["url"] !== draft["url"] || before["name"] !== draft["name"]) {
-      return true;
+      return false;
     }
     const was = before["credential"] as Record<string, Json>;
     const now = draft["credential"] as Record<string, Json>;
-    return Object.entries(now).some(([part, source]) => {
+    return Object.entries(now).every(([part, source]) => {
       const old = was[part];
       if (old === undefined || old["source"] !== source["source"]) {
-        return true;
+        return false;
       }
-      // A file reference's identity is its path and key (config.FileReference.identity).
       return source["source"] === "env"
-        ? old["env"] !== source["env"]
-        : source["source"] === "file" &&
-            (old["file"] !== source["file"] || (old["key"] ?? null) !== (source["key"] ?? null));
+        ? old["env"] === source["env"]
+        : source["source"] !== "file" ||
+            (old["file"] === source["file"] && (old["key"] ?? null) === (source["key"] ?? null));
     });
-  }
-
-  private before(call: Call): Json | undefined {
-    if (call.path === "instances/test") {
-      return this.find(call.body?.["original"]);
-    }
-    return call.method === "PUT"
-      ? this.find(decodeURIComponent(call.path.replace("instances/", "")))
-      : undefined;
   }
 
   private answer(call: Call): [number, unknown, Record<string, string>] {
@@ -134,45 +115,32 @@ export class FakeInstances {
     if (call.method === "GET" && call.path === "instances") {
       return [200, { revision: this.revision, instances: this.instances }, {}];
     }
+    if (call.body !== null && "password" in call.body) {
+      return [400, { error: "the body must not carry a password" }, {}];
+    }
     const isTest = call.path === "instances/test";
     if (!isTest && call.body?.["revision"] !== this.revision) {
       return [409, { error: "config.yaml changed since this page loaded" }, {}];
+    }
+    if (call.method === "POST" && call.path.endsWith("/confirm")) {
+      const name = decodeURIComponent(
+        call.path.replace(/^instances\//, "").replace(/\/confirm$/, ""),
+      );
+      const found = this.find(name);
+      if (found === undefined) {
+        return [404, { error: "not found" }, {}];
+      }
+      const view = { ...found, confirmed: true };
+      this.instances = this.instances.map((i) => (i["name"] === name ? view : i));
+      return [200, { instance: view }, {}];
     }
     if (call.method === "DELETE") {
       const name = decodeURIComponent(call.path.replace("instances/", ""));
       this.instances = this.instances.filter((instance) => instance["name"] !== name);
       return [200, { revision: this.bump() }, {}];
     }
-    const password = call.body?.["password"];
-    const draftText = JSON.stringify(call.body?.["instance"]);
-    const tested = !isTest && this.confirmedTest === draftText;
-    if (tested) {
-      this.confirmedTest = null;
-    }
-    // A retry of a rejected login always asks for the password, as the server does.
-    const retry = isTest && call.body?.["retry_login"] === true;
-    const needed = !tested && (retry || this.needsPassword(call, this.before(call)));
-    if (needed) {
-      if (password === undefined) {
-        const error = retry
-          ? "trying a rejected login again needs your password"
-          : "sending a credential to a new address needs your password";
-        return [403, { error, password_required: true }, {}];
-      }
-      if (this.rateLimited) {
-        const error = "too many failed logins; try again later";
-        return [429, { error }, { "Retry-After": "120" }];
-      }
-      if (password !== PASSWORD) {
-        return [403, { error: "the password is wrong", password_required: true }, {}];
-      }
-    }
     if (isTest) {
-      // Only a Test the password confirmed counts (it got here past the checks above).
-      if (needed) {
-        this.confirmedTest = draftText;
-      }
-      if (retry) {
+      if (call.body?.["retry_login"] === true) {
         this.loginWithheld = false;
         return [200, { state: "ok", version: "1.0", detail: null, login_withheld: false }, {}];
       }
@@ -180,9 +148,11 @@ export class FakeInstances {
       return [200, { ...result, login_withheld: this.loginWithheld }, {}];
     }
     const draft = call.body?.["instance"] as Json;
-    const credential = viewOf(draft["credential"] as Record<string, Json>);
-    const view: Json = { ...draft, credential, confirmed: true };
     const original = call.method === "PUT" ? decodeURIComponent(call.path.slice(10)) : null;
+    const before = original === null ? undefined : this.find(original);
+    const confirmed = !this.leavesAsSaved(before, draft);
+    const credential = viewOf(draft["credential"] as Record<string, Json>);
+    const view: Json = { ...draft, credential, confirmed };
     this.instances = [
       ...this.instances.filter((i) => i["name"] !== draft["name"] && i["name"] !== original),
       view,

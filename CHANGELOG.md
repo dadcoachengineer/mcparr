@@ -5,6 +5,24 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The web interface asks for your password again only to change the username or the password:**
+  saving settings, making a bearer token, adding or changing a log destination, saving or testing an
+  instance's address, and trying a rejected login again no longer ask. A line above the buttons names
+  the address a credential is about to go to. An address changed by hand in `config.yaml` is
+  confirmed by its own **Confirm address** button, not by a Save. What this gives up: a signed-in
+  browser, or anyone who holds its session, can point a stored credential at another server. They can
+  also name an environment variable or a file as a credential's source and send its value to an
+  address of their choice, by Test or by saving an instance, make a new MCP token, add a log
+  destination, and change the allowlists, the trusted proxies and the address the server listens on.
+  A session ends after a day idle or seven days, signing out ends it, and HTTPS and the Origin and
+  CSRF checks guard it. A file source can no longer read one of MCParr's own files
+  (`credentials.json`, the database, `config.yaml`, the setup token, their backups and temporary
+  files), also through a link, `..` or a hard link: it is refused at Save, at Test and at use. If an
+  enabled instance names one already, MCParr doesn't start until its source is changed, as with a
+  file that is missing. Other files in the data directory are read as before. Outside Test, the
+  client still sends a credential only to a confirmed address, a rejected login is still sent again
+  only by its own button, and a `password` sent with any other change is refused
+  ([#369](https://github.com/dadcoachengineer/mcparr/issues/369)).
 - **A header glued to a value is hidden in part, not whole:** in an Uptime Kuma monitor name or a
   torrent name with a held credential in it, a header with no space after its colon
   (`X-Plex-Token:abc123`) hid the whole text where the redactor hides only the value. Now only
