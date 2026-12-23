@@ -421,7 +421,9 @@ def _masked(
         _noting(held) if held is not None else nullcontext(set())
     )
     with unstepped(), gathering as noted:
-        answer, mains = masked_whole(text, lines, redacted_first=redacted_first)
+        answer, mains = masked_whole(
+            text, lines, redacted_first=redacted_first, max_length=max_length
+        )
         if answer is not None and clean:
             answer = clean_text(answer)
     if answer is None:
