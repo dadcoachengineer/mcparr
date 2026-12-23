@@ -208,6 +208,9 @@ def functions(value: str, held: HeldSecrets | None) -> dict[str, Callable[[], st
         "masker.lines.120": lambda: str(mask_text(value, lines=True, max_length=120)),
         "common.moved.64": lambda: str(text(MOVED, "f", value, max_length=64)),
         "common.moved.300": lambda: str(text(MOVED, "f", value)),
+        "common.then_edge": lambda: str(
+            text(MOVED, "f", value, max_length=120, then=lambda t: t, edge="end", edge_least=2)
+        ),
         "common.declared.64": lambda: str(text("s", "f", value, declared=declared, max_length=64)),
         "autobrr.errors": lambda: json.dumps(autobrr._errors("error", [value], secrets)),
         "docker.line": lambda: _docker(raw),
