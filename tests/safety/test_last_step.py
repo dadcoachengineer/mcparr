@@ -83,6 +83,8 @@ def _corpus() -> list[str]:
     found += [row["text"] for row in login["rows"]]
     amp = json.loads((DATA / "redact_ampersand_main_edff057.json").read_text("utf-8"))
     found += [row["text"] for row in amp]
+    rare = json.loads((DATA / "rare_forms_harmless_main_491402c.json").read_text("utf-8"))
+    found += [row[0] for row in rare]
     return found
 
 

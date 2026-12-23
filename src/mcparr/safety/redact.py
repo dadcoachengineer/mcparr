@@ -74,6 +74,7 @@ from contextvars import ContextVar
 from typing import Final
 from urllib.parse import quote, quote_plus
 
+from mcparr.safety import rare_forms
 from mcparr.safety.fence import (
     MARKUP_ESCAPES,
     clean_text,
@@ -1713,7 +1714,7 @@ def _last_step(text: str) -> str:
     """``text`` with the last step: where a secret's value goes on after an ``&`` the marker
     stops at, the marker takes it in; and a password before the marker for an address, or before
     ``localhost`` or one word with a port, is in the marker. A notice of a cut at the end is
-    never taken in."""
+    never taken in. Then the four rare forms of ``rare_forms`` (#366)."""
     body = text.removesuffix(TRUNCATED)
     notice = text[len(body) :]
     if "&" in body:
@@ -1723,7 +1724,7 @@ def _last_step(text: str) -> str:
     if "@" in body or "%40" in body:
         body = _BEFORE_HOST.sub(_login, body)
         body = _BEFORE_WORD_HOST.sub(_login, body)
-    return body + notice
+    return rare_forms.apply(body) + notice
 
 
 def _distinct(given: str, *others: str) -> tuple[str, ...]:

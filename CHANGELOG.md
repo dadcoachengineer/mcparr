@@ -28,6 +28,21 @@ heading to the next, as the notes of that version's GitHub Release.
     for text dense with `&` and `@`, and linear in the length.
   ([#357](https://github.com/dadcoachengineer/mcparr/issues/357),
   [#364](https://github.com/dadcoachengineer/mcparr/issues/364)).
+- **Four rare forms of a credential are masked:** a password named in a sentence
+  (`the password is Tr0ub4dor&3xyz`), an AWS access key ID (`AKIA` and the other documented
+  prefixes, then 16 capitals or digits, as a word of its own), a login whose `@` is written
+  `%2540`, and a qBittorrent cookie that a next parameter follows
+  (`QBT_SID_8080=abc123def&user=x`) showed their value. Now each is `[REDACTED]` or
+  `[REDACTED-EMAIL]`, in the same last step.
+  - The word after `password`, `passphrase`, `passcode` or `pwd` and `is`, `was`, `are`,
+    `will be`, `set to`, `changed to` or `reset to` is masked when it has 8 to 128 characters, at
+    least three of lower case, upper case, digit and other, and a word with a letter and a digit
+    or a symbol that is not last. "Password is required", file names, release names, paths,
+    URLs and addresses are as before. English only: other languages have their own words and
+    word order. A technical token of that shape (`Argon2id`, `PostgreSQL16`) after one of
+    those verbs is hidden too.
+  - A capital word of 20 characters with an AWS prefix is masked, whatever it is.
+  ([#366](https://github.com/dadcoachengineer/mcparr/issues/366)).
 - **A session cookie or a bearer token in an error no longer hides the whole text:** in an Uptime
   Kuma monitor name or a torrent name, a text with a cookie such as `sid_1=abc123`, or a bearer
   value glued to an address, was hidden whole. Now only the words that carry it are `[REDACTED]`
