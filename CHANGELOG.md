@@ -5,6 +5,13 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Errors, labels and Activity use the shared masker:** the error a tool returns, the tool,
+  instance and client names Activity records, and a call's arguments in Activity are masked by the
+  shared masker. An error keeps its line breaks, and a cut to 64 or 2,000 characters no longer
+  splits a `[REDACTED]`. A held credential written as an HTML reference (`&#45;`) or in another
+  case, which showed before, is masked. The errors of Tdarr, Docker and autobrr stay as they were
+  until those services move
+  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **A header glued to a value is hidden in part, not whole:** in an Uptime Kuma monitor name or a
   torrent name with a held credential in it, a header with no space after its colon
   (`X-Plex-Token:abc123`) hid the whole text where the redactor hides only the value. Now only

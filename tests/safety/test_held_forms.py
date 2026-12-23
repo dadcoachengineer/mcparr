@@ -469,19 +469,25 @@ KNWP_PATH = "C:\\media\\Users\\jsmith\\u0026knwP.mkv"
 
 
 @pytest.mark.parametrize(
-    "arguments",
+    ("arguments", "kept"),
     [
         # 0.4.1 masked the address, which began after the form; the mark is glued to it.
-        {"q": "Fake%2526Key%253C1%253E@example.com"},
+        ({"q": "Fake%2526Key%253C1%253E@example.com"}, '{"q": "[REDACTED-EMAIL]"}'),
         # 0.4.1 masked the token, which began after the form.
-        {"q": "token cafe\u0301-pass-eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0NTY3.c2lnbmF0dXJl"},
+        (
+            {"q": "token cafe\u0301-pass-eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0NTY3.c2lnbmF0dXJl"},
+            '{"q": "token [REDACTED].[REDACTED].c2lnbmF0dXJl"}',
+        ),
     ],
 )
 def test_activity_arguments_that_would_show_what_0_4_1_hid_are_masked(
-    arguments: dict[str, str],
+    arguments: dict[str, str], kept: str
 ) -> None:
+    # The masker masks the words that differ, not the whole text (#333): what 0.4.1 hid is hid.
     held = HeldSecrets(["Fake&Key<1>", "caf\u00e9-pass"])
-    assert service._activity_arguments(held, arguments) == REDACTED
+    shown = service._activity_arguments(held, arguments)
+    assert shown == kept
+    assert not shows_other(shown, redact(held.as_before.scrub(service._arguments_text(arguments))))
 
 
 def test_activity_arguments_with_a_held_form_and_nothing_more_are_kept() -> None:
@@ -493,9 +499,9 @@ def test_activity_arguments_with_a_held_form_and_nothing_more_are_kept() -> None
 def test_a_label_and_an_error_that_would_show_what_0_4_1_hid_are_masked() -> None:
     held = HeldSecrets(["Fake&Key<1>"])
     text = "Fake%2526Key%253C1%253E@example.com"
-    assert service._held_label(held, text) == REDACTED
+    assert service._held_label(held, text) == "[REDACTED-EMAIL]"
     error = service._error_result(f"no tool named {text!r}", held).content[0]
-    assert getattr(error, "text", None) == REDACTED
+    assert getattr(error, "text", None) == "no tool named '[REDACTED-EMAIL]'"
 
 
 def test_a_tdarr_file_name_never_grows_into_its_folders() -> None:
@@ -615,8 +621,11 @@ def test_a_user_name_in_text_masked_whole_is_not_noted() -> None:
     assert held.seen == set()
     arguments = {"q": "fakeuser01 Fake%2526Key%253C1%253E@example.com"}
     held = HeldSecrets(["Fake&Key<1>", "fakeuser01"], watch=["fakeuser01"])
-    assert service._activity_arguments(held, arguments) == REDACTED
-    assert held.seen == set()
+    # The masker masks the address and the user name in it, and not the whole text (#333): the
+    # name is found, so it is noted, as it is where the redactor finds it and masks the rest.
+    assert service._activity_arguments(held, arguments) == '{"q": "[REDACTED] [REDACTED-EMAIL]"}'
+    assert held.seen == {"fakeuser01"}
+    held.seen.clear()
     # Shown, it is noted.
     with holding(held):
         redact("fakeuser01 here")

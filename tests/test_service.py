@@ -21,6 +21,7 @@ from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, Field
 from starlette.requests import Request
 
+from mcparr import service as service_module
 from mcparr.cli import tool_names
 from mcparr.db import Database
 from mcparr.health import Health, Severity
@@ -1086,6 +1087,7 @@ def test_every_character_a_fence_removes_shows_in_a_dump() -> None:
 # added since (lower-case percent hex), glued to an address that 0.4.1's redactor masked whole.
 AWKWARD_KEY = "Fake&Key<1>"
 GLUED = "userFake%26Key%3c1%3e@example.com"
+EMAIL_MARK = "[REDACTED-EMAIL]"
 
 
 def awkward(setup: Setup) -> None:
@@ -1109,8 +1111,8 @@ async def test_activity_names_show_no_more_than_with_0_4_1_forms(setup: Setup) -
     async with named as c:
         refused = await c.call_tool(GLUED, {"instance": GLUED})
     [entry] = setup.db.recent_activity()
-    # Each name is masked whole: with the key's mark glued to it, the address would show.
-    assert (entry.client, entry.tool, entry.instance) == (REDACTED, REDACTED, REDACTED)
+    # Each name is masked, the key and the address in it: neither shows.
+    assert (entry.client, entry.tool, entry.instance) == (EMAIL_MARK, EMAIL_MARK, EMAIL_MARK)
     assert "example.com" not in refused.content[0].text  # type: ignore[union-attr]
 
 
@@ -1124,3 +1126,19 @@ async def test_a_validation_error_shows_no_more_than_with_0_4_1_forms(setup: Set
     assert entry.outcome == "invalid"
     assert invalid.content[0].text == REDACTED  # type: ignore[union-attr]
     assert "%3C1" not in entry.arguments
+
+
+async def test_an_unknown_tool_name_is_masked_apart_for_the_error_and_for_the_record(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The assistant's error and Activity's entry each mask the name as it came (#333): a
+    change to the record's masking (every kind, always) does not reach the error."""
+    awkward(setup)
+    name = f"tool-{AWKWARD_KEY}-x"
+    monkeypatch.setattr(service_module, "_for_record", lambda text, **_: "<record>")
+    async with client(setup) as c:
+        refused = await c.call_tool(name, {})
+    [entry] = setup.db.recent_activity()
+    assert entry.outcome == "refused"
+    assert entry.tool == "<record>"
+    assert refused.content[0].text == "no tool named 'tool-[REDACTED]-x' is offered"  # type: ignore[union-attr]
