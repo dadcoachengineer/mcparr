@@ -384,14 +384,14 @@ PATHS = (
         "Missing root folder: [REDACTED]",
     ),
     (
-        "Missing root folder: /tv/\u0424\u0438\u043b\u044c\u043c\u044b \u0421\u0442\u0430\u0440\u044b\u0435",
+        "Missing root folder: /tv/\u041a\u0438\u043d\u043e \u0421\u0442\u0430\u0440",
         "Missing root folder: [REDACTED]",
     ),
     # A word in small letters still ends it, in any script that has them.
     ("/movies/\u65e5\u672c not found", "[REDACTED] not found"),
     (
-        "/tv/\u0424\u0438\u043b\u044c\u043c\u044b \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d\u044b",
-        "[REDACTED] \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d\u044b",
+        "/tv/\u041a\u0438\u043d\u043e \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d\u043e",
+        "[REDACTED] \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d\u043e",
     ),
     ("in C:\\media\\tv, then D:/x/y.", "in [REDACTED], then [REDACTED]."),
     ("share \\\\nas\\media\\tv ok", "share [REDACTED] ok"),
