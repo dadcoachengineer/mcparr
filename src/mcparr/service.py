@@ -60,7 +60,6 @@ from mcparr.safety.redact import (
     current_held,
     hold_for_process,
     holding,
-    holds_held,
     last_step,
     last_step_within,
     redact,
@@ -420,6 +419,10 @@ def _masked(
         answer, mains = _masked_whole(text, lines, redacted_first)
         if answer is not None and clean:
             answer = clean_text(answer)
+        # Main's bound read its answer as cut, which can hide the whole where that of the whole
+        # text doesn't.
+        if mains and max_length is not None and _whole_as_cut(held, text, lines, max_length):
+            answer = None
     if answer is None:
         return REDACTED
     if max_length is None:
@@ -445,15 +448,15 @@ def _masked_whole(
     bound gave the marker alone."""
     masked, found = mask_text_found(text, lines=lines)
     held = current_held()
-    # Where the masker found no value, and the redactor's search finds none, the text is masked
-    # as main masked it.
-    if masked is None or held is None or not (found or holds_held(text)):
+    # Where the masker found no value the text is masked as main masked it: it finds all that the
+    # redactor's search for held values does.
+    if masked is None or held is None or not found:
         return masked, []
     outputs = [_before(held, text, lines)]
     if redacted_first:
         outputs.append(_before(held, text, lines, redacted_first=True))
-    if _WHOLE in outputs:
-        return None, []
+    # :data:`_WHOLE` can't be laid over the text, so the whole goes. Where a client wrote the same
+    # characters, the comparison in :func:`_masked` finds that more shows.
     answer = _as_much_as_redact(text if lines else one_line(text), masked, tuple(outputs))
     return answer, outputs
 
@@ -497,6 +500,19 @@ def _before(held: HeldSecrets, text: str, lines: bool, *, redacted_first: bool =
 
     with unstepped():
         return bounded(held, make, _WHOLE)
+
+
+def _whole_as_cut(held: HeldSecrets | None, text: str, lines: bool, max_length: int) -> bool:
+    """Whether main gave the marker alone for its answer to ``text`` as cut to ``max_length``."""
+    if held is None:
+        return False
+
+    def make(using: HeldSecrets) -> str:
+        scrubbed = using.scrub(text)
+        return _redacted(scrubbed if lines else clean_text(scrubbed))[:max_length]
+
+    with unstepped():
+        return bounded(held, make, _WHOLE) is _WHOLE
 
 
 # The text MCParr writes down (a label, an Activity entry) and the text it sends back to the
