@@ -3,6 +3,16 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **A header glued to a value is hidden in part, not whole:** in an Uptime Kuma monitor name or a
+  torrent name with a held credential in it, a header with no space after its colon
+  (`X-Plex-Token:abc123`) hid the whole text where the redactor hides only the value. Now only
+  the value and the held credential are `[REDACTED]`. The shared masker also gains a held-only
+  form, one for texts with line breaks and a switch for each service, all off, so no other
+  output changes
+  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
+
 ## 0.4.4
 
 A patch release that masks more of what an app's text can give away, and hides less of the text
