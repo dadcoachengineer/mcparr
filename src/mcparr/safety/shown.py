@@ -20,11 +20,19 @@ kind, and the answer is then read over (:func:`seen`):
   names in every written form anywhere in the word, held and declared values by the masker), with
   the shown kinds left out, and if any finds a value, no run in that word is written back;
 - where the operator masks file paths (not shown by default), a path found by its shape is masked
-  (:func:`hide_paths`), names with spaces in them included.
+  (:func:`hide_paths`), names with spaces in them included. A path is found in the answer and in
+  the text as it is, with nothing held: where a held value lies inside a path of the text, the
+  whole path is masked in the answer, and a held word outside a path stretches none.
 
 Nothing is written back that does not lie in a run of the answer the default gave, and the answer is
-checked once more for every credential MCParr holds. A setting that cannot be used (no policy, no
-snapshot, a layout that cannot be read) leaves the answer as the default gave it.
+checked once more for every credential MCParr holds. A setting that cannot be used (no policy,
+a policy that raises, a layout that cannot be read, any step of this module that raises) leaves
+the answer as the default gave it, with the paths hidden where the setting says so and that can be
+done, and one warning in the log for the call. A failure of the masking itself is not caught here.
+
+A setting is about what the assistant sees in results. Activity, the log and the export always hide
+credentials, addresses, email addresses and user names, whatever a setting shows; a path in a
+call's own arguments reads in Activity, since the assistant wrote those arguments.
 """
 
 from __future__ import annotations
@@ -35,6 +43,7 @@ import contextvars
 import functools
 import html
 import itertools
+import logging
 import re
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
@@ -69,6 +78,8 @@ from mcparr.safety.redact import (
     current_held,
     written_forms,
 )
+
+_log = logging.getLogger("mcparr.safety.shown")
 
 # The kinds a setting writes back into an answer, and the masker's category for each.
 _RESTORED: Final = {
@@ -135,10 +146,26 @@ class Call:
     called: str | None
     literals: set[Literal] = field(default_factory=set)
     names: Declared | None = None
+    warned: bool = False
 
     def setting(self, service: str | None) -> Setting:
-        name = self.called or service
-        return PLAIN if name is None else setting_for(self.policy, name)
+        try:
+            name = self.called or service
+            return PLAIN if name is None else setting_for(self.policy, name)
+        except Exception as error:  # noqa: BLE001 - a policy that cannot be read is plain
+            self.failed("reading the policy", error)
+            return PLAIN
+
+    def failed(self, step: str, error: Exception) -> None:
+        """Note, once for the call, that ``step`` raised and the default's answer is used. Only
+        the kind of the error is logged: its text could hold a part of the answer."""
+        if not self.warned:
+            self.warned = True
+            _log.warning(
+                "%s failed (%s); the default's answer is used for this call",
+                step,
+                type(error).__name__,
+            )
 
 
 _CALL: contextvars.ContextVar[Call | None] = contextvars.ContextVar("mcparr_shown", default=None)
@@ -156,6 +183,13 @@ def calling(policy: MaskPolicy, called: str | None) -> Iterator[Call]:
         _CALL.reset(token)
 
 
+def _failed(step: str, error: Exception) -> None:
+    """:meth:`Call.failed` for the call that is running, if there is one."""
+    call = _CALL.get()
+    if call is not None:
+        call.failed(step, error)
+
+
 def current_setting(service: str | None = None) -> Setting:
     call = _CALL.get()
     return PLAIN if call is None else call.setting(service)
@@ -171,15 +205,18 @@ def declare(kind: ValueKind, values: Iterable[object], *, service: str | None = 
     call = _CALL.get()
     if call is None:
         return
-    category = _DECLARED[kind]
-    if category not in call.setting(service).hidden:
-        return
-    found = {Literal(v, category) for v in values if isinstance(v, str) and v.strip() != ""}
-    if found - call.literals:
-        call.literals |= found
-        call.names = Declared(
-            tuple(sorted(call.literals, key=lambda lit: (lit.value, lit.category)))
-        )
+    try:
+        category = _DECLARED[kind]
+        if category not in call.setting(service).hidden:
+            return
+        found = {Literal(v, category) for v in values if isinstance(v, str) and v.strip() != ""}
+        if found - call.literals:
+            call.literals |= found
+            call.names = Declared(
+                tuple(sorted(call.literals, key=lambda lit: (lit.value, lit.category)))
+            )
+    except Exception as error:  # noqa: BLE001 - nothing declared is the default's answer
+        call.failed("declaring values", error)
 
 
 def declared_names() -> Declared | None:
@@ -190,37 +227,60 @@ def declared_names() -> Declared | None:
 
 def hides(kind: ValueKind, *, service: str | None = None) -> bool:
     """Whether the call's setting hides ``kind``, a kind that is declared by value."""
-    return _DECLARED[kind] in current_setting(service).hidden
+    try:
+        return _DECLARED[kind] in current_setting(service).hidden
+    except Exception as error:  # noqa: BLE001 - the default hides no declared kind
+        _failed("reading what a setting hides", error)
+        return False
 
 
 def kinds_line() -> str | None:
     """``Kinds shown: ...`` for the call's service where it shows more than its defaults; None
     otherwise, so a result with the default settings reads as it did before."""
-    beyond = current_setting().beyond
-    return f"Kinds shown: {', '.join(beyond)}" if beyond else None
+    try:
+        beyond = current_setting().beyond
+        return f"Kinds shown: {', '.join(beyond)}" if beyond else None
+    except Exception as error:  # noqa: BLE001 - the default's result has no such line
+        _failed("writing the kinds line", error)
+        return None
 
 
 def kinds_recorded(policy: MaskPolicy, called: str | None) -> str | None:
     """What Activity records for a call: the same kinds, as a comma list."""
     if called is None:
         return None
-    beyond = setting_for(policy, called).beyond
-    return ",".join(beyond) if beyond else None
+    try:
+        beyond = setting_for(policy, called).beyond
+        return ",".join(beyond) if beyond else None
+    except Exception as error:  # noqa: BLE001 - a policy that cannot be read shows nothing
+        _log.warning(
+            "reading the policy for the record failed (%s); no kinds are recorded",
+            type(error).__name__,
+        )
+        return None
 
 
 def checked_for(held: HeldSecrets) -> HeldSecrets:
     """The values a result is checked for at its end: with the user names left out where the
     call's service shows them. A credential is always in."""
-    return held.credentials if Category.USER_NAME in current_setting().restore else held
+    try:
+        return held.credentials if Category.USER_NAME in current_setting().restore else held
+    except Exception as error:  # noqa: BLE001 - every held value is the strict side
+        _failed("choosing what a result is checked for", error)
+        return held
 
 
 def fixed(value: str | None, *, service: str | None = None) -> str | None:
     """``value``, a field an app fills from a fixed list (an agent, a guid, a quality profile, a
     time), or None where it has the shape of an address and the setting for the service does not
     show addresses: such a field is not text, so no pass reads it, and it must not carry one."""
-    if value is None or current_setting(service).address:
-        return value
-    if _IPV4.sub(_ipv4, value) != value or _IPV6.sub(_ipv6, value) != value:
+    try:
+        if value is None or current_setting(service).address:
+            return value
+        if _IPV4.sub(_ipv4, value) != value or _IPV6.sub(_ipv6, value) != value:
+            return None
+    except Exception as error:  # noqa: BLE001 - a field that cannot be read is not shown
+        _failed("reading a fixed field", error)
         return None
     return value
 
@@ -271,20 +331,39 @@ def read_over(
     setting = current_setting(service)
     if setting.plain:
         return post, at
-    line = value if lines else one_line(value)
     try:
+        line = value if lines else one_line(value)
         read, place = post, at
         if setting.restore and pre is not None:
             read, place = _written_back(line, pre, read, setting.restore, declared, place, limit)
         if setting.hide_paths:
-            read, place = hide_paths_at(read, place)
-    except (RecursionError, MemoryError, ValueError):
-        # What was read over is not used: the default's answer, with the paths hidden as the
-        # setting says, is the strict side.
-        read, place = hide_paths_at(post, at) if setting.hide_paths else (post, at)
-    if limit is not None and place > limit:
-        place = _cut(read[:place], limit, MARKERS)
+            read, place = hide_paths_at(read, place, line)
+        if limit is not None and place > limit:
+            place = _cut(read[:place], limit, MARKERS)
+    except Exception as error:  # noqa: BLE001 - any step of the setting that fails is not used
+        _failed("reading an answer over", error)
+        return _strict(post, at, limit, setting.hide_paths, value, lines)
     return read, place
+
+
+def _strict(
+    post: str, at: int, limit: int | None, paths: bool, value: str, lines: bool
+) -> tuple[str, int]:
+    """The default's answer, with the paths hidden where the setting says so and that can be done
+    (read against the text ``value``, if that can be done too), for a setting that could not be
+    read over: never less masked than the default's."""
+    if paths:
+        for use in (True, False):
+            try:
+                raw = (value if lines else one_line(value)) if use else None
+                read, place = hide_paths_at(post, at, raw)
+                if limit is not None and place > limit:
+                    place = _cut(read[:place], limit, MARKERS)
+            except Exception as error:  # noqa: BLE001 - the next side, then the default's answer
+                _log.debug("hiding paths failed (%s)", type(error).__name__)
+                continue
+            return read, place
+    return post, at
 
 
 def _written_back(
@@ -548,9 +627,11 @@ _BEFORE: Final = r"(?<![\w.~/\\@%+\-)\]}{hold}])"
 _VERBS: Final = "".join(
     rf"(?<!{verb} )" for verb in ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS")
 )
+# ``and /or``: the word "or" with a slash, after "and", is no path.
+_AND_OR: Final = r"(?!(?<=\band )/or(?![\w/\\\-]|\.\w))"
 _START: Final = (
     # an absolute POSIX path: a slash and one name at least, not the path of a URL
-    rf"{_VERBS}{_BEFORE}/{_NAME}+(?:/+{_NAME}+)*",
+    rf"{_VERBS}{_BEFORE}{_AND_OR}/{_NAME}+(?:/+{_NAME}+)*",
     # a Windows drive path (also after a word: ``mp4C:\\x`` is more likely a path than a word)
     rf"(?<![A-Za-z{{hold}}])[A-Za-z]:[\\/]+{_NAME}+(?:[\\/]+{_NAME}+)*",
     # a UNC path, with backslashes or with slashes
@@ -578,7 +659,7 @@ _REACH: Final = 12
 _FILE_REACH: Final = 6
 
 
-def _grow(joined: str, start: int, end: int, hold: str) -> int:
+def _grow(joined: str, start: int, end: int, hold: str, *, stops: bool = True) -> int:
     """Where the path that begins at ``start`` and whose first word ends at ``end`` ends: on
     through spaces, as long as what follows is still a path.
 
@@ -587,13 +668,14 @@ def _grow(joined: str, start: int, end: int, hold: str) -> int:
     on through the words up to the one with an extension, within :data:`_FILE_REACH`; where none
     has one, through the words that begin with a capital, a digit or a bracket (a directory has
     no extension, and a word in lower case could begin the text after the path). A word with a
-    quote, an angle bracket or a pipe in it, or one of MCParr's markers (``hold`` stands for each),
-    ends the path."""
+    quote, an angle bracket or a pipe in it ends the path, and so does one of MCParr's markers
+    (``hold`` stands for each) unless ``stops`` is False: a text that has no markers, or where
+    what each marker stands for is not known, is read with them as words."""
     words: list[tuple[int, int]] = []
     pos = end
     while len(words) < _REACH and (found := _SPACED_WORD.match(joined, pos)) is not None:
         word = found.group(1)
-        if _STOPS.search(word) or _NEW_PATH.match(word) or hold in word:
+        if _STOPS.search(word) or _NEW_PATH.match(word) or (stops and hold in word):
             break
         words.append((found.start(1), found.end(1)))
         pos = found.end(1)
@@ -641,7 +723,7 @@ def hide_paths(text: str) -> str:
     return hide_paths_at(text, len(text))[0]
 
 
-def hide_paths_at(text: str, at: int) -> tuple[str, int]:
+def hide_paths_at(text: str, at: int, raw: str | None = None) -> tuple[str, int]:
     """``text`` with each file path found by its shape masked (see the module's docstring), and
     where the place ``at`` of ``text`` is then.
 
@@ -649,15 +731,52 @@ def hide_paths_at(text: str, at: int) -> tuple[str, int]:
     path, a file URL or a path written percent-encoded, and not the path of a URL, a fraction or a
     date. One that a quote opens is masked up to the quote that closes it; the others to where
     :func:`_grow` ends them. A relative path is not found. MCParr's own markers inside a path go
-    with it."""
-    if "/" not in text and "\\" not in text and "~" not in text and "%2" not in text.lower():
+    with it.
+
+    With ``raw``, the text that ``text`` is the answer for, a path is also looked for in ``raw``,
+    where nothing is held and so no marker stands in it, and the answer is masked over every path
+    found there that has a marker in it: where a held value lies inside what is a path with
+    nothing held, the whole path goes, whatever the marker hid (see :func:`_widened`)."""
+    if not _could_hold_path(text) and (raw is None or not _could_hold_path(raw)):
         return text, at
     body = text.removesuffix(TRUNCATED)
+    found = _path_edits(body, stops=True)
+    if found is None:
+        return REDACTED, len(REDACTED)  # a text that holds every stand-in: not read, masked whole
+    if raw is not None and _MARKER.search(body) is not None:
+        found = _merged([*found, *_widened(raw, text, body, found)])
+    if not found:
+        return text, at
+    hidden, place = replaced(body, at, [(start, end, REDACTED) for start, end in found])
+    return hidden + text[len(body) :], place
+
+
+def _could_hold_path(text: str) -> bool:
+    return "/" in text or "\\" in text or "~" in text or "%2" in text.lower()
+
+
+def _merged(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """``spans`` in order, those that overlap or touch made one."""
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _path_edits(body: str, *, stops: bool) -> list[tuple[int, int]] | None:
+    """The paths of ``body`` found by their shape, as places of ``body``; None for a text that
+    holds every stand-in for a marker (it is not read). With ``stops`` False a marker is read as a
+    word of the path (see :func:`_grow`)."""
+    if not _could_hold_path(body):
+        return []
     pieces = _MARKER.split(body)
     marks = _MARKER.findall(body)
     hold = next((c for c in _HOLD_CHARS if c not in body), None)
     if hold is None:
-        return REDACTED, len(REDACTED)  # a text that holds every stand-in: not read, masked whole
+        return None
     joined = hold.join(pieces)
     # Where a place of ``joined`` is in ``body``: each stand-in is one character for a marker.
     holds = [i for i, c in enumerate(joined) if c == hold]
@@ -667,7 +786,7 @@ def hide_paths_at(text: str, at: int) -> tuple[str, int]:
         return place + extra[bisect.bisect_left(holds, place)]
 
     pattern = _path_pattern(hold)
-    edits: list[tuple[int, int, str]] = []
+    edits: list[tuple[int, int]] = []
     pos = 0
     while (match := pattern.search(joined, pos)) is not None:
         if match.group("quote") is not None:
@@ -675,16 +794,75 @@ def hide_paths_at(text: str, at: int) -> tuple[str, int]:
             pos = match.end()
         else:
             start = match.start()
-            end = _grow(joined, start, match.end(), hold)
+            end = _grow(joined, start, match.end(), hold, stops=stops)
             pos = max(end, match.end())
         if end <= start:
             pos = max(pos, start + 1)
             continue
-        edits.append((in_body(start), in_body(end), REDACTED))
-    if not edits:
-        return text, at
-    hidden, place = replaced(body, at, edits)
-    return hidden + text[len(body) :], place
+        edits.append((in_body(start), in_body(end)))
+    return edits
+
+
+def _widened(raw: str, text: str, body: str, found: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The places of ``body`` of each path of ``raw`` (the text as it is, with nothing held) that
+    has a run of ``raw`` that ``text`` hides in it. Where ``text`` cannot be laid over ``raw``,
+    the paths of ``body`` are read again with each marker a word of the path: more is hidden, and
+    a held value is no longer a place where a path ends."""
+    paths = _path_edits(raw, stops=True)
+    if not paths:
+        return []
+    laid = _laid(raw, text)
+    marks = list(_MARKER.finditer(body))
+    if laid is None or sum(len(kinds) for _, _, kinds in laid) != len(marks):
+        return _path_edits(body, stops=False) or []
+    # Each run of ``raw`` and the place of ``body`` its markers are at.
+    runs: list[tuple[int, int, int, int]] = []
+    index = 0
+    for start, end, kinds in laid:
+        runs.append((start, end, marks[index].start(), marks[index + len(kinds) - 1].end()))
+        index += len(kinds)
+    run_starts = [run[0] for run in runs]
+    widened: list[tuple[int, int]] = []
+    for start, end in paths:
+        # The runs that begin before the path's end: the last of them touches it, or none does.
+        last = bisect.bisect_left(run_starts, end)
+        if last == 0 or runs[last - 1][1] <= start:
+            continue
+        here = _place(raw, body, runs, run_starts, start, False)
+        there = _place(raw, body, runs, run_starts, end, True)
+        if here is None or there is None:
+            return _path_edits(body, stops=False) or []
+        widened.append((here, there))
+    return widened
+
+
+def _place(
+    raw: str,
+    body: str,
+    runs: list[tuple[int, int, int, int]],
+    run_starts: list[int],
+    place: int,
+    last: bool,
+) -> int | None:
+    """Where the place ``place`` of ``raw`` is in ``body``: a place in a run is the start of its
+    markers, or their end where it is the end (``last``) of a path; one between runs is as far
+    from the marker before it as it was. None where the text there is not the same. The runs are
+    in order and share no character, so only those next to the place are looked at."""
+    before: tuple[int, int, int, int] | None = None
+    near = bisect.bisect_right(run_starts, place)
+    for run in runs[max(0, near - 2) : near]:
+        if run[0] < place < run[1] or (run[0] == place and not last) or (run[1] == place and last):
+            return run[3] if last else run[2]
+        if run[1] <= place:
+            before = run
+        else:
+            break
+    moved = place + (before[3] - before[1] if before is not None else 0)
+    seen = place - 1 if last else place
+    shown = moved - 1 if last else moved
+    if shown < 0 or shown >= len(body) or seen >= len(raw) or body[shown] != raw[seen]:
+        return None
+    return moved
 
 
 _PATTERNS: dict[str, re.Pattern[str]] = {}

@@ -17,8 +17,8 @@ import pytest
 import yaml
 from test_web_instances import PASSWORD, Site
 
-from mcparr.config import CONFIG_FILE
-from mcparr.db import Database, DatabaseError
+from mcparr.config import CONFIG_FILE, parse_config
+from mcparr.db import Database, DatabaseError, MaskingChange, MaskingUpdate
 from mcparr.kinds import KINDS
 from mcparr.masking_audit import NOTE_MEANINGS, MaskingLog
 from mcparr.masking_policy import (
@@ -222,6 +222,78 @@ async def test_a_request_the_page_would_never_send_is_refused(
     assert rows(site) == []
 
 
+async def test_too_many_services_the_page_does_not_know_refuse_the_save_and_say_why(
+    site: Site,
+) -> None:
+    strangers = {f"nosuch{n}": {"address": "show"} for n in range(64)}
+    write(site, {"masking": {"services": strangers}})
+    before = (site.data_dir / CONFIG_FILE).read_bytes()
+    async with site.client() as c:
+        response = await put(c, {"qbittorrent": {"address": "show"}})
+    message = response.json()["error"]
+    assert response.status_code == 400
+    assert "64 services" in message
+    assert "does not know" in message
+    assert "reads at most 64" in message
+    assert "Take them out of config.yaml" in message
+    assert "could not be written" not in message
+    assert (site.data_dir / CONFIG_FILE).read_bytes() == before
+    assert rows(site) == []
+
+
+async def test_a_save_that_would_be_written_as_something_else_is_refused(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The safety net: if the file would say something other than what was asked, whatever the
+    cause, nothing is written."""
+    real = parse_config
+    monkeypatch.setattr(
+        "mcparr.web.masking.parse_config",
+        lambda *a, **k: real(*a, **k).model_copy(update={"masking": None}),
+    )
+    async with site.client() as c:
+        response = await put(c, {"qbittorrent": {"address": "show"}})
+    assert response.status_code == 400
+    assert "could not be written as asked" in response.json()["error"]
+    assert saved(site) is None
+    assert rows(site) == []
+
+
+async def test_a_long_or_odd_service_name_is_not_repeated_in_the_refusal(site: Site) -> None:
+    async with site.client() as c:
+        long = await put(c, {"x" * 300: {"address": "show"}})
+        odd = await put(c, {"apikey=fake-api-key-SECRET-0001": {"address": "show"}})
+    for response in (long, odd):
+        assert response.status_code == 400
+        assert "MCParr has no such service" in response.json()["error"]
+    assert "xxxx" not in long.json()["error"]
+    assert "SECRET" not in odd.json()["error"]
+
+
+async def test_too_many_entries_the_page_does_not_know_refuse_the_save_and_say_why(
+    site: Site,
+) -> None:
+    """8 entries of kinds the page does not know, plus the one it must write, are over the 8 a
+    service may have: the save is refused, the file and the log stay as they were, and the person
+    is told what to take out."""
+    strangers = {f"tattoo{n}": "mask" for n in range(8)}
+    write(site, {"masking": {"services": {"qbittorrent": strangers}}})
+    before = (site.data_dir / CONFIG_FILE).read_bytes()
+    async with site.client() as c:
+        body = await view(c)
+        assert sum(p["code"] == "unknown" for p in body["problems"]) == 8
+        response = await put(c, {"qbittorrent": {"address": "show"}})
+        message = response.json()["error"]
+    assert response.status_code == 400
+    assert "qBittorrent" in message
+    assert "8 entries" in message
+    assert "does not know" in message
+    assert "Take them out of config.yaml" in message
+    assert not any(word in message for word in ("tattoo0", "tattoo7"))
+    assert (site.data_dir / CONFIG_FILE).read_bytes() == before
+    assert rows(site) == []
+
+
 async def test_a_stale_revision_is_refused_and_logs_nothing(site: Site) -> None:
     async with site.client() as c:
         old = (await view(c))["revision"]
@@ -274,6 +346,63 @@ async def test_other_pages_keep_the_section(site: Site) -> None:
         )
     assert saved_log.status_code == 200
     assert saved(site) == {"services": {"qbittorrent": {"address": "show"}}}
+
+
+async def _save_logging(c: httpx.AsyncClient, host: str) -> httpx.Response:
+    current = (await c.get(API_PREFIX + "/settings/logging")).json()
+    return await c.put(
+        API_PREFIX + "/settings/logging",
+        json={
+            "revision": current["revision"],
+            "destinations": [{"name": "x", "host": host, "transport": "tcp"}],
+        },
+    )
+
+
+_UNMANAGED = {
+    "services": {
+        "nosuch": {"address": "show"},
+        UNMOVED: {"address": "show"},
+        "kuma": {"tattoo": "show"},
+        "qbittorrent": {"tattoo": "mask", "email": "show"},
+    },
+    "extra": 1,
+}
+
+
+async def test_a_save_of_another_page_after_the_masking_page_keeps_what_it_wrote(
+    site: Site,
+) -> None:
+    write(site, {"masking": _UNMANAGED})
+    async with site.client() as c:
+        assert (await put(c, {"qbittorrent": {"address": "show"}})).status_code == 200
+        after_page = saved(site)
+        assert (await _save_logging(c, "192.0.2.20")).status_code == 200
+        assert saved(site) == after_page
+        assert (await _save_logging(c, "192.0.2.21")).status_code == 200
+        assert saved(site) == after_page
+    assert after_page["services"]["qbittorrent"] == {
+        "tattoo": "mask",
+        "email": "show",
+        "address": "show",
+    }
+    assert after_page["services"]["nosuch"] == {"address": "show"}
+    assert after_page["extra"] == 1
+
+
+async def test_a_save_of_the_masking_page_after_another_page_writes_what_the_page_says(
+    site: Site,
+) -> None:
+    write(site, {"masking": _UNMANAGED})
+    async with site.client() as c:
+        assert (await _save_logging(c, "192.0.2.20")).status_code == 200
+        assert saved(site) == _UNMANAGED
+        assert (await put(c, {"qbittorrent": {"address": "show"}})).status_code == 200
+        assert saved(site)["services"]["qbittorrent"]["address"] == "show"
+        # Back to the default: the entry for it goes, and what the page does not manage stays.
+        assert (await put(c, {"qbittorrent": {"address": "mask"}})).status_code == 200
+        assert (await _save_logging(c, "192.0.2.22")).status_code == 200
+    assert saved(site) == _UNMANAGED
 
 
 # --- what the file holds that the page cannot manage --------------------------------------------
@@ -467,6 +596,29 @@ async def test_a_note_is_in_plain_words(site: Site) -> None:
     assert notes <= set(page.NOTES.values())
     assert NOTE_MEANINGS["first"] in notes
     assert all("V5" not in n and "startup" not in n for n in notes)
+
+
+async def test_two_unknown_notes_are_one_line(site: Site) -> None:
+    row = MaskingChange(1.0, "qbittorrent", "address", "mask", "show", "file", None, "Z1,Z2")
+    site.db.update_masking(lambda _old: MaskingUpdate({}, [row]))
+    async with site.client() as c:
+        body = (await c.get(URL + "/changes")).json()
+    assert body["changes"][0]["notes"] == ["A note from a newer release of MCParr."]
+
+
+def test_no_note_uses_words_a_newcomer_cannot_read() -> None:
+    text = " ".join(NOTE_MEANINGS.values()).lower()
+    for jargon in ("shared masker", "strict side", "shows nothing", "falls to", "fell to"):
+        assert jargon not in text
+    # A note that is a problem says what to do about it.
+    for code in ("V1", "V5", "V9"):
+        assert "config.yaml" in NOTE_MEANINGS[code]
+    # Only a service that follows these settings is masked whole, so a note must not say more.
+    assert "every kind of value on this page" in NOTE_MEANINGS["V1"]
+    assert "any service" not in NOTE_MEANINGS["V1"]
+    assert "every value" not in NOTE_MEANINGS["V9"]
+    # The startup note covers a save that was cut short as well as a hand edit.
+    assert "middle of a save" in NOTE_MEANINGS["startup"]
 
 
 async def test_the_changes_are_limited(site: Site) -> None:

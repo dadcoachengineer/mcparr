@@ -51,75 +51,78 @@ heading to the next, as the notes of that version's GitHub Release.
   reads `[REDACTED-TRACKER-1]` and a masked person's name `[REDACTED-NAME-1]` over HTTP, with the
   same rules as the other numbered markers.
 - **A service's results and errors follow its masking settings (#333):** `address`, `email` and
-  `user_name` can be shown per service, and `file_path`, `tracker_name` (indexer names,
-  tracker hosts) and `display_name` (Plex, Tautulli and Seerr users) masked, in `config.yaml`
-  under `masking:`. A masked name is hidden in its field and wherever else the same result holds
-  it. A result from a service that shows more than its defaults opens with
-  `Kinds shown: ...`, and Activity has a column for it. With the defaults nothing changes. A
-  credential is never shown, and Activity, the log and the export mask every kind. A path in free
-  text is found by its shape and masked whole, spaces in its names included (an absolute, drive,
-  UNC or home path, a file URL, a quoted or percent-encoded path); an address in a field an app
-  fills from a fixed list (Plex's agent and guid, Tautulli's quality profile, Bazarr's time and
-  score) is now dropped unless addresses are shown.
+  `user_name` can be shown per service, and `file_path`, `tracker_name` (indexer names, tracker
+  hosts) and `display_name` (Plex, Tautulli and Seerr users) masked, in `config.yaml` under
+  `masking:`. A masked name is hidden in its field and wherever else the same result holds it. A
+  result from a service that shows more than its defaults opens with `Kinds shown: ...`, and
+  Activity has a column for it. With the defaults nothing changes. A credential is never shown.
+  Activity, the log and the export always hide credentials, addresses, email addresses and user
+  names, whatever a setting shows (a path in a call's own arguments reads in Activity: the
+  assistant wrote it). A path in free text is found by its shape and masked whole, spaces in its
+  names included (an absolute, drive, UNC or home path, a file URL, a quoted or percent-encoded
+  path); an address in a field an app fills from a fixed list (Plex's agent and guid, Tautulli's
+  quality profile, Bazarr's time and score) is now dropped unless addresses are shown. An entry in
+  `masking` that can't be read masks the kind (or is ignored) and is one line in the application
+  log. An older MCParr refuses a `config.yaml` that has a `masking` section (it does not know the
+  key), so take the section out before going back to an older release.
 - **Masked addresses, host names, emails and user names have numbers over HTTP:** for a service on
   the shared masker, `[REDACTED-IP-1]` in one result and in another is the same address, and
   `[REDACTED-IP-2]` another, so an assistant can tell that two services name one machine without
-  seeing it. The numbers start again when MCParr restarts and are not stored: stdio, the log,
-  Activity and the log export keep `[REDACTED-IP]`. At most 16 values of a kind are numbered in
-  one call. Text from a service that is written like a numbered marker now reads as text
+  seeing it. It can also tell in which order values were first seen, and how many there were. The
+  numbers start again when MCParr restarts and are not stored: stdio, the log, Activity and the
+  log export keep `[REDACTED-IP]`. At most 16 values of a kind are numbered in one call. If the
+  numbering fails, the call answers without numbers and logs one warning. Text from a service
+  that is written like a numbered marker now reads as text
+  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **Settings, Masking page:** choose, per service, which kinds of value its results show (a change
-  applies at Save, with no password), see in the row before saving that a setting shows more than its
-  default, and read the log of changes. It lists what `config.yaml` holds that it cannot show, and
-  keeps entries for services and kinds this release does not know
+  applies at Save, with no password). A setting that shows more than its default says so in its
+  row, before and after saving. The page also shows the log of changes, lists what `config.yaml`
+  holds that it cannot show, and keeps entries for services and kinds this release does not know
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
-- **A log of changes to what each service shows:** each change to a service's `masking` settings is
-  one row (service, kind of value, old and new state, `web` or `file`, and when) in the database
-  and one application-log line. A hand edit, found by the server or a `--stdio` process, is logged
-  once, also when it was made while MCParr was off. A row never holds a value or text from the file,
-  and the table refuses `UPDATE` and `DELETE`. It is kept at most 50,000 rows
-  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
-- **`masking` in `config.yaml` is read, and does nothing yet:** the file may hold, per service, which
-  kinds of value its results show (`address`, `email`, `user_name`, `irc_nick`, `file_path`,
-  `tracker_name`, `display_name`; never a credential). An entry that can't be read masks the kind,
-  or is ignored, and is one line in the application log. The masker will use it in a later
-  release ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)). An older MCParr refuses
-  a `config.yaml` that has a `masking` section (it does not know the key), so take the section out
-  before going back to an older release.
-- **Plex and Tautulli say which streams are live TV:** `plex_sessions` and `tautulli_activity` give
-  each stream a `live` (null if the app does not say, never false by default), a count of live
-  streams beside the count of all, and, for Tautulli, the channel's name and call sign as outside
-  text. A live stream has no progress. `tautulli_history` marks live plays and no longer shows one
-  as 100% watched
+- **A log of changes to what each service shows:** each change to a service's `masking` settings
+  is one row (service, kind of value, old and new state, `web` or `file`, and when) in the
+  database and one application-log line. A hand edit, found by the server or a `--stdio` process,
+  is logged once, also when it was made while MCParr was off. A row never holds a value or text
+  from the file, and the table refuses `UPDATE` and `DELETE`. It holds at most 50,000 rows: past
+  that, the oldest rows are deleted as the newest are added, so the newest change is always
+  recorded ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
+- **Plex and Tautulli say which streams are live TV:** `plex_sessions` and `tautulli_activity`
+  give each stream a `live`, a count of live streams beside the count of all, and, for Tautulli,
+  the channel's name and call sign as outside text. When Plex does not say, `live` is null in
+  `plex_sessions`, and false in Tautulli's tools, as Tautulli writes 0 for that too. A live stream
+  has no progress. `tautulli_history` marks live plays and no longer shows one as 100% watched
   ([#373](https://github.com/dadcoachengineer/mcparr/issues/373)).
-- **Four rare forms of a credential are masked:** a password named in a sentence
-  (`the password is Tr0ub4dor&3xyz`), an AWS access key ID (`AKIA` and the other documented
-  prefixes, then 16 capitals or digits, as a word of its own), a login whose `@` is written
-  `%2540`, and a qBittorrent cookie that a next parameter follows
-  (`QBT_SID_8080=abc123def&user=x`) showed their value. Now each is `[REDACTED]` or
-  `[REDACTED-EMAIL]`, in the same last step.
-  - The word after `password`, `passphrase`, `passcode` or `pwd` and `is`, `was`, `are`,
-    `will be`, `set to`, `changed to` or `reset to` is masked when it has 8 to 128 characters, at
-    least three of lower case, upper case, digit and other, and a word with a letter and a digit
-    or a symbol that is not last. "Password is required", file names, release names, paths,
-    URLs and addresses are as before. English only: other languages have their own words and
-    word order. A technical token of that shape (`Argon2id`, `PostgreSQL16`) after one of
-    those verbs is hidden too.
-  - A capital word of 20 characters with an AWS prefix is masked, whatever it is.
-  - A `[REDACTED]` inside a password's word counts as one character, so the rest of it goes too. A
-    login with `%2540` is also masked where autobrr's error text made its host a marker.
+- **Four rare forms of a credential are masked:** a password named in a sentence (`the password is
+  Tr0ub4dor&3xyz`), an AWS access key ID (`AKIA` and the other documented prefixes, then 16
+  capitals or digits, as a word of its own), a login whose `@` is written `%2540`, and a
+  qBittorrent cookie with an `&` after it (`QBT_SID_8080=abc123def&user=x`) showed their value.
+  Now each is `[REDACTED]` or `[REDACTED-EMAIL]`, in the same last step.
+  - The word after `password`, `passphrase`, `passcode` or `pwd` and `is`, `was`, `are`, `will
+    be`, `set to`, `reset to`, `changed to` or `updated to` (also `has been changed to`) is masked
+    when it has 8 to 128 characters, at least three of lower case, upper case, digit and other,
+    and a word with a letter and a digit or a symbol that is not last. "Password is required",
+    file names, release names, paths, URLs and addresses are as before. English only: other
+    languages have their own words and word order. A technical token of that shape (`Argon2id`,
+    `PostgreSQL16`) after one of those verbs is hidden too.
+  - A `[REDACTED]` inside a password's word counts as one character, and as long as a password has
+    to be. So the rest of the word goes too, if the whole then has the three kinds.
+  - A capital word of 20 characters with an AWS prefix is masked, whatever it is, and so is an
+    address with `%2540` after a colon (`mailto:support%2540example.com`). With the cookie goes
+    all that is glued to it, to a space, a comma or a semicolon. A login with `%2540` is also
+    masked where another pass made its host a marker.
   ([#366](https://github.com/dadcoachengineer/mcparr/issues/366)).
-- **The end of a key after an IPv6 login is masked:** `user@2001:db8::15%40` and a key of 38 or 40
-  characters (also with `%3A`) showed the last 8 to 10 characters, because the login read the key
-  as an interface zone up to its 32-character limit. Now the zone takes in the rest of the word,
-  unless an address, a port, another login or a parameter follows it. A real zone
-  (`2001:db8::1%eth0`) is as before
+- **The end of a key after an IPv6 login is masked:** `user@2001:db8::15%40` and a key (also with
+  `%3A`) showed the end of the key, because the login read it as an interface zone up to its
+  32-character limit, or to the first `/` or `+` of a Base64 key. Now the login takes in the whole
+  word, with a port or a name glued to the key, unless that would show something that was hidden.
+  A real zone (`2001:db8::1%eth0`) is as before
   ([#380](https://github.com/dadcoachengineer/mcparr/issues/380)).
 - **Errors, labels and Activity use the shared masker:** the error a tool returns, the tool,
   instance and client names Activity records, and a call's arguments in Activity are masked by the
-  shared masker. An error keeps its line breaks, and a cut to 64 or 2,000 characters no longer
-  splits a `[REDACTED]`. A held credential written as an HTML reference (`&#45;`) or in another
-  case, which showed before, is masked. The place named in an invalid-arguments
-  message no longer shows the front of a held value. An error that is hidden whole keeps the tool's name
+  shared masker. A cut to 64 or 2,000 characters no longer splits a `[REDACTED]`. A held
+  credential written as an HTML reference (`&#45;`) or in another case, which showed before, is
+  masked. The place named in an invalid-arguments message no longer shows the front of a held
+  value. An error that is hidden whole keeps the tool's name
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **MCParr's own log uses the shared masker:** the console, the database rows that the Log page
   and the export read, and records written before the settings are read. A held value a log
@@ -158,20 +161,20 @@ heading to the next, as the notes of that version's GitHub Release.
   A value held only as a user name is matched as before. A cut to length no longer leaves half a
   marker. The titles `seerr_requests` takes from Sonarr and Radarr are masked under their names
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
-- **A held word beside a secret no longer shows the secret's end:** with `plex` held as a
-  password, `plex=password=ab&cd` gave `[REDACTED]=[REDACTED]&cd`, as the marker had hidden the
-  name that the last step looks for. The shared masker looks for the end of such a secret before
-  it hides anything, and hides it with the held values
+- **A held word beside a secret no longer shows a part of the secret:** with `plex` held as a
+  password, `plex=password=ab&cd` gave `[REDACTED]=[REDACTED]&cd`, and `X-Plex-Token: a#b` showed
+  `#b`, as the marker for `plex` had hidden or split the secret's name. The shared masker reads
+  the text with nothing hidden as well, and hides every secret that it finds there
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **Sonarr, Radarr, Prowlarr, Bazarr and Recyclarr use the shared masker:** the text they return
-  (release names, queue, health and subtitle messages, indexer and instance names, log records)
-  is masked as before, with two more things hidden: a held key written as a percent escape, a
-  JSON escape or an HTML reference, and a held password of 4 to 7 characters inside a longer word
-  or in another case. A header written with no space after its colon (`X-Plex-Token:abc`) isn't
-  given one any more where a held password is a word of its name. A cut to length no longer
-  leaves half a marker. The titles that `seerr_requests` takes from Sonarr and Radarr change in
-  the same way. In 1,156 lines of realistic text, nothing held changed 6 lines (the cut), and
-  with keys held 82
+  (release names, queue, health and subtitle messages, indexer and instance names, log records) is
+  masked as before, with two more things hidden: a held key written as a percent escape, a JSON
+  escape or an HTML reference, and a held value in another case, or, at 4 to 7 characters, inside
+  a longer word. A header written with no space after its colon (`X-Plex-Token:abc`) isn't given
+  one any more where a held password is a word of its name. A cut to length no longer leaves half
+  a marker. The titles that `seerr_requests` takes from Sonarr and Radarr change in the same way.
+  In 1,156 cases made of 220 realistic texts, nothing held changed 6 (the cut), and with keys held
+  82
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **Nginx Proxy Manager, read-only:** four tools, `npm_status`, `npm_proxy_hosts` (with a search
   by domain name), `npm_certificates` (soonest to expire first, with days left) and
