@@ -30,7 +30,9 @@ lines, error bodies). It replaces, in this order:
    left intact);
 9. long hexadecimal runs (32 or more) and random-looking token runs (20 or more letters and
    digits, mixing upper case, lower case and digits, changing class on at least a third of the
-   characters, so a release name such as ``Spider-Man-No-Way-Home-2021-1080p`` is left intact).
+   characters, so a release name such as ``Spider-Man-No-Way-Home-2021-1080p`` is left intact; and
+   the codec and group at its end, ``x265-Group``, where the group is under 20 characters: see
+   :mod:`mcparr.safety.release_tail`).
 10. a value after a marker and an ``=`` (``[REDACTED] = x``), which a scheme word that took a
     key's name as its value leaves behind.
 
@@ -85,6 +87,7 @@ from mcparr.safety.fence import (
     strip_invisible_map,
 )
 from mcparr.safety.rare_forms import replaced as _replaced
+from mcparr.safety.release_tail import Tails
 
 REDACTED: Final = "[REDACTED]"
 REDACTED_URL: Final = "[REDACTED-URL]"
@@ -659,23 +662,43 @@ def _looks_random(run: str) -> bool:
     return changes * 3 >= len(run)
 
 
-def _token_like(match: re.Match[str]) -> str:
+def _token_pass(text: str) -> str:
+    """The token pass over ``text``: a run that looks random is hidden, but for the tail of a
+    release name (#383)."""
+    tails = Tails(text, is_credential_name)
+    return _TOKEN_LIKE.sub(lambda match: _token_like(match, tails), text)
+
+
+def _token_pass_marked(text: str) -> str:
+    tails = Tails(text, is_credential_name)
+    return _TOKEN_LIKE.sub(lambda match: _token_like_marked(match, tails), text)
+
+
+def _tail_of(match: re.Match[str], tails: Tails) -> bool:
+    """Whether a run that looks random is the tail of a release name (see ``release_tail``), asked
+    of no run that the pass would show."""
+    return tails.is_tail(match.start(), match.end())
+
+
+def _token_like(match: re.Match[str], tails: Tails | None = None) -> str:
     # A held value's mark is letters, which would make a run look less random than the text it
     # stands in for: the run is judged without the marks, and each part beside a mark on its own,
     # each of them without a "-" or "_" at its ends (what joined a part to the value).
     run = match.group(0)
     if HELD_MARK not in run:
-        return REDACTED if _looks_random(run) else run
+        if not _looks_random(run):
+            return run
+        return run if tails is not None and _tail_of(match, tails) else REDACTED
     parts = [run.replace(HELD_MARK, ""), *run.split(HELD_MARK)]
     return REDACTED if any(_looks_random(part.strip("_-")) for part in parts) else run
 
 
-def _token_like_marked(match: re.Match[str]) -> str:
+def _token_like_marked(match: re.Match[str], tails: Tails | None = None) -> str:
     # As _token_like, and a part beside a mark holding a long hex run is taken as random too, so
     # the whole run is masked, not just the hex beside the mark (#212).
     run = match.group(0)
     if HELD_MARK not in run:
-        return REDACTED if _looks_random(run) else run
+        return _token_like(match, tails)
     parts = [run.replace(HELD_MARK, ""), *run.split(HELD_MARK)]
     random = any(_looks_random(p.strip("_-")) or _HEX_RUN.search(p) for p in parts[1:])
     return REDACTED if random or _looks_random(parts[0].strip("_-")) else run
@@ -2047,7 +2070,7 @@ def _redact_marked(text: str, *, keep_marks: bool) -> str:
     text = _IPV6.sub(_ipv6, text)
     text = _IPV4.sub(_ipv4, text)
     text = _LONG_HEX.sub(REDACTED, text)
-    text = _TOKEN_LIKE.sub(_token_like_marked, text)
+    text = _token_pass_marked(text)
     text = _IPV6_AT_MARK.sub(_ipv6_at_mark, text)
     if keep_marks:
         return _close_nested(text, mask=False)
@@ -2113,7 +2136,7 @@ _TAIL: Final[tuple[_Pass, ...]] = (
     _sub(_IPV6, _ipv6),
     _sub(_IPV4, _ipv4),
     _sub(_LONG_HEX, REDACTED),
-    _sub(_TOKEN_LIKE, _token_like),
+    _token_pass,
 )
 # Each pair also with the words without which its two passes give the same text, found in the
 # text folded as an IGNORECASE pattern reads it (see _folded): passes only ever take text out and
