@@ -70,6 +70,7 @@ from mcparr.safety.redact import (
     held_bounded,
     held_values,
     holds_held,
+    last_step,
     mark_room,
     marked,
     redact,
@@ -306,24 +307,26 @@ def _error_bounded(
     # which masks more, but a run can carry a key or a value past the limit of a pattern that
     # masked it then, and a short held value glued in one was hidden by a pass the run no longer
     # meets: where this error shows a word more often than that one (see shows_more), or any form
-    # of a held or network value that one did not, it is not given (#212). The choice is made as
-    # it was before the redactor's last step, which comes after it: the errors are compared
-    # without it, and the one chosen is then made with it (#379).
+    # of a held or network value that one did not, it is not given (#212). Every pick is made
+    # with no last step, as on main, and the answer picked has it over it (#379).
     values = [*held_values(), *secrets]
     with unstepped():
-        found = _error_read_whole(field, value, secrets, overlapping)
         exact = _error_as_before(field, value, secrets)
-        keep = not _looser(found, exact, field, values)
-    if keep:
+        looser = _looser(
+            _error_read_whole(field, value, secrets, overlapping), exact, field, values
+        )
+        # Then f2c9936's passes with a secret that overlaps a held value masked with it (#134), as
+        # long as that hides all f2c9936's own error did; else the whole error is masked.
+        masked = looser and bool(overlapping)
+        if masked:
+            masked = _looser(
+                _error_as_before(field, value, secrets, overlapping), exact, field, values
+            )
+    if not looser:
         return _error_read_whole(field, value, secrets, overlapping)
-    # Then f2c9936's passes with a secret that overlaps a held value masked with it (#134), as
-    # long as that hides all f2c9936's own error did; else the whole error is masked.
-    if not overlapping:
-        return exact
-    before = _error_as_before(field, value, secrets, overlapping)
-    if not _looser(before, exact, field, values):
-        return before
-    return fence(KIND, field, REDACTED, max_length=MESSAGE_LENGTH)
+    if masked:
+        return fence(KIND, field, REDACTED, max_length=MESSAGE_LENGTH)
+    return _error_as_before(field, value, secrets, overlapping)
 
 
 def _looser(error: str | None, bound: str | None, field: str, values: list[str]) -> bool:
@@ -376,7 +379,10 @@ def _error_as_before(
     # As message() would, with f2c9936's redactor.
     if text == "":
         return None
-    return fence(KIND, field, redact_as_before(one_line(text)), max_length=MESSAGE_LENGTH)
+    # The last step over this answer, as over the redactor's (#379).
+    return fence(
+        KIND, field, last_step(redact_as_before(one_line(text))), max_length=MESSAGE_LENGTH
+    )
 
 
 def _shown(error: str | None, values: Iterable[str]) -> set[str]:

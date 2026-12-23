@@ -1,11 +1,13 @@
 """The last step, through the kinds and the service (#379).
 
-Some kinds and the service choose between two outputs (an output and the bound that f2c9936's
-forms give, a fallback): each choice is made as it was before the last step, and the output
-chosen is made with it (``redact.unstepped``). So what a function gives with the step shows no
-character that it gives without, with nothing held and with values held, glued to a login or to
-an ``&``. ``oracle_kinds`` runs the functions; the committed test sets the step off to give what
-main gives, and a run of 52,000 texts for each kind against main itself found 0.
+The redactor and the shared masker give the answer of the passes, every pick among their outputs
+made as on main, and then put the last step over it. A kind or the service that picks between two
+outputs of its own (:func:`~mcparr.safety.redact.bounded`, autobrr's errors) makes the pick with
+no step and then makes the answer picked with it. So what a function gives shows no character
+that it gives with the step off, which is what main gives. ``oracle_kinds`` runs the functions
+on texts that main masks whole (a pick that falls back) and on others, with values held that only
+a fix since f2c9936 finds in some form. The tests here are a small part of a run against main
+itself, which is in the pull request.
 
 All values are fake; addresses are documentation ones.
 """
@@ -13,6 +15,7 @@ All values are fake; addresses are documentation ones.
 from __future__ import annotations
 
 import re
+from contextlib import nullcontext
 
 import pytest
 
@@ -65,11 +68,11 @@ def test_the_choice_is_made_with_the_step_off_and_the_output_chosen_has_it() -> 
 
 
 @pytest.mark.parametrize("held", [False, True])
-def test_no_function_of_a_kind_or_the_service_shows_what_it_hides_without_the_step(
+def test_no_function_shows_what_it_hides_without_the_step_on_random_texts(
     held: bool,
 ) -> None:
     shows: list[str] = []
-    for value in oracle_kinds.texts(1, 300):
+    for value in oracle_kinds.texts(1, 60):
         now = _outputs(value, held=held, step=True)
         main = _outputs(value, held=held, step=False)
         shows += [
@@ -80,3 +83,105 @@ def test_no_function_of_a_kind_or_the_service_shows_what_it_hides_without_the_st
             and not _is_part_of(_MARKER.sub("", output), _MARKER.sub("", main[name]))
         ]
     assert not shows, "\n".join(shows[:10])
+
+
+_WHOLE = {
+    "redact": "[REDACTED]",
+    "common.text": "<<untrusted:s.f>>[REDACTED]<</>>",
+    "autobrr.errors": '["<<untrusted:autobrr.error>>[REDACTED]<</>>"]',
+    "service.error": "[REDACTED]",
+    # What the redactor gives for text that a kind rewrites after the held values are marked in it.
+    "redact.scrubbed": "[REDACTED]",
+    "redact.trimmed": "[REDACTED]",
+}
+
+
+def test_a_text_that_main_masks_whole_is_masked_whole() -> None:
+    """The text in the report of the second review of #379, and others like it."""
+    first = "key=&64042zHunter2Hunter2%2521 zt4rw&knwP sid_1: Qz5voyjz&page=2"
+    values = [first, *oracle_kinds.whole_masked(7, 12)]
+    whole = {name: 0 for name in _WHOLE}
+    for value in values:
+        now = _outputs(value, held=True, step=True)
+        main = _outputs(value, held=True, step=False)
+        for name, mask in _WHOLE.items():
+            whole[name] += main[name] == mask
+            assert now[name] == main[name], (
+                f"{name} {value!r}: main {main[name]!r}, now {now[name]!r}"
+            )
+    assert whole == {name: len(values) for name in _WHOLE}
+
+
+def test_a_text_that_the_masker_masks_whole_is_masked_whole() -> None:
+    values = oracle_kinds.whole_masked(8, 12, "masker")
+    for value in values:
+        now = _outputs(value, held=True, step=True)["masker"]
+        main = _outputs(value, held=True, step=False)["masker"]
+        assert main == "None"
+        assert now == "None", f"{value!r}: now {now!r}"
+
+
+def test_a_password_before_the_marker_for_a_host_is_masked_in_an_autobrr_error() -> None:
+    assert autobrr._errors("error", ["user:hunter2x!@db.example.com"]) == [
+        "<<untrusted:autobrr.error>>user:[REDACTED-EMAIL]<</>>"
+    ]
+
+
+def test_no_pass_reads_a_text_that_an_earlier_one_has_put_the_step_over(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A function that redacts its own redacted text (autobrr's error, a kind's line, the
+    service's label) must not give a second pass an answer with the step over it: the step comes
+    last. Within each function, no text a pass is given holds an answer the step changed."""
+    events: list[tuple[str, str]] = []
+    step = redactor._last_step
+    outputs = redactor._outputs
+
+    def spy_step(text: str) -> str:
+        answer = step(text)
+        if answer != text and redactor._LAST_STEP.get():
+            events.append(("step", answer))
+        return answer
+
+    def spy_outputs(text: str, **options: object) -> object:
+        events.append(("pass", text))
+        return outputs(text, **options)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(redactor, "_last_step", spy_step)
+    monkeypatch.setattr(redactor, "_outputs", spy_outputs)
+    steps = 0
+    for value in oracle_kinds.texts(3, 30):
+        for held in (True, False):
+            secrets = HeldSecrets(oracle_kinds.HELD, user_names=["jsmith"]) if held else None
+            for call in oracle_kinds.functions(value, secrets).values():
+                events.clear()
+                with holding(secrets) if secrets is not None else nullcontext():
+                    call()
+                steps += sum(kind == "step" for kind, _ in events)
+                for at, (kind, text) in enumerate(events):
+                    if kind != "pass":
+                        continue
+                    answers = [t for k, t in events[:at] if k == "step" and len(t) > 8]
+                    assert not [a for a in answers if a in text], text
+    assert steps > 20
+
+
+@pytest.mark.parametrize(
+    ("value", "now"),
+    [
+        (
+            "Z9svc::78a0Ca3.3F09[REDACTED]O@irc.example.net;",
+            "<<untrusted:autobrr.error>>Z9svc::[REDACTED-EMAIL];<</>>",
+        ),
+        (
+            "1hyNL[REDACTED]$:9f2A4[REDACTED]E46428@192.0.2.28:0!:&3nÜnïcode9Eywp",
+            "<<untrusted:autobrr.error>>1hyNL[REDACTED]$:[REDACTED-EMAIL]:0!:&amp;3nÜnïcode9Eywp"
+            "<</>>",
+        ),
+    ],
+)
+def test_the_older_error_autobrr_gives_where_the_new_one_shows_more_has_the_step_too(
+    value: str, now: str
+) -> None:
+    # The older error is the answer here, and the step is over it as over the other.
+    assert autobrr._errors("error", [value]) == [now]

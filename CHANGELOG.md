@@ -10,23 +10,27 @@ heading to the next, as the notes of that version's GitHub Release.
   `user:hunter2x@localhost` and `app:hunter2x@postgres:5432` (how Docker names a service) showed
   it whole, and `password=a&b` and `?token=fake&pass0000&page=2` showed what follows the `&`.
   Now each is `[REDACTED]` or `[REDACTED-EMAIL]`: the name before the colon and a port stay.
-  This is one last step over the output of the passes that ran before it. It only replaces text
-  by a marker, or widens a marker, so it shows no character that those passes hide.
+  This is one last step over the answer of the passes that ran before it, every pick among their
+  outputs included. It only replaces text by a marker, or widens a marker, so it shows no
+  character that those passes hide, and a text that they mask whole is still masked whole.
   - A secret's value ends only where a next parameter starts (a name and `=`, as in `&page=2`),
     at an HTML reference such as `&amp;`, or at the marks that ended it before. A harmless ending
     with no `=` (`&flag`) is hidden with the value. A password that holds `&`, letters and `=`
     in a row (`a&b=c`) can't be told from a next parameter, and is masked as far as the `&`.
   - A password may hold any mark except white space, quotes, a backtick, `@` and these:
     `: , ; & = | < > ( ) [ ] { }`. It does not start with `/` or `\`, or with hex digits and
-    dots and then `/`. A package URL (`pkg:npm/foo@1.0.0`), an image reference
+    dots and then `/`, or after a line number (`main.py:42:TODO/bob@example.com` keeps
+    `TODO/`). A package URL (`pkg:npm/foo@1.0.0`), an image reference
     (`@sha256:0123`) and `word:word@word` with no port read as before. The host is a name with a
     dot, an IPv4 or IPv6 address, `localhost`, or one word with a letter in it and a port of 1
     to 5 digits (`user:hunter2x@nas`, with no port, still shows).
   - A `[REDACTED]` or `[REDACTED-EMAIL]` that stands in the input is read as one the passes
     wrote, so a login or a value before it may be hidden with it.
-  - Cost, measured on 256 KB, as the time with the step over the time without it: 1.01 for plain
-    text, 1.06 to 1.12 for mixed log lines, 1.17 to 1.22 for text dense with `&` and `@` (many
-    runs, the machine idle and loaded), and linear in the length.
+  - Cost, measured on 256 KB, as the time with the step over the time without it: 1.00 for plain
+    text, 1.15 for mixed log lines, 1.25 to 1.27 for text dense with `&` and `@`, and linear in
+    the length. A call that holds values with forms newer than f2c9936's runs its answer once
+    more where the step changes it: 1.2 to 1.4 times the time on main, for
+    1,500 texts with 5 held values.
   ([#357](https://github.com/dadcoachengineer/mcparr/issues/357),
   [#364](https://github.com/dadcoachengineer/mcparr/issues/364)).
 - **A session cookie or a bearer token in an error no longer hides the whole text:** in an Uptime

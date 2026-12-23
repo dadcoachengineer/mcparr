@@ -1439,11 +1439,11 @@ def _bounded(held: HeldSecrets, marked: str, before: str, noted: set[str]) -> st
     names ``noted`` in marking it are let go, as none is shown (#134, #300)."""
     if marked != before:
         with holding(held.as_before):
-            bound = redact(before)
+            bound = _redact_main(before)
         # Read only to compare: what it notes is noted when the text given is redacted, as far
         # as the caller shows it (a Tdarr line's folders are dropped first) (#331).
         with _noting(held):
-            shown = redact(marked)
+            shown = _redact_main(marked)
         if shows_other(shown, bound):
             return HELD_MARK
     held._noted(noted)
@@ -1499,19 +1499,32 @@ def bounded[T](
     each step runs without a bound of its own."""
     if not held.added or _BOUND.get() is not None:
         return make(held)
-    saw = [False]
-    token = _BOUND.set(saw)
+    # The pick is made as on main, with no last step anywhere in it; if the step would change
+    # the answer picked, ``make`` runs once more with it, so the step is the last operation on it
+    # (#379).
+    stepping = _LAST_STEP.get()
+    saw, note = [False], [False]
+    tokens = _BOUND.set(saw), _STEP_NOTE.set(note)
     try:
-        with _noting(held) as noted:
+        with unstepped(), _noting(held) as noted:
             made = make(held)
     finally:
-        _BOUND.reset(token)
+        _STEP_NOTE.reset(tokens[1])
+        _BOUND.reset(tokens[0])
     if saw[0]:
-        bound = (before or make)(held.as_before)
+        with unstepped():
+            bound = (before or make)(held.as_before)
         if (shows or _shows_text)(made, bound):
             return fallback
     held._noted(noted)
-    return made
+    if not stepping or not note[0]:
+        return made
+    token = _BOUND.set([False])
+    try:
+        with _noting(held):
+            return make(held)
+    finally:
+        _BOUND.reset(token)
 
 
 def held_bounded[T](
@@ -1555,7 +1568,17 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     """Return ``text`` with every secret-shaped value, and every held one, replaced by a marker.
     With ``keep_marks``, a held value keeps its mark (see HELD_MARK), for a kind's own pattern to
     read after this; the text must then pass :func:`redact` again, which turns it into the
-    marker."""
+    marker. The answer is what the passes give, every pick among their outputs made, and then the
+    last step (see :func:`last_step`) over it, so it shows no character that the answer without
+    the step hides; a text kept for another pass has no step."""
+    answer = _redact_main(text, max_length=max_length, keep_marks=keep_marks)
+    return answer if keep_marks else last_step(answer)
+
+
+def _redact_main(
+    text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool = False
+) -> str:
+    """:func:`redact` without the last step: what main gives, to the pick among its outputs."""
     # f2c9936 held fewer forms of a value. A mark where one held since stands can keep a pass
     # from masking the text beside it, where the form was left and that text masked: where this
     # output shows more than the same passes give with those forms alone, which show no more than
@@ -1580,26 +1603,6 @@ def _redacted(text: str, *, max_length: int, keep_marks: bool) -> str:
 
 
 def _outputs(text: str, *, max_length: int, keep_marks: bool) -> tuple[str, tuple[str, ...], bool]:
-    """:func:`_outputs_before_step`, each output with the last step (see :func:`_last_step`), once
-    the held values are markers: not for ``keep_marks``, which is given to a kind to read and
-    then comes here again. Where it gives an older output (``weaker``), the outputs without the
-    step follow the others."""
-    given, outputs, weaker = _outputs_before_step(
-        text, max_length=max_length, keep_marks=keep_marks
-    )
-    if keep_marks or not _LAST_STEP.get():
-        return given, outputs, weaker
-    stepped = tuple(dict.fromkeys(_last_step(each) for each in outputs))
-    if weaker:
-        # The masker lays every output over the text and hides what any of them hides: with the
-        # outputs the step has not touched too, it hides what it hid before the step.
-        stepped = tuple(dict.fromkeys((*stepped, *outputs)))
-    return stepped[0], stepped, weaker
-
-
-def _outputs_before_step(
-    text: str, *, max_length: int, keep_marks: bool
-) -> tuple[str, tuple[str, ...], bool]:
     """What :func:`redact` gives for ``text``, every output the passes gave on the way, and
     whether it gives an older pass set's output where a fix since masks more (#333). The outputs
     are the one given first, then each other that differs, which can hide what it does not."""
@@ -1647,9 +1650,16 @@ _NAME_REACH: Final = 140  # more than a name of 64 characters and its suffix can
 # A password is what is between the ``:`` of a login and the marker for the address that followed
 # it, which masked the part of it an address's local part may hold (``user:hunter2x![...]``) (#357).
 _LOGIN_CHAR: Final = r"[^\s\"'`@:,;&=|<>()\[\]{}]"
-# Where a login's password starts, kept as it is: after the ``:`` (not of a package URL, and not
-# a path or an address and a path), or after the marker for an address that its name ended in.
-_LOGIN_START: Final = r"((?<!pkg):(?![/\\]|[0-9A-Fa-f.]{1,16}/)|\[REDACTED-IP\](?![/\\]))"
+# A ``:`` that follows a line number (``main.py:42:``, ``main.py:42:7:``): no password starts there.
+_AFTER_LINE: Final = (
+    r"(?<!:[0-9])(?<!:[0-9]{2})(?<!:[0-9]{3})(?<!:[0-9]{4})(?<!:[0-9]{5})(?<!:[0-9]{6})"
+)
+# Where a login's password starts, kept as it is: after the ``:`` (not of a package URL or a line
+# number, and not a path or an address and a path), or after the marker for an address that its
+# name ended in.
+_LOGIN_START: Final = (
+    rf"((?<!pkg){_AFTER_LINE}:(?![/\\]|[0-9A-Fa-f.]{{1,16}}/)|\[REDACTED-IP\](?![/\\]))"
+)
 _BEFORE_ADDRESS: Final = re.compile(
     rf"{_LOGIN_START}(?:{_LOGIN_CHAR}|{_MARK}){{0,256}}\[REDACTED-EMAIL\]"
 )
@@ -1675,23 +1685,45 @@ _BEFORE_HOST: Final = re.compile(
 # held host may be the end of a name (``my-[REDACTED]``).
 _BEFORE_MARKED_HOST: Final = re.compile(
     rf"{_LOGIN_START}(?=[A-Za-z0-9._%+\-]*[^A-Za-z0-9._%+\-\s\"'`@:,;&=|<>()\[\]{{}}])"
-    rf"(?:{_LOGIN_CHAR}|{_MARK}){{1,256}}{_AT}(?:[A-Za-z0-9-]{{1,62}}-)?\[?\[REDACTED(?:-IP)?\]\]?"
+    rf"(?:{_LOGIN_CHAR}|{_MARK}){{1,256}}{_AT}(?:[A-Za-z0-9-]{{1,62}}-)?\[?\[REDACTED(?:-IP|-HOST)?\]\]?"
 )
 _LAST_STEP: Final[ContextVar[bool]] = ContextVar("mcparr_last_step", default=True)
 
 
+# Within :func:`bounded`, where the last step would change an answer given with it off.
+_STEP_NOTE: ContextVar[list[bool] | None] = ContextVar("mcparr_step_note", default=None)
+
+
 @contextmanager
 def unstepped() -> Iterator[None]:
-    """Within this block the outputs are as they were before the last step. A choice between an
-    output and an older output (autobrr's, which is made without the step) is made here, and the
-    output chosen is then made with the step: the step comes after the choice, so no comparison
-    sees a text it has changed (#379). Every other choice compares two outputs that both have the
-    step, and the tests on the kinds show it never picks differently from main."""
+    """Within this block the answers are those of the passes alone, with no last step. Every pick
+    among outputs (a bound, a fallback) is made here, as it is on main, and the step is applied to
+    the answer picked, so it can change no pick (#379)."""
     token = _LAST_STEP.set(False)
     try:
         yield
     finally:
         _LAST_STEP.reset(token)
+
+
+def last_step(text: str) -> str:
+    """``text`` with the last step (see :func:`_last_step`), the final operation on an answer:
+    it only takes shown text into a marker, so nothing main hides is shown by it. Within
+    :func:`unstepped` it gives ``text``, and notes for :func:`bounded` if it would change it."""
+    if _LAST_STEP.get():
+        return _last_step(text)
+    note = _STEP_NOTE.get()
+    if note is not None and not note[0] and _last_step(text) != text:
+        note[0] = True
+    return text
+
+
+def with_last_step(make: Callable[[], str | None]) -> str | None:
+    """``make()`` without the step inside, and the step over its answer: for a function that
+    picks among outputs of its own (the shared masker)."""
+    with unstepped():
+        answer = make()
+    return None if answer is None else last_step(answer)
 
 
 def _is_secret_name_before(text: str, pos: int) -> bool:
