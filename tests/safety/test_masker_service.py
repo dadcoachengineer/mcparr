@@ -260,7 +260,9 @@ _SYMBOLS = "S3cr3t&P@ss/word+=2024!"
     [
         # Main hid the whole for what its cut to 64 characters left, and shows a part of it uncut.
         "jsmith2001:db8::15<S3cr3t%2526P%2540ss%252Fword%252B%253D2024%2521<",
-        f"YWRtaW4=>Unauthorized,fake-pass-1111<jsmith%{base64.b64encode(base64.b64encode(b'fake-pass-1111')).decode()}%admin\t",
+        "YWRtaW4=>Unauthorized,fake-pass-1111<jsmith%"
+        + base64.b64encode(base64.b64encode(b"fake-pass-1111")).decode()
+        + "%admin\t",
     ],
 )
 def test_a_label_main_hid_whole_as_cut_is_hidden_whole(text: str) -> None:
@@ -279,6 +281,26 @@ def test_the_step_shows_nothing_beside_a_value_that_it_hid_in_main_s_answer() ->
     )
     held = service_corpus.wide_held()
     assert not shows_other(_error_text(held, text), main_service.error_text(held, text))
+
+
+@pytest.mark.parametrize(
+    ("place", "now"),
+    [
+        ("ZmFrZeKAi2tleS0yMjIyLVh5Wjc4OQ===", "[REDACTED]"),
+        (
+            "45663?movies<b1Ab9AeA9FBBebdb71C75F8=S3CR3T&P@SS/WORD+=2024!: C97E9FA@",
+            "45663?[REDACTED]<[REDACTED] C97E9FA@",
+        ),
+    ],
+)
+def test_the_place_of_an_error_hides_what_main_hid_as_it_redacted_first(
+    place: str, now: str
+) -> None:
+    # Main made the place's label before it removed the held values: what that hides beyond the
+    # other order (a mark that Base64 or a name leaves) stays hidden.
+    with holding(service_corpus.wide_held()):
+        assert service._for_place(place) == now
+        assert service._for_assistant(place) != now
 
 
 def test_a_client_can_not_write_the_sign_for_a_text_that_goes_whole() -> None:

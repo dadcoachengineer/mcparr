@@ -9,6 +9,9 @@ steps 5 to 7).
    held key written in an escape, or a held short word, that the masker hides), and shows nothing
    that main's answer hid. A branch that moves a kind lists the answers it changes there and
    explains each.
+   The answers that already hid more than main's before any kind moved are also in
+   ``data/kinds_before_move.json``, which no script writes and no move changes: a kind may never
+   show more than it did there.
 3. Every field a kind fences text in is reached by a row.
 4. The lines of autobrr that today's host-name pass, its rule for a nick followed by digits and its
    rule for a short network value hide keep the part that is hidden hidden. These are not held
@@ -43,6 +46,7 @@ KINDS: dict[str, ModuleType] = {
     "autobrr": masking_autobrr,
 }
 SNAPSHOT = {k: json.loads(masking_kinds.snapshot_of(k).read_text("utf-8")) for k in KINDS}
+BEFORE = json.loads((masking_kinds.DATA / "kinds_before_move.json").read_text("utf-8"))
 CHANGES = {k: json.loads(masking_kinds.changes_of(k).read_text("utf-8")) for k in KINDS}
 FENCE = re.compile(r"<<untrusted:[a-z0-9_.]*>>|<</>>")
 SEEDS = ("1", "2")
@@ -111,7 +115,24 @@ def test_each_listed_answer_is_explained_and_shows_nothing_main_hid(kind: str) -
         then = main[change["scenario"]][change["row"]]
         assert then != change["now"]
         for before, after in zip(_texts(then), _texts(change["now"]), strict=True):
+            if change["why"] == masking_autobrr.FILE_NAME_REASON:
+                # Only the listed texts, which the row names exactly, differ from main's.
+                for shown, as_main in masking_autobrr.SHOWN_NAMES[row[2]]:
+                    assert shown in after, (row, shown)
+                    after = after.replace(shown, as_main)
             assert not shows_other(after, before), (row, before, after)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_no_answer_shows_more_than_it_did_before_the_kind_moved(
+    now: dict[str, dict[str, list[Any]]], kind: str
+) -> None:
+    # Main's answer to these rows showed part of a password (#357, #364), so it is no measure here.
+    assert len(BEFORE[kind]) == {"docker": 27, "tdarr": 24, "autobrr": 27}[kind]
+    for old in BEFORE[kind]:
+        answer = now[kind][old["scenario"]][old["row"]]
+        for before, after in zip(_texts(old["answer"]), _texts(answer), strict=True):
+            assert not shows_other(after, before), (old, answer)
 
 
 def test_the_listed_answers_are_counted_by_their_reasons() -> None:
@@ -126,6 +147,7 @@ def test_the_listed_answers_are_counted_by_their_reasons() -> None:
         "a held key in a form main does not read": 8,
         "a host name that holds a network value is masked whole": 3,
         "an address at a network value is masked whole": 18,
+        "a file or release name is not read as a host name": 27,
         masking_kinds.KEY_FORM: 8,
         masking_kinds.SHORT_WORD: 13,
     }
@@ -145,7 +167,7 @@ def test_every_field_a_kind_fences_text_in_is_reached_by_a_row(kind: str) -> Non
 
 
 def test_the_lines_of_autobrr_that_no_value_names_keep_their_hidden_part_hidden() -> None:
-    assert len(masking_autobrr.MUST_STAY_HIDDEN) == 14
+    assert len(masking_autobrr.MUST_STAY_HIDDEN) == 28
     for scenario in masking_kinds.SCENARIOS:
         with holding(masking_kinds.held(scenario)):
             for row, hidden in masking_autobrr.MUST_STAY_HIDDEN:
