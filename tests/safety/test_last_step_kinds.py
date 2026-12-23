@@ -20,9 +20,11 @@ import re
 from contextlib import nullcontext
 
 import pytest
+from autobrr_before import unfenced
+from masking_autobrr import read_errors
 
 from mcparr import service
-from mcparr.kinds import autobrr, common, docker, tdarr
+from mcparr.kinds import common, docker, tdarr
 from mcparr.safety import redact as redactor
 from mcparr.safety.redact import HeldSecrets, holding
 from safety import oracle_kinds
@@ -60,13 +62,13 @@ def _outputs(value: str, *, held: bool, step: bool) -> dict[str, str]:
 def test_an_autobrr_error_is_masked_by_the_step_and_keeps_what_main_masks(
     value: str, now: str
 ) -> None:
-    assert autobrr._errors("error", [value]) == [now]
+    assert read_errors("error", [value]) == [now]
 
 
 def test_the_choice_is_made_with_the_step_off_and_the_output_chosen_has_it() -> None:
     value = "user:hunter2x@localhost sid_1: S3cr3t!tail"
     with holding(HeldSecrets(["S3cr3t"])):
-        held = autobrr._errors("error", [value])
+        held = read_errors("error", [value])
     assert held == ["<<untrusted:autobrr.error>>user:[REDACTED-EMAIL] sid_1: [REDACTED]<</>>"]
 
 
@@ -97,10 +99,10 @@ def test_a_cut_after_the_step_reaches_no_held_value_that_the_answer_does_not_sho
     shows: list[str] = []
     for value in values:
         # autobrr picks among its errors with nothing held too.
-        found = autobrr._unfenced(autobrr._errors("error", [value], ["hunter2x"])[0], "error")
+        found = unfenced(read_errors("error", [value], ["hunter2x"])[0], "error")
         with redactor.unstepped():
-            errors = autobrr._errors("error", [value], ["hunter2x"])
-        answer = autobrr._unfenced(errors[0], "error")
+            errors = read_errors("error", [value], ["hunter2x"])
+        answer = unfenced(errors[0], "error")
         if redactor.shows_other(found, answer):
             shows.append(f"autobrr.errors {value!r}: main {answer!r}, now {found!r}")
         now = _outputs(value, held=True, step=True)
@@ -185,7 +187,7 @@ def test_a_text_that_the_masker_masks_whole_is_masked_whole() -> None:
 
 
 def test_a_password_before_the_marker_for_a_host_is_masked_in_an_autobrr_error() -> None:
-    assert autobrr._errors("error", ["user:hunter2x!@db.example.com"]) == [
+    assert read_errors("error", ["user:hunter2x!@db.example.com"]) == [
         "<<untrusted:autobrr.error>>user:[REDACTED-EMAIL]<</>>"
     ]
 
@@ -247,7 +249,7 @@ def test_the_older_error_autobrr_gives_where_the_new_one_shows_more_has_the_step
     value: str, now: str
 ) -> None:
     # The older error is the answer here, and the step is over it as over the other.
-    assert autobrr._errors("error", [value]) == [now]
+    assert read_errors("error", [value]) == [now]
 
 
 @pytest.mark.parametrize(
@@ -297,7 +299,7 @@ def test_no_answer_goes_over_its_limit(held: list[str]) -> None:
             for limit in (100, 300, 500):
                 fenced = common.text("s", "f", value, max_length=limit)
                 assert len(html.unescape(common.unfenced(fenced))) <= limit + len("…[truncated]")
-            for error in autobrr._errors("error", [value]):
+            for error in read_errors("error", [value]):
                 shown = html.unescape(common.unfenced(error))
                 assert len(shown) <= common.MESSAGE_LENGTH + len("…[truncated]")
             assert len(service._held_label(HeldSecrets(held), value)) <= 64
@@ -371,13 +373,9 @@ def test_every_function_shows_a_part_of_what_it_shows_without_the_step_cuts_incl
     assert differ > 100
 
 
-def test_an_older_error_of_autobrr_that_is_cut_says_so() -> None:
+def test_an_error_of_autobrr_that_is_cut_says_so() -> None:
     value = "Z9svc::78a0Ca3.3F09[REDACTED]O@irc.example.net; " + "word " * 150
-    with redactor.unstepped():
-        exact = autobrr._error_as_before("error", value, [])
-        read = autobrr._error_read_whole("error", value, [])
-        assert autobrr._looser(read, exact, "error", []), "the older error is the one given"
-    (error,) = autobrr._errors("error", [value])
+    (error,) = read_errors("error", [value])
     assert error.startswith("<<untrusted:autobrr.error>>Z9svc::[REDACTED-EMAIL];")
     assert error.endswith("…[truncated]<</>>")
 

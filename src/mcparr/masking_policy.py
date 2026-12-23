@@ -80,9 +80,10 @@ class _Declares(Protocol):
 
 
 # The kinds that pass what they declare to the shared masker (``text(..., declared=...)``): Uptime
-# Kuma, qBittorrent and Nginx Proxy Manager. The kinds that moved to it with ``use_masker`` are in
-# ``kinds.common``. Together they are the one record of which kinds a setting reaches.
-DECLARING: Final = frozenset({"kuma", "qbittorrent", "npm"})
+# Kuma, qBittorrent, Nginx Proxy Manager and autobrr (the values of each IRC network). The kinds
+# that moved to it with ``use_masker`` are in ``kinds.common``. Together they are the one record of
+# which kinds a setting reaches.
+DECLARING: Final = frozenset({"kuma", "qbittorrent", "npm", "autobrr"})
 
 
 def on_masker() -> frozenset[str]:

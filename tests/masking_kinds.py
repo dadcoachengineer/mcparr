@@ -79,10 +79,10 @@ def _texts(part: object) -> list[str]:
     return []
 
 
-def why(row: Row, scenario: str = "none") -> str:
+def why(row: Row, scenario: str = "none", kind: str = "") -> str:
     """The issue that explains a row's difference from main, or ``"unexplained"``: the row holds one
-    of the lines above, or, for a kind that moved, a key in an escape or a held short word in the
-    scenario that holds them."""
+    of the lines above, or a reason of the kind that moved: Docker's and autobrr's own, or, for
+    Tdarr, a key in an escape or a held short word in the scenario that holds them."""
     for part in row:
         if part in SCHEMELESS:
             return "#357"
@@ -90,16 +90,20 @@ def why(row: Row, scenario: str = "none") -> str:
             return "#364"
         if isinstance(part, list) and any(p in SCHEMELESS for p in part):
             return "#357"
+    import masking_autobrr  # autobrr's own reasons (step 7); imported here, as it imports this file
     import masking_docker  # Docker's own reasons (step 6); imported here, as it imports this file
 
-    if own := masking_docker.why(row):
-        return own
+    if kind == "docker":
+        return masking_docker.why(row) or "unexplained"
+    if kind == "autobrr":
+        return masking_autobrr.why(row) or "unexplained"
     texts = [text for part in row for text in _texts(part)]
-    if scenario in ("keys", "short") and any(e in text for text in texts for e in ESCAPES):
-        return KEY_FORM
-    words = (*SHORT, *USER_NAMES)
-    if scenario == "short" and any(w in text.lower() for text in texts for w in words):
-        return SHORT_WORD
+    if kind == "tdarr" and scenario in ("keys", "short"):
+        if any(e in text for text in texts for e in ESCAPES):
+            return KEY_FORM
+        words = (*SHORT, *USER_NAMES)
+        if scenario == "short" and any(w in text.lower() for text in texts for w in words):
+            return SHORT_WORD
     return "unexplained"
 
 
@@ -137,7 +141,7 @@ def cli(kind: str, rows: list[Row], returned: Callable[[list[Row], str], list[An
     if "--changes" in sys.argv:
         main = json.loads(snapshot_of(kind).read_text(encoding="utf-8"))["returned"]
         listed = [
-            {"scenario": s, "row": i, "now": answer, "why": why(rows[i], s)}
+            {"scenario": s, "row": i, "now": answer, "why": why(rows[i], s, kind)}
             for s in SCENARIOS
             for i, (then, answer) in enumerate(zip(main[s], now[s], strict=True))
             if then != answer

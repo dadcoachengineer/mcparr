@@ -48,6 +48,8 @@ FENCE = re.compile(r"<<untrusted:[a-z0-9_.]*>>|<</>>")
 SEEDS = ("1", "2")
 # A field whose text a kind keeps for itself, never fenced: Tdarr's stored file name.
 UNFENCED = {"tdarr": {"file"}}
+# A field whose text a kind keeps for itself, never fenced: Tdarr's stored file name.
+UNFENCED = {"tdarr": {"file"}}
 LINES = ("#357", "#364")
 # What explains an answer of each kind: the two issues, and for the kinds that have moved to the
 # shared masker (#333) their own reasons.
@@ -104,8 +106,8 @@ def test_each_listed_answer_is_explained_and_shows_nothing_main_hid(kind: str) -
     main = SNAPSHOT[kind]["returned"]
     for change in CHANGES[kind]:
         row = SNAPSHOT[kind]["rows"][change["row"]]
-        assert change["why"] in EXPLAINED[kind], row
-        assert masking_kinds.why(row, change["scenario"]) == change["why"], row
+        assert change["why"] != "unexplained", row
+        assert masking_kinds.why(row, change["scenario"], kind) == change["why"], row
         then = main[change["scenario"]][change["row"]]
         assert then != change["now"]
         for before, after in zip(_texts(then), _texts(change["now"]), strict=True):
@@ -117,13 +119,16 @@ def test_the_listed_answers_are_counted_by_their_reasons() -> None:
     assert found == {
         "#357": 15 + 15 + 15,
         "#364": 12 + 9 + 12,
+        # Docker's and autobrr's, which share one reason for a short held word
         "a held form main does not read": 10,
-        "a short held word, in any case and inside a word": 7,
+        "a short held word, in any case and inside a word": 7 + 8,
         "a first line of a stream cut at 8 KiB": 4,
+        "a held key in a form main does not read": 8,
+        "a host name that holds a network value is masked whole": 3,
+        "an address at a network value is masked whole": 18,
         masking_kinds.KEY_FORM: 8,
         masking_kinds.SHORT_WORD: 13,
     }
-    assert {c["why"] for c in CHANGES["autobrr"]} <= set(LINES)
 
 
 @pytest.mark.parametrize("kind", KINDS)

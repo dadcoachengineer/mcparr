@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 from kind_harness import Answer
 
+from mcparr.kinds.autobrr import AUTOBRR
 from mcparr.kinds.base import ServiceKind
 from mcparr.kinds.plex import PLEX
 from mcparr.kinds.prowlarr import PROWLARR
@@ -157,6 +158,52 @@ def _seerr(value: str) -> Mapping[str, Answer]:
     return {"/api/v1/request": {"pageInfo": page, "results": [request]}}
 
 
+def _autobrr_irc(value: str) -> Mapping[str, Answer]:
+    network = {
+        "id": 1,
+        "name": value,
+        "enabled": True,
+        "connected": True,
+        "healthy": True,
+        "nick": value,
+        "connection_errors": [f"{BESIDE}: nick {value.upper()} refused"],
+        "channels": [],
+    }
+    return {"/api/irc": [network]}
+
+
+def _autobrr_filter_item(value: str) -> dict[str, Any]:
+    return {
+        "id": 1,
+        "name": f"{BESIDE} for {value.upper()}",
+        "enabled": True,
+        "priority": 1,
+        "indexers": [{"id": 1, "name": value}],
+    }
+
+
+def _autobrr_filters(value: str) -> Mapping[str, Answer]:
+    return {"/api/filters": [_autobrr_filter_item(value)]}
+
+
+def _autobrr_filter(value: str) -> Mapping[str, Answer]:
+    return {"/api/filters/1": _autobrr_filter_item(value)}
+
+
+def _autobrr_releases(value: str) -> Mapping[str, Answer]:
+    release = {
+        "id": 1,
+        "name": f"Show.S01.{value.upper()}-GRP {BESIDE}",
+        "indexer": {"id": 1, "name": value},
+        "filter": BESIDE,
+        "filter_status": "FILTER_APPROVED",
+        "protocol": "torrent",
+        "size": 1,
+        "action_status": [],
+    }
+    return {"/api/release": {"count": 1, "data": [release]}}
+
+
 TRACKER = ValueKind.TRACKER_NAME
 DISPLAY = ValueKind.DISPLAY_NAME
 INDEXER = "NimbusIndex"
@@ -178,6 +225,10 @@ CASES: tuple[NameCase, ...] = (
     NameCase(
         QBITTORRENT, TRACKER, "qbittorrent_torrents", "tracker.nimbus.example.org", _qbittorrent
     ),
+    NameCase(AUTOBRR, TRACKER, "autobrr_filters", INDEXER, _autobrr_filters, beside="plainword"),
+    NameCase(AUTOBRR, TRACKER, "autobrr_filters", INDEXER, _autobrr_filter, arguments={"id": 1}),
+    NameCase(AUTOBRR, TRACKER, "autobrr_releases", INDEXER, _autobrr_releases),
+    NameCase(AUTOBRR, ValueKind.IRC_NICK, "autobrr_irc", "NimbusNick", _autobrr_irc),
     NameCase(PLEX, DISPLAY, "plex_sessions", VIEWER, _plex),
     NameCase(TAUTULLI, DISPLAY, "tautulli_activity", VIEWER, _tautulli),
     NameCase(TAUTULLI, DISPLAY, "tautulli_history", VIEWER, _tautulli_history),

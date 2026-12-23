@@ -5,6 +5,18 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **autobrr masks on the shared masker (#333, #311, #336):** the values of an IRC network (server,
+  nick, NickServ account, proxy, passwords, invite words) are declared to it. A network of 1,000
+  values and an error of 1 MB took 12 s to read and takes under 0.8 s (measured on one machine),
+  and the answer no longer depends on the order the values come in: for equal-length values that
+  overlap it depended on Python's hash seed. The settings for `irc_nick`, `user_name`, `address`
+  (host names in an error too) and `tracker_name` now reach autobrr. Checked on 450,000 generated
+  networks and errors (772,317 answers) against the code before, with values of one to five
+  characters that overlap: the new answers are the same under three hash seeds and hide the same or
+  more, but for 236 answers. In 198 a value is written as an escape (`\u006e`, `&#110;`, `%21`) and
+  the host name after it (`.example.net`) is shown, as it is where the value is written plainly. In
+  36 a one-character value or a digit stands beside a marker, a character the old answer showed
+  too. In 2 the old answer masked the whole error and the new one masks what it holds.
 - **Tdarr masks its text with the shared masker:** report lines, error lines, file and node names,
   and the names Tdarr stores are masked as one text before they are cut, folders are dropped or
   lines are counted, so no cut can leave part of a held value. A held key written as a percent

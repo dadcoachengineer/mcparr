@@ -15,8 +15,8 @@ import re
 from pathlib import Path
 
 import pytest
+from masking_autobrr import read_errors
 
-from mcparr.kinds import autobrr
 from mcparr.safety import redact as redact_module
 from mcparr.safety.redact import HELD_MARK, redact, redact_as_before
 
@@ -64,13 +64,13 @@ def test_an_output_a_fix_changed_shows_no_more_than_before(text: str, now: str) 
     assert all(char in rest for char in shown.sub("", now))
 
 
-# autobrr's own step for an address's local part masks a little more in any error (see
-# test_kind_autobrr); these errors hold no run that it now reads further.
+# These errors hold no value of the network and no run the kind's own passes read further, so
+# they are as f2c9936 gave them but for a host name beside a marker, which is masked whole now.
 @pytest.mark.parametrize(("text", "secrets", "expected"), _CASES["autobrr"])
 def test_an_autobrr_error_with_no_mark_or_local_part_run_is_redacted_as_before(
     text: str, secrets: list[str], expected: list[str]
 ) -> None:
-    assert autobrr._errors("network.error", [text], secrets) == expected
+    assert read_errors("network.error", [text], secrets) == expected
 
 
 def _in_turn(text: str, *, keep_marks: bool, fixed: bool) -> str:

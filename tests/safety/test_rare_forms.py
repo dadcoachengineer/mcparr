@@ -11,8 +11,8 @@ import time
 from pathlib import Path
 
 import pytest
+from masking_autobrr import read_errors
 
-from mcparr.kinds import autobrr
 from mcparr.kinds.common import message, text, unfenced
 from mcparr.safety import rare_forms
 from mcparr.safety import redact as redactor
@@ -211,12 +211,13 @@ def test_a_qbittorrent_cookie_that_a_next_parameter_follows(value: str, now: str
         ("u:Pass1234%2540example.com", f"u:{E}"),
         ("u:Pa[REDACTED]ss12%2540example.com", f"u:{E}"),
         ("password is Hunter2!xyz9 ok", f"password is {R} ok"),
-        ("QBT_SID_8080=abc123def&user=x", f"{R}&amp;user=x"),
+        # The kind's own pass reads the cookie's value to its end, and hides the next parameter too.
+        ("QBT_SID_8080=abc123def&user=x", R),
         ("key AKIAIOSFODNN7EXAMPLE ok", f"key {R} ok"),
     ],
 )
 def test_the_rules_hold_in_an_autobrr_error(value: str, now: str) -> None:
-    assert autobrr._errors("error", [value]) == [f"<<untrusted:autobrr.error>>{now}<</>>"]
+    assert read_errors("error", [value]) == [f"<<untrusted:autobrr.error>>{now}<</>>"]
 
 
 @pytest.mark.parametrize(

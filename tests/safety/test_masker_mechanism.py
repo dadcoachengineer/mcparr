@@ -201,15 +201,15 @@ def _every_kind() -> Iterator[str]:
         yield module.name
 
 
-# The kinds step 3's PR 4 moves, in its three groups, and Tdarr (step 5) and Docker (step 6)
-# (#333). Only autobrr moves in step 7, and Kuma and qBittorrent declare their values, so they
-# never use the switch.
+# The kinds step 3's PR 4 moves, in its three groups, and Tdarr (step 5), Docker (step 6) and
+# autobrr (step 7) (#333). Kuma and qBittorrent declare their values, so they never use the switch.
 PR4_KINDS = frozenset(
     {"sonarr", "radarr", "prowlarr", "bazarr", "recyclarr"}
     | {"plex", "tautulli", "seerr", "maintainerr", "kometa"}
     | {"readmeabook", "calibreweb", "openaudible", "qbitmanage"}
     | {"docker"}
     | {"tdarr"}
+    | {"autobrr"}
 )
 
 

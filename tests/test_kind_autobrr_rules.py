@@ -8,6 +8,7 @@ beside the mark's letters."""
 from __future__ import annotations
 
 import pytest
+from masking_autobrr import read_errors
 
 from mcparr.kinds import autobrr as ab
 from mcparr.safety.redact import HELD_MARK, REDACTED
@@ -53,7 +54,7 @@ def test_a_short_network_value_beside_the_letters_of_the_held_mark_is_still_mask
 ) -> None:
     # A stranger's text may hold the letters that stand for a removed value in the kind's own
     # passes. They are read as one more removed value, not as part of the word beside them.
-    [found] = ab._errors("network.error", [text], ["bob"])
+    [found] = read_errors("network.error", [text], ["bob"])
     assert "bob" not in found
     assert HELD_MARK not in found
     assert REDACTED in found

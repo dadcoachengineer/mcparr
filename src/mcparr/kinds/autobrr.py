@@ -19,21 +19,24 @@ notifications; an action's download client and settings; a release's ``download_
 ``info_url`` (each can hold a passkey) and torrent ids.
 
 A connection error's text, which autobrr builds from a network's fields, has each of their values
-removed: an invite command also word by word, and a value under four characters only as a word or
-with digits after it (an alternative nick such as ``bob2``; a value of digits alone only as a word,
-so a port's digits stay). An e-mail address at such a value, or
-at a host under it, is masked whole, and anything shaped like a host name is masked, though not its
-port number.
+masked: the server, bouncer and proxy as addresses, the nick and the NickServ account as IRC nicks,
+the proxy's user as a user name, and the passwords and an invite command (also word by word) as
+credentials. The shared masker finds each in any form it is written in (``mcparr.safety.masker``).
+A value under four characters is found only as a word, and with digits after it unless it is digits
+alone (an alternative nick such as ``bob2``; a port's digits stay); one of four to seven characters
+is found inside a longer word, as autobrr's own rule always did. Anything shaped like a host name is
+masked, though not its port number.
 """
 
 from __future__ import annotations
 
+import bisect
+import functools
 import itertools
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping
 from enum import StrEnum
 from typing import Any, Final
-from urllib.parse import unquote
 
 import anyio
 from pydantic import Field
@@ -49,10 +52,10 @@ from mcparr.kinds.common import (
     choose_instance,
     flag,
     get_json,
-    message,
     number,
     read,
     text,
+    use_masker,
     when,
     whole,
     word,
@@ -61,31 +64,36 @@ from mcparr.kinds.servarr import NoOptions
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
-from mcparr.safety.fence import FENCE_CLOSE, clean_text, fence, one_line
+from mcparr.safety.fence import one_line, strip_invisible
+from mcparr.safety.masker import (
+    _MARKER,
+    Category,
+    Declared,
+    Literal,
+    Masker,
+    _as_much_as_redact,
+    held_masker,
+    marked,
+)
 from mcparr.safety.redact import (
     HELD_MARK,
-    JWT_SHAPE,
     REDACTED,
     REDACTED_EMAIL,
     REDACTED_HOST,
-    held_bounded,
-    held_values,
-    holds_held,
-    last_step_within,
+    TRUNCATED,
+    _last_step,
+    current_held,
     mark_room,
-    marked,
     redact,
-    redact_as_before,
-    scrub_held,
-    shows_more,
-    shows_other,
-    unstepped,
-    value_forms,
 )
+from mcparr.safety.redact import marked as marked_passes
+from mcparr.safety.shown import current_setting, declare, declared_names
 from mcparr.tools.registry import ToolContext, ToolItem, ToolSpec
 
 KIND: Final = "autobrr"
+use_masker(KIND)
 MAX_ERRORS: Final = 5
+
 # A DNS name: two or more labels, the last one letters (a TLS error can name a certificate's host).
 _HOST: Final = re.compile(
     # A label of 1 to 63 characters that neither starts nor ends with "-".
@@ -103,27 +111,8 @@ _HOST_MARKED: Final = re.compile(
     rf"(?:[A-Za-z]{{2,63}}(?![A-Za-z0-9-])|[A-Za-z]{{2,63}}?(?={HELD_MARK}))"
     # Or two labels or more up to a marker, which masked a last label the mark let a pass read
     # with the run after it.
-    rf"|(?:{_HOST_LABEL}){{2,}}(?={re.escape(REDACTED[:-1])}))"
+    rf"|(?:{_HOST_LABEL})++(?={HELD_MARK}))"
 )
-# The fields of an IRC network (``domain.IrcNetworkWithHealth``) that identify it or its account.
-_NETWORK_SECRETS: Final = (
-    "server", "pass", "nick", "current_nick", "preferred_nick", "invite_command", "bouncer_addr",
-)  # fmt: skip
-_NESTED_SECRETS: Final = {
-    "auth": ("account", "password"),
-    "proxy": ("name", "addr", "user", "pass"),
-}
-# An invite command (``PRIVMSG Bot !invite user key``) is also split into its words, because a
-# rejection names the bot and can echo the key (internal/irc/handler.go). These words are IRC
-# verbs, not secrets, and are left in the text.
-_INVITE_SPLIT: Final = re.compile(r"[\s;,]+")
-_IRC_VERBS: Final = frozenset({"privmsg", "notice", "msg", "/msg", "invite", "!invite"})
-# Digits that may follow a short value that is a nick, as in an alternative nick (``bob2``): the
-# value is found before them, and they stay. A ``_`` or other mark after it (``bob_0``, irc-go's
-# retry of a taken nick) already ends a word. Not for a value of digits alone, which would then be
-# found at the start of a port number. Digits only: a match starts after a character that is no
-# letter or digit, so no run is read again from a second start, whatever the value (#43).
-_NICK_SUFFIX: Final = r"[0-9]*+"
 # The local part of an e-mail address at a secret, or at a host under it: masked with it, as the
 # redactor would have masked the whole address. The run starts at a boundary, so a long run of
 # such characters is read once, not from each of its characters (#43).
@@ -147,20 +136,39 @@ _LOCAL_PART_ENCODED: Final = re.compile(
     rf"(?:(?<![A-Za-z0-9._%+-])(?:(?!%40)[A-Za-z0-9._%+-])++"
     rf"|(?<={HELD_MARK})(?:(?!%40){_NOT_MARK}[A-Za-z0-9._%+-])++)%40{_AT_SECRET}"
 )
-# A token right after a value taken out, which the redactor would not find once the marker is a
-# mark: masked with the value, as it was beside the marker (#212).
-_TOKEN_AFTER_VALUE: Final = re.compile(rf"(?<={re.escape(REDACTED)}){JWT_SHAPE}")
-# f2c9936's local part, for the output that version gives (see _error).
-_LOCAL_PART_AS_BEFORE: Final = re.compile(
-    r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]++@(?:[A-Za-z0-9-]++\.)*+"
-    rf"(?={re.escape(REDACTED)}|{HELD_MARK})"
-)
 # The local part and any labels before the secret are masked; the "@" and the marker stay, so
 # message() redacts a value after it ("[REDACTED] = ...") again.
 _LOCAL_PART_MASK: Final = REDACTED + "@"
 # A percent-encoded "@" is masked with the local part, not written as "@", so a URL's user
 # information still ends where it did, and no "%40" is left to show as a word of its own.
 _LOCAL_PART_ENCODED_MASK: Final = REDACTED
+
+# The fields of an IRC network (``domain.IrcNetworkWithHealth``) that identify it or its account,
+# and what each is: a server and a bouncer are addresses, a nick is a nick, a password is a
+# credential, an invite command is read as one (the bot it names is not secret, its key is).
+_NETWORK_VALUES: Final = {
+    "server": Category.ADDRESS,
+    "pass": Category.CREDENTIAL,
+    "nick": Category.IRC_NICK,
+    "current_nick": Category.IRC_NICK,
+    "preferred_nick": Category.IRC_NICK,
+    "invite_command": Category.CREDENTIAL,
+    "bouncer_addr": Category.ADDRESS,
+}
+_NESTED_VALUES: Final = {
+    "auth": {"account": Category.IRC_NICK, "password": Category.CREDENTIAL},
+    "proxy": {
+        "name": Category.ADDRESS,
+        "addr": Category.ADDRESS,
+        "user": Category.USER_NAME,
+        "pass": Category.CREDENTIAL,
+    },
+}
+# An invite command (``PRIVMSG Bot !invite user key``) is also split into its words, because a
+# rejection names the bot and can echo the key (internal/irc/handler.go). These words are IRC
+# verbs, not secrets, and are left in the text.
+_INVITE_SPLIT: Final = re.compile(r"[\s;,]+")
+_IRC_VERBS: Final = frozenset({"privmsg", "notice", "msg", "/msg", "invite", "!invite"})
 
 SCHEMA: Final = KindSchema(
     name=KIND,
@@ -202,198 +210,261 @@ def _time(value: object) -> str | None:
     return None if moment is None or moment.startswith("0001-") else moment
 
 
-def _secrets(network: Mapping[str, Any]) -> list[str]:
-    """The values of a network's identifying fields, longest first."""
-    found = [network.get(key) for key in _NETWORK_SECRETS]
-    for key, names in _NESTED_SECRETS.items():
+def _literal(value: str, category: Category) -> Literal:
+    """A network value as autobrr has always found it: one of four to seven characters inside a
+    longer word, as a credential of that length is; one under four as a word with digits after it
+    (an alternative nick, ``bob2``). The masker reads a value of digits alone only as a word, so a
+    port's digits stay. Two values that are the same word have the same flags whatever their
+    category, so the one a setting leaves hidden finds what the other would (#208)."""
+    return Literal(value, category, anywhere=len(value) >= 4, digits_after=len(value) < 4)
+
+
+def _declared(network: Mapping[str, Any]) -> Declared:
+    """The values of a network's identifying fields, each with its category, and every word of its
+    invite command, merged with the names the call has declared (see :func:`declare`). The same
+    whatever the order the fields are read in: the masker finds each value on its own (#311)."""
+    found = [(network.get(key), category) for key, category in _NETWORK_VALUES.items()]
+    for key, fields in _NESTED_VALUES.items():
         nested = network.get(key)
         if isinstance(nested, dict):
-            found.extend(nested.get(name) for name in names)
+            found.extend((nested.get(name), category) for name, category in fields.items())
     invite = network.get("invite_command")
     if isinstance(invite, str):
-        found.extend(w for w in _INVITE_SPLIT.split(invite) if w.casefold() not in _IRC_VERBS)
-    cleaned = (clean_text(v) for v in found if isinstance(v, str))
-    return sorted({v for v in cleaned if v.strip()}, key=len, reverse=True)
-
-
-def _scrub(value: str, secrets: Iterable[str]) -> str:
-    # Each secret is found with the bracketed marker as the edge of every value removed before it
-    # (a mark's letters would join a short value or a held one to its neighbour), and the held
-    # values are found again with those edges. Only then does every marker become the held values'
-    # letters-only mark, so the redactor reads the run around it whole (a token, a "Bearer" value)
-    # and masks it all (#212); redact() turns the mark into the marker last.
-    value = value.replace(HELD_MARK, REDACTED)
-    for secret in secrets:
-        value = _secret_pattern(secret.replace(HELD_MARK, REDACTED)).sub(REDACTED, value)
-    value = _TOKEN_AFTER_VALUE.sub(REDACTED, scrub_held(value))
-    return value.replace(REDACTED, HELD_MARK)
-
-
-def _secret_pattern(secret: str) -> re.Pattern[str]:
-    # A network secret in any case; one shorter than 4 characters only as a word (a nick with
-    # IRC's suffixes after it).
-    pattern = re.escape(secret)
-    if len(secret) < 4:
-        suffix = "" if secret.isdigit() else _NICK_SUFFIX
-        pattern = rf"(?<![A-Za-z0-9]){pattern}(?={suffix}(?![A-Za-z0-9]))"
-    return re.compile(pattern, re.IGNORECASE)
-
-
-def _scrub_as_before(value: str, secrets: Iterable[str]) -> str:
-    # _scrub as it was at f2c9936, for the output that version gives (see _error).
-    for secret in secrets:
-        pattern = re.escape(secret)
-        if len(secret) < 4:
-            suffix = "" if secret.isdigit() else _NICK_SUFFIX
-            pattern = rf"(?<![A-Za-z0-9]){pattern}(?={suffix}(?![A-Za-z0-9]))"
-        value = re.sub(pattern, REDACTED, value, flags=re.IGNORECASE)
-    return value
-
-
-def _held_beside_marks(value: str) -> str:
-    # A short held value is found only as a whole word, and a mark's letters join it to the value
-    # removed before it, where the marker it becomes would not: so it is looked for again between
-    # the marks, once the redactor has masked what followed it (#212).
-    if not holds_held(value):
-        return value
-    return HELD_MARK.join(scrub_held(part) for part in value.split(HELD_MARK))
-
-
-def _errors(field: str, value: object, secrets: Iterable[str] = ()) -> list[str]:
-    texts = (v for v in (value if isinstance(value, list) else []) if isinstance(v, str))
-    found = (_error(field, v, list(secrets)) for v in texts)
-    # Only as many as are returned are read, so a user name is noted only from those (#300).
-    return list(itertools.islice((error for error in found if error is not None), MAX_ERRORS))
-
-
-def _error(field: str, value: str, secrets: list[str]) -> str | None:
-    # f2c9936 held fewer forms of a value, and a mark where one held since stands can keep a
-    # network value glued to it from being found: the error the same steps give with those forms
-    # alone, the secrets read as they mark them included, which shows no more than f2c9936's did,
-    # bounds this one too. It is never given itself, as it shows the form; the whole error is
-    # masked instead (#134).
-    masked: str | None = fence(KIND, field, REDACTED, max_length=MESSAGE_LENGTH)
-    return held_bounded(
-        lambda: _error_marked(field, value, secrets),
-        masked,
-        shows=lambda error, bound: _shows_other(error, bound, field, [*held_values(), *secrets]),
-    )
-
-
-def _error_marked(field: str, value: str, secrets: list[str]) -> str | None:
-    # Each secret also as it reads once a held value in it is marked, so it is still found whole;
-    # not one that is only marks, which the held values already cover and a host name may hold.
-    # A secret read, not returned: a user name found in it is not noted as shown (#300).
-    as_marked = (scrub_held(s, note=False) for s in secrets)
-    found_as = {*secrets, *(m for m in as_marked if m.replace(HELD_MARK, "").strip())}
-    ordered = sorted(found_as, key=len, reverse=True)
-    # A secret that overlaps a held value is removed with it, in one piece, as the held values
-    # are removed first and would otherwise leave the secret's other part (#134).
-    overlapping = [_secret_pattern(s) for s in ordered if HELD_MARK not in s]
-    return _error_bounded(field, value, ordered, overlapping)
-
-
-def _shows_other(error: str | None, bound: str | None, field: str, values: list[str]) -> bool:
-    """Whether ``error`` shows a character, or a piece, that ``bound`` does not (see
-    shows_other), or any form of one of ``values`` that ``bound`` does not (#134)."""
-    if shows_other(_unfenced(error, field), _unfenced(bound, field)):
-        return True
-    return bool(_shown(error, values) - _shown(bound, values))
-
-
-def _error_bounded(
-    field: str, value: str, secrets: list[str], overlapping: Sequence[re.Pattern[str]] = ()
-) -> str | None:
-    # What f2c9936 gave for the same text is the bound. The mark lets the passes read a run whole,
-    # which masks more, but a run can carry a key or a value past the limit of a pattern that
-    # masked it then, and a short held value glued in one was hidden by a pass the run no longer
-    # meets: where this error shows a word more often than that one (see shows_more), or any form
-    # of a held or network value that one did not, it is not given (#212). Every pick is made
-    # with no last step, as on main, and the answer picked is made once more with it (#379).
-    values = [*held_values(), *secrets]
-    with unstepped():
-        exact = _error_as_before(field, value, secrets)
-        answer = _error_read_whole(field, value, secrets, overlapping)
-        looser = _looser(answer, exact, field, values)
-        # Then f2c9936's passes with a secret that overlaps a held value masked with it (#134), as
-        # long as that hides all f2c9936's own error did; else the whole error is masked.
-        if looser:
-            before = _error_as_before(field, value, secrets, overlapping) if overlapping else exact
-            if overlapping and _looser(before, exact, field, values):
-                return fence(KIND, field, REDACTED, max_length=MESSAGE_LENGTH)
-    read = _error_as_before if looser else _error_read_whole
-    return read(field, value, secrets, overlapping)
-
-
-def _looser(error: str | None, bound: str | None, field: str, values: list[str]) -> bool:
-    """Whether ``error`` shows a word more often than ``bound`` does, or any form of one of
-    ``values`` that ``bound`` does not."""
-    if shows_more(_unfenced(error, field), _unfenced(bound, field)):
-        return True
-    return bool(_shown(error, values) - _shown(bound, values))
-
-
-def _unfenced(error: str | None, field: str) -> str:
-    # The text inside the fence, whose markup is MCParr's own and the same in both errors.
-    if error is None:
-        return ""
-    return error.removeprefix(f"<<untrusted:{KIND}.{field}>>").removesuffix(FENCE_CLOSE)
-
-
-def _error_read_whole(
-    field: str, value: str, secrets: list[str], overlapping: Sequence[re.Pattern[str]] = ()
-) -> str | None:
-    # In this order: the credentials MCParr holds, with any secret that overlaps one, before
-    # anything changes the text; invisible characters out, so none can split a secret; each
-    # secret out of the raw text, whole, whatever its shape (a proxy URL); then the redactor (held
-    # values again, as cleaned), so an address or a URL is masked whole before a host name in it
-    # is; then the local part of an address at a secret, on text the redactor has cut to its
-    # limit, with the "@" and the marker left for message() to read again (a value after "=");
-    # then what still looks like a host name.
-    scrubbed = _scrub(clean_text(scrub_held(value, also=overlapping)), secrets)
-    had_mark = HELD_MARK in scrubbed
-    text = redact(scrubbed, keep_marks=True)
-    text = _LOCAL_PART.sub(_LOCAL_PART_MASK, text)
-    text = _LOCAL_PART_ENCODED.sub(_LOCAL_PART_ENCODED_MASK, text)
-    if not had_mark:
-        return message(KIND, field, _HOST.sub(REDACTED_HOST, text))
-    # message() redacts again, which turns the held values' marks into the marker, with the passes
-    # for a mark even where the pass above masked every one with the run around it (#212).
-    with marked():
-        return message(KIND, field, _held_beside_marks(_HOST_MARKED.sub(REDACTED_HOST, text)))
-
-
-def _error_as_before(
-    field: str, value: str, secrets: list[str], overlapping: Sequence[re.Pattern[str]] = ()
-) -> str | None:
-    # A secret that overlaps a held value is removed with it here too, so the bound shows no
-    # part of it either (#134).
-    text = redact_as_before(
-        _scrub_as_before(clean_text(scrub_held(value, also=overlapping)), secrets), keep_marks=True
-    )
-    text = _HOST.sub(REDACTED_HOST, _LOCAL_PART_AS_BEFORE.sub(_LOCAL_PART_MASK, text))
-    # As message() would, with f2c9936's redactor.
-    if text == "":
-        return None
-    # The last step over this answer, as over the redactor's (#379).
-    shown, cut = last_step_within(redact_as_before(one_line(text)), MESSAGE_LENGTH)
-    return fence(KIND, field, shown, max_length=MESSAGE_LENGTH, cut=cut)
-
-
-def _shown(error: str | None, values: Iterable[str]) -> set[str]:
-    """The values any form of which ``error`` shows, in any case, as written or percent-decoded:
-    as a word for a form shorter than 4 characters, anywhere for any other."""
-    low = f"{error}\n{unquote(error)}".lower() if error is not None else ""
-    return {
-        value
-        for value in values
-        if any(
-            re.search(rf"(?<![a-z0-9]){re.escape(form)}(?![a-z0-9])", low)
-            if len(form) < 4
-            else form in low
-            for form in value_forms(value)
+        found.extend(
+            (w, Category.CREDENTIAL)
+            for w in _INVITE_SPLIT.split(invite)
+            if w.casefold() not in _IRC_VERBS
         )
+    literals = {
+        _literal(value, category)
+        for value, category in found
+        if isinstance(value, str) and value.strip()
     }
+    names = declared_names()
+    if names is not None:
+        literals.update(names.literals)
+    return Declared(tuple(literals))
+
+
+def _nicks(network: Mapping[str, Any]) -> list[object]:
+    """The values of a network that are IRC nicks: its own, and its NickServ account's."""
+    auth = network.get("auth")
+    found = [network.get(key) for key, kind in _NETWORK_VALUES.items() if kind is Category.IRC_NICK]
+    if isinstance(auth, dict):
+        found.extend(
+            auth.get(name)
+            for name, kind in _NESTED_VALUES["auth"].items()
+            if kind is Category.IRC_NICK
+        )
+    return found
+
+
+# How much of a text the kind's own pass reads: as much as the redactor reads of a text.
+READ_AGAIN: Final = 65_536
+# How many times a text is read again for a short value that a value taken out beside it has
+# made a word: the first pass finds every value the text holds as a word, so one more finds those
+# the first made words, and a third none (a value is a word only if both neighbours end it).
+MAX_AGAIN: Final = 3
+
+
+def _beside_markers(masker: Masker, masked: str) -> str:
+    """``masked`` with every value of ``masker`` that the markers in it make a word: ``bob`` in
+    ``bob[REDACTED]``, where the server glued to it was taken out first, as autobrr's own passes
+    read it when each value was removed in turn. The letters of a marker are not read."""
+    for _ in range(MAX_AGAIN):
+        edges = [m.span() for m in _MARKER.finditer(masked)]
+        if not edges:
+            return masked
+        starts = [start for start, _ in edges]
+        spans = [
+            span
+            for span in masker.spans(masked)
+            if not _inside(starts, edges, span.start, span.end)
+        ]
+        if not spans:
+            return masked
+        masked = marked(masked, spans, REDACTED)
+    return masked
+
+
+def _inside(starts: list[int], edges: list[tuple[int, int]], start: int, end: int) -> bool:
+    """Whether ``start:end`` shares a character with a marker of ``edges``."""
+    at = bisect.bisect_right(starts, start) - 1
+    return (at >= 0 and edges[at][1] > start) or (at + 1 < len(edges) and edges[at + 1][0] < end)
+
+
+def _hosts(masked: str) -> str:
+    """The local part of an address at a value taken out, and what still looks like a host name,
+    masked, and then the redactor over it once more, as the error went through ``message()``
+    when each value was taken out in turn: a run after ``=``, beside a marker, is a value to it.
+    It runs on what the masker gave, where a marker stands for a value taken out: a host name is
+    read through one, as it always was (``edge.[REDACTED].example`` is one host name)."""
+    # The redactor first, on the marker as it is written: a key's name is shorter by it than by a
+    # value's own letters, and an address it finds is read before the passes below cut one.
+    # The last step too, which is over the answer at the end and reads a login before the pass for
+    # a host name cuts it.
+    marked_text = _last_step(redact(masked)).replace(REDACTED, HELD_MARK)
+    marked_text = _LOCAL_PART.sub(_LOCAL_PART_MASK, marked_text)
+    marked_text = _LOCAL_PART_ENCODED.sub(_LOCAL_PART_ENCODED_MASK, marked_text)
+    marked_text = marked_text.replace(REDACTED, HELD_MARK)
+    if HELD_MARK not in marked_text:
+        return redact(_host_names(_HOST, marked_text))
+    with marked_passes():
+        return redact(_host_names(_HOST_MARKED, marked_text))
+
+
+def _host_names(pattern: re.Pattern[str], text_: str) -> str:
+    """``text_`` with each host name masked. Where the setting shows addresses, a name is left as
+    it is unless it is a run with a value taken out in it or beside it: that one is part of the
+    value, and stays hidden."""
+    if not current_setting().address:
+        return pattern.sub(REDACTED_HOST, text_)
+
+    def keep(found: re.Match[str]) -> str:
+        around = text_[max(0, found.start() - len(HELD_MARK)) : found.end() + len(HELD_MARK)]
+        return REDACTED_HOST if HELD_MARK in around else found.group()
+
+    return pattern.sub(keep, text_)
+
+
+@functools.cache
+def _short_pattern(values: tuple[str, ...]) -> re.Pattern[str] | None:
+    """The values of a call under 4 characters as autobrr has always found them, in any case: as
+    a word judged by ASCII letters and digits, and with digits after it unless the value is
+    digits alone (an alternative nick, ``bob2``; a port's digits stay) (#208)."""
+    found = sorted(values, key=lambda v: (-len(v), v))
+    plain = "|".join(re.escape(v) for v in found if not v.isdigit())
+    digits = "|".join(re.escape(v) for v in found if v.isdigit())
+    parts = [f"(?:{plain})(?=[0-9]*+(?![A-Za-z0-9]))"] if plain else []
+    parts += [f"(?:{digits})(?![A-Za-z0-9])"] if digits else []
+    if not parts:
+        return None
+    return re.compile(rf"(?<![A-Za-z0-9])(?:{'|'.join(parts)})", re.IGNORECASE)
+
+
+def _short(pattern: re.Pattern[str] | None, masked: str) -> str:
+    """``masked`` with each short value in it masked, read between the markers: a marker is an
+    edge, as it was when each value was taken out in turn."""
+    if pattern is None:
+        return masked
+    pieces: list[str] = []
+    done = 0
+    for marker in _MARKER.finditer(masked):
+        pieces += (pattern.sub(REDACTED, masked[done : marker.start()]), marker.group())
+        done = marker.end()
+    pieces.append(pattern.sub(REDACTED, masked[done:]))
+    return "".join(pieces)
+
+
+def _own_passes(masker: Masker, short: re.Pattern[str] | None, masked: str) -> str:
+    """The kind's own passes over ``masked``: a value a marker makes a word, a short value as it
+    has always been found, then the local part, host names and the redactor once more."""
+    masked = _short(short, _beside_markers(masker, masked))
+    # A host name taken out can leave a short value standing beside its marker: a word again.
+    return _short(short, _hosts(masked))
+
+
+def _after(declared: Declared | None) -> Callable[[str], Callable[[str], str]]:
+    """For an error read with ``declared`` (or, with none, the call's declared names), the pass
+    of the kind's own for each text: it runs on what the masker gave (see
+    :func:`mcparr.kinds.common.text`) and is given the text as it was read.
+
+    It also writes the error as autobrr's passes always did, each value taken out first and the
+    other passes after it, where the text is short enough to read twice, and masks whatever that
+    hides and the masker's answer does not: a key's name the marker keeps within the redactor's
+    limit, where the value's own letters would not, and an address the redactor reads before the
+    word beside it."""
+    names = declared if declared is not None else declared_names()
+    values = (lit.value for lit in (names.literals if names else ()) if len(lit.value) < 4)
+    short = _short_pattern(tuple(sorted(set(values))))
+
+    def reading(original: str) -> Callable[[str], str]:
+        def then(masked: str) -> str:
+            held = current_held()
+            masker = held_masker(held) if names is None else names.masker(frozenset(), held)
+            line = one_line(original)
+            if len(line) > READ_AGAIN or len(masked) > READ_AGAIN:
+                # Only what can be shown is read again: the redactor reads no more than this. The
+                # notice of a cut text, which has spaces of its own, stays as it is.
+                body = masked.removesuffix(TRUNCATED)
+                at = len(body)
+                if at > READ_AGAIN:
+                    at = body.rfind(" ", READ_AGAIN // 2, READ_AGAIN) + 1 or READ_AGAIN
+                return _own_passes(masker, short, body[:at]) + masked[at:]
+            answer = _own_passes(masker, short, masked)
+            if "[REDACTED" in line:
+                return answer
+            plain = _own_passes(masker, short, marked(line, masker.spans(line), REDACTED))
+            written = _as_much_as_redact(line, answer, (plain,))
+            return REDACTED if written is None else written
+
+        return then
+
+    return reading
+
+
+def _straddling(declared: Declared | None, line: str) -> Declared | None:
+    """``declared``, with a value of its own for each place in ``line`` where a value under four
+    characters stands beside a value taken out (or in one), as one run with it. autobrr's passes
+    took the values out one after the other, so a short value that a longer one's end, or its
+    marker, made a word was found; the masker, which reads every value of the text as it stands,
+    does not find it (``kys`` where its last letter is another value). The run is a value of this
+    text only: the short value is not found anywhere else for it."""
+    shorts = [lit for lit in declared.literals if not lit.anywhere] if declared else []
+    if not shorts or declared is None:
+        return declared
+    head = strip_invisible(one_line(line))[:READ_AGAIN]
+    hidden = bytearray(len(head) + 2)
+    for span in declared.masker(frozenset(), current_held()).spans(head):
+        hidden[span.start : span.end] = b"\x01" * (span.end - span.start)
+    if not any(hidden):
+        return declared
+    runs: dict[str, Literal] = {}
+    for lit in shorts:
+        size = len(lit.value)
+        digits = not lit.value.isdigit()
+        for found in re.finditer(f"(?=({re.escape(lit.value)}))", head, re.IGNORECASE):
+            start = found.start()
+            end = start + size
+            if all(hidden[start:end]) or not any(hidden[max(0, start - 1) : end + 1]):
+                continue
+            while digits and end < len(head) and head[end] in "0123456789":
+                end += 1
+            before_edge = start == 0 or hidden[start - 1] or not _ascii_alnum(head[start - 1])
+            after_edge = end >= len(head) or hidden[end] or not _ascii_alnum(head[end])
+            if not (before_edge and after_edge):
+                continue
+            while start > 0 and hidden[start - 1]:
+                start -= 1
+            while end < len(head) and hidden[end]:
+                end += 1
+            runs[head[start:end]] = Literal(head[start:end], lit.category, anywhere=True)
+    if not runs:
+        return declared
+    return Declared((*declared.literals, *runs.values()))
+
+
+def _ascii_alnum(char: str) -> bool:
+    return char.isascii() and char.isalnum()
+
+
+def _errors(field: str, value: object, declared: Declared | None = None) -> list[str]:
+    texts = (v for v in (value if isinstance(value, list) else []) if isinstance(v, str))
+    names = declared if declared is not None else declared_names()
+
+    def read(line: str) -> str | None:
+        own = _straddling(names, line)
+        return text(
+            KIND,
+            field,
+            line,
+            max_length=MESSAGE_LENGTH,
+            declared=own if declared is not None else None,
+            then=_after(own)(line),
+        )
+
+    # Only as many as are returned are read, so a user name is noted only from those (#300).
+    return list(itertools.islice((e for e in map(read, texts) if e is not None), MAX_ERRORS))
 
 
 # --- autobrr_irc ----------------------------------------------------------------------------------
@@ -448,7 +519,7 @@ class Irc(Paged):
         return "\n".join(lines)
 
 
-def _channel(item: Mapping[str, Any], secrets: list[str]) -> Channel:
+def _channel(item: Mapping[str, Any], declared: Declared | None = None) -> Channel:
     return Channel(
         name=text(KIND, "channel.name", item.get("name")),
         enabled=flag(item.get("enabled")),
@@ -456,7 +527,7 @@ def _channel(item: Mapping[str, Any], secrets: list[str]) -> Channel:
         monitoring=flag(item.get("monitoring")),
         monitoring_since=_time(item.get("monitoring_since")),
         last_announce=_time(item.get("last_announce")),
-        errors=_errors("channel.error", item.get("connection_errors"), secrets),
+        errors=_errors("channel.error", item.get("connection_errors"), declared),
     )
 
 
@@ -467,8 +538,8 @@ async def irc(context: ToolContext, arguments: PagedInput) -> Irc:
         for item in as_list(await read(context, instance, "irc"), KIND, instance)
         if isinstance(item, dict)
     ]
-    # A network's errors, each read twice against f2c9936's held forms (see _error), are read in
-    # a worker thread: a long one must not hold up the event loop (#134).
+    # A network's errors are read in a worker thread: a long one must not hold up the event loop
+    # (#134).
     networks = await anyio.to_thread.run_sync(_networks, listed[: arguments.limit])
     return Irc(
         instance=instance,
@@ -480,10 +551,12 @@ async def irc(context: ToolContext, arguments: PagedInput) -> Irc:
 
 
 def _networks(listed: list[dict[str, Any]]) -> list[Network]:
+    # The nicks first, so that every text of the call has them masked where a setting hides them.
+    declare(ValueKind.IRC_NICK, itertools.chain.from_iterable(_nicks(item) for item in listed))
     networks = []
     for item in listed:
         channels = [c for c in _list(item.get("channels")) if isinstance(c, dict)]
-        secrets = _secrets(item)
+        declared = _declared(item)
         networks.append(
             Network(
                 id=whole(item.get("id")),
@@ -492,8 +565,8 @@ def _networks(listed: list[dict[str, Any]]) -> list[Network]:
                 connected=flag(item.get("connected")),
                 connected_since=_time(item.get("connected_since")),
                 healthy=flag(item.get("healthy")),
-                errors=_errors("network.error", item.get("connection_errors"), secrets),
-                channels=[_channel(c, secrets) for c in channels[:MAX_NESTED]],
+                errors=_errors("network.error", item.get("connection_errors"), declared),
+                channels=[_channel(c, declared) for c in channels[:MAX_NESTED]],
                 channels_total=len(channels),
                 channels_truncated=len(channels) > MAX_NESTED,
             )
@@ -590,6 +663,15 @@ def _match_value(key: str, value: object) -> MatchValue | None:
     return None
 
 
+def _indexer_names(filters: Iterable[Mapping[str, Any]]) -> list[object]:
+    """The names of the indexers a filter lists, as many as are returned."""
+    return [
+        i.get("name")
+        for item in filters
+        for i in [x for x in _list(item.get("indexers")) if isinstance(x, dict)][:MAX_NESTED]
+    ]
+
+
 def _filter(item: Mapping[str, Any], *, detail: bool) -> Filter:
     indexers = [i for i in _list(item.get("indexers")) if isinstance(i, dict)]
     names = (text(KIND, "indexer.name", i.get("name")) for i in indexers[:MAX_NESTED])
@@ -632,6 +714,7 @@ async def filters(context: ToolContext, arguments: FiltersInput) -> Filters:
         one = as_dict(
             await read(context, instance, "filter", path={"id": arguments.id}), KIND, instance
         )
+        declare(ValueKind.TRACKER_NAME, _indexer_names([one]))
         return Filters(
             instance=instance,
             total=1,
@@ -644,6 +727,9 @@ async def filters(context: ToolContext, arguments: FiltersInput) -> Filters:
         for i in as_list(await read(context, instance, "filters"), KIND, instance)
         if isinstance(i, dict)
     ]
+    # The indexers' names first, so that every text of the call has them masked where a setting
+    # hides them.
+    declare(ValueKind.TRACKER_NAME, _indexer_names(listed[: arguments.limit]))
     projected = [_filter(i, detail=False) for i in listed[: arguments.limit]]
     return Filters(
         instance=instance,
@@ -735,7 +821,7 @@ async def releases(context: ToolContext, arguments: ReleasesInput) -> Releases:
     items = [i for i in as_list(page.get("data"), KIND, instance) if isinstance(i, dict)]
     count = whole(page.get("count"))
     total = max(count if count is not None else 0, len(items))
-    # Read in a worker thread, as each rejection is read twice (see _error) (#134).
+    # Read in a worker thread: a long rejection must not hold up the event loop (#134).
     projected = await anyio.to_thread.run_sync(_releases, items[: arguments.limit])
     return Releases(
         instance=instance,
@@ -747,6 +833,12 @@ async def releases(context: ToolContext, arguments: ReleasesInput) -> Releases:
 
 
 def _releases(items: list[dict[str, Any]]) -> list[Release]:
+    # The indexers' names first, so that every text of the call has them masked where a setting
+    # hides them.
+    declare(
+        ValueKind.TRACKER_NAME,
+        (i.get("name") for item in items if isinstance(i := item.get("indexer"), dict)),
+    )
     projected = []
     for item in items:
         indexer = item.get("indexer")

@@ -748,7 +748,7 @@
     "nothere"
    ],
    [
-    "<<untrusted:autobrr.network.error>>[REDACTED].example.com failed<</>>"
+    "<<untrusted:autobrr.network.error>>[REDACTED-HOST] failed<</>>"
    ]
   ],
   [
@@ -789,7 +789,7 @@
    "x 6d39f0802fe199c9fcdd6c2a78fa8fa0.b.example.org y",
    [],
    [
-    "<<untrusted:autobrr.network.error>>x [REDACTED].b.example.org y<</>>"
+    "<<untrusted:autobrr.network.error>>x [REDACTED-HOST] y<</>>"
    ]
   ]
  ]

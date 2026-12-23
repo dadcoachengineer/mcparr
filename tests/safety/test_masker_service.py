@@ -7,7 +7,7 @@
    each encoding of bar 2 never shows, in an error, a label, a client name or an Activity entry.
 3. Line breaks stay in an error. A cut (a label's 64 characters, Activity's 2,000) never splits a
    marker.
-4. autobrr keeps its errors as they were (Tdarr and Docker moved: steps 5 and 6).
+4. No kind keeps its errors as they were: Tdarr, Docker and autobrr have moved.
 5. What the assistant reads and what MCParr writes down are masked apart, each from the text as
    it came, so that a setting can reach the first and not the second (step 4).
 6. The cost: 1,500 calls with 5 held values take at most 1.5 times what main's take.
@@ -334,29 +334,15 @@ def test_main_split_a_marker_where_the_new_cut_does_not() -> None:
     assert main_service.held_label(held, text) == "w" * 60 + "[RED"
 
 
-# --- 4. autobrr keeps its errors; Tdarr and Docker have moved ---
-
-
-@pytest.mark.parametrize("kind", ["autobrr"])
-@pytest.mark.parametrize("mode", MODES)
-def test_the_errors_of_the_kinds_not_yet_moved_are_main_s_byte_for_byte(
-    kind: str, mode: str
-) -> None:
-    held = service_corpus.held_for(mode)
-    for row, main in zip(
-        SNAPSHOT["rows"]["error"], SNAPSHOT["returned"][mode]["error"], strict=True
-    ):
-        error = service._error_result(row, held, kind).content[0]
-        assert getattr(error, "text", None) == main, row
+# --- 4. Every kind has moved ---
 
 
 def test_the_error_of_a_kind_that_has_moved_is_the_masker_s() -> None:
     held = service_corpus.held_for("none")
     text = "radarr_queue: radarr instance 'Bearer abcdef123!2001:db8::1': unreachable"
-    old = service._error_result(text, held, "autobrr").content[0]
+    old = main_service.error_text(held, text)
     new = service._error_result(text, held, "radarr").content[0]
-    assert getattr(old, "text", None) == main_service.error_text(held, text)
-    assert getattr(new, "text", None) != getattr(old, "text", None)
+    assert getattr(new, "text", None) != old
 
 
 def test_the_errors_and_validation_labels_of_tdarr_are_the_masker_s() -> None:
@@ -382,18 +368,11 @@ def _invalid(key: str) -> ValidationError:
     raise AssertionError("valid")
 
 
-def test_a_validation_error_is_labelled_as_before_for_the_kinds_not_yet_moved() -> None:
+def test_a_validation_error_is_labelled_by_the_masker() -> None:
     held = service_corpus.held_for("held")
     error = _invalid("Bearer abcdef123!2001:db8::1")
-    old = service._validation_message(error, "autobrr", held)
-    assert old.startswith("invalid arguments: Bearer [REDACTED]![REDACTED-IP]: ")
     new = service._validation_message(error, "radarr", held)
     assert new.startswith("invalid arguments: Bearer [REDACTED]: ")
-
-
-def test_the_kinds_not_yet_moved_are_kinds() -> None:
-    kinds = {spec.service for spec in _registered_tools()}
-    assert kinds >= service._REDACTOR_KINDS
 
 
 def _registered_tools() -> list[Any]:
