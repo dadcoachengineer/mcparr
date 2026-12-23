@@ -5,11 +5,11 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
-- **Plex and Tautulli say which streams are live TV:** `plex_sessions` and `tautulli_activity` give
-  each stream a `live` (null if the app does not say, never false by default), a count of live
-  streams beside the count of all, and, for Tautulli, the channel's name and call sign as outside
-  text. A live stream has no progress. `tautulli_history` marks live plays and no longer shows one
-  as 100% watched
+- **Plex and Tautulli say which streams are live TV:** `plex_sessions` and `tautulli_activity`
+  give each stream a `live`, a count of live streams beside the count of all, and, for Tautulli,
+  the channel's name and call sign as outside text. When Plex does not say, `live` is null in
+  `plex_sessions`, and false in Tautulli's tools, as Tautulli writes 0 for that too. A live stream
+  has no progress. `tautulli_history` marks live plays and no longer shows one as 100% watched
   ([#373](https://github.com/dadcoachengineer/mcparr/issues/373)).
 - **Four rare forms of a credential are masked:** a password named in a sentence
   (`the password is Tr0ub4dor&3xyz`), an AWS access key ID (`AKIA` and the other documented
