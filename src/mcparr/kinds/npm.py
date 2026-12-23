@@ -163,6 +163,9 @@ MAX_ROWS: Final = 2_000
 # The longest a host or certificate name can be (NPM's own limit on a forward host is 255).
 MAX_HOST: Final = 255
 MAX_NAMES: Final = 100
+# A longer name of a host, a certificate or an access list is not shown, as it is none that a
+# person gave (NPM's columns hold 255 characters), and each of its addresses would cost time.
+MAX_NAME: Final = 1_000
 
 
 def _json(response: Response) -> object:
@@ -441,9 +444,10 @@ _HEX_GROUPS: Final = re.compile(
     r"(?:(?<![0-9A-Za-z])|(?<=[G-Zg-z])(?=[0-9]))"
     r"(?:[0-9A-Fa-f]{1,4}--?){1,}+(?:[0-9A-Fa-f]{1,4}(?![0-9A-Za-z]))?+"
 )
-# The eight hexadecimal digits that nip.io takes for an IPv4 address (``app-c0000205.nip.io``).
+# The eight hexadecimal digits that nip.io takes for an IPv4 address (``app-c0000205.nip.io``), and
+# that some providers write in the name of a customer's line (``x-c0000205.dyn.example.net``).
 _HEX_LABEL: Final = re.compile(
-    r"(?<![0-9A-Za-z])[0-9A-Fa-f]{8}(?=\.(?:nip|sslip)\.io)", re.IGNORECASE
+    r"(?<![0-9A-Za-z])[0-9A-Fa-f]{8}(?=\.(?:(?:nip|sslip)\.io|dyn\.))", re.IGNORECASE
 )
 _HEX_RUN: Final = re.compile(
     r"(?<![A-Za-z0-9_-])(?:0[xX][0-9A-Fa-f]+|[0-9]+)(?:\.(?:0[xX][0-9A-Fa-f]+|[0-9]+)){3}"
@@ -460,7 +464,7 @@ def address_forms(name: object) -> list[masker.Literal]:
       numbers, all that can be part of one.
     - The dashed IPv6 form that sslip.io and nip.io take (``2001-db8--5``): groups of up to four
       hexadecimal digits with a ``--`` among them, or eight groups or more.
-    - Eight hexadecimal digits before ``.nip.io`` or ``.sslip.io``.
+    - Eight hexadecimal digits before ``.nip.io``, ``.sslip.io`` or ``.dyn.``.
     - Four dotted numbers of which one is written ``0x``, whole (``0xc6.51.100.7``,
       ``192.0.2.0xff``).
 
@@ -501,18 +505,26 @@ def _dashed_v6(name: str) -> Iterator[tuple[int, int]]:
     for run in _HEX_GROUPS.finditer(name):
         written = run.group()
         groups = len(written.replace("--", "-").strip("-").split("-"))
-        if groups >= 2 and ("--" in written or groups >= 8):
+        # A ``--`` in front is a ``::`` too, but for the one of punycode (``xn--``).
+        front = name[max(0, run.start() - 4) : run.start()].lower()
+        leading = front.endswith("--") and front != "xn--"
+        if groups >= 2 and (leading or "--" in written or groups >= 8):
             yield (
-                run.start(),
+                run.start() - (2 if leading else 0),
                 run.end() if written.endswith("--") else run.start() + len(written.rstrip("-")),
             )
+
+
+def _name(value: object) -> str | None:
+    """A name NPM gave, or None for one that is not shown."""
+    return value if isinstance(value, str) and len(value) <= MAX_NAME else None
 
 
 def _name_forms(names: object) -> list[masker.Literal]:
     """:func:`address_forms` of each name of a list NPM gave."""
     if not isinstance(names, list):
         return []
-    return [lit for name in names[:MAX_NAMES] for lit in address_forms(name)]
+    return [lit for name in names[:MAX_NAMES] for lit in address_forms(_name(name))]
 
 
 def _upstream(value: object, scheme: object) -> tuple[str | None, list[masker.Literal]]:
@@ -598,7 +610,9 @@ def _host(row: dict[str, Any], forward: str | None, declared: masker.Declared) -
     domains = [
         shown
         for name in (names[:MAX_NAMES] if isinstance(names, list) else [])
-        if (shown := text(KIND, "proxy_host.domain", name, max_length=255, declared=declared))
+        if (
+            shown := text(KIND, "proxy_host.domain", _name(name), max_length=255, declared=declared)
+        )
     ]
     scheme = row.get("forward_scheme")
     port = whole(row.get("forward_port"))
@@ -676,11 +690,17 @@ def _certificate(
     names = row.get("domain_names")
     return ends, Certificate(
         id=_id(row.get("id")),
-        nice_name=text(KIND, "certificate.nice_name", row.get("nice_name"), declared=declared),
+        nice_name=text(
+            KIND, "certificate.nice_name", _name(row.get("nice_name")), declared=declared
+        ),
         domain_names=[
             shown
             for name in (names[:MAX_NAMES] if isinstance(names, list) else [])
-            if (shown := text(KIND, "certificate.domain", name, max_length=255, declared=declared))
+            if (
+                shown := text(
+                    KIND, "certificate.domain", _name(name), max_length=255, declared=declared
+                )
+            )
         ],
         provider=word(row.get("provider")),
         expires_on=when(row.get("expires_on")),
@@ -695,7 +715,9 @@ def _certificates(rows: list[Any], tokens: tuple[str, ...], limit: int, now: dat
     wanted = [r for r in rows[:MAX_ROWS] if isinstance(r, dict)]
     forms = _tokens(tokens)
     for row in wanted:
-        forms.update(_name_forms(row.get("domain_names")), address_forms(row.get("nice_name")))
+        forms.update(
+            _name_forms(row.get("domain_names")), address_forms(_name(row.get("nice_name")))
+        )
     declared = _declare(forms)
     found = []
     for row in wanted:
@@ -754,7 +776,7 @@ def _access_list(row: dict[str, Any], declared: masker.Declared) -> AccessList:
     items, clients = row.get("items"), row.get("clients")
     return AccessList(
         id=_id(row.get("id")),
-        name=text(KIND, "access_list.name", row.get("name"), declared=declared),
+        name=text(KIND, "access_list.name", _name(row.get("name")), declared=declared),
         satisfy_any=flag(row.get("satisfy_any")),
         pass_auth=flag(row.get("pass_auth")),
         auth_users=len(items) if isinstance(items, list) else None,
@@ -766,7 +788,7 @@ def _access_lists(rows: list[Any], tokens: tuple[str, ...]) -> list[AccessList]:
     forms = _tokens(tokens)
     for row in rows[:MAX_ROWS]:
         if isinstance(row, dict):
-            forms.update(address_forms(row.get("name")))
+            forms.update(address_forms(_name(row.get("name"))))
     declared = _declare(forms)
     found = []
     for row in rows[:MAX_ROWS]:
