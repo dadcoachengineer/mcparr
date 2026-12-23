@@ -130,6 +130,7 @@ class Category(StrEnum):
     IRC_NICK = "irc_nick"
     FILE_PATH = "file_path"
     TRACKER_NAME = "tracker_name"
+    DISPLAY_NAME = "display_name"
 
 
 # The categories no policy can show (R4).
@@ -564,6 +565,19 @@ _WORD_BEFORE: Final = r"(?<![^\W_])"
 _WORD_AFTER: Final = r"(?![^\W_])"
 
 
+def _punctuated(value: str) -> bool:
+    """Whether ``value`` begins and ends in a character that is no letter, digit or "_", with a
+    letter or a digit between (so a run of punctuation alone is still read as a word)."""
+    return (
+        len(value) >= 3
+        and not value[0].isalnum()
+        and value[0] != "_"
+        and not value[-1].isalnum()
+        and value[-1] != "_"
+        and any(c.isalnum() for c in value)
+    )
+
+
 def _alternatives(forms: Collection[str], key: Callable[[str], str], end: str) -> str:
     """A pattern that matches each of ``forms``, the longest at each place, then ``end``: built
     as a trie, so a search tries each character once at each place, not once for each form
@@ -640,6 +654,9 @@ class _Group:
         anywhere = size >= WHOLE_WORD_BELOW or (
             self.category in LOCKED and size >= CREDENTIAL_ANYWHERE_FROM
         )
+        # A value that begins and ends in punctuation (``"a"``) needs no word boundary: nothing
+        # of it can be a part of a longer word, so it is found glued to a letter as well.
+        anywhere = anywhere or _punctuated(value)
         forms = set(written_forms(value))
         if not self.exact:
             if bare:
@@ -1250,7 +1267,16 @@ def _mask_once(line: str, masker: Masker, held: HeldSecrets | None) -> tuple[str
     takes into a secret's marker there is marked with the values. If the answer, with the step,
     still shows anything that the one with nothing held doesn't, every secret that one hides is
     marked. That comes second, as a pass may write a marker that says more
-    (``[REDACTED-EMAIL]``)."""
+    (``[REDACTED-EMAIL]``).
+
+    It must be asked with nothing shown but the declared names, and no numbers: the answer is the
+    default's, and a setting or a number comes after it (see :func:`~mcparr.safety.shown.read_over`
+    and the call's finisher). ``alone`` is what the redactor hides with nothing held and nothing
+    shown, and ``shows_other`` reads text where it has a marker: a kind that a setting shows, or a
+    marker with a number, would count as "shows more", and every secret of the line would be hidden
+    for nothing. A caller that moves a setting into the masker decides which secrets to hide with
+    nothing shown first, and makes its answer from the values the setting leaves hidden and those
+    secrets (``tests/safety/test_shown_held_words.py`` keeps the yardstick)."""
     spans = masker.spans(line)
     if not spans:
         return _mask_spans(line, spans, held), False

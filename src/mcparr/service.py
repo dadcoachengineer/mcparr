@@ -47,10 +47,11 @@ from mcparr.forwarded import address_text, client_address
 from mcparr.health import Health, Severity
 from mcparr.kinds.base import ServiceKind
 from mcparr.logins import LoginLocks, login_gate
+from mcparr.masking_policy import MaskPolicy
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import USER_NAME_PARTS, Runtime, UnsavedValues
-from mcparr.safety import marker_guard, markers
+from mcparr.safety import marker_guard, markers, shown
 from mcparr.safety.fence import clean_text, one_line
 from mcparr.safety.masker import MARKERS, _as_much_as_redact, mask_text_found
 from mcparr.safety.redact import (
@@ -63,7 +64,7 @@ from mcparr.safety.redact import (
     hold_for_process,
     holding,
     last_step,
-    last_step_within,
+    last_step_at,
     redact,
     shows_other,
     unstepped,
@@ -394,6 +395,7 @@ def _masked(
     lines: bool,
     max_length: int | None = None,
     clean: bool = False,
+    assistant: bool = False,
     redacted_first: bool = False,
 ) -> str:
     """``text`` with the values held for the current call (see :func:`holding`) and every secret
@@ -408,11 +410,15 @@ def _masked(
 
     Every pick, and the cut, are made without the last step (#379): the two answers that are
     compared (the masker's and main's) are made without it, the cut falls where it falls on the
-    answer picked, and the step is laid over what is left (``last_step_within``), so what is shown
-    is always a part of what the text shows without the step. With ``clean`` the answer is cleaned
+    answer picked, and the step is laid over what is left (``last_step_at``), so what is shown is
+    always a part of what the text shows without the step. With ``clean`` the answer is cleaned
     as the fence cleans it before the cut. With ``redacted_first`` main redacted the text before
     it removed the held values (a validation message's place, which was made into a label
-    first), and what it gave that way stays hidden too."""
+    first), and what it gave that way stays hidden too.
+
+    With ``assistant``, what the call's service shows beyond the default is read over the answer
+    (:func:`mcparr.safety.shown.read_over`) at the place of the cut, so it moves no cut; a record
+    never is."""
     held = current_held()
     # The user names found are noted only where the answer shows the text and not the marker
     # alone, as where main's bound noted them (#300).
@@ -426,17 +432,22 @@ def _masked(
     if answer is None:
         return REDACTED
     if max_length is None:
-        shown = last_step(answer)
+        stepped = last_step(answer)
+        at = len(stepped)
     else:
-        shown = last_step_within(answer, max_length, MARKERS)[0]
+        stepped, at, _ = last_step_at(answer, max_length, MARKERS)
     # The step ran over an answer that is not main's, so it can leave a character showing that the
     # step hid in main's: then the whole text goes. Main's answers are the ones laid above, each
     # with the step it had, where this is called with one.
-    if any(shows_other(shown, last_step(main)) for main in mains):
+    if any(shows_other(stepped[:at], last_step(main)) for main in mains):
         return REDACTED
     if held is not None:
         held._noted(noted)
-    return shown
+    if not assistant:
+        return stepped[:at]
+    line = clean_text(text) if clean else text
+    read, at = shown.read_over(None, line, None, answer, stepped, at, max_length, lines=lines)
+    return read[:at]
 
 
 def _masked_whole(
@@ -518,7 +529,8 @@ def _before(
 # The text MCParr writes down (a label, an Activity entry) and the text it sends back to the
 # assistant (an error) are masked by two functions, each from the text as it came, never one from
 # the other's output. Today both mask every kind of value. The settings of #333's step 4 reach
-# the assistant's, and Activity, the log and the export keep masking every kind: so no string is
+# the assistant's, and Activity, the log and the export keep hiding credentials, addresses, email
+# addresses and user names, whatever a setting shows: so no string is
 # masked once and used for both, and a text that goes to both is masked twice.
 
 
@@ -538,9 +550,15 @@ def _for_assistant(
     clean: bool = False,
     redacted_first: bool = False,
 ) -> str:
-    """``text`` as the assistant reads it in a tool's error (see :func:`_masked`)."""
+    """``text`` as the assistant reads it in a tool's error (see :func:`_masked`): the one place
+    the call's settings reach, besides a service's own texts."""
     return _masked(
-        text, lines=lines, max_length=max_length, clean=clean, redacted_first=redacted_first
+        text,
+        lines=lines,
+        max_length=max_length,
+        clean=clean,
+        assistant=True,
+        redacted_first=redacted_first,
     )
 
 
@@ -685,31 +703,35 @@ def _error_result(
     else the marker."""
     if kind in _REDACTOR_KINDS:
         if held is None:
-            shown = redact(message)
+            answer = redact(message)
         else:
-            shown = bounded(held, lambda using: redact(using.scrub(message)), REDACTED)
+            answer = bounded(held, lambda using: redact(using.scrub(message)), REDACTED)
     else:
         with holding(held) if held is not None else nullcontext():
-            shown = _for_assistant(message, lines=True)
-            if shown == REDACTED and tool is not None:
+            answer = _for_assistant(message, lines=True)
+            if answer == REDACTED and tool is not None:
                 name = (
                     _held_label(held, tool, _for_assistant)
                     if held is not None
                     else _label(tool, _for_assistant)
                 )
                 if name:
-                    shown = f"{name}: {REDACTED if cause is None else cause}"
-    shown = marker_guard.attempt(
+                    answer = f"{name}: {REDACTED if cause is None else cause}"
+    answer = marker_guard.attempt(
         "numbering an error",
         markers.mark_runs,
-        lambda: shown,
+        lambda: answer,
         message,
-        shown,
+        answer,
         None,
         kind or "",
         lines=True,
     )
-    return types.CallToolResult(content=[types.TextContent(type="text", text=shown)], is_error=True)
+    if (line := shown.kinds_line()) is not None:
+        answer = f"{line}\n{answer}"
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=answer)], is_error=True
+    )
 
 
 def _numbered(
@@ -1096,6 +1118,9 @@ class McpService:
         outcome = "error"
         result_bytes = 0
         used: set[tuple[str, str]] = set()
+        # The settings of the whole call, taken once: a save in the middle of it is for the next
+        # call, so no result shows half its text by the new settings and half by the old.
+        policy = self.runtime.policy
         try:
             # Numbered markers are for a result a client reads over HTTP: a stdio process has
             # numbers of its own, which no page of the server could look up (#333).
@@ -1109,7 +1134,7 @@ class McpService:
                     name = _error_label(self._held, params.name)
                     result = _error_result(f"no tool named {name!r} is offered", self._held)
                 else:
-                    result, outcome, result_bytes = await self._run(spec, arguments, used)
+                    result, outcome, result_bytes = await self._run(spec, arguments, used, policy)
                 if numbered is not None:
                     result, result_bytes = _numbered(numbered, result, result_bytes)
                 elif isinstance(ctx.request, HTTPConnection):
@@ -1143,6 +1168,7 @@ class McpService:
                 result_bytes=result_bytes,
                 transport=transport,
                 address=address,
+                masking_shown=shown.kinds_recorded(policy, spec.service if spec else None),
             )
             # The arguments, a validation error and log lines are noted too (#300).
             self._note_user_names(self._held, self.runtime)
@@ -1153,6 +1179,18 @@ class McpService:
         return allowed_for(spec, self._kinds)
 
     async def _run(
+        self,
+        spec: ToolSpec,
+        arguments: dict[str, Any],
+        used: set[tuple[str, str]],
+        policy: MaskPolicy,
+    ) -> tuple[types.CallToolResult, str, int]:
+        """:meth:`_run_called` under ``policy``, the call's settings for ``spec``'s service: the
+        service that was called, whatever name a text it reads carries (#333)."""
+        with shown.calling(policy, spec.service):
+            return await self._run_called(spec, arguments, used)
+
+    async def _run_called(
         self, spec: ToolSpec, arguments: dict[str, Any], used: set[tuple[str, str]]
     ) -> tuple[types.CallToolResult, str, int]:
         try:
@@ -1173,6 +1211,8 @@ class McpService:
             used,
         )
         held, runtime = self._held, self.runtime
+        # A user name that the call's service shows is not looked for in the finished result.
+        final = shown.checked_for(held)
         output: ToolOutput | None = None
         message: str | None = None
         cause: str | None = None
@@ -1212,13 +1252,13 @@ class McpService:
         looked = dumped if checked is structured else json.dumps(checked)
         # Every string looked at as scrub sees it, hidden characters taken out too (#167), when the
         # dump shows one: it escapes them, so a value they split would not be seen there.
-        if held and (
-            held.appears_in(looked) or (may_hide(looked) and held.scrub_json(checked) != checked)
+        if final and (
+            final.appears_in(looked) or (may_hide(looked) and final.scrub_json(checked) != checked)
         ):
             # A value that reached the result without passing the redactor: removed from the
             # whole result, which must still be a valid result of its tool, or none is returned.
             try:
-                cleaned = clean_result(spec.output_model, checked, held)
+                cleaned = clean_result(spec.output_model, checked, final)
                 output = spec.output_model.model_validate_json(json.dumps(cleaned))
             except ValidationError:
                 _log.warning("%s: a result that held a credential could not be cleaned", spec.name)
@@ -1260,9 +1300,12 @@ class McpService:
                 count,
             )
             size = _wire_size(structured)
+        text = result_text(output, structured)
+        if (line := shown.kinds_line()) is not None:
+            text = f"{line}\n{text}"
         return (
             types.CallToolResult(
-                content=[types.TextContent(type="text", text=result_text(output, structured))],
+                content=[types.TextContent(type="text", text=text)],
                 structured_content=structured,
                 is_error=False,
             ),

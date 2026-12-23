@@ -123,6 +123,7 @@ export function ActivityPage(): ReactNode {
                 <th scope="col">Outcome</th>
                 <th scope="col">Duration</th>
                 <th scope="col">Result</th>
+                <th scope="col">Shown</th>
               </tr>
             </thead>
             <tbody>
@@ -147,6 +148,19 @@ export function ActivityPage(): ReactNode {
                   </td>
                   <td className="nowrap">{entry.duration_ms} ms</td>
                   <td className="nowrap">{size(entry.result_bytes)}</td>
+                  <td>
+                    {entry.masking_shown
+                      ? entry.masking_shown.split(",").map((kind) => (
+                          <span
+                            key={kind}
+                            className="pill pill-warning"
+                            title="Shown to the assistant, beyond this service's default"
+                          >
+                            {kind}
+                          </span>
+                        ))
+                      : null}
+                  </td>
                 </tr>
               ))}
             </tbody>

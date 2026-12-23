@@ -70,6 +70,7 @@ from mcparr.kinds.common import (
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
+from mcparr.safety.shown import declare, fixed
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "plex"
@@ -196,11 +197,11 @@ _EXTERNAL: Final = re.compile(r"(?:imdb|tmdb|tvdb)://[A-Za-z0-9._-]{1,40}")
 
 
 def _agent(value: object) -> str | None:
-    return value if isinstance(value, str) and _AGENT.fullmatch(value) else None
+    return fixed(value if isinstance(value, str) and _AGENT.fullmatch(value) else None)
 
 
 def _guid(value: object) -> str | None:
-    return value if isinstance(value, str) and _GUID.fullmatch(value) else None
+    return fixed(value if isinstance(value, str) and _GUID.fullmatch(value) else None)
 
 
 type Match = Literal["matched", "unmatched"]
@@ -763,6 +764,7 @@ async def sessions(context: ToolContext, arguments: InstanceInput) -> Sessions:
         await client.aclose()
     metadata = _items(container, "Metadata", instance)
     marks = [marked(m.get("live")) for m in metadata]
+    declare(ValueKind.DISPLAY_NAME, (_one(m.get("User")).get("title") for m in metadata))
     return Sessions(
         instance=instance,
         count=len(metadata),

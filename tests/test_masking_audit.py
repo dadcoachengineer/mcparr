@@ -848,6 +848,23 @@ async def test_a_change_goes_out_by_the_log_export_with_none_of_the_files_text(
     assert secret not in sent
 
 
+def test_a_change_applied_inside_the_log_is_not_logged_if_applying_fails(
+    db: Database, log: MaskingLog
+) -> None:
+    def broken() -> None:
+        raise OSError("disk full")
+
+    with pytest.raises(OSError, match="disk full"):
+        log.record(policy(moved={ValueKind.ADDRESS}), source="web", actor="a", apply=broken)
+    assert rows(db) == []
+    ran: list[bool] = []
+    assert log.record(
+        policy(moved={ValueKind.ADDRESS}), source="web", actor="a", apply=lambda: ran.append(True)
+    )
+    assert ran == [True]
+    assert len(rows(db)) == 1
+
+
 # --- a start that cannot log -------------------------------------------------------------------
 
 

@@ -54,6 +54,7 @@ from mcparr.kinds.servarr import (
 )
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.rules import RequestList, RequestRule
+from mcparr.safety.shown import declare
 from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_STRING_LENGTH,
@@ -199,6 +200,7 @@ async def queue(context: ToolContext, arguments: PagedInput) -> Queue:
     instance = choose_instance(context, KIND, arguments.instance)
     data = await read(context, instance, "queue", query={"pageSize": arguments.limit})
     items, total = records(data, KIND, instance)
+    declare(ValueKind.TRACKER_NAME, (item.get("indexer") for item in items))
     projected = [
         QueueItem(
             release=text(KIND, "queue.title", item.get("title")),

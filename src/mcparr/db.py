@@ -63,7 +63,8 @@ CREATE TABLE IF NOT EXISTS activity (
     duration_ms INTEGER NOT NULL,
     result_bytes INTEGER NOT NULL,
     transport TEXT,
-    address TEXT
+    address TEXT,
+    masking_shown TEXT
 );
 CREATE INDEX IF NOT EXISTS activity_time ON activity (time);
 -- The Activity page's filter lists (#23): each list reads its index, not the table.
@@ -169,6 +170,7 @@ class MaskingChange:
     source: str  # 'web' or 'file'
     actor: str | None  # the administrator for 'web'; None for 'file', which cannot say
     note: str | None  # fixed codes, comma-separated (see masking_audit)
+    id: int = 0  # the row's place in the log, for paging; 0 until it is stored
 
 
 @dataclass(frozen=True)
@@ -177,6 +179,12 @@ class MaskingUpdate:
 
     policy: dict[str, list[str]]
     changes: list[MaskingChange]
+    # A change made elsewhere that goes with this one (a web save's ``config.yaml``): ``apply`` runs
+    # after the rows are inserted and before the commit, and ``undo`` puts it back if the commit
+    # then fails. With ``store`` False nothing is inserted and only ``apply`` runs.
+    apply: Callable[[], None] | None = None
+    undo: Callable[[], None] | None = None
+    store: bool = True
 
 
 @dataclass(frozen=True)
@@ -203,6 +211,9 @@ class ActivityEntry:
     # Over HTTP, the client's address after server.trusted_proxies; never returned by an MCP tool
     # or sent by log export.
     address: str | None = None
+    # The kinds of value the call's service showed beyond its defaults, as a comma list (#333);
+    # None where it showed none, and in a row recorded before MCParr kept it.
+    masking_shown: str | None = None
 
 
 @dataclass(frozen=True)
@@ -336,8 +347,8 @@ class Database:
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO activity (time, client, tool, instance, arguments, outcome,"
-                " duration_ms, result_bytes, transport, address)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " duration_ms, result_bytes, transport, address, masking_shown)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     entry.time,
                     entry.client,
@@ -349,6 +360,7 @@ class Database:
                     entry.result_bytes,
                     entry.transport,
                     entry.address,
+                    entry.masking_shown,
                 ),
             )
 
@@ -356,7 +368,8 @@ class Database:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT time, client, tool, instance, arguments, outcome, duration_ms,"
-                " result_bytes, transport, address FROM activity ORDER BY id DESC LIMIT ?",
+                " result_bytes, transport, address, masking_shown FROM activity"
+                " ORDER BY id DESC LIMIT ?",
                 (limit,),
             ).fetchall()
         return [ActivityEntry(*row) for row in rows]
@@ -377,7 +390,7 @@ class Database:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT id, time, client, tool, instance, arguments, outcome, duration_ms,"
-                " result_bytes, transport, address FROM activity"
+                " result_bytes, transport, address, masking_shown FROM activity"
                 " WHERE (:before IS NULL OR id < :before)"
                 " AND (:tool IS NULL OR tool = :tool)"
                 " AND (:instance IS NULL OR instance = :instance)"
@@ -753,49 +766,66 @@ class Database:
         nothing. Returns the rows stored. At :data:`MAX_MASKING_ROWS` the oldest rows are deleted,
         in the same transaction, so a change is always recorded.
         """
-        with self._connect() as conn:
-            row = conn.execute("SELECT policy, revision FROM masking_snapshot").fetchone()
-            logged = _read_snapshot(row[0]) if row is not None else None
-            update = decide(logged)
-            if update is None:
-                return None
-            stored = update.changes[-MAX_MASKING_ROWS:]
-            for change in stored:
-                conn.execute(
-                    "INSERT INTO masking_changes"
-                    " (time, service, kind, from_state, to_state, source, actor, note)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        change.time,
-                        change.service,
-                        change.kind,
-                        change.from_state,
-                        change.to_state,
-                        change.source,
-                        change.actor,
-                        change.note,
-                    ),
-                )
-            conn.execute(
-                "INSERT INTO masking_snapshot (id, policy, revision) VALUES (1, ?, 1)"
-                " ON CONFLICT (id) DO UPDATE SET policy = excluded.policy,"
-                " revision = masking_snapshot.revision + 1",
-                (json.dumps(update.policy, sort_keys=True),),
-            )
-            excess = conn.execute("SELECT COUNT(*) FROM masking_changes").fetchone()[0]
-            if excess > MAX_MASKING_ROWS:
-                _trim_masking_log(conn, excess - MAX_MASKING_ROWS)
-            return stored
+        applied: MaskingUpdate | None = None
+        try:
+            with self._connect() as conn:
+                row = conn.execute("SELECT policy, revision FROM masking_snapshot").fetchone()
+                logged = _read_snapshot(row[0]) if row is not None else None
+                update = decide(logged)
+                if update is None:
+                    return None
+                stored: list[MaskingChange] = []
+                if update.store:
+                    stored = update.changes[-MAX_MASKING_ROWS:]
+                    for change in stored:
+                        conn.execute(
+                            "INSERT INTO masking_changes"
+                            " (time, service, kind, from_state, to_state, source, actor, note)"
+                            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                            (
+                                change.time,
+                                change.service,
+                                change.kind,
+                                change.from_state,
+                                change.to_state,
+                                change.source,
+                                change.actor,
+                                change.note,
+                            ),
+                        )
+                    conn.execute(
+                        "INSERT INTO masking_snapshot (id, policy, revision) VALUES (1, ?, 1)"
+                        " ON CONFLICT (id) DO UPDATE SET policy = excluded.policy,"
+                        " revision = masking_snapshot.revision + 1",
+                        (json.dumps(update.policy, sort_keys=True),),
+                    )
+                    excess = conn.execute("SELECT COUNT(*) FROM masking_changes").fetchone()[0]
+                    if excess > MAX_MASKING_ROWS:
+                        _trim_masking_log(conn, excess - MAX_MASKING_ROWS)
+                if update.apply is not None:
+                    update.apply()
+                    applied = update
+                return stored if update.store else None
+        except BaseException:
+            # The rows were rolled back, or the commit failed: the change made with them goes too.
+            if applied is not None and applied.undo is not None:
+                applied.undo()
+            raise
 
-    def masking_changes(self, limit: int = 200) -> list[MaskingChange]:
-        """The newest changes first."""
+    def masking_changes(self, limit: int = 200, before: int | None = None) -> list[MaskingChange]:
+        """The newest changes first; with ``before``, those stored before the row with that id."""
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT time, service, kind, from_state, to_state, source, actor, note"
-                " FROM masking_changes ORDER BY id DESC LIMIT ?",
-                (limit,),
+                "SELECT time, service, kind, from_state, to_state, source, actor, note, id"
+                " FROM masking_changes WHERE id < ? ORDER BY id DESC LIMIT ?",
+                (before if before is not None else 2**63 - 1, limit),
             ).fetchall()
         return [MaskingChange(*row) for row in rows]
+
+    def masking_change_count(self) -> int:
+        with self._connect() as conn:
+            count = conn.execute("SELECT COUNT(*) FROM masking_changes").fetchone()[0]
+        return int(count)
 
     # --- retention ------------------------------------------------------------------------------
 
@@ -902,11 +932,12 @@ def _add_rejection_seq(conn: sqlite3.Connection) -> None:
 
 
 def _add_activity_transport(conn: sqlite3.Connection) -> None:
-    """Add ``activity.transport`` and ``activity.address`` to a database made before them (#324):
+    """Add ``activity.transport``, ``activity.address`` and ``activity.masking_shown`` to a database
+    made before them (#324, #333):
     older rows read as NULL, unknown. The schema version stays 2: an older MCParr names its
     columns, so it never reads these and its rows leave them NULL."""
     columns = {row[1] for row in conn.execute("PRAGMA table_info(activity)")}
-    for column in ("transport", "address"):
+    for column in ("transport", "address", "masking_shown"):
         if column not in columns:
             conn.execute(f"ALTER TABLE activity ADD COLUMN {column} TEXT")
 

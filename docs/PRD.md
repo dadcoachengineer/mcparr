@@ -176,8 +176,16 @@ Each must be proven by a test.
   scalar at a key the R1 list pins with the collection `FileJSONDB` and the mode `getById`, so Tdarr
   looks up that one record; it must be a full path from a root with no `.` or `..` part and no
   control character (Unicode category Cc), at most 200 characters.
-- R4. **No secrets out.** No API key, password, cookie, session id, passkey, announce URL, Plex token,
-  user email or IP address in any result or error. Structured results are projected by allowlist. A log
+- R4. **No secrets out.** No API key, password, cookie, session id, passkey, announce URL or Plex
+  token in any result or error, whatever a setting says; and, unless the operator shows that kind of
+  value for that service in `config.yaml` (`masking:`, written by the web interface), no user email,
+  user name or IP address either. A result from a service that shows more than its defaults opens
+  with `Kinds shown: ...`, and Activity records the same list; Activity, the application log and
+  the log export always hide credentials, addresses, email addresses and user names, whatever a
+  setting shows (the assistant wrote a call's arguments, so a path in them reads in Activity). A masked tracker or indexer name, display name or path is
+  hidden in its field and wherever else the same result holds it. A tool that reads several
+  services (`stack_find`, `stack_health`) follows no service's setting: it masks as the defaults
+  do. Structured results are projected by allowlist. A log
   read from a known format returns only an allowlist of record types and fields (for OpenAudible, whose
   log holds Audible decryption keys and the account name, only records of known kinds). All free text
   (log lines, error bodies) then passes a value-shape redactor as a backstop: query parameters such as `apikey`, `token`
@@ -306,6 +314,7 @@ Pages:
 | Instances | One card per configured instance, grouped as in section 4, with its health. Add and edit in a modal: kind, name, URL, credential, enabled. A Test button sends that kind's status request from the R1 list (never the app's own connection-test endpoint), with R1's no-redirect rule and timeout; for a kind read from files (Kometa, Recyclarr, qbit_manage, OpenAudible, an ingest folder), it checks that the mount is readable and the expected file is there. |
 | Tools | Every tool with its service, description and the requests it may send (read-only view of the R1 list); a switch per tool, which is the allowlist. |
 | Settings, General | Bind address, port and URL base (these three apply at the next restart), the allowed Host names and Origins (section 8), the login, the HTTP transport (on or off) and its bearer token, log level, retention of activity (default 30 days) and of application-log records (default 14 days), and how long a changed credential's old value is still removed from answers (default 30 days). |
+| Settings, Masking | Which kinds of value each service shows the assistant, one setting per service and kind (a credential has none), a warning beside a setting that shows more than its default, and the log of changes. A change applies at Save with no password. |
 | Settings, Logging | Log export destinations (section 8): add, edit, switch off, and a Test button that sends one test message. |
 | Settings, UI | Theme (dark, light, follow the system), date and time formats. |
 | System, Status | Version, runtime, data directory, and health messages (an unreachable instance, a credential the app rejects, a tool switched on whose instance is missing, a credential value short enough to mask ordinary words, a user name found in text MCParr returned or logged, a server process that isn't the MCParr release installed on disk). |

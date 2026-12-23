@@ -353,6 +353,7 @@ async def test_activity_lists_calls_newest_first(site: Site) -> None:
         "result_bytes": 340,
         "transport": "http",
         "address": "192.0.2.40",
+        "masking_shown": None,
     }
     # #324: a call recorded before the transport was kept reads as unknown.
     assert (entries[1]["transport"], entries[1]["address"]) == (None, None)

@@ -1,5 +1,6 @@
 import {
   Boxes,
+  EyeOff,
   HeartPulse,
   History,
   Laptop,
@@ -38,6 +39,7 @@ const SETTINGS: readonly NavItem[] = [
     icon: <SlidersHorizontal size={16} aria-hidden />,
   },
   { route: "/settings/logging", label: "Logging", icon: <Send size={16} aria-hidden /> },
+  { route: "/settings/masking", label: "Masking", icon: <EyeOff size={16} aria-hidden /> },
   { route: "/settings/ui", label: "UI", icon: <Palette size={16} aria-hidden /> },
 ];
 

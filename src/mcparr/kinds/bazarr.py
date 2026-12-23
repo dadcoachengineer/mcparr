@@ -45,6 +45,7 @@ from mcparr.kinds.servarr import schema
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
+from mcparr.safety.shown import fixed
 from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "bazarr"
@@ -294,11 +295,13 @@ class History(Paged):
 
 def _local_time(value: object) -> str | None:
     """Bazarr's ``parsed_timestamp``: the time in its server's locale, digits and separators."""
-    return value if isinstance(value, str) and _LOCAL_TIME.fullmatch(value) else None
+    return fixed(value if isinstance(value, str) and _LOCAL_TIME.fullmatch(value) else None)
 
 
 def _score(value: object) -> str | None:
-    return value if isinstance(value, str) and re.fullmatch(r"[0-9.]{1,8}%?", value) else None
+    return fixed(
+        value if isinstance(value, str) and re.fullmatch(r"[0-9.]{1,8}%?", value) else None
+    )
 
 
 async def history(context: ToolContext, arguments: MediaInput) -> History:

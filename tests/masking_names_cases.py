@@ -1,0 +1,185 @@
+"""One real tool call per service and per kind of name it offers (#333, 4b): tracker names, display
+names and IRC nicks, each in the field that holds it and in another text of the same result.
+
+Each fixture function takes the ``value`` of the kind and puts it in the field, and again in
+another text of the answer, upper case, as a title or a torrent's name holds it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+from kind_harness import Answer
+
+from mcparr.kinds.base import ServiceKind
+from mcparr.kinds.plex import PLEX
+from mcparr.kinds.prowlarr import PROWLARR
+from mcparr.kinds.qbittorrent import QBITTORRENT
+from mcparr.kinds.radarr import RADARR
+from mcparr.kinds.seerr import SEERR
+from mcparr.kinds.sonarr import SONARR
+from mcparr.kinds.tautulli import TAUTULLI
+from mcparr.masking_policy import ValueKind
+
+# What no setting hides: it stands beside the value in every fixture.
+BESIDE = "plainword"
+
+
+@dataclass(frozen=True)
+class NameCase:
+    """``tool`` of ``kind`` called with ``arguments`` over ``answers(value)``, where ``value`` is
+    a ``name_kind`` the service offers."""
+
+    kind: ServiceKind
+    name_kind: ValueKind
+    tool: str
+    value: str
+    answers: Callable[[str], Mapping[str, Answer]]
+    arguments: Mapping[str, Any] | None = None
+    # What the result shows beside the value, whatever the setting; and whether the fixture holds
+    # the value (upper case) in another text too.
+    beside: str = BESIDE
+    twice: bool = True
+
+    @property
+    def service(self) -> str:
+        return self.kind.name
+
+
+def _queue(value: str) -> Mapping[str, Answer]:
+    record = {
+        "title": f"Show.S01.{value.upper()}-GRP",
+        "indexer": value,
+        "downloadClient": BESIDE,
+        "status": "downloading",
+        "protocol": "torrent",
+    }
+    return {"/api/v3/queue": {"page": 1, "pageSize": 10, "totalRecords": 1, "records": [record]}}
+
+
+def _prowlarr_indexers(value: str) -> Mapping[str, Answer]:
+    indexer = {"id": 1, "name": value, "protocol": "torrent", "enable": True, "priority": 25}
+    return {"/api/v1/indexer": [indexer], "/api/v1/indexerstatus": []}
+
+
+def _prowlarr_history(value: str) -> Mapping[str, Answer]:
+    event = {
+        "id": 5,
+        "indexerId": 1,
+        "eventType": "indexerQuery",
+        "successful": True,
+        "date": "2026-01-02T03:04:05Z",
+        "data": {"query": f"{value.upper()} {BESIDE}", "source": BESIDE},
+    }
+    indexer = {"id": 1, "name": value}
+    page = {"page": 1, "pageSize": 10, "totalRecords": 1, "records": [event]}
+    return {"/api/v1/history": page, "/api/v1/indexer": [indexer]}
+
+
+def _qbittorrent(value: str) -> Mapping[str, Answer]:
+    torrent = {
+        "name": f"[{value.upper()}] linux {BESIDE}",
+        "state": "stalledUP",
+        "progress": 1,
+        "ratio": 1.5,
+        "size": 1073741824,
+        "tracker": f"https://{value}/announce",
+    }
+    return {"/api/v2/torrents/info": [torrent], "/api/v2/torrents/count": b"1"}
+
+
+def _plex(value: str) -> Mapping[str, Answer]:
+    meta = {
+        "ratingKey": "1",
+        "type": "movie",
+        "title": f"{BESIDE} for {value.upper()}",
+        "User": {"id": "1", "title": value},
+        "Player": {"state": "playing", "product": BESIDE},
+    }
+    return {"/status/sessions": {"MediaContainer": {"size": 1, "Metadata": [meta]}}}
+
+
+def _tautulli(value: str) -> Mapping[str, Answer]:
+    session = {
+        "media_type": "movie",
+        "title": f"{BESIDE} for {value.upper()}",
+        "friendly_name": value,
+        "state": "playing",
+        "progress_percent": "40",
+    }
+    data = {"stream_count": "1", "sessions": [session]}
+    body = {"response": {"result": "success", "message": None, "data": data}}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=body)
+
+    return {"/api/v2": answer}
+
+
+def _tautulli_history(value: str) -> Mapping[str, Answer]:
+    row = {
+        "date": 1700000000,
+        "started": 1700000000,
+        "stopped": 1700003600,
+        "friendly_name": value,
+        "full_title": f"{BESIDE} for {value.upper()}",
+        "media_type": "movie",
+        "watched_status": 1,
+    }
+    body = {
+        "response": {
+            "result": "success",
+            "message": None,
+            "data": {"recordsFiltered": 1, "data": [row]},
+        }
+    }
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=body)
+
+    return {"/api/v2": answer}
+
+
+def _seerr(value: str) -> Mapping[str, Answer]:
+    request = {
+        "id": 12,
+        "status": 2,
+        "type": "movie",
+        "is4k": False,
+        "media": {"tmdbId": 603, "status": 3},
+        "seasons": [],
+        "requestedBy": {"id": 3, "displayName": value},
+    }
+    page = {"pages": 1, "pageSize": 10, "results": 1, "page": 1}
+    return {"/api/v1/request": {"pageInfo": page, "results": [request]}}
+
+
+TRACKER = ValueKind.TRACKER_NAME
+DISPLAY = ValueKind.DISPLAY_NAME
+INDEXER = "NimbusIndex"
+VIEWER = "Quill Harbor"
+
+CASES: tuple[NameCase, ...] = (
+    NameCase(SONARR, TRACKER, "sonarr_queue", INDEXER, _queue),
+    NameCase(RADARR, TRACKER, "radarr_queue", INDEXER, _queue),
+    NameCase(
+        PROWLARR,
+        TRACKER,
+        "prowlarr_indexers",
+        INDEXER,
+        _prowlarr_indexers,
+        beside="torrent",
+        twice=False,
+    ),
+    NameCase(PROWLARR, TRACKER, "prowlarr_history", INDEXER, _prowlarr_history),
+    NameCase(
+        QBITTORRENT, TRACKER, "qbittorrent_torrents", "tracker.nimbus.example.org", _qbittorrent
+    ),
+    NameCase(PLEX, DISPLAY, "plex_sessions", VIEWER, _plex),
+    NameCase(TAUTULLI, DISPLAY, "tautulli_activity", VIEWER, _tautulli),
+    NameCase(TAUTULLI, DISPLAY, "tautulli_history", VIEWER, _tautulli_history),
+    NameCase(SEERR, DISPLAY, "seerr_requests", VIEWER, _seerr, beside="tmdb 603", twice=False),
+)
