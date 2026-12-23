@@ -252,7 +252,9 @@ def paths(sent: list[httpx.Request]) -> list[str]:
 
 
 def context(name: str, answered: dict[str, Any] | None = None, **kwargs: Any) -> FakeContext:
-    kwargs.setdefault("sessions", SessionCache())
+    # The session cache reads the clock the test sets, not today's: a token that ends on a fixed
+    # date must not end while the suite runs.
+    kwargs.setdefault("sessions", SessionCache(clock=NOW.timestamp))
     return FakeContext(
         NPM, tool(NPM, name), answered or answers(), credentials=CREDENTIALS, **kwargs
     )
@@ -689,7 +691,7 @@ async def test_a_refused_permission_says_what_the_account_needs_and_keeps_the_se
 
 
 async def test_the_token_is_not_sent_to_another_address() -> None:
-    sessions = SessionCache()
+    sessions = SessionCache(clock=NOW.timestamp)
     sent: list[httpx.Request] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
