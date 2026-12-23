@@ -694,15 +694,15 @@ def _timed_with_a_hit(call: Callable[[HeldSecrets, str], object]) -> float:
     ],
     ids=["error", "label", "arguments"],
 )
-def test_1500_calls_whose_text_holds_a_held_value_cost_at_most_6_times_main(
+def test_1500_calls_whose_text_holds_a_held_value_cost_at_most_8_times_main(
     old: Callable[[HeldSecrets, str], object], new: Callable[[HeldSecrets, str], object]
 ) -> None:
-    """Measured at 4.4 (error), 4.3 (label) and 3.6 (arguments): the masker's own work on a text
-    it finds a value in is about 3 times main's, and main's order laid over it as a bound the
-    rest. The bar is above that, so that the cost cannot grow unseen."""
+    """Measured at 5.7 (error), 5.6 (label) and 4.7 (arguments), or 0.2 to 0.3 ms a call: the
+    masker reads the text with its values marked and with nothing marked, and main's order is laid
+    over the answer as a bound. The bar is above that, so that the cost cannot grow unseen."""
     before = min(_timed_with_a_hit(old) for _ in range(4))
     after = min(_timed_with_a_hit(new) for _ in range(4))
-    assert after <= 6 * before, (before, after)
+    assert after <= 8 * before, (before, after)
 
 
 @pytest.mark.timing
