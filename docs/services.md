@@ -151,6 +151,21 @@ Plex, Tautulli, Seerr, Maintainerr, Kometa, ReadMeABook, Calibre-Web, OpenAudibl
 The others (Tdarr, autobrr) mask every kind as they always did, and an entry for them in
 `config.yaml` is ignored (a line in the application log says so) until they move.
 
+**What a bad `masking` section does.** A wrong entry never stops MCParr: an unknown service or kind is
+ignored, and a value that is not `show` or `mask`, or a service entry that is not a mapping, masks
+that kind or service, with one line in the application log. `services:` left empty (or set to
+`null`) means that every service shows nothing, not even a kind that is shown by default. A
+`config.yaml` that the strict loader refuses is another matter, in this section as anywhere in the
+file: a duplicate key, an alias, nesting over 32 levels or a key that is not a plain value makes the
+whole file unreadable. A start then fails with a message, and a reload keeps the policy that is
+running. A save on another settings page writes the section back as it was loaded, so it never
+changes what the section means.
+
+**The log of changes.** Each change to what a service shows is a row in the database. It holds at most
+50,000 rows. Past that, the oldest rows are deleted in the same transaction that adds the newest,
+so the newest change is always recorded. The table refuses `UPDATE` and `DELETE` from any other
+statement. That guards against a bug, not against someone who can write the database file.
+
 ## How a tool answers
 
 Each tool answers with structured content, as its output schema describes, and one text block: a
