@@ -8,7 +8,7 @@ processes can write to it at once. It holds:
 - ``app_log``: application-log records, already passed through the R4 redactor;
 - ``login_rejections``: rejected logins, each recorded under the instance that saw it and found by
   an HMAC of the credential alone, so no process retries a login the service already rejected
-  until the credential changes or a retry the administrator confirmed with their password logs in,
+  until the credential changes or a retry the administrator asked for by its own button logs in,
   whatever the instance is called or wherever it points (R1, #166, #46). Each row's ``seq`` comes
   from a counter in ``meta`` that only grows, so a retry claims, and after its login succeeds
   clears, only rejections stored before it was confirmed;
@@ -548,7 +548,7 @@ class Database:
         return row is not None
 
     def confirm_binding(self, credential: str, origin: str) -> None:
-        """Record a binding. Callers must have checked the administrator's password first."""
+        """Record a binding. Callers must have confirmed the address with the administrator."""
         with self._connect() as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO bindings (credential, origin, confirmed_at)"

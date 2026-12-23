@@ -4,20 +4,12 @@
 export class ApiError extends Error {
   readonly status: number;
   readonly retryAfter: number | null;
-  // The server asks for the administrator's password again (PRD section 7).
-  readonly passwordRequired: boolean;
 
-  constructor(
-    status: number,
-    message: string,
-    retryAfter: number | null,
-    passwordRequired = false,
-  ) {
+  constructor(status: number, message: string, retryAfter: number | null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.retryAfter = retryAfter;
-    this.passwordRequired = passwordRequired;
   }
 }
 
@@ -108,21 +100,11 @@ async function request<T>(method: Method, path: string, body?: object): Promise<
         ? data.error
         : `request failed (${response.status})`;
     const retry = Number(response.headers.get("Retry-After"));
-    const passwordRequired =
-      data !== null &&
-      typeof data === "object" &&
-      "password_required" in data &&
-      data.password_required === true;
     if (response.status === 401 && !ASKS_FOR_LOGIN.has(path)) {
       csrfToken = null;
       signedOut?.();
     }
-    throw new ApiError(
-      response.status,
-      message,
-      Number.isFinite(retry) && retry > 0 ? retry : null,
-      passwordRequired,
-    );
+    throw new ApiError(response.status, message, Number.isFinite(retry) && retry > 0 ? retry : null);
   }
   return data as T;
 }
@@ -216,6 +198,8 @@ export interface Kind {
   group: string;
   group_rank: number;
   also: string[];
+  // A line of advice about the address, shown under the URL field.
+  url_note: string | null;
   url_required: boolean;
   credential_parts: CredentialPart[];
   // The ways the credential can be given, each a set of parts; an instance gives exactly one.
@@ -268,7 +252,7 @@ export interface TestResult {
   version: string | null;
   detail: string | null;
   // The credential's login was rejected before, so MCParr sends it no more (R1) unless the
-  // administrator asks for one more try with their password.
+  // administrator asks for one more try, with the button of its own.
   login_withheld?: boolean;
 }
 
@@ -280,17 +264,12 @@ export function instances(): Promise<InstanceList> {
   return request<InstanceList>("GET", "instances");
 }
 
-function withPassword(body: Record<string, unknown>, password: string | null): object {
-  return password === null ? body : { ...body, password };
-}
-
 export function saveInstance(
   original: string | null,
   revision: string,
   instance: InstanceDraft,
-  password: string | null,
 ): Promise<{ revision: string; instance: Instance }> {
-  const body = withPassword({ revision, instance }, password);
+  const body = { revision, instance };
   return original === null
     ? request("POST", "instances", body)
     : request("PUT", `instances/${encodeURIComponent(original)}`, body);
@@ -300,10 +279,15 @@ export function deleteInstance(name: string, revision: string): Promise<{ revisi
   return request("DELETE", `instances/${encodeURIComponent(name)}`, { revision });
 }
 
+// Confirms the saved address for the instance's credentials: the act that lets MCParr send a
+// credential to an address changed by hand in config.yaml.
+export function confirmInstance(name: string, revision: string): Promise<{ instance: Instance }> {
+  return request("POST", `instances/${encodeURIComponent(name)}/confirm`, { revision });
+}
+
 export function testInstance(
   instance: InstanceDraft,
   original: string | null,
-  password: string | null,
   retryLogin = false,
 ): Promise<TestResult> {
   const body: Record<string, unknown> = { instance };
@@ -313,7 +297,7 @@ export function testInstance(
   if (retryLogin) {
     body["retry_login"] = true;
   }
-  return request("POST", "instances/test", withPassword(body, password));
+  return request("POST", "instances/test", body);
 }
 
 // --- tools (PRD section 7): the allowlist switches and the R1 list, read-only.
@@ -415,8 +399,8 @@ export function activity(
   return request<ActivityPage>("GET", `activity?${query.toString()}`);
 }
 
-// --- settings, general: the server section of config.yaml, the bearer token and the login. Every
-// change sends the administrator's password again.
+// --- settings, general: the server section of config.yaml, the bearer token and the login. Only a
+// change of the username or the password sends the administrator's password again.
 
 export type ServerLogLevel = "debug" | "info" | "warning" | "error";
 
@@ -463,13 +447,12 @@ export function generalSettings(): Promise<GeneralSettings> {
 export function saveGeneralSettings(
   revision: string,
   server: ServerSettings,
-  password: string,
 ): Promise<GeneralSettings> {
-  return request<GeneralSettings>("PUT", "settings/general", { revision, server, password });
+  return request<GeneralSettings>("PUT", "settings/general", { revision, server });
 }
 
-export function newBearerToken(password: string): Promise<{ token: string }> {
-  return request<{ token: string }>("POST", "settings/token", { password });
+export function newBearerToken(): Promise<{ token: string }> {
+  return request<{ token: string }>("POST", "settings/token", {});
 }
 
 // Every other session ends; this one goes on with a new session id and CSRF token.
@@ -485,9 +468,7 @@ export async function changeLogin(
   return remember(await request<Session>("PUT", "settings/login", body));
 }
 
-// --- settings, logging: the syslog destinations the logs are exported to (PRD section 8). A
-// change that sends logs somewhere new, or a Test of a destination not saved and on, needs the
-// administrator's password again.
+// --- settings, logging: the syslog destinations the logs are exported to (PRD section 8).
 
 export type SyslogTransport = "udp" | "tcp" | "tls";
 export type Framing = "newline" | "octet-counting";
@@ -532,18 +513,12 @@ export function loggingSettings(): Promise<LoggingSettings> {
 export function saveLoggingSettings(
   revision: string,
   destinations: LogDestination[],
-  password: string | null,
 ): Promise<LoggingSettings> {
-  return request<LoggingSettings>(
-    "PUT",
-    "settings/logging",
-    withPassword({ revision, destinations }, password),
-  );
+  return request<LoggingSettings>("PUT", "settings/logging", { revision, destinations });
 }
 
 export function testLogDestination(
   destination: LogDestination,
-  password: string | null,
 ): Promise<{ ok: boolean; error?: string }> {
-  return request("POST", "settings/logging/test", withPassword({ destination }, password));
+  return request("POST", "settings/logging/test", { destination });
 }

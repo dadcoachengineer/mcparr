@@ -199,8 +199,10 @@ def test_cut_held_and_the_margin_apply_only_while_holding() -> None:
     assert (cut_held(text, 12), held_margin()) == (text[:12], 0)
     with holding(HeldSecrets([PLAIN, SHORT])):
         assert cut_held(text, 12) == "x" * 10 + HELD_MARK
-        # The longest form is the value percent-encoded twice.
-        assert held_margin() == len(quote(quote(PLAIN, safe=""), safe=""))
+        # The longest form is the value percent-encoded twice; the margin also holds it in Base64.
+        longest = len(quote(quote(PLAIN, safe=""), safe=""))
+        assert HeldSecrets([PLAIN, SHORT]).longest == longest
+        assert held_margin() > longest
 
 
 def test_a_cut_through_two_overlapping_values_leaves_neither() -> None:

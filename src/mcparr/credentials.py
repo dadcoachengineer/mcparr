@@ -499,9 +499,83 @@ def _yaml_value(text: str, key: str) -> object:
     return node
 
 
-def _read_reference(path: Path) -> str:
-    """A referenced file's text: a regular file of at most 64 KiB, so a FIFO cannot hang startup."""
-    return read_regular(path, _MAX_FILE_BYTES).decode("utf-8")
+OWN_DATA_REFUSAL: Final = (
+    "a credential file cannot be one of MCParr's own files (credentials.json, mcparr.db, "
+    "config.yaml and the others it writes in its data directory)"
+)
+# What MCParr itself writes in its data directory: the credential file, the database with its
+# SQLite side files, config.yaml with its backup, and the setup token; and the temporary files
+# the writers make (``tempfile.mkstemp``: the prefix and eight characters) before they move
+# one into place. Any other file there, a key file kept by the operator, is read as anywhere.
+_OWN_NAMES: Final = frozenset(
+    {
+        CREDENTIAL_FILE,
+        DATA_MARKER,
+        f"{DATA_MARKER}-wal",
+        f"{DATA_MARKER}-shm",
+        f"{DATA_MARKER}-journal",
+        "config.yaml",
+        "config.yaml.bak",
+        "setup-token",
+    }
+)
+_OWN_TEMP: Final = re.compile(
+    r"\.(?:credentials|config\.yaml|config\.yaml\.bak|setup-token)\.[A-Za-z0-9_]{8}"
+)
+
+
+class OwnDataError(CredentialError):
+    """A file source names one of MCParr's own files."""
+
+
+def _own_name(name: str) -> bool:
+    return name in _OWN_NAMES or _OWN_TEMP.fullmatch(name) is not None
+
+
+def is_own_file(path: Path, data_dir: Path) -> bool:
+    """Whether ``path``, with links and ``..`` resolved, names one of MCParr's own files."""
+    try:
+        resolved = Path(os.path.realpath(path))
+        root = Path(os.path.realpath(data_dir))
+    except (OSError, ValueError):
+        return True  # cannot tell: refuse
+    return resolved.parent == root and _own_name(resolved.name)
+
+
+def _own_file_ids(data_dir: Path) -> set[tuple[int, int]]:
+    """The (device, inode) of each of MCParr's own files, so a hard link to one is found."""
+    ids: set[tuple[int, int]] = set()
+    try:
+        with os.scandir(data_dir) as entries:
+            for entry in entries:
+                if not _own_name(entry.name):
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                ids.add((info.st_dev, info.st_ino))
+    except OSError:
+        pass
+    return ids
+
+
+def _read_reference(path: Path, data_dir: Path) -> str:
+    """A referenced file's text: a regular file of at most 64 KiB, so a FIFO cannot hang startup.
+
+    One of MCParr's own files is refused: by its path, links and ``..`` resolved, and by the
+    opened file's identity, so a hard link, or a link swapped in after the first check, does not
+    get past it either.
+    """
+    if is_own_file(path, data_dir):
+        raise OwnDataError(OWN_DATA_REFUSAL)
+    own = _own_file_ids(data_dir)
+
+    def refuse_own(info: os.stat_result) -> None:
+        if (info.st_dev, info.st_ino) in own:
+            raise OwnDataError(OWN_DATA_REFUSAL)
+
+    return read_regular(path, _MAX_FILE_BYTES, check=refuse_own).decode("utf-8")
 
 
 def _plain(value: object, where: str) -> str:
@@ -526,8 +600,12 @@ def resolve_reference(
     part: str,
     credentials: CredentialFile,
     env: Mapping[str, str],
+    data_dir: Path,
 ) -> str:
-    """The credential value a source names; a :class:`CredentialError` names only the source."""
+    """The credential value a source names; a :class:`CredentialError` names only the source.
+
+    A file source may not read one of MCParr's own files in ``data_dir`` (:func:`_read_reference`).
+    """
     where = f"instance {instance!r}, credential {part!r}"
     if isinstance(source, StoredCredential):
         value = credentials.stored.get(instance, {}).get(part)
@@ -540,7 +618,9 @@ def resolve_reference(
         return _plain(env[source.env], where)
     if isinstance(source, FileReference):
         try:
-            text = _read_reference(source.file)
+            text = _read_reference(source.file, data_dir)
+        except OwnDataError as error:
+            raise OwnDataError(f"{where}: {error}") from None
         except (OSError, ValueError) as error:
             raise CredentialError(
                 f"{where}: referenced file cannot be read: {type(error).__name__}"

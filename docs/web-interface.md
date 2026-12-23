@@ -46,17 +46,29 @@ The Instances page edits `config.yaml` and the credential file for you.
   sends a request to whatever address the form names, it's rate-limited: 60 per client address in
   ten minutes, and 4 at a time.
 - **A credential only goes to an address you've confirmed.** Saving a new instance, URL, name or
-  stored credential asks for your password again, and so does Test for an address that isn't
-  confirmed yet. The password you give for a Test also covers a Save of the same addresses and
-  credentials, from the same browser, within five minutes.
-  Wrong passwords count as failed logins.
+  credential confirms the address you save, and asks for no password. A line above the buttons
+  names the address first: Test sends the credential there, and Save confirms it. An address you
+  changed by hand in `config.yaml` shows **not confirmed**, and MCParr sends it no credential until
+  you open the instance and click **Confirm address**. That button does nothing else, and Save
+  doesn't do it for you. Test still sends the credential to an unconfirmed address, and confirms
+  nothing.
+  What this gives up: someone at a browser that's signed in, or who has taken its session, can
+  point a stored credential at another server. They can also name an environment variable or a file
+  as a credential's source and send its value to an address of their choice, by Test or by saving an
+  instance, make a new MCP token, add a log destination, and change the allowlists, the trusted
+  proxies and the address the server listens on. A file source may not read one of MCParr's own
+  files (`credentials.json`, the database, `config.yaml`, the setup token and their backups and
+  temporary files): the form and a hand-edited `config.yaml` are both refused, with a sentence that
+  says so. A key file you keep in the data directory is still read. A session ends after a day idle or
+  seven days, and signing out ends it. Serve the page over HTTPS, and keep MCParr behind a login you
+  trust: the Origin and CSRF checks and the limits on sign-in attempts do the rest.
 - **A rejected login is not sent again** (qBittorrent bans an address after repeated failed
   logins). If Test says a login with this credential was rejected, fix the cause first: a wrong
   password, or a reverse proxy or a host check that refused it. Then click **Send one login again**
-  under the result and give your password. MCParr sends one login, and forgets the rejection
+  under the result. MCParr sends one login, and forgets the rejection
   only if that login succeeds. If the app rejects it, bans the address or doesn't answer, or the
   retry is cut off before the login is accepted, the credential stays withheld. Two retries sent at
-  once send one login, unless the first succeeds: then the second logs in too, with the password
+  once send one login, unless the first succeeds: then the second logs in too, with the credential
   that just worked. A retry sent while another's login is still unanswered is withheld if that login
   is rejected, sends its own if that login ends with a ban, an error or no answer, and logs in too
   if it succeeds. A new credential needs no retry.
@@ -123,8 +135,9 @@ it as it is.
 ## Settings
 
 **General** edits the `server` section of `config.yaml`, makes the HTTP transport's bearer token,
-and changes the administrator's login. Each change asks for your password again, because these
-settings decide who can reach MCParr.
+and changes the administrator's login. Only changing the username or the password asks for your
+password again. Every other change applies when you save it, except replacing a bearer token that
+is already set: that asks once more in place, with no password, since it disconnects every client.
 
 - The bind address, port and URL base apply at the next restart. New retention periods apply at the
   next hourly prune. Everything else applies at once.
@@ -137,9 +150,8 @@ settings decide who can reach MCParr.
   `MCPARR_BIND`) are shown read-only, since the environment wins.
 
 **Logging** adds, edits, switches off and removes [log export](log-export.md) destinations, and
-shows each one's health. Adding one, switching one on, or changing one that's on asks for your
-password again, because it decides where your logs go. **Test** sends one test record to the
-destination.
+shows each one's health. A change applies when you save it, with no password. **Test** sends one
+test record to the destination.
 
 **UI** holds the theme and the date and time formats. They're kept in the browser, not on the
 server.

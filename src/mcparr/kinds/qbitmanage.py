@@ -33,12 +33,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from mcparr.config import KindSchema
 from mcparr.files import read_in_thread, read_tail
 from mcparr.kinds.base import ServiceKind
-from mcparr.kinds.common import InstanceInput, choose_instance, text
+from mcparr.kinds.common import InstanceInput, choose_instance, text, use_masker
 from mcparr.kinds.logtext import RUN_TIME, TIME, Record, iso, lines, text_record
 from mcparr.masking_policy import ValueKind
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "qbitmanage"
+use_masker(KIND)
 TAIL_BYTES: Final = 2 * 1024 * 1024
 MAX_COUNTS: Final = 30
 # A block is the run's summary: at most one line per count, the commands, the run time, the next

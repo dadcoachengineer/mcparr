@@ -14,6 +14,7 @@ from mcparr.kinds.kometa import KOMETA
 from mcparr.kinds.kuma import KUMA
 from mcparr.kinds.maintainerr import MAINTAINERR
 from mcparr.kinds.mousehole import MOUSEHOLE
+from mcparr.kinds.npm import NPM
 from mcparr.kinds.openaudible import OPENAUDIBLE
 from mcparr.kinds.plex import PLEX
 from mcparr.kinds.prowlarr import PROWLARR
@@ -27,6 +28,7 @@ from mcparr.kinds.shelfmark import SHELFMARK
 from mcparr.kinds.sonarr import SONARR
 from mcparr.kinds.tautulli import TAUTULLI
 from mcparr.kinds.tdarr import TDARR
+from mcparr.kinds.threadfin import THREADFIN
 
 KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
     {
@@ -54,6 +56,8 @@ KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
             OPENAUDIBLE,
             DOCKER,
             KUMA,
+            THREADFIN,
+            NPM,
         )
     }
 )

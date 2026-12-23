@@ -125,12 +125,13 @@ from mcparr.files import (
     regular_file,
 )
 from mcparr.kinds.base import Folder, ServiceKind
-from mcparr.kinds.common import InstanceInput, choose_instance, text, word
+from mcparr.kinds.common import InstanceInput, choose_instance, text, use_masker, word
 from mcparr.kinds.logtext import lines
 from mcparr.masking_policy import ValueKind
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "recyclarr"
+use_masker(KIND)
 TAIL_BYTES: Final = 2 * 1024 * 1024
 # How much of the logs, server and run logs together, is searched for a sync from their ends, end
 # reads included, in all: about ten days of a v9 server's health-check and request records (#298,
