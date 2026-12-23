@@ -123,6 +123,32 @@ def test_only_a_word_after_an_address_costs_a_second_reading(value: str, reading
     assert len(made) == readings
 
 
+@pytest.mark.parametrize(
+    "hidden", ["\u200b", "\u00ad", "\u2060", "\ufeff", "\u202e", "\x00", "\x07"]
+)
+@pytest.mark.parametrize("joint", ["%40", "%3A"])
+def test_an_invisible_character_before_the_key_changes_nothing(hidden: str, joint: str) -> None:
+    for place in (f"{hidden}{joint}", f"%{hidden}{joint[1:]}", f"{joint}{hidden}"):
+        value = f"admin@2001:db8::1{place}{KEY}&x=1"
+        assert redact(value) == f"{E}&x=1"
+        assert unfenced(text("s", "f", value)).removesuffix("&x=1").removesuffix("&amp;x=1") == E
+
+
+def test_a_reading_within_a_reading_makes_no_third() -> None:
+    value = f"user@2001:db8::15%40{KEY}"
+    made: list[str] = []
+
+    def make() -> str:
+        made.append("")
+        return ""
+
+    def shown(answer: str) -> str:
+        return answer
+
+    redactor.with_joined_keys(value, lambda: redactor.with_joined_keys(value, make, shown), shown)
+    assert len(made) == 3  # two in the first reading, one in the second
+
+
 def test_an_answer_that_the_masker_cannot_give_is_never_replaced_or_taken() -> None:
     # None: the caller hides the whole text. The masker gives it for this one, as on main.
     value = (

@@ -1635,7 +1635,10 @@ def with_joined_keys[T](text: str, make: Callable[[], T], shown: Callable[[T], s
     are compared without it and with it."""
     first = make()
     before = shown(first)
-    if before is None or _READ_JOINED.get() or _V6_JOINED_THERE.search(text) is None:
+    if before is None or _READ_JOINED.get() or "%" not in text:
+        return first
+    # As the passes read it: an invisible character parts no address from a key.
+    if _V6_JOINED_THERE.search(strip_invisible(text)) is None:
         return first
     token = _READ_JOINED.set(True)
     try:
