@@ -9,7 +9,7 @@ setting that cannot be used masks. The table over every service is in
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 
 import pytest
@@ -323,7 +323,7 @@ def _cost(line: str, held: HeldSecrets) -> float:
     return best
 
 
-GROWTH = {
+GROWTH: dict[str, Callable[[int], str]] = {
     "runs in one word": lambda n: ",".join(f"192.0.2.{i % 250 + 1}" for i in range(n)),
     "runs with spaces": lambda n: " ".join(f"192.0.2.{i % 250 + 1}" for i in range(n)),
     "many words": lambda n: " ".join(f"word{i} jsmith bob@example.com" for i in range(n)),
