@@ -218,7 +218,8 @@ FOUND_ARGUMENTS: tuple[dict[str, Any], ...] = (
     {
         "title": "90676?MOVIES/",
         "instance": [
-            "S3cr3t&#x26;P&#x40;ss&#x2f;word&#x2b;&#x3d;2024&#x21;\nna\xefve&#x2d;p\xe4ssword&#x2d;9"
+            "S3cr3t&#x26;P&#x40;ss&#x2f;word&#x2b;&#x3d;2024&#x21;\n"
+            "na\xefve&#x2d;p\xe4ssword&#x2d;9"
             '"plex-mainhttps://user:\u6771pw@[2001:db8::15]/x/\xad|jsmith?FAKE-PASS-1111(',
             None,
             True,

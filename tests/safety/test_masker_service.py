@@ -494,6 +494,37 @@ def test_1500_calls_with_5_held_values_cost_at_most_1_5_times_main(
     assert after <= 1.5 * before, (before, after)
 
 
+def _timed_with_a_hit(call: Callable[[HeldSecrets, str], object]) -> float:
+    held = HeldSecrets(_FIVE)
+    start = time.perf_counter()
+    for n in range(1_500):
+        call(held, f"Login failed for {_FIVE[0]} at 192.0.2.15 try {n}")
+    return time.perf_counter() - start
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (lambda h, t: main_service.error_text(h, t), lambda h, t: service._error_result(t, h)),
+        (lambda h, t: main_service.held_label(h, t), lambda h, t: service._held_label(h, t)),
+        (
+            lambda h, t: main_service.activity_arguments(h, {"instance": "movies", "q": t}),
+            lambda h, t: service._activity_arguments(h, {"instance": "movies", "q": t}),
+        ),
+    ],
+    ids=["error", "label", "arguments"],
+)
+def test_1500_calls_whose_text_holds_a_held_value_cost_at_most_6_times_main(
+    old: Callable[[HeldSecrets, str], object], new: Callable[[HeldSecrets, str], object]
+) -> None:
+    """Measured at 4.4 (error), 4.3 (label) and 3.6 (arguments): the masker's own work on a text
+    it finds a value in is about 3 times main's, and main's order laid over it as a bound the
+    rest. The bar is above that, so that the cost cannot grow unseen."""
+    before = min(_timed_with_a_hit(old) for _ in range(4))
+    after = min(_timed_with_a_hit(new) for _ in range(4))
+    assert after <= 6 * before, (before, after)
+
+
 def test_a_long_text_is_read_whole_where_it_could_show_a_value_and_cut_where_it_cannot() -> None:
     held = service_corpus.held_for("held")
     text = "word " * 400_000 + service_corpus.KEY
@@ -583,3 +614,51 @@ def test_arguments_where_the_masker_alone_showed_what_main_hid_are_masked_as_mai
         service._activity_arguments(held, arguments),
         main_service.activity_arguments(held, arguments, cut=False),
     )
+
+
+@pytest.mark.parametrize("kind", ["tdarr", "docker", "autobrr", "radarr"])
+def test_no_validation_error_shows_the_front_of_a_held_value_cut_from_a_key(kind: str) -> None:
+    """Differs from main on purpose for the kinds not yet moved: main cut each part of the place
+    at 64 characters before any masking, and showed ``fake-apik``. The place is MCParr's text,
+    not the service's, so the held values are removed from it before the cut."""
+    held = service_corpus.held_for("held")
+    for padding in range(50, 64):
+        error = _invalid("w" * padding + service_corpus.KEY)
+        shown = service._validation_message(error, kind, held)
+        assert "fake" not in shown, (kind, padding, shown)
+    main = main_service.label("w" * 60 + service_corpus.KEY)
+    assert "wfake" in main
+
+
+def _label_of_the_whole_text(held: HeldSecrets, text: str) -> str:
+    """What a label is when the whole text is masked, however long."""
+    with holding(held):
+        cleaned = service.clean_text(service._for_record(text, lines=False))
+    return cleaned[: service._cut(cleaned, service.MAX_LABEL_LENGTH, MARKERS)].strip()
+
+
+def test_a_long_name_is_read_from_the_front_and_a_label_is_what_the_whole_text_gives() -> None:
+    held = service_corpus.held_for("held")
+    key = service_corpus.KEY
+    texts = [
+        "n" * 5_000_000,
+        key * 3 + "tail" * 5_000,
+        "\u200b" * 6_000 + "name " + key + " end",
+        "x" * (service._LABEL_READ - 5) + key + " end" * 3_000,
+        "x" * (service._LABEL_READ - 1) + "plex" + " end" * 3_000,
+        *(f"{key} " * 80 + "y" * pad + key for pad in range(0, 5_000, 777)),
+    ]
+    for text in texts:
+        assert service._held_label(held, text) == _label_of_the_whole_text(held, text), text[:30]
+    start = time.perf_counter()
+    for _ in range(3):
+        service._held_label(held, "n" * 4_000_000)
+    assert (time.perf_counter() - start) / 3 < 0.1
+
+
+def test_the_front_of_a_held_value_at_the_end_of_what_a_label_reads_never_shows() -> None:
+    held = service_corpus.held_for("held")
+    key = service_corpus.KEY
+    for offset in range(service._LABEL_READ - len(key) - 2, service._LABEL_READ + 2):
+        label = service._held_label(held, "\u200b" * offset + key + " tail")
+        assert "fake" not in label

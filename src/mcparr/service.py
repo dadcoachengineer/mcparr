@@ -428,14 +428,33 @@ def _for_assistant(text: str, *, lines: bool = False, max_length: int | None = N
     return _masked(text, lines=lines, max_length=max_length)
 
 
+# What a label reads of a long name at first, and how much more than the label's own length it
+# must have shown before it stops: the first characters of the masked text are those of the
+# masked prefix, except at its end, where a held value the prefix cuts is left unmasked. That
+# tail is no longer than the longest form of a held value, and a shape the prefix cuts is masked
+# as far as it goes. Read whole if the prefix is not enough.
+_LABEL_READ: Final = 4096
+_LABEL_MARGIN: Final = 1024
+
+
 def _label(value: object, mask: Callable[..., str] | None = None) -> str:
     """A short, clean, masked single-line label from client-supplied text: the text masked as
     the client wrote it, with the values the call holds (``mask`` is :func:`_for_record` for a
     record and :func:`_for_assistant` in an error), then cleaned as the fence cleans, and cut to
-    :data:`MAX_LABEL_LENGTH` never through a marker."""
+    :data:`MAX_LABEL_LENGTH` never through a marker. A long text is read from the front, as far
+    as that shows the label with the margin above and the longest held form after it."""
+    if not isinstance(value, str) or not value:
+        return ""
     masked = mask or _for_record
-    text = masked(value, lines=False) if isinstance(value, str) and value else ""
-    cleaned = clean_text(text)
+    held = current_held()
+    wanted = MAX_LABEL_LENGTH + _LABEL_MARGIN + (held.longest if held is not None else 0)
+    size = _LABEL_READ
+    while True:
+        part = value[:size]
+        cleaned = clean_text(masked(part, lines=False))
+        if len(part) == len(value) or len(cleaned) >= wanted:
+            break
+        size *= 8
     return cleaned[: _cut(cleaned, MAX_LABEL_LENGTH, MARKERS)].strip()
 
 
@@ -446,7 +465,9 @@ def _held_label(held: HeldSecrets, value: object, mask: Callable[..., str] | Non
 
 
 def _error_label(held: HeldSecrets, value: object) -> str:
-    """:func:`_held_label` for text that an error shows the assistant."""
+    """:func:`_held_label` for text that an error shows the assistant. The error is masked again
+    whole, but a name cut to its label first would leave the front of a held value at the cut
+    for that to miss: it is masked before it is cut."""
     return _held_label(held, value, _for_assistant)
 
 
@@ -513,14 +534,15 @@ _BLANK_LETTERS: Final = frozenset({0x115F, 0x1160, 0x2800, 0x3164, 0xFFA0})
 
 def _validation_message(error: ValidationError, kind: str, held: HeldSecrets) -> str:
     """The first five faults of ``error``, each place named by a label. The kinds not yet moved
-    cut each part of a place at 64 characters before it is redacted, as before; for the others
-    the place is masked whole with ``held``'s values and cut after, so a cut cannot leave the
-    front of a value showing."""
+    redact the place as before, after ``held``'s values are removed from it whole; the others
+    mask it whole with them. Either way a cut leaves no front of a value showing."""
     parts = []
     for item in error.errors()[:5]:
         if kind in _REDACTOR_KINDS:
-            place = ".".join(str(p)[:MAX_LABEL_LENGTH] for p in item["loc"][:4]) or "(arguments)"
-            label = _redactor_label(place)
+            # Not as main did it: the held values are removed before the cut, which left the
+            # front of a value showing, and this is MCParr's text, not the service's.
+            place = ".".join(str(p) for p in item["loc"][:4]) or "(arguments)"
+            label = _redactor_label(held.scrub(place))
         else:
             place = ".".join(str(p) for p in item["loc"][:4]) or "(arguments)"
             label = _held_label(held, place, _for_assistant)

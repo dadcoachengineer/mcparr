@@ -610,7 +610,7 @@ def test_a_docker_line_and_health_output_are_bounded_as_returned() -> None:
     assert health == f"<<untrusted:docker.health.output>>{REDACTED}<</>>"
 
 
-def test_a_user_name_in_text_masked_whole_is_not_noted() -> None:
+def test_a_user_name_is_not_noted_in_text_masked_whole_and_is_in_text_masked_in_words() -> None:
     # The whole text is masked, so the user name in it is not shown, and not noted (#300).
     text = "fakeuser01 x&" + "deadbeef" * 5 + NFD_HELD
     held = HeldSecrets(["\u00c5ngstr\u00f6m7", "fakeuser01"], watch=["fakeuser01"])
