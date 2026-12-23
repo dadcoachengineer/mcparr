@@ -176,7 +176,7 @@ def test_a_cut_inside_a_marker_of_the_redactors_answer_is_read_as_far_as_the_mar
 def test_a_record_the_masker_gives_up_on_is_written_whole_never_as_it_came(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(masker_module, "masked_whole", lambda *a, **k: None)
+    monkeypatch.setattr(masker_module, "masked_whole", lambda *a, **k: (None, []))
     assert mask_for_log(f"refused with {KEY}") == "[REDACTED]"
 
 
