@@ -329,7 +329,7 @@ async def test_a_container_in_detail_without_its_environment_command_or_host_pat
         "2026-12-16T09:54:01Z",
     ]
     assert output.networks == ["<<untrusted:docker.network.name>>media_default<</>>"]
-    assert [(m.type, m.read_write) for m in output.mounts] == [("bind", False), ("volume", True)]
+    assert [(m.type, m.read_write) for m in output.mounts] == [("volume", True), ("bind", False)]
     out = dumped(output) + output.text()
     for secret in SECRETS:
         assert secret not in out
@@ -953,3 +953,93 @@ def test_a_health_output_cut_inside_a_password_holding_the_user_name_loses_all_o
     with holding(HeldSecrets([user, password])):
         _, _, [found] = dk._health({"Status": "unhealthy", "Log": [entry]})
     assert found.output == f"<<untrusted:docker.health.output>>{REDACTED} {REDACTED}...<</>>"
+
+
+PORTS = [
+    {"IP": "203.0.113.9", "PrivatePort": 9090, "PublicPort": 19090, "Type": "udp"},
+    {"IP": "::", "PrivatePort": 8080, "PublicPort": 18081, "Type": "tcp"},
+    {"PrivatePort": 8080, "Type": "udp"},
+    {"IP": "203.0.113.9", "PrivatePort": 8080, "PublicPort": 18080, "Type": "tcp"},
+    {"PrivatePort": 80, "Type": "tcp"},
+]
+
+
+async def containers_with(ports: list[Any], **extra: Any) -> dk.Containers:
+    listed = [summary("web", "running", Ports=ports, **extra)]
+    output, _ = await call(DOCKER, "docker_containers", {LIST: listed})
+    assert isinstance(output, dk.Containers)
+    return output
+
+
+async def test_ports_come_by_container_port_protocol_and_published_port() -> None:
+    output = await containers_with(PORTS)
+    assert [(p.private, p.protocol, p.public) for p in output.containers[0].ports] == [
+        (80, "tcp", None),
+        (8080, "tcp", 18080),
+        (8080, "tcp", 18081),
+        (8080, "udp", None),
+        (9090, "udp", 19090),
+    ]
+
+
+async def test_the_same_container_in_any_order_gives_the_same_bytes() -> None:
+    first = await containers_with(PORTS)
+    for shift in range(1, len(PORTS)):
+        again = await containers_with(PORTS[shift:] + PORTS[:shift])
+        assert dumped(again) == dumped(first)
+    assert dumped(await containers_with(PORTS[::-1])) == dumped(first)
+
+
+async def test_the_same_fifty_ports_are_shown_whatever_the_order() -> None:
+    many = [
+        {"PrivatePort": port, "PublicPort": port + 1000, "Type": "tcp"} for port in range(1, 121)
+    ]
+    shown = None
+    for ports in (many, many[::-1], many[60:] + many[:60]):
+        output = await containers_with(ports)
+        got = [p.private for p in output.containers[0].ports]
+        assert got == list(range(1, 51))
+        shown = shown or dumped(output)
+        assert dumped(output) == shown
+
+
+async def test_a_flood_of_ports_is_not_read_in_full() -> None:
+    flood = [{"PrivatePort": 60000 - n, "Type": "tcp"} for n in range(50_000)]
+    output = await containers_with(flood)
+    ports = output.containers[0].ports
+    assert len(ports) == dk.MAX_PORTS
+    assert [p.private for p in ports] == sorted(p.private for p in ports)
+    # Only the first 1,000 entries were looked at: 60000 down to 59001.
+    assert min(p.private for p in ports) == 59001
+
+
+async def test_a_container_with_names_from_links_is_named_by_its_own_name() -> None:
+    for names in (["/db", "/web/dbalias"], ["/web/dbalias", "/db"]):
+        listed = [summary("db", "running", Names=names)]
+        output, _ = await call(DOCKER, "docker_containers", {LIST: listed})
+        assert isinstance(output, dk.Containers)
+        assert output.containers[0].name == "<<untrusted:docker.container.name>>db<</>>"
+
+
+async def test_mounts_come_by_destination_whatever_the_order() -> None:
+    mounts = [
+        {"Type": "bind", "Destination": "/data", "RW": False},
+        {"Type": "volume", "Destination": "/config", "RW": True},
+        {"Type": "bind", "Destination": "/data", "RW": True},
+        {"Type": "tmpfs", "Destination": "/a", "RW": True},
+    ]
+    seen = set()
+    for shift in range(len(mounts)):
+        found = inspection() | {"Mounts": mounts[shift:] + mounts[:shift]}
+        output, _ = await call(
+            DOCKER, "docker_container", {"/containers/web/json": found}, {"container": "web"}
+        )
+        assert isinstance(output, dk.Detail)
+        seen.add(dumped(output))
+        assert [(m.type, m.read_write) for m in output.mounts] == [
+            ("tmpfs", True),
+            ("volume", True),
+            ("bind", False),
+            ("bind", True),
+        ]
+    assert len(seen) == 1
