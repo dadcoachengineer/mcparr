@@ -200,8 +200,9 @@ def test_the_step_can_be_left_out_to_give_what_the_passes_before_it_give() -> No
         # A login's password, up to the address after it.
         ("plex=token:4Bf&67#@nas.example.net/x", "[REDACTED]=[REDACTED]"),
         ("plex user:hunter2x!a@192.0.2.1 end", "[REDACTED] user:[REDACTED-EMAIL] end"),
-        # A piece of it that stands in the line twice is shown by no way to read the answer.
-        ("plexu:x!a@192.0.2.1abx!plex#a", "[REDACTED]u:[REDACTED]#a"),
+        # The marker for a login's password and address stays, where it hides all of both.
+        ("plex:hun$ter@2001:db8::1 end", "[REDACTED]:[REDACTED-EMAIL] end"),
+        ("plexu:x!a@192.0.2.1abx!plex#a", "[REDACTED]u:[REDACTED-EMAIL]![REDACTED]#a"),
         # Characters that are not shown stand before the secret's end.
         ("plex=" + "\u200b" * 9 + "password=ab1cd&ef2gh end", "[REDACTED] end"),
         # The next parameter of an address and an HTML reference are no part of a value, and
