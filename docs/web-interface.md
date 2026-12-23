@@ -107,6 +107,11 @@ actually sends (#23). Each tool has a switch. The switches are the `tools` secti
 `config.yaml` (`default`, and `overrides` per tool). A tool that's switched on is offered only while
 an enabled instance of its service exists.
 
+A switch, like a change on the Masking page, has applied in the server when its save returns; if
+it can't be applied then (the file is refused, the log of changes can't be written, or it takes
+over 8 seconds), the page says it is saved and not yet applied, and the server applies it at its next
+check. A `--stdio` process finds a change within its poll of 2 seconds.
+
 A switch for a tool this MCParr doesn't have (one an upgrade renamed or removed) stops startup
 (R6). When that's `config.yaml`'s only problem, the Tools page names those tools and offers to
 remove their switches.

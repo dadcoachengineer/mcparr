@@ -314,3 +314,134 @@ async def test_notify_follows_a_successful_apply_only(harness: Harness) -> None:
                 await anyio.sleep(0.01)
             group.cancel_scope.cancel()
     assert calls == ["notify", "notify"]
+
+
+# --- reload(): a save applies when it returns (#408) --------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_reload_applies_a_change_at_once_and_tells_clients_once(harness: Harness) -> None:
+    told: list[str] = []
+
+    async def notify() -> None:
+        told.append("tools")
+
+    harness.reloader._notify = notify
+    harness.write({"server": {"log_level": "error"}})
+    assert await harness.reloader.reload() is True
+    assert [r.config.server.log_level for r in harness.applied] == ["error"]
+    assert harness.reloader.runtime is harness.applied[0]
+    # asked again, with nothing new: nothing is applied and no one is told again
+    assert await harness.reloader.reload() is True
+    assert len(harness.applied) == 1
+    assert told == ["tools"]
+
+
+@pytest.mark.anyio
+async def test_reload_of_a_file_that_is_refused_says_so_and_keeps_the_running_config(
+    harness: Harness,
+) -> None:
+    running = harness.reloader.runtime
+    harness.write({"server": {"log_level": "nonsense"}})
+    assert await harness.reloader.reload() is False
+    assert harness.reloader.runtime is running
+    assert harness.applied == []
+    harness.write({"server": {"log_level": "error"}})
+    assert await harness.reloader.reload() is True
+
+
+@pytest.mark.anyio
+async def test_reload_whose_apply_fails_says_so(harness: Harness) -> None:
+    def broken(_: Runtime) -> None:
+        raise ValueError("no")
+
+    harness.reloader._on_change = broken
+    harness.write({"server": {"log_level": "error"}})
+    assert await harness.reloader.reload() is False
+    assert harness.reloader.settled() is False
+
+
+@pytest.mark.anyio
+async def test_two_reloads_at_once_never_run_over_each_other(harness: Harness) -> None:
+    inside = 0
+    most = 0
+
+    def slow_apply(runtime: Runtime) -> None:
+        nonlocal inside, most
+        inside += 1
+        most = max(most, inside)
+        harness.applied.append(runtime)
+        inside -= 1
+
+    original = harness.reloader.load_and_log
+    loading = 0
+    overlap = 0
+
+    def watched() -> Runtime | None:
+        nonlocal loading, overlap
+        loading += 1
+        overlap = max(overlap, loading)
+        try:
+            return original()
+        finally:
+            loading -= 1
+
+    harness.reloader._on_change = slow_apply
+    harness.reloader.load_and_log = watched  # type: ignore[method-assign]
+    harness.write({"server": {"log_level": "error"}})
+    results: list[bool] = []
+
+    async def one() -> None:
+        results.append(await harness.reloader.reload())
+
+    async with anyio.create_task_group() as group:
+        for _ in range(8):
+            group.start_soon(one)
+    assert results == [True] * 8
+    assert len(harness.applied) == 1
+    assert most == 1
+    assert overlap == 1
+
+
+@pytest.mark.anyio
+async def test_a_reload_that_takes_too_long_gives_up_and_the_next_serves_what_was_loaded(
+    harness: Harness,
+) -> None:
+    import threading
+
+    release = threading.Event()
+    original = harness.reloader._load
+
+    def slow() -> Runtime:
+        release.wait(10)
+        return original()
+
+    harness.reloader._load = slow
+    harness.write({"server": {"log_level": "error"}})
+    started = anyio.current_time()
+    with pytest.raises(TimeoutError):
+        await harness.reloader.reload(timeout=0.2)
+    assert anyio.current_time() - started < 3  # it did not wait for the worker thread
+    assert harness.applied == []
+    release.set()
+    assert await harness.reloader.reload() is True
+    assert [r.config.server.log_level for r in harness.applied] == ["error"]
+
+
+@pytest.mark.anyio
+async def test_a_reload_that_waits_for_the_poll_past_the_time_limit_gives_up(
+    harness: Harness,
+) -> None:
+    import threading
+
+    release = threading.Event()
+    original = harness.reloader._load
+    harness.reloader._load = lambda: (release.wait(10), original())[1]
+    harness.write({"server": {"log_level": "error"}})
+    async with anyio.create_task_group() as group:
+        group.start_soon(harness.reloader.reload)
+        await anyio.sleep(0.2)
+        with pytest.raises(TimeoutError):
+            await harness.reloader.reload(timeout=0.2)
+        release.set()
+    assert len(harness.applied) == 1

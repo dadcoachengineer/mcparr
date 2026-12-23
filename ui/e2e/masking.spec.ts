@@ -103,6 +103,36 @@ test.describe("masking", () => {
     expect(sent).toHaveLength(2);
   });
 
+  test("a save the server could not apply yet says it is saved and not applied", async ({
+    page,
+  }) => {
+    await masking(page);
+    await page.route("**/api/v1/settings/masking", async (route) => {
+      if (route.request().method() !== "PUT") {
+        await route.fallback();
+        return;
+      }
+      const real = await route.fetch();
+      await route.fulfill({ response: real, json: { ...(await real.json()), applied: false } });
+    });
+    const notice = page.getByText("Saved, but not applied yet");
+    await expect(notice).toHaveCount(0);
+    const select = page.getByLabel("qBittorrent addresses");
+    await select.focus();
+    await page.keyboard.press("s");
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(notice).toBeVisible();
+    await expect(page.getByRole("status")).toContainText("tries again at its next check");
+    await expect.poll(configText).toMatch(/address: show/);
+    // The next save that applies takes the notice away.
+    await page.unroute("**/api/v1/settings/masking");
+    await select.focus();
+    await page.keyboard.press("m");
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(notice).toHaveCount(0);
+    await expect.poll(configText).not.toMatch(/masking/);
+  });
+
   test("the log shows the newest 10 and a button says how many are older", async ({ page }) => {
     await masking(page);
     const select = page.getByLabel("qBittorrent addresses");

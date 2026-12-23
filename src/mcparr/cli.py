@@ -509,7 +509,8 @@ async def serve_http(
             health,
         )
         service = McpService(runtime=runtime, kinds=kinds, db=db, health=health)
-        web = build_api(web_state(service, db, data_dir, health, kinds, env))
+        state = web_state(service, db, data_dir, health, kinds, env)
+        web = build_api(state)
         app = HttpApp(service.server, lambda: service.runtime, web)
         transport_health(runtime, health)
         has_admin = admin_setup(db, data_dir, health)
@@ -523,6 +524,8 @@ async def serve_http(
             also=lambda new: transport_health(new, health),
             audit=logged_reload(changes),
         )
+        # A save on the Masking or Tools page applies when it returns, through this reloader (#408).
+        state.apply = reloader.reload
         if not logged:
             reloader.retry()
         settings = runtime.config.server

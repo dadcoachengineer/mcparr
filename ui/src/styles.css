@@ -1208,3 +1208,11 @@ button.danger {
     max-width: none;
   }
 }
+
+/* A save that is written and not yet applied by the server (#408). */
+.not-applied {
+  margin: 12px 0 0;
+  padding: 8px 12px;
+  border-left: 4px solid var(--warning);
+  background: var(--surface);
+}

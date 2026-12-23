@@ -442,3 +442,21 @@ def test_tdarr_s_pinned_sort_and_empty_filters_are_on_its_page() -> None:
     assert table["body"] == "json"
     assert table["fixed_arrays"] == {"data.sorts": [{"id": "lastHealthCheckDate", "desc": True}]}
     assert "data.filters" in table["empty_arrays"]
+
+
+async def test_a_tool_switch_asks_the_reloader_to_apply_it_and_says_whether_it_did(
+    site: Site,
+) -> None:
+    outcomes = iter([True, False])
+
+    async def apply(seconds: float) -> bool:
+        return next(outcomes)
+
+    site.state.apply = apply
+    async with site.client() as c:
+        first = await put_tools(
+            c, {"default": "enabled", "overrides": {"stack_health": "disabled"}}
+        )
+        second = await put_tools(c, {"default": "enabled", "overrides": {}})
+    assert first.status_code == second.status_code == 200
+    assert (first.json()["applied"], second.json()["applied"]) == (True, False)

@@ -333,6 +333,8 @@ export interface ToolView {
 
 export interface ToolList {
   revision: string | null;
+  // Only in the answer to a save: false when the change is saved and not yet applied (#408).
+  applied?: boolean;
   error?: string;
   // When config.yaml's only problem is switches for tools this MCParr does not have: their names,
   // and the revision of config.yaml they were read from.
@@ -562,6 +564,8 @@ export interface MaskingProblem {
 
 export interface MaskingSettings {
   revision: string | null;
+  // Only in the answer to a save: false when the change is saved and not yet applied (#408).
+  applied?: boolean;
   error?: string;
   services: MaskingService[];
   problems?: MaskingProblem[];
