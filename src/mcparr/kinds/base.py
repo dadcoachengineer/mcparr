@@ -37,6 +37,10 @@ class Probe:
     """What ``stack_health`` learns from one instance's status request."""
 
     version: str | None
+    # A reason the instance is not fine although it answered, in one sentence: Test shows it as
+    # an error. ``note`` is a remark on an instance that is fine.
+    problem: str | None = None
+    note: str | None = None
 
 
 type ProbeFunction = Callable[[ServiceClient], Awaitable[Probe]]

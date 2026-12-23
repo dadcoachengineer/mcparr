@@ -99,6 +99,33 @@ def test_nothing_held_is_one_masker_that_finds_nothing() -> None:
     assert mask_text(f"a {KEY} b") == redact(f"a {KEY} b")
 
 
+@pytest.mark.parametrize("lines", [False, True])
+def test_mask_text_ends_with_the_last_step_as_mask_and_redact_do(lines: bool) -> None:
+    """#379: the passes run to their answer, every pick included, and the step runs over it, so a
+    text with nothing held is masked as :func:`redact` masks it (#357, #364)."""
+    for value in (
+        "user:hunter2x!tail@192.0.2.1",
+        "app:hunter2x@postgres:5432",
+        "password=a&b next",
+    ):
+        assert mask_text(value, lines=lines) == redact(value) == mask(value, Declared())
+        assert "hunter2x" not in str(mask_text(value, lines=lines))
+        assert "a&b" not in str(mask_text(value, lines=lines))
+
+
+def test_mask_text_cuts_where_the_text_without_the_step_is_cut() -> None:
+    """The cut falls where it falls without the last step, and the step is laid over what is
+    left (#379): a cut of the text before the step would show the front of a password the step
+    hides whole, and a cut of the stepped text would show text that the cut did not."""
+    value = "user:hunter2x!tail@192.0.2.1"
+    for limit in range(1, len(value)):
+        cut = mask_text(value, max_length=limit)
+        assert cut is not None
+        assert len(cut.removesuffix(TRUNCATION_MARKER)) <= limit, (limit, cut)
+        assert "hunter2x" not in cut, (limit, cut)
+        assert "tail" not in cut, (limit, cut)
+
+
 # --- 2. lines ---
 
 _TRACEBACK = (
@@ -174,9 +201,18 @@ def _every_kind() -> Iterator[str]:
         yield module.name
 
 
-def test_no_kind_has_moved() -> None:
+# The kinds step 3's PR 4 moves, in its three groups (#333). Tdarr, Docker and autobrr move in steps
+# 5 to 7, and Kuma and qBittorrent declare their values, so they never use the switch.
+PR4_KINDS = frozenset(
+    {"sonarr", "radarr", "prowlarr", "bazarr", "recyclarr"}
+    | {"plex", "tautulli", "seerr", "maintainerr", "kometa"}
+    | {"readmeabook", "calibreweb", "openaudible", "qbitmanage"}
+)
+
+
+def test_only_the_kinds_of_pr_4_have_moved() -> None:
     assert list(_every_kind())
-    assert not common._MASKER_KINDS
+    assert common._MASKER_KINDS <= PR4_KINDS
 
 
 def test_use_masker_moves_a_kind_and_only_that_kind(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -400,6 +436,7 @@ def _calls(kind: str, held: HeldSecrets) -> float:
     return time.perf_counter() - start
 
 
+@pytest.mark.timing
 def test_1500_text_calls_with_5_held_values_cost_at_most_1_5_times_main(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -603,3 +640,20 @@ def test_a_call_that_finds_its_masker_does_not_wait_for_the_lock() -> None:
         thread.join(timeout=5)
         assert not thread.is_alive()
     assert got == [built]
+
+
+@pytest.mark.parametrize(
+    ("value", "now"),
+    [
+        ("apikey=q&&#104;unter2x(fake\u00adKey0000 end)", "apikey=[REDACTED] end)"),
+        ("x password=a&&#104;&#117;nter2x(fake\u00adKey0000)) y", "x password=[REDACTED] y"),
+    ],
+)
+def test_every_pick_is_made_without_the_last_step_with_a_length_limit_too(
+    value: str, now: str
+) -> None:
+    # Made with the step, a pick among the outputs is another one, and the text it gives differs
+    # from the one without a limit (#379).
+    with holding(HeldSecrets(["hunter2x", "fakeKey0000"])):
+        assert mask_text(value) == now
+        assert mask_text(value, max_length=1_000) == now

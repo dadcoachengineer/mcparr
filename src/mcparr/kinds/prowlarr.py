@@ -37,6 +37,7 @@ from mcparr.kinds.common import (
     number,
     records,
     text,
+    use_masker,
     when,
     whole,
     word,
@@ -47,6 +48,7 @@ from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.tools.registry import ToolContext, ToolItem, ToolSpec
 
 KIND: Final = "prowlarr"
+use_masker(KIND)
 
 SCHEMA: Final = schema(KIND)
 

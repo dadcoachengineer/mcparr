@@ -24,7 +24,14 @@ from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.rules import ArgValue, Scalar
 from mcparr.safety.fence import FENCE_CLOSE, fence, one_line
 from mcparr.safety.masker import MARKERS, Declared, mask, mask_text
-from mcparr.safety.redact import REDACTED, held_bounded, redact, shows_other
+from mcparr.safety.redact import (
+    REDACTED,
+    held_bounded,
+    last_step_within,
+    redact_within,
+    shows_other,
+    unstepped,
+)
 from mcparr.tools.registry import ToolContext, ToolError, ToolInput, ToolOutput
 
 DEFAULT_LIMIT: Final = 50
@@ -194,23 +201,27 @@ def text(
     """
     if not isinstance(value, str) or value == "":
         return None
-    if declared is None and service in _MASKER_KINDS:
-        masked = mask_text(value)
-        shown = REDACTED if masked is None else masked
-        return fence(service, field, shown, max_length=max_length, whole=MARKERS)
-    if declared is not None:
-        masked = mask(value, declared)
-        shown = REDACTED if masked is None else masked
-        return fence(service, field, shown, max_length=max_length, whole=MARKERS)
+    if declared is not None or service in _MASKER_KINDS:
+        # The picks are made with no last step, and the cut falls where it falls on that answer:
+        # the step is laid over what is left (#379).
+        with unstepped():
+            masked = mask(value, declared) if declared is not None else mask_text(value)
+        shown, cut = last_step_within(REDACTED if masked is None else masked, max_length, MARKERS)
+        return fence(service, field, shown, max_length=max_length, whole=MARKERS, cut=cut)
     # Redacted as one line, as the fence shows it: a line break the fence turns into a space must
     # not hide a secret's shape or a held value from the redactor (#167). Bounded as fenced, after
     # the cut to length (#134).
     return bounded_text(
         service,
         field,
-        lambda: fence(service, field, redact(one_line(value)), max_length=max_length),
+        lambda: _fenced(service, field, value, max_length),
         max_length,
     )
+
+
+def _fenced(service: str, field: str, value: str, max_length: int) -> str:
+    shown, cut = redact_within(one_line(value), max_length)
+    return fence(service, field, shown, max_length=max_length, cut=cut)
 
 
 async def masking[**P, T](
@@ -297,6 +308,19 @@ def number(value: object) -> float | None:
 
 def flag(value: object) -> bool | None:
     return value if isinstance(value, bool) else None
+
+
+def marked(value: object) -> bool | None:
+    """A yes or no a service writes as a flag, a 0 or 1, or the text "0" or "1" (Plex's ``live``
+    attribute, Tautulli's ``live``). Anything else, and a missing value, is None: "no" is only
+    what the service said, never what its silence suggests."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str) and value in ("0", "1"):
+        return value == "1"
+    return None
 
 
 def when(value: object) -> str | None:

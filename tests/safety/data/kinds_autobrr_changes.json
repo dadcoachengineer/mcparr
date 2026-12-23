@@ -1,0 +1,218 @@
+[
+ {
+  "scenario": "none",
+  "row": 95,
+  "now": [
+   "<<untrusted:autobrr.network.error>>dsn: user:[REDACTED-EMAIL] failed<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "none",
+  "row": 96,
+  "now": [
+   "<<untrusted:autobrr.network.error>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "none",
+  "row": 97,
+  "now": [
+   "<<untrusted:autobrr.network.error>>-e DB=app:[REDACTED-EMAIL]:5432/app<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "none",
+  "row": 98,
+  "now": [
+   "<<untrusted:autobrr.network.error>>redis connect user:[REDACTED-EMAIL] refused<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "none",
+  "row": 100,
+  "now": [
+   "<<untrusted:autobrr.network.error>>postgres user:[REDACTED-EMAIL]:5432 refused<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "none",
+  "row": 101,
+  "now": [
+   "<<untrusted:autobrr.network.error>>GET /login?user=admin&amp;password=[REDACTED]&amp;next=/home HTTP/1.1\" 401<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "none",
+  "row": 102,
+  "now": [
+   "<<untrusted:autobrr.network.error>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "none",
+  "row": 103,
+  "now": [
+   "<<untrusted:autobrr.network.error>>mount error: password=[REDACTED]&amp;user=x rejected<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "none",
+  "row": 104,
+  "now": [
+   "<<untrusted:autobrr.network.error>>form body: username=admin&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "keys",
+  "row": 95,
+  "now": [
+   "<<untrusted:autobrr.network.error>>dsn: user:[REDACTED-EMAIL] failed<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "keys",
+  "row": 96,
+  "now": [
+   "<<untrusted:autobrr.network.error>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "keys",
+  "row": 97,
+  "now": [
+   "<<untrusted:autobrr.network.error>>-e DB=app:[REDACTED-EMAIL]:5432/app<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "keys",
+  "row": 98,
+  "now": [
+   "<<untrusted:autobrr.network.error>>redis connect user:[REDACTED-EMAIL] refused<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "keys",
+  "row": 100,
+  "now": [
+   "<<untrusted:autobrr.network.error>>postgres user:[REDACTED-EMAIL]:5432 refused<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "keys",
+  "row": 101,
+  "now": [
+   "<<untrusted:autobrr.network.error>>GET /login?user=admin&amp;password=[REDACTED]&amp;next=/home HTTP/1.1\" 401<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "keys",
+  "row": 102,
+  "now": [
+   "<<untrusted:autobrr.network.error>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "keys",
+  "row": 103,
+  "now": [
+   "<<untrusted:autobrr.network.error>>mount error: password=[REDACTED]&amp;user=x rejected<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "keys",
+  "row": 104,
+  "now": [
+   "<<untrusted:autobrr.network.error>>form body: username=admin&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "short",
+  "row": 95,
+  "now": [
+   "<<untrusted:autobrr.network.error>>dsn: user:[REDACTED-EMAIL] failed<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "short",
+  "row": 96,
+  "now": [
+   "<<untrusted:autobrr.network.error>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "short",
+  "row": 97,
+  "now": [
+   "<<untrusted:autobrr.network.error>>-e DB=app:[REDACTED-EMAIL]:5432/app<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "short",
+  "row": 98,
+  "now": [
+   "<<untrusted:autobrr.network.error>>redis connect user:[REDACTED-EMAIL] refused<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "short",
+  "row": 100,
+  "now": [
+   "<<untrusted:autobrr.network.error>>postgres user:[REDACTED-EMAIL]:5432 refused<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "short",
+  "row": 101,
+  "now": [
+   "<<untrusted:autobrr.network.error>>GET /login?user=[REDACTED]&amp;password=[REDACTED]&amp;next=/home HTTP/1.1\" 401<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "short",
+  "row": 102,
+  "now": [
+   "<<untrusted:autobrr.network.error>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "short",
+  "row": 103,
+  "now": [
+   "<<untrusted:autobrr.network.error>>mount error: password=[REDACTED]&amp;user=x rejected<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "short",
+  "row": 104,
+  "now": [
+   "<<untrusted:autobrr.network.error>>form body: username=[REDACTED]&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
+  ],
+  "why": "#364"
+ }
+]

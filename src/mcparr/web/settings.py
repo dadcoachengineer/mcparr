@@ -1,11 +1,12 @@
 """The Settings, General page's data (PRD section 7): the ``server`` section, the HTTP transport's
 bearer token and the administrator's login.
 
-Every change here needs the administrator's password again: these settings decide who may reach
-MCParr at all (the Host and Origin allowlists, the trusted proxies, the HTTP transport), so a
-stolen session must not be able to change them. ``server`` is written through the same checked,
-atomic writer as the Instances page. A change that would refuse the very page making it (its Host
-or Origin left off the new allowlists) is refused, since the page could not undo it.
+Only a change of the administrator's username or password asks for the password again. These
+settings decide who may reach MCParr at all (the Host and Origin allowlists, the trusted proxies,
+the HTTP transport), and are guarded by the session and the CSRF check. ``server`` is written
+through the same checked, atomic writer as the Instances page. A change that would refuse the
+very page making it (its Host or Origin left off the new allowlists) is refused, since the page
+could not undo it.
 """
 
 from __future__ import annotations

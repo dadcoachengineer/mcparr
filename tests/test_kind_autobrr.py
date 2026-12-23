@@ -651,6 +651,7 @@ def test_a_host_label_at_its_length_limit_holding_a_held_value_is_masked_whole()
         assert ab._errors("network.error", [error], []) == expected
 
 
+@pytest.mark.timing
 def test_many_host_labels_with_held_values_cost_time_linear_in_their_number() -> None:
     # Were a label with a mark able to match two ways, a failed match would retry 2**n of them:
     # about 8 s for these 24 labels, against well under a millisecond.
@@ -710,6 +711,7 @@ async def test_an_address_at_a_secret_host_is_masked_whole() -> None:
     ]
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     ("text", "secret"),
     [
@@ -794,6 +796,7 @@ def test_an_address_partway_into_a_held_value_is_masked_whole(text: str, at: str
     assert f"[REDACTED]{at}[REDACTED] failed" in found
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     "text",
     [
