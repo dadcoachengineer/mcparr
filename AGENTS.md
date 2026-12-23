@@ -105,7 +105,8 @@ it too. What the assistant reads (an error) and what MCParr writes down (a label
 entry) are masked by two functions, `_for_assistant` and `_for_record`, each from the text as it
 came and never from the other's output, so that a service's settings can reach the first and not
 the second. Every kind is on the masker. A validation message's place has the held values removed
-before it is cut.
+before it is cut. An error that the masker hides whole keeps the tool's masked name, and the cause
+where MCParr wrote it.
 
 ### Before you change how text is masked
 
