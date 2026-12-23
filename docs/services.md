@@ -82,6 +82,9 @@ and `display_name` are shown, and a credential is never shown. The rule for a ki
   in any free text); and because the adapter returns it in a field it can declare (`tracker_name`,
   `display_name`, `irc_nick`, and `file_path` where a path is a field). A kind nothing can find in
   a service's text is not listed, since a setting for it would do nothing.
+  A path is read by its shape, so a held value written glued to the front of something that is no
+  path (`Plex=pass:/f8a2/` with `plex` held) splits it, and what is left is not read as one; a
+  held value anywhere in a real path leaves nothing of the path showing.
 
 | Service | Kinds beyond `address`, `email`, `user_name` | Where it comes from |
 |---|---|---|
