@@ -473,6 +473,7 @@ _EMAIL_V6: Final = re.compile(
 # see what follows it), and the most colons in one (``1:2:3:4:5:6:7::``), so that the ends of it
 # that are tried, and the work for each place, are bounded.
 _V6_RUN: Final = re.compile(r"[0-9A-Fa-f:.]{1,46}")
+_V6_START: Final = re.compile(r"\[?[0-9A-Fa-f]{0,4}:")
 _V6_ZONE: Final = re.compile(_V6_ZONE_TEXT)
 # ``%40`` and ``%3A`` are an ``@`` and a ``:``, and begin no interface's name. A key that one of
 # them joined to an address (``user@2001:db8::15%40`` and 40 hex digits) was read as a zone up to
@@ -488,6 +489,9 @@ _V6_JOINED: Final = re.compile(
     rf"%(?:(?:25)?(?:40|3[Aa]){_KEY_CHAR}{{20,}}|[0-9A-Za-z_~-]{{33,}})"
     rf"(?:(?<==)[ \t]{{1,8}}{_KEY_CHAR}+)?(?<![.:])"
 )
+# Where the second reading can differ at all: such a word after what an address can end in, so not
+# after ``http`` in an encoded URL (``http%3A%2F%2F``).
+_V6_JOINED_THERE: Final = re.compile(rf"(?<=[0-9A-Fa-f:.\]]){_V6_JOINED.pattern}")
 _READ_JOINED: Final[ContextVar[bool]] = ContextVar("mcparr_read_joined", default=False)
 _V6_COLONS: Final = 8
 _HEX_COLONS: Final = re.compile(r"[0-9A-Fa-f:]{0,45}$")
@@ -613,6 +617,8 @@ def _email_v6(text: str) -> str:
         # No login is known to start inside the address before it and not be skipped below: this
         # keeps the text from being written twice if one ever does.
         if match.start() < done:
+            continue
+        if _V6_START.match(text, match.end()) is None:
             continue
         # First what needs no look at the text after it: that can be read to the end of a long word
         # (see _V6_JOINED), and only a login that is replaced takes that word out of the way.
@@ -1628,7 +1634,7 @@ def with_joined_keys[T](text: str, make: Callable[[], T], shown: Callable[[T], s
     are compared without it and with it."""
     first = make()
     before = shown(first)
-    if before is None or _READ_JOINED.get() or _V6_JOINED.search(text) is None:
+    if before is None or _READ_JOINED.get() or _V6_JOINED_THERE.search(text) is None:
         return first
     token = _READ_JOINED.set(True)
     try:
