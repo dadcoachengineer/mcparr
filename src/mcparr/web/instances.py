@@ -44,6 +44,7 @@ from mcparr.config import (
     ConfigError,
     CredentialSource,
     EnvReference,
+    FileReference,
     Instance,
     StoredCredential,
     parse_config,
@@ -52,9 +53,11 @@ from mcparr.config import (
     part_order,
 )
 from mcparr.credentials import (
+    OWN_DATA_REFUSAL,
     CredentialError,
     CredentialFile,
     fits,
+    is_own_file,
     resolve_reference,
     source_identity,
     with_retired,
@@ -421,6 +424,7 @@ class Workspace:
     tools: frozenset[str]
     env: Mapping[str, str] = field(repr=False)
     db: Database
+    data_dir: Path
 
     @property
     def revision(self) -> str:
@@ -468,7 +472,12 @@ def _resolve(
     for part, source in instance.credential.items():
         try:
             values[part] = resolve_reference(
-                source, instance=instance.name, part=part, credentials=view, env=ws.env
+                source,
+                instance=instance.name,
+                part=part,
+                credentials=view,
+                env=ws.env,
+                data_dir=ws.data_dir,
             )
         except CredentialError as error:
             raise InstanceError(400, str(error)) from None
@@ -659,9 +668,16 @@ def plan_save(
 
 
 def check_references(ws: Workspace, change: Change) -> None:
-    """Resolve an enabled instance's references, or the next reload would fail."""
-    if change.instance is not None and change.instance.enabled:
+    """Resolve an enabled instance's references, or the next reload would fail. A disabled
+    instance's need not resolve, but none may name one of MCParr's own files."""
+    if change.instance is None:
+        return
+    if change.instance.enabled:
         _resolve(change.instance, change.stored, ws)
+        return
+    for source in change.instance.credential.values():
+        if isinstance(source, FileReference) and is_own_file(source.file, ws.data_dir):
+            raise InstanceError(400, OWN_DATA_REFUSAL)
 
 
 def plan_delete(ws: Workspace, name: str) -> Change:

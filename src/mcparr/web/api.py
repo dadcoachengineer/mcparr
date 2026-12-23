@@ -493,6 +493,7 @@ def _workspace(state: WebState) -> inst.Workspace:
         tools=state.tools,
         env=state.env,
         db=state.db,
+        data_dir=state.data_dir,
     )
 
 
@@ -690,6 +691,7 @@ async def _save_general(request: Request, state: WebState) -> Response:
                 500, f"the change could not be written: {type(error).__name__}; see MCParr's log"
             ) from None
         written = dataclasses.replace(ws, raw=raw, config=config)
+        _log.info("the general settings (the server section of config.yaml) were saved")
         # 0 takes every old credential value off the disk now (#148). A shorter time does not:
         # each value's time was fixed when it was stored, and the hourly prune takes it off.
         try:
@@ -782,6 +784,7 @@ async def _save_logging(request: Request, state: WebState) -> Response:
                 500, f"the change could not be written: {type(error).__name__}; see MCParr's log"
             ) from None
         written = dataclasses.replace(ws, raw=raw, config=config)
+        _log.info("the log export settings (the log destinations) were saved")
     except inst.InstanceError as error:
         return _instance_error(error)
     return JSONResponse(logging_page.logging_view(written, state.health))
