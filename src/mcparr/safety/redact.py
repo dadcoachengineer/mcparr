@@ -491,7 +491,8 @@ _V6_JOINED: Final = re.compile(
 )
 # Where the second reading can differ at all: such a word after what an address can end in, so not
 # after ``http`` in an encoded URL (``http%3A%2F%2F``).
-_V6_JOINED_THERE: Final = re.compile(rf"(?<=[0-9A-Fa-f:.\]]){_V6_JOINED.pattern}")
+# It begins with the ``%``, so that a text without one costs nothing.
+_V6_JOINED_THERE: Final = re.compile(_V6_JOINED.pattern.replace("%", r"%(?<=[0-9A-Fa-f:.\]]%)", 1))
 _READ_JOINED: Final[ContextVar[bool]] = ContextVar("mcparr_read_joined", default=False)
 _V6_COLONS: Final = 8
 _HEX_COLONS: Final = re.compile(r"[0-9A-Fa-f:]{0,45}$")
@@ -1634,7 +1635,10 @@ def with_joined_keys[T](text: str, make: Callable[[], T], shown: Callable[[T], s
     are compared without it and with it."""
     first = make()
     before = shown(first)
-    if before is None or _READ_JOINED.get() or _V6_JOINED_THERE.search(text) is None:
+    if before is None or _READ_JOINED.get() or "%" not in text:
+        return first
+    # As the passes read it: an invisible character parts no address from a key.
+    if _V6_JOINED_THERE.search(strip_invisible(text)) is None:
         return first
     token = _READ_JOINED.set(True)
     try:
