@@ -113,6 +113,7 @@ from mcparr.safety.redact import (
     shows_other,
     stepped,
     unstepped,
+    with_joined_keys,
     with_last_step,
     written_forms,
 )
@@ -1250,6 +1251,12 @@ def _mask(line: str, masker: Masker, held: HeldSecrets | None) -> str | None:
 
 
 def _mask_found(line: str, masker: Masker, held: HeldSecrets | None) -> tuple[str | None, bool]:
+    """:func:`_mask_once`, or that with a joined key read (see
+    :func:`~mcparr.safety.redact.with_joined_keys`)."""
+    return with_joined_keys(line, lambda: _mask_once(line, masker, held), lambda made: made[0])
+
+
+def _mask_once(line: str, masker: Masker, held: HeldSecrets | None) -> tuple[str | None, bool]:
     """:func:`mask` for ``line`` as it is to be read, with ``masker``'s values,
     and whether one was found.
 

@@ -24,9 +24,11 @@ heading to the next, as the notes of that version's GitHub Release.
 - **Masked addresses, host names, emails and user names have numbers over HTTP:** for a service on
   the shared masker, `[REDACTED-IP-1]` in one result and in another is the same address, and
   `[REDACTED-IP-2]` another, so an assistant can tell that two services name one machine without
-  seeing it. The numbers start again when MCParr restarts and are not stored: stdio, the log,
-  Activity and the log export keep `[REDACTED-IP]`. At most 16 values of a kind are numbered in
-  one call. Text from a service that is written like a numbered marker now reads as text
+  seeing it. It can also tell in which order values were first seen, and how many there were. The
+  numbers start again when MCParr restarts and are not stored: stdio, the log, Activity and the
+  log export keep `[REDACTED-IP]`. At most 16 values of a kind are numbered in one call. If the
+  numbering fails, the call answers without numbers and logs one warning. Text from a service
+  that is written like a numbered marker now reads as text
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **A log of changes to what each service shows:** each change to a service's `masking` settings is
   one row (service, kind of value, old and new state, `web` or `file`, and when) in the database
@@ -54,7 +56,7 @@ heading to the next, as the notes of that version's GitHub Release.
     languages have their own words and word order. A technical token of that shape (`Argon2id`,
     `PostgreSQL16`) after one of those verbs is hidden too.
   - A `[REDACTED]` inside a password's word counts as one character, and as long as a password has
-    to be, so the rest of the word goes too.
+    to be. So the rest of the word goes too, if the whole then has the three kinds.
   - A capital word of 20 characters with an AWS prefix is masked, whatever it is, and so is an
     address with `%2540` after a colon (`mailto:support%2540example.com`). With the cookie goes
     all that is glued to it, to a space, a comma or a semicolon. A login with `%2540` is also
