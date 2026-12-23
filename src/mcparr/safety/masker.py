@@ -1148,6 +1148,20 @@ def mask_text(value: str, *, lines: bool = False, max_length: int | None = None)
     return shown + TRUNCATION_MARKER if cut else shown
 
 
+def mask_text_found(value: str, *, lines: bool = False) -> tuple[str | None, bool]:
+    """:func:`mask_text` with no cut, and whether a value that a call holds was found in the text,
+    in any form the masker reads: for a caller that compares the answer with another where it
+    was."""
+    found = [False]
+
+    def run() -> str | None:
+        held = current_held()
+        masked, found[0] = _mask_found(value if lines else one_line(value), held_masker(held), held)
+        return masked
+
+    return with_last_step(run), found[0]
+
+
 def _masked_text(value: str, lines: bool) -> str | None:
     """:func:`mask_text` without the cut and the last step."""
     return _mask(value if lines else one_line(value), held_masker(current_held()), current_held())
@@ -1214,7 +1228,13 @@ def _alone(text: str) -> tuple[str, _Runs, _Runs]:
 
 
 def _mask(line: str, masker: Masker, held: HeldSecrets | None) -> str | None:
-    """:func:`mask` for ``line`` as it is to be read, with ``masker``'s values.
+    """The text alone that :func:`_mask_found` gives."""
+    return _mask_found(line, masker, held)[0]
+
+
+def _mask_found(line: str, masker: Masker, held: HeldSecrets | None) -> tuple[str | None, bool]:
+    """:func:`mask` for ``line`` as it is to be read, with ``masker``'s values,
+    and whether one was found.
 
     Where a value is found, no secret shows that the redactor hides with nothing held. The marker of
     a held value can stand in for what a pass looks for: with ``plex`` held it splits the name of
@@ -1226,7 +1246,7 @@ def _mask(line: str, masker: Masker, held: HeldSecrets | None) -> str | None:
     (``[REDACTED-EMAIL]``)."""
     spans = masker.spans(line)
     if not spans:
-        return _mask_spans(line, spans, held)
+        return _mask_spans(line, spans, held), False
     mapped = strip_invisible_map(line)
     text, places = mapped if mapped is not None else (line, range(len(line)))
     alone, ends, hidden = _alone(text)
@@ -1236,5 +1256,5 @@ def _mask(line: str, masker: Masker, held: HeldSecrets | None) -> str | None:
 
     masked = _mask_spans(line, [*spans, *of(ends)], held)
     if masked is None or not hidden or not shows_other(stepped(masked), alone):
-        return masked
-    return _mask_spans(line, [*spans, *of(hidden)], held)
+        return masked, True
+    return _mask_spans(line, [*spans, *of(hidden)], held), True

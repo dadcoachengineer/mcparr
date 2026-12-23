@@ -475,19 +475,25 @@ KNWP_PATH = "C:\\media\\Users\\jsmith\\u0026knwP.mkv"
 
 
 @pytest.mark.parametrize(
-    "arguments",
+    ("arguments", "kept"),
     [
         # 0.4.1 masked the address, which began after the form; the mark is glued to it.
-        {"q": "Fake%2526Key%253C1%253E@example.com"},
+        ({"q": "Fake%2526Key%253C1%253E@example.com"}, REDACTED),
         # 0.4.1 masked the token, which began after the form.
-        {"q": "token cafe\u0301-pass-eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0NTY3.c2lnbmF0dXJl"},
+        (
+            {"q": "token cafe\u0301-pass-eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0NTY3.c2lnbmF0dXJl"},
+            REDACTED,
+        ),
     ],
 )
 def test_activity_arguments_that_would_show_what_0_4_1_hid_are_masked(
-    arguments: dict[str, str],
+    arguments: dict[str, str], kept: str
 ) -> None:
+    # Main hid the whole text where its answer showed what 0.4.1's forms hide, and so does this.
     held = HeldSecrets(["Fake&Key<1>", "caf\u00e9-pass"])
-    assert service._activity_arguments(held, arguments) == REDACTED
+    shown = service._activity_arguments(held, arguments)
+    assert shown == kept
+    assert not shows_other(shown, redact(held.as_before.scrub(service._arguments_text(arguments))))
 
 
 def test_activity_arguments_with_a_held_form_and_nothing_more_are_kept() -> None:
@@ -499,6 +505,7 @@ def test_activity_arguments_with_a_held_form_and_nothing_more_are_kept() -> None
 def test_a_label_and_an_error_that_would_show_what_0_4_1_hid_are_masked() -> None:
     held = HeldSecrets(["Fake&Key<1>"])
     text = "Fake%2526Key%253C1%253E@example.com"
+    # Main hid each whole, as the bound did where an answer showed what 0.4.1's forms hid.
     assert service._held_label(held, text) == REDACTED
     error = service._error_result(f"no tool named {text!r}", held).content[0]
     assert getattr(error, "text", None) == REDACTED
@@ -610,7 +617,7 @@ def test_a_docker_line_and_health_output_are_bounded_as_returned() -> None:
     assert health == f"<<untrusted:docker.health.output>>{REDACTED}<</>>"
 
 
-def test_a_user_name_in_text_masked_whole_is_not_noted() -> None:
+def test_a_user_name_is_not_noted_in_text_masked_whole_and_is_in_text_masked_in_words() -> None:
     # The whole text is masked, so the user name in it is not shown, and not noted (#300).
     text = "fakeuser01 x&" + "deadbeef" * 5 + NFD_HELD
     held = HeldSecrets(["\u00c5ngstr\u00f6m7", "fakeuser01"], watch=["fakeuser01"])
@@ -619,10 +626,16 @@ def test_a_user_name_in_text_masked_whole_is_not_noted() -> None:
         assert scrub_held(text) == HELD_MARK
         assert tdarr._file_name("/x/" + text) == f"<<untrusted:tdarr.worker.file>>{REDACTED}<</>>"
     assert held.seen == set()
-    arguments = {"q": "fakeuser01 Fake%2526Key%253C1%253E@example.com"}
     held = HeldSecrets(["Fake&Key<1>", "fakeuser01"], watch=["fakeuser01"])
-    assert service._activity_arguments(held, arguments) == REDACTED
+    # Main's bound hid this whole, so does the masker, and the name in it is not noted (#300).
+    whole = {"q": "fakeuser01 Fake%2526Key%253C1%253E@example.com"}
+    assert service._activity_arguments(held, whole) == REDACTED
     assert held.seen == set()
+    # Masked in words, the name is found, so it is noted, as where the redactor finds it.
+    words = {"q": "fakeuser01 and Fake&Key<1>"}
+    assert service._activity_arguments(held, words) == '{"q": "[REDACTED] and [REDACTED]"}'
+    assert held.seen == {"fakeuser01"}
+    held.seen.clear()
     # Shown, it is noted.
     with holding(held):
         redact("fakeuser01 here")

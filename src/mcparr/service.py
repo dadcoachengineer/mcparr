@@ -14,6 +14,7 @@ handshake-era clients as a notification on their session, and to 2026-07-28 clie
 
 from __future__ import annotations
 
+import contextvars
 import functools
 import json
 import logging
@@ -22,7 +23,8 @@ import sqlite3
 import time
 import unicodedata
 import weakref
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
@@ -48,15 +50,22 @@ from mcparr.logins import LoginLocks, login_gate
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import USER_NAME_PARTS, Runtime, UnsavedValues
-from mcparr.safety.fence import clean_text
+from mcparr.safety.fence import clean_text, one_line
+from mcparr.safety.masker import MARKERS, _as_much_as_redact, mask_text_found
 from mcparr.safety.redact import (
     REDACTED,
     HeldSecrets,
+    _noting,
+    _shows_text,
     bounded,
+    current_held,
     hold_for_process,
     holding,
+    last_step,
+    last_step_within,
     redact,
-    redact_within,
+    shows_other,
+    unstepped,
 )
 from mcparr.tools.find import STACK_FIND
 from mcparr.tools.memory import DatabaseMemory
@@ -376,17 +385,198 @@ class _Context:
         )
 
 
-def _label(value: object) -> str:
-    """A short, clean, redacted single-line label from client-supplied text."""
-    text = value if isinstance(value, str) else ""
-    return redact_within(clean_text(text[: MAX_LABEL_LENGTH * 4]), MAX_LABEL_LENGTH)[0].strip()
+def _masked(
+    text: str,
+    *,
+    lines: bool,
+    max_length: int | None = None,
+    clean: bool = False,
+    redacted_first: bool = False,
+) -> str:
+    """``text`` with the values held for the current call (see :func:`holding`) and every secret
+    shape masked, as :func:`mcparr.safety.masker.mask_text` does it: the one place this module
+    calls the masker. ``lines`` keeps its line breaks. The marker alone where the whole text is
+    to go, and a cut to ``max_length`` never splits a marker (#333).
+
+    Where the text holds a held value, what main gave for it stays hidden too: main removed the
+    held values first and ran the redactor on what was left, and a shape can end where that text
+    ended it and not where the marked one does (``user@[2001:db8::15]%40<hex>``). That is run
+    once more, and the masker never shows what it hides (see :func:`_as_much_as_redact`).
+
+    Every pick, and the cut, are made without the last step (#379): the two answers that are
+    compared (the masker's and main's) are made without it, the cut falls where it falls on the
+    answer picked, and the step is laid over what is left (``last_step_within``), so what is shown
+    is always a part of what the text shows without the step. With ``clean`` the answer is cleaned
+    as the fence cleans it before the cut. With ``redacted_first`` main redacted the text before
+    it removed the held values (a validation message's place, which was made into a label
+    first), and what it gave that way stays hidden too."""
+    held = current_held()
+    # The user names found are noted only where the answer shows the text and not the marker
+    # alone, as where main's bound noted them (#300).
+    gathering: AbstractContextManager[set[str]] = (
+        _noting(held) if held is not None else nullcontext(set())
+    )
+    with unstepped(), gathering as noted:
+        answer, mains = _masked_whole(text, lines, redacted_first, max_length)
+        if answer is not None and clean:
+            answer = clean_text(answer)
+    if answer is None:
+        return REDACTED
+    if max_length is None:
+        shown = last_step(answer)
+    else:
+        shown = last_step_within(answer, max_length, MARKERS)[0]
+    # The step ran over an answer that is not main's, so it can leave a character showing that the
+    # step hid in main's: then the whole text goes. Main's answers are the ones laid above, each
+    # with the step it had, where this is called with one.
+    if any(shows_other(shown, last_step(main)) for main in mains):
+        return REDACTED
+    if held is not None:
+        held._noted(noted)
+    return shown
 
 
-def _held_label(held: HeldSecrets, value: object) -> str:
-    """:func:`_label` of client-supplied text with ``held``'s values removed first, bounded from
-    the text to the label (see :func:`mcparr.safety.redact.bounded`) (#134)."""
-    text = value if isinstance(value, str) else ""
-    return bounded(held, lambda using: _label(using.scrub(text)), REDACTED)
+def _masked_whole(
+    text: str, lines: bool, redacted_first: bool = False, max_length: int | None = None
+) -> tuple[str | None, list[str]]:
+    """:func:`_masked` without the cut and the last step, and what main gave for the text (also
+    without the step, which the caller puts over it) to compare the result of ours with. None for
+    the answer where the whole text is to be masked: where the masker says so, or where main's
+    bound gave the marker alone."""
+    masked, found = mask_text_found(text, lines=lines)
+    held = current_held()
+    # Where the masker found no value the text is masked as main masked it: it finds all that the
+    # redactor's search for held values does.
+    if masked is None or held is None or not found:
+        return masked, []
+    outputs = [_before(held, text, lines, max_length)]
+    if redacted_first:
+        outputs.append(_before(held, text, lines, max_length, redacted_first=True))
+    # :data:`_WHOLE` can't be laid over the text, so the whole goes. Where a client wrote the same
+    # characters, the comparison in :func:`_masked` finds that more shows.
+    answer = _as_much_as_redact(text if lines else one_line(text), masked, tuple(outputs))
+    return answer, outputs
+
+
+def _redact_unstepped(text: str) -> str:
+    with unstepped():
+        return redact(text)
+
+
+def _label_as_main(text: str) -> str:
+    """The place of an invalid-arguments message as main made its label, before the held values
+    were removed from it: redacted, with the redactor's last step, which was part of the text
+    that main's removal then read."""
+    return contextvars.Context().run(redact, clean_text(text))
+
+
+def _redacted(text: str) -> str:
+    """The redactor's answer for ``text``, made apart from the call: it holds nothing, as main's
+    redactor held nothing, and no bound is open."""
+    return contextvars.Context().run(_redact_unstepped, text)
+
+
+# What :func:`_before` gives where main's bound gave the marker alone: told apart from an answer
+# that is the marker because the text is a held value, which is no fallback.
+_WHOLE: Final = "\x00whole"
+
+
+def _before(
+    held: HeldSecrets,
+    text: str,
+    lines: bool,
+    max_length: int | None = None,
+    *,
+    redacted_first: bool = False,
+) -> str:
+    """What main gave for ``text``: the redactor's answer after ``held``'s values were removed
+    from it, cleaned first unless ``lines``, or :data:`_WHOLE` where :func:`bounded` found that
+    answer to show a character or a piece that the forms f2c9936 held alone hide: in the whole
+    answer, or in what a cut to ``max_length`` left of it, which is what main compared. With
+    ``redacted_first`` the text was redacted before the values were removed. The text is read
+    whole, whatever its length; the pick is made without the last step, as it is one of the two
+    answers :func:`_as_much_as_redact` compares (#379)."""
+
+    def make(using: HeldSecrets) -> str:
+        # The removal runs in the bound, which sees what it finds; the redactor runs outside it.
+        start = _label_as_main(text) if redacted_first else text
+        scrubbed = using.scrub(start)
+        return _redacted(scrubbed if lines else clean_text(scrubbed))
+
+    def shows(made: str, bound: str) -> bool:
+        return _shows_text(made, bound) or (
+            max_length is not None and _shows_text(made[:max_length], bound[:max_length])
+        )
+
+    with unstepped():
+        return bounded(held, make, _WHOLE, shows=shows)
+
+
+# The text MCParr writes down (a label, an Activity entry) and the text it sends back to the
+# assistant (an error) are masked by two functions, each from the text as it came, never one from
+# the other's output. Today both mask every kind of value. The settings of #333's step 4 reach
+# the assistant's, and Activity, the log and the export keep masking every kind: so no string is
+# masked once and used for both, and a text that goes to both is masked twice.
+
+
+def _for_record(
+    text: str, *, lines: bool = False, max_length: int | None = None, clean: bool = False
+) -> str:
+    """``text`` as MCParr's own records keep it: every kind of value masked, always (see
+    :func:`_masked`)."""
+    return _masked(text, lines=lines, max_length=max_length, clean=clean)
+
+
+def _for_assistant(
+    text: str,
+    *,
+    lines: bool = False,
+    max_length: int | None = None,
+    clean: bool = False,
+    redacted_first: bool = False,
+) -> str:
+    """``text`` as the assistant reads it in a tool's error (see :func:`_masked`)."""
+    return _masked(
+        text, lines=lines, max_length=max_length, clean=clean, redacted_first=redacted_first
+    )
+
+
+def _for_place(text: str, **kwargs: Any) -> str:
+    """:func:`_for_assistant` of the place that an invalid-arguments message names: main redacted
+    it before it removed the held values, and what it gave that way stays hidden too."""
+    return _for_assistant(text, redacted_first=True, **kwargs)
+
+
+def _label(value: object, mask: Callable[..., str] | None = None) -> str:
+    """A short, clean, masked single-line label from client-supplied text: the text masked as
+    the client wrote it, with the values the call holds (``mask`` is :func:`_for_record` for a
+    record and :func:`_for_assistant` in an error), then cleaned as the fence cleans, and cut to
+    :data:`MAX_LABEL_LENGTH` never through a marker, where the cut falls without the last step.
+    The whole text is read, as everywhere else: a long name costs the client that sent it, in
+    proportion to its length."""
+    if not isinstance(value, str) or not value:
+        return ""
+    return (mask or _for_record)(
+        value, lines=False, max_length=MAX_LABEL_LENGTH, clean=True
+    ).strip()
+
+
+def _held_label(held: HeldSecrets, value: object, mask: Callable[..., str] | None = None) -> str:
+    """:func:`_label` of client-supplied text, with ``held``'s values masked (#134)."""
+    with holding(held):
+        return _label(value, mask)
+
+
+def _error_label(held: HeldSecrets, value: object) -> str:
+    """:func:`_held_label` for text that an error shows the assistant. The error is masked again
+    whole, but a name cut to its label first would leave the front of a held value at the cut
+    for that to miss: it is masked before it is cut."""
+    return _held_label(held, value, _for_assistant)
+
+
+# The kinds that still redact their own text with the redactor and keep their errors as they were
+# until they move (#333, steps 5 to 7): their errors are not masked by the masker.
+_REDACTOR_KINDS: Final = frozenset({"tdarr", "docker", "autobrr"})
 
 
 def _client_name(ctx: ServerRequestContext[Any], held: HeldSecrets) -> str:
@@ -405,12 +595,12 @@ def _transport(ctx: ServerRequestContext[Any], runtime: Runtime) -> tuple[str, s
 
 
 def _activity_arguments(held: HeldSecrets, arguments: Mapping[str, Any]) -> str:
-    """A call's arguments as its Activity entry keeps them: ``held``'s values removed, redacted
-    and cut to length, bounded from the arguments to the text kept (#134)."""
-    text = _arguments_text(arguments)
-    return bounded(
-        held, lambda using: redact_within(using.scrub(text), MAX_ACTIVITY_ARGUMENTS)[0], REDACTED
-    )
+    """A call's arguments as its Activity entry keeps them: ``held``'s values and every secret
+    shape masked, and cut to length, never through a marker (#333)."""
+    with holding(held):
+        return _for_record(
+            _arguments_text(arguments), lines=True, max_length=MAX_ACTIVITY_ARGUMENTS
+        )
 
 
 def _arguments_text(arguments: Mapping[str, Any]) -> str:
@@ -439,11 +629,14 @@ _HIDDEN_CATEGORIES: Final = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zs", "Zl",
 _BLANK_LETTERS: Final = frozenset({0x115F, 0x1160, 0x2800, 0x3164, 0xFFA0})
 
 
-def _validation_message(error: ValidationError) -> str:
+def _validation_message(error: ValidationError, held: HeldSecrets) -> str:
+    """The first five faults of ``error``, each place named by a label: MCParr's own text about
+    what the client sent, so it is masked with ``held``'s values for every kind of tool, whole
+    and then cut, so that a cut leaves no front of a value showing (see :func:`_for_place`)."""
     parts = []
     for item in error.errors()[:5]:
-        location = ".".join(str(p)[:MAX_LABEL_LENGTH] for p in item["loc"][:4]) or "(arguments)"
-        parts.append(f"{_label(location)}: {item['msg'][:200]}")
+        place = ".".join(str(p) for p in item["loc"][:4]) or "(arguments)"
+        parts.append(f"{_held_label(held, place, _for_place)}: {item['msg'][:200]}")
     return "invalid arguments: " + "; ".join(parts)
 
 
@@ -467,13 +660,38 @@ def _fit(output: ToolOutput) -> tuple[ToolOutput, dict[str, Any], int] | None:
     return best
 
 
-def _error_result(message: str, held: HeldSecrets | None = None) -> types.CallToolResult:
-    """An error result of ``message``, redacted; with ``held``, its values removed first, bounded
-    from the message to the text returned (#134)."""
-    if held is None:
-        shown = redact(message)
+def _error_result(
+    message: str,
+    held: HeldSecrets | None = None,
+    kind: str | None = None,
+    *,
+    tool: str | None = None,
+    cause: str | None = None,
+) -> types.CallToolResult:
+    """An error result of ``message``, as the assistant reads it, masked with line breaks kept;
+    with ``held``, its values too (#134, #333). An error of one of :data:`_REDACTOR_KINDS` (the
+    ``kind`` of the tool that failed) is redacted as before.
+
+    ``message`` is ``"<tool>: <cause>"`` when ``tool`` is given. Where the masker hides the whole
+    of it (of a kind that has moved), the result keeps the tool's name, masked as any name is,
+    and then ``cause`` where MCParr wrote it itself and nothing of a client or an app is in it;
+    else the marker."""
+    if kind in _REDACTOR_KINDS:
+        if held is None:
+            shown = redact(message)
+        else:
+            shown = bounded(held, lambda using: redact(using.scrub(message)), REDACTED)
     else:
-        shown = bounded(held, lambda using: redact(using.scrub(message)), REDACTED)
+        with holding(held) if held is not None else nullcontext():
+            shown = _for_assistant(message, lines=True)
+            if shown == REDACTED and tool is not None:
+                name = (
+                    _held_label(held, tool, _for_assistant)
+                    if held is not None
+                    else _label(tool, _for_assistant)
+                )
+                if name:
+                    shown = f"{name}: {REDACTED if cause is None else cause}"
     return types.CallToolResult(content=[types.TextContent(type="text", text=shown)], is_error=True)
 
 
@@ -748,7 +966,8 @@ class McpService:
         try:
             if spec is None:
                 outcome = "refused"
-                result = _error_result(f"no tool named {tool!r} is offered", self._held)
+                name = _error_label(self._held, params.name)
+                result = _error_result(f"no tool named {name!r} is offered", self._held)
             else:
                 result, outcome, result_bytes = await self._run(spec, arguments, used)
             return result
@@ -793,8 +1012,9 @@ class McpService:
             # enumerations from their values.
             parsed = spec.input_model.model_validate_json(json.dumps(arguments))
         except ValidationError as error:
-            invalid = f"{spec.name}: {_validation_message(error)}"
-            return _error_result(invalid, self._held), "invalid", 0
+            invalid = f"{spec.name}: {_validation_message(error, self._held)}"
+            result = _error_result(invalid, self._held, spec.service, tool=spec.name)
+            return result, "invalid", 0
         context = _Context(
             self.runtime,
             self._db,
@@ -807,24 +1027,30 @@ class McpService:
         held, runtime = self._held, self.runtime
         output: ToolOutput | None = None
         message: str | None = None
+        cause: str | None = None
         try:
             # Within the call, the redactor also removes every value MCParr holds, before any text
             # is cut to length.
             with holding(held), anyio.move_on_after(CALL_DEADLINE_SECONDS):
                 output = await spec.run(context, parsed)
             if output is None:
-                message = f"{spec.name}: timed out"
+                cause = "timed out"
         except (ToolError, ServiceError) as error:
             message = f"{spec.name}: {error}"
         except RequestNotAllowed:
             _log.exception("%s sent a request that is not on its R1 list", spec.name)
-            message = f"{spec.name}: a request was refused by MCParr's request list"
+            cause = "a request was refused by MCParr's request list"
         except Exception:  # noqa: BLE001 - the tool boundary: no exception text reaches a client
             _log.exception("%s failed", spec.name)
-            message = f"{spec.name}: internal error; see MCParr's log"
+            cause = "internal error; see MCParr's log"
         self._note_user_names(held, runtime)
         if output is None:
-            return _error_result(message or f"{spec.name}: failed", held), "error", 0
+            if message is None:
+                cause = cause or "failed"
+                message = f"{spec.name}: {cause}"
+            # Where the whole error is hidden, only a cause that MCParr wrote is kept.
+            result = _error_result(message, held, spec.service, tool=spec.name, cause=cause)
+            return result, "error", 0
         structured = output.model_dump(mode="json")
         dumped = json.dumps(structured)
         # Every string looked at as scrub sees it, hidden characters taken out too (#167), when the
@@ -840,7 +1066,17 @@ class McpService:
                 output = spec.output_model.model_validate_json(json.dumps(cleaned))
             except ValidationError:
                 _log.warning("%s: a result that held a credential could not be cleaned", spec.name)
-                return _error_result(f"{spec.name}: the result could not be returned"), "error", 0
+                return (
+                    _error_result(
+                        f"{spec.name}: the result could not be returned",
+                        None,
+                        spec.service,
+                        tool=spec.name,
+                        cause="the result could not be returned",
+                    ),
+                    "error",
+                    0,
+                )
             structured = output.model_dump(mode="json")
             dumped = json.dumps(structured)
             self._note_user_names(held, runtime)
@@ -849,7 +1085,17 @@ class McpService:
             fitted = _fit(output)
             if fitted is None:
                 _log.warning("%s returned %d bytes, over the limit", spec.name, size)
-                return _error_result(f"{spec.name}: the result is too large"), "error", size
+                return (
+                    _error_result(
+                        f"{spec.name}: the result is too large",
+                        None,
+                        spec.service,
+                        tool=spec.name,
+                        cause="the result is too large",
+                    ),
+                    "error",
+                    size,
+                )
             output, structured, count = fitted
             _log.warning(
                 "%s returned %d bytes, over the limit: cut to its first %d items",
