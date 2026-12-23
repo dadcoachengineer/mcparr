@@ -9,9 +9,10 @@ not only for a word near it. What each leaves out is stated where it is written.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Iterator
 from typing import Final
 
-__all__ = ["apply"]
+__all__ = ["apply", "replaced"]
 
 _MARKER: Final = "[REDACTED]"
 _LOGIN_MARKER: Final = "[REDACTED-EMAIL]"
@@ -84,11 +85,12 @@ def _ends_marker(text: str, start: int, stop: int) -> bool:
     return text[stop - 1] == "]" and _MARK_END.search(text, start, stop) is not None
 
 
-def _prose_passwords(text: str) -> str:
-    parts: list[str] = []
+def _prose_passwords(text: str) -> Iterator[tuple[int, int, str]]:
     done = 0
     for hit in _PROSE.finditer(text):
         start = hit.end()
+        if start < done:
+            continue
         end = start
         limit = min(len(text), start + 130)
         while end < limit and not text[end].isspace():
@@ -99,9 +101,8 @@ def _prose_passwords(text: str) -> str:
         while stop > start and text[stop - 1] in _VALUE_END and not _ends_marker(text, start, stop):
             stop -= 1
         if _is_password_shaped(text[start:stop]):
-            parts += [text[done:start], _MARKER]
+            yield start, stop, _MARKER
             done = stop
-    return "".join(parts) + text[done:] if parts else text
 
 
 # 2. An AWS access key ID: one of the prefixes of IAM's unique IDs (AWS documentation, "Understand
@@ -149,15 +150,37 @@ _SESSION_COOKIE: Final = re.compile(
 )
 
 
-def _login(match: re.Match[str]) -> str:
-    return match.group(1) + _LOGIN_MARKER
+def replaced(text: str, at: int, edits: Iterable[tuple[int, int, str]]) -> tuple[str, int]:
+    """``text`` with each edit (a run of it and what stands for it, in order), and where the place
+    ``at`` is then: after the new text, where it was inside a run."""
+    parts: list[str] = []
+    done, moved = 0, at
+    for start, end, new in edits:
+        parts += [text[done:start], new]
+        done = end
+        if start < at:
+            moved += len(new) - (min(end, at) - start)
+    return "".join(parts) + text[done:] if parts else text, moved
 
 
-def apply(body: str) -> str:
-    """``body`` with the four rules."""
+def _logins(text: str) -> Iterator[tuple[int, int, str]]:
+    # What starts the password stays, and the password is the marker.
+    for match in _DOUBLE_ENCODED_LOGIN.finditer(text):
+        yield match.end(1), match.end(), _LOGIN_MARKER
+
+
+def _whole(pattern: re.Pattern[str], text: str) -> Iterator[tuple[int, int, str]]:
+    for match in pattern.finditer(text):
+        yield match.start(), match.end(), _MARKER
+
+
+def apply(body: str, at: int | None = None) -> tuple[str, int]:
+    """``body`` with the four rules, and where the place ``at`` of ``body`` is in the result (the
+    end of it where there is none), as the last step moves it (see ``redact.last_step_within``)."""
+    at = len(body) if at is None else at
     if "%2540" in body or "%[REDACTED-HOST]" in body:
-        body = _DOUBLE_ENCODED_LOGIN.sub(_login, body)
+        body, at = replaced(body, at, _logins(body))
     if "&" in body:
-        body = _SESSION_COOKIE.sub(_MARKER, body)
-    body = _AWS_KEY_ID.sub(_MARKER, body)
-    return _prose_passwords(body)
+        body, at = replaced(body, at, _whole(_SESSION_COOKIE, body))
+    body, at = replaced(body, at, _whole(_AWS_KEY_ID, body))
+    return replaced(body, at, _prose_passwords(body))
