@@ -80,6 +80,8 @@ DATA = Path(__file__).parent / "data"
         # long enough for the whole: the rest goes, however short.
         ("password is [REDACTED]!tail9", f"password is {R}"),
         ("password is [REDACTED]!", "password is [REDACTED]!"),
+        # Of two kinds of character with the marker: not the shape of a password.
+        ("password is [REDACTED]!tail", "password is [REDACTED]!tail"),
         ("password is Tr0ub4dor[REDACTED]", f"password is {R}"),
         ("password is Hu[REDACTED]2!xyz9.", f"password is {R}."),
         ("password is Required[REDACTED]", "password is Required[REDACTED]"),
@@ -168,6 +170,14 @@ def test_an_access_key_id_is_a_word_of_its_own(value: str, now: str) -> None:
         ("http://u:Pass1234%2540example.com/x", f"http://u:{E}/x"),
         ("http://u:Pa$$w0rd%2540198.51.100.7:8080/x", f"http://u:{E}:8080/x"),
         ("http://u:Pa$$w0rd%2540[2001:db8::1]/x", f"http://u:{E}/x"),
+        # An "&" in the password. After it, a "=" shows that it begins a next parameter.
+        ("user:Tr0ub4dor&3xyz%2540192.0.2.77", f"user:{E}"),
+        ("http://admin:Tr0ub4dor&3xyz%2540nas.example.com/x", f"http://admin:{E}/x"),
+        ("http://admin:a&amp;b&c1%2540db:5432/x", f"http://admin:{E}:5432/x"),
+        (
+            "https://example.com/?t=12:30&u=bob%2540x.example",
+            "https://example.com/?t=12:30&u=bob%2540x.example",
+        ),
         # An IPv6 host with no brackets: the passes find an address in some of these, not in others.
         ("user:hunter2x%25402001:db8::1", f"user:{E}"),
         ("user:hunter2x%2540fe80::1 tail", f"user:{E} tail"),
@@ -325,6 +335,8 @@ def test_harmless_text_that_the_rules_cannot_tell_from_a_credential(value: str, 
         "QBT_SID_1=a&" + "]" * 400_000,
         "QBT_SID_1=a&" + "&amp;" * 80_000,
         ":a1%2540" * 50_000,
+        ":a&" * 100_000,
+        ":" + "a&amp;" * 60_000 + "%2540",
         ":a1%2540" + "1:" * 200_000,
         ":a1%[REDACTED-IP]" * 20_000,
         "password was changed to " * 20_000,
