@@ -734,8 +734,6 @@ async def test_a_login_that_fails_otherwise_is_an_error_and_nothing_is_stored() 
 @pytest.mark.parametrize(
     "login",
     [
-        {"status": False, "err": "something else"},
-        {"status": False},
         {"status": True, "token": "has space and \n"},
         {"status": True, "token": 7},
     ],
@@ -747,6 +745,21 @@ async def test_an_odd_login_answer_gives_no_token_and_is_not_a_rejection(login: 
     assert output.model_dump()["api"] == "refused_signed_in"
     assert not context.rejected
     assert bodies(context)[-1] == {"cmd": "status"}
+
+
+@pytest.mark.parametrize(
+    "login", [{"status": False, "err": "Wrong user"}, {"status": False}, {"status": 1}, {}]
+)
+async def test_a_refusal_in_words_not_known_is_not_taken_for_an_accepted_sign_in(
+    login: Any,
+) -> None:
+    context = context_for(sign_in_answers(login=login))
+    output = await run(context)
+    data = output.model_dump()
+    assert (data["api"], data["finding"]) == ("sign_in_unexpected", "counts_unknown")
+    assert "accepted" not in output.text()
+    assert not context.rejected
+    assert {"cmd": "status"} not in bodies(context)
 
 
 @pytest.mark.parametrize("login", [httpx.Response(200, text="<html>Login</html>"), None, "list"])
@@ -767,7 +780,17 @@ async def test_a_login_answer_that_is_not_json_stores_and_clears_nothing(login: 
     assert bodies(context) == [{"cmd": "login", **SIGN_IN}]  # no status without a login
 
 
-async def test_a_login_with_an_unexpected_answer_does_not_clear_earlier_rejections() -> None:
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(200, text="<html>Login</html>"),
+        httpx.Response(200, json={"status": False, "err": "Wrong user"}),
+        httpx.Response(200, json={"status": False}),
+    ],
+)
+async def test_a_login_with_an_unexpected_answer_does_not_clear_earlier_rejections(
+    answer: httpx.Response,
+) -> None:
     cleared: list[bool] = []
     stored: list[bool] = []
     gate = LoginGate(
@@ -777,12 +800,11 @@ async def test_a_login_with_an_unexpected_answer_does_not_clear_earlier_rejectio
         record_rejection=lambda: stored.append(True),
         on_success=lambda: cleared.append(True),
     )
-    html = httpx.Response(200, text="<html>Login</html>")
     client = ServiceClient(
         "main",
         BASE_URL,
         THREADFIN.narrowed(("api_status",)),
-        transport=httpx.MockTransport(lambda _: html),
+        transport=httpx.MockTransport(lambda _: answer),
         login=gate,
     )
     with pytest.raises(ServiceError, match="unexpected login answer"):
@@ -983,6 +1005,7 @@ async def probed(handler: Any, *, user: bool = True, withheld: bool = False) -> 
         (lambda: httpx.Response(423, text="Locked"), None, "its API is off"),
         (lambda: httpx.Response(401), None, "in front of Threadfin"),
         (lambda: httpx.Response(200, text="<html>"), None, "not one it gives"),
+        ({"status": False, "err": "Wrong user"}, None, "not one it gives"),
         (lambda: httpx.Response(404), None, "failed with an error or a redirect"),
         (lambda: httpx.Response(302), None, "failed with an error or a redirect"),
         ({"status": True, "token": TOKEN}, {"status": False, "err": "x"}, "refused the status"),
