@@ -5,6 +5,17 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Docker masks on the shared masker:** a held value is hidden in the forms the masker reads
+  (percent-encoded, JSON, HTML references, case, hidden characters, Base64) in container names,
+  images, networks, mounts, health output and log lines, as it is in the moved services. Checked
+  on 60,000 generated logs, health outputs and names against the code before: no held credential
+  shows in any of 24 written forms, and one character (an `&`) shows that the code before hid.
+  With nothing held the answers are the code before's, but for two things: where the cut of 500
+  characters falls in a marker, the code before showed the front of it (`[REDACTED…`) and this
+  cuts before it, and the three dots of a cut health output stay where a `password=` before them
+  hid them. With values held, a line cut at 8 KiB loses the word the cut is in, and a first line
+  of a stream that is also cut shows as one marker. A container, image, Compose or network name
+  that is a held user name shows when the service's setting shows user names (#343).
 - **A service's results and errors follow its masking settings (#333):** `address`, `email` and
   `user_name` can be shown per service, and `file_path`, `tracker_name` (indexer names,
   tracker hosts) and `display_name` (Plex, Tautulli and Seerr users) masked, in `config.yaml`

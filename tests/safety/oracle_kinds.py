@@ -214,6 +214,7 @@ def functions(value: str, held: HeldSecrets | None) -> dict[str, Callable[[], st
         "common.declared.64": lambda: str(text("s", "f", value, declared=declared, max_length=64)),
         "autobrr.errors": lambda: json.dumps(autobrr._errors("error", [value], secrets)),
         "docker.line": lambda: _docker(raw),
+        "docker.health": lambda: str(docker._health_message(f"{value} {'y' * 4096}...")),
         "tdarr.decoded": lambda: repr(tdarr._report_decoded({"text": "\n".join(lines)})),
         "tdarr.error": lambda: str(tdarr._error([f"error: {value}"])),
         "tdarr.stored_name": lambda: str(tdarr._stored_name(value)),

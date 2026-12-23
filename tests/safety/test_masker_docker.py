@@ -3,7 +3,8 @@
 1. Docker's own functions, bytes in and lines out (``oracle_docker``), with nothing held and with
    values held in many forms, show nothing that main at 940a812 hid (``main_docker`` keeps its
    code): in logs and health outputs, across each cut (a line's 8 KiB, a health output's 4,096
-   bytes, the start of a stream), and in names. With nothing held the answers are main's.
+   bytes, the start of a stream), and in names. With nothing held the answers are main's, but for
+   the three dots of a cut health output, and a cut of 500 characters that falls in a marker.
 2. A held user name that a policy shows is shown in the name of a container (#343).
 3. The errors of Docker's tools are masked by the masker, as the moved kinds' are.
 4. The cost: 1,500 texts with 5 held values, and a log of 1 MB, take at most 1.5 times what main's
@@ -16,6 +17,7 @@
 from __future__ import annotations
 
 import os
+import re
 import struct
 import time
 from collections import Counter
@@ -24,12 +26,15 @@ from typing import Any
 
 import masking_docker
 import pytest
+from kind_harness import call, dumped
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from mcparr import service
 from mcparr.kinds import docker as dk
-from mcparr.kinds.common import unfenced
-from mcparr.safety.masker import Category, Declared, mask
+from mcparr.kinds.common import MESSAGE_LENGTH, unfenced
+from mcparr.kinds.docker import DOCKER
+from mcparr.masking_policy import DEFAULT_SHOWN, MaskPolicy, ValueKind
+from mcparr.safety import markers, shown
 from mcparr.safety.redact import HeldSecrets, holding
 from safety import main_docker, oracle_docker
 
@@ -135,6 +140,101 @@ def test_a_line_cut_between_the_words_of_a_value_loses_the_start_of_the_value() 
     assert "correct" not in str(shown.text)
 
 
+def test_a_cut_to_500_characters_that_falls_in_a_marker_falls_before_it() -> None:
+    # Nothing held. Main shows the front of the marker (``[REDACTE``) and the notice; the masker
+    # cuts where the answer without the last step has room for the whole marker (#379).
+    differ = 0
+    for words in range(238, 250):
+        raw = STAMP + b"w " * words + b"192.0.2.1 tail"
+        old = str(main_docker._line(None, raw).text)
+        new = str(dk._line(None, raw).text)
+        assert not re.search(r"\[R[A-Z-]*…", new)
+        differ += bool(re.search(r"\[R[A-Z-]*…", old))
+    assert differ >= 3
+
+
+# --- a health output that is masked short, the dots, and the line that is exactly 8 KiB ----------
+
+LONG_HELD = "k" + "-fakepass" * 11
+BIG_HELD = "K" + "-fakepass" * 111
+FOUR_THOUSAND = dk.MAX_HEALTH_OUTPUT_BYTES
+NOTICE = "…[truncated]"
+
+
+def _masks_short(padding: int, extra: str = "") -> str:
+    """A health output of 4,096 bytes or more, cut by Docker (its "..."), that masks to about 500
+    characters: 41 held values of 100 characters each are 11 characters apiece masked."""
+    held = " ".join([LONG_HELD] * 41)
+    return f"{held} {'y' * padding}{extra}..."
+
+
+def _body(shown: str | None) -> str:
+    assert shown is not None
+    return unfenced(shown).removesuffix(NOTICE)
+
+
+def test_a_health_output_masked_to_a_length_near_the_limit_gives_at_most_the_limit() -> None:
+    lengths: set[int] = set()
+    with holding(HeldSecrets([LONG_HELD])):
+        for padding in range(30, 70):
+            value = _masks_short(padding)
+            assert len(value.encode()) - 3 >= FOUR_THOUSAND
+            shown = dk._health_message(value)
+            body = _body(shown)
+            lengths.add(len(body))
+            if not unfenced(str(shown)).endswith(NOTICE):
+                assert body.endswith("...")
+    assert max(lengths) <= MESSAGE_LENGTH
+    # The cases reach the limit from both sides: texts of 498 to 500 characters with their dots,
+    # and cut ones.
+    assert {498, 499, 500} <= lengths
+
+
+def test_a_health_output_with_its_markers_numbered_still_fits_the_limit() -> None:
+    # The step gives each marker its number where the text still fits, within the room the dots
+    # leave (#379): the answer with its dots is at most the limit, numbers included.
+    addresses = " 192.0.2.1 192.0.2.2 198.51.100.7"
+    reached: set[int] = set()
+    numbered = 0
+    with holding(HeldSecrets([LONG_HELD])):
+        for padding in range(0, 40):
+            with markers.numbering(markers.Table()) as call:
+                shown = dk._health_message(_masks_short(padding, addresses))
+                done = markers.Finisher(call).rewrite(str(shown))
+            reached.add(len(_body(done)))
+            assert len(_body(done)) <= MESSAGE_LENGTH, (padding, len(_body(done)))
+            numbered += "[REDACTED-IP-1]" in done and _body(done).endswith("...")
+    assert numbered >= 2
+    assert reached & {498, 499, 500}
+
+
+def test_no_dots_follow_a_notice_that_the_text_was_cut() -> None:
+    shown = dk._health_message("y " * 2_100 + "...")
+    assert shown is not None
+    assert shown.endswith(NOTICE + "<</>>")
+    assert "..." not in shown
+
+
+def _line_of(size: int, last: bytes) -> bytes:
+    """A line of ``size`` bytes, its time first and ``last`` as its last word, in a frame after an
+    older line (so it is not the first of its stream). Eight held values of 1,000 characters
+    take most of it, so that what is left shows whole, far from the limit of the text."""
+    held = (BIG_HELD.encode() + b" ") * 8
+    rest = size - len(STAMP) - len(held) - len(last) - 1
+    line = STAMP + held + b"- " * (rest // 2) + b" " * (rest % 2) + b" " + last
+    assert len(line) == size
+    return _frame(STAMP + b"an older line\n" + line + b"\n")
+
+
+def test_a_line_of_exactly_8_kib_keeps_its_last_word_and_one_of_8193_bytes_does_not() -> None:
+    with holding(HeldSecrets([BIG_HELD])):
+        exact = dk.parse_logs(_line_of(dk.MAX_LINE_BYTES, b"lastword"), False, 10)[-1]
+        over = dk.parse_logs(_line_of(dk.MAX_LINE_BYTES + 1, b"lastwords"), False, 10)[-1]
+    assert str(exact.text).endswith(" lastword<</>>")
+    assert "lastwor" not in str(over.text)
+    assert str(over.text).count("[REDACTED]") == 8
+
+
 # --- names and the digest -----------------------------------------------------------------------
 
 
@@ -151,16 +251,30 @@ def test_names_give_what_they_gave_with_nothing_held() -> None:
 # --- #343: a held user name that a policy shows ---------------------------------------------------
 
 
-def test_a_container_named_after_a_held_user_name_is_hidden_unless_a_policy_shows_user_names() -> (
-    None
-):
-    held = HeldSecrets(["mcparr"], user_names=["mcparr"])
-    with holding(held):
-        assert unfenced(dk._name("/mcparr")) == "[REDACTED]"
-        shown = mask("mcparr-proxy", Declared(), shown=frozenset({Category.USER_NAME}))
-        hidden = mask("mcparr-proxy", Declared())
-    assert shown == "mcparr-proxy"
-    assert hidden == "[REDACTED]-proxy"
+async def _containers(shows: frozenset[ValueKind] | None) -> str:
+    """``docker_containers`` over a container named after a held user name, under a policy that
+    shows ``shows`` (None: none), and its result as a client reads it."""
+    container = {"Names": ["/mcparr"], "Image": "example/mcparr-proxy:1.0", "State": "running"}
+    answers = {"/containers/json": [container]}
+    with holding(HeldSecrets(["mcparr"], user_names=["mcparr"])):
+        if shows is None:
+            output, _ = await call(DOCKER, "docker_containers", answers)
+        else:
+            offered = DOCKER.values
+            policy = MaskPolicy({"docker": shows & offered}, {"docker": offered})
+            with shown.calling(policy, "docker"):
+                output, _ = await call(DOCKER, "docker_containers", answers)
+    return dumped(output)
+
+
+@pytest.mark.anyio
+async def test_user_names_shown_show_the_name_of_a_container_that_is_one_343() -> None:
+    assert "mcparr" not in await _containers(None)
+    assert "mcparr" not in await _containers(DEFAULT_SHOWN)
+    assert "mcparr" not in await _containers(DEFAULT_SHOWN | {ValueKind.ADDRESS, ValueKind.EMAIL})
+    out = await _containers(DEFAULT_SHOWN | {ValueKind.USER_NAME})
+    assert "docker.container.name>>mcparr<</>>" in out
+    assert "example/mcparr-proxy:1.0" in out
 
 
 # --- the errors of Docker's tools -----------------------------------------------------------------

@@ -47,6 +47,9 @@ FENCE = re.compile(r"<<untrusted:[a-z0-9_.]*>>|<</>>")
 SEEDS = ("1", "2")
 # A field whose text a kind keeps for itself, never fenced: Tdarr's stored file name.
 UNFENCED = {"tdarr": {"file"}}
+# The reasons a listed answer may have: the two issues, and Docker's own (it has moved, #333).
+ISSUES = ("#357", "#364")
+OWN_REASONS = {"docker": tuple(masking_docker.REASONS)}
 
 
 @pytest.fixture(scope="module")
@@ -95,7 +98,7 @@ def test_each_listed_answer_is_explained_and_shows_nothing_main_hid(kind: str) -
     main = SNAPSHOT[kind]["returned"]
     for change in CHANGES[kind]:
         row = SNAPSHOT[kind]["rows"][change["row"]]
-        assert change["why"] != "unexplained", row
+        assert change["why"] in (*ISSUES, *OWN_REASONS.get(kind, ())), row
         assert masking_kinds.why(row) == change["why"], row
         then = main[change["scenario"]][change["row"]]
         assert then != change["now"]
@@ -103,9 +106,15 @@ def test_each_listed_answer_is_explained_and_shows_nothing_main_hid(kind: str) -
             assert not shows_other(after, before), (row, before, after)
 
 
-def test_the_listed_answers_are_the_lines_of_the_two_issues() -> None:
+def test_the_listed_answers_are_counted_by_their_reasons() -> None:
     found = Counter(c["why"] for k in KINDS for c in CHANGES[k])
-    assert (found["#357"], found["#364"]) == (15 + 15 + 15, 12 + 9 + 12)
+    assert found == {
+        "#357": 15 + 15 + 15,
+        "#364": 12 + 9 + 12,
+        "a held form main does not read": 10,
+        "a short held word, in any case and inside a word": 7,
+        "a first line of a stream cut at 8 KiB": 4,
+    }
 
 
 @pytest.mark.parametrize("kind", KINDS)

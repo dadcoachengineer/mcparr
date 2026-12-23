@@ -30,6 +30,7 @@ from test_kind_recyclarr import job as recyclarr_job
 from mcparr.kinds.base import ServiceKind
 from mcparr.kinds.bazarr import BAZARR
 from mcparr.kinds.calibreweb import CALIBREWEB
+from mcparr.kinds.docker import DOCKER
 from mcparr.kinds.kometa import KOMETA
 from mcparr.kinds.kuma import KUMA
 from mcparr.kinds.maintainerr import MAINTAINERR
@@ -215,6 +216,11 @@ def _qbittorrent(text: str) -> Mapping[str, Answer]:
     return {"/api/v2/torrents/info": [torrent], "/api/v2/torrents/count": b"1"}
 
 
+def _docker(text: str) -> Mapping[str, Answer]:
+    container = {"Names": ["/web"], "Image": text, "State": "running", "Status": "Up 3 hours"}
+    return {"/containers/json": [container]}
+
+
 def _npm(text: str) -> Mapping[str, Answer]:
     row = {
         "id": 2,
@@ -306,4 +312,5 @@ CASES: tuple[Case, ...] = (
     Case(KUMA, "kuma_status", {}, _kuma),
     Case(QBITTORRENT, "qbittorrent_torrents", {}, _qbittorrent),
     Case(NPM, "npm_access_lists", {}, _npm),
+    Case(DOCKER, "docker_containers", {}, _docker),
 )
