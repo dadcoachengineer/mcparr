@@ -33,10 +33,9 @@ import pytest
 import mcparr.kinds
 from mcparr.kinds import common
 from mcparr.safety import masker
-from mcparr.safety.fence import fence, one_line
+from mcparr.safety.fence import TRUNCATION_MARKER, fence, one_line
 from mcparr.safety.masker import (
     MARKERS,
-    READ_AS_FAR_AS,
     Category,
     Declared,
     held_masker,
@@ -140,17 +139,23 @@ def test_a_cut_never_splits_a_marker() -> None:
         for limit in range(1, len(full) + 2):
             cut = mask_text(value, lines=True, max_length=limit)
             assert cut is not None
-            assert len(cut) <= limit
-            assert full.startswith(cut)
-            assert not any(start < len(cut) < end for start, end in spans), (limit, cut)
+            if limit >= len(full):
+                assert cut == full
+                continue
+            # A cut text ends with the notice a fence puts, as `text` does.
+            assert cut.endswith(TRUNCATION_MARKER)
+            kept = cut.removesuffix(TRUNCATION_MARKER)
+            assert len(kept) <= limit
+            assert full.startswith(kept)
+            assert not any(start < len(kept) < end for start, end in spans), (limit, cut)
 
 
-# --- the window ---
+# --- a long text ---
 
 
-def test_the_redactor_cuts_a_long_text_at_65536_before_the_window_matters() -> None:
+def test_the_redactor_cuts_a_long_text_at_65536_and_the_masker_reads_all_of_it() -> None:
     near = f"{PASSWORD} " + "word " * 20_000 + f"{KEY} " + "word " * 100_000
-    assert len(near) > READ_AS_FAR_AS
+    assert len(near) > 262_144
     with holding(HeldSecrets([KEY, PASSWORD])):
         masked = mask_text(near)
         assert masked == redact(one_line(near))
@@ -158,36 +163,6 @@ def test_the_redactor_cuts_a_long_text_at_65536_before_the_window_matters() -> N
     assert masked.endswith(TRUNCATED)
     assert PASSWORD not in masked
     assert len(masked) < 65_536 + 100
-
-
-def test_what_is_past_the_window_is_not_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[int] = []
-    real = masker.Masker.spans
-
-    def spans(self: masker.Masker, text: str) -> list[masker.Span]:
-        seen.append(len(text))
-        return real(self, text)
-
-    monkeypatch.setattr(masker.Masker, "spans", spans)
-    held = HeldSecrets([KEY])
-    with holding(held):
-        shown = mask_text("a" * (3 * READ_AS_FAR_AS))
-    assert seen == [READ_AS_FAR_AS, READ_AS_FAR_AS]  # once to see where the cut falls, once to mask
-    assert shown is not None
-    assert shown.endswith(TRUNCATED)
-
-
-def test_a_held_value_the_window_would_cut_is_not_left_showing_in_part() -> None:
-    """The marks leave a text of held values shorter than the redactor's cut, so the end of what is
-    read would be shown: the text is read whole then, and ends in no front of a value."""
-    value = ("k" + KEY * 4)[:100]
-    held = HeldSecrets([value])
-    filler = (value + " ") * (READ_AS_FAR_AS // (len(value) + 1) + 3)
-    with holding(held):
-        for shift in range(0, len(value), 7):
-            masked = mask_text(filler[shift:])
-            assert masked is not None
-            assert value[:8] not in masked, shift
 
 
 # --- 3. the switch ---
@@ -276,6 +251,27 @@ def test_a_held_credential_is_masked_in_the_encodings_the_owner_pinned(
         shown = _text(moved, value)
     assert shown is not None
     assert common.unfenced(shown).replace("&lt;", "<").replace("&gt;", ">") == expected
+
+
+def test_a_held_value_that_a_line_break_splits_is_masked(moved: str) -> None:
+    # A fence makes one line of the text, so the masker has to read it as one line too.
+    with holding(HeldSecrets(["pass word99"])):
+        assert _text(moved, "x pass\nword99 y") == fence(moved, "field", "x [REDACTED] y")
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("sid_1=abc123", "[REDACTED]"),
+        ("@ sid_1=abc123", "@ [REDACTED]"),
+        ("title sid_1=abc123 end", "title [REDACTED] end"),
+    ],
+)
+def test_a_session_cookie_that_main_shows_is_masked_with_nothing_held(
+    value: str, expected: str, moved: str
+) -> None:
+    assert _text(moved, value) == fence(moved, "field", expected)
+    assert "abc123" in _text("not_moved", value)  # type: ignore[operator]
 
 
 def test_a_text_the_masker_cannot_read_is_masked_whole(moved: str) -> None:
@@ -521,44 +517,6 @@ def test_not_running_the_redactor_again_gives_the_output_it_gives(
     assert skipped == 0
 
 
-# --- the widest form at the end of what is read ---
-
-
-def _widest(value: str) -> str:
-    """Each character as a hex reference padded to 16 digits, as wide as the masker reads."""
-    return "".join(f"&#x{ord(c):016x};" for c in value)
-
-
-def test_a_value_written_in_its_widest_form_across_the_end_of_what_is_read_is_not_shown() -> None:
-    value = "k" + KEY
-    wide = _widest(value)
-    assert len(wide) == 20 * len(value)
-    held = HeldSecrets([value])
-    # Whole references fill the text, which the marks shrink well below the redactor's cut, and
-    # the last starts 40 characters before the end of what is read.
-    filler = wide * ((READ_AS_FAR_AS - 40) // len(wide))
-    text = filler + " " * (READ_AS_FAR_AS - 40 - len(filler)) + wide + " tail" * 100
-    with holding(held):
-        masked = mask_text(text)
-    assert masked is not None
-    assert "&#x" not in masked
-
-
-@pytest.mark.parametrize(
-    "form",
-    [
-        lambda c: f"&#x{ord(c):016x};",
-        lambda c: f"&#{ord(c):016d};",
-        lambda c: "".join(f"%{b:02X}" for b in c.encode()),
-        lambda c: "".join(f"\\u{u:04x}" for u in (0xD83D, 0xDE00)) if c == "k" else c,
-    ],
-)
-def test_no_form_of_a_character_is_longer_than_the_reach_allows(form: Any) -> None:
-    longest = max(len(form(c)) for c in "k\u00e9\u20ac")
-    assert longest <= masker._LONGEST_FORM_OF_A_CHARACTER
-    assert masker._LONGEST_FORM_OF_A_CHARACTER == 34
-
-
 # --- the redactor is run again only where the shortcut does not hold ---
 
 
@@ -625,7 +583,7 @@ def test_threads_that_share_a_held_set_not_built_yet_build_one_masker(
 
 def test_a_text_with_line_breaks_over_the_limit_keeps_them_and_is_cut_by_the_redactor() -> None:
     line = f"worker 7 said bad token {KEY} twice\n"
-    text = line * (3 * READ_AS_FAR_AS // len(line))
+    text = line * (3 * 262_144 // len(line))
     with holding(HeldSecrets([KEY])):
         masked = mask_text(text, lines=True)
         assert masked == redact(text)
