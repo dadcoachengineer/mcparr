@@ -21,6 +21,13 @@ token is as strong.
 - ``get_libraries_table``: Tautulli's own database (its last library refresh), never
   ``get_libraries``, which asks Plex for every library's counts.
 
+Live TV (read from ``pmsconnect.py``, ``webserve.py`` and ``datafactory.py``): a session and a play
+have ``live``, 1 if Plex's session says ``live="1"`` and 0 otherwise, so Tautulli's 0 includes a
+session Plex said nothing about. A session also has ``channel_title`` and ``channel_call_sign``,
+which Tautulli reads from its item's media and may leave empty. A live play's ``percent_complete``
+is set to 100 and its watched status to 1, so MCParr returns neither for it. History rows carry
+``live`` but no channel, and the ``media_type`` filter takes ``live``.
+
 Never returned: addresses (``ip_address``, ``ip_address_public``), machine ids, player (device)
 names, user ids, user names, emails, avatars, file paths, Plex's server id, and Tautulli's host
 name.
@@ -45,6 +52,7 @@ from mcparr.kinds.common import (
     as_list,
     choose_instance,
     get_json,
+    marked,
     number,
     read,
     text,
@@ -170,11 +178,20 @@ class Session(ToolItem):
     product: str | None = Field(description="The Plex app playing it")
     location: str | None = Field(description="lan or wan")
     bandwidth_kbps: int | None
+    live: bool | None = Field(
+        description="True for live TV, False if Tautulli says it is not, None if it does not say"
+    )
+    channel: str | None = Field(description="The live TV channel's name, if Tautulli has it")
+    channel_call_sign: str | None
 
 
 class Activity(ToolOutput):
     instance: str
     stream_count: int
+    live_count: int = Field(
+        description="Streams Tautulli marks as live TV, of all, not only those shown"
+    )
+    live_unknown: int = Field(description="Streams that do not say whether they are live TV")
     direct_play: int | None
     direct_stream: int | None
     transcode: int | None
@@ -184,14 +201,21 @@ class Activity(ToolOutput):
 
     def text(self) -> str:
         lines = [
-            f"{KIND} {self.instance}: {self.stream_count} streams ({self.direct_play or 0} direct "
-            f"play, {self.direct_stream or 0} direct stream, {self.transcode or 0} transcode)"
+            f"{KIND} {self.instance}: {self.stream_count} streams ({self.live_count} live, "
+            f"{self.direct_play or 0} direct play, {self.direct_stream or 0} direct stream, "
+            f"{self.transcode or 0} transcode)"
         ]
         for s in self.sessions:
             what = f"{s.show} - {s.title}" if s.show else (s.title or "(unknown)")
+            if s.live and s.channel:
+                what += f" on {s.channel}"
+            progress = (
+                "live"
+                if s.live
+                else f"{s.progress_percent if s.progress_percent is not None else '?'}%"
+            )
             lines.append(
-                f"{s.user or '?'}: {what} ({s.state or '?'}, "
-                f"{s.progress_percent if s.progress_percent is not None else '?'}%, "
+                f"{s.user or '?'}: {what} ({s.state or '?'}, {progress}, "
                 f"{s.transcode_decision or '?'})"
             )
         return "\n".join(lines)
@@ -200,19 +224,26 @@ class Activity(ToolOutput):
 def _session(item: Mapping[str, Any]) -> Session:
     media_type = _media_type(item.get("media_type"))
     show = item.get("grandparent_title") if media_type in ("episode", "track") else None
+    live = marked(item.get("live"))
     return Session(
         user=text(KIND, "session.user", item.get("friendly_name"), max_length=100),
         title=text(KIND, "session.title", item.get("title")),
         show=text(KIND, "session.show", show),
         media_type=media_type,
         state=word(item.get("state"), max_length=20),
-        progress_percent=_fraction(item.get("progress_percent")),
+        # A live stream has no place in a file: its progress says nothing.
+        progress_percent=None if live else _fraction(item.get("progress_percent")),
         transcode_decision=word(item.get("transcode_decision"), max_length=20),
         quality_profile=_profile(item.get("quality_profile")),
         video_resolution=word(item.get("stream_video_resolution"), max_length=20),
         product=text(KIND, "session.product", item.get("product"), max_length=100),
         location=word(item.get("location"), max_length=10),
         bandwidth_kbps=_int(item.get("bandwidth")),
+        live=live,
+        channel=text(KIND, "session.channel", item.get("channel_title"), max_length=100),
+        channel_call_sign=text(
+            KIND, "session.channel_call_sign", item.get("channel_call_sign"), max_length=100
+        ),
     )
 
 
@@ -223,9 +254,12 @@ async def activity(context: ToolContext, arguments: InstanceInput) -> Activity:
     found = as_dict(data, KIND, instance)
     items = [i for i in as_list(found.get("sessions", []), KIND, instance) if isinstance(i, dict)]
     count = _int(found.get("stream_count"))
+    marks = [marked(i.get("live")) for i in items]
     return Activity(
         instance=instance,
         stream_count=count if count is not None else len(items),
+        live_count=marks.count(True),
+        live_unknown=marks.count(None),
         direct_play=_int(found.get("stream_count_direct_play")),
         direct_stream=_int(found.get("stream_count_direct_stream")),
         transcode=_int(found.get("stream_count_transcode")),
@@ -266,6 +300,10 @@ class Play(ToolItem):
     transcode_decision: str | None
     product: str | None
     location: str | None
+    live: bool | None = Field(
+        description="True if the play was live TV, False if Tautulli says it was not, None if it "
+        "does not say"
+    )
 
 
 class History(Paged):
@@ -276,9 +314,13 @@ class History(Paged):
     def text(self) -> str:
         lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} plays"]
         for p in self.items:
+            how = (
+                "live"
+                if p.live
+                else f"{p.percent_complete if p.percent_complete is not None else '?'}%"
+            )
             lines.append(
-                f"{p.date or '?'}: {p.user or '?'} played {p.title or '(unknown)'} "
-                f"({p.percent_complete if p.percent_complete is not None else '?'}%)"
+                f"{p.date or '?'}: {p.user or '?'} played {p.title or '(unknown)'} ({how})"
             )
         return "\n".join(lines)
 
@@ -287,6 +329,7 @@ def _play(item: Mapping[str, Any]) -> Play:
     media_type = _media_type(item.get("media_type"))
     numbered = media_type in ("episode", "track")
     watched = number(item.get("watched_status"))
+    live = marked(item.get("live"))
     return Play(
         date=_epoch(item.get("date")),
         started=_epoch(item.get("started")),
@@ -300,11 +343,13 @@ def _play(item: Mapping[str, Any]) -> Play:
         year=_int(item.get("year")),
         season=_int(item.get("parent_media_index")) if numbered else None,
         episode=_int(item.get("media_index")) if numbered else None,
-        percent_complete=_fraction(item.get("percent_complete")),
-        watched=None if watched is None else watched >= 1,
+        # Tautulli writes 100 and "watched" for every live play, whatever was watched.
+        percent_complete=None if live else _fraction(item.get("percent_complete")),
+        watched=None if live or watched is None else watched >= 1,
         transcode_decision=word(item.get("transcode_decision"), max_length=20),
         product=text(KIND, "play.product", item.get("product"), max_length=100),
         location=word(item.get("location"), max_length=10),
+        live=live,
     )
 
 
@@ -406,8 +451,11 @@ TOOLS: Final = (
         title="Tautulli activity",
         description=(
             "What Plex is streaming now, as Tautulli sees it: the stream counts and, for each "
-            "stream, the user's display name, the title, its state and progress, and whether it "
-            "is direct played or transcoded. No addresses, device names or emails."
+            "stream, the user's display name, the title, its state and progress, whether it is "
+            "direct played or transcoded, and whether it is live TV (null if Tautulli does not "
+            "say) with the channel's name and call sign when it has them, and a count of live "
+            "streams. No addresses, device names or emails. For the live TV side, pair it with "
+            "threadfin_status."
         ),
         service=KIND,
         input_model=InstanceInput,
@@ -420,7 +468,8 @@ TOOLS: Final = (
         title="Tautulli history",
         description=(
             "Plex play history from Tautulli's database, newest first: when, who (display name), "
-            "what, for how long and how far, optionally of one media type."
+            "what, for how long and how far, and whether it was live TV, optionally of one media "
+            "type (live included)."
         ),
         service=KIND,
         input_model=HistoryInput,

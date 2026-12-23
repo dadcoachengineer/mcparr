@@ -1,7 +1,7 @@
 # ruff: noqa: E501  (the table holds texts as the apps write them, one row each)
 """Plex, Tautulli, Seerr, Maintainerr and Kometa on the shared masker (#333, step 3, PR 4).
 
-1. Realistic text is as main (``2871863``) gave it: ``masking_corpus_media`` holds 686 texts a
+1. Realistic text is as main (``2871863``) gave it: ``masking_corpus_media`` holds 726 texts a
    tool of these services passes to ``text()``, under four sets of held values and three hash
    seeds. Each text that now reads otherwise is in a table below with what it reads and why, and
    every difference hides more than main did. The kinds of difference are the ones the working
@@ -89,6 +89,7 @@ SHORT: Table = {
     "Plex Media Server: A History": ("[REDACTED] Media Server: A History", (CASE,)),
     "Best Movies of 2020": ("Best [REDACTED] of 2020", (CASE,)),
     "Movies": ("[REDACTED]", (CASE,)),
+    "Plex Movies": ("[REDACTED] [REDACTED]", (CASE,)),
     "Title fake%2Dtautulli%2Dkey%2D0000 encoded": ("Title [REDACTED] encoded", (ENCODED,)),
     "Title X-Plex-Token=fakePlexToken0000abcd in it": (
         "Title X-[REDACTED]-Token=[REDACTED] in it",
@@ -237,6 +238,7 @@ USERS: Table = {
     "Movies: The Movie": ("[REDACTED]: The Movie", (CASE,)),
     "Best Movies of 2020": ("Best [REDACTED] of 2020", (CASE,)),
     "Movies": ("[REDACTED]", (CASE,)),
+    "Plex Movies": ("Plex [REDACTED]", (CASE,)),
     "Title fake%2Dtautulli%2Dkey%2D0000 encoded": ("Title [REDACTED] encoded", (ENCODED,)),
     "Title in D:\\Media\\Movies\\Example Film": (
         "Title in D:\\Media\\[REDACTED]\\Example Film",
@@ -278,7 +280,7 @@ USERS: Table = {
 
 TABLES: dict[str, Table] = {"nothing": NOTHING, "keys": KEYS, "short": SHORT, "users": USERS}
 # How many of the corpus's lines (an entry is one field's text) differ from main, per set.
-CHANGED = {"nothing": 1, "keys": 9, "short": 194, "users": 79}
+CHANGED = {"nothing": 1, "keys": 9, "short": 198, "users": 83}
 
 
 @pytest.fixture(scope="module")
@@ -328,7 +330,7 @@ def test_the_snapshot_is_main_s() -> None:
     assert SNAPSHOT["scenarios"] == {
         k: [list(v[0]), list(v[1])] for k, v in corpus.SCENARIOS.items()
     }
-    assert len(SNAPSHOT["entries"]) == 686
+    assert len(SNAPSHOT["entries"]) == 726
     assert {e[0] for e in SNAPSHOT["entries"]} == set(SERVICES)
 
 
@@ -485,9 +487,17 @@ def test_the_last_check_covers_a_held_key_in_a_path_left_alone() -> None:
             "platform": None,
             "location": None,
             "bandwidth_kbps": None,
+            "live": None,
         }
     )
-    result = plex.Sessions(instance="main", count=1, sessions=[session], more_sessions=False)
+    result = plex.Sessions(
+        instance="main",
+        count=1,
+        live_count=0,
+        live_unknown=1,
+        sessions=[session],
+        more_sessions=False,
+    )
     structured = result.model_dump(mode="json")
     assert held.appears_in(json.dumps(structured))
     assert corpus.TAUTULLI_KEY not in json.dumps(clean_result(plex.Sessions, structured, held))
@@ -509,7 +519,13 @@ def test_a_path_left_alone_can_hold_an_address_that_nothing_holds() -> None:
 FILLER = " "
 FIELDS = {
     "plex": ("item.title", "session.user", "library.title"),
-    "tautulli": ("session.title", "play.user", "library.name"),
+    "tautulli": (
+        "session.title",
+        "play.user",
+        "library.name",
+        "session.channel",
+        "session.channel_call_sign",
+    ),
     "seerr": ("request.requester",),
     "maintainerr": ("collection.title",),
     "kometa": ("problem.message",),

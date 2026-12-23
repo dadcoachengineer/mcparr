@@ -299,6 +299,19 @@ def flag(value: object) -> bool | None:
     return value if isinstance(value, bool) else None
 
 
+def marked(value: object) -> bool | None:
+    """A yes or no a service writes as a flag, a 0 or 1, or the text "0" or "1" (Plex's ``live``
+    attribute, Tautulli's ``live``). Anything else, and a missing value, is None: "no" is only
+    what the service said, never what its silence suggests."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str) and value in ("0", "1"):
+        return value == "1"
+    return None
+
+
 def when(value: object) -> str | None:
     """A time a service reports, as ISO 8601 in UTC, or None if it is not one."""
     if not isinstance(value, str) or len(value) > 40:
