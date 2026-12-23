@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import base64
+import gc
 import itertools
 import json
 import random
 import re
 import subprocess
 import sys
+import weakref
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -929,3 +931,14 @@ def test_a_run_that_holds_a_value_from_its_first_start_is_not_read_from_the_othe
     shifted = " ".join(f"xy{r}" for r in runs[:50])
     assert len(encoded_in(shifted, held)) == 50
     assert counting.calls <= 4 * 50
+
+
+@pytest.mark.parametrize("anywhere", [False, True])
+def test_a_held_set_is_freed_after_its_base64_search_was_made(anywhere: bool) -> None:
+    """The search is kept in a weak dictionary under its held set, so it must not refer to it."""
+    held = HeldSecrets([KEY, PASSWORD])
+    assert encoded_in(base64.b64encode(KEY.encode()).decode(), held, anywhere=anywhere)
+    gone = weakref.ref(held)
+    del held
+    gc.collect()
+    assert gone() is None

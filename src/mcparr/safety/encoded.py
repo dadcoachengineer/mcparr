@@ -370,10 +370,9 @@ def _decoder(held: HeldSecrets, *, anywhere: bool = False) -> _Decoder | None:
                 if v not in held.user_names and len(strip_invisible(v)) >= MIN_VALUE
             }
         )
-        # Where every value is one, the values' own search is the one to use.
-        search = (
-            held if not anywhere and len(values) == len(set(held.values)) else type(held)(values)
-        )
+        # A search of their own, never ``held`` itself: the decoder is kept under ``held`` in a
+        # weak dictionary, and a value that refers to its key keeps it alive for good.
+        search = type(held)(values)
         if anywhere:
             search._anywhere = dict.fromkeys(search._anywhere, True)
         kept[held] = _Decoder(search, held.longest) if values else None
