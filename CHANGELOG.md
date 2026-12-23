@@ -46,6 +46,8 @@ heading to the next, as the notes of that version's GitHub Release.
     word order. A technical token of that shape (`Argon2id`, `PostgreSQL16`) after one of
     those verbs is hidden too.
   - A capital word of 20 characters with an AWS prefix is masked, whatever it is.
+  - A `[REDACTED]` inside a password's word counts as one character, so the rest of it goes too. A
+    login with `%2540` is also masked where autobrr's error text made its host a marker.
   ([#366](https://github.com/dadcoachengineer/mcparr/issues/366)).
 - **A session cookie or a bearer token in an error no longer hides the whole text:** in an Uptime
   Kuma monitor name or a torrent name, a text with a cookie such as `sid_1=abc123`, or a bearer
