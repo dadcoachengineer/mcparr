@@ -282,7 +282,8 @@ PROBLEMS: Final[dict[Api, str]] = {
     Api.blocked: "something in front of Threadfin (a proxy or a login page) refused the request "
     "to its API, so the sign-in was not judged",
     Api.sign_in_unexpected: "Threadfin's answer to the sign-in was not one it gives (something "
-    "in front of it may have answered): nothing was stored",
+    "in front of it may have answered), or the last sign-in failed and none is sent for a "
+    "minute: nothing was stored",
     Api.sign_in_rejected: "Threadfin refused the instance's user name or password: change them, "
     "or retry from Test once Threadfin accepts them; they are not sent again until then",
     Api.no_api_right: "Threadfin accepted the user name and password, but the user lacks the "
