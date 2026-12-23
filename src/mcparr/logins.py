@@ -13,7 +13,7 @@ import anyio
 from mcparr.credentials import CredentialFile
 from mcparr.db import Database, DatabaseError, LoginRetryClaim
 from mcparr.kinds.base import ServiceKind
-from mcparr.outbound.login import LoginGate
+from mcparr.outbound.login import LoginGate, SessionCache
 
 _log = logging.getLogger("mcparr.logins")
 
@@ -26,6 +26,8 @@ class LoginLocks:
 
     def __init__(self) -> None:
         self._locks: dict[str, anyio.Lock] = {}
+        # The sessions of the kinds whose login gives a token with an end time, in memory only.
+        self.sessions = SessionCache()
 
     def __call__(self, digest: str) -> anyio.Lock:
         return self._locks.setdefault(digest, anyio.Lock())
@@ -45,6 +47,7 @@ def login_gate(
     locks: LoginLocks,
     *,
     retry: int | None = None,
+    testing: bool = False,
 ) -> LoginGate | None:
     """The gate a client of ``instance`` logs in through, or None if ``kind`` has no login or the
     credential is not one it logs in with. A rejection is recorded under ``instance`` but found
@@ -52,11 +55,11 @@ def login_gate(
     a rename nor another spelling of its address frees it (#166).
 
     ``retry`` is the rejection mark (:meth:`Database.login_rejection_mark`) taken when the
-    administrator's password confirmed one more try (#46). Under the gate's lock, just before the
-    login, the retry claims it (:meth:`Database.claim_login_retry`), once: a rejection stored
-    since the mark, or another retry's claim made since, withholds it. The claimed rejections stay
-    in place, and withhold the credential from every other caller, until the login succeeds; only
-    then are they cleared. A ban, an error, a cancel or a crash leaves them.
+    administrator asked, by its own button, for one more try (#46). Under the gate's lock, just
+    before the login, the retry claims it (:meth:`Database.claim_login_retry`), once: a rejection
+    stored since the mark, or another retry's claim made since, withholds it. The claimed
+    rejections stay in place, and withhold the credential from every other caller, until the login
+    succeeds; only then are they cleared. A ban, an error, a cancel or a crash leaves them.
 
     The gate's lease, in the database and keyed by the credential like the lock, is held by one
     process at a time (#286), so the server and a ``--stdio`` process never both send a login
@@ -107,6 +110,10 @@ def login_gate(
         take_lease=take_lease,
         release_lease=release_lease,
         rejected_meanwhile=lambda: retry is None and db.is_login_rejected(digest),
+        sessions=locks.sessions,
+        session_key=digest,
+        use_sessions=retry is None,
+        honor_pause=not testing,
     )
 
 

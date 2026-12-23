@@ -184,6 +184,7 @@ def test_a_zone_with_punctuation_is_read_whole_only_where_a_bracket_closes_it() 
     assert redact("[2001:db8::1%br-lan]") == "[[REDACTED-IP]]"
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     "unit", ["2001:db8::1: ", "1:2:3:4:5:6:7:8:", "a::", "[2001:db8::1%a-", "u:p@2001:db8::1: "]
 )

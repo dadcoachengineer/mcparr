@@ -775,3 +775,36 @@ def test_a_value_sent_again_counts_as_sent_last() -> None:
     kept = unsaved.held(now=101.0)["a"]
     assert "fake-first-0000" in kept
     assert "fake-sent-00" not in kept
+
+
+def test_a_hand_edited_file_source_naming_an_own_file_stops_the_load(
+    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    load(tmp_path, kinds, tools, {})
+    source: dict[str, object] = {"file": str(tmp_path / "x" / ".." / CREDENTIAL_FILE)}
+    write_config(tmp_path, [arr("a", "http://192.0.2.10:8989", source)])
+    with pytest.raises(CredentialError, match="MCParr's own files"):
+        load_runtime(tmp_path, kinds=kinds, tools=tools, env={})
+
+
+def test_a_disabled_instance_naming_an_own_file_is_skipped_like_a_missing_file(
+    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    load(tmp_path, kinds, tools, {})
+    source: dict[str, object] = {"file": str(tmp_path / CREDENTIAL_FILE)}
+    write_config(tmp_path, [arr("a", "http://192.0.2.10:8989", source, enabled=False)])
+    runtime = load_runtime(tmp_path, kinds=kinds, tools=tools, env={})
+    assert runtime.resolved == {}
+    assert FAKE not in runtime.held_values()
+
+
+def test_a_key_file_kept_in_the_data_directory_still_resolves(
+    tmp_path: Path, kinds: Mapping[str, KindSchema], tools: frozenset[str]
+) -> None:
+    load(tmp_path, kinds, tools, {})
+    (tmp_path / "arr.key").write_text(FAKE, encoding="utf-8")
+    write_config(
+        tmp_path, [arr("a", "http://192.0.2.10:8989", {"file": str(tmp_path / "arr.key")})]
+    )
+    runtime = load_runtime(tmp_path, kinds=kinds, tools=tools, env={})
+    assert runtime.resolved["a"]["api_key"].value == FAKE

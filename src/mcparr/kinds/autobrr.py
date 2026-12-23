@@ -70,7 +70,7 @@ from mcparr.safety.redact import (
     held_bounded,
     held_values,
     holds_held,
-    last_step,
+    last_step_within,
     mark_room,
     marked,
     redact,
@@ -78,7 +78,6 @@ from mcparr.safety.redact import (
     scrub_held,
     shows_more,
     shows_other,
-    stepped_answer,
     unstepped,
     value_forms,
 )
@@ -318,15 +317,11 @@ def _error_bounded(
         # Then f2c9936's passes with a secret that overlaps a held value masked with it (#134), as
         # long as that hides all f2c9936's own error did; else the whole error is masked.
         if looser:
-            answer = _error_as_before(field, value, secrets, overlapping) if overlapping else exact
-            if overlapping and _looser(answer, exact, field, values):
+            before = _error_as_before(field, value, secrets, overlapping) if overlapping else exact
+            if overlapping and _looser(before, exact, field, values):
                 return fence(KIND, field, REDACTED, max_length=MESSAGE_LENGTH)
     read = _error_as_before if looser else _error_read_whole
-    return stepped_answer(
-        answer,
-        lambda: read(field, value, secrets, overlapping),
-        lambda error, bound: shows_other(_unfenced(error, field), _unfenced(bound, field)),
-    )
+    return read(field, value, secrets, overlapping)
 
 
 def _looser(error: str | None, bound: str | None, field: str, values: list[str]) -> bool:
@@ -380,9 +375,8 @@ def _error_as_before(
     if text == "":
         return None
     # The last step over this answer, as over the redactor's (#379).
-    return fence(
-        KIND, field, last_step(redact_as_before(one_line(text))), max_length=MESSAGE_LENGTH
-    )
+    shown, cut = last_step_within(redact_as_before(one_line(text)), MESSAGE_LENGTH)
+    return fence(KIND, field, shown, max_length=MESSAGE_LENGTH, cut=cut)
 
 
 def _shown(error: str | None, values: Iterable[str]) -> set[str]:

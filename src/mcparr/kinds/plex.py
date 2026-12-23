@@ -22,6 +22,12 @@ with an id only as a whole number (PRD R1):
 - ``GET /library/sections/{id}/collections`` and ``GET /library/collections/{id}/items`` (a
   collection's members), paged like the rest; ``PUT`` on the second adds items, and is never sent.
 
+Live TV: a session is live if its ``/status/sessions`` entry has ``live`` of 1. Read as python-
+plexapi (BSD-3-Clause, ``base.py``, ``PlexSession``) reads it; Plex's own description does not
+list it, and neither it nor python-plexapi says what a session that is not live carries (python-
+plexapi takes a missing ``live`` as false, which MCParr does not: a missing field is ``None``).
+Plex's description names no channel on a session, so none is returned.
+
 Never returned: file and folder paths (``Part.file``, ``Location.path``), players' addresses
 (``address``, ``remotePublicAddress``), machine ids and device names, user ids and avatars, and the
 plex.tv account name. A user is named by their display name only.
@@ -54,8 +60,10 @@ from mcparr.kinds.common import (
     flag,
     fold,
     get_json,
+    marked,
     number,
     text,
+    use_masker,
     whole,
     word,
 )
@@ -64,6 +72,7 @@ from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "plex"
+use_masker(KIND)
 MAX_LIBRARIES: Final = 200
 MAX_SESSIONS: Final = 100
 MAX_EXTERNAL_IDS: Final = 10
@@ -689,20 +698,30 @@ class Session(ToolItem):
     platform: str | None
     location: str | None = Field(description="lan or wan")
     bandwidth_kbps: int | None
+    live: bool | None = Field(
+        description="True for live TV, False if Plex says it is not, None if Plex does not say"
+    )
 
 
 class Sessions(ToolOutput):
     instance: str
     count: int
+    live_count: int = Field(
+        description="Sessions Plex marks as live TV, of all, not only those shown"
+    )
+    live_unknown: int = Field(description="Sessions that do not say whether they are live TV")
     sessions: list[Session]
     more_sessions: bool
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.count} sessions"]
+        unknown = f", {self.live_unknown} not saying whether live" if self.live_unknown else ""
+        lines = [f"{KIND} {self.instance}: {self.count} sessions ({self.live_count} live{unknown})"]
         for s in self.sessions:
-            progress = "?" if s.progress_percent is None else f"{s.progress_percent:.0f}"
+            progress = "?%" if s.progress_percent is None else f"{s.progress_percent:.0f}%"
+            if s.live:
+                progress = "live"
             lines.append(
-                f"{s.user or '?'}: {_item_text(s.item)} ({s.state or '?'}, {progress}%"
+                f"{s.user or '?'}: {_item_text(s.item)} ({s.state or '?'}, {progress}"
                 + (", transcoding)" if s.transcoding else ")")
             )
         return "\n".join(lines)
@@ -718,16 +737,19 @@ def _progress(meta: Mapping[str, Any]) -> float | None:
 def _session(meta: Mapping[str, Any]) -> Session:
     player = _one(meta.get("Player"))
     session = _one(meta.get("Session"))
+    live = marked(meta.get("live"))
     return Session(
         user=text(KIND, "session.user", _one(meta.get("User")).get("title"), max_length=100),
         item=_item(meta),
         state=word(player.get("state"), max_length=20),
-        progress_percent=_progress(meta),
+        # A live stream has no place in a file: its offset and duration say nothing.
+        progress_percent=None if live else _progress(meta),
         transcoding=bool(_one(meta.get("TranscodeSession"))),
         product=text(KIND, "session.product", player.get("product"), max_length=100),
         platform=text(KIND, "session.platform", player.get("platform"), max_length=100),
         location=word(session.get("location"), max_length=10),
         bandwidth_kbps=_id(session.get("bandwidth")),
+        live=live,
     )
 
 
@@ -739,9 +761,12 @@ async def sessions(context: ToolContext, arguments: InstanceInput) -> Sessions:
     finally:
         await client.aclose()
     metadata = _items(container, "Metadata", instance)
+    marks = [marked(m.get("live")) for m in metadata]
     return Sessions(
         instance=instance,
         count=len(metadata),
+        live_count=marks.count(True),
+        live_unknown=marks.count(None),
         sessions=[_session(m) for m in metadata[:MAX_SESSIONS]],
         more_sessions=len(metadata) > MAX_SESSIONS,
     )
@@ -793,8 +818,10 @@ TOOLS: Final = (
         title="Plex sessions",
         description=(
             "What Plex is playing now: for each session the user's display name, the item, its "
-            "state and progress, whether it is transcoded, the app, and lan or wan. No addresses, "
-            "device names or user ids. Needs the server owner's token."
+            "state and progress, whether it is transcoded, the app, lan or wan, and whether it is "
+            "live TV (null if Plex does not say), with a count of live sessions. No addresses, "
+            "device names or user ids. Needs the server owner's token. For the live TV side, pair "
+            "it with threadfin_status."
         ),
         service=KIND,
         input_model=InstanceInput,

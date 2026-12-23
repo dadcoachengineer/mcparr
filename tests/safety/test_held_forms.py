@@ -138,6 +138,7 @@ def _best_of_three(run: Callable[[], object]) -> float:
     return min(times)
 
 
+@pytest.mark.timing
 def test_many_held_values_cost_little_more_than_the_one_a_line_holds() -> None:
     # Before, each line holding one value was searched with every form of every value at every
     # place: about ten times the cost of the one value alone, with 180 values.
@@ -160,6 +161,7 @@ def test_a_run_of_the_character_a_value_is_made_of_is_masked_whole() -> None:
     assert held.scrub("aaaaaaab" * 3) == "aaaaaaab" * 3
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("hidden", [ZWSP, "\u00ad", ZWSP * 3])
 def test_a_cut_through_a_value_with_a_hidden_character_leaves_no_part(hidden: str) -> None:
     value = "s3cretValue99"
@@ -173,6 +175,7 @@ def test_a_cut_through_a_value_with_a_hidden_character_leaves_no_part(hidden: st
         assert cut_held(text, len(text) - 2) == text[:-2]
 
 
+@pytest.mark.timing
 def test_a_cut_through_overlapping_values_one_with_a_hidden_character_leaves_neither() -> None:
     alpha, bravo = "alpha-fake-key", "key-bravo-fake-9"
     text = f"pre alpha-fake-key-bra{ZWSP}vo-fake-9 end"
@@ -227,6 +230,7 @@ def test_an_edge_shorter_than_the_least_part_is_left() -> None:
     assert HeldSecrets([]).trim_end("s3cretValue99", least=1) == "s3cretValue99"
 
 
+@pytest.mark.timing
 def test_a_cut_steps_back_over_a_run_of_values_in_linear_time() -> None:
     # With the hidden character taken out, each value crosses the cut the one after it made:
     # every value of the text checked at each step back, a megabyte took about 3 s, so these
@@ -248,6 +252,7 @@ def test_an_also_match_overlapping_a_held_value_past_a_shorter_one_is_masked() -
     assert held.scrub("fakeheld01xx end", "#", also=also) == "# end"
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     "values",
     [
@@ -316,19 +321,25 @@ def test_shows_other_is_by_character_and_by_piece_not_by_word() -> None:
 
 
 @pytest.mark.parametrize(
-    "arguments",
+    ("arguments", "kept"),
     [
         # 0.4.1 masked the address, which began after the form; the mark is glued to it.
-        {"q": "Fake%2526Key%253C1%253E@example.com"},
+        ({"q": "Fake%2526Key%253C1%253E@example.com"}, '{"q": "[REDACTED-EMAIL]"}'),
         # 0.4.1 masked the token, which began after the form.
-        {"q": "token cafe\u0301-pass-eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0NTY3.c2lnbmF0dXJl"},
+        (
+            {"q": "token cafe\u0301-pass-eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0NTY3.c2lnbmF0dXJl"},
+            '{"q": "token [REDACTED].[REDACTED].c2lnbmF0dXJl"}',
+        ),
     ],
 )
 def test_activity_arguments_that_would_show_what_0_4_1_hid_are_masked(
-    arguments: dict[str, str],
+    arguments: dict[str, str], kept: str
 ) -> None:
+    # The masker masks the words that differ, not the whole text (#333): what 0.4.1 hid is hid.
     held = HeldSecrets(["Fake&Key<1>", "caf\u00e9-pass"])
-    assert service._activity_arguments(held, arguments) == REDACTED
+    shown = service._activity_arguments(held, arguments)
+    assert shown == kept
+    assert not shows_other(shown, redact(held.as_before.scrub(service._arguments_text(arguments))))
 
 
 def test_activity_arguments_with_a_held_form_and_nothing_more_are_kept() -> None:
@@ -340,9 +351,9 @@ def test_activity_arguments_with_a_held_form_and_nothing_more_are_kept() -> None
 def test_a_label_and_an_error_that_would_show_what_0_4_1_hid_are_masked() -> None:
     held = HeldSecrets(["Fake&Key<1>"])
     text = "Fake%2526Key%253C1%253E@example.com"
-    assert service._held_label(held, text) == REDACTED
+    assert service._held_label(held, text) == "[REDACTED-EMAIL]"
     error = service._error_result(f"no tool named {text!r}", held).content[0]
-    assert getattr(error, "text", None) == REDACTED
+    assert getattr(error, "text", None) == "no tool named '[REDACTED-EMAIL]'"
 
 
 def test_a_piece_found_only_inside_a_marker_is_shown_more() -> None:

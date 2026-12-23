@@ -5,6 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Plex and Tautulli say which streams are live TV:** `plex_sessions` and `tautulli_activity` give
+  each stream a `live` (null if the app does not say, never false by default), a count of live
+  streams beside the count of all, and, for Tautulli, the channel's name and call sign as outside
+  text. A live stream has no progress. `tautulli_history` marks live plays and no longer shows one
+  as 100% watched
+  ([#373](https://github.com/dadcoachengineer/mcparr/issues/373)).
 - **A schemeless password with punctuation, a one-word host, or an `&` in a secret is masked
   whole:** `user:hunter2x!tail@192.0.2.1` showed the password up to its last `!`,
   `user:hunter2x@localhost` and `app:hunter2x@postgres:5432` (how Docker names a service) showed
@@ -32,6 +38,162 @@ heading to the next, as the notes of that version's GitHub Release.
     dense with `&` and `@`, and linear in the length. A call that holds a value with `&`, a quote
     or the like makes each answer that the step changes once more. For 1,500 texts that is 1.1
     times the time for log lines, and 2.7 times where every text holds a login to hide.
+  ([#357](https://github.com/dadcoachengineer/mcparr/issues/357),
+  [#364](https://github.com/dadcoachengineer/mcparr/issues/364)).
+- **Four rare forms of a credential are masked:** a password named in a sentence
+  (`the password is Tr0ub4dor&3xyz`), an AWS access key ID (`AKIA` and the other documented
+  prefixes, then 16 capitals or digits, as a word of its own), a login whose `@` is written
+  `%2540`, and a qBittorrent cookie that a next parameter follows
+  (`QBT_SID_8080=abc123def&user=x`) showed their value. Now each is `[REDACTED]` or
+  `[REDACTED-EMAIL]`, in the same last step.
+  - The word after `password`, `passphrase`, `passcode` or `pwd` and `is`, `was`, `are`,
+    `will be`, `set to`, `changed to` or `reset to` is masked when it has 8 to 128 characters, at
+    least three of lower case, upper case, digit and other, and a word with a letter and a digit
+    or a symbol that is not last. "Password is required", file names, release names, paths,
+    URLs and addresses are as before. English only: other languages have their own words and
+    word order. A technical token of that shape (`Argon2id`, `PostgreSQL16`) after one of
+    those verbs is hidden too.
+  - A capital word of 20 characters with an AWS prefix is masked, whatever it is.
+  - A `[REDACTED]` inside a password's word counts as one character, so the rest of it goes too. A
+    login with `%2540` is also masked where autobrr's error text made its host a marker.
+  ([#366](https://github.com/dadcoachengineer/mcparr/issues/366)).
+- **The end of a key after an IPv6 login is masked:** `user@2001:db8::15%40` and a key of 38 or 40
+  characters (also with `%3A`) showed the last 8 to 10 characters, because the login read the key
+  as an interface zone up to its 32-character limit. Now the zone takes in the rest of the word,
+  unless an address, a port, another login or a parameter follows it. A real zone
+  (`2001:db8::1%eth0`) is as before
+  ([#380](https://github.com/dadcoachengineer/mcparr/issues/380)).
+- **Errors, labels and Activity use the shared masker:** the error a tool returns, the tool,
+  instance and client names Activity records, and a call's arguments in Activity are masked by the
+  shared masker. An error keeps its line breaks, and a cut to 64 or 2,000 characters no longer
+  splits a `[REDACTED]`. A held credential written as an HTML reference (`&#45;`) or in another
+  case, which showed before, is masked. The errors of Tdarr, Docker and autobrr stay as they were
+  until those services move, but for the place named in an invalid-arguments message, which no
+  longer shows the front of a held value
+  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
+- **ReadMeABook, Calibre-Web, OpenAudible and qbit_manage mask their text with the shared
+  masker:** a held key written percent-encoded or as HTML character references now shows as
+  `[REDACTED]`, a held short password (`plex`) is masked in any case and inside a longer word
+  (`Plexiglass`), and a cut at the length limit no longer ends inside a marker. Nothing else
+  changes on 959 realistic cases
+  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
+- **Plex, Tautulli, Seerr, Maintainerr and Kometa mask on the shared masker:** their titles, user
+  and display names, library names, product names and Kometa's problem messages are masked as one
+  pass over the values MCParr holds. A held credential in another case, percent-encoded, or (at 4
+  to 7 characters) inside a longer word is now `[REDACTED]`. A held `plex` or `movies` now hides
+  `Plex` and `Movies` too. A value held only as a user name is matched as before. The titles
+  `seerr_requests` takes from Sonarr and Radarr are masked under their names, once both are on the
+  masker. Where the old passes fell back and hid a whole text, only the words in question are
+  hidden now and the rest shows
+  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
+- **Sonarr, Radarr, Prowlarr, Bazarr and Recyclarr use the shared masker:** the text they return
+  (release names, queue, health and subtitle messages, indexer and instance names, log records)
+  is masked as before, with two more things hidden: a held key written as a percent escape, a
+  JSON escape or an HTML reference, and a held password of 4 to 7 characters inside a longer word
+  or in another case. Where a held password is a word of a header's name, as in
+  `X-Plex-Token: ...`, the space after the colon goes. A cut to length no longer leaves half a
+  marker. In 1,156 lines of realistic text, nothing held changed 6 lines (the cut), and with keys
+  held 82
+  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
+- **Nginx Proxy Manager, read-only:** four tools, `npm_status`, `npm_proxy_hosts` (with a search
+  by domain name), `npm_certificates` (soonest to expire first, with days left) and
+  `npm_access_lists` (counts only). MCParr logs in with an NPM user's email and password and keeps
+  the token in memory for its day; a rejected login is stored and not sent again, as for
+  qBittorrent, and an account with two-factor sign-in is reported as a configuration error. The
+  host name a proxy host forwards to shows, an IP address reads `[REDACTED-IP]`, and no access list
+  login, certificate key or custom nginx config is returned
+  ([#330](https://github.com/dadcoachengineer/mcparr/issues/330)).
+- **Threadfin:** one new tool, `threadfin_status`: its version, global Tuner setting and whether
+  it is rebuilding its channels, and, when its API is on in its settings, how many streams its
+  playlists hold, how many pass its filters, its guide source and, for XEPG, how many channels are
+  enabled, with a finding such as `no_playlist_loaded` or `all_filtered_out` (never "fine" when
+  the counts are unknown). Add it with the address your media server uses for Threadfin: Threadfin
+  writes the host it is asked at into the addresses it builds next. No address is returned and no
+  playlist or guide is fetched. Request rules may now end in one `/`, which Threadfin's `/api/`
+  needs.
+- **Threadfin's API sign-in:** a Threadfin instance may have a user name and a password. When
+  Threadfin's API wants a sign-in, MCParr logs in, sends the status command with the token, and
+  keeps the token in memory only. It sends no other command. A rejected login is stored and not
+  sent again, as for qBittorrent. After a login that fails with an HTTP error that is no
+  rejection, none is sent for a minute. Use a Threadfin user of its own with the API right alone:
+  Threadfin has no read-only right.
+  With a user name set, Test signs in too, says why a sign-in failed, and can retry a rejected one;
+  with none, Test never touches the API. An unreadable answer is `counts_unknown`, and an error or
+  redirect from `/api/` keeps the tuner's data (`api: failed`).
+- **The web interface asks for your password again only to change the username or the password:**
+  saving settings, making a bearer token, adding or changing a log destination, saving or testing an
+  instance's address, and trying a rejected login again no longer ask. A line above the buttons names
+  the address a credential is about to go to. An address changed by hand in `config.yaml` is
+  confirmed by its own **Confirm address** button, not by a Save. What this gives up: a signed-in
+  browser, or anyone who holds its session, can point a stored credential at another server. They can
+  also name an environment variable or a file as a credential's source and send its value to an
+  address of their choice, by Test or by saving an instance, make a new MCP token, add a log
+  destination, and change the allowlists, the trusted proxies and the address the server listens on.
+  A session ends after a day idle or seven days, signing out ends it, and HTTPS and the Origin and
+  CSRF checks guard it. A file source can no longer read one of MCParr's own files
+  (`credentials.json`, the database, `config.yaml`, the setup token, their backups and temporary
+  files), also through a link, `..` or a hard link: it is refused at Save, at Test and at use. Other
+  files in the data directory are read as before. The client still sends a credential only to a confirmed address, a rejected login is still sent again
+  only by its own button, and a `password` sent with any other change is refused
+  ([#369](https://github.com/dadcoachengineer/mcparr/issues/369)).
+- **A header glued to a value is hidden in part, not whole:** in an Uptime Kuma monitor name or a
+  torrent name with a held credential in it, a header with no space after its colon
+  (`X-Plex-Token:abc123`) hid the whole text where the redactor hides only the value. Now only
+  the value and the held credential are `[REDACTED]`. The shared masker also gains a held-only
+  form, one for texts with line breaks and a switch for each service, all off, so no other
+  output changes
+  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
+
+## 0.4.4
+
+A patch release that masks more of what an app's text can give away, and hides less of the text
+around it. The names of qBittorrent torrents and Uptime Kuma monitors go through a new shared
+masker, which also hides a tracker's passkey or a monitor's password where a name holds one. Every
+other name reads as in 0.4.3. In text from any service, the redactor now masks a password before an
+IPv6 address or a `%40`, a bare IPv6 address with a colon after it, a password with punctuation in a
+login with no scheme, a password before `localhost` or one word with a port
+(`user:hunter2x@postgres:5432`), and the whole of a password that holds an `&`. A long list of
+torrents no longer holds up other requests: its masking runs beside them, for at most 10 seconds,
+and `qbittorrent_torrents` says in the new `note` when it had to hide names because of it.
+`kuma_status` and `tdarr_nodes` say more in their text. Release 0.4.4 opens the data directory of
+0.4.3 as it is and adds no configuration options. An old user name that it keeps in the credential
+file is marked as one, and 0.4.3 reads such an entry as before. Upgrade every MCParr process that
+shares a data directory, the server and any `--stdio` process, together. The image's minor-version
+tag stays `0.4`. Known and not fixed in it:
+[#311](https://github.com/dadcoachengineer/mcparr/issues/311),
+[#343](https://github.com/dadcoachengineer/mcparr/issues/343),
+[#365](https://github.com/dadcoachengineer/mcparr/issues/365),
+[#366](https://github.com/dadcoachengineer/mcparr/issues/366) and
+[#380](https://github.com/dadcoachengineer/mcparr/issues/380). They belong to the next steps of the
+shared masker ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
+
+- **A schemeless password with punctuation, a one-word host, or an `&` in a secret is masked
+  whole:** `user:hunter2x!tail@192.0.2.1` showed the password up to its last `!`,
+  `user:hunter2x@localhost` and `app:hunter2x@postgres:5432` (how Docker names a service) showed
+  it whole, and `password=a&b` and `?token=fake&pass0000&page=2` showed what follows the `&`.
+  Now each is `[REDACTED]` or `[REDACTED-EMAIL]`: the name before the colon and a port stay.
+  This is one last step over the answer of the passes that ran before it, every pick among their
+  outputs included. It only replaces text by a marker, or widens a marker, so it shows no
+  character that those passes hide, and a text that they mask whole is still masked whole. A
+  text that is cut to a length limit is cut where it was before. A result that is cut to a size,
+  such as a log, can hold more lines, as masked lines are shorter.
+  - A secret's value ends only where a next parameter starts (a name and `=`, as in `&page=2`),
+    at an HTML reference such as `&amp;`, or at the marks that ended it before. A harmless ending
+    with no `=` (`&flag`) is hidden with the value. A password that holds `&`, letters and `=`
+    in a row (`a&b=c`) can't be told from a next parameter, and is masked as far as the `&`.
+  - A password may hold any mark except white space, quotes, a backtick, `@` and these:
+    `: , ; & = | < > ( ) [ ] { }`. It does not start with `/` or `\`, or with hex digits and
+    dots and then `/`, or after a line number (`main.py:42:TODO/bob@example.com` keeps
+    `TODO/`). A package URL (`pkg:npm/foo@1.0.0`), an image reference
+    (`@sha256:0123`) and `word:word@word` with no port read as before. The host is a name with a
+    dot, an IPv4 or IPv6 address, `localhost`, or one word with a letter in it and a port of 1
+    to 5 digits (`user:hunter2x@nas`, with no port, still shows).
+  - A marker such as `[REDACTED]` that stands in the input is read as one the passes wrote, so a
+    login or a value before it may be hidden with it.
+  - Cost, beside the redactor without the step: the same for plain text, 1.1 to 1.8 times for text
+    dense with `&` and `@`, and linear in the length. A call that holds a value with `&`, a quote
+    or the like makes each answer that the step changes once more. For 1,500 texts that is 1.1
+    times the time for log lines, and 2.6 times where every text holds a login to hide.
   ([#357](https://github.com/dadcoachengineer/mcparr/issues/357),
   [#364](https://github.com/dadcoachengineer/mcparr/issues/364)).
 - **A session cookie or a bearer token in an error no longer hides the whole text:** in an Uptime
@@ -123,6 +285,15 @@ heading to the next, as the notes of that version's GitHub Release.
   engine (such as `rust`) and its version, or that the version is unknown (Tdarr 3.11 sends none),
   as the structured result already did. A client that reads only the text saw neither
   ([#344](https://github.com/dadcoachengineer/mcparr/issues/344)).
+- **A held password, key or token written in Base64 is masked:** a value of 4 or more
+  characters that a text holds as Base64 (standard or URL alphabet, with or without padding, at
+  any byte offset, alone, in a longer run, or encoded twice) was shown. Now the whole run is
+  `[REDACTED]`, also where a length limit cuts the run, and where a cut leaves the run at the
+  edge of a text with part of a value, as docker logs are cut. A value of 4 to 7 characters is
+  found inside a longer decoded word by the masker (as in plain text), and as a whole word by
+  `redact()`. A value held only as a user name is not looked for in Base64. Not read: Base64 split by other
+  characters or across lines, UTF-16, Base32, three layers
+  ([#365](https://github.com/dadcoachengineer/mcparr/issues/365)).
 
 ## 0.4.3
 

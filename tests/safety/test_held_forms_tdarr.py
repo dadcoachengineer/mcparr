@@ -125,7 +125,7 @@ def test_tdarr_s_frame_count_is_not_taken_from_an_earlier_record_a_mark_left() -
     assert decoded.frames == 4
 
 
-def test_a_user_name_in_text_masked_whole_is_not_noted() -> None:
+def test_a_user_name_is_not_noted_in_text_masked_whole_and_is_in_text_masked_in_words() -> None:
     # The whole text is masked, so the user name in it is not shown, and not noted (#300).
     text = "fakeuser01 x&" + "deadbeef" * 5 + NFD_HELD
     held = HeldSecrets(["\u00c5ngstr\u00f6m7", "fakeuser01"], watch=["fakeuser01"])
@@ -136,8 +136,11 @@ def test_a_user_name_in_text_masked_whole_is_not_noted() -> None:
     assert held.seen == set()
     arguments = {"q": "fakeuser01 Fake%2526Key%253C1%253E@example.com"}
     held = HeldSecrets(["Fake&Key<1>", "fakeuser01"], watch=["fakeuser01"])
-    assert service._activity_arguments(held, arguments) == REDACTED
-    assert held.seen == set()
+    # The masker masks the address and the user name in it, and not the whole text (#333): the
+    # name is found, so it is noted, as it is where the redactor finds it and masks the rest.
+    assert service._activity_arguments(held, arguments) == '{"q": "[REDACTED] [REDACTED-EMAIL]"}'
+    assert held.seen == {"fakeuser01"}
+    held.seen.clear()
     # Shown, it is noted.
     with holding(held):
         redact("fakeuser01 here")

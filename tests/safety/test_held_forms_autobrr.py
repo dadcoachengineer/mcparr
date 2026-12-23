@@ -108,6 +108,7 @@ def test_a_user_name_is_noted_only_from_the_autobrr_errors_returned() -> None:
     assert held.seen == {"fakeuser01"}
 
 
+@pytest.mark.timing
 def test_an_autobrr_error_with_a_run_of_overlaps_is_read_in_linear_time() -> None:
     # Each "abab" overlaps the one before it, back to the held value: checked against all taken
     # so far, 4 KB took about 30 s.

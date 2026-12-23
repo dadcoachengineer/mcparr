@@ -83,6 +83,8 @@ def _corpus() -> list[str]:
     found += [row["text"] for row in login["rows"]]
     amp = json.loads((DATA / "redact_ampersand_main_edff057.json").read_text("utf-8"))
     found += [row["text"] for row in amp]
+    rare = json.loads((DATA / "rare_forms_harmless_main_491402c.json").read_text("utf-8"))
+    found += [row[0] for row in rare]
     return found
 
 
@@ -138,6 +140,7 @@ def test_a_notice_of_a_cut_is_not_taken_in() -> None:
     assert cut.count(TRUNCATED) == 1
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     "value",
     [
@@ -156,12 +159,16 @@ def test_a_notice_of_a_cut_is_not_taken_in() -> None:
 def test_a_marker_written_in_the_input_is_taken_in_and_the_time_stays_linear(value: str) -> None:
     import time
 
-    start = time.perf_counter()
-    redactor._last_step(value + "@")  # the last "@" lets every pattern look at the run before it
-    short = time.perf_counter() - start
-    start = time.perf_counter()
-    redactor._last_step(value * 4 + "@")
-    long = time.perf_counter() - start
+    def best(text: str) -> float:  # of three, as another process may take the core
+        times = []
+        for _ in range(3):
+            start = time.perf_counter()
+            redactor._last_step(text)
+            times.append(time.perf_counter() - start)
+        return min(times)
+
+    # The last "@" lets every pattern look at the run before it.
+    short, long = best(value + "@"), best(value * 4 + "@")
     assert long < max(short * 8, 0.2)
 
 
