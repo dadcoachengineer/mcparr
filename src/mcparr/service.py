@@ -56,6 +56,7 @@ from mcparr.safety.redact import (
     hold_for_process,
     holding,
     redact,
+    redact_within,
 )
 from mcparr.tools.find import STACK_FIND
 from mcparr.tools.memory import DatabaseMemory
@@ -378,7 +379,7 @@ class _Context:
 def _label(value: object) -> str:
     """A short, clean, redacted single-line label from client-supplied text."""
     text = value if isinstance(value, str) else ""
-    return redact(clean_text(text[: MAX_LABEL_LENGTH * 4]))[:MAX_LABEL_LENGTH].strip()
+    return redact_within(clean_text(text[: MAX_LABEL_LENGTH * 4]), MAX_LABEL_LENGTH)[0].strip()
 
 
 def _held_label(held: HeldSecrets, value: object) -> str:
@@ -407,7 +408,9 @@ def _activity_arguments(held: HeldSecrets, arguments: Mapping[str, Any]) -> str:
     """A call's arguments as its Activity entry keeps them: ``held``'s values removed, redacted
     and cut to length, bounded from the arguments to the text kept (#134)."""
     text = _arguments_text(arguments)
-    return bounded(held, lambda using: redact(using.scrub(text))[:MAX_ACTIVITY_ARGUMENTS], REDACTED)
+    return bounded(
+        held, lambda using: redact_within(using.scrub(text), MAX_ACTIVITY_ARGUMENTS)[0], REDACTED
+    )
 
 
 def _arguments_text(arguments: Mapping[str, Any]) -> str:

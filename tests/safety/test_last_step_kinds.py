@@ -21,7 +21,7 @@ from contextlib import nullcontext
 import pytest
 
 from mcparr import service
-from mcparr.kinds import autobrr, common, tdarr
+from mcparr.kinds import autobrr, common, docker, tdarr
 from mcparr.safety import redact as redactor
 from mcparr.safety.redact import HeldSecrets, holding
 from safety import oracle_kinds
@@ -115,7 +115,7 @@ def test_a_cut_after_the_step_reaches_no_held_value_that_the_answer_does_not_sho
     assert differ > 100
 
 
-def test_the_step_is_put_over_the_answer_as_it_stands_where_a_cut_would_reach_further() -> None:
+def test_a_login_before_the_cut_is_masked_whatever_the_step_hides_before_it() -> None:
     value = f"password=a&{'b' * 200} user:p!w@192.0.2.1 " + "word " * 60
     with holding(HeldSecrets(["&knwP"])):
         now = common.text("s", "f", value, max_length=300)
@@ -250,34 +250,39 @@ def test_the_older_error_autobrr_gives_where_the_new_one_shows_more_has_the_step
 
 
 @pytest.mark.parametrize(
-    ("answer", "now"),
+    ("answer", "limit", "now", "cut"),
     [
-        # In a fence: read as it was before the fence, the notice of a cut kept, then escaped.
-        ("password=[REDACTED]&amp;cd…[truncated]", "password=[REDACTED]…[truncated]"),
-        ("password=[REDACTED]&amp;amp;x &lt;b&gt;", "password=[REDACTED]&amp;amp;x &lt;b&gt;"),
-        ("a &amp;lt; b user:p!wxyz@localhost", "a &amp;lt; b user:[REDACTED-EMAIL]"),
-        ("nothing to hide &amp; no cut", "nothing to hide &amp; no cut"),
-        # A marker that the cut split is read as the whole one.
-        ("user:hun![REDACTED-E…[truncated]", "user:…[truncated]"),
-        ("user:hunter!2x![RED…[truncated]", "user:…[truncated]"),
-        ("user:hunter!2xyz![REDACTED…[truncated]", "user:[REDACTED-EMAIL]…[truncated]"),
-        ("the end [REDACTED-I…[truncated]", "the end [REDACTED-I…[truncated]"),
-        ("user:[REDACTED]!tail@[REDAC…[truncated]", "user:[REDACTED-EMAIL]…[truncated]"),
-        ("password=[REDACTED]&hun!ter[REDA…[truncated]", "password=[REDACTED]…[truncated]"),
-        ("user:hunter!2xyz@localhost [RED…[truncated]", "user:[REDACTED-EMAIL] [RED…[truncated]"),
-        ("a list [READ…[truncated]", "a list [READ…[truncated]"),
-        # No longer than it was, as that may be its limit, and no marker split by the cut.
-        ("a:b@x:1", "a:…[truncated]"),
-        ("a:b@x:1 c:d@y:2 " + "z" * 14, "a:[REDACTED-EMAIL]:1 c:…[truncated]"),
-        (
-            "a:b@x:1 " + "z" * 30 + "…[truncated]",
-            "a:[REDACTED-EMAIL]:1 " + "z" * 17 + "…[truncated]",
-        ),
+        # The cut falls where it fell in the answer without the step: "tail" is past it.
+        ("user:p!hunter2x@localhost and tail", 29, "user:[REDACTED-EMAIL] and", True),
+        ("password=[REDACTED]&hunter2x end tail", 32, "password=[REDACTED] end", True),
+        # A cut in what the step hides stands after the marker, or before it where it has no room.
+        ("user:p!hunter2xhunter2x@localhost x", 22, "user:[REDACTED-EMAIL]", True),
+        ("user:p!hunter2x@localhost and tail", 12, "user:", True),
+        # A marker can be longer than what it hides.
+        ("a:b@x:1", 7, "a:", True),
+        ("a:b@x:1 c:d@y:2 end", 24, "a:[REDACTED-EMAIL]:1 c:", True),
+        # Nothing for the step to hide: as the passes give it, a split marker too.
+        ("the end [REDACTED-IP] of", 16, "the end [REDACTE", True),
+        ("short", 5, "short", False),
+        ("user:p!hunter2x@localhost", 40, "user:[REDACTED-EMAIL]", False),
     ],
 )
-def test_the_step_over_a_fenced_answer(answer: str, now: str) -> None:
-    fenced = "<<untrusted:s.f>>{}<</>>"
-    assert redactor._step_over(fenced.format(answer)) == fenced.format(now)
+def test_a_cut_falls_where_it_falls_without_the_step(
+    answer: str, limit: int, now: str, cut: bool
+) -> None:
+    shown, was_cut = redactor.last_step_within(answer, limit)
+    assert (shown.rstrip(), was_cut) == (now, cut)
+    assert len(shown) <= limit
+
+
+def test_the_place_of_a_cut_is_kept_through_every_edit() -> None:
+    """Whatever the step hides, a letter that it leaves is shown exactly if it stood before the
+    cut: each word here is one of a kind."""
+    text = "w0 password=[REDACTED]&hun!ter w1 u:p!x@localhost w2 v:q!y@h.example.com w3 a:b@x:1 w4"
+    for limit in range(len(text)):
+        shown = redactor.last_step_within(text, limit)[0]
+        for word in ("w0", "w1", "w2", "w3", "w4"):
+            assert (word in shown) <= (word in text[:limit]), (limit, word, shown)
 
 
 @pytest.mark.parametrize("held", [[], ["a&b!c"]])
@@ -306,3 +311,71 @@ def test_the_answer_is_made_again_with_the_step_where_that_shows_no_more() -> No
         shown = common.text("s", "f", value, max_length=300)
     assert shown is not None
     assert "hun" not in shown
+
+
+@pytest.mark.parametrize("held", [[], ["&knwP"]])
+def test_a_text_that_was_cut_before_it_was_redacted_shows_no_login_the_cut_split(
+    held: list[str],
+) -> None:
+    """The finding of the seventh review of #379: a cut before the redactor splits an address, so
+    no pass knows the login before it. The last step hides what stood before, and the cut of the
+    result, had it moved, would show the login."""
+    secret, login = "p!" + "x" * 9_000, " u:Qad4.4P@2001:db8::7 tail"
+    secrets = HeldSecrets(held)
+    with holding(secrets):
+        for start in range(12):
+            name = f"id:{secret[: 225 + start]}@rabbitmq:5672{login}"
+            assert "Qad" not in service._held_label(secrets, name)
+            report = f"password=a&{secret[: 2_010 + start]}{login}"
+            line = f"password=a&{secret[: 8_150 + start]}{login}"
+            job = tdarr.ReportName(name="n", kind="transcode", job_id="1", started=None)
+            shown = tdarr._bounded_job_report(job, {"text": report}, 5, [100_000])
+            assert "Qad" not in repr(shown)
+            assert "Qad" not in repr(docker._line(None, line.encode()))
+            whole = f"password=a&{secret[:1]}{'x' * (65_500 + start)}{login}"
+            assert "Qad" not in str(common.text("s", "f", whole))
+
+
+def test_a_report_line_that_the_step_shortens_makes_no_room_for_another() -> None:
+    job = tdarr.ReportName(name="n", kind="transcode", job_id="1", started=None)
+    lines = "\n".join(f"line {n} password=a&{'b!' * 150}" for n in range(40))
+    budget = [4_000]
+    now = tdarr._bounded_job_report(job, {"text": lines}, 40, budget)
+    with redactor.unstepped():
+        main = tdarr._bounded_job_report(job, {"text": lines}, 40, [4_000])
+    assert 0 < len(now.lines) == len(main.lines) < 40
+    assert "b!" not in repr(now.lines)
+
+
+_NOTICE = re.compile(r"(?:…|\\u2026)\[truncated\]")
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_every_function_shows_a_part_of_what_it_shows_without_the_step_cuts_included(
+    held: bool,
+) -> None:
+    """The claim of #379, at every length limit: whatever the step hides, no function shows more
+    than it does without the step, and a text that is cut without it says so with it too."""
+    differ = 0
+    for value in [*oracle_kinds.cut_texts(5, 40), *(f"sid_1: x!tail {'a:b@x:1 ' * 90}",)]:
+        now = _outputs(value, held=held, step=True)
+        main = _outputs(value, held=held, step=False)
+        for name, output in now.items():
+            differ += output != main[name]
+            shown, answer = (_MARKER.sub("", _NOTICE.sub("", o)) for o in (output, main[name]))
+            # The front of a marker that a cut split is no text.
+            shown, answer = (re.sub(r"\[R[A-Z-]*(?=<</>>|\W*\Z)", "", o) for o in (shown, answer))
+            assert _is_part_of(shown, answer), f"{name} {value!r}: {main[name]!r}, now {output!r}"
+            assert len(_NOTICE.findall(output)) >= len(_NOTICE.findall(main[name])), (name, value)
+    assert differ > 100
+
+
+def test_an_older_error_of_autobrr_that_is_cut_says_so() -> None:
+    value = "Z9svc::78a0Ca3.3F09[REDACTED]O@irc.example.net; " + "word " * 150
+    with redactor.unstepped():
+        exact = autobrr._error_as_before("error", value, [])
+        read = autobrr._error_read_whole("error", value, [])
+        assert autobrr._looser(read, exact, "error", []), "the older error is the one given"
+    (error,) = autobrr._errors("error", [value])
+    assert error.startswith("<<untrusted:autobrr.error>>Z9svc::[REDACTED-EMAIL];")
+    assert error.endswith("…[truncated]<</>>")

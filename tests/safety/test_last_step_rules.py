@@ -127,7 +127,7 @@ def test_a_hit_inside_what_an_earlier_one_took_in_is_not_read_again(
     # No text found has a name before a marker inside a value that is taken in (a next parameter
     # ends that value), so a stand-in says there is one: the second marker must not be read.
     monkeypatch.setattr(redactor, "_is_secret_name_before", lambda text, pos: True)
-    assert redactor._widened(f"password={R}&b{R}&c") == f"password={R}"
+    assert redactor._last_step(f"password={R}&b{R}&c") == f"password={R}"
 
 
 @pytest.mark.parametrize(
@@ -228,6 +228,8 @@ def test_a_password_before_a_dotted_host_ends_in_a_mark_an_address_cannot_hold(
         "src/app.c:120:15: error: undeclared identifier (reported by bob@example.com)",
         "src/main.py:42:TODO/bob@localhost",
         "big.log:123456:wip!bob@example.com",
+        "big.log:12345:wip!bob@example.com",
+        "big.log:1234:wip!bob@example.com",
     ],
 )
 def test_text_after_a_file_name_and_a_line_number_is_not_a_password(line: str) -> None:

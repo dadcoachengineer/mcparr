@@ -24,7 +24,14 @@ from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.rules import ArgValue, Scalar
 from mcparr.safety.fence import FENCE_CLOSE, fence, one_line
 from mcparr.safety.masker import MARKERS, Declared, mask
-from mcparr.safety.redact import REDACTED, held_bounded, redact, shows_other
+from mcparr.safety.redact import (
+    REDACTED,
+    held_bounded,
+    last_step_within,
+    redact_within,
+    shows_other,
+    unstepped,
+)
 from mcparr.tools.registry import ToolContext, ToolError, ToolInput, ToolOutput
 
 DEFAULT_LIMIT: Final = 50
@@ -182,18 +189,24 @@ def text(
     if not isinstance(value, str) or value == "":
         return None
     if declared is not None:
-        masked = mask(value, declared)
-        shown = REDACTED if masked is None else masked
-        return fence(service, field, shown, max_length=max_length, whole=MARKERS)
+        with unstepped():
+            masked = mask(value, declared)
+        shown, cut = last_step_within(REDACTED if masked is None else masked, max_length, MARKERS)
+        return fence(service, field, shown, max_length=max_length, whole=MARKERS, cut=cut)
     # Redacted as one line, as the fence shows it: a line break the fence turns into a space must
     # not hide a secret's shape or a held value from the redactor (#167). Bounded as fenced, after
     # the cut to length (#134).
     return bounded_text(
         service,
         field,
-        lambda: fence(service, field, redact(one_line(value)), max_length=max_length),
+        lambda: _fenced(service, field, value, max_length),
         max_length,
     )
+
+
+def _fenced(service: str, field: str, value: str, max_length: int) -> str:
+    shown, cut = redact_within(one_line(value), max_length)
+    return fence(service, field, shown, max_length=max_length, cut=cut)
 
 
 async def masking[**P, T](

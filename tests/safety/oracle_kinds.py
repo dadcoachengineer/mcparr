@@ -197,6 +197,7 @@ def functions(value: str, held: HeldSecrets | None) -> dict[str, Callable[[], st
         "redact.scrubbed": lambda: redact(scrub_held(value)),
         "redact.trimmed": lambda: redact(trim_held(value, start=True, end=True, least=2)),
         "common.text": lambda: str(text("s", "f", value)),
+        "common.declared": lambda: str(text("s", "f", value, declared=declared)),
         "common.message": lambda: str(message("s", "f", value)),
         "common.bounded_text": lambda: str(bounded_text("s", "f", lambda: text("s", "f", value))),
         "autobrr.errors": lambda: json.dumps(autobrr._errors("error", [value], secrets)),
