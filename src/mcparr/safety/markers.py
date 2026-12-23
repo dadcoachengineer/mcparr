@@ -402,9 +402,10 @@ class Call:
         self._by_token: dict[str, tuple[str, str, str]] = {}
         self._services: dict[tuple[str, str], set[str]] = {}
         self._written: dict[tuple[str, str], str] = {}
-        # The held values of a result that the last check cleaned and left sentinels in (#407):
-        # the numbered result is looked at again for them.
-        self.guard: HeldSecrets | None = None
+        # Set where the last check cleaned a result and left sentinels in it (#407): how much of a
+        # text the held values cover, outside MCParr's own constants. The numbered result is
+        # looked at again with it (``service._shows_more``).
+        self.guard: Callable[[str], tuple[int, ...]] | None = None
 
     @property
     def wrote(self) -> bool:
