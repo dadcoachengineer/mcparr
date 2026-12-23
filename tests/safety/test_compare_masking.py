@@ -88,6 +88,7 @@ def test_two_copies_of_the_same_code_report_nothing(trees: dict[str, Path]) -> N
     assert report(result, "base", "new").splitlines()[-1] == "VERDICT: ok"
 
 
+@pytest.mark.timing
 def test_a_broken_redactor_is_worse_hides_more_and_slower(trees: dict[str, Path]) -> None:
     result = run(trees["real"], trees["broken"], hostile=True)
     # The leak of a planted secret, and the leak of an address no secret is planted for.
