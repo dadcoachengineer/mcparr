@@ -13,7 +13,8 @@ heading to the next, as the notes of that version's GitHub Release.
   This is one last step over the answer of the passes that ran before it, every pick among their
   outputs included. It only replaces text by a marker, or widens a marker, so it shows no
   character that those passes hide, and a text that they mask whole is still masked whole. A
-  text that is cut to a length limit is cut where it was before.
+  text that is cut to a length limit is cut where it was before. A result that is cut to a size,
+  such as a log, can hold more lines, as masked lines are shorter.
   - A secret's value ends only where a next parameter starts (a name and `=`, as in `&page=2`),
     at an HTML reference such as `&amp;`, or at the marks that ended it before. A harmless ending
     with no `=` (`&flag`) is hidden with the value. A password that holds `&`, letters and `=`

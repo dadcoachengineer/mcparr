@@ -67,7 +67,7 @@ def test_a_notice_of_a_cut_is_not_part_of_a_value() -> None:
         ("user:p!w@192.0.2.1", f"user:{E}"),
         ("user:p!w@2001:db8::1", f"user:{E}"),
         ("user:p!@h.example.com", f"user:{E}"),
-        ("user:p!@1.2.3.4", f"user:{E}"),
+        ("user:p!@192.0.2.4", f"user:{E}"),
         ("user:p!@h.example.com.", f"user:{E}."),
         ("user:" + "a!" * 128 + "@h.example.com", f"user:{E}"),
         # A path, an address and a path, a package URL: as the passes give them.

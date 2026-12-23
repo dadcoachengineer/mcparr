@@ -15,6 +15,7 @@ All values are fake; addresses are documentation ones.
 from __future__ import annotations
 
 import html
+import json
 import re
 from contextlib import nullcontext
 
@@ -379,3 +380,18 @@ def test_an_older_error_of_autobrr_that_is_cut_says_so() -> None:
     (error,) = autobrr._errors("error", [value])
     assert error.startswith("<<untrusted:autobrr.error>>Z9svc::[REDACTED-EMAIL];")
     assert error.endswith("…[truncated]<</>>")
+
+
+def test_a_report_line_is_cut_at_500_characters() -> None:
+    job = tdarr.ReportName(name="n", kind="transcode", job_id="1", started=None)
+    lines = tdarr._bounded_job_report(job, {"text": "word " * 200}, 1, [4_000]).lines
+    assert common.unfenced(lines[0]) == ("word " * 100) + "…[truncated]"
+
+
+def test_report_lines_that_the_step_makes_longer_stay_within_their_budget() -> None:
+    # A marker is longer than each of these logins, so the line costs more with the step.
+    job = tdarr.ReportName(name="n", kind="transcode", job_id="1", started=None)
+    text = "\n".join("a:b@x:1 " * 20 for _ in range(40))
+    lines = tdarr._bounded_job_report(job, {"text": text}, 40, [4_000]).lines
+    assert 0 < len(lines) < 40
+    assert sum(len(json.dumps(line)) + 2 for line in lines) <= 4_000
