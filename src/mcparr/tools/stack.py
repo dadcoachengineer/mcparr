@@ -135,6 +135,10 @@ async def run_probe(kind: ServiceKind, client: ServiceClient, name: str) -> Prob
         with anyio.CancelScope(shield=True):
             await client.aclose()
     version = clean_version(result.version) if result is not None else None
+    if result is not None and result.problem is not None:
+        state, detail = "error", result.problem
+    elif result is not None and result.note is not None:
+        detail = result.note
     return ProbeResult(state, version, detail)
 
 

@@ -25,6 +25,7 @@ export const KIND = {
   group: "Other",
   group_rank: 5,
   also: [] as string[],
+  url_note: null as string | null,
   url_required: true,
   credential_parts: [
     { name: "username", label: "User name", required: false, secret: false },

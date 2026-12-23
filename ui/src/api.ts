@@ -198,6 +198,8 @@ export interface Kind {
   group: string;
   group_rank: number;
   also: string[];
+  // A line of advice about the address, shown under the URL field.
+  url_note: string | null;
   url_required: boolean;
   credential_parts: CredentialPart[];
   // The ways the credential can be given, each a set of parts; an instance gives exactly one.

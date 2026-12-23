@@ -5,6 +5,22 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Threadfin:** one new tool, `threadfin_status`: its version, global Tuner setting and whether
+  it is rebuilding its channels, and, when its API is on in its settings, how many streams its
+  playlists hold, how many pass its filters, its guide source and, for XEPG, how many channels are
+  enabled, with a finding such as `no_playlist_loaded` or `all_filtered_out` (never "fine" when
+  the counts are unknown). Add it with the address your media server uses for Threadfin: Threadfin
+  writes the host it is asked at into the addresses it builds next. No address is returned and no
+  playlist or guide is fetched. Request rules may now end in one `/`, which Threadfin's `/api/`
+  needs.
+- **Threadfin's API sign-in:** a Threadfin instance may have a user name and a password. When
+  Threadfin's API wants a sign-in, MCParr logs in, sends the status command with the token, and
+  keeps the token in memory only. It sends no other command. A rejected login is stored and not
+  sent again, as for qBittorrent. Use a Threadfin user of its own with the API right alone:
+  Threadfin has no read-only right.
+  With a user name set, Test signs in too, says why a sign-in failed, and can retry a rejected one;
+  with none, Test never touches the API. An unreadable answer is `counts_unknown`, and an error or
+  redirect from `/api/` keeps the tuner's data (`api: failed`).
 - **The web interface asks for your password again only to change the username or the password:**
   saving settings, making a bearer token, adding or changing a log destination, saving or testing an
   instance's address, and trying a rejected login again no longer ask. A line above the buttons names

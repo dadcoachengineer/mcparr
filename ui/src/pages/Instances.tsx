@@ -541,6 +541,7 @@ function InstanceEditor({
               onChange={(event) => setUrl(event.target.value)}
               required
             />
+            {kind.url_note !== null && <span className="hint">{kind.url_note}</span>}
           </label>
         )}
         <label className="checkbox">

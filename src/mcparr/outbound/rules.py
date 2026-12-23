@@ -81,7 +81,12 @@ class RequestRule:
             raise ValueError(f"{self.name}: method must be GET or POST")
         if not self.path.startswith("/") or self.path != self.path.strip():
             raise ValueError(f"{self.name}: path must start with '/'")
-        for segment in self.path.split("/")[1:]:
+        named = self.path.split("/")[1:]
+        if len(named) > 1 and named[-1] == "":
+            # One closing slash is part of the path: a Go ServeMux route such as ``/api/`` answers
+            # ``/api`` with a redirect, which MCParr refuses. No other empty segment is allowed.
+            named = named[:-1]
+        for segment in named:
             if not (_PLACEHOLDER.fullmatch(segment) or _LITERAL_SEGMENT.fullmatch(segment)):
                 raise ValueError(f"{self.name}: bad path segment {segment!r}")
             if segment in {".", ".."}:

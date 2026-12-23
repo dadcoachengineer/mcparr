@@ -66,6 +66,7 @@ from mcparr.credentials import (
 from mcparr.db import Database
 from mcparr.files import FileReadsStuckError, FileTooLargeError, read_in_thread, read_regular
 from mcparr.kinds.base import Folder, ServiceKind
+from mcparr.kinds.threadfin import URL_NOTE as THREADFIN_URL_NOTE
 from mcparr.logins import LoginLocks, is_login_withheld, login_gate
 from mcparr.outbound.client import ServiceClient
 from mcparr.runtime import USER_NAME_PARTS, origin_string
@@ -200,6 +201,8 @@ class KindLabel:
     title: str
     group: str
     also: tuple[str, ...] = ()
+    # A line of advice the form shows under the URL.
+    url_note: str | None = None
 
 
 # The picker's groups, in the order it shows them; a kind with no label goes in "Other", last.
@@ -215,6 +218,7 @@ KIND_LABELS: Final[Mapping[str, KindLabel]] = {
     "autobrr": KindLabel("autobrr", "Downloads"),
     "flaresolverr": KindLabel("FlareSolverr", "Downloads"),
     "mousehole": KindLabel("MouseHole", "Downloads"),
+    "threadfin": KindLabel("Threadfin", "Media", url_note=THREADFIN_URL_NOTE),
     "plex": KindLabel("Plex", "Media"),
     "tautulli": KindLabel("Tautulli", "Media"),
     "seerr": KindLabel("Seerr", "Media", ("Overseerr", "Jellyseerr")),
@@ -243,6 +247,7 @@ def kind_views(kinds: Mapping[str, ServiceKind]) -> list[dict[str, Any]]:
                 "group": label.group,
                 "group_rank": KIND_GROUPS.index(label.group),
                 "also": list(label.also),
+                "url_note": label.url_note,
                 "url_required": schema.url_required,
                 "credential_parts": [
                     {
