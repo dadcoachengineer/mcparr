@@ -203,3 +203,16 @@ async def test_a_good_test_ends_the_pause_that_a_failed_sign_in_left(tmp_path: P
         await press_test(c)
     assert (await stack.status())["api"] == "read"
     assert net.commands == ["login", "login", "status", "login", "status"]
+
+
+async def test_a_login_refused_in_the_pause_is_reported_as_refused(tmp_path: Path) -> None:
+    net = Threadfin()
+    net.login = {"status": False, "err": "not ready"}
+    stack = Stack(tmp_path, net)
+    assert (await stack.status())["api"] == "sign_in_unexpected"
+    net.login = {"status": False, "err": "User authentication failed"}
+    async with interface(stack) as c:
+        await press_test(c)
+    assert stack.rejected()
+    assert (await stack.status())["api"] == "sign_in_rejected"
+    assert net.commands == ["login", "login"]
