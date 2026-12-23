@@ -110,6 +110,8 @@ from mcparr.safety.redact import (
     redact,
     redact_as_before,
     redact_strict_outputs,
+    shows_other,
+    stepped,
     unstepped,
     with_last_step,
     written_forms,
@@ -1163,6 +1165,20 @@ def mask_text(value: str, *, lines: bool = False, max_length: int | None = None)
     return shown + TRUNCATION_MARKER if cut else shown
 
 
+def mask_text_found(value: str, *, lines: bool = False) -> tuple[str | None, bool]:
+    """:func:`mask_text` with no cut, and whether a value that a call holds was found in the text,
+    in any form the masker reads: for a caller that compares the answer with another where it
+    was."""
+    found = [False]
+
+    def run() -> str | None:
+        held = current_held()
+        masked, found[0] = _mask_found(value if lines else one_line(value), held_masker(held), held)
+        return masked
+
+    return with_last_step(run), found[0]
+
+
 def _masked_text(value: str, lines: bool) -> str | None:
     """:func:`mask_text` without the cut and the last step."""
     return _mask(value if lines else one_line(value), held_masker(current_held()), current_held())
@@ -1181,9 +1197,8 @@ def _same_marks(held: HeldSecrets, line: str, marks: str) -> bool:
     return held.scrub(line, HELD_MARK, note=False) == marks
 
 
-def _mask(line: str, masker: Masker, held: HeldSecrets | None) -> str | None:
-    """:func:`mask` for ``line`` as it is to be read, with ``masker``'s values."""
-    spans = masker.spans(line)
+def _mask_spans(line: str, spans: list[Span], held: HeldSecrets | None) -> str | None:
+    """:func:`_mask` with the values found in ``line``."""
     marks = marked(line, spans, HELD_MARK)
     outputs, weaker = redact_strict_outputs(marks)
     masked = _by_words(line, outputs) if weaker else outputs[0]
@@ -1209,3 +1224,56 @@ def _mask(line: str, masker: Masker, held: HeldSecrets | None) -> str | None:
     if masked is not None and held is not None:
         held.note_values(span.watched for span in spans if span.watched)
     return masked
+
+
+def _step_runs(text: str) -> tuple[_Runs, _Runs, str]:
+    """What the redactor's last step hides in ``text`` with nothing held, beyond what the passes
+    before it hide: the runs it takes into a secret's marker, and those it gives another one (a
+    login's password, which goes with the marker of an email). And the answer it gives."""
+    secrets: _Runs = []
+    logins: _Runs = []
+    if "&" not in text and "@" not in text and "%40" not in text:
+        return secrets, logins, text
+    alone = redact_strict_outputs(text)[0][0]  # the redactor's answer, without the step
+    if (more := stepped(alone)) == alone:
+        return secrets, logins, more
+    before, after = _laid(text, alone), _laid(text, more)
+    if before is None or after is None:
+        return secrets, logins, more
+    hidden = _union((s, e) for s, e, _ in before)
+    for start, end, markers in after:
+        runs = secrets if set(markers) == {REDACTED} else logins
+        runs += _not_in([(start, end)], hidden)
+    return secrets, logins, more
+
+
+def _mask(line: str, masker: Masker, held: HeldSecrets | None) -> str | None:
+    """The text alone that :func:`_mask_found` gives."""
+    return _mask_found(line, masker, held)[0]
+
+
+def _mask_found(line: str, masker: Masker, held: HeldSecrets | None) -> tuple[str | None, bool]:
+    """:func:`mask` for ``line`` as it is to be read, with ``masker``'s values,
+    and whether one was found.
+
+    Where a value is found, nothing shows that the redactor hides with nothing held. Its last step
+    looks for a secret's name before the secret's marker (``password=[REDACTED]&cd``), and the
+    marker of a held value can take that name in (``plex=password=ab&cd`` with ``plex`` held). So
+    what the step hides is found in the line as it came, and marked with the values: a secret's
+    end always, and a login's password only where the answer, with the step, shows anything that
+    the one with nothing held doesn't, as the marker that the step writes there says more
+    (``[REDACTED-EMAIL]``)."""
+    spans = masker.spans(line)
+    if not spans:
+        return _mask_spans(line, spans, held), False
+    mapped = strip_invisible_map(line)
+    text, places = mapped if mapped is not None else (line, range(len(line)))
+    secrets, logins, alone = _step_runs(text)
+
+    def of(runs: _Runs) -> list[Span]:
+        return [Span(places[s], places[e - 1] + 1, Category.CREDENTIAL) for s, e in runs if s < e]
+
+    masked = _mask_spans(line, [*spans, *of(secrets)], held)
+    if masked is None or not logins or not shows_other(stepped(masked), alone):
+        return masked, True
+    return _mask_spans(line, [*spans, *of(secrets), *of(logins)], held), True
