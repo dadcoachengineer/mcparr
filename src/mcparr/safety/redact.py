@@ -65,7 +65,9 @@ import itertools
 import json
 import re
 import string
+import threading
 import unicodedata
+import weakref
 from array import array
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator
@@ -1354,17 +1356,20 @@ def process_held() -> HeldSecrets | None:
     return _PROCESS_HELD
 
 
-# The last union ``holding_for_log`` built: (the call's set, the process's set, both together).
-_BOTH: tuple[HeldSecrets, HeldSecrets, HeldSecrets] | None = None
+# What ``holding_for_log`` worked out for a call's set: the process's set it was worked out for
+# (held weakly) and the union, or None where the call's set holds every value of the process's.
+# The entry goes with the call's set, and neither set is kept alive by it: a record is masked
+# with no work beyond one lookup, and a value that is no longer held is not kept here.
+_BOTH: Final[weakref.WeakKeyDictionary[HeldSecrets, tuple[weakref.ref[HeldSecrets], object]]] = (
+    weakref.WeakKeyDictionary()
+)
+_BOTH_LOCK: Final = threading.Lock()
+_NONE: Final = object()
 
 
 def _both(current: HeldSecrets, process: HeldSecrets) -> HeldSecrets:
     """``current``'s and ``process``'s values together. A value is kept apart as a user name only
     where every set that holds it holds it so (see :class:`HeldSecrets`)."""
-    global _BOTH
-    last = _BOTH
-    if last is not None and last[0] is current and last[1] is process:
-        return last[2]
     values = dict.fromkeys([*current.values, *process.values])
     names = {
         v
@@ -1372,8 +1377,19 @@ def _both(current: HeldSecrets, process: HeldSecrets) -> HeldSecrets:
         if (v not in current.values or v in current.user_names)
         and (v not in process.values or v in process.user_names)
     }
-    both = HeldSecrets(values, watch=current.watch | process.watch, user_names=names)
-    _BOTH = (current, process, both)
+    return HeldSecrets(values, watch=current.watch | process.watch, user_names=names)
+
+
+def _held_together(current: HeldSecrets, process: HeldSecrets) -> HeldSecrets | None:
+    """The set for a log line written in a call that holds ``current`` while the process holds
+    ``process``, or None where ``current`` has every value of the process's (the same one as
+    ``current`` hides). Worked out once for the pair."""
+    kept = _BOTH.get(current)
+    if kept is not None and kept[0]() is process:
+        return None if kept[1] is _NONE else kept[1]  # type: ignore[return-value]
+    both = None if set(process.values) <= set(current.values) else _both(current, process)
+    with _BOTH_LOCK:
+        _BOTH[current] = (weakref.ref(process), _NONE if both is None else both)
     return both
 
 
@@ -1389,10 +1405,9 @@ def holding_for_log() -> Iterator[None]:
     elif current is None:
         with holding(process):
             yield
-    elif set(process.values) <= set(current.values):
+    elif (both := _held_together(current, process)) is None:
         yield
     else:
-        both = _both(current, process)
         with holding(both):
             try:
                 yield

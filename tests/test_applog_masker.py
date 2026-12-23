@@ -26,7 +26,7 @@ from mcparr.applog import configure_logging
 from mcparr.db import Database
 from mcparr.safety import markers, redact
 from mcparr.safety import masker as masker_module
-from mcparr.safety.masker import LOG_MAX_LENGTH, mask_for_log
+from mcparr.safety.masker import mask_for_log
 from mcparr.safety.redact import HeldSecrets, holding
 
 KEY = "fk-apikey-8Qw2LmZp7XtR4vWc"
@@ -274,14 +274,14 @@ def test_the_two_handlers_share_one_masking_of_a_record(
 
 def test_a_record_is_cut_at_the_log_limit_never_through_a_marker(site: Site) -> None:
     _hold(KEY)
-    filler = "word " * 20
-    text = filler * (LOG_MAX_LENGTH // len(filler) + 400) + f" {KEY} tail"
+    # The key stands across the limit: its marker (``[REDACTED]``, 10 characters) would end at
+    # 65,540, so the record ends before it, once, with the notice of the cut.
+    text = "a " * 32765 + KEY + " b" * 20000
     site.logger.error("%s", text)
     [row] = site.rows()
-    assert len(row) <= LOG_MAX_LENGTH + len("…[truncated]")
-    assert row.endswith("…[truncated]")
-    cut = mask_for_log(("a" * (LOG_MAX_LENGTH - 4)) + "[REDACTED]" + "z" * 200)
-    assert "[REDACTED" not in cut.split("…[truncated]")[0][-9:] or cut.count("[REDACTED]") == 1
+    assert row == "a " * 32765 + "…[truncated]"
+    # The same where a shape's marker is split by the limit: 4,681 whole ``[REDACTED-IP] ``.
+    assert mask_for_log("1.2.3.4 " * 20000) == "[REDACTED-IP] " * 4681 + "…[truncated]"
 
 
 def test_a_burst_of_records_is_written_in_order_and_each_once(site: Site) -> None:

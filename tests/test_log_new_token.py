@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import logging
+import weakref
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -31,7 +32,10 @@ pytestmark = pytest.mark.anyio
 
 URL = "http://192.0.2.10:81"
 ENV = {"NPM_USER": "reader@example.com", "NPM_PASS": "fake-password-0000"}
-TOKEN = "fake-header.fake-payload.fake-signature"
+# A shape no pass knows: letters and dots, short, no digits, and no ``Bearer`` before it in the
+# text. Only the held set hides it, so a record masked whole cannot stand in for the fix.
+TOKEN = "fake.session.value"
+SENTENCE = "cannot read answer for"
 KINDS = {"npm": NPM}
 INSTANCE = {
     "kind": "npm",
@@ -47,7 +51,7 @@ def read_fails(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"token": TOKEN, "expires": "2099-01-01T00:00:00.000Z"})
     # The header's value, as a library may write it without the scheme word that shapes find.
     sent = request.headers["authorization"].split()[-1]
-    failure = RuntimeError(f"transport failed on {request.method} {request.url}: {sent}")
+    failure = RuntimeError(f"{SENTENCE} {sent} on {request.method} {request.url.path}")
     # A library records the failure where it happens, inside the call, with its traceback.
     try:
         raise failure
@@ -103,7 +107,8 @@ async def test_the_log_of_a_tool_call_masks_a_token_the_call_logged_in_for(
             result = await c.call_tool("npm_status", {})
         assert result.is_error
         text = logged(db, stream)
-    assert "transport failed" in text, text
+    # The rest of the line shows, so a record masked whole fails this too.
+    assert f"{SENTENCE} [REDACTED] on GET /api/" in text, text
     assert TOKEN not in text
     assert TOKEN in service._held.values
 
@@ -130,7 +135,7 @@ async def test_the_log_of_a_test_masks_a_token_the_test_logged_in_for(tmp_path: 
             result = await c.post("/api/v1/instances/test", json={"instance": instance})
         assert result.status_code == 200, result.text
         text = logged(site.db, stream)
-    assert "transport failed" in text, text
+    assert f"{SENTENCE} [REDACTED] on GET /api/" in text, text
     assert TOKEN not in text
 
 
@@ -157,3 +162,67 @@ def test_a_name_kept_apart_as_a_user_name_stays_so_only_where_every_set_has_it_s
     assert both.user_names == frozenset()
     process = HeldSecrets(["process-value-0002"], user_names=["process-value-0002"])
     assert redact._both(call, process).user_names == {"fakeuser01", "process-value-0002"}
+
+
+def test_the_union_for_a_call_is_made_once_for_every_record_it_writes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mcparr.safety import redact
+
+    made: list[int] = []
+    real = redact._both
+
+    def counting(call: HeldSecrets, process: HeldSecrets) -> HeldSecrets:
+        made.append(1)
+        return real(call, process)
+
+    monkeypatch.setattr(redact, "_both", counting)
+    call, process = HeldSecrets(["call-value-0001"]), HeldSecrets(["process-value-0002"])
+    redact.hold_for_process(process)
+    try:
+        with holding(call):
+            for _ in range(5):
+                with holding_for_log():
+                    assert "process-value-0002" not in redact_for_log("x process-value-0002")
+            assert made == [1]
+            changed = HeldSecrets(["process-value-0002", "login-token-0004"])
+            redact.hold_for_process(changed)
+            with holding_for_log():
+                assert "login-token-0004" not in redact_for_log("y login-token-0004")
+            assert made == [1, 1]
+    finally:
+        redact.hold_for_process(HeldSecrets(()))
+
+
+def test_a_set_is_not_kept_alive_by_the_log_after_its_call_ends() -> None:
+    import gc
+
+    from mcparr.safety import redact
+
+    call, process = HeldSecrets(["call-value-0001"]), HeldSecrets(["process-value-0002"])
+    redact.hold_for_process(process)
+    try:
+        with holding(call):
+            with holding_for_log():
+                pass
+            # The call goes on while the process's values are replaced (a reload): the set
+            # that was replaced is not kept for the call's sake.
+            old = weakref.ref(process)
+            redact.hold_for_process(HeldSecrets(()))
+            del process
+            gc.collect()
+            assert old() is None
+        refs = [weakref.ref(call)]
+        del call
+        gc.collect()
+        assert refs[0]() is None
+    finally:
+        redact.hold_for_process(HeldSecrets(()))
+
+
+def test_a_value_the_call_holds_as_a_credential_is_not_a_user_name_in_the_union() -> None:
+    from mcparr.safety import redact
+
+    call = HeldSecrets(["fakeuser01"])
+    process = HeldSecrets(["fakeuser01"], user_names=["fakeuser01"])
+    assert redact._both(call, process).user_names == frozenset()
