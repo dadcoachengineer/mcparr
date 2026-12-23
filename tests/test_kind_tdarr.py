@@ -1875,6 +1875,7 @@ def test_a_user_name_only_in_a_left_out_part_is_not_noted() -> None:
     assert held.seen == {"mediafake"}
 
 
+@pytest.mark.timing
 def test_a_user_name_with_a_separator_in_it_is_noted_from_the_kept_name() -> None:
     # The last separator is looked for outside held values: one inside the user name is not it.
     held = HeldSecrets(["fakedomain\\fakeuser"], watch=["fakedomain\\fakeuser"])
@@ -1884,6 +1885,7 @@ def test_a_user_name_with_a_separator_in_it_is_noted_from_the_kept_name() -> Non
     assert held.seen == {"fakedomain\\fakeuser"}
 
 
+@pytest.mark.timing
 def test_a_user_name_with_a_slash_in_it_is_noted_and_not_its_folder() -> None:
     held = HeldSecrets(["fake/user", "fakeuser02"], watch=["fake/user", "fakeuser02"])
     with holding(held):
@@ -1892,6 +1894,7 @@ def test_a_user_name_with_a_slash_in_it_is_noted_and_not_its_folder() -> None:
     assert held.seen == {"fake/user"}
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("value", ["\\fakeuser", "/fakeuser9"])
 def test_a_user_name_starting_with_a_separator_is_noted_from_the_kept_name(value: str) -> None:
     # The separator the value starts with is inside it, not the last one outside it.
@@ -1901,6 +1904,7 @@ def test_a_user_name_starting_with_a_separator_is_noted_from_the_kept_name(value
     assert held.seen == {value}
 
 
+@pytest.mark.timing
 def test_a_user_name_inside_a_longer_held_value_is_stepped_over_whole() -> None:
     # "bravo" is held inside the watched value: its end is not where the watched value ends.
     held = HeldSecrets(["alpha/bravo/charlie", "bravo"], watch=["alpha/bravo/charlie"])
@@ -1909,6 +1913,7 @@ def test_a_user_name_inside_a_longer_held_value_is_stepped_over_whole() -> None:
     assert held.seen == {"alpha/bravo/charlie"}
 
 
+@pytest.mark.timing
 def test_a_path_whose_every_separator_is_held_is_noted_whole() -> None:
     held = HeldSecrets(["fake/user"], watch=["fake/user"])
     with holding(held):
@@ -1916,6 +1921,7 @@ def test_a_path_whose_every_separator_is_held_is_noted_whole() -> None:
     assert held.seen == {"fake/user"}
 
 
+@pytest.mark.timing
 def test_a_reduced_line_holding_a_user_name_with_a_separator_notes_it() -> None:
     # The reduction leaves the user name whole, so the line as written is what is noted.
     held = HeldSecrets(["fakedomain\\fakeuser"], watch=["fakedomain\\fakeuser"])
@@ -1947,6 +1953,7 @@ def test_a_user_name_in_a_folder_of_a_line_cut_across_a_held_value_is_not_noted(
     assert held.seen == set()
 
 
+@pytest.mark.timing
 def test_a_long_path_holding_a_watched_name_is_read_in_linear_time() -> None:
     held = HeldSecrets(["media", "fake-pass-0000"], watch=["media"])
     path = "/media" * (65536 // 6)
@@ -1956,6 +1963,7 @@ def test_a_long_path_holding_a_watched_name_is_read_in_linear_time() -> None:
     assert held.seen == {"media"}
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(("value", "first"), [("fakedomain\\fakeuser", "/"), ("fake/user", "\\")])
 def test_separators_inside_many_held_values_are_stepped_over_in_linear_time(
     value: str, first: str
@@ -2008,6 +2016,7 @@ async def test_a_failed_file_shows_its_reduced_error_line() -> None:
     assert output.files[0].error == fenced("report.error", "Error processing Ep.mkv")
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     "unit",
     [
@@ -2162,6 +2171,7 @@ def test_the_bounds_of_a_progress_record(
     assert (found.frames if found else None, found.seconds if found else None) == (frames, seconds)
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     "line",
     [

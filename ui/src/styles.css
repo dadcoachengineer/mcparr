@@ -842,13 +842,28 @@ button.danger {
   font-size: 0.75rem;
   color: var(--muted);
 }
-.password-prompt {
+/* The line that names where a credential goes, beside Test and Save; and the separate act that
+   confirms an address changed by hand. */
+.address-line {
+  margin: 12px 0 0;
   padding: 10px 12px;
   border: 1px solid var(--warning);
   border-radius: var(--radius);
+  overflow-wrap: anywhere;
 }
-.password-prompt .hint {
+.confirm-address {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+}
+.confirm-address .hint {
   margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.confirm-address button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .test-result {
   margin: 12px 0 0;

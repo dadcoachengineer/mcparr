@@ -864,6 +864,7 @@ def unscoped_records_among_many_names() -> bytes:
     return crafted(processed(2000), lambda _: record, [JOB_LINE])
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     "content",
     [results_of_the_shortest_name, faults_of_unprocessed_names, unscoped_records_among_many_names],
@@ -1774,6 +1775,7 @@ def cli_run_of_many_names() -> tuple[bytes, bytes]:
     return "\n".join(runs + counts).encode() + b"\n", cli_many_scopes()[1]
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     ("source", "content"),
     [
