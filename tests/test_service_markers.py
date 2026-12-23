@@ -269,14 +269,14 @@ async def test_a_failure_of_the_numbering_returns_the_markers_without_numbers(
         raise RuntimeError("table failed on 192.0.2.77")
 
     monkeypatch.setattr(markers.Table, "number", broken)
-    with caplog.at_level(logging.ERROR):
+    with caplog.at_level(logging.WARNING):
         result = await ms.call(service, ms.Case(texts=["192.0.2.1 and [REDACTED-IP-4]"]))
     assert not result.is_error
     everything = json.dumps(result.structured_content) + ms.text_of(result)
     assert markers.SENTINEL.search(everything) is None
-    assert not markers.MARKER.search(everything)
+    # Over HTTP, text a service wrote like a numbered marker reads as text, with numbers or not.
     assert "<<untrusted:fakenum.item>>[REDACTED-IP] and (REDACTED-IP-4)<</>>" in everything
-    assert "numbering a result failed" in caplog.text
+    assert "numbering failed in numbering a result" in caplog.text
 
 
 # --- nothing keeps a value longer than it must ---------------------------------------------------

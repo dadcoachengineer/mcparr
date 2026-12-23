@@ -152,8 +152,10 @@ class WebState:
     # The MCP service's, so the values a Test sends stay held after it (#281).
     hold_tested: Callable[[str, Iterable[str]], None] = field(default=lambda _name, _values: None)
     # The MCP service's table of numbered markers and its held credentials, which the Lookup page
-    # reads (#333, 4h). None where this process has no MCP service.
-    markers: Table | None = field(default=None, repr=False)
+    # reads (#333, 4h). A reload that cannot clean the table builds a new one, so the page asks for
+    # the table at each request and never keeps one: a number of an old table would be shown as if
+    # it were still true. It gives None where this process has no MCP service.
+    markers: Callable[[], Table | None] = field(default=lambda: None, repr=False)
     # Without it the page does not answer (fail closed): it must be given where the table is.
     credentials: Callable[[], Collection[str]] | None = field(default=None, repr=False)
     # A refused login, setup or password check, once a minute each (#12): the throttle is
@@ -906,7 +908,7 @@ async def _masking_changes(request: Request, state: WebState) -> Response:
 
 
 async def _lookup_page(request: Request, state: WebState) -> Response:
-    return JSONResponse(lookup_page.page_view(state.markers))
+    return JSONResponse(lookup_page.page_view(state.markers()))
 
 
 async def _lookup(request: Request, state: WebState) -> Response:
@@ -916,7 +918,8 @@ async def _lookup(request: Request, state: WebState) -> Response:
     text = lookup_page.check(body)
     if text is None:
         raise _Refused(400, f"text must be a string of at most {lookup_page.MAX_TEXT} characters")
-    if state.markers is not None:
+    table = state.markers()
+    if table is not None:
         if state.credentials is None:
             _log.error("the lookup page has no check against the credentials; it answers nothing")
             raise _Refused(503, "the lookup is unavailable; see MCParr's log")
@@ -929,7 +932,7 @@ async def _lookup(request: Request, state: WebState) -> Response:
             raise _Refused(503, "the lookup is unavailable; see MCParr's log") from None
     else:
         held = ()
-    return JSONResponse(lookup_page.lookup_view(text, state.markers, held))
+    return JSONResponse(lookup_page.lookup_view(text, table, held))
 
 
 async def _kinds(request: Request, state: WebState) -> Response:

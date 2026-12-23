@@ -23,7 +23,8 @@ from typing import Any
 
 import main_autobrr
 import pytest
-from masking_autobrr import read_errors, traced
+from masking_autobrr import read_errors
+from masking_timing import traced
 
 from mcparr.kinds import autobrr as ab
 from mcparr.masking_policy import DEFAULT_SHOWN, MaskPolicy, ValueKind
