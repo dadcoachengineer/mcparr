@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import random
+import sqlite3
+import subprocess
+import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +18,7 @@ import yaml
 from test_web_instances import PASSWORD, Site
 
 from mcparr.config import CONFIG_FILE
-from mcparr.db import Database
+from mcparr.db import Database, DatabaseError
 from mcparr.kinds import KINDS
 from mcparr.masking_audit import MaskingLog
 from mcparr.masking_policy import (
@@ -242,20 +246,6 @@ async def test_a_hand_edit_after_the_page_loaded_is_not_overwritten(site: Site) 
     assert rows(site) == []
 
 
-async def test_a_save_that_cannot_be_written_logs_nothing(
-    site: Site, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def broken(*_: Any, **__: Any) -> bytes:
-        raise OSError("disk full")
-
-    monkeypatch.setattr(inst, "write_config", broken)
-    async with site.client() as c:
-        response = await put(c, {"qbittorrent": {"address": "show"}})
-    assert response.status_code == 500
-    assert saved(site) is None
-    assert rows(site) == []
-
-
 async def test_the_reload_after_a_web_save_adds_no_second_row(site: Site) -> None:
     async with site.client() as c:
         await put(c, {"qbittorrent": {"address": "show"}})
@@ -365,17 +355,39 @@ async def test_a_section_that_cannot_be_read_is_shown_as_masking_everything(
     assert saved(site) is None
 
 
-async def test_a_long_value_in_the_file_is_cut_and_a_secret_in_it_is_masked(site: Site) -> None:
-    secret = "fake-api-key-SECRET-0001"
-    write(
-        site,
-        {"masking": {"services": {"qbittorrent": {"address": f"apikey={secret} " + "x" * 300}}}},
-    )
+@pytest.mark.parametrize(
+    "typed", ["correcthorsebattery", "hunter2", "apikey=fake-api-key-SECRET-0001 xx", "x" * 300]
+)
+async def test_a_password_typed_where_a_setting_belongs_is_not_echoed(
+    site: Site, typed: str
+) -> None:
+    write(site, {"masking": {"services": {"qbittorrent": {"address": typed}}}})
     async with site.client() as c:
         body = await view(c)
     [problem] = body["problems"]
-    assert secret not in problem["text"]
-    assert len(problem["text"]) < 400
+    assert typed not in problem["text"]
+    assert "a value, which is neither show nor mask" in problem["text"]
+
+
+async def test_only_a_slip_of_show_or_mask_and_plain_names_are_echoed(site: Site) -> None:
+    write(
+        site,
+        {
+            "masking": {
+                "services": {
+                    "qbittorrent": {"address": "maks", "pass word 123!": "show"},
+                    "correct horse battery staple, with a secret": {"address": "show"},
+                }
+            }
+        },
+    )
+    async with site.client() as c:
+        body = await view(c)
+    text = " ".join(p["text"] for p in body["problems"])
+    assert '"maks"' in text
+    assert "horse" not in text
+    assert "pass word" not in text
+    assert "a name that is not a plain word" in text
 
 
 async def test_a_file_that_cannot_be_used_is_said_so(site: Site) -> None:
@@ -438,7 +450,7 @@ async def test_the_changes_read_in_plain_words_newest_first(site: Site) -> None:
     )
     assert first["by"] == "someone editing config.yaml (MCParr cannot tell who)"
     assert second["by"] == "admin, in the web interface"
-    assert second["notes"] == [page.NOTES["first"]]
+    assert second["notes"] == []
 
 
 async def test_a_note_is_in_plain_words(site: Site) -> None:
@@ -458,11 +470,32 @@ async def test_a_note_is_in_plain_words(site: Site) -> None:
 
 async def test_the_changes_are_limited(site: Site) -> None:
     async with site.client() as c:
-        for bad in ("0", "501", "x", "-1"):
-            assert (await c.get(URL + "/changes", params={"limit": bad})).status_code == 400
+        for param, bad in (("limit", "0"), ("limit", "201"), ("limit", "x"), ("before", "0")):
+            assert (await c.get(URL + "/changes", params={param: bad})).status_code == 400
         ok = await c.get(URL + "/changes", params={"limit": "5"})
     assert ok.status_code == 200
-    assert ok.json()["limit"] == 5
+    assert ok.json()["total"] == 0
+    assert ok.json()["next_before"] is None
+
+
+async def test_the_changes_are_paged_by_row_to_the_oldest(site: Site) -> None:
+    async with site.client() as c:
+        for turn in range(25):
+            await put(c, {"qbittorrent": {"address": "show" if turn % 2 == 0 else "mask"}})
+        seen: list[float] = []
+        before: str | None = None
+        pages = 0
+        while True:
+            params = {"limit": "10"} | ({"before": before} if before else {})
+            body = (await c.get(URL + "/changes", params=params)).json()
+            assert body["total"] == 25
+            seen += [ch["time"] for ch in body["changes"]]
+            pages += 1
+            if body["next_before"] is None or pages > 5:
+                break
+            before = str(body["next_before"])
+    assert (pages, len(seen)) == (3, 25)
+    assert seen == sorted(seen, reverse=True)
 
 
 def test_every_note_code_the_log_writes_has_plain_words() -> None:
@@ -530,3 +563,163 @@ async def test_a_save_is_one_row_per_kind_and_none_by_the_file_while_processes_r
     assert len(logged) == 100
     assert {c.source for c in logged} == {"web"}
     assert {c.actor for c in logged} == {"admin"}
+
+
+# --- a save that fails, and a hand edit that was not reloaded yet --------------------------------
+
+
+def logged_policy(site: Site) -> str:
+    with site.db._connect() as conn:
+        row = conn.execute("SELECT policy FROM masking_snapshot").fetchone()
+    return str(row[0]) if row else ""
+
+
+async def test_a_failing_insert_leaves_the_file_and_the_log_as_they_were(site: Site) -> None:
+    before = (site.data_dir / CONFIG_FILE).read_bytes()
+    with site.db._connect() as conn:
+        conn.execute("DROP TRIGGER masking_changes_no_delete")
+        conn.execute("DROP TABLE masking_changes")
+    async with site.client() as c:
+        response = await put(c, {"qbittorrent": {"address": "show"}})
+    assert response.status_code == 503
+    assert (site.data_dir / CONFIG_FILE).read_bytes() == before
+    assert logged_policy(site) == ""
+
+
+async def test_a_failing_write_leaves_the_file_and_the_log_as_they_were(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = (site.data_dir / CONFIG_FILE).read_bytes()
+
+    def broken(*_: Any, **__: Any) -> bytes:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(inst, "write_config", broken)
+    async with site.client() as c:
+        response = await put(c, {"qbittorrent": {"address": "show"}})
+    assert response.status_code == 500
+    assert (site.data_dir / CONFIG_FILE).read_bytes() == before
+    assert rows(site) == []
+    assert logged_policy(site) == ""
+
+
+async def test_a_failing_commit_puts_the_old_file_back_and_logs_nothing(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(site, {"server": {"http_transport": {"enabled": True}}})
+    before = (site.data_dir / CONFIG_FILE).read_bytes()
+    original = Database._connect
+    real_write = inst.write_config
+    written: list[bool] = []
+
+    def write_and_note(*args: Any, **kwargs: Any) -> bytes:
+        raw = real_write(*args, **kwargs)
+        written.append(True)
+        return raw
+
+    @contextlib.contextmanager
+    def failing_commit(self: Database) -> Iterator[sqlite3.Connection]:
+        manager = original(self)
+        conn = manager.__enter__()
+        try:
+            yield conn
+        except BaseException:
+            manager.__exit__(*sys.exc_info())
+            raise
+        if not written:  # a transaction that did not write the file commits as usual
+            manager.__exit__(None, None, None)
+            return
+        error = DatabaseError("the commit failed")
+        with contextlib.suppress(DatabaseError):
+            manager.__exit__(DatabaseError, error, None)  # rolls back, as a failed commit does
+        raise error
+
+    async with site.client() as c:
+        seen = await view(c)
+        monkeypatch.setattr(inst, "write_config", write_and_note)
+        monkeypatch.setattr(inst, "write_config", write_and_note)
+        monkeypatch.setattr(Database, "_connect", failing_commit)
+        response = await c.put(
+            URL,
+            json={"revision": seen["revision"], "services": {"qbittorrent": {"address": "show"}}},
+        )
+        monkeypatch.undo()
+    assert response.status_code == 503
+    assert (site.data_dir / CONFIG_FILE).read_bytes() == before
+    assert rows(site) == []
+
+
+def test_a_process_that_dies_between_the_write_and_the_commit_is_logged_at_the_next_start(
+    tmp_path: Path,
+) -> None:
+    """The one case the file and the log cannot be kept together: the file is changed and the log
+    is not. The next start finds the difference and logs it as a change of the file, found at
+    start."""
+    (tmp_path / CONFIG_FILE).write_text("", encoding="utf-8")
+    script = (
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        "from mcparr.db import Database\n"
+        "from mcparr.kinds import KINDS\n"
+        "from mcparr.masking_audit import MaskingLog\n"
+        "from mcparr.masking_policy import MaskPolicy, ValueKind, capabilities, defaults\n"
+        "caps = capabilities(KINDS)\n"
+        "base = defaults(caps)\n"
+        "new = MaskPolicy({**base, 'qbittorrent': base['qbittorrent'] | {ValueKind.ADDRESS}})\n"
+        "def write():\n"
+        "    Path(sys.argv[1], 'config.yaml').write_text('masking: changed')\n"
+        "    os._exit(9)\n"
+        "MaskingLog(Database(Path(sys.argv[1], 'mcparr.db')), caps).record(\n"
+        "    new, source='web', actor='admin', apply=write)\n"
+    )
+    done = subprocess.run([sys.executable, "-c", script, str(tmp_path)], check=False)
+    assert done.returncode == 9
+    db = Database(tmp_path / "mcparr.db")
+    assert (tmp_path / CONFIG_FILE).read_text() == "masking: changed"
+    assert db.masking_changes() == []
+    base = defaults(CAPS)
+    seen = MaskPolicy({**base, "qbittorrent": base["qbittorrent"] | {ValueKind.ADDRESS}})
+    MaskingLog(db, CAPS).record(seen, startup=True)
+    [row] = db.masking_changes()
+    assert (row.service, row.kind, row.source, row.actor) == (
+        "qbittorrent",
+        "address",
+        "file",
+        None,
+    )
+    assert "startup" in (row.note or "")
+
+
+async def test_a_hand_edit_not_yet_reloaded_is_logged_as_the_file_and_the_save_as_the_web(
+    site: Site,
+) -> None:
+    async with site.client() as c:
+        await put(c, {"qbittorrent": {"tracker_name": "mask"}})  # the log now has a snapshot
+        write(
+            site,
+            {
+                "masking": {
+                    "services": {
+                        "qbittorrent": {"tracker_name": "mask"},
+                        "kuma": {"email": "show"},
+                    }
+                }
+            },
+        )  # no reload yet
+        saved_now = await put(c, {"qbittorrent": {"address": "show"}})
+    assert saved_now.status_code == 200
+    assert rows(site)[1:] == [
+        ("kuma", "email", "mask", "show", "file", None),
+        ("qbittorrent", "address", "mask", "show", "web", "admin"),
+    ]
+    assert saved(site)["services"]["kuma"] == {"email": "show"}
+
+
+def test_putting_the_old_file_back_leaves_a_file_edited_since(tmp_path: Path) -> None:
+    path = tmp_path / CONFIG_FILE
+    path.write_bytes(b"written")
+    inst.restore_config(tmp_path, b"old", b"written")
+    assert path.read_bytes() == b"old"
+    path.write_bytes(b"edited by hand")
+    inst.restore_config(tmp_path, b"old", b"written")
+    assert path.read_bytes() == b"edited by hand"

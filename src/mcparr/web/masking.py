@@ -23,6 +23,8 @@ What the page writes and what it keeps:
 
 from __future__ import annotations
 
+import difflib
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Final
@@ -40,7 +42,6 @@ from mcparr.masking_policy import (
     ValueKind,
     resolve,
 )
-from mcparr.safety.redact import redact
 from mcparr.web.instances import (
     KIND_LABELS,
     InstanceError,
@@ -51,10 +52,8 @@ from mcparr.web.instances import (
 
 SHOW: Final = "show"
 MASK: Final = "mask"
-MAX_CHANGES: Final = 500
-DEFAULT_CHANGES: Final = 100
-# Longest piece of the file's own text the page repeats, so a long value is not echoed whole.
-MAX_ECHO: Final = 40
+MAX_CHANGES: Final = 200
+DEFAULT_CHANGES: Final = 10
 
 
 @dataclass(frozen=True)
@@ -125,23 +124,27 @@ def _title(service: str) -> str:
     return label.title if label is not None else service
 
 
-def _echo(value: object) -> str:
-    """A piece of what the file holds, for the page to show: text is cut and its secret-shaped
-    parts masked, and anything else is named by its type."""
-    if isinstance(value, str):
-        text = redact(value[:2000])
-        return f'"{text[:MAX_ECHO]}{"..." if len(text) > MAX_ECHO else ""}"'
-    if value is None:
-        return "an empty value"
+_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
+_SETTINGS = ("show", "mask")
+
+
+def _name(key: object) -> str:
+    """A key of the file as the page repeats it: only a plain word of the length a service or
+    kind of value has. Anything else could be text that was never meant as a name."""
+    if isinstance(key, str) and _NAME.fullmatch(key):
+        return f'"{key}"'
+    return "a name that is not a plain word"
+
+
+def _setting(value: object) -> str:
+    """What the file has where ``show`` or ``mask`` belongs, in words for "config.yaml has ...".
+    A word is repeated only if it is a slip of show or mask (``sho``, ``maks``): anything else,
+    a password typed by mistake included, is not echoed."""
+    if isinstance(value, str) and difflib.get_close_matches(value.lower(), _SETTINGS, cutoff=0.6):
+        return f'"{value}"'
     if isinstance(value, bool):
         return "a yes or no (YAML reads yes and true as true, not as show)"
-    if isinstance(value, int | float):
-        return "a number"
-    if isinstance(value, Mapping):
-        return "a mapping"
-    if isinstance(value, list | tuple):
-        return "a list"
-    return "something that is not text"
+    return "a value"
 
 
 def _problem(
@@ -177,7 +180,7 @@ def _section_problems(raw: object, caps: Mapping[str, KindMasking]) -> list[dict
             found.append(
                 _problem(
                     "unknown",
-                    f"The masking section has a key, {_echo(key)}, which MCParr does not know. "
+                    f"The masking section has a key, {_name(key)}, which MCParr does not know. "
                     "It does nothing and is kept.",
                     "kept",
                 )
@@ -191,7 +194,7 @@ def _section_problems(raw: object, caps: Mapping[str, KindMasking]) -> list[dict
             found.append(
                 _problem(
                     "unknown",
-                    f"config.yaml has settings for {_echo(name)}, which MCParr does not know. "
+                    f"config.yaml has settings for {_name(name)}, which MCParr does not know. "
                     "They do nothing and are kept.",
                     "kept",
                 )
@@ -236,7 +239,7 @@ def _entry_problems(
         return [
             _problem(
                 "unknown",
-                f"{title}: config.yaml names a kind of value, {_echo(key)}, which MCParr does "
+                f"{title}: config.yaml names a kind of value, {_name(key)}, which MCParr does "
                 "not know. It does nothing and is kept.",
                 "kept",
                 service,
@@ -270,7 +273,7 @@ def _entry_problems(
     return [
         _problem(
             "entry_unreadable",
-            f"{title}, {info.title.lower()}: config.yaml has {_echo(setting)}, which is neither "
+            f"{title}, {info.title.lower()}: config.yaml has {_setting(setting)}, which is neither "
             "show nor mask. It counts as masked. Saving replaces it with what this page shows.",
             "replaced",
             service,
@@ -344,7 +347,7 @@ def _desired(data: object, caps: Mapping[str, KindMasking]) -> dict[str, dict[Va
             try:
                 kind = ValueKind(key)
             except ValueError:
-                raise InstanceError(400, f"{title}: {_echo(key)} is not a kind of value") from None
+                raise InstanceError(400, f"{title}: {_name(key)} is not a kind of value") from None
             if kind in LOCKED:
                 raise InstanceError(400, "a credential can never be shown, so it has no setting")
             if kind not in offered.values:
@@ -430,9 +433,10 @@ def _by(change: MaskingChange) -> str:
     return "someone editing config.yaml (MCParr cannot tell who)"
 
 
-def changes_view(db: Database, limit: int) -> dict[str, Any]:
-    """The log of changes, newest first, each in plain words."""
-    rows = db.masking_changes(limit)
+def changes_view(db: Database, limit: int, before: int | None = None) -> dict[str, Any]:
+    """The log of changes, newest first, each in plain words. ``next_before`` is the id to pass
+    as ``before`` for the next older page, or None when this one reached the oldest row."""
+    rows = db.masking_changes(limit, before)
     known = {kind.value: kind for kind in ValueKind}
 
     def kind_title(name: str) -> str:
@@ -440,8 +444,8 @@ def changes_view(db: Database, limit: int) -> dict[str, Any]:
         return VALUES[kind].title if kind is not None and kind in VALUES else name
 
     return {
-        "limit": limit,
-        "more": len(rows) == limit and limit < MAX_CHANGES,
+        "total": db.masking_change_count(),
+        "next_before": rows[-1].id if len(rows) == limit else None,
         "changes": [
             {
                 "time": row.time,

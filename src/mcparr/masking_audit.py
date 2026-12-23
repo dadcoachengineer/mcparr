@@ -117,6 +117,49 @@ class MaskingLog:
         self._clock = clock
         self._warned_full = False
 
+    def _diff(
+        self,
+        logged: dict[str, list[str]] | None,
+        policy: MaskPolicy,
+        *,
+        source: str,
+        actor: str | None,
+        reports: tuple[Report, ...],
+        startup: bool,
+        now: float,
+    ) -> list[MaskingChange]:
+        """The rows that take the policy last logged (``logged``) to ``policy``."""
+        changes: list[MaskingChange] = []
+        for service, shown_now in sorted(policy.shown.items()):
+            known = logged is not None and service in logged
+            before = (
+                _kinds(logged[service]) & self._offered.get(service, frozenset())
+                if logged is not None and known
+                else self._baseline.get(service, frozenset())
+            )
+            for kind in sorted(shown_now ^ before):
+                changes.append(
+                    MaskingChange(
+                        time=now,
+                        service=service,
+                        kind=kind.value,
+                        from_state=SHOW if kind in before else MASK,
+                        to_state=SHOW if kind in shown_now else MASK,
+                        source=source,
+                        actor=actor if source == "web" else None,
+                        note=_notes(
+                            service,
+                            kind,
+                            reports,
+                            source=source,
+                            first=logged is None,
+                            moved=not known,
+                            startup=startup,
+                        ),
+                    )
+                )
+        return changes
+
     def record(
         self,
         policy: MaskPolicy,
@@ -126,7 +169,9 @@ class MaskingLog:
         reports: tuple[Report, ...] = (),
         startup: bool = False,
         current: Callable[[], bool] | None = None,
+        file_held: tuple[MaskPolicy, tuple[Report, ...]] | None = None,
         apply: Callable[[], None] | None = None,
+        undo: Callable[[], None] | None = None,
     ) -> bool:
         """Log what differs between ``policy`` and the policy last logged, one row for each
         service and kind, and make ``policy`` the one last logged. Returns False, logging nothing,
@@ -134,10 +179,16 @@ class MaskingLog:
         caller then reads it again); a later reading is the one that is logged, so a slow process
         cannot write an older state over a newer one.
 
-        ``apply`` runs while the write lock is held, once the log has accepted ``policy`` and
-        before the rows are stored. A web save writes ``config.yaml`` there, so a process that
-        reloads meanwhile finds either the old file and the old log, or the new of both, and
-        never logs the save as a hand edit. If it raises, nothing is logged and it propagates.
+        A web save passes what the file held before it (``file_held``, a policy and its reports).
+        If that differs from the log, a hand edit that no process has reloaded yet, it is logged
+        first as a ``file`` change, and the save's own rows, by ``web``, then name only what the
+        person changed on the page.
+
+        ``apply`` is a change that goes with this one, a web save's ``config.yaml``. It runs after
+        the rows are inserted and before they are committed, so the file and the log are both
+        changed or both as they were: if it raises, nothing is logged, and if the commit fails
+        after it, ``undo`` puts the file back. A process that dies between the two leaves the file
+        changed and the log not, which the next start logs as a ``file`` change.
         """
         if source not in SOURCES:
             raise ValueError("source is web or file")
@@ -150,42 +201,37 @@ class MaskingLog:
             if current is not None and not current():
                 stale = True
                 return None
-            if apply is not None:
-                apply()
-            if logged == new:
-                return None
             now = self._clock()
             changes: list[MaskingChange] = []
-            for service, shown_now in sorted(policy.shown.items()):
-                known = logged is not None and service in logged
-                before = (
-                    _kinds(logged[service]) & self._offered.get(service, frozenset())
-                    if logged is not None and known
-                    else self._baseline.get(service, frozenset())
+            from_state = logged
+            if file_held is not None:
+                held, held_reports = file_held
+                changes += self._diff(
+                    logged,
+                    held,
+                    source="file",
+                    actor=None,
+                    reports=held_reports,
+                    startup=startup,
+                    now=now,
                 )
-                for kind in sorted(shown_now ^ before):
-                    changes.append(
-                        MaskingChange(
-                            time=now,
-                            service=service,
-                            kind=kind.value,
-                            from_state=SHOW if kind in before else MASK,
-                            to_state=SHOW if kind in shown_now else MASK,
-                            source=source,
-                            actor=actor if source == "web" else None,
-                            note=_notes(
-                                service,
-                                kind,
-                                reports,
-                                source=source,
-                                first=logged is None,
-                                moved=not known,
-                                startup=startup,
-                            ),
-                        )
-                    )
+                from_state = state_of(held)
+            if from_state != new:
+                changes += self._diff(
+                    from_state,
+                    policy,
+                    source=source,
+                    actor=actor,
+                    reports=reports,
+                    startup=startup,
+                    now=now,
+                )
             asked.extend(changes)
-            return MaskingUpdate(new, changes)
+            if logged == new:
+                if apply is None:
+                    return None
+                return MaskingUpdate(new, [], apply, undo, store=False)
+            return MaskingUpdate(new, changes, apply, undo)
 
         stored = self._db.update_masking(decide)
         if stale:

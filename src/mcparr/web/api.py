@@ -58,7 +58,7 @@ from mcparr.logexport.exporter import default_hostname, send_probe
 from mcparr.logexport.transport import EXPORT_ERRORS
 from mcparr.logins import LoginLocks
 from mcparr.masking_audit import MaskingLog
-from mcparr.masking_policy import KindMasking, capabilities
+from mcparr.masking_policy import KindMasking, capabilities, resolve
 from mcparr.safety.redact import holding_also, redact
 from mcparr.web import auth
 from mcparr.web import instances as inst
@@ -851,20 +851,29 @@ async def _save_masking(request: Request, state: WebState) -> Response:
         config, resolved = masking_page.plan_masking(ws, caps, body["services"])
         log = MaskingLog(state.db, caps)
         written_raw: list[bytes] = []
+        held = resolve(ws.config.masking, caps)
 
         def write() -> None:
             written_raw.append(inst.write_config(state.data_dir, config, ws.raw))
 
+        def put_back() -> None:
+            if written_raw:
+                inst.restore_config(state.data_dir, ws.raw, written_raw[0])
+
         try:
-            # The file is written while the log holds its write lock, so no setting takes effect
-            # before it is logged, and a process that reloads meanwhile never logs this save as a
-            # hand edit. A write that fails logs nothing.
+            # The rows are inserted, then the file written, then both committed: a failure at any
+            # point leaves the file and the log both as they were (and a process that dies between
+            # the write and the commit leaves the file changed, which the next start logs as a
+            # file change). What the file held before, if no process has reloaded it yet, is
+            # logged first as a file change, so the rows by the web name only what was changed here.
             log.record(
                 resolved.policy,
                 source="web",
                 actor=admin.username if admin else None,
                 reports=resolved.reports,
+                file_held=(held.policy, held.reports),
                 apply=write,
+                undo=put_back,
             )
         except OSError as error:
             _log.error("the masking settings could not be written: %s", type(error).__name__)
@@ -880,7 +889,10 @@ async def _save_masking(request: Request, state: WebState) -> Response:
 
 async def _masking_changes(request: Request, state: WebState) -> Response:
     limit = _int_param(request, "limit", low=1, high=masking_page.MAX_CHANGES)
-    return JSONResponse(masking_page.changes_view(state.db, limit or masking_page.DEFAULT_CHANGES))
+    before = _int_param(request, "before", low=1, high=2**63 - 1)
+    return JSONResponse(
+        masking_page.changes_view(state.db, limit or masking_page.DEFAULT_CHANGES, before)
+    )
 
 
 async def _kinds(request: Request, state: WebState) -> Response:

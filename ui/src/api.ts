@@ -581,8 +581,9 @@ export interface MaskingChange {
 }
 
 export interface MaskingChanges {
-  limit: number;
-  more: boolean;
+  // How many changes the log holds, and the id to ask for the next older page with (null at the end).
+  total: number;
+  next_before: number | null;
   changes: MaskingChange[];
 }
 
@@ -597,6 +598,7 @@ export function saveMaskingSettings(
   return request<MaskingSettings>("PUT", "settings/masking", { revision, services });
 }
 
-export function maskingChanges(limit: number): Promise<MaskingChanges> {
-  return request<MaskingChanges>("GET", `settings/masking/changes?limit=${limit}`);
+export function maskingChanges(limit: number, before?: number): Promise<MaskingChanges> {
+  const older = before === undefined ? "" : `&before=${before}`;
+  return request<MaskingChanges>("GET", `settings/masking/changes?limit=${limit}${older}`);
 }

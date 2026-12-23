@@ -22,6 +22,8 @@ import { formatTime } from "../hooks";
 // when Save is clicked, and asks for no password and no confirmation. Beside a setting that shows
 // more than its default, a warning stands in the row from the moment it is chosen.
 
+// The newest few at first; each press of the button loads this many older ones.
+const FIRST_CHANGES = 10;
 const PAGE_OF_CHANGES = 100;
 
 type Draft = Record<string, Record<string, MaskState>>;
@@ -46,7 +48,6 @@ export function MaskingSettingsPage(): ReactNode {
   const [settings, setSettings] = useState<MaskingSettings | null>(null);
   const [draft, setDraft] = useState<Draft>({});
   const [changes, setChanges] = useState<MaskingChanges | null>(null);
-  const [limit, setLimit] = useState(PAGE_OF_CHANGES);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Set at once, not at the next render: a held Enter repeats faster than a render.
@@ -58,9 +59,9 @@ export function MaskingSettingsPage(): ReactNode {
     setError(loaded.error ?? null);
   }, []);
 
-  const loadChanges = useCallback(async (count: number): Promise<void> => {
+  const loadChanges = useCallback(async (): Promise<void> => {
     try {
-      setChanges(await maskingChanges(count));
+      setChanges(await maskingChanges(FIRST_CHANGES));
     } catch (caught) {
       setError(describeError(caught));
     }
@@ -72,12 +73,12 @@ export function MaskingSettingsPage(): ReactNode {
     } catch (caught) {
       setError(describeError(caught));
     }
-    await loadChanges(limit);
-  }, [show, loadChanges, limit]);
+    await loadChanges();
+  }, [show, loadChanges]);
 
   useEffect(() => {
     void load();
-    // Only at the start and at Refresh: choosing to see older changes loads them alone.
+    // Only at the start and at Refresh.
   }, []);
 
   const revision = settings?.revision ?? null;
@@ -103,7 +104,7 @@ export function MaskingSettingsPage(): ReactNode {
     setError(null);
     try {
       show(await saveMaskingSettings(revision, draft));
-      await loadChanges(limit);
+      await loadChanges();
     } catch (caught) {
       const message = describeError(caught);
       setError(
@@ -118,13 +119,20 @@ export function MaskingSettingsPage(): ReactNode {
   }
 
   async function older(): Promise<void> {
-    const next = limit + PAGE_OF_CHANGES;
-    setLimit(next);
-    await loadChanges(next);
+    if (changes === null || changes.next_before === null) {
+      return;
+    }
+    try {
+      const page = await maskingChanges(PAGE_OF_CHANGES, changes.next_before);
+      setChanges({ ...page, changes: [...changes.changes, ...page.changes] });
+    } catch (caught) {
+      setError(describeError(caught));
+    }
   }
 
-  const setUp = services.filter((service) => service.instances > 0);
-  const others = services.filter((service) => service.instances === 0);
+  const withSettings = services.filter((service) => service.on_masker);
+  const setUp = withSettings.filter((service) => service.instances > 0);
+  const others = withSettings.filter((service) => service.instances === 0);
 
   return (
     <>
@@ -145,9 +153,11 @@ export function MaskingSettingsPage(): ReactNode {
       </PageToolbar>
       <ErrorNote message={error} />
       <p className="hint page-hint">
-        What each service may show the assistant, one kind of value at a time. A masked value is
-        replaced by a marker. A change applies when you click Save. Activity, the logs and the log
-        export always mask every kind of value, whatever is chosen here.
+        Masking keeps private details out of what the assistant reads: a masked value is replaced in
+        the text by a marker such as <code>[REDACTED-IP]</code>. Here you choose, for each service
+        and each kind of value, whether the assistant sees the value or the marker. A change applies
+        when you click Save. Activity, the logs and the log export always mask every kind of value,
+        whatever is chosen here.
       </p>
       <Problems problems={problems} />
       {setUp.map((service) => (
@@ -185,6 +195,7 @@ export function MaskingSettingsPage(): ReactNode {
           ))}
         </details>
       )}
+      <NoSettings services={services} />
       <ChangeLog changes={changes} onOlder={() => void older()} />
     </>
   );
@@ -245,17 +256,36 @@ function ServiceCard({ service, draft, disabled, onChange }: CardProps): ReactNo
           </span>
         )}
       </h2>
-      {service.on_masker ? (
-        <ValueTable service={service} draft={draft} disabled={disabled} onChange={onChange} />
-      ) : !service.has_values ? (
+      <ValueTable service={service} draft={draft} disabled={disabled} onChange={onChange} />
+    </section>
+  );
+}
+
+function names(services: MaskingService[]): string {
+  return services.map((service) => service.title).join(", ");
+}
+
+// The services that have no settings here yet, said once for all of them.
+function NoSettings({ services }: { services: MaskingService[] }): ReactNode {
+  const waiting = services.filter((service) => !service.on_masker && service.has_values);
+  const nothing = services.filter((service) => !service.on_masker && !service.has_values);
+  if (waiting.length === 0 && nothing.length === 0) {
+    return null;
+  }
+  const setUp = waiting.filter((service) => service.instances > 0);
+  return (
+    <section className="card" aria-labelledby="masking-none">
+      <h2 id="masking-none">No settings yet</h2>
+      {waiting.length > 0 && (
         <p className="hint">
-          {service.title}'s results hold none of the kinds of value that a setting covers, so there
-          is nothing to set.
+          These services still mask as before and have no settings here. They get them when they
+          move to the shared masker, and anything written for them in config.yaml is ignored until
+          then: {names(waiting)}.{setUp.length > 0 && <> Set up here: {names(setUp)}.</>}
         </p>
-      ) : (
+      )}
+      {nothing.length > 0 && (
         <p className="hint">
-          {service.title} still masks as before and has no settings here. They arrive when it moves
-          to the shared masker. Anything written for it in config.yaml is ignored until then.
+          Nothing to set for {names(nothing)}: their results hold none of these kinds of value.
         </p>
       )}
     </section>
@@ -352,8 +382,6 @@ function ValueRow(props: {
   );
 }
 
-const FIRST_CHANGES = 10;
-
 function ChangeLog({
   changes,
   onOlder,
@@ -361,11 +389,8 @@ function ChangeLog({
   changes: MaskingChanges | null;
   onOlder: () => void;
 }): ReactNode {
-  // The newest few at first: the rest of what is loaded is one button away.
-  const [all, setAll] = useState(false);
   const loaded = changes?.changes ?? [];
-  const visible = all ? loaded : loaded.slice(0, FIRST_CHANGES);
-  const hidden = loaded.length - visible.length;
+  const older = (changes?.total ?? 0) - loaded.length;
   return (
     <section className="card" aria-labelledby="masking-changes">
       <h2 id="masking-changes">Changes</h2>
@@ -388,22 +413,15 @@ function ChangeLog({
               </tr>
             </thead>
             <tbody>
-              {visible.map((change, index) => (
+              {loaded.map((change, index) => (
                 <ChangeRow key={`${change.time}-${index}`} change={change} />
               ))}
             </tbody>
           </table>
-          {hidden > 0 && (
-            <div className="form-actions">
-              <button type="button" onClick={() => setAll(true)}>
-                Show {hidden} older {hidden === 1 ? "change" : "changes"}
-              </button>
-            </div>
-          )}
-          {hidden === 0 && changes.more && (
+          {changes.next_before !== null && older > 0 && (
             <div className="form-actions">
               <button type="button" onClick={onOlder}>
-                Load older changes
+                Show older changes ({older})
               </button>
             </div>
           )}

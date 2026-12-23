@@ -22,6 +22,7 @@ import contextlib
 import dataclasses
 import hashlib
 import json
+import logging
 import os
 import stat
 import tempfile
@@ -174,6 +175,24 @@ def write_config(data_dir: Path, config: Config, previous: bytes) -> bytes:
         _write_atomic(data_dir / BACKUP_FILE, previous, mode)
     _write_atomic(path, raw, mode)
     return raw
+
+
+_log = logging.getLogger("mcparr.web")
+
+
+def restore_config(data_dir: Path, previous: bytes, written: bytes) -> None:
+    """Put ``previous`` back after a write of ``written`` that has to be undone. A file that no
+    longer holds ``written`` was edited since, and is left as it is."""
+    try:
+        if read_config_bytes(data_dir) != written:
+            return
+        path = data_dir / CONFIG_FILE
+        if path.is_symlink():
+            path = path.resolve(strict=True)
+        mode = stat.S_IMODE(path.stat().st_mode)
+        _write_atomic(path, previous, mode)
+    except (OSError, InstanceError) as error:
+        _log.error("config.yaml could not be put back: %s", type(error).__name__)
 
 
 def _write_atomic(path: Path, content: bytes, mode: int) -> None:

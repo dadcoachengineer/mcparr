@@ -103,7 +103,7 @@ test.describe("masking", () => {
     expect(sent).toHaveLength(2);
   });
 
-  test("the log shows the newest 10 and a button names how many more", async ({ page }) => {
+  test("the log shows the newest 10 and a button says how many are older", async ({ page }) => {
     await masking(page);
     const select = page.getByLabel("qBittorrent addresses");
     const save = page.getByRole("button", { name: "Save" });
@@ -115,7 +115,7 @@ test.describe("masking", () => {
     // Earlier tests in this run logged changes too, so the count is not fixed: it says how many.
     const log = page.getByRole("region", { name: "Changes" });
     await expect(log.getByRole("row")).toHaveCount(11);
-    const more = log.getByRole("button", { name: /^Show \d+ older changes$/ });
+    const more = log.getByRole("button", { name: /^Show older changes \(\d+\)$/ });
     await expect(more).toBeVisible();
     await more.click();
     await expect(more).toHaveCount(0);
