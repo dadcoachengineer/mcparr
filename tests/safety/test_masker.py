@@ -542,11 +542,22 @@ def test_the_fence_cut_moves_back_only_from_a_marker_it_would_split() -> None:
 
 # --- bar 1: realistic text is unchanged ---------------------------------------------------------
 
+_IP_AND_JWT = (
+    "=[REDACTED-IP]eyJdpfWkgMKn0Je.hLhb4aSmUk63.Pu6Mgqa.b@mail.example.org"
+    "920e23fc3103aadcca5da9e661c3a0f43c2x3u@example.com"
+    "acBP0Eg4Mi8a2zz2aax2cb7ca775077f411f2001a95a31725e1b57"
+)
 _W = "<<untrusted:kuma.monitor.name>>"
 _REASON_DECLARED = "a declared value of a monitor's URL, masked wherever it stands (bar 3)"
 _REASON_CUT = "the cut no longer splits a marker: main showed its start (#333)"
+_REASON_PASSWORD = "a password with punctuation before an @ and a host, masked whole (#357)"
+_FUZZED = "%%a.bx@3-1.com_.@db4.example.org:F2TUmv!byazcyy@4xe1y2b.y5d1xyc.example.org"
 # Each corpus name kuma_status now returns otherwise than main: what it returns, and why.
 DIFFERENCES: dict[str, tuple[str, str]] = {
+    _IP_AND_JWT: (
+        f"{_W}=[REDACTED-IP][REDACTED-EMAIL]@example.[REDACTED]<</>>",
+        _REASON_PASSWORD,
+    ),
     "Backups fake-password-0000": (f"{_W}Backups [REDACTED]<</>>", _REASON_DECLARED),
     "Push fake-token-0000": (f"{_W}Push [REDACTED]<</>>", _REASON_DECLARED),
     "Edge fake%40pass-0002 and fake@pass-0002": (
@@ -558,6 +569,13 @@ DIFFERENCES: dict[str, tuple[str, str]] = {
         f"{_W}{'Sonarr ' * 27}at {TRUNCATION_MARKER}<</>>",
         _REASON_CUT,
     ),
+    # Main showed "a9d" after the colons, which the pass for a password masks with the marker.
+    'apikey=Y1Z":65:62::9143a1:b:b9:a9d[REDACTED-EMAIL] =Pa55word': (
+        f'{_W}apikey=[REDACTED]":65:62::9143a1:b:b9:[REDACTED-EMAIL] =Pa55word<</>>',
+        _REASON_PASSWORD,
+    ),
+    # Main showed the password up to its "!".
+    _FUZZED: (f"{_W}[REDACTED-EMAIL]_.@db4.example.org:[REDACTED-EMAIL]<</>>", _REASON_PASSWORD),
     # Main cut the password, which it did not hold, and showed its first five characters.
     "Long " * 39 + "fake-password-0000 end": (
         f"{_W}{'Long ' * 39}{TRUNCATION_MARKER}<</>>",
