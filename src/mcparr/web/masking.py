@@ -328,7 +328,7 @@ def _desired(data: object, caps: Mapping[str, KindMasking]) -> dict[str, dict[Va
     for service, kinds in data.items():
         offered = caps.get(service)
         if offered is None:
-            raise InstanceError(400, f"{service}: MCParr has no such service")
+            raise InstanceError(400, f"{_name(service)}: MCParr has no such service")
         title = _title(service)
         if not offered.on_masker:
             raise InstanceError(
@@ -382,6 +382,7 @@ def plan_masking(
                 )
                 if not managed:
                     kept[key] = setting
+        unmanaged = len(kept)
         shown_now = now.policy.shown_for(service)
         for kind in VALUES:
             if kind not in offered.values:
@@ -389,10 +390,27 @@ def plan_masking(
             state = chosen.get(kind, SHOW if kind in shown_now else MASK)
             if state != default_state(kind):
                 kept[kind.value] = state
+        if len(kept) > MAX_KINDS:
+            raise InstanceError(
+                400,
+                f"{_title(service)}: config.yaml has {unmanaged} entries for this service that "
+                f"this page does not know, and MCParr reads at most {MAX_KINDS} per service, so "
+                "this setting cannot be saved. Take them out of config.yaml (the list under "
+                '"In config.yaml" names them), then save again.',
+            )
         if kept:
             services[service] = kept
         else:
             services.pop(service, None)
+    strangers = sum(1 for name in services if name not in caps)
+    if len(services) > MAX_SERVICES:
+        raise InstanceError(
+            400,
+            f"config.yaml has {strangers} services under masking that MCParr does not know, and "
+            f"MCParr reads at most {MAX_SERVICES} services, so this setting cannot be saved. "
+            'Take them out of config.yaml (the list under "In config.yaml" names them), then '
+            "save again.",
+        )
     if services:
         section["services"] = services
     document = config_document(ws.config)
@@ -405,7 +423,8 @@ def plan_masking(
     except ConfigError as error:
         raise InstanceError(400, str(error)) from None
     resolved = resolve(config.masking, caps)
-    # What the file will say must be what was asked for: an entry that cannot be read, or a
+    # A safety net: the checks above name the known causes, and this catches any other. What the
+    # file will say must be what was asked for: an entry that cannot be read, or a
     # section that grew too large, would otherwise be saved as something else.
     for service, chosen in wanted.items():
         expected = {
@@ -451,10 +470,12 @@ def changes_view(db: Database, limit: int, before: int | None = None) -> dict[st
                 "to": "shown" if row.to_state == SHOW else "masked",
                 "by": _by(row),
                 "source": row.source,
-                "notes": [
-                    NOTES.get(code, "A note from a newer release of MCParr.")
-                    for code in (row.note.split(",") if row.note else [])
-                ],
+                "notes": list(
+                    dict.fromkeys(
+                        NOTES.get(code, "A note from a newer release of MCParr.")
+                        for code in (row.note.split(",") if row.note else [])
+                    )
+                ),
             }
             for row in rows
         ],

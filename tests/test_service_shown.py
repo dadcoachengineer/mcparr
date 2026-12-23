@@ -1,6 +1,7 @@
 """The settings of #333 step 4b through the MCP service: what a service's results and errors show,
 the line that says so, Activity's column, the snapshot a call keeps, and what Activity, the log
-and the export never show. The rules of the masking itself are in ``tests/safety/test_shown.py``.
+and the export always hide (credentials, addresses, email addresses and user names). The rules of
+the masking itself are in ``tests/safety/test_shown.py``.
 """
 
 from __future__ import annotations
