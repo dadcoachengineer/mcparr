@@ -1,6 +1,6 @@
 [project]
 name = "mcparr"
-version = "0.4.3"
+version = "0.4.4"
 description = "A read-only MCP server for a self-hosted media stack: it reads only state the apps have stored."
 readme = "README.md"
 license = "MIT"
@@ -36,6 +36,7 @@ dev = [
     "mypy>=1.13",
     "pytest>=8.3",
     "pytest-cov>=6.0",
+    "pytest-xdist>=3.6",
     "ruff>=0.8",
     "trustme>=1.2",
     "types-defusedxml>=0.7.0.20260504",
@@ -94,6 +95,9 @@ addopts = [
     "--cov-branch",
     "--cov-report=term-missing",
     "--cov-fail-under=90",
+]
+markers = [
+    "timing: asserts how long a call takes, so CI runs them by themselves, after the parallel run",
 ]
 
 [tool.coverage.run]

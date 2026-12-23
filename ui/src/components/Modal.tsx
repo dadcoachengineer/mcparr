@@ -114,11 +114,7 @@ export function Modal({
         aria-labelledby={titleId}
         tabIndex={-1}
         onKeyDown={trap}
-        onChange={(event) => {
-          // The password a change asks for is not itself a change to the form.
-          if (event.target instanceof Element && event.target.closest(".password-prompt")) {
-            return;
-          }
+        onChange={() => {
           edited.current = guardEdits;
         }}
       >

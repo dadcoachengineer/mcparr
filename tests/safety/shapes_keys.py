@@ -70,6 +70,11 @@ VALUES = [
     ("percent-encoded", "p%21ss"),
     ("base64 with padding", "ZmFrZS1rZXktMDAwMA=="),
     ("letters and digits", "hunter2x"),
+    ("with an ampersand", "fake&pass0000"),
+    ("with two in a row", "a&&b"),
+    ("with several", "abc&def&ghi"),
+    ("ending in an ampersand", "fake-key-0000&"),
+    ("starting with an ampersand", "&fake0000"),
 ]
 # A secret with no key before it: (kind, text).
 BARE_TOKENS = [
@@ -116,6 +121,35 @@ LOOKALIKES = [
     ("a short hash or id", "id=12345"),
     ("a path", "/data/media/tv/Show Name/Season 01"),
     ("plain prose", "user logged in"),
+    # Lines with ``word:word@word`` and no login (#357).
+    ("an image with a digest", "image: postgres:16@sha256:" + "3f1e9a8b7c6d5e4f" * 4),
+    ("an image with a digest", "registry:5000@sha256:" + "3f1e9a8b7c6d5e4f" * 4),
+    (
+        "an image with a digest",
+        "registry.example.com:5000/app:1.2@sha256:" + "3f1e9a8b7c6d5e4f" * 4,
+    ),
+    ("a package", "npm:@scope/name@latest"),
+    ("a package", "pkg:npm/foo@1.0.0"),
+    ("a package", "pkg:npm/foo@1.0.0-rc.1"),
+    ("a package", "pkg:docker/library/postgres@16.2"),
+    ("a digest cut short", "ghcr.io/x/y:latest@sha256:0123"),
+    ("a digest cut short", "sha256:12345@sha256:12345"),
+    ("a digest cut short", "app:v1@blake3:0123"),
+    ("a name, a version and a tag", "name:version@tag"),
+    ("a name, a version and a tag", "cache:key@latest"),
+    ("a list of addresses", "cc:alice,bob@example.com"),
+    ("compact JSON", '{"to":"a@example.com","cc":"b@example.com"}'),
+    ("compact JSON", "{from:a,to:b@example.com}"),
+    ("a query string", "/search?q=a:b&mail=x@example.com"),
+    ("a file name and a line number", "main.py:42:john@example.com"),
+    ("a mail envelope", "MAIL FROM:<bob@example.com>"),
+    ("a port, then a path with an at sign", "http://example.com:8080/a/b@c.example"),
+    ("a Windows path", "C:\\data\\x@y.z"),
+    ("an address, then a path with an at sign", "2001:db8::1/john@example.com"),
+    ("a path after a scheme-less colon", "file:/srv/backup@host.example.com"),
+    ("a node name", "rabbit@rabbitmq:5672"),
+    ("a login with no password", "postgres@localhost:5432"),
+    ("a time as a host and a port", "label:name@12:30"),
 ]
 
 # --- text with line breaks, and text that holds a marker of its own: (kind, text, planted) ------
@@ -142,6 +176,82 @@ QUOTED_HEADERS = [
 ] + [
     ("a single-quoted header, then more", "{'Cookie': 'a=b', 'next': 'visible'}", ()),
     ("a quoted header, no space", '{"Cookie":"a=b","next":"visible"}', ()),
+]
+# A secret that holds an "&", in the text around it that a query, a form, a connection string, a
+# shell command or a log has (#364). The last item of a row is what must not show; a next
+# parameter, an HTML reference and shell text are not planted: what is hidden with them shows up
+# as "hides more".
+AMPERSANDS = [
+    ("a value, then a next parameter", "?token=fake&pass0000&page=2", ("fake&pass0000",)),
+    ("a value, then a next parameter", "password=a&b&user=x", ("a&b",)),
+    ("a value, then a next parameter", "user=x&password=abc&def&ghi&remember=1", ("abc&def&ghi",)),
+    ("a value, then two next parameters", "api_key=a&&b&x=1&y=2", ("a&&b",)),
+    ("a value, then a next secret", "password=a&b&token=c&d", ("a&b", "c&d")),
+    (
+        "a value at the end of the text",
+        "https://app.example.com/?x=1&apikey=fake&pass0000",
+        ("fake&pass0000",),
+    ),
+    ("a value, then a flag with no =", "password=fake&pass0000&flag", ("fake&pass0000",)),
+    (
+        "a value, then a space",
+        "login failed: password=fake&pass0000 for user x",
+        ("fake&pass0000",),
+    ),
+    ("a value, then a quote", "'secret=fake&pass0000'", ("fake&pass0000",)),
+    (
+        "a value, then a semicolon",
+        "Server=h;User Id=x;Password=fake&pass0000;Encrypt=true",
+        ("fake&pass0000",),
+    ),
+    ("a value, then a comma", "password=fake&pass0000, user=x", ("fake&pass0000",)),
+    ("a name with a colon", "Login failed: password: fake&pass0000, user: x", ("fake&pass0000",)),
+    ("a name with a colon and a space", "token : a&b : x", ("a&b",)),
+    ("in a form body", "username=alice&password=fake&pass0000&remember=true", ("fake&pass0000",)),
+    (
+        "in a connection string",
+        "postgres://x@h.example.com/db?sslmode=require&password=a&b&application_name=m",
+        ("a&b",),
+    ),
+    ("in an environment line", "DB_PASSWORD=fake&pass0000", ("fake&pass0000",)),
+    ("in a Compose list", "environment:\n  - API_KEY=a&b\n  - TZ=UTC", ("a&b",)),
+    (
+        "in a shell command",
+        "curl -d 'password=fake&pass0000&x=1' https://app.example.com/login",
+        ("fake&pass0000",),
+    ),
+    ("in a shell command with &&", "export TOKEN=fake&pass0000 && ./run.sh", ("fake&pass0000",)),
+    ("in a quoted shell value", "export TOKEN='fake&pass0000' && ./run.sh", ("fake&pass0000",)),
+    ("in JSON", '{"password": "fake&pass0000", "user": "x"}', ("fake&pass0000",)),
+    (
+        "in a Plex query",
+        "GET /library?X-Plex-Token=fake&pass0000&X-Plex-Product=x",
+        ("fake&pass0000",),
+    ),
+    ("a session cookie", "QBT_SID_8080=fake&pass0000&x=1", ("fake&pass0000",)),
+    ("a session cookie, then a next parameter", "QBT_SID_8080=abc&x=1", ("abc",)),
+    ("a next parameter with no name", "password=abc&=1", ("abc",)),
+    ("a session cookie, then a space", "Cookie: QBT_SID_8080=fake&pass0000 ok", ("fake&pass0000",)),
+    ("in a Bearer value", "token=Bearer fake&pass0000&x=1", ("fake&pass0000",)),
+    ("a name 64 characters long, then =", "password=a&" + "n" * 64 + "=c", ("a",)),
+    ("a name 65 characters long, then =", "password=a&" + "n" * 65 + "=c", ("a&" + "n" * 65,)),
+    ("a next parameter with %3D", "password=a&b&user%3Dx", ("a&b",)),
+    ("a next parameter with no value", "password=fake&pass0000&user=&x=1", ("fake&pass0000",)),
+    (
+        "an HTML reference between parameters",
+        '<a href="?user=x&amp;token=abc&amp;page=2">',
+        ("abc",),
+    ),
+    ("an HTML reference after a value", "token=abc&amp;page=2", ("abc",)),
+    ("an HTML number reference", "token=abc&#38;page=2", ("abc",)),
+    ("an HTML entity at the end", "token=abc&gt;", ("abc",)),
+    ("a value, then && and a command", "password=abc&&b=2", ("abc",)),
+    ("a command list", "ls && password=abc && echo done", ("abc",)),
+    ("a word that is not a key", "monkey=a&b", ()),
+    ("an identifier key", "ratingKey=12&type=movie", ()),
+    ("a name with a dash and a dot, then =", "password=abc&b-c.d_e=f", ("abc",)),
+    ("a bare ampersand in prose", "Tom & Jerry password=abc", ("abc",)),
+    ("a next parameter that is a flag", "password=abc&x", ("abc",)),
 ]
 MARKERS = [
     ("a marker in prose", "the value [REDACTED] was removed", ()),

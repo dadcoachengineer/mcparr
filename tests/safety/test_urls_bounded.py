@@ -112,6 +112,7 @@ def _timed(read: Callable[[], Any]) -> Any:
     return result
 
 
+@pytest.mark.timing
 def test_many_at_signs_are_read_in_proportion_without_passkeys() -> None:
     # The reference takes about 0.55 s for 4,000 of these and grows with the square.
     url = H + "a/@" * 200_000
@@ -123,6 +124,7 @@ def test_many_at_signs_are_read_in_proportion_without_passkeys() -> None:
         _timed(lambda: list(url_literals(url, budget=Budget(10**9))))
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     ("url", "units"),
     [
@@ -176,6 +178,7 @@ def test_a_url_past_the_longest_is_refused_with_a_budget() -> None:
     assert list(url_literals(H + "a" * (MAX_URL - len(H)), budget=Budget(10**12))) == []
 
 
+@pytest.mark.timing
 def test_a_read_for_passkeys_always_has_a_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("mcparr.safety.urls.DEFAULT_BUDGET", 100_000_000)
     with pytest.raises(OverBudget):
@@ -203,6 +206,7 @@ CRAFTED = {
 }
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("crafted", CRAFTED)
 def test_a_crafted_tracker_hides_every_name_within_the_time_of_a_call(
     crafted: str, monkeypatch: pytest.MonkeyPatch
@@ -214,6 +218,7 @@ def test_a_crafted_tracker_hides_every_name_within_the_time_of_a_call(
     assert [t.name for t in projected] == [HIDDEN, HIDDEN]
 
 
+@pytest.mark.timing
 def test_many_separators_cost_nothing_to_read() -> None:
     listed = [_torrent("Show", magnet_uri="magnet:?xt=a" + "&;" * 2_000_000)]
     projected, note = _timed(lambda: qb._project(listed, 50))
@@ -228,6 +233,7 @@ def test_a_value_longer_than_a_credential_hides_the_names() -> None:
     assert qb._declared(listed, 100) is not None
 
 
+@pytest.mark.timing
 @pytest.mark.anyio
 async def test_uptime_kuma_reads_a_monitor_url_of_many_at_signs_in_proportion() -> None:
     from kind_harness import call

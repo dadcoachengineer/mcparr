@@ -90,7 +90,6 @@ from typing import Final, NamedTuple
 
 from mcparr.safety.fence import (
     TRUNCATION_MARKER,
-    _cut,
     one_line,
     removes,
     strip_invisible,
@@ -106,9 +105,12 @@ from mcparr.safety.redact import (
     TRUNCATED,
     HeldSecrets,
     current_held,
+    last_step_within,
     redact,
     redact_as_before,
     redact_strict_outputs,
+    unstepped,
+    with_last_step,
     written_forms,
 )
 
@@ -1083,6 +1085,11 @@ def mask(value: str, declared: Declared, *, shown: frozenset[Category] = frozens
     be masked. Where the redactor would hide more of a text than that, the more is masked too (see
     :func:`_as_much_as_redact`). Each held user name it finds is noted (see
     :meth:`HeldSecrets.note_values`), as the redactor notes it, unless the whole text is masked."""
+    return with_last_step(lambda: _masked(value, declared, shown))
+
+
+def _masked(value: str, declared: Declared, shown: frozenset[Category]) -> str | None:
+    """:func:`mask` without the last step, which :func:`mask` puts over this answer (#379)."""
     held = current_held()
     return _mask(one_line(value), declared.masker(shown, held), held)
 
@@ -1118,11 +1125,21 @@ def mask_text(value: str, *, lines: bool = False, max_length: int | None = None)
     log or an error, and not one line as a fence shows it. With ``max_length`` the text is cut
     there, and the cut never splits a marker, as a fence's. None where the whole text is to be
     masked."""
-    masker = held_masker(current_held())
-    masked = _mask(value if lines else one_line(value), masker, current_held())
-    if masked is None or max_length is None or len(masked) <= max_length:
-        return masked
-    return masked[: _cut(masked, max_length, MARKERS)] + TRUNCATION_MARKER
+    if max_length is None:
+        return with_last_step(lambda: _masked_text(value, lines))
+    with unstepped():
+        masked = _masked_text(value, lines)
+    if masked is None:
+        return None
+    # The cut falls where it falls on the answer without the last step, and the step is laid over
+    # what is left: what is shown is a part of what the text shows without the step (#379).
+    shown, cut = last_step_within(masked, max_length, MARKERS)
+    return shown + TRUNCATION_MARKER if cut else shown
+
+
+def _masked_text(value: str, lines: bool) -> str | None:
+    """:func:`mask_text` without the cut and the last step."""
+    return _mask(value if lines else one_line(value), held_masker(current_held()), current_held())
 
 
 def _same_marks(held: HeldSecrets, line: str, marks: str) -> bool:

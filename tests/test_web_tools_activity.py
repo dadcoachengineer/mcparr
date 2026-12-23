@@ -10,7 +10,7 @@ import httpx
 import pytest
 import yaml
 from fake_kinds import FAKE_SERVICE_KINDS
-from test_web_instances import PASSWORD, Site, arr, create
+from test_web_instances import Site, arr, create
 
 from mcparr.config import CONFIG_FILE
 from mcparr.db import ActivityEntry, Database
@@ -83,7 +83,7 @@ async def test_a_tool_shows_whether_an_enabled_instance_serves_it(site: Site) ->
         before = {
             t["name"]: t["has_instance"] for t in (await c.get("/api/v1/tools")).json()["tools"]
         }
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         after = {
             t["name"]: t["has_instance"] for t in (await c.get("/api/v1/tools")).json()["tools"]
         }
@@ -93,7 +93,7 @@ async def test_a_tool_shows_whether_an_enabled_instance_serves_it(site: Site) ->
 
 async def test_a_switch_is_written_to_config_and_offered_tools_follow(site: Site) -> None:
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         response = await put_tools(
             c, {"default": "enabled", "overrides": {"fakearr_queue": "disabled"}}
         )
@@ -165,7 +165,7 @@ async def test_a_tools_put_missing_a_field_leaves_every_switch_as_it_was(site: S
 
 async def test_a_tools_put_changes_only_the_tools_section(site: Site) -> None:
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         before = site.config()
         response = await put_tools(c, {"default": "disabled", "overrides": {}})
     assert response.status_code == 200
@@ -230,7 +230,7 @@ async def test_switches_of_unknown_tools_can_be_removed_from_the_page(site: Site
     # #23: an override naming a tool this MCParr does not have refused the whole config, and the
     # page could not fix it.
     async with site.client() as c:
-        await create(c, arr(), password=PASSWORD)
+        await create(c, arr())
         document = site.config()
         raw = write_yaml(site, {**document, "tools": {"default": "enabled", "overrides": STALE}})
         listed = (await c.get("/api/v1/tools")).json()
