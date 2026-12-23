@@ -105,7 +105,7 @@ def test_each_listed_answer_is_explained_and_shows_nothing_main_hid(kind: str) -
     for change in CHANGES[kind]:
         row = SNAPSHOT[kind]["rows"][change["row"]]
         assert change["why"] in EXPLAINED[kind], row
-        assert masking_kinds.why(row, change["scenario"]) == change["why"], row
+        assert masking_kinds.why(row, change["scenario"], kind) == change["why"], row
         then = main[change["scenario"]][change["row"]]
         assert then != change["now"]
         for before, after in zip(_texts(then), _texts(change["now"]), strict=True):
