@@ -194,6 +194,9 @@ class SessionCache:
         self._blocked = {k: t for k, t in self._blocked.items() if t > now}
         self._blocked[key] = now + seconds
 
+    def unblock(self, key: SessionKey) -> None:
+        self._blocked.pop(key, None)
+
     def blocked(self, key: SessionKey) -> float:
         """Seconds before a login may be sent again; 0 if one may."""
         return max(0.0, self._blocked.get(key, 0.0) - self._clock())
