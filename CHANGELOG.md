@@ -9,7 +9,8 @@ heading to the next, as the notes of that version's GitHub Release.
   one row (service, kind of value, old and new state, `web` or `file`, and when) in the database
   and one application-log line. A hand edit, found by the server or a `--stdio` process, is logged
   once, also when it was made while MCParr was off. A row never holds a value or text from the file,
-  and the table refuses `UPDATE` and `DELETE`. It is kept at most 50,000 rows
+  and the table refuses `UPDATE` and `DELETE`. It holds at most 50,000 rows: past that, the
+  oldest rows are deleted as the newest are added, so the newest change is always recorded
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **`masking` in `config.yaml` is read, and does nothing yet:** the file may hold, per service, which
   kinds of value its results show (`address`, `email`, `user_name`, `irc_nick`, `file_path`,
