@@ -158,6 +158,8 @@ def test_a_kind_that_reads_the_marks_is_given_the_text_before_the_step() -> None
         ("ab:hunter/2x%40[REDACTED]:5432", f"ab:{E}:5432"),
         ("ab:hun$ter@[REDACTED-IP]", f"ab:{E}"),
         ("ab:hun$ter@[[REDACTED-IP]]:5432", f"ab:{E}:5432"),
+        ("ab:hun$ter@my-[REDACTED]/path", f"ab:{E}/path"),
+        ("ab:hun$ter@my-[REDACTED-IP]", f"ab:{E}"),
         # Letters, digits and dots only: an email's local part, as the passes give it.
         ("ab:hunter2x@[REDACTED]", "ab:hunter2x@[REDACTED]"),
         ("cc:bob.smith@[REDACTED]", "cc:bob.smith@[REDACTED]"),
