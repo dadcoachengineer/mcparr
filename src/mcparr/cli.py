@@ -469,7 +469,7 @@ def web_state(
         trusted_proxies=lambda: service.runtime.config.server.trusted_proxies,
         login_locks=service.login_locks,
         hold_tested=service.hold_tested,
-        markers=service.markers,
+        markers=lambda: service.markers,
         credentials=service.held_credentials,
         kinds=kinds,
         tools=tool_names(kinds),

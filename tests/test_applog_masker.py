@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from held_log import redact_for_log
 
 from mcparr import applog
 from mcparr.applog import configure_logging
@@ -392,8 +393,8 @@ def test_a_database_that_fails_does_not_lose_the_console_copy(
 
 
 @pytest.mark.parametrize("separator", ["\n", "\r\n", "\n    ", "\t", " ", "\u2028", "\x0b"])
-def test_a_value_split_by_a_line_break_is_found_where_main_finds_it(separator: str) -> None:
-    # edff057 finds none of these: white space splits a value for it too. What it finds, it masks.
+def test_a_value_split_by_white_space_is_left_as_main_leaves_it(separator: str) -> None:
+    # edff057 finds none of these: white space splits a value for it too, so the text is as it was.
     _hold(KEY)
     text = f"error: {KEY[:10]}{separator}{KEY[10:]} done"
     assert mask_for_log(text) == text
@@ -423,7 +424,7 @@ def test_nothing_shows_that_the_redactor_with_its_last_step_hides() -> None:
         "user:hunter2x@2001:db8:a::b:cabc-def -u root"
     )
     assert "hun#" not in mask_for_log(text)
-    assert "hun#" not in redact.redact_for_log(text)
+    assert "hun#" not in redact_for_log(text)
 
 
 @pytest.mark.parametrize(
@@ -438,8 +439,8 @@ def test_a_record_main_s_error_bound_hid_whole_is_written_as_main_s_log_wrote_it
     # The fallback that hides a whole error, label or Activity entry is not the log's: main's log
     # gave the redactor's text under the held values, never the marker alone, and so does this.
     _hold("Fake&Key<1>", "caf\u00e9-pass", "ab1cd&ef2gh")
-    assert redact.redact_for_log(text) != "[REDACTED]"
-    assert mask_for_log(text) == redact.redact_for_log(text)
+    assert redact_for_log(text) != "[REDACTED]"
+    assert mask_for_log(text) == redact_for_log(text)
 
 
 # --- the lines of main -------------------------------------------------------------------------

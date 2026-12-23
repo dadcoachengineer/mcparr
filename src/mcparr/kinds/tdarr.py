@@ -95,7 +95,6 @@ from mcparr.outbound.client import ResponseTooLarge, ServiceClient, ServiceError
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety.encoded import margin
 from mcparr.safety.fence import _cut, fence, one_line
-from mcparr.safety.markers import MARKER_FORMS
 from mcparr.safety.masker import MARKERS, Span, _laid, held_masker, marked, merged
 from mcparr.safety.redact import HELD_MARK, REDACTED, current_held
 from mcparr.tools.registry import (
@@ -378,7 +377,7 @@ def _obj(value: object) -> dict[str, Any]:
 _SEPARATOR: Final = re.compile(r"[/\\]")
 _NOT_SEPARATOR: Final = re.compile(r"[^/\\]")
 # The markers a cut never splits.
-_WHOLE: Final = (*MARKERS, MARKER_FORMS)
+_WHOLE: Final = MARKERS
 # The most a file's name shows, as text() cuts any name.
 _NAME_LENGTH: Final = 300
 

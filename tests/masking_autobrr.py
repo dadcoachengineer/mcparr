@@ -17,14 +17,12 @@ Run it as ``python tests/masking_autobrr.py`` (see :mod:`masking_kinds`).
 
 from __future__ import annotations
 
-import sys
-
 import masking_kinds
 from masking_kinds import Answer, Row
 
 from mcparr.kinds import autobrr as ab
 from mcparr.safety.masker import Category, Declared
-from mcparr.safety.redact import holding
+from mcparr.safety.redact import REDACTED_HOST, holding
 
 KIND = "autobrr"
 KEY = "fake-api-key-0000"
@@ -212,9 +210,48 @@ PUSHES = (
 )
 
 
-def traced() -> bool:
-    """Whether a tracer is on (a run under coverage), which makes the code about 4 times slower."""
-    return sys.gettrace() is not None or bool(sys.monitoring.get_tool(sys.monitoring.COVERAGE_ID))
+# File and release names in an error (#384), where a host name beside one must stay hidden. Each
+# is a name that proves itself a release or an episode. The last has a site's address before it.
+M = "Matrix.1999.1080p.BluRay.x264-GRP.mkv"
+GLUED = f"failed: www.example.org.The.{M}"
+FILE_NAMES = (
+    f"push rejected: https://example.org/download/12/{M}",
+    f"failed: /data/films/The.{M}",
+    "subtitle error: /data/tv/Show/Show.S01E02.en.srt not found",
+    "match releases: got Show.Name.S01E02.720p.WEB-DL.DDP5.1.H.264-NTb.mp4 want Other.Show*",
+    'Post "https://relay.example.net/api/add": file Some.2023.1080p.torrent was refused',
+    "archive error: /downloads/Dune.2021.2160p.UHD.BluRay.x264-GRP.rar is not a torrent",
+    f"https://tracker.example.test/redirect/irc.example.net/{M}",
+    "failed: Some.Release.Name.2023.MKV.",
+    GLUED,
+)
+# What each of those shows that main hid, by the exact text: what is shown, and what main wrote in
+# its place. Nothing else may differ.
+SHOWN_NAMES: dict[str, tuple[tuple[str, str], ...]] = {
+    FILE_NAMES[0]: ((M, REDACTED_HOST),),
+    FILE_NAMES[1]: ((f"The.{M}", REDACTED_HOST),),
+    FILE_NAMES[2]: (("Show.S01E02.en.srt", REDACTED_HOST),),
+    FILE_NAMES[3]: (("Show.Name.S01E02.720p.WEB-DL.DDP5.1.H.264-NTb.mp4", REDACTED_HOST),),
+    FILE_NAMES[4]: (("Some.2023.1080p.torrent", REDACTED_HOST),),
+    FILE_NAMES[5]: (("Dune.2021.2160p.UHD.BluRay.x264-GRP.rar", REDACTED_HOST),),
+    FILE_NAMES[6]: ((M, REDACTED_HOST),),
+    FILE_NAMES[7]: (("Some.Release.Name.2023.MKV", REDACTED_HOST),),
+    GLUED: ((f"{REDACTED_HOST}.The.{M}", REDACTED_HOST),),
+}
+# Names that stay hidden: no sign of a release, a host among the labels after the sign, a file
+# extension that a host may end in, a name that is an extension and nothing else, and a name with
+# no extension.
+HIDDEN_NAMES = (
+    ("failed: Some.Release.Name.2023.1080p.zip", "Some.Release.Name.2023"),
+    ("failed: irc.example.zip", "irc.example.zip"),
+    ("failed: irc.example.net.mkv", "irc.example.net"),
+    ("failed: irc.torrent", "irc.torrent"),
+    ("failed: report.mkv", "report.mkv"),
+    ("failed: kP9xLm2Q.1999.1080p.BluRay.mkv", "kP9xLm2Q"),
+    ("failed: Show.S01E02.1080p.tracker.example.test.mkv", "tracker.example.test"),
+    ("failed: Some.Release.Name.2023.1080p.WEB.H264-GRP", "Some.Release.Name.2023"),
+    ("failed: /redirect/irc.example.net/x", "irc.example.net"),
+)
 
 
 def secrets(*values: str) -> Declared:
@@ -256,11 +293,15 @@ SHORT_WORDS = frozenset(
     {FORMS[8], REJECTIONS[9], RELEASES[5], "Plex IRC", "Movies 4K Freeleech"}
     | {"Movies Torrents", "#Movies-HD", PUSHES[2][0], PUSHES[2][1], PUSHES[2][2]}
 )
+# A name that ends in a file extension is not read as a host name (#384).
+FILE_NAME_ROWS = frozenset(FILE_NAMES)
+FILE_NAME_REASON = "a file or release name is not read as a host name"
 REASONS = {
     "an address at a network value is masked whole": ADDRESS_AT_VALUE,
     "a host name that holds a network value is masked whole": HOST_WITH_VALUE,
     "a held key in a form main does not read": KEY_FORMS,
     "a short held word, in any case and inside a word": SHORT_WORDS,
+    FILE_NAME_REASON: FILE_NAME_ROWS,
 }
 
 
@@ -292,10 +333,14 @@ def rows() -> list[Row]:
     found.extend(["match", key, value] for key, value in MATCHES)
     found.extend(["channel name", text] for text in CHANNELS)
     found.extend(["push", *push] for push in PUSHES)
+    # After the rows above, so that the numbers of the rows that were there stay what they were.
+    found.extend(["network", 1, text] for text in FILE_NAMES)
+    found.extend(["network", 1, text] for text, _ in HIDDEN_NAMES)
     return found
 
 
-# The lines of HOSTS, NICKS and SHORT_VALUES, with the part of each that must stay hidden.
+# The lines of HOSTS, NICKS and SHORT_VALUES, and of the names above, with the part of each that
+# must stay hidden.
 MUST_STAY_HIDDEN: tuple[tuple[Row, str], ...] = (
     *((["network", 1, text], hidden) for text, hidden in HOSTS),
     (["network", 1, NICKS[0]], "bob"),
@@ -306,6 +351,12 @@ MUST_STAY_HIDDEN: tuple[tuple[Row, str], ...] = (
     (["network", 2, SHORT_VALUES[1]], "kestrel"),
     (["network", 2, SHORT_VALUES[2]], "ns1x"),
     (["network", 2, SHORT_VALUES[3]], "luna"),
+    (["network", 1, FILE_NAMES[0]], "example.org"),
+    (["network", 1, FILE_NAMES[4]], "relay.example.net"),
+    (["network", 1, FILE_NAMES[6]], "tracker.example.test"),
+    (["network", 1, FILE_NAMES[6]], "irc.example.net"),
+    (["network", 1, GLUED], "example.org"),
+    *((["network", 1, text], hidden) for text, hidden in HIDDEN_NAMES),
 )
 
 

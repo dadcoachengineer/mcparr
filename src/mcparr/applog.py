@@ -1,8 +1,9 @@
 """MCParr's own logging (PRD section 8).
 
-Every record passes the R4 redactor before it is written anywhere. Every process writes its records
-to the database; the server process also prints them to standard output, as containers expect, and a
-stdio process prints them to standard error, because its standard output is the MCP channel.
+Every record is masked (:func:`~mcparr.safety.masker.mask_for_log`) before it is written anywhere.
+Every process writes its records to the database; the server process also prints them to standard
+output, as containers expect, and a stdio process prints them to standard error, because its
+standard output is the MCP channel.
 """
 
 from __future__ import annotations
