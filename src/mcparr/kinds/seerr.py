@@ -49,6 +49,7 @@ from mcparr.kinds.servarr import headers, schema
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestList, RequestRule
+from mcparr.safety.shown import declare
 from mcparr.tools.registry import ToolContext, ToolError, ToolOutput, ToolSpec
 
 KIND: Final = "seerr"
@@ -220,7 +221,16 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
     data = as_dict(await read(context, instance, "requests", query=query), KIND, instance)
     results = as_list(data.get("results"), KIND, instance)
     page = as_dict(data.get("pageInfo"), KIND, instance)
-    found = [_request(as_dict(r, KIND, instance)) for r in results[: arguments.limit]]
+    shown_results = [as_dict(r, KIND, instance) for r in results[: arguments.limit]]
+    declare(
+        ValueKind.DISPLAY_NAME,
+        (
+            r["requestedBy"].get("displayName")
+            for r in shown_results
+            if isinstance(r.get("requestedBy"), dict)
+        ),
+    )
+    found = [_request(r) for r in shown_results]
     found, unavailable = await _titles(context, found)
     reported = whole(page.get("results"))
     total = max(reported if reported is not None else 0, len(found))

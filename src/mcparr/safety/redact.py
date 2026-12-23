@@ -1018,7 +1018,20 @@ class HeldSecrets:
         )
         self._searches: dict[tuple[str, ...], re.Pattern[str]] = {}
         self._as_before = self if forms is _forms_as_before else None
+        self._credentials: HeldSecrets | None = None
         self._added: frozenset[str] | None = None
+
+    @property
+    def credentials(self) -> HeldSecrets:
+        """These values but the ones held only as a user name: what a result is checked for when
+        the operator shows user names (#333). ``self`` where there are none."""
+        if not self.user_names:
+            return self
+        if self._credentials is None:
+            self._credentials = HeldSecrets(
+                (v for v in self.values if v not in self.user_names), watch=self.watch
+            )
+        return self._credentials
 
     @property
     def as_before(self) -> HeldSecrets:
@@ -1836,11 +1849,30 @@ def redact_within(text: str, limit: int) -> tuple[str, bool]:
     return last_step_within(_redact_main(text), limit)
 
 
+# Where :func:`before_last_step` collects the answers that :func:`with_last_step` gives the step.
+_PRE_STEP: ContextVar[list[str] | None] = ContextVar("mcparr_pre_step", default=None)
+
+
+@contextmanager
+def before_last_step() -> Iterator[list[str]]:
+    """Within this block, each answer that :func:`with_last_step` puts the last step over (not one
+    inside another's unstepped answer) is also added to the list given, as it was before the step:
+    for a caller that must tell what a pass hid from what the step added to it (#333)."""
+    found: list[str] = []
+    token = _PRE_STEP.set(found)
+    try:
+        yield found
+    finally:
+        _PRE_STEP.reset(token)
+
+
 def with_last_step(make: Callable[[], str | None]) -> str | None:
     """``make()`` without the step inside, and the step over its answer: for a function that
     picks among outputs of its own (the shared masker)."""
     with unstepped():
         answer = make()
+    if answer is not None and _LAST_STEP.get() and (found := _PRE_STEP.get()) is not None:
+        found.append(answer)
     return None if answer is None else last_step(answer)
 
 
