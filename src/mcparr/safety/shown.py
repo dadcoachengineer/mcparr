@@ -824,13 +824,12 @@ def _widened(raw: str, text: str, body: str, found: list[tuple[int, int]]) -> li
     run_starts = [run[0] for run in runs]
     widened: list[tuple[int, int]] = []
     for start, end in paths:
-        first = bisect.bisect_right(run_starts, start - 1)  # the first run that ends after start
-        first = max(0, first - 1)
-        touched = [run for run in runs[first:] if run[0] < end and run[1] > start]
-        if not touched:
+        # The runs that begin before the path's end: the last of them touches it, or none does.
+        last = bisect.bisect_left(run_starts, end)
+        if last == 0 or runs[last - 1][1] <= start:
             continue
-        here = _place(raw, body, runs, start, False)
-        there = _place(raw, body, runs, end, True)
+        here = _place(raw, body, runs, run_starts, start, False)
+        there = _place(raw, body, runs, run_starts, end, True)
         if here is None or there is None:
             return _path_edits(body, stops=False) or []
         widened.append((here, there))
@@ -838,13 +837,20 @@ def _widened(raw: str, text: str, body: str, found: list[tuple[int, int]]) -> li
 
 
 def _place(
-    raw: str, body: str, runs: list[tuple[int, int, int, int]], place: int, last: bool
+    raw: str,
+    body: str,
+    runs: list[tuple[int, int, int, int]],
+    run_starts: list[int],
+    place: int,
+    last: bool,
 ) -> int | None:
     """Where the place ``place`` of ``raw`` is in ``body``: a place in a run is the start of its
     markers, or their end where it is the end (``last``) of a path; one between runs is as far
-    from the marker before it as it was. None where the text there is not the same."""
+    from the marker before it as it was. None where the text there is not the same. The runs are
+    in order and share no character, so only those next to the place are looked at."""
     before: tuple[int, int, int, int] | None = None
-    for run in runs:
+    near = bisect.bisect_right(run_starts, place)
+    for run in runs[max(0, near - 2) : near]:
         if run[0] < place < run[1] or (run[0] == place and not last) or (run[1] == place and last):
             return run[3] if last else run[2]
         if run[1] <= place:
