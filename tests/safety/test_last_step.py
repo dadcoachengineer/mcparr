@@ -200,6 +200,11 @@ def test_the_step_can_be_left_out_to_give_what_the_passes_before_it_give() -> No
         # A login's password, up to the address after it.
         ("plex=token:4Bf&67#@nas.example.net/x", "[REDACTED]=[REDACTED]"),
         ("plex user:hunter2x!a@192.0.2.1 end", "[REDACTED] user:[REDACTED-EMAIL] end"),
+        # The word is a part of the secret's name, or stands in the secret, or on both sides.
+        ("X-Plex-Token: aB1^t#x*y", "X-[REDACTED]-Token: [REDACTED]"),
+        ("X-PLEX-Token:t%Gy8zY!2C", "X-[REDACTED]-Token:[REDACTED]"),
+        ("plexplex:lex$x@[2001:db8::1]:plex", "[REDACTED]"),
+        ("mail plex@nas.example.net end", "mail [REDACTED-EMAIL] end"),
         # The marker for a login's password and address stays, where it hides all of both.
         ("plex:hun$ter@2001:db8::1 end", "[REDACTED]:[REDACTED-EMAIL] end"),
         ("plexu:x!a@192.0.2.1abx!plex#a", "[REDACTED]u:[REDACTED-EMAIL]![REDACTED]#a"),
@@ -248,8 +253,17 @@ def test_a_held_word_beside_a_secret_shows_no_more_of_it_than_with_nothing_held(
 
     for _ in range(3_000):
         secret = "".join(rng.choice(letters) for _ in range(rng.randint(4, 20)))
-        before = rng.choice(["", "x ", "plex "]) + rng.choice(words) + rng.choice(marks)
-        line = before + rng.choice(names) + secret + rng.choice(ends)
+        word = rng.choice(words)
+        kind = rng.random()
+        if kind < 0.6:  # beside the secret
+            line = rng.choice(["", "x ", "plex "]) + word + rng.choice(marks) + rng.choice(names)
+        elif kind < 0.8:  # in its name
+            line = rng.choice([f"X-{word}-Token: ", f"{word}_password=", f'{word}Token": "'])
+        else:  # in the secret itself
+            at = rng.randint(0, len(secret))
+            secret = secret[:at] + word + secret[at:]
+            line = rng.choice(names)
+        line += secret + rng.choice(ends)
         alone = most(mask_text(line), secret)
         with holding(HeldSecrets(held)):
             assert most(mask_text(line), secret) <= alone, line
