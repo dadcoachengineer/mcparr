@@ -73,7 +73,7 @@ test.describe("masking", () => {
     await expect(warning).toContainText("text other people wrote");
     await expect(select).toHaveAccessibleDescription(/Once saved, the assistant will see/);
     // The warning is in the row of the setting, and nothing was sent yet.
-    await expect(page.getByRole("row", { name: /Addresses/ }).first()).toContainText("Once saved");
+    await expect(page.getByRole("row").filter({ has: select })).toContainText("Once saved");
     expect(sent).toHaveLength(0);
     expect(configText()).toBe(original);
 

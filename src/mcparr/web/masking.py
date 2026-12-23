@@ -31,6 +31,7 @@ from typing import Any, Final
 
 from mcparr.config import Config, ConfigError, parse_config
 from mcparr.db import Database, MaskingChange
+from mcparr.masking_audit import NOTE_MEANINGS
 from mcparr.masking_policy import (
     DEFAULT_SHOWN,
     LOCKED,
@@ -104,15 +105,8 @@ VALUES: Final[Mapping[ValueKind, ValueInfo]] = {
     ),
 }
 
-NOTES: Final[Mapping[str, str]] = {
-    "first": "The first change logged, so MCParr had no earlier record to compare it with.",
-    "moved": "MCParr had no earlier record for this service, which started to follow these "
-    "settings in this release.",
-    "startup": "Found when MCParr started, so it was made while MCParr was off.",
-    "V1": "The masking section of config.yaml could not be read, so every service shows nothing.",
-    "V5": "The entry was neither show nor mask, so it counts as masked.",
-    "V9": "MCParr failed while reading the section, so every service shows nothing.",
-}
+# What a note means is said once, by the log.
+NOTES: Final[Mapping[str, str]] = NOTE_MEANINGS
 
 
 def default_state(kind: ValueKind) -> str:

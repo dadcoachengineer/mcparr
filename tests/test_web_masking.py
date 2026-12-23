@@ -20,7 +20,7 @@ from test_web_instances import PASSWORD, Site
 from mcparr.config import CONFIG_FILE
 from mcparr.db import Database, DatabaseError
 from mcparr.kinds import KINDS
-from mcparr.masking_audit import MaskingLog
+from mcparr.masking_audit import NOTE_MEANINGS, MaskingLog
 from mcparr.masking_policy import (
     LOCKED,
     MaskPolicy,
@@ -44,7 +44,7 @@ CAPS = capabilities(KINDS)
 # Two kinds that follow the settings in this build, and one that does not.
 MOVED = sorted(name for name, caps in CAPS.items() if caps.on_masker)
 assert "qbittorrent" in MOVED
-UNMOVED = "sonarr"
+UNMOVED = "tdarr"
 assert not CAPS[UNMOVED].on_masker
 
 
@@ -464,7 +464,7 @@ async def test_a_note_is_in_plain_words(site: Site) -> None:
         body = (await c.get(URL + "/changes")).json()
     notes = {n for ch in body["changes"] for n in ch["notes"]}
     assert notes <= set(page.NOTES.values())
-    assert any("first change" in n for n in notes)
+    assert NOTE_MEANINGS["first"] in notes
     assert all("V5" not in n and "startup" not in n for n in notes)
 
 
@@ -498,15 +498,8 @@ async def test_the_changes_are_paged_by_row_to_the_oldest(site: Site) -> None:
     assert seen == sorted(seen, reverse=True)
 
 
-def test_every_note_code_the_log_writes_has_plain_words() -> None:
-    import re
-    from pathlib import Path as P
-
-    import mcparr.masking_audit as audit
-
-    source = P(audit.__file__).read_text(encoding="utf-8")
-    documented = set(re.findall(r"^``(\w+)``", source, flags=re.M))
-    assert documented == set(page.NOTES)
+def test_the_page_takes_the_words_of_each_note_from_the_log() -> None:
+    assert page.NOTES is NOTE_MEANINGS
 
 
 # --- a save while other processes reload --------------------------------------------------------
