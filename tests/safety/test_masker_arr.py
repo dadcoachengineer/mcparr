@@ -374,7 +374,8 @@ LEFT_ALONE = {
     "sonarr/radarr/prowlarr version": "clean_version(): a version number",
     "prowlarr protocol, privacy, event, query_type": "word()",
     "bazarr language name, provider, timestamp": "word()",
-    "bazarr language code, score": "a regex: letters, digits, dash, dot, percent",
+    "bazarr language code, score": "a regex: letters, digits, "
+    "dash, dot, percent (an address-shaped score would pass, but Bazarr writes its own there)",
     "bazarr parsed time": "a regex of digits and ./:, - (an address-shaped value would pass, "
     "but Bazarr writes its own time there)",
     "recyclarr status, instance status": "word(), 20 at most",
@@ -421,6 +422,12 @@ _FENCE = "<<untrusted:sonarr.queue.title>>{}<</>>"
             _FENCE.format("Movies [REDACTED] x"),
             _FENCE.format("[REDACTED]"),
             "hides whole what main hid in part",
+        ),
+        (
+            "keys",
+            _FENCE.format("X-Token: [REDACTED] " + masking_arr.KEYS[0].replace("-", "&#45;")),
+            _FENCE.format("X-Token:[REDACTED] " + masking_arr.KEYS[0].replace("-", "&#45;")),
+            "a held key shows",
         ),
     ],
 )
