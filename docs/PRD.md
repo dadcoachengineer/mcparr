@@ -48,7 +48,7 @@ registers no tools. A kind can have several instances (for example a second Rada
 | Indexers and grabs | Prowlarr, autobrr |
 | Download | qBittorrent, qbit_manage, FlareSolverr, MouseHole |
 | Requests and cleanup | Seerr (also Overseerr and Jellyseerr), Maintainerr |
-| Media server and stats | Plex, Tautulli, Kometa |
+| Media server and stats | Plex, Tautulli, Kometa, Threadfin |
 | Transcoding | Tdarr |
 | Books | ReadMeABook, Shelfmark, Calibre-Web Automated (and Calibre-Web), OpenAudible |
 | Platform (optional) | containers and their logs through a read-only Docker socket proxy; Uptime Kuma; Nginx Proxy Manager |
@@ -88,6 +88,7 @@ the server's size limit is cut from the end to fit, and marked truncated, rather
 | OpenAudible | `openaudible_status` (its status fields, library count, last library save time, and the parsed fields of recent log records of known kinds, never a record's text; from read-only mounts of only the files it reads: the status file, the log file and, optionally, the library file, of which `openaudible_status` reads only the modified time; never `OpenAudible/` itself, which on one install held its sign-in, license and web-password files; the log file's `tmp` folder may be mounted instead of the file alone. `stack_find` searches the library file by title and keeps only each book's title, author, narrator, series, release year (when written YYYY-MM-DD) and length, and, of the books it returns, the audio types the library lists for each (each file's kind and type only, not checked on disk, #310); never the Audible account id, download links, file names or paths (#249)) |
 | Docker (optional) | `docker_containers`, `docker_container` (never its environment), `docker_logs` (an allowlist of containers; redacted and fenced) |
 | Uptime Kuma (optional) | `kuma_status` (each monitor's name, type, status, response time, certificate days left; never its URL or host; named so since a tool name cannot be the verb "monitor", which in the arr apps is a write), from `GET /metrics` with a Kuma API key; no socket.io client, since that interface can change monitors |
+| Threadfin | `threadfin_status` (its version, global Tuner setting and whether it is rebuilding its channels, from `GET /discover.json` and `/lineup_status.json`; its stream counts, guide source and, for XEPG, enabled channels, from `POST /api/` with the body `{"cmd":"status"}` and, if its API wants a sign-in and the instance has a user, the token of a `{"cmd":"login"}` first, and no other command; `off` for its 423; a fixed finding for what the numbers show, never "fine" when the counts are unknown; no address, no playlist or guide fetched, never its update commands) |
 | Nginx Proxy Manager (optional) | `npm_status` (its version), `npm_proxy_hosts` (domain names, whether on, the scheme and port forwarded to, SSL forced, websockets, certificate and access list ids, how many custom locations, whether it has custom config; the forward host name, with an IP address masked; never the config, a user name or an owner), `npm_certificates` (name, domain names, provider, expiry and days left, soonest first; never a certificate or key), `npm_access_lists` (name, satisfy-any, pass-auth, how many logins and client rules; never a login or an address), with a View-only NPM account's login: a token kept in memory for a day, and a rejected login stored as R1 says |
 
 For each service the builder confirms the read endpoints and the least-privileged credential the app
@@ -140,18 +141,18 @@ Each must be proven by a test.
   `test_a_rejection_that_arrives_as_the_deadline_fires_is_stored`). A login with no answer by then
   stores nothing, as one that times out does: no answer says nothing about the credential.
   Only the administrator lifts a rejection, from an instance's Test
-  with their password (#46), and only a login that succeeds clears it. A retry claims the
-  rejections stored before its password was checked and sends one login; they stay in the store,
+  with the button of its own (#46), and only a login that succeeds clears it. A retry claims the
+  rejections stored before it took its mark and sends one login; they stay in the store,
   withholding the credential from every process, until that login succeeds. A ban, an error, a
   cancel or a crash leaves them, and a rejection is stored again. One retry sends at most one
-  login. Of two retries whose passwords are both checked before either login is sent, the second
+  login. Of two retries whose marks are both taken before either login is sent, the second
   is withheld if the first's login is rejected
   (`test_two_retries_at_once_send_one_login`) or ends with a ban, an error or no answer
   (`test_two_retries_at_once_send_one_login_after_a_ban_or_error`): the first's claim, or the
   rejection stored over it, is newer than the second's mark. If the first succeeds, its clear
   leaves the second nothing to claim, so the second logs in too, with a credential that has just
   worked (`test_two_retries_at_once_log_in_twice_when_the_first_succeeds`). A retry whose
-  password is checked while another retry's login is unanswered takes its mark after that claim.
+  mark is taken while another retry's login is unanswered takes it after that claim.
   It is withheld if that login is rejected, since the rejection is stored above its mark
   (`test_a_retry_sent_while_another_is_unanswered_is_withheld_if_that_is_rejected`). It sends its
   own login if that one ends with a ban, an error or no answer, which store nothing newer
@@ -306,13 +307,18 @@ Rules for the interface (each proven by a test):
   administrator has confirmed for it. Confirmed bindings are kept in the database, and the HTTP client
   checks them on every request. An instance with no confirmed binding sends no credential and shows a
   health message: that covers an instance or reference added or changed by editing `config.yaml` by
-  hand, and every instance of an install configured from files. Confirming a binding (in the interface,
-  for a new instance, a changed URL, or a reference named in another instance) requires the
-  administrator's password again, so neither a stolen session nor a hand edit can point a credential at
-  another host, not even through the Test button. A password given for a Test also counts, once, for a
-  Save from the same session within five minutes that binds exactly the credentials and origins that
-  Test was to send: the password has already confirmed them (a credential named by an environment
-  variable or a file is matched by its name). A Test without the password counts for nothing.
+  hand, and every instance of an install configured from files. In the interface, a Save confirms the
+  address it writes (a new instance, a changed URL or name, a reference named in another instance), with
+  no password: the form names the address beside the buttons first. An address changed by hand is
+  confirmed only by its own button, "Confirm address", a request that changes nothing else; a Save that
+  changes something else leaves it unconfirmed. Test sends the credential to the address in the form,
+  also an unconfirmed one, and records no binding. Given up (#369): the interface used to ask for the
+  administrator's password to confirm an address, so a stolen session could not point a credential at
+  another host. It no longer does. A person at a signed-in browser, or anyone holding its session, can
+  point a stored credential at another server. The session, the CSRF check, the Origin check and the
+  throttles guard that, and so does the HTTP client's check on every request. The password is asked
+  for again only to change the administrator's username or password, and a `password` sent with any
+  other request is refused as an unknown field.
 - Text from the services and the logs is rendered as text, never as HTML.
 - A content security policy without inline script, and `frame-ancestors 'none'`.
 - A change applies without a restart, except the bind address, port and URL base. Every MCParr process (the server, and any `mcparr --stdio`
@@ -418,15 +424,19 @@ specification recommends for clients that give the model only text.
   retention, and catches up when it returns; a TLS destination with a bad certificate refused; a seeded
   CR and LF in a service's text produce one record, not two, in every format and framing.
 - Credential binding tests: a new instance naming an existing reference at another origin, and an
-  instance whose URL changes, are refused without the administrator's password.
+  instance whose URL changes, are bound by the Save that writes them, with no password; an address
+  changed by hand is bound only by the confirm request, and not by a Save of something else; a
+  password sent with any change but the login's is refused; every route of the interface refuses a
+  request with no session, with only the MCP bearer token, and (for a change) with no CSRF token or no
+  Origin.
 - Setup and login tests: the setup page refuses without the setup token; the token works once, is gone
   and the page returns not-found once an administrator exists (also when created with the CLI), and the
   token appears in no stored, logged or exported record; a qBittorrent login rejected in one process is
   not attempted by a second process, also in an install that names only references, whose credential
   file is created at first start and keeps its secret across restarts.
 - Binding tests: an instance added or changed by a hand edit of `config.yaml`, and every instance of an
-  install configured from files, sends no credential until its binding is confirmed with the
-  administrator's password.
+  install configured from files, sends no credential until its binding is confirmed in the interface
+  by the confirm request.
 - Interface tests: each rule in section 7; no stored credential in any `/api/v1` response; Playwright
   end-to-end tests for first-run setup, login, adding and testing an instance, switching a tool off and
   seeing it leave the tool list, and reading the logs.

@@ -28,7 +28,18 @@ if TYPE_CHECKING:
 
 
 class LoginRejected(Exception):
-    """The service answered the login, and refused the credential."""
+    """The service answered the login, and refused the credential. ``reason`` is a fixed phrase
+    the failure carries (never the service's text): a kind that tells a wrong credential from one
+    that lacks a right gives each its own."""
+
+    def __init__(self, reason: str = "login rejected") -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class LoginAnswerUnexpected(Exception):
+    """The answer to a login is not one the service gives: neither a login nor a refusal, so
+    nothing is stored and no earlier rejection is cleared."""
 
 
 class LoginUnusable(Exception):
@@ -57,9 +68,16 @@ class LoginForm:
     ``rule`` names the login request on the kind's request list. ``fields`` gives its form fields
     from the instance's credential. ``session`` reads a successful answer: the ``Cookie`` header
     value to send with every read (or None if the service sent no session), or raises
-    :class:`LoginRejected` if the answer refuses the credential. A refusal by HTTP status is given
-    by ``rejected_statuses``. ``parts`` are the credential parts the login sends: a credential
-    without them (qBittorrent's API key) is sent another way, and no login is made.
+    :class:`LoginRejected` if the answer refuses the credential, or :class:`LoginAnswerUnexpected`
+    if it is neither. A refusal by HTTP status is given by ``rejected_statuses``. ``parts`` are the
+    credential parts the login sends: a credential without them (qBittorrent's API key) is sent
+    another way, and no login is made.
+
+    ``rules``, if given, are the only requests that log in first: a read of another rule is sent
+    without one, so its answer is still had when the login fails. ``body_key``, if given, says that
+    what ``session`` returns is not a cookie but a token that is sent as this key of the JSON body
+    of each request whose rule takes that key (Threadfin's API); it is kept in memory for the
+    client's life and never stored. ``session`` may return None for an answer that gives none.
 
     A kind whose session is a token with an end time (Nginx Proxy Manager's) returns a
     :class:`Session` from ``session`` and names the ``header`` that carries it; the session is then
@@ -90,10 +108,16 @@ class LoginForm:
     not_a_refusal: Callable[[bytes], str | None] = lambda _: None
     unrecognized_reason: str = "login rejected"
     parts: frozenset[str] = frozenset()
+    rules: frozenset[str] = frozenset()
+    body_key: str | None = None
     header: str = "Cookie"
     ended_statuses: frozenset[int] = frozenset()
     session_required: bool = False
     backoff_seconds: float = 0.0
+
+    def logs_in_before(self, rule: str) -> bool:
+        """Whether a request of ``rule`` is sent only after the login."""
+        return not self.rules or rule in self.rules
 
     def applies_to(self, credentials: Mapping[str, str]) -> bool:
         """Whether a client holding ``credentials`` logs in."""

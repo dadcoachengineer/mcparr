@@ -88,6 +88,7 @@ def test_two_copies_of_the_same_code_report_nothing(trees: dict[str, Path]) -> N
     assert report(result, "base", "new").splitlines()[-1] == "VERDICT: ok"
 
 
+@pytest.mark.timing
 def test_a_broken_redactor_is_worse_hides_more_and_slower(trees: dict[str, Path]) -> None:
     result = run(trees["real"], trees["broken"], hostile=True)
     # The leak of a planted secret, and the leak of an address no secret is planted for.
@@ -128,19 +129,30 @@ def test_texts_that_fail_for_one_kind_of_part_are_one_line(trees: dict[str, Path
     assert len([line for line in lines if line.startswith("  ")]) <= 3 * 4
 
 
-def test_a_known_gap_is_marked_with_its_issue_and_goes_last() -> None:
-    one_word = (("host", "one word"), ("scheme", "none"), ("login", "plain"))
-    assert shapes_build.known_gap(one_word) == ("#357", shapes.KNOWN_GAPS[0][1])
-    alone = (("host", "IPv6, bare"), ("ending", "a colon"))
-    gap = shapes_build.known_gap(alone)
-    assert gap is not None
-    assert gap[0] == "#359"
+def test_a_known_gap_is_marked_with_its_issue_and_goes_last(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A made-up gap, so the test needs no real one to be open.
+    monkeypatch.setattr(
+        shapes,
+        "KNOWN_GAPS",
+        [("#999", "a made-up gap", [{"host": "one word", "ending": "a colon", "login": None}])],
+    )
+    alone = (("host", "one word"), ("ending", "a colon"))
+    assert shapes_build.known_gap(alone) == ("#999", "a made-up gap")
     assert shapes_build.known_gap((*alone, ("login", "plain"))) is None
-    found = Found(0, alone, "2001:db8::1:", "redact", "none", "2001:db8::1:", "2001:db8::1:")
-    job = shapes_build.Text("2001:db8::1:", "none", ("2001:db8::1",), alone)
+    assert shapes_build.known_gap((("host", "one word"), ("ending", "a path"))) is None
+    found = Found(0, alone, "nas:", "redact", "none", "nas:", "nas:")
+    job = shapes_build.Text("nas:", "none", ("nas",), alone)
     still = Result(still=[found], jobs=[job])
     text = report(still, "base", "new")
-    assert "known gap #359" in text.splitlines()[2]
+    assert "known gap #999" in text.splitlines()[2]
+
+
+def test_the_real_known_gaps_are_marked_with_their_issues() -> None:
+    one_word = (("host", "one word"), ("ending", "a path"), ("scheme", "none"), ("login", "plain"))
+    assert shapes_build.known_gap(one_word) == ("#357", shapes.KNOWN_GAPS[0][1])
+    assert shapes_build.known_gap((("host", "one word"), ("ending", "a port"))) is None
 
 
 def test_a_base_is_taken_from_git_and_removed_again() -> None:

@@ -21,6 +21,7 @@ import httpx
 
 from mcparr.outbound.jsonarray import ArrayReader, NotAnArray
 from mcparr.outbound.login import (
+    LoginAnswerUnexpected,
     LoginGate,
     LoginRejected,
     LoginUnusable,
@@ -256,11 +257,18 @@ class ServiceClient:
         self._client = make_client(base_url, request_list, timeout=timeout, transport=transport)
         self._login = login
         self._logged_in = False
+        # A token from the login, in memory only, for a kind whose login gives one (Threadfin).
+        self._token: str | None = None
         self._session_value: str | None = None
 
     @property
+    def signed_in(self) -> bool:
+        """Whether a login of this client was accepted."""
+        return self._logged_in
+
+    @property
     def session_value(self) -> str | None:
-        """The header value the login gave this client (a cookie, or ``Bearer <token>``): a
+        """What the login gave this client (a cookie, ``Bearer <token>``, or a body token): a
         credential, which a kind may declare so that it is masked wherever it shows."""
         return self._session_value
 
@@ -279,11 +287,45 @@ class ServiceClient:
             self._request_list, rule_name, self._base_url, path=path, query=query, body=body
         )
         with anyio.move_on_after(self._deadline):
-            if self._login is not None and not self._logged_in:
+            if (
+                self._login is not None
+                and not self._logged_in
+                and self._login.form.logs_in_before(rule_name)
+            ):
                 await self._log_in(self._login)
+            if self._token is not None and self._login is not None:
+                request = self._with_token(
+                    self._login, rule_name, path=path, query=query, body=body
+                )
             request.headers.update(self._headers)
             return await self._read(request)
         raise ServiceError(self.kind, self.instance, "timed out")
+
+    def _with_token(
+        self,
+        gate: LoginGate,
+        rule_name: str,
+        *,
+        path: Mapping[str, ArgValue] | None,
+        query: Mapping[str, Scalar] | None,
+        body: Mapping[str, Scalar] | None,
+    ) -> httpx.Request:
+        """The request again, with the login's token as its body key, if its rule takes one. The
+        rule still decides: a request that would not match it is refused as any other (R1)."""
+        key = gate.form.body_key
+        rule = self._request_list.rule(rule_name)
+        if key is None or key not in rule.free_body:
+            return build_request(
+                self._request_list, rule_name, self._base_url, path=path, query=query, body=body
+            )
+        return build_request(
+            self._request_list,
+            rule_name,
+            self._base_url,
+            path=path,
+            query=query,
+            body={**(body or {}), key: self._token},
+        )
 
     async def send_each(
         self,
@@ -305,7 +347,11 @@ class ServiceClient:
         )
         reader = ArrayReader(on_element)
         with anyio.move_on_after(self._deadline):
-            if self._login is not None and not self._logged_in:
+            if (
+                self._login is not None
+                and not self._logged_in
+                and self._login.form.logs_in_before(rule_name)
+            ):
                 await self._log_in(self._login)
             request.headers.update(self._headers)
             malformed = False
@@ -408,8 +454,11 @@ class ServiceClient:
             status = answer.status
             try:
                 session = gate.form.session(answer)
-            except LoginRejected:
-                rejected = True
+            except LoginRejected as refusal:
+                rejected, reason = True, refusal.reason
+            except LoginAnswerUnexpected:
+                self._pause(gate, key)
+                raise ServiceError(self.kind, self.instance, "unexpected login answer") from None
             except LoginUnusable as unusable:
                 # The credential was right: nothing is stored, and the reason is the kind's own.
                 self._pause(gate, key)
@@ -427,7 +476,11 @@ class ServiceClient:
             if not _HEADER_VALUE.fullmatch(value) or gate.form.header.lower() in FORBIDDEN_HEADERS:
                 self._pause(gate, key)
                 raise ServiceError(self.kind, self.instance, "unexpected login answer")
-            self._headers[gate.form.header] = self._session_value = value
+            self._session_value = value
+            if gate.form.body_key is None:
+                self._headers[gate.form.header] = value
+            else:
+                self._token = value
         # The login worked: a retry's claimed rejections are cleared whatever happens next.
         with anyio.CancelScope(shield=True):
             await anyio.to_thread.run_sync(gate.on_success)

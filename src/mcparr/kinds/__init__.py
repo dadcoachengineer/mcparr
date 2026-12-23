@@ -28,6 +28,7 @@ from mcparr.kinds.shelfmark import SHELFMARK
 from mcparr.kinds.sonarr import SONARR
 from mcparr.kinds.tautulli import TAUTULLI
 from mcparr.kinds.tdarr import TDARR
+from mcparr.kinds.threadfin import THREADFIN
 
 KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
     {
@@ -55,6 +56,7 @@ KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
             OPENAUDIBLE,
             DOCKER,
             KUMA,
+            THREADFIN,
             NPM,
         )
     }

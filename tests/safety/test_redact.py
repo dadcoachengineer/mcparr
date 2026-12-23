@@ -551,6 +551,7 @@ def test_long_input_is_cut_before_redaction() -> None:
     assert out == "a" * 10 + "…[truncated before redaction]"
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     "text",
     [
@@ -1005,6 +1006,7 @@ def test_identifier_keys_are_left_intact(text: str) -> None:
     assert redact(text) == text
 
 
+@pytest.mark.timing
 def test_jwt_scan_is_fast_on_repeated_headers() -> None:
     started = time.perf_counter()
     redact("eyJ-" * 50_000, max_length=200_000)
@@ -1098,6 +1100,7 @@ def test_scheme_words_in_ordinary_text(text: str, expected: str) -> None:
     assert redact(text) == expected
 
 
+@pytest.mark.timing
 def test_bearer_scan_is_fast_on_adversarial_input() -> None:
     for text in ("bearer " * 15_000, "Bearer " + " " * 100_000, "Bearer " + "a" * 100_000 + "1"):
         started = time.perf_counter()
