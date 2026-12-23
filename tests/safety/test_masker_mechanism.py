@@ -33,10 +33,9 @@ import pytest
 import mcparr.kinds
 from mcparr.kinds import common
 from mcparr.safety import masker
-from mcparr.safety.fence import fence, one_line
+from mcparr.safety.fence import TRUNCATION_MARKER, fence, one_line
 from mcparr.safety.masker import (
     MARKERS,
-    READ_AS_FAR_AS,
     Category,
     Declared,
     held_masker,
@@ -60,7 +59,7 @@ def _text(service: str, value: str, max_length: int = 500) -> str | None:
     return common.text(service, "field", value, max_length=max_length)
 
 
-# --- 1. one masker for the values held -----------------------------------------------------------
+# --- 1. one masker for the values held ---
 
 
 def test_the_masker_for_the_held_values_is_built_once(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -100,7 +99,7 @@ def test_nothing_held_is_one_masker_that_finds_nothing() -> None:
     assert mask_text(f"a {KEY} b") == redact(f"a {KEY} b")
 
 
-# --- 2. lines ------------------------------------------------------------------------------------
+# --- 2. lines ---
 
 _TRACEBACK = (
     "Traceback (most recent call last):\n"
@@ -140,17 +139,23 @@ def test_a_cut_never_splits_a_marker() -> None:
         for limit in range(1, len(full) + 2):
             cut = mask_text(value, lines=True, max_length=limit)
             assert cut is not None
-            assert len(cut) <= limit
-            assert full.startswith(cut)
-            assert not any(start < len(cut) < end for start, end in spans), (limit, cut)
+            if limit >= len(full):
+                assert cut == full
+                continue
+            # A cut text ends with the notice a fence puts, as `text` does.
+            assert cut.endswith(TRUNCATION_MARKER)
+            kept = cut.removesuffix(TRUNCATION_MARKER)
+            assert len(kept) <= limit
+            assert full.startswith(kept)
+            assert not any(start < len(kept) < end for start, end in spans), (limit, cut)
 
 
-# --- the window ---
+# --- a long text ---
 
 
-def test_the_redactor_cuts_a_long_text_at_65536_before_the_window_matters() -> None:
+def test_the_redactor_cuts_a_long_text_at_65536_and_the_masker_reads_all_of_it() -> None:
     near = f"{PASSWORD} " + "word " * 20_000 + f"{KEY} " + "word " * 100_000
-    assert len(near) > READ_AS_FAR_AS
+    assert len(near) > 262_144
     with holding(HeldSecrets([KEY, PASSWORD])):
         masked = mask_text(near)
         assert masked == redact(one_line(near))
@@ -160,40 +165,7 @@ def test_the_redactor_cuts_a_long_text_at_65536_before_the_window_matters() -> N
     assert len(masked) < 65_536 + 100
 
 
-def test_what_is_past_the_window_is_not_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[int] = []
-    real = masker.Masker.spans
-
-    def spans(self: masker.Masker, text: str) -> list[masker.Span]:
-        seen.append(len(text))
-        return real(self, text)
-
-    monkeypatch.setattr(masker.Masker, "spans", spans)
-    held = HeldSecrets([KEY])
-    with holding(held):
-        shown = mask_text("a" * (3 * READ_AS_FAR_AS))
-    assert seen[-1] <= READ_AS_FAR_AS
-    assert max(seen) <= READ_AS_FAR_AS + 12 * held.longest
-    assert shown is not None
-    assert shown.endswith(TRUNCATED)
-
-
-def test_a_held_value_the_window_would_cut_is_not_left_showing_in_part() -> None:
-    """The marks leave a text of held values shorter than the redactor's cut, so what the window
-    ends with is shown: it must not end in the front of a value."""
-    value = ("k" + KEY * 4)[:100]
-    held = HeldSecrets([value])
-    filler = (value + " ") * (READ_AS_FAR_AS // (len(value) + 1) + 3)
-    with holding(held):
-        for shift in range(0, len(value), 7):
-            masked = mask_text(filler[shift:])
-            assert masked is not None
-            assert len(masked) < 65_536
-            assert value[:8] not in masked, shift
-            assert masked.endswith(TRUNCATED)
-
-
-# --- 3. the switch -------------------------------------------------------------------------------
+# --- 3. the switch ---
 
 
 def _every_kind() -> Iterator[str]:
@@ -290,6 +262,27 @@ def test_a_held_credential_is_masked_in_the_encodings_the_owner_pinned(
     assert common.unfenced(shown).replace("&lt;", "<").replace("&gt;", ">") == expected
 
 
+def test_a_held_value_that_a_line_break_splits_is_masked(moved: str) -> None:
+    # A fence makes one line of the text, so the masker has to read it as one line too.
+    with holding(HeldSecrets(["pass word99"])):
+        assert _text(moved, "x pass\nword99 y") == fence(moved, "field", "x [REDACTED] y")
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("sid_1=abc123", "[REDACTED]"),
+        ("@ sid_1=abc123", "@ [REDACTED]"),
+        ("title sid_1=abc123 end", "title [REDACTED] end"),
+    ],
+)
+def test_a_session_cookie_that_main_shows_is_masked_with_nothing_held(
+    value: str, expected: str, moved: str
+) -> None:
+    assert _text(moved, value) == fence(moved, "field", expected)
+    assert "abc123" in _text("not_moved", value)  # type: ignore[operator]
+
+
 def test_a_text_the_masker_cannot_read_is_masked_whole(moved: str) -> None:
     # A marker of the text's own beside a shape that falls back.
     value = "sid_1=abc123 [REDACTED] Bearer abc123!2001:db8::1"
@@ -299,7 +292,7 @@ def test_a_text_the_masker_cannot_read_is_masked_whole(moved: str) -> None:
     assert "abc123" not in shown
 
 
-# --- 4. the space after a header's colon ---------------------------------------------------------
+# --- 4. the space after a header's colon ---
 
 _HEADERS = [
     "Plex Media Server on nas.example.net: X-Plex-Token:abc123",
@@ -395,7 +388,7 @@ def test_a_header_text_shows_nothing_the_redactor_hides() -> None:
     assert whole < parted // 10
 
 
-# --- 5. the cost ---------------------------------------------------------------------------------
+# --- 5. the cost ---
 
 _TITLES = [
     "The Lost Harbor (2021)",
@@ -430,7 +423,7 @@ def test_1500_text_calls_with_5_held_values_cost_at_most_1_5_times_main(
     assert min(new) <= 1.5 * min(old), (old, new)
 
 
-# --- an ASCII text with a control character in it ------------------------------------------------
+# --- an ASCII text with a control character in it ---
 
 
 @pytest.mark.parametrize("control", ["\x01", "\x00", "\x7f"])
@@ -531,3 +524,91 @@ def test_not_running_the_redactor_again_gives_the_output_it_gives(
         skipped += now != again
         assert now == again, line
     assert skipped == 0
+
+
+# --- the redactor is run again only where the shortcut does not hold ---
+
+
+def test_the_redactor_is_run_again_where_it_marks_what_the_masker_does_not_and_only_there(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    real = redact
+
+    def counting(value: str, **kwargs: Any) -> str:
+        calls.append(value)
+        return real(value, **kwargs)
+
+    monkeypatch.setattr("mcparr.safety.masker.redact", counting)
+    with holding(HeldSecrets([KEY, "plex"])):
+        # The same marks: the passes are not run again.
+        for line in (f"bad {KEY} here", f"a plex and {KEY.upper()}", "title with plex in it"):
+            calls.clear()
+            mask_text(line)
+            assert calls == [], line
+        # Nothing found: nothing to compare.
+        calls.clear()
+        mask_text("a title with nothing held")
+        assert calls == []
+        # Marks the redactor does not make (a short value in another case, inside a word), or a
+        # form f2c9936 did not hold: run again, once.
+        for line in ("Plex Media", "the plexus", f"<p>{KEY.replace('-', '&#45;')}</p>"):
+            calls.clear()
+            mask_text(line)
+            assert calls == [line], line
+
+
+# --- a held set that is not built yet, shared by threads ---
+
+
+def test_threads_that_share_a_held_set_not_built_yet_build_one_masker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    built: list[int] = []
+
+    class Slow(masker.Masker):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            built.append(1)
+            time.sleep(0.02)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(masker, "Masker", Slow)
+    held = HeldSecrets([KEY])
+    found: list[masker.Masker] = []
+    barrier = threading.Barrier(8)
+
+    def work() -> None:
+        barrier.wait()
+        found.append(held_masker(held))
+
+    pool = [threading.Thread(target=work) for _ in range(8)]
+    for thread in pool:
+        thread.start()
+    for thread in pool:
+        thread.join()
+    assert sum(built) == 1
+    assert len({id(m) for m in found}) == 1
+
+
+def test_a_text_with_line_breaks_over_the_limit_keeps_them_and_is_cut_by_the_redactor() -> None:
+    line = f"worker 7 said bad token {KEY} twice\n"
+    text = line * (3 * 262_144 // len(line))
+    with holding(HeldSecrets([KEY])):
+        masked = mask_text(text, lines=True)
+        assert masked == redact(text)
+    assert masked is not None
+    assert masked.count("\n") > 1000
+    assert KEY not in masked
+    assert masked.endswith(TRUNCATED)
+
+
+def test_a_call_that_finds_its_masker_does_not_wait_for_the_lock() -> None:
+    held = HeldSecrets([KEY])
+    built = held_masker(held)
+    got: list[masker.Masker] = []
+    with masker._HELD_ONLY_LOCK:
+        thread = threading.Thread(target=lambda: got.append(held_masker(held)))
+        thread.start()
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+    assert got == [built]
