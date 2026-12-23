@@ -17,8 +17,10 @@ Recyclarr, against the working definition's bar.
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
+import pkgutil
 import re
 import subprocess
 import sys
@@ -31,6 +33,7 @@ import masking_coverage
 import pytest
 from kind_harness import call, dumped
 
+from mcparr import kinds, tools
 from mcparr.kinds import bazarr, common, prowlarr, radarr, recyclarr, servarr, sonarr
 from mcparr.kinds.bazarr import BAZARR
 from mcparr.kinds.prowlarr import PROWLARR
@@ -357,6 +360,50 @@ def _called() -> set[str]:
 def test_every_text_call_of_the_group_is_in_the_corpus() -> None:
     assert masking_coverage.uncovered(MODULES, CASES) == set()
     assert _called() == {f"{service}.{field}" for service, field, _ in CASES}
+
+
+def test_only_seerr_masks_a_text_under_a_name_that_is_not_its_own() -> None:
+    """Seerr's list of requests shows titles of Sonarr and Radarr, under their names. ``servarr``
+    holds the calls both share, and ``common`` the one ``message()`` makes."""
+    found: dict[str, set[str]] = {}
+    for package in (kinds, tools):
+        for module in pkgutil.iter_modules(package.__path__):
+            source = importlib.import_module(f"{package.__name__}.{module.name}")
+            if fields := masking_coverage.calls_for_another(source):
+                found[module.name] = fields
+    assert found == {
+        "seerr": {"title"},
+        "servarr": {"queue.message", "health.message"},
+        "common": {masking_coverage.NOT_A_CONSTANT},
+    }
+
+
+@pytest.mark.parametrize("scenario", masking_arr.SCENARIOS)
+def test_a_title_seerr_shows_is_masked_as_every_text_of_its_service(scenario: str) -> None:
+    rows = [row for row in ROWS if row[0] in ("sonarr", "radarr")]
+    titles = [[row[0], "title", *row[2:]] for row in rows]
+    assert len(titles) > 100
+    given = [masking_arr.inner(t) for t in masking_arr.returned(titles, scenario)]
+    assert given == [masking_arr.inner(t) for t in masking_arr.returned(rows, scenario)]
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        'text(KIND, "new.field", x)',
+        'message(KIND, "new.field", x)',
+        'text(service=KIND, field="new.field", value=x)',
+        'common.text(KIND, "new.field", x)',
+        'shown(KIND, "new.field", x)',
+    ],
+)
+def test_a_new_call_is_found_however_it_is_written(
+    call: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = f"from mcparr.kinds.common import text as shown\noutput.text()\n{call}\n"
+    monkeypatch.setattr("masking_coverage.inspect.getsource", lambda _: source)
+    assert masking_coverage.called_fields(sonarr) == {"new.field"}
+    assert masking_coverage.calls_for_another(sonarr) == set()
 
 
 # Text these services return that goes through neither ``text()`` nor ``message()``, on main too,

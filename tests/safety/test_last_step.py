@@ -13,6 +13,7 @@ All values are fake; addresses are documentation ones.
 from __future__ import annotations
 
 import json
+import random
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
@@ -22,7 +23,7 @@ import pytest
 
 from mcparr.kinds.common import message, text, unfenced
 from mcparr.safety import redact as redactor
-from mcparr.safety.masker import Category, Declared, Literal, mask
+from mcparr.safety.masker import Category, Declared, Literal, mask, mask_text
 from mcparr.safety.redact import TRUNCATED, HeldSecrets, holding, redact
 from safety import shapes, shapes_build
 from safety.shapes_logins import texts as random_texts
@@ -176,3 +177,60 @@ def test_the_step_can_be_left_out_to_give_what_the_passes_before_it_give() -> No
         assert redact("user:p!w@192.0.2.1") == "user:p![REDACTED-EMAIL]"
     with _step(True):
         assert redact("password=a&b") == "password=[REDACTED]"
+
+
+# --- a held value in the place of a secret's name -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("line", "now"),
+    [
+        # The word that is held stands before a ``=``, and hides the name of the secret after it.
+        ("plex=password=ab1cd&ef2gh end", "[REDACTED]=[REDACTED] end"),
+        ("Plex=api_key%3D24&cJaH5k8d end", "[REDACTED]=[REDACTED] end"),
+        ("plex=https://nas.example.net/api?apikey=6fFje&HB92HkC", "[REDACTED]=[REDACTED]"),
+        ("plex=token: ab1cd&ef2gh end", "[REDACTED]=[REDACTED] [REDACTED] end"),
+        ("plex=token: &ef2gh end", "[REDACTED]=[REDACTED] [REDACTED] end"),
+        ("plex=secret = &ef2gh end", "[REDACTED]=[REDACTED] = [REDACTED] end"),
+        # The next parameter of an address and an HTML reference are no part of a value.
+        ("plex=abc&page=2", "[REDACTED]=[REDACTED]&page=2"),
+        ("a plex&amp;more", "a [REDACTED]&amp;more"),
+        # A word that a raw ``&`` glues to a held one goes with it.
+        ("plex&chill", "[REDACTED]"),
+        ("plex & chill", "[REDACTED] & chill"),
+    ],
+)
+def test_a_value_goes_on_after_an_ampersand_where_a_held_word_hides_its_name(
+    line: str, now: str
+) -> None:
+    with holding(HeldSecrets(["plex"])):
+        assert mask_text(line) == now
+        if "Plex" not in line:  # redact() finds a value of four letters in its own case alone
+            assert redact(line) == now
+
+
+def test_a_held_word_beside_a_secret_shows_no_more_of_it_than_with_nothing_held() -> None:
+    rng = random.Random(5)  # noqa: S311
+    names = ["apikey=", "token: ", "token:", "password=", "api_key%3D", "?passkey=", "secret = "]
+    names += ["https://nas.example.net/api?apikey=", "X-Api-Key: ", "Authorization: Bearer "]
+    letters = "ABCDEFGHJKabcdefghjk23456789" * 2 + "&=<>;!'\"/+"
+
+    def most(shown: str | None, secret: str) -> int:
+        """The length of the longest piece of ``secret``, of three characters or more, shown."""
+        return max(
+            (
+                size
+                for size in range(3, len(secret) + 1)
+                for at in range(len(secret) - size + 1)
+                if secret[at : at + size] in (shown or "")
+            ),
+            default=0,
+        )
+
+    for _ in range(3_000):
+        secret = "".join(rng.choice(letters) for _ in range(rng.randint(8, 18)))
+        word = rng.choice(["Plex", "plex", "xplexy"]) + rng.choice(["=", "==", ": ", ":", " ", "&"])
+        line = f"x {word}{rng.choice(names)}{secret}{rng.choice(['', ' end', '&page=1'])}"
+        alone = most(mask_text(line), secret)
+        with holding(HeldSecrets(["plex"])):
+            assert most(mask_text(line), secret) <= alone, line
