@@ -15,6 +15,7 @@ from mcparr.credentials import (
     MAX_RETIRED_PER_INSTANCE,
     CredentialError,
     CredentialFile,
+    OwnDataError,
     fits,
     open_credential_file,
     prune_retired,
@@ -143,6 +144,7 @@ def resolve(
     source: object,
     env: dict[str, str] | None = None,
     stored: dict[str, dict[str, str]] | None = None,
+    data_dir: Path = Path("/nonexistent/mcparr-data"),
 ) -> str:
     return resolve_reference(
         source,  # type: ignore[arg-type]
@@ -150,6 +152,7 @@ def resolve(
         part="api_key",
         credentials=CredentialFile(b"s" * 32, stored or {}),
         env=env or {},
+        data_dir=data_dir,
     )
 
 
@@ -797,3 +800,94 @@ def test_a_file_of_exactly_the_largest_size_keeps_every_value(tmp_path: Path) ->
     assert read_credential_file(path).retired != {}
     save_credential_file(tmp_path, held(exact + 1))
     assert read_credential_file(path).retired == {}
+
+
+def _data_dir(tmp_path: Path) -> Path:
+    data = tmp_path / "data"
+    data.mkdir()
+    for name in OWN:
+        (data / name).write_text(FAKE, encoding="utf-8")
+    return data
+
+
+OWN = [
+    "credentials.json",
+    "mcparr.db",
+    "mcparr.db-wal",
+    "mcparr.db-shm",
+    "mcparr.db-journal",
+    "config.yaml",
+    "config.yaml.bak",
+    "setup-token",
+    ".credentials.ab12cd_9",
+    ".config.yaml.ab12cd_9",
+    ".config.yaml.bak.ab12cd_9",
+    ".setup-token.ab12cd_9",
+]
+
+
+@pytest.mark.parametrize("name", OWN)
+def test_one_of_mcparrs_own_files_is_refused(tmp_path: Path, name: str) -> None:
+    data = _data_dir(tmp_path)
+    with pytest.raises(OwnDataError, match="MCParr's own files"):
+        resolve(file_ref(data / name, FileFormat.RAW), data_dir=data)
+
+
+def test_an_own_file_that_does_not_exist_yet_is_refused_too(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    with pytest.raises(OwnDataError):
+        resolve(file_ref(data / "credentials.json", FileFormat.RAW), data_dir=data)
+
+
+def test_an_own_file_by_a_dotted_path_is_refused(tmp_path: Path) -> None:
+    data = _data_dir(tmp_path)
+    (tmp_path / "other").mkdir()
+    sneaky = tmp_path / "other" / ".." / "data" / "config.yaml"
+    with pytest.raises(OwnDataError):
+        resolve(file_ref(sneaky, FileFormat.YAML, "key"), data_dir=data)
+
+
+def test_a_link_to_an_own_file_is_refused(tmp_path: Path) -> None:
+    data = _data_dir(tmp_path)
+    link = tmp_path / "link.json"
+    link.symlink_to(data / "credentials.json")
+    dir_link = tmp_path / "dirlink"
+    dir_link.symlink_to(data, target_is_directory=True)
+    with pytest.raises(OwnDataError):
+        resolve(file_ref(link, FileFormat.RAW), data_dir=data)
+    with pytest.raises(OwnDataError):
+        resolve(file_ref(dir_link / "config.yaml", FileFormat.RAW), data_dir=data)
+    # The data directory given by another spelling: the refusal does not depend on it.
+    via_link = tmp_path / "datalink"
+    via_link.symlink_to(data, target_is_directory=True)
+    with pytest.raises(OwnDataError):
+        resolve(file_ref(data / "config.yaml", FileFormat.RAW), data_dir=via_link)
+
+
+def test_a_hard_link_to_an_own_file_is_refused(tmp_path: Path) -> None:
+    data = _data_dir(tmp_path)
+    outside = tmp_path / "hard"
+    os.link(data / "credentials.json", outside)
+    with pytest.raises(OwnDataError):
+        resolve(file_ref(outside, FileFormat.RAW), data_dir=data)
+
+
+@pytest.mark.parametrize(
+    "name", ["arr.key", "secrets.yaml", "config.yaml.old", ".credentials.x", "mcparr.dbx"]
+)
+def test_another_file_in_the_data_directory_is_read(tmp_path: Path, name: str) -> None:
+    data = _data_dir(tmp_path)
+    (data / "sub").mkdir()
+    for path in (data / name, data / "sub" / name):
+        path.write_text(FAKE, encoding="utf-8")
+        assert resolve(file_ref(path, FileFormat.RAW), data_dir=data) == FAKE
+
+
+def test_a_file_with_an_own_name_in_a_subfolder_is_read(tmp_path: Path) -> None:
+    data = _data_dir(tmp_path)
+    (data / "sub").mkdir()
+    (data / "sub" / "credentials.json").write_text(FAKE, encoding="utf-8")
+    assert (
+        resolve(file_ref(data / "sub" / "credentials.json", FileFormat.RAW), data_dir=data) == FAKE
+    )
