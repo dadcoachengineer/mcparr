@@ -44,6 +44,7 @@ def _best_of(text: str, runs: int = 3) -> float:
     return best
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("form", sorted(_FORMS))
 def test_the_time_grows_in_line_with_the_length(form: str) -> None:
     unit = _FORMS[form](_KEY)
@@ -57,6 +58,7 @@ def test_the_time_grows_in_line_with_the_length(form: str) -> None:
 _MANY = [f"key{n:02d}x" for n in range(40)]
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("form", sorted(_FORMS))
 def test_the_time_grows_in_line_with_the_length_with_many_held_values(form: str) -> None:
     """One run of escapes with a different held value after another in it."""

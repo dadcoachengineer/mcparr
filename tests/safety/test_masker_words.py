@@ -43,6 +43,7 @@ from mcparr.safety.redact import (
     redact_as_before,
     redact_strict,
     redact_strict_outputs,
+    unstepped,
 )
 from safety.test_masker import encoded
 from safety.test_masker_redactor import (
@@ -151,10 +152,17 @@ _LAID = [
         "[REDACTED] [REDACTED]",
     ),
     (
+        "token=Bearer abc123,O8YmVvPd9pBrHuVp; 2001:db8:1::e85 - "
+        "o8YmvVPD9PbRhuvP=qbt_sid_1=abc123;",
+        ["o8YmvVPD9PbRhuvP"],
+        "token=[REDACTED],[REDACTED]; [REDACTED-IP] - [REDACTED]=[REDACTED];",
+    ),
+    # The same with an "&": the last step takes the marker for the next piece in (#364).
+    (
         "token=Bearer abc123&O8YmVvPd9pBrHuVp; 2001:db8:1::e85 - "
         "o8YmvVPD9PbRhuvP=qbt_sid_1=abc123;",
         ["o8YmvVPD9PbRhuvP"],
-        "token=[REDACTED]&[REDACTED]; [REDACTED-IP] - [REDACTED]=[REDACTED];",
+        "token=[REDACTED]; [REDACTED-IP] - [REDACTED]=[REDACTED];",
     ),
     # Two runs with one space between them, which could be laid on any space of the text: the
     # text written would show what an output hides, so it is masked whole.
@@ -659,10 +667,12 @@ def check(seed: int, result: Result) -> None:
     line = one_line(text)
     with holding(HeldSecrets(held)):
         masked = mask(line, declared)
-        outputs = {
-            "as_before": redact_as_before(line),
-            "redact": redact(line),
-        }
+        # The masker's answer has the last step over it, and is compared with main's: the
+        # redactor's without it (#379).
+        with unstepped():
+            main = redact(line)
+            plain = mask(line, declared)
+        outputs = {"as_before": redact_as_before(line), "redact": main}
         shapes = redact_strict_outputs(line)[0]
         spans = declared.masker(frozenset(), current_held()).spans(line)
         fell = redact_strict_outputs(marked(line, spans, HELD_MARK))[1]
@@ -679,7 +689,9 @@ def check(seed: int, result: Result) -> None:
     for label, output in compared if fell else [("redact", outputs["redact"])]:
         by_it, _ = lay(here, output)
         for at in range(len(here)):
-            if not by_it[at] and shown[at] and (exact or not here[at].isspace()):
+            # Where the step changed the answer, white space beside a marker cannot be placed.
+            placed = exact and plain == masked
+            if not by_it[at] and shown[at] and (placed or not here[at].isspace()):
                 result.found.append(f"{seed} {label} shows {here[at]!r} at {at}")
     # With white space beside a marker left out, a piece of the output can stand inside a value
     # that is in fact hidden, so the values are checked only where the output is laid as it is

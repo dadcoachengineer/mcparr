@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import logging
 import os
+import re
 import stat
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -393,6 +394,106 @@ async def test_the_mcp_bearer_token_opens_nothing_in_the_interface(site: Site) -
         for path in ["/api/v1/system/status", "/api/v1/session"]:
             response = await c.get(path, headers={"authorization": f"Bearer {site.token}"})
             assert response.status_code == 401
+
+
+# Every route of the interface, read from the source that registers them, so a route added
+# without a place here is a route this test covers anyway.
+_ROUTE = re.compile(r'route\("([^"]+)", (\w+), \[([^\]]*)\](, login=False)?\)')
+
+
+# The only routes that work with no session. The source's own `login=False` is not trusted here.
+PUBLIC = {
+    ("GET", "/api/v1/setup"),
+    ("POST", "/api/v1/setup"),
+    ("POST", "/api/v1/login"),
+    ("GET", "/api/v1/session"),
+}
+
+
+def registered_routes() -> list[tuple[str, str, bool]]:
+    """(method, path, needs a session) for each route ``build_api`` registers."""
+    source = Path(api.__file__).read_text(encoding="utf-8")
+    found = [
+        (method.strip(' "'), "/api/v1" + path.replace("{name}", "main"))
+        for path, _, methods, _login in _ROUTE.findall(source)
+        for method in methods.split(",")
+    ]
+    assert source.count('route("') == len(_ROUTE.findall(source))
+    assert len(found) >= 25
+    assert set(found) >= PUBLIC
+    return [(m, p, (m, p) not in PUBLIC) for m, p in found]
+
+
+def test_the_route_list_covers_the_changes_this_interface_makes() -> None:
+    changes = {f"{m} {p}" for m, p, _ in registered_routes() if m not in ("GET", "HEAD")}
+    assert {
+        "POST /api/v1/instances/main/confirm",
+        "POST /api/v1/instances/test",
+        "POST /api/v1/settings/token",
+        "PUT /api/v1/settings/login",
+        "PUT /api/v1/settings/general",
+        "PUT /api/v1/settings/logging",
+        "POST /api/v1/settings/logging/test",
+        "PUT /api/v1/tools",
+        "DELETE /api/v1/instances/main",
+    } <= changes
+
+
+async def test_every_route_refuses_a_request_with_no_session(site: Site) -> None:
+    site.admin()
+    refused = []
+    async with site.client() as c:
+        for method, path, needs_session in registered_routes():
+            if needs_session:
+                response = await c.request(method, path, json={})
+                refused.append((method, path, response.status_code))
+    assert refused
+    assert [r for r in refused if r[2] != 401] == []
+
+
+async def test_every_route_refuses_the_mcp_bearer_token(site: Site) -> None:
+    # R7: the assistant's token opens nothing under /api/v1, a login or a setup route included.
+    site.admin()
+    headers = {"authorization": f"Bearer {site.token}"}
+    before = {p.name: p.read_bytes() for p in site.data_dir.iterdir() if p.is_file()}
+    answers = []
+    async with site.client() as c:
+        for method, path, _ in registered_routes():
+            response = await c.request(method, path, json={}, headers=headers)
+            answers.append((method, path, response.status_code))
+    assert [a for a in answers if a[2] < 400] == []
+    assert [a for a in answers if a[2] == 429 or a[2] >= 500] == []
+    after = {p.name: p.read_bytes() for p in site.data_dir.iterdir() if p.is_file()}
+    assert {k: v for k, v in after.items() if k != "mcparr.db"} == {
+        k: v for k, v in before.items() if k != "mcparr.db"
+    }
+    async with site.client() as c:
+        # Not even with a session: the token adds nothing to it and takes nothing from it.
+        await login(c)
+        assert (await c.get("/api/v1/session", headers=headers)).status_code == 200
+
+
+async def test_every_change_needs_the_csrf_token_and_an_origin(site: Site) -> None:
+    site.admin()
+    sent: list[tuple[str, str, int, int]] = []
+    async with site.client() as c:
+        csrf = (await login(c)).json()["csrf_token"]
+        for method, path, needs_session in registered_routes():
+            if not needs_session or method in ("GET", "HEAD"):
+                continue
+            without = await c.request(method, path, json={})
+            wrong = await c.request(method, path, json={}, headers={"x-csrf-token": csrf + "x"})
+            sent.append((method, path, without.status_code, wrong.status_code))
+        assert sent
+        assert [s for s in sent if (s[2], s[3]) != (403, 403)] == []
+    async with site.client(origin=None) as c:
+        await c.post("/api/v1/login", json={"username": "admin", "password": PASSWORD})
+        for method, path, _ in registered_routes():
+            if method not in ("GET", "HEAD"):
+                assert (await c.request(method, path, json={})).status_code == 403
+    assert yaml.safe_load((site.data_dir / "config.yaml").read_text()) == {
+        "server": {"http_transport": {"enabled": True}}
+    }
 
 
 async def test_unknown_routes_and_methods(site: Site) -> None:

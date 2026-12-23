@@ -791,3 +791,17 @@ async def test_a_retry_waits_for_another_process_login_rather_than_be_withheld(
     assert net.paths == ["/login", "/status"]
     assert not db.is_login_rejected(digest)
     assert leases(tmp_path) == 0
+
+
+async def test_the_gate_of_a_persons_test_ignores_the_pause_and_a_tool_call_keeps_it(
+    tmp_path: Path,
+) -> None:
+    db = Database(tmp_path / "mcparr.db")
+    credential_file = open_credential_file(tmp_path, create=True)
+    locks = LoginLocks()
+    tool = login_gate(kind(), "main", CREDENTIALS, db, credential_file, locks)
+    test = login_gate(kind(), "main", CREDENTIALS, db, credential_file, locks, testing=True)
+    assert tool is not None
+    assert test is not None
+    assert (tool.honor_pause, test.honor_pause) == (True, False)
+    assert tool.sessions is test.sessions is locks.sessions
