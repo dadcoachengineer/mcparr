@@ -1824,6 +1824,12 @@ def _stepped(text: str, at: int) -> tuple[str, int]:
     return body + notice, at
 
 
+def stepped(text: str) -> str:
+    """``text`` with the last step, within :func:`unstepped` too: for a caller that asks what the
+    step would hide, and shows no part of the answer."""
+    return _last_step(text)
+
+
 def _distinct(given: str, *others: str) -> tuple[str, ...]:
     return (given, *dict.fromkeys(other for other in others if other != given))
 

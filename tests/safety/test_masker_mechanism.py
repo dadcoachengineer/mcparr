@@ -201,9 +201,18 @@ def _every_kind() -> Iterator[str]:
         yield module.name
 
 
-def test_no_kind_has_moved() -> None:
+# The kinds step 3's PR 4 moves, in its three groups (#333). Tdarr, Docker and autobrr move in steps
+# 5 to 7, and Kuma and qBittorrent declare their values, so they never use the switch.
+PR4_KINDS = frozenset(
+    {"sonarr", "radarr", "prowlarr", "bazarr", "recyclarr"}
+    | {"plex", "tautulli", "seerr", "maintainerr", "kometa"}
+    | {"readmeabook", "calibreweb", "openaudible", "qbitmanage"}
+)
+
+
+def test_only_the_kinds_of_pr_4_have_moved() -> None:
     assert list(_every_kind())
-    assert not common._MASKER_KINDS
+    assert common._MASKER_KINDS <= PR4_KINDS
 
 
 def test_use_masker_moves_a_kind_and_only_that_kind(monkeypatch: pytest.MonkeyPatch) -> None:

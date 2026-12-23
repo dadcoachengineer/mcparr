@@ -109,6 +109,8 @@ from mcparr.safety.redact import (
     redact,
     redact_as_before,
     redact_strict_outputs,
+    shows_other,
+    stepped,
     unstepped,
     with_last_step,
     written_forms,
@@ -1155,9 +1157,8 @@ def _same_marks(held: HeldSecrets, line: str, marks: str) -> bool:
     return held.scrub(line, HELD_MARK, note=False) == marks
 
 
-def _mask(line: str, masker: Masker, held: HeldSecrets | None) -> str | None:
-    """:func:`mask` for ``line`` as it is to be read, with ``masker``'s values."""
-    spans = masker.spans(line)
+def _mask_spans(line: str, spans: list[Span], held: HeldSecrets | None) -> str | None:
+    """:func:`_mask` with the values found in ``line``."""
     marks = marked(line, spans, HELD_MARK)
     outputs, weaker = redact_strict_outputs(marks)
     masked = _by_words(line, outputs) if weaker else outputs[0]
@@ -1183,3 +1184,48 @@ def _mask(line: str, masker: Masker, held: HeldSecrets | None) -> str | None:
     if masked is not None and held is not None:
         held.note_values(span.watched for span in spans if span.watched)
     return masked
+
+
+def _alone(text: str) -> tuple[str, _Runs, _Runs]:
+    """The redactor's answer for ``text`` with nothing held, what its last step takes into a
+    secret's marker there, and every secret that the answer hides: what has the marker of one, and
+    a login's password, which the step gives the marker of an email. An address or an email that
+    a pass hides is none: a held value can be a part of it, and the rest shows then as on main
+    (``ops@[REDACTED]``)."""
+    before = redact_strict_outputs(text)[0][0]  # without the step
+    answer = stepped(before)
+    if answer == text or (laid := _laid(text, answer)) is None:
+        return answer, [], []
+    marked_secret = _union((s, e) for s, e, markers in laid if set(markers) == {REDACTED})
+    if answer == before or (passes := _laid(text, before)) is None:
+        return answer, [], marked_secret
+    already = _union((s, e) for s, e, _ in passes)
+    step = _not_in(_union((s, e) for s, e, _ in laid), already)
+    return answer, _not_in(marked_secret, already), _union([*marked_secret, *step])
+
+
+def _mask(line: str, masker: Masker, held: HeldSecrets | None) -> str | None:
+    """:func:`mask` for ``line`` as it is to be read, with ``masker``'s values.
+
+    Where a value is found, no secret shows that the redactor hides with nothing held. The marker of
+    a held value can stand in for what a pass looks for: with ``plex`` held it splits the name of
+    ``X-Plex-Token: a#b``, and takes in the name of ``plex=password=ab&cd``, which the last step
+    looks for before the ``&``. So the line is read with nothing marked as well. What the step
+    takes into a secret's marker there is marked with the values. If the answer, with the step,
+    still shows anything that the one with nothing held doesn't, every secret that one hides is
+    marked. That comes second, as a pass may write a marker that says more
+    (``[REDACTED-EMAIL]``)."""
+    spans = masker.spans(line)
+    if not spans:
+        return _mask_spans(line, spans, held)
+    mapped = strip_invisible_map(line)
+    text, places = mapped if mapped is not None else (line, range(len(line)))
+    alone, ends, hidden = _alone(text)
+
+    def of(runs: _Runs) -> list[Span]:
+        return [Span(places[s], places[e - 1] + 1, Category.CREDENTIAL) for s, e in runs if s < e]
+
+    masked = _mask_spans(line, [*spans, *of(ends)], held)
+    if masked is None or not hidden or not shows_other(stepped(masked), alone):
+        return masked
+    return _mask_spans(line, [*spans, *of(hidden)], held)
