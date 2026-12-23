@@ -9,6 +9,7 @@ in each field they must never read.
 from __future__ import annotations
 
 import json
+import time
 from datetime import UTC, datetime
 from typing import Any
 
@@ -1192,7 +1193,24 @@ async def test_a_search_may_hold_an_underscore() -> None:
         ("0xc6.51.100.7.example", "[REDACTED].example"),
         ("192.0.2.0xff", "[REDACTED]"),
         ("app-1-2-3", "app-1-2-3"),
-        ("app-1-2-3-4", "app-1-2-3-4"),
+        ("app-1-2-3-4", "app-[REDACTED]"),
+        ("ec2-192-0-2-5.compute-1.example.com", "ec[REDACTED].compute-1.example.com"),
+        ("my-router-192-0-2-5.sslip.io", "my-router-[REDACTED].sslip.io"),
+        ("IP-192-0-2-6.example.com", "[REDACTED].example.com"),
+        ("static192-0-2-5a.example.com", "static[REDACTED]a.example.com"),
+        ("192_0_2_5.example.com", "[REDACTED].example.com"),
+        ("192-000-002-005.example.com", "[REDACTED].example.com"),
+        ("7-192-0-2-5-9.example.com", "[REDACTED].example.com"),
+        ("300-192-0-2-5-300.example.com", "300-[REDACTED]-300.example.com"),
+        ("x-2001-db8--1.sslip.io", "x-[REDACTED].sslip.io"),
+        ("host2001-db8--5.example.com", "host[REDACTED].example.com"),
+        ("nas-2001-db8-0-0-0-0-0-5.example.com", "nas-[REDACTED].example.com"),
+        ("64-ff9b--192-0-2-5.example.com", "[REDACTED].example.com"),
+        ("app-c0000205.nip.io", "app-[REDACTED].nip.io"),
+        ("app-c0000205.example.com", "app-c0000205.example.com"),
+        ("logs-2026-12-22-10-30-45", "logs-2026-12-22-10-30-45"),
+        ("logs-2026-12-22-192-0-2-5", "logs-2026-12-22-[REDACTED]"),
+        ("aa-bb-cc-dd-ee-ff.example.com", "aa-bb-cc-dd-ee-ff.example.com"),
         ("2026-12-22", "2026-12-22"),
         ("2026-12-22-10", "2026-12-22-10"),
         ("256-0-2-5.example.com", "256-0-2-5.example.com"),
@@ -1211,6 +1229,13 @@ async def test_an_address_written_with_dashes_or_0x_is_masked_in_a_name_and_an_u
     [row] = output.model_dump(mode="json")["hosts"]
     assert row["domain_names"] == [fenced("proxy_host.domain", shown)]
     assert row["forward_host"] == fenced("proxy_host.forward_host", shown)
+    # A domain name alone: its address is declared from the name itself, not from the upstream.
+    rows = [host(1, [name], forward_host="app")]
+    output, _ = await call(
+        NPM, "npm_proxy_hosts", answers(**{HOSTS: rows}), credentials=CREDENTIALS
+    )
+    [row] = output.model_dump(mode="json")["hosts"]
+    assert row["domain_names"] == [fenced("proxy_host.domain", shown)]
     certs = [{"id": 1, "nice_name": name, "domain_names": [name], "expires_on": ENDS}]
     output, _ = await call(
         NPM, "npm_certificates", answers(**{CERTS: certs}), credentials=CREDENTIALS
@@ -1218,6 +1243,45 @@ async def test_an_address_written_with_dashes_or_0x_is_masked_in_a_name_and_an_u
     [cert] = output.model_dump(mode="json")["certificates"]
     assert cert["domain_names"] == [fenced("certificate.domain", shown)]
     assert cert["nice_name"] == fenced("certificate.nice_name", shown)
+
+
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [
+        ("Home 192-0-2-5", "Home [REDACTED]"),
+        ("Home (ip-192-0-2-5), old", "Home ([REDACTED]), old"),
+        ("NAS_192-0-2-5", "NAS_[REDACTED]"),
+        ("Tunnel 2001-db8--5", "Tunnel [REDACTED]"),
+        ("Renewed 2026-12-22 for app-1-2-3", "Renewed 2026-12-22 for app-1-2-3"),
+        ("Home 192-0\u200b-2-5", "Home [REDACTED]"),
+        ("Cafe " + "-" * 40 + " Zone", "Cafe " + "-" * 40 + " Zone"),
+    ],
+)
+async def test_a_dashed_address_in_a_name_of_several_words_is_hidden(name: str, shown: str) -> None:
+    certs = [{"id": 1, "nice_name": name, "domain_names": [], "expires_on": ENDS}]
+    output, _ = await call(
+        NPM, "npm_certificates", answers(**{CERTS: certs}), credentials=CREDENTIALS
+    )
+    [cert] = output.model_dump(mode="json")["certificates"]
+    assert cert["nice_name"] == fenced("certificate.nice_name", shown)
+    lists = [{"id": 1, "name": name, "items": [], "clients": []}]
+    output, _ = await call(
+        NPM, "npm_access_lists", answers(**{LISTS: lists}), credentials=CREDENTIALS
+    )
+    [entry] = output.model_dump(mode="json")["access_lists"]
+    assert entry["name"] == fenced("access_list.name", shown)
+
+
+@pytest.mark.timing
+@pytest.mark.parametrize("unit", ["-", "1-", "1--", "a-", "a--", "_1", "1", "g1-", "192-0-2-5 "])
+def test_a_long_name_costs_time_in_proportion_to_its_length(unit: str) -> None:
+    def cost(length: int) -> float:
+        name = (unit * length)[:length] + "g"
+        start = time.perf_counter()
+        npm.address_forms(name)
+        return time.perf_counter() - start
+
+    assert cost(100_000) < 1.0
 
 
 def test_the_dashed_forms_are_declared_as_addresses_for_the_setting() -> None:
