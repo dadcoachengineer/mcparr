@@ -30,8 +30,7 @@ heading to the next, as the notes of that version's GitHub Release.
   ([#380](https://github.com/dadcoachengineer/mcparr/issues/380)).
 - **Errors, labels and Activity use the shared masker:** the error a tool returns, the tool,
   instance and client names Activity records, and a call's arguments in Activity are masked by the
-  shared masker. An error keeps its line breaks, and a cut to 64 or 2,000 characters no longer
-  splits a `[REDACTED]`. A held credential written as an HTML reference (`&#45;`) or in another
+  shared masker. A cut to 64 or 2,000 characters no longer splits a `[REDACTED]`. A held credential written as an HTML reference (`&#45;`) or in another
   case, which showed before, is masked. The errors of Tdarr, Docker and autobrr stay as they were
   until those services move, but for the place named in an invalid-arguments message, which no
   longer shows the front of a held value. An error that is hidden whole keeps the tool's name
@@ -61,20 +60,20 @@ heading to the next, as the notes of that version's GitHub Release.
   A value held only as a user name is matched as before. A cut to length no longer leaves half a
   marker. The titles `seerr_requests` takes from Sonarr and Radarr are masked under their names
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
-- **A held word beside a secret no longer shows the secret's end:** with `plex` held as a
-  password, `plex=password=ab&cd` gave `[REDACTED]=[REDACTED]&cd`, as the marker had hidden the
-  name that the last step looks for. The shared masker looks for the end of such a secret before
-  it hides anything, and hides it with the held values
+- **A held word beside a secret no longer shows a part of the secret:** with `plex` held as a
+  password, `plex=password=ab&cd` gave `[REDACTED]=[REDACTED]&cd`, and `X-Plex-Token: a#b` showed
+  `#b`, as the marker for `plex` had hidden or split the secret's name. The shared masker reads
+  the text with nothing hidden as well, and hides every secret that it finds there
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **Sonarr, Radarr, Prowlarr, Bazarr and Recyclarr use the shared masker:** the text they return
-  (release names, queue, health and subtitle messages, indexer and instance names, log records)
-  is masked as before, with two more things hidden: a held key written as a percent escape, a
-  JSON escape or an HTML reference, and a held password of 4 to 7 characters inside a longer word
-  or in another case. A header written with no space after its colon (`X-Plex-Token:abc`) isn't
-  given one any more where a held password is a word of its name. A cut to length no longer
-  leaves half a marker. The titles that `seerr_requests` takes from Sonarr and Radarr change in
-  the same way. In 1,156 lines of realistic text, nothing held changed 6 lines (the cut), and
-  with keys held 82
+  (release names, queue, health and subtitle messages, indexer and instance names, log records) is
+  masked as before, with two more things hidden: a held key written as a percent escape, a JSON
+  escape or an HTML reference, and a held value in another case, or, at 4 to 7 characters, inside
+  a longer word. A header written with no space after its colon (`X-Plex-Token:abc`) isn't given
+  one any more where a held password is a word of its name. A cut to length no longer leaves half
+  a marker. The titles that `seerr_requests` takes from Sonarr and Radarr change in the same way.
+  In 1,156 cases made of 220 realistic texts, nothing held changed 6 (the cut), and with keys held
+  82
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **Nginx Proxy Manager, read-only:** four tools, `npm_status`, `npm_proxy_hosts` (with a search
   by domain name), `npm_certificates` (soonest to expire first, with days left) and
