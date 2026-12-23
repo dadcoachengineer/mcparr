@@ -57,7 +57,7 @@ from mcparr.credentials import (
     CredentialError,
     CredentialFile,
     fits,
-    in_data_dir,
+    is_own_file,
     resolve_reference,
     source_identity,
     with_retired,
@@ -663,14 +663,14 @@ def plan_save(
 
 def check_references(ws: Workspace, change: Change) -> None:
     """Resolve an enabled instance's references, or the next reload would fail. A disabled
-    instance's need not resolve, but none may name a file in MCParr's own data directory."""
+    instance's need not resolve, but none may name one of MCParr's own files."""
     if change.instance is None:
         return
     if change.instance.enabled:
         _resolve(change.instance, change.stored, ws)
         return
     for source in change.instance.credential.values():
-        if isinstance(source, FileReference) and in_data_dir(source.file, ws.data_dir):
+        if isinstance(source, FileReference) and is_own_file(source.file, ws.data_dir):
             raise InstanceError(400, OWN_DATA_REFUSAL)
 
 

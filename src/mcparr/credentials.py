@@ -500,31 +500,56 @@ def _yaml_value(text: str, key: str) -> object:
 
 
 OWN_DATA_REFUSAL: Final = (
-    "a credential file cannot be read from MCParr's own data directory "
-    "(credentials.json, the database and config.yaml are kept there)"
+    "a credential file cannot be one of MCParr's own files (credentials.json, mcparr.db, "
+    "config.yaml and the others it writes in its data directory)"
+)
+# What MCParr itself writes in its data directory: the credential file, the database with its
+# SQLite side files, config.yaml with its backup, and the setup token; and the temporary files
+# the writers make (``tempfile.mkstemp``: the prefix and eight characters) before they move
+# one into place. Any other file there, a key file kept by the operator, is read as anywhere.
+_OWN_NAMES: Final = frozenset(
+    {
+        CREDENTIAL_FILE,
+        DATA_MARKER,
+        f"{DATA_MARKER}-wal",
+        f"{DATA_MARKER}-shm",
+        f"{DATA_MARKER}-journal",
+        "config.yaml",
+        "config.yaml.bak",
+        "setup-token",
+    }
+)
+_OWN_TEMP: Final = re.compile(
+    r"\.(?:credentials|config\.yaml|config\.yaml\.bak|setup-token)\.[A-Za-z0-9_]{8}"
 )
 
 
 class OwnDataError(CredentialError):
-    """A file source names something inside MCParr's own data directory."""
+    """A file source names one of MCParr's own files."""
 
 
-def in_data_dir(path: Path, data_dir: Path) -> bool:
-    """Whether ``path``, with links and ``..`` resolved, is the data directory or inside it."""
+def _own_name(name: str) -> bool:
+    return name in _OWN_NAMES or _OWN_TEMP.fullmatch(name) is not None
+
+
+def is_own_file(path: Path, data_dir: Path) -> bool:
+    """Whether ``path``, with links and ``..`` resolved, names one of MCParr's own files."""
     try:
         resolved = Path(os.path.realpath(path))
         root = Path(os.path.realpath(data_dir))
     except (OSError, ValueError):
         return True  # cannot tell: refuse
-    return resolved == root or root in resolved.parents
+    return resolved.parent == root and _own_name(resolved.name)
 
 
 def _own_file_ids(data_dir: Path) -> set[tuple[int, int]]:
-    """The (device, inode) of each file in the data directory, so a hard link to one is found."""
+    """The (device, inode) of each of MCParr's own files, so a hard link to one is found."""
     ids: set[tuple[int, int]] = set()
     try:
         with os.scandir(data_dir) as entries:
             for entry in entries:
+                if not _own_name(entry.name):
+                    continue
                 try:
                     info = entry.stat(follow_symlinks=False)
                 except OSError:
@@ -538,11 +563,11 @@ def _own_file_ids(data_dir: Path) -> set[tuple[int, int]]:
 def _read_reference(path: Path, data_dir: Path) -> str:
     """A referenced file's text: a regular file of at most 64 KiB, so a FIFO cannot hang startup.
 
-    A file in MCParr's own data directory is refused: by its path, links and ``..`` resolved, and
-    by the opened file's identity, so a hard link, or a link swapped in after the first check,
-    does not get past it either.
+    One of MCParr's own files is refused: by its path, links and ``..`` resolved, and by the
+    opened file's identity, so a hard link, or a link swapped in after the first check, does not
+    get past it either.
     """
-    if in_data_dir(path, data_dir):
+    if is_own_file(path, data_dir):
         raise OwnDataError(OWN_DATA_REFUSAL)
     own = _own_file_ids(data_dir)
 
@@ -579,7 +604,7 @@ def resolve_reference(
 ) -> str:
     """The credential value a source names; a :class:`CredentialError` names only the source.
 
-    A file source may not read MCParr's own data directory, ``data_dir`` (:func:`_read_reference`).
+    A file source may not read one of MCParr's own files in ``data_dir`` (:func:`_read_reference`).
     """
     where = f"instance {instance!r}, credential {part!r}"
     if isinstance(source, StoredCredential):

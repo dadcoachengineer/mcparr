@@ -40,7 +40,6 @@ from mcparr.credentials import (
     MAX_RETIRED_PER_INSTANCE,
     CredentialError,
     CredentialFile,
-    OwnDataError,
     open_credential_file,
     resolve_reference,
     source_identity,
@@ -404,8 +403,7 @@ def _resolve_if_possible(
     data_dir: Path,
 ) -> list[str]:
     """A disabled instance's value, to hold; nothing if it does not resolve, which a disabled
-    instance may do without stopping startup. A file source in MCParr's own data directory is
-    refused for a disabled instance too."""
+    instance may do without stopping startup."""
     try:
         return [
             resolve_reference(
@@ -417,8 +415,6 @@ def _resolve_if_possible(
                 data_dir=data_dir,
             )
         ]
-    except OwnDataError:
-        raise
     except CredentialError:
         return []
 

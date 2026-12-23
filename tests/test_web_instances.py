@@ -1498,7 +1498,7 @@ async def test_a_test_refused_as_over_the_limit_frees_its_slot(site: Site) -> No
     assert site.state.test_slots.take()
 
 
-# --- a file source may not read MCParr's own data directory ---------------------------------------
+# --- a file source may not read MCParr's own files ---------------------------------------
 
 
 def _own_file_instance(path: Path, **extra: Any) -> dict[str, Any]:
@@ -1507,7 +1507,7 @@ def _own_file_instance(path: Path, **extra: Any) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("enabled", [True, False])
-async def test_save_and_test_refuse_a_file_source_in_the_data_directory(
+async def test_save_and_test_refuse_a_file_source_naming_an_own_file(
     site: Site, tmp_path: Path, enabled: bool
 ) -> None:
     link = tmp_path / "elsewhere"
@@ -1524,17 +1524,17 @@ async def test_save_and_test_refuse_a_file_source_in_the_data_directory(
             saved = await create(c, instance)
             tested = await c.post("/api/v1/instances/test", json={"instance": instance})
         assert saved.status_code == 400
-        assert "own data directory" in saved.json()["error"]
+        assert "MCParr's own files" in saved.json()["error"]
         assert tested.status_code == 400
-        assert "own data directory" in tested.json()["error"]
+        assert "MCParr's own files" in tested.json()["error"]
     assert site.net.requests == []
     assert not (site.data_dir / CONFIG_FILE).exists()
 
 
-async def test_save_accepts_a_file_source_beside_the_data_directory(
-    site: Site, tmp_path_factory: pytest.TempPathFactory
+async def test_save_accepts_a_key_file_kept_in_the_data_directory(
+    site: Site,
 ) -> None:
-    key = tmp_path_factory.mktemp("outside") / "key"
+    key = site.data_dir / "arr.key"
     key.write_text(SECRET, encoding="utf-8")
     async with site.client() as c:
         assert (await create(c, _own_file_instance(key))).status_code == 201

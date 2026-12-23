@@ -56,9 +56,10 @@ The Instances page edits `config.yaml` and the credential file for you.
   point a stored credential at another server. They can also name an environment variable or a file
   as a credential's source and send its value to an address of their choice, by Test or by saving an
   instance, make a new MCP token, add a log destination, and change the allowlists, the trusted
-  proxies and the address the server listens on. A file source may not read MCParr's own data
-  directory (`credentials.json`, the database, `config.yaml`): the form and a hand-edited
-  `config.yaml` are both refused, with a sentence that says so. A session ends after a day idle or
+  proxies and the address the server listens on. A file source may not read one of MCParr's own
+  files (`credentials.json`, the database, `config.yaml`, the setup token and their backups and
+  temporary files): the form and a hand-edited `config.yaml` are both refused, with a sentence that
+  says so. A key file you keep in the data directory is still read. A session ends after a day idle or
   seven days, and signing out ends it. Serve the page over HTTPS, and keep MCParr behind a login you
   trust: the Origin and CSRF checks and the limits on sign-in attempts do the rest.
 - **A rejected login is not sent again** (qBittorrent bans an address after repeated failed
