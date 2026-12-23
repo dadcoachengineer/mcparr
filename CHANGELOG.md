@@ -22,11 +22,11 @@ heading to the next, as the notes of that version's GitHub Release.
   - A `[REDACTED]` inside a password's word counts as one character, so the rest of it goes too. A
     login with `%2540` is also masked where autobrr's error text made its host a marker.
   ([#366](https://github.com/dadcoachengineer/mcparr/issues/366)).
-- **The end of a key after an IPv6 login is masked:** `user@2001:db8::15%40` and a key of 38 or 40
-  characters (also with `%3A`) showed the last 8 to 10 characters, because the login read the key
-  as an interface zone up to its 32-character limit. Now the zone takes in the rest of the word,
-  unless an address, a port, another login or a parameter follows it. A real zone
-  (`2001:db8::1%eth0`) is as before
+- **The end of a key after an IPv6 login is masked:** `user@2001:db8::15%40` and a key (also with
+  `%3A`) showed the end of the key, because the login read it as an interface zone up to its
+  32-character limit, or to the first `/` or `+` of a Base64 key. Now the login takes in the whole
+  key. Where a port, a `=`, a bracket, an address or another login follows the key with no space,
+  the text is as before. A real zone (`2001:db8::1%eth0`) is as before, too
   ([#380](https://github.com/dadcoachengineer/mcparr/issues/380)).
 - **Errors, labels and Activity use the shared masker:** the error a tool returns, the tool,
   instance and client names Activity records, and a call's arguments in Activity are masked by the

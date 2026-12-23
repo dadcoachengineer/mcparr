@@ -474,12 +474,21 @@ _EMAIL_V6: Final = re.compile(
 # that are tried, and the work for each place, are bounded.
 _V6_RUN: Final = re.compile(r"[0-9A-Fa-f:.]{1,46}")
 _V6_ZONE: Final = re.compile(_V6_ZONE_TEXT)
-# A zone is 32 characters at most, as an interface name is not longer. A key that ``%40`` or ``%3A``
-# joined to an address (``user@2001:db8::15%40`` and 40 hex digits) was read as such a zone up to
-# that limit, and what was left of it showed (#380). A word after the ``%`` that is longer than the
-# limit is no name: the zone takes in all of it, to a character that an address, another login or a
-# parameter goes on with (that is not the end of a key, and the later passes read it as they did).
-# A shorter word is a zone as before, which ends at its last letter or digit.
+# ``%40`` and ``%3A`` are an ``@`` and a ``:``, and begin no interface's name. A key that one of
+# them joined to an address (``user@2001:db8::15%40`` and 40 hex digits) was read as a zone up to
+# the zone's limit, or to the first ``/`` or ``+`` in it, and what was left of it showed (#380).
+# So a word after one of them, of as many characters as the token pass reads as a key on and of
+# those a key is written in, Base64's too, goes with the login, where the word ends there. Where
+# another login, an address, a port or a value goes on from it, the text is read as before: to
+# take in the start of what follows could show the rest of that.
+_V6_JOINED: Final = re.compile(
+    r"%(?:40|3[Aa])[0-9A-Za-z._~/+-]{19,}[0-9A-Za-z_~/+-]={0,2}(?=\.?(?:[\s&\"'`<>,;)]|\Z))"
+)
+# A zone is 32 characters at most, as an interface name is not longer. Another word after the ``%``
+# that is longer than the limit is no name either: the zone takes in all of it, to a character that
+# an address, another login or a parameter goes on with (that is not the end of a key, and the
+# later passes read it as they did). A shorter word is a zone as before, which ends at its last
+# letter or digit.
 _V6_ZONE_WORD: Final = re.compile(r"[0-9A-Za-z._~-]*[0-9A-Za-z_~-]")
 _V6_ZONE_WORD_STOPS: Final = tuple("@%+:[=")
 _V6_ZONE_LIMIT: Final = 32
@@ -532,8 +541,9 @@ def ipv6_end(text: str, start: int) -> int | None:
     colons and dots, it is the longest prefix that ends at a group's edge, is followed by nothing
     that goes on a name or a number, and that :mod:`ipaddress` reads as an address: a colon or a
     dot that ends a sentence, a port and a service name after it are left out (``2001:db8::1:22``
-    is an address, ``2001:db8::1:65535`` is the address and a port). Bounded: a run of 46
-    characters, and at most 12 ends of it."""
+    is an address, ``2001:db8::1:65535`` is the address and a port). What ``%40`` or ``%3A`` joins
+    to it, if long enough for a key, is taken in. Bounded: a run of 46 characters, and at most 12
+    ends of it."""
     bracket = text.startswith("[", start)
     begin = start + 1 if bracket else start
     run = _V6_RUN.match(text, begin)
@@ -563,8 +573,11 @@ def ipv6_end(text: str, start: int) -> int | None:
             after = word.end() if stop not in _V6_ZONE_WORD_STOPS else after
         if bracket:
             if text.startswith("]", after):
-                return after + 1
+                joined = _V6_JOINED.match(text, after + 1)
+                return joined.end() if joined else after + 1
             continue
+        if joined := _V6_JOINED.match(text, end):
+            return joined.end()
         following = text[end : end + 1]
         if following.isascii() and following.isalnum():
             continue

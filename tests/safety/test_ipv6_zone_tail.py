@@ -13,7 +13,9 @@ character that it shows.
 
 from __future__ import annotations
 
+import base64
 import json
+import random
 import re
 from pathlib import Path
 
@@ -50,6 +52,27 @@ def test_the_rest_of_a_key_is_masked_with_the_login(joint: str, length: int, hos
     value = f"user@{host}{joint}{key}"
     for output in _outputs(value):
         assert output.removeprefix(E) in ("", "%[REDACTED]")
+
+
+@pytest.mark.parametrize("joint", ["%40", "%3A", "%3a"])
+@pytest.mark.parametrize("host", ["2001:db8::15", "[2001:db8::15]"])
+@pytest.mark.parametrize("size", [15, 16, 20, 24, 32, 48, 96])
+def test_a_base64_key_is_masked_to_its_end(joint: str, host: str, size: int) -> None:
+    # Its "/" and "+" ended the zone, and the padding was no part of it.
+    rng = random.Random(size)  # noqa: S311 - made-up keys
+    for _ in range(40):
+        key = base64.b64encode(rng.randbytes(size)).decode()
+        for output in _outputs(f"see user@{host}{joint}{key} now"):
+            shown = output.removeprefix(f"see {E}").removesuffix(" now")
+            assert shown.removeprefix("%[REDACTED]").strip("=") == "", (key, output)
+
+
+def test_the_text_after_a_base64_key_reads() -> None:
+    key = "ab+c/" * 6
+    for tail in (", next", "; next", ". next", "&x=1", '" next', " next", ") next"):
+        assert redact(f"user@2001:db8::15%40{key}x=={tail}") == f"{E}{tail}"
+    # A word that is too short for a key, and an encoded port with a path.
+    assert redact("user@2001:db8::15%3A8080/api/x") == f"{E}/api/x"
 
 
 @pytest.mark.parametrize(
