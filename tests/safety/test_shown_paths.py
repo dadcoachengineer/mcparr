@@ -89,7 +89,7 @@ _SITES = (
 _SHAPES = (
     "/mnt/user/{p}/Film Name (2021)/Film Name (2021).mkv",
     "/mnt/{p}/Anime/Film Name.mkv",
-    "/mnt/user/Film Name/{p}",
+    "/mnt/user/Film Name/{p}.mkv",
     "/mnt/user/Film Name/{p}/",
     "/data/{p}/{p}/Film Name.mkv",
     "/data/tv shows/{p}/x.mkv",
@@ -158,3 +158,9 @@ def test_where_the_answer_cannot_be_laid_over_the_text_a_marker_is_a_word_of_the
     monkeypatch.setattr(shown, "_laid", lambda *_, **__: None)
     held = _answer(f"error reading {path} now", HELD)
     assert held == "error reading [REDACTED] now", held
+
+
+@pytest.mark.parametrize("path", ["/mnt/user/Film Name/plex", "/mnt/user/Film Name/Movies"])
+def test_a_path_that_ends_in_a_held_word_is_one_mask(path: str) -> None:
+    held = _answer(f"Error reading {path} today", HELD)
+    assert held == "Error reading [REDACTED] today", held
