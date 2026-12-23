@@ -470,6 +470,7 @@ def _timed(call: Callable[[HeldSecrets, str], object]) -> float:
     return time.perf_counter() - start
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     ("old", "new"),
     [
@@ -504,6 +505,7 @@ def _timed_with_a_hit(call: Callable[[HeldSecrets, str], object]) -> float:
     return time.perf_counter() - start
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     ("old", "new"),
     [
@@ -527,6 +529,7 @@ def test_1500_calls_whose_text_holds_a_held_value_cost_at_most_6_times_main(
     assert after <= 6 * before, (before, after)
 
 
+@pytest.mark.timing
 def test_a_long_text_is_read_whole_where_it_could_show_a_value_and_cut_where_it_cannot() -> None:
     held = service_corpus.held_for("held")
     text = "word " * 400_000 + service_corpus.KEY
