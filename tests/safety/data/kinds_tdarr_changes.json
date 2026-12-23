@@ -1,0 +1,242 @@
+[
+ {
+  "scenario": "none",
+  "row": 82,
+  "now": [
+   "<<untrusted:tdarr.report.error>>dsn: user:[REDACTED-EMAIL] failed<</>>",
+   "<<untrusted:tdarr.report.error>>dsn: user:[REDACTED-EMAIL] failed<</>>",
+   "<<untrusted:tdarr.report.line>>dsn: user:[REDACTED-EMAIL] failed<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "none",
+  "row": 83,
+  "now": [
+   "<<untrusted:tdarr.report.error>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>",
+   "<<untrusted:tdarr.report.error>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>",
+   "<<untrusted:tdarr.report.line>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "none",
+  "row": 84,
+  "now": [
+   "",
+   "",
+   "<<untrusted:tdarr.report.line>>-e DB=app:[REDACTED-EMAIL]:5432/app<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "none",
+  "row": 85,
+  "now": [
+   "",
+   "",
+   "<<untrusted:tdarr.report.line>>redis connect user:[REDACTED-EMAIL] refused<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "none",
+  "row": 87,
+  "now": [
+   "",
+   "",
+   "<<untrusted:tdarr.report.line>>postgres user:[REDACTED-EMAIL]:5432 refused<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "none",
+  "row": 89,
+  "now": [
+   "<<untrusted:tdarr.report.error>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>",
+   "<<untrusted:tdarr.report.error>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>",
+   "<<untrusted:tdarr.report.line>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "none",
+  "row": 90,
+  "now": [
+   "<<untrusted:tdarr.report.error>>mount error: password=[REDACTED]&amp;user=x rejected<</>>",
+   "<<untrusted:tdarr.report.error>>mount error: password=[REDACTED]&amp;user=x rejected<</>>",
+   "<<untrusted:tdarr.report.line>>mount error: password=[REDACTED]&amp;user=x rejected<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "none",
+  "row": 91,
+  "now": [
+   "",
+   "",
+   "<<untrusted:tdarr.report.line>>form body: username=admin&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "keys",
+  "row": 82,
+  "now": [
+   "<<untrusted:tdarr.report.error>>dsn: user:[REDACTED-EMAIL] failed<</>>",
+   "<<untrusted:tdarr.report.error>>dsn: user:[REDACTED-EMAIL] failed<</>>",
+   "<<untrusted:tdarr.report.line>>dsn: user:[REDACTED-EMAIL] failed<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "keys",
+  "row": 83,
+  "now": [
+   "<<untrusted:tdarr.report.error>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>",
+   "<<untrusted:tdarr.report.error>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>",
+   "<<untrusted:tdarr.report.line>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "keys",
+  "row": 84,
+  "now": [
+   "",
+   "",
+   "<<untrusted:tdarr.report.line>>-e DB=app:[REDACTED-EMAIL]:5432/app<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "keys",
+  "row": 85,
+  "now": [
+   "",
+   "",
+   "<<untrusted:tdarr.report.line>>redis connect user:[REDACTED-EMAIL] refused<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "keys",
+  "row": 87,
+  "now": [
+   "",
+   "",
+   "<<untrusted:tdarr.report.line>>postgres user:[REDACTED-EMAIL]:5432 refused<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "keys",
+  "row": 89,
+  "now": [
+   "<<untrusted:tdarr.report.error>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>",
+   "<<untrusted:tdarr.report.error>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>",
+   "<<untrusted:tdarr.report.line>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "keys",
+  "row": 90,
+  "now": [
+   "<<untrusted:tdarr.report.error>>mount error: password=[REDACTED]&amp;user=x rejected<</>>",
+   "<<untrusted:tdarr.report.error>>mount error: password=[REDACTED]&amp;user=x rejected<</>>",
+   "<<untrusted:tdarr.report.line>>mount error: password=[REDACTED]&amp;user=x rejected<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "keys",
+  "row": 91,
+  "now": [
+   "",
+   "",
+   "<<untrusted:tdarr.report.line>>form body: username=admin&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "short",
+  "row": 82,
+  "now": [
+   "<<untrusted:tdarr.report.error>>dsn: user:[REDACTED-EMAIL] failed<</>>",
+   "<<untrusted:tdarr.report.error>>dsn: user:[REDACTED-EMAIL] failed<</>>",
+   "<<untrusted:tdarr.report.line>>dsn: user:[REDACTED-EMAIL] failed<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "short",
+  "row": 83,
+  "now": [
+   "<<untrusted:tdarr.report.error>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>",
+   "<<untrusted:tdarr.report.error>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>",
+   "<<untrusted:tdarr.report.line>>connecting to app:[REDACTED-EMAIL]:5432 failed<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "short",
+  "row": 84,
+  "now": [
+   "",
+   "",
+   "<<untrusted:tdarr.report.line>>-e DB=app:[REDACTED-EMAIL]:5432/app<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "short",
+  "row": 85,
+  "now": [
+   "",
+   "",
+   "<<untrusted:tdarr.report.line>>redis connect user:[REDACTED-EMAIL] refused<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "short",
+  "row": 87,
+  "now": [
+   "",
+   "",
+   "<<untrusted:tdarr.report.line>>postgres user:[REDACTED-EMAIL]:5432 refused<</>>"
+  ],
+  "why": "#357"
+ },
+ {
+  "scenario": "short",
+  "row": 89,
+  "now": [
+   "<<untrusted:tdarr.report.error>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>",
+   "<<untrusted:tdarr.report.error>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>",
+   "<<untrusted:tdarr.report.line>>login failed: user=jdoe&amp;password=[REDACTED]&amp;remember=1<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "short",
+  "row": 90,
+  "now": [
+   "<<untrusted:tdarr.report.error>>mount error: password=[REDACTED]&amp;user=x rejected<</>>",
+   "<<untrusted:tdarr.report.error>>mount error: password=[REDACTED]&amp;user=x rejected<</>>",
+   "<<untrusted:tdarr.report.line>>mount error: password=[REDACTED]&amp;user=x rejected<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "short",
+  "row": 91,
+  "now": [
+   "",
+   "",
+   "<<untrusted:tdarr.report.line>>form body: username=[REDACTED]&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
+  ],
+  "why": "#364"
+ }
+]
