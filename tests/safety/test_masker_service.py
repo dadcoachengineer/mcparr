@@ -22,6 +22,7 @@ import re
 import subprocess
 import sys
 import time
+import unicodedata
 import urllib.parse
 from collections import Counter
 from collections.abc import Callable
@@ -36,7 +37,6 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from mcparr import service
 from mcparr.kinds import KINDS
 from mcparr.safety import masker
-from mcparr.safety.fence import _cut, clean_text
 from mcparr.safety.masker import MARKERS
 from mcparr.safety.redact import REDACTED, HeldSecrets, holding, shows_other
 from safety.test_masker import SEEDS, encoded
@@ -631,35 +631,14 @@ def test_no_validation_error_shows_the_front_of_a_held_value_cut_from_a_key(kind
     assert "wfake" in main
 
 
-def _label_of_the_whole_text(held: HeldSecrets, text: str) -> str:
-    """What a label is when the whole text is masked, however long."""
-    with holding(held):
-        cleaned = clean_text(service._for_record(text, lines=False))
-    return cleaned[: _cut(cleaned, service.MAX_LABEL_LENGTH, MARKERS)].strip()
-
-
-def test_a_long_name_is_read_from_the_front_and_a_label_is_what_the_whole_text_gives() -> None:
-    held = service_corpus.held_for("held")
-    key = service_corpus.KEY
-    texts = [
-        "n" * 5_000_000,
-        key * 3 + "tail" * 5_000,
-        "\u200b" * 6_000 + "name " + key + " end",
-        "x" * (service._LABEL_READ - 5) + key + " end" * 3_000,
-        "x" * (service._LABEL_READ - 1) + "plex" + " end" * 3_000,
-        *(f"{key} " * 80 + "y" * pad + key for pad in range(0, 5_000, 777)),
-    ]
-    for text in texts:
-        assert service._held_label(held, text) == _label_of_the_whole_text(held, text), text[:30]
-    start = time.perf_counter()
-    for _ in range(3):
-        service._held_label(held, "n" * 4_000_000)
-    assert (time.perf_counter() - start) / 3 < 0.1
-
-
-def test_the_front_of_a_held_value_at_the_end_of_what_a_label_reads_never_shows() -> None:
-    held = service_corpus.held_for("held")
-    key = service_corpus.KEY
-    for offset in range(service._LABEL_READ - len(key) - 2, service._LABEL_READ + 2):
-        label = service._held_label(held, "\u200b" * offset + key + " tail")
-        assert "fake" not in label
+def test_a_held_value_in_nfd_references_after_invisible_characters_shows_nothing_of_itself() -> (
+    None
+):
+    held = HeldSecrets(["caf\u00e9-pass-0001"])
+    nfd = unicodedata.normalize("NFD", "caf\u00e9-pass-0001")
+    references = "".join(f"&#{ord(c)};" for c in nfd)
+    for padding in (0, 55, 61, 63, 64, 70):
+        text = "\u200b" * 10_000 + "x" * padding + references + " tail"
+        label = service._held_label(held, text)
+        assert "pass" not in label, (padding, label)
+        assert "&#" not in label, (padding, label)

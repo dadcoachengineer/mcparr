@@ -428,33 +428,15 @@ def _for_assistant(text: str, *, lines: bool = False, max_length: int | None = N
     return _masked(text, lines=lines, max_length=max_length)
 
 
-# What a label reads of a long name at first, and how much more than the label's own length it
-# must have shown before it stops: the first characters of the masked text are those of the
-# masked prefix, except at its end, where a held value the prefix cuts is left unmasked. That
-# tail is no longer than the longest form of a held value, and a shape the prefix cuts is masked
-# as far as it goes. Read whole if the prefix is not enough.
-_LABEL_READ: Final = 4096
-_LABEL_MARGIN: Final = 1024
-
-
 def _label(value: object, mask: Callable[..., str] | None = None) -> str:
     """A short, clean, masked single-line label from client-supplied text: the text masked as
     the client wrote it, with the values the call holds (``mask`` is :func:`_for_record` for a
     record and :func:`_for_assistant` in an error), then cleaned as the fence cleans, and cut to
-    :data:`MAX_LABEL_LENGTH` never through a marker. A long text is read from the front, as far
-    as that shows the label with the margin above and the longest held form after it."""
+    :data:`MAX_LABEL_LENGTH` never through a marker. The whole text is read, as everywhere else:
+    a long name costs the client that sent it, in proportion to its length."""
     if not isinstance(value, str) or not value:
         return ""
-    masked = mask or _for_record
-    held = current_held()
-    wanted = MAX_LABEL_LENGTH + _LABEL_MARGIN + (held.longest if held is not None else 0)
-    size = _LABEL_READ
-    while True:
-        part = value[:size]
-        cleaned = clean_text(masked(part, lines=False))
-        if len(part) == len(value) or len(cleaned) >= wanted:
-            break
-        size *= 8
+    cleaned = clean_text((mask or _for_record)(value, lines=False))
     return cleaned[: _cut(cleaned, MAX_LABEL_LENGTH, MARKERS)].strip()
 
 
