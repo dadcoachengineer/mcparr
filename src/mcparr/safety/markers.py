@@ -9,7 +9,8 @@ Activity, the log export).
 Two stages, so that the numbers do not depend on which thread finished first:
 
 1. As each text is masked (:func:`number`), a masked run that stands for one value of one kind is
-   written as a sentinel, ``[REDACTED-IP~<8 hex>]``. The 8 hex are a keyed hash of the value
+   written as a sentinel, ``[REDACTED-IP~<8 hex>]``, or ``[REDACTED-IP^<8 hex>]`` where the marker
+   it had is ``[REDACTED]``. The 8 hex are a keyed hash of the value
    under a key that lives and dies with the process, so a sentinel is the same for one value in
    every call of the process, and a tool that sorts its texts puts them in the same order every
    time. They mean nothing outside a call, which keeps what each stands for.
@@ -17,9 +18,14 @@ Two stages, so that the numbers do not depend on which thread finished first:
    structured content, then the text) and each sentinel the call wrote is given its number, in the
    order its value first stands. A value's number comes from the process's :class:`Table`.
 
-A length limit is applied to the sentinel form, which is longer than any number's marker, so a
-numbered result is never longer than the one the limits were applied to and a cut never splits a
-marker. At most :data:`CALL_CAP` distinct values of a kind are numbered in one call; the rest keep
+A text with a length limit is cut where it is cut without numbers, and a number is written only
+where the text still fits: room is kept for the widest number the call can give
+(:attr:`Call.width`), and a number wider than that, which another call may have taken meanwhile,
+keeps the plain marker. The size limit of a whole result is measured on what the client gets, with
+the numbers the table would give (:class:`Finisher` with ``dry``). If the numbering fails, the call
+answers as it does without numbers (:mod:`mcparr.safety.marker_guard`).
+
+At most :data:`CALL_CAP` distinct values of a kind are numbered in one call; the rest keep
 the marker they had, and the text of the result says so (:data:`CAP_NOTE`). Text from outside
 that is written like a marker is made to read as text (:data:`LOOKALIKE`).
 
@@ -32,6 +38,7 @@ number across many calls without checking the value is still the same one.
 
 from __future__ import annotations
 
+import bisect
 import contextlib
 import contextvars
 import hashlib
@@ -81,13 +88,14 @@ _NUMBER: Final = "[1-9][0-9]*"
 _KINDS: Final = "|".join(KINDS)
 # The one pattern that says what a marker with a number looks like.
 MARKER: Final = re.compile(rf"\[REDACTED-({_KINDS})-({_NUMBER})\]")
-# A marker as the first stage writes it: it never leaves a call.
-SENTINEL: Final = re.compile(rf"\[REDACTED-({_KINDS})~([0-9a-f]{{8}})\]")
-# Both forms, for a cut to length to leave whole.
-MARKER_FORMS: Final = re.compile(MARKER.pattern + "|" + SENTINEL.pattern)
+# A marker as the first stage writes it: it never leaves a call. After the kind, ``~`` where the
+# marker the text has without numbers names the kind (``[REDACTED-IP]``), ``^`` where it is
+# ``[REDACTED]``, so that a sentinel can be written as that marker with nothing else (see
+# :mod:`mcparr.safety.marker_guard`).
+SENTINEL: Final = re.compile(rf"\[REDACTED-({_KINDS})([~^])([0-9a-f]{{8}})\]")
 # Text that is written like either, in any letter case and any digits: outside text is made to
 # read as text where it is (see :meth:`Finisher.rewrite`).
-LOOKALIKE: Final = re.compile(rf"\[REDACTED-(?:{_KINDS})(?:-\d+|~[0-9A-Fa-f]+)\]", re.IGNORECASE)
+LOOKALIKE: Final = re.compile(rf"\[REDACTED-(?:{_KINDS})(?:-\d+|[~^][0-9A-Fa-f]+)\]", re.IGNORECASE)
 
 
 # --- normalizing: what is "the same" value ----------------------------------------------------
@@ -109,6 +117,8 @@ def normalize_ip(raw: str) -> str | None:
     (``010`` is 10 to Python and 8 to a C library), which keeps its written form; an IPv6 address
     with another zone, or with none; digits that are not ASCII; two addresses of the same host
     (v4 and v6) or a host name and its address."""
+    if len(raw) > MAX_KEY:  # no address is this long, and a part of one is not read as a number
+        return None
     text = raw.strip()
     if text.startswith("["):
         text = text[1:]
@@ -139,11 +149,16 @@ def _ipv4_key(address: str) -> str | None:
     parts = address.split(".")
     if len(parts) != 4 or not all(p.isascii() and p.isdigit() for p in parts):
         return None
-    if any(int(p) > 255 for p in parts):
+    # A part is read as a number only once its zeros are off and what is left has three digits at
+    # most: ``int`` of 5,000 digits is an error, and such a part is over 255 anyway.
+    bare = [p.lstrip("0") for p in parts]
+    if any(len(b) > 3 or int(b or "0") > 255 for b in bare):
         return None
-    if any(len(p) > 1 and p[0] == "0" and int(p) >= 8 for p in parts):
+    if any(
+        len(p) > 1 and p[0] == "0" and int(b or "0") >= 8 for p, b in zip(parts, bare, strict=True)
+    ):
         return "lz:" + address
-    return ".".join(str(int(p)) for p in parts)
+    return ".".join(str(int(b or "0")) for b in bare)
 
 
 # What is stored for a number is exactly one value of its kind, never a login or a longer text a
@@ -188,13 +203,15 @@ def normalize_user(raw: str) -> str | None:
 def _decoded(raw: str) -> str:
     """A value the masker found as written, or as a percent-encoded or HTML-escaped form of it."""
     text = raw
-    if "%" in text:
-        try:
+    try:
+        if "%" in text:
             text = unquote(text, errors="strict")
-        except UnicodeDecodeError:
-            return raw
-    if "&" in text:
-        text = html.unescape(text)
+        if "&" in text:
+            # A character reference of more than 4,300 digits is an error (``int`` of it): the
+            # text is then not read as escaped.
+            text = html.unescape(text)
+    except ValueError:  # UnicodeDecodeError is one
+        return raw
     return text
 
 
@@ -291,7 +308,9 @@ class Table:
     def tag(self, kind: str, key: str, plain: str) -> str:
         """The 8 hex of a value's sentinel: the same for the value in every call of the process,
         and for no one who lacks the key a way back to the value."""
-        digest = hmac.new(self._tag_key, f"{kind}\0{plain}\0{key}".encode(), hashlib.sha256)
+        # surrogatepass: a value from a service may hold a lone surrogate, which has no UTF-8 form.
+        data = f"{kind}\0{plain}\0{key}".encode("utf-8", "surrogatepass")
+        digest = hmac.new(self._tag_key, data, hashlib.sha256)
         return digest.hexdigest()[:8]
 
     def number(
@@ -323,9 +342,14 @@ class Table:
             entry.seen_by = tool
             return entry.number
 
-    def given_up_to(self, kind: str) -> int:
-        """The highest number this table has given for ``kind``: a number above it was never
-        given here, one at or below it that is not found has left the table."""
+    def peek(self, kind: str, key: str) -> int | None:
+        """The number ``key`` has now, or None where it has none, changing nothing."""
+        with self._lock:
+            entry = self._entries[kind].get(key)
+            return entry.number if entry is not None else None
+
+    def counter(self, kind: str) -> int:
+        """How many numbers of ``kind`` have been given: the next one is this plus one."""
         with self._lock:
             return self._next[kind]
 
@@ -402,6 +426,11 @@ class Call:
         self._by_token: dict[str, tuple[str, str, str]] = {}
         self._services: dict[tuple[str, str], set[str]] = {}
         self._written: dict[tuple[str, str], str] = {}
+        # The widest number, in digits, that a value of each kind can have at the end of this
+        # call: the counter, and at most CALL_CAP new values. Room is kept for that many digits
+        # in a text with a limit, and a number wider than that (another call took numbers while
+        # this one ran) is not written.
+        self.width = {kind: len(str(table.counter(kind) + CALL_CAP)) for kind in KINDS}
 
     @property
     def wrote(self) -> bool:
@@ -505,18 +534,39 @@ _POOL: Final = {
 }
 
 
+class _Spans:
+    """The spans of one line, found once, and which of them touch a run: a text of 1 MB holds
+    thousands of runs, and each looking through every span cost 1.6 s of 2.1 s (#333)."""
+
+    def __init__(self, spans: Iterable[Span]) -> None:
+        self._spans = sorted(spans)
+        self._starts = [span.start for span in self._spans]
+        # How far the spans up to each one reach: a span that ends before a run starts is skipped.
+        reach = 0
+        self._reach: list[int] = []
+        for span in self._spans:
+            reach = max(reach, span.end)
+            self._reach.append(reach)
+
+    def touching(self, start: int, end: int) -> list[Span]:
+        """The spans that overlap ``start:end``, in order."""
+        low = bisect.bisect_right(self._reach, start)
+        high = bisect.bisect_left(self._starts, end)
+        return [span for span in self._spans[low:high] if span.end > start]
+
+
 def _own_marker_run(
     run: str,
     start: int,
     end: int,
-    spans: list[Span],
+    spans: _Spans,
     known: Mapping[str, frozenset[tuple[str, str]]],
 ) -> tuple[str, str] | None:
     """``(kind, key)`` of a run the masker marked with its own marker, which stands for a
     credential, a user name, a declared address or an email: only where every span there is one
     category that is numbered, and the spans are exactly the run, is it that kind. A credential
     beside a user name, or under it, keeps the marker of a credential."""
-    inside = sorted(s for s in spans if s.start < end and s.end > start)
+    inside = spans.touching(start, end)
     categories = {s.category for s in inside}
     if len(categories) != 1 or not categories <= _POOL.keys():
         return None
@@ -556,9 +606,10 @@ def mark_runs(
     return mark_runs_within(value, masked, declared, service, lines=lines)[0]
 
 
-def _extra(plain: str, kind: str) -> int:
-    """The most characters a number adds to the marker ``plain``: the longest number of a call."""
-    return len(f"[REDACTED-{kind}-{CALL_CAP}]") - len(plain)
+def _extra(plain: str, kind: str, width: int) -> int:
+    """The most characters a number adds to the marker ``plain``: the widest number the call can
+    give a value of ``kind`` (``width`` digits, see :attr:`Call.width`)."""
+    return len(f"[REDACTED-{kind}-{'9' * width}]") - len(plain)
 
 
 def mark_runs_within(
@@ -587,7 +638,7 @@ def mark_runs_within(
         return masked, end_at
     marks = list(_MARKER.finditer(masked))
     held = current_held()
-    spans: list[Span] | None = None
+    spans: _Spans | None = None
     known: Mapping[str, frozenset[tuple[str, str]]] | None = None
     sure_runs = set(sure)
     planned: list[tuple[str, str | None]] = []
@@ -605,12 +656,12 @@ def mark_runs_within(
                 kind_key = ("EMAIL", key) if key is not None else None
             elif found[0] == REDACTED and declared is not None:
                 if spans is None or known is None:
-                    spans = declared.masker(frozenset(), held).spans(line)
+                    spans = _Spans(declared.masker(frozenset(), held).spans(line))
                     known = _known(declared, held)
                 kind_key = _own_marker_run(line[start:end], start, end, spans, known)
         if kind_key is not None and room is not None:
             shown = position < len(marks) and marks[position].start() < end_at
-            extra = _extra(found[0], kind_key[0])
+            extra = _extra(found[0], kind_key[0], call.width[kind_key[0]])
             if not shown or extra > room:
                 kind_key = None
             else:
@@ -620,12 +671,9 @@ def mark_runs_within(
         else:
             kind, key = kind_key
             written = written_form(kind, key, line[start:end])
-            planned.append(
-                (
-                    found[0],
-                    f"[REDACTED-{kind}~{call.token(kind, key, found[0], service, written)}]",
-                )
-            )
+            token = call.token(kind, key, found[0], service, written)
+            joint = "~" if found[0] == f"[REDACTED-{kind}]" else "^"
+            planned.append((found[0], f"[REDACTED-{kind}{joint}{token}]"))
         position += len(found)
     if len(planned) != len(marks) or any(
         m.group(0) != p for m, (p, _) in zip(marks, planned, strict=True)
@@ -665,7 +713,7 @@ def _read_as_text(text: str, genuine: Callable[[str], str | None]) -> str:
         sentinel = SENTINEL.fullmatch(match.group(0))
         replacement = None
         if sentinel is not None and end - start == len(match.group(0)):
-            replacement = genuine(sentinel.group(2))
+            replacement = genuine(sentinel.group(3))
         if replacement is None:
             replacement = "(" + text[start + 1 : end - 1] + ")"
         out += (text[done:start], replacement)
@@ -681,9 +729,13 @@ class Finisher:
     Give it the result's strings in a fixed order, the structured content first. The result is
     the same however the call's texts were masked: the order is the result's own."""
 
-    def __init__(self, call: Call, *, cap: int = CALL_CAP) -> None:
+    def __init__(self, call: Call, *, cap: int = CALL_CAP, dry: bool = False) -> None:
         self._call = call
         self._cap = cap
+        # A dry finisher gives the numbers the table would give now, and changes nothing: it is
+        # for the size of a result as the client will get it.
+        self._dry = dry
+        self._fresh = dict.fromkeys(KINDS, 0)
         self._given: dict[tuple[str, str], int | None] = {}
         self._count = dict.fromkeys(KINDS, 0)
         # Whether a value past the cap kept its plain marker: the result then says so.
@@ -700,20 +752,28 @@ class Finisher:
                 self.capped = True
             else:
                 self._count[kind] += 1
-                self._given[(kind, key)] = self._call.table.number(
-                    kind,
-                    key,
-                    self._call.services(kind, key),
-                    self._call.tool,
-                    self._call.written(kind, key),
-                )
+                self._given[(kind, key)] = self._number(kind, key)
         number = self._given[(kind, key)]
-        if number is None:
+        # Room was kept for ``width`` digits in a text with a limit: a wider number is not written.
+        if number is None or len(str(number)) > self._call.width[kind]:
             return plain
-        marker = f"[REDACTED-{kind}-{number}]"
-        # The sentinel is longer, so a numbered result is never longer than the one that was
-        # measured. A number too large to keep that true keeps the plain marker.
-        return marker if len(marker) <= len(f"[REDACTED-{kind}~{'0' * 8}]") else plain
+        return f"[REDACTED-{kind}-{number}]"
+
+    def _number(self, kind: str, key: str) -> int:
+        table = self._call.table
+        if not self._dry:
+            return table.number(
+                kind,
+                key,
+                self._call.services(kind, key),
+                self._call.tool,
+                self._call.written(kind, key),
+            )
+        found = table.peek(kind, key)
+        if found is not None:
+            return found
+        self._fresh[kind] += 1
+        return table.counter(kind) + self._fresh[kind]
 
     def rewrite(self, text: str) -> str:
         """``text`` with each sentinel the call wrote as its number, and each other run that is
@@ -738,7 +798,7 @@ def demote(call: Call, text: str) -> str:
     cannot be used (a failure, a result cleaned of a held value)."""
 
     def plain(match: re.Match[str]) -> str:
-        found = call.value_of(match.group(2))
+        found = call.value_of(match.group(3))
         return found[2] if found is not None else REDACTED
 
     return SENTINEL.sub(plain, text)
@@ -746,41 +806,11 @@ def demote(call: Call, text: str) -> str:
 
 def demote_tree(call: Call, value: Any) -> Any:
     if isinstance(value, str):
-        return demote(call, value) if "~" in value else value
+        return demote(call, value) if ("~" in value or "^" in value) else value
     if isinstance(value, list):
         return [demote_tree(call, item) for item in value]
     if isinstance(value, dict):
         return {demote_tree(call, k): demote_tree(call, v) for k, v in value.items()}
-    return value
-
-
-def plain_result(call: Call, result: Any) -> Any:
-    """``result``, a tool's result, as it is without numbers: each sentinel the call wrote as the
-    marker it had, and outside text that is written like a marker made to read as text. For a
-    failure of the numbering."""
-    structured = result.structured_content
-    if structured is not None:
-        structured = _plain_tree(call, structured)
-    content = [
-        block.model_copy(update={"text": _plain_text(call, block.text)})
-        if hasattr(block, "text")
-        else block
-        for block in result.content
-    ]
-    return result.model_copy(update={"content": content, "structured_content": structured})
-
-
-def _plain_text(call: Call, text: str) -> str:
-    return _read_as_text(demote(call, text), lambda _: None)
-
-
-def _plain_tree(call: Call, value: Any) -> Any:
-    if isinstance(value, str):
-        return _plain_text(call, value)
-    if isinstance(value, list):
-        return [_plain_tree(call, item) for item in value]
-    if isinstance(value, dict):
-        return {_plain_text(call, k): _plain_tree(call, v) for k, v in value.items()}
     return value
 
 

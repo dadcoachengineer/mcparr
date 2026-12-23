@@ -846,7 +846,7 @@ def test_the_table_forgets_one_number_and_no_other() -> None:
     assert table.find("IP", two) is not None
     # forgotten for good: the value comes back under a number of its own
     assert table.number("IP", "192.0.2.1") == 3
-    assert table.given_up_to("IP") == 3
+    assert table.counter("IP") == 3
 
 
 @pytest.mark.parametrize(

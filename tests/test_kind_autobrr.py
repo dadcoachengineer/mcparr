@@ -11,7 +11,8 @@ import httpx
 import pytest
 from autobrr_before import error_as_before, unfenced
 from kind_harness import FAKE_KEY, call, dumped, tool
-from masking_autobrr import read_errors, traced
+from masking_autobrr import read_errors
+from masking_timing import traced
 from pydantic import ValidationError
 
 from mcparr.kinds import KINDS

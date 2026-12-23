@@ -18,7 +18,7 @@ import yaml
 from test_web_instances import PASSWORD, Site
 
 from mcparr.config import CONFIG_FILE
-from mcparr.db import Database, DatabaseError
+from mcparr.db import Database, DatabaseError, MaskingChange, MaskingUpdate
 from mcparr.kinds import KINDS
 from mcparr.masking_audit import NOTE_MEANINGS, MaskingLog
 from mcparr.masking_policy import (
@@ -219,6 +219,41 @@ async def test_a_request_the_page_would_never_send_is_refused(
     assert response.status_code == 400
     assert word in response.json()["error"]
     assert saved(site) is None
+    assert rows(site) == []
+
+
+async def test_a_long_or_odd_service_name_is_not_repeated_in_the_refusal(site: Site) -> None:
+    async with site.client() as c:
+        long = await put(c, {"x" * 300: {"address": "show"}})
+        odd = await put(c, {"apikey=fake-api-key-SECRET-0001": {"address": "show"}})
+    for response in (long, odd):
+        assert response.status_code == 400
+        assert "MCParr has no such service" in response.json()["error"]
+    assert "xxxx" not in long.json()["error"]
+    assert "SECRET" not in odd.json()["error"]
+
+
+async def test_too_many_entries_the_page_does_not_know_refuse_the_save_and_say_why(
+    site: Site,
+) -> None:
+    """8 entries of kinds the page does not know, plus the one it must write, are over the 8 a
+    service may have: the save is refused, the file and the log stay as they were, and the person
+    is told what to take out."""
+    strangers = {f"tattoo{n}": "mask" for n in range(8)}
+    write(site, {"masking": {"services": {"qbittorrent": strangers}}})
+    before = (site.data_dir / CONFIG_FILE).read_bytes()
+    async with site.client() as c:
+        body = await view(c)
+        assert sum(p["code"] == "unknown" for p in body["problems"]) == 8
+        response = await put(c, {"qbittorrent": {"address": "show"}})
+        message = response.json()["error"]
+    assert response.status_code == 400
+    assert "qBittorrent" in message
+    assert "8 entries" in message
+    assert "does not know" in message
+    assert "Take them out of config.yaml" in message
+    assert not any(word in message for word in ("tattoo0", "tattoo7"))
+    assert (site.data_dir / CONFIG_FILE).read_bytes() == before
     assert rows(site) == []
 
 
@@ -524,6 +559,23 @@ async def test_a_note_is_in_plain_words(site: Site) -> None:
     assert notes <= set(page.NOTES.values())
     assert NOTE_MEANINGS["first"] in notes
     assert all("V5" not in n and "startup" not in n for n in notes)
+
+
+async def test_two_unknown_notes_are_one_line(site: Site) -> None:
+    row = MaskingChange(1.0, "qbittorrent", "address", "mask", "show", "file", None, "Z1,Z2")
+    site.db.update_masking(lambda _old: MaskingUpdate({}, [row]))
+    async with site.client() as c:
+        body = (await c.get(URL + "/changes")).json()
+    assert body["changes"][0]["notes"] == ["A note from a newer release of MCParr."]
+
+
+def test_no_note_uses_words_a_newcomer_cannot_read() -> None:
+    text = " ".join(NOTE_MEANINGS.values()).lower()
+    for jargon in ("shared masker", "strict side", "shows nothing", "falls to", "fell to"):
+        assert jargon not in text
+    # A note that is a problem says what to do about it.
+    for code in ("V1", "V5", "V9"):
+        assert "config.yaml" in NOTE_MEANINGS[code]
 
 
 async def test_the_changes_are_limited(site: Site) -> None:

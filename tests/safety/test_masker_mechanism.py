@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from masking_timing import bound
 
 import mcparr.kinds
 from mcparr.kinds import common
@@ -451,7 +452,7 @@ def test_1500_text_calls_with_5_held_values_cost_at_most_1_5_times_main(
         old.append(_calls("svc", HeldSecrets(values)))
         monkeypatch.setattr(common, "_MASKER_KINDS", {"svc"})
         new.append(_calls("svc", HeldSecrets(values)))
-    assert min(new) <= 1.5 * min(old), (old, new)
+    assert min(new) <= bound(1.5) * min(old), (old, new)
 
 
 # --- an ASCII text with a control character in it ---

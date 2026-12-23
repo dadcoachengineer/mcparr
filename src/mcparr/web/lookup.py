@@ -186,7 +186,7 @@ def answer(table: Table, kind: str, number: int, credentials: Collection[str]) -
             **_entry_view(entry),
             "mixed_script": mixed_script(kind, entry.written),
         }
-    return {**base, "status": "gone" if 0 < number <= table.given_up_to(kind) else "never"}
+    return {**base, "status": "gone" if 0 < number <= table.counter(kind) else "never"}
 
 
 def lookup_view(text: str, table: Table | None, credentials: Collection[str]) -> dict[str, Any]:
@@ -214,7 +214,7 @@ def page_view(table: Table | None) -> dict[str, Any]:
         "available": table is not None,
         "started_at": table.started if table is not None else None,
         "counts": table.sizes() if table is not None else {},
-        "given": {kind: table.given_up_to(kind) for kind in KINDS} if table is not None else {},
+        "given": {kind: table.counter(kind) for kind in KINDS} if table is not None else {},
         "limits": {
             "per_kind": TABLE_CAP,
             "length": MAX_KEY,

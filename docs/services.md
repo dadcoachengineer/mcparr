@@ -74,6 +74,8 @@ and `display_name` are shown, and a credential is never shown. The rule for a ki
   `message()`). A shape in any free text can be an address or an email, and MCParr masks a value it
   holds only as a user name, of any instance, in the text of every service (#343). A value that is
   also a credential anywhere is masked whatever a setting says.
+  With `email` shown, an address is shown whole, also where the part before its `@` happens to
+  be the end of something longer that would be hidden.
 - `irc_nick`: autobrr, whose connection errors can hold the IRC values it read (nicks and NickServ
   account).
 - **A kind is listed for a service if its results can hold it and the masker can find it
@@ -82,9 +84,10 @@ and `display_name` are shown, and a credential is never shown. The rule for a ki
   in any free text); and because the adapter returns it in a field it can declare (`tracker_name`,
   `display_name`, `irc_nick`, and `file_path` where a path is a field). A kind nothing can find in
   a service's text is not listed, since a setting for it would do nothing.
-  A path is read by its shape, so a held value written glued to the front of something that is no
-  path (`Plex=pass:/f8a2/` with `plex` held) splits it, and what is left is not read as one; a
-  held value anywhere in a real path leaves nothing of the path showing.
+  A path is read twice: by its shape in the answer, and by its shape in the text as it is with
+  nothing held, and each path of the second that has a held value in it is masked whole in the
+  answer. A held value anywhere in a real path leaves nothing of the path showing, and a held word
+  beside a path does not stretch it.
 
 | Service | Kinds beyond `address`, `email`, `user_name` | Where it comes from |
 |---|---|---|
@@ -124,17 +127,17 @@ host name in an error text follows `address`, except one that stands next to a v
 
 Where the operator masks `file_path`, a path in free text is found by its shape and masked whole,
 names with spaces in them included. Found: an absolute POSIX path, a Windows drive path, a UNC path
-(`\\nas\share` or `//nas/share/x`), a home path, a `file://` URL, and a path written
-percent-encoded (`%2Fmnt%2Fmedia`). One that a quote or a backtick opens is masked up to the quote
-that closes it. An unquoted one is masked on through spaces for as long as what follows is still a
-path: each following word with a slash or a backslash in it (up to 12 words on), then its file name
-through the word that has an extension (up to 6 words on) or, with none, through the words that begin
-with a capital or a digit. A name may hold a comma, a semicolon, an apostrophe, a bracket or a brace
+(`\\nas\share` or `//nas/share/x`), a home path, a `file://` URL, and a path written percent-encoded
+(`%2Fmnt%2Fmedia`). One that a quote or a backtick opens is masked up to the quote that closes it.
+An unquoted one is masked on through spaces for as long as what follows is still a path: each
+following word with a slash or a backslash in it (up to 12 words on), then its file name through the
+word that has an extension (up to 6 words on) or, with none, through the words that begin with a
+capital or a digit. A name may hold a comma, a semicolon, an apostrophe, a bracket or a brace
 (`/data/tv/Show, The/x.mkv`, `/movies/{imdb-tt1} Film/x.mkv`), and a Windows path written for JSON,
 with each backslash doubled, is found. A closing bracket that has no opener in the path is not its
 own (`(/tv)`). It ends before a double quote, a backtick, an angle bracket or a pipe, and before
-another path or a URL. A route after an HTTP verb (`GET /api/v3/system/status`) is not a path.
-Where in doubt it masks more. Still shown:
+another path or a URL. A route after an HTTP verb (`GET /api/v3/system/status`) is not a path. Where
+in doubt it masks more. Still shown:
 
 - a relative path (`media/tv/x`), and a path glued to the end of a word or of a masked value
   (`host/data/x` reads as a URL path or a relative path);
