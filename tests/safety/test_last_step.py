@@ -138,6 +138,7 @@ def test_a_notice_of_a_cut_is_not_taken_in() -> None:
     assert cut.count(TRUNCATED) == 1
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     "value",
     [

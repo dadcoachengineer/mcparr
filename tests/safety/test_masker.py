@@ -425,6 +425,7 @@ def test_invisible_characters_count_for_no_length() -> None:
     assert mask("xabcdx", long) == f"x{REDACTED}x"
 
 
+@pytest.mark.timing
 def test_a_long_text_with_many_declared_values_is_masked_in_linear_time() -> None:
     # A megabyte of text that starts each value without ending it, a thousand declared values
     # and a held one: about 0.1 s, and 0.3 s measured for coverage, with room for a slow run.
@@ -437,6 +438,7 @@ def test_a_long_text_with_many_declared_values_is_masked_in_linear_time() -> Non
     assert masked.endswith(TRUNCATED)
 
 
+@pytest.mark.timing
 def test_a_long_encoded_text_is_masked_in_linear_time() -> None:
     # 125 KB with a percent escape (UTF-8 and Latin-1), an HTML or JSON one, a "+", a
     # default-ignorable character, and a character that case-folds to more than one ("ß", "ﬁ"),
@@ -456,6 +458,7 @@ def test_a_long_encoded_text_is_masked_in_linear_time() -> None:
     assert masked.endswith(TRUNCATED)
 
 
+@pytest.mark.timing
 def test_a_long_text_with_split_escapes_and_selectors_is_masked_in_linear_time() -> None:
     # 60 KB where each word has an escape split by an invisible character (so the text is read
     # with those taken out too), and a short credential beside a selector (U+FE0F), whose word
@@ -472,6 +475,7 @@ def test_a_long_text_with_split_escapes_and_selectors_is_masked_in_linear_time()
     assert masked.startswith(f"{REDACTED}\ufe0fa {REDACTED} x%4\ufe0f1 {REDACTED}\ufe0fa ")
 
 
+@pytest.mark.timing
 def test_many_repeated_matches_in_an_encoded_text_are_mapped_back_in_linear_time() -> None:
     # 250 KB with a value written with an escape in every word: each match is mapped back to its
     # place through the view's edits, which a scan from the start would make quadratic.
