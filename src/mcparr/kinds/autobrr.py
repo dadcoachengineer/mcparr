@@ -25,7 +25,9 @@ credentials. The shared masker finds each in any form it is written in (``mcparr
 A value under four characters is found only as a word, and with digits after it unless it is digits
 alone (an alternative nick such as ``bob2``; a port's digits stay); one of four to seven characters
 is found inside a longer word, as autobrr's own rule always did. Anything shaped like a host name is
-masked, though not its port number.
+masked, though not its port number. A name that ends in the extension of a media, subtitle, archive
+or torrent file (``Some.Release.2023.mkv``) is not one, unless a label of it could end a host name
+(see ``_is_file_name``).
 """
 
 from __future__ import annotations
@@ -101,6 +103,64 @@ _HOST: Final = re.compile(
     r"[A-Za-z]{2,63}"
     r"(?![A-Za-z0-9-])"
 )
+# The dotted run of name characters that starts at a host-name match: the whole name it is part of.
+_RUN: Final = re.compile(r"[A-Za-z0-9-]++(?:\.[A-Za-z0-9-]++)*+")
+# The extensions of the files a release is, and of its subtitles, archives and torrent file. Only
+# ones that are no top-level domain and are three letters or more: a host name may end in a domain
+# that is also an extension (``.zip``, ``.mov``), and so may a made-up one (``.ts``, ``.sub``), so
+# those names stay hidden. An extension with a digit (``.mp4``, ``.7z``) is no host name's end, but
+# a name that has one is shown whole, not up to where its last label starts.
+_SUBTITLE_EXTENSIONS: Final = frozenset({"srt", "ass", "ssa", "vtt", "idx", "sup", "smi"})
+_FILE_EXTENSIONS: Final = _SUBTITLE_EXTENSIONS | {
+    *("mkv", "mp4", "m4v", "avi", "wmv", "mpg", "mpeg", "flv", "webm", "ogm", "ogv", "vob"),
+    *("divx", "m2ts", "flac", "aac", "ogg", "opus", "m4a", "m4b", "wav", "wma", "ape", "mp3"),
+    *("rar", "tar", "tgz", "7z", "bz2", "iso", "torrent"),
+}
+# A label of a host name's end, apart from the first label: any two letters, and these.
+_HOST_ENDS: Final = frozenset(
+    {
+        *("com", "net", "org", "edu", "gov", "mil", "int", "info", "biz", "io", "me", "tv", "cc"),
+        *("co", "to", "ai", "app", "dev", "xyz", "club", "online", "site", "top", "vip", "pro"),
+        *("one", "link", "live", "cloud", "zip", "mov", "sub", "test", "example", "invalid"),
+        *("local", "localhost", "lan", "internal", "home", "arpa", "corp", "intranet", "private"),
+        *("onion", "i2p"),
+    }
+)
+# A label like a key or a token: 16 characters or more of letters and digits that is not a word.
+_WORD: Final = re.compile(r"[A-Z]?[a-z]+|[A-Z]+")
+
+
+# A language code of two letters that is no country's domain, which may stand before a subtitle
+# extension: ``Show.S01E02.en.srt``. ``fr`` and ``de`` are domains, so such a name stays hidden.
+_LANGUAGES: Final = frozenset({"en", "zh", "ja", "ko", "cs", "el", "he"})
+
+
+def _ends_a_host(label: str, last: bool, subtitle: bool) -> bool:
+    """Whether ``label`` could be the end of a host name."""
+    shown = label.lower()
+    if shown in _HOST_ENDS:
+        return True
+    return len(shown) == 2 and shown.isalpha() and not (last and subtitle and shown in _LANGUAGES)
+
+
+def _is_file_name(name: str) -> bool:
+    """Whether ``name``, a dotted run of letters, digits and hyphens that the host-name pass
+    matched, is a file or release name: it ends in a file extension, and no label of it could end a
+    host name (``irc.example.net.mkv``), carry a held value's mark, or be a key
+    (``0123abcd0123abcd0123abcd.torrent``). Anything else is read as a host name, as it was."""
+    *labels, extension = name.split(".")
+    extension = extension.lower()
+    if extension not in _FILE_EXTENSIONS or HELD_MARK in name.lower():
+        return False
+    subtitle = extension in _SUBTITLE_EXTENSIONS
+    for index, label in enumerate(labels):
+        if index and _ends_a_host(label, index == len(labels) - 1, subtitle):
+            return False
+        if len(label) >= 16 and "-" not in label and not _WORD.fullmatch(label):
+            return False
+    return True
+
+
 # The same, on text that held a held value's mark (#212): also right after a marker and a ".",
 # where the redactor masked a run the mark let it read whole, and with a last label that ends at a
 # mark, which would otherwise be read with the mark's letters as one label too long.
@@ -314,17 +374,21 @@ def _hosts(masked: str) -> str:
 
 
 def _host_names(pattern: re.Pattern[str], text_: str) -> str:
-    """``text_`` with each host name masked. Where the setting shows addresses, a name is left as
-    it is unless it is a run with a value taken out in it or beside it: that one is part of the
-    value, and stays hidden."""
-    if not current_setting().address:
-        return pattern.sub(REDACTED_HOST, text_)
+    """``text_`` with each host name masked, but a file or release name (``_is_file_name``).
+    Where the setting shows addresses, a name is left as it is unless it is a run with a value taken
+    out in it or beside it: that one is part of the value, and stays hidden."""
+    shows = bool(current_setting().address)
 
-    def keep(found: re.Match[str]) -> str:
+    def hide(found: re.Match[str]) -> str:
+        run = _RUN.match(text_, found.start())
+        if run is not None and _is_file_name(run.group()):
+            return found.group()
+        if not shows:
+            return REDACTED_HOST
         around = text_[max(0, found.start() - len(HELD_MARK)) : found.end() + len(HELD_MARK)]
         return REDACTED_HOST if HELD_MARK in around else found.group()
 
-    return pattern.sub(keep, text_)
+    return pattern.sub(hide, text_)
 
 
 @functools.cache

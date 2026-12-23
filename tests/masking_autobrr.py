@@ -17,6 +17,7 @@ Run it as ``python tests/masking_autobrr.py`` (see :mod:`masking_kinds`).
 
 from __future__ import annotations
 
+import re
 import sys
 
 import masking_kinds
@@ -24,7 +25,7 @@ from masking_kinds import Answer, Row
 
 from mcparr.kinds import autobrr as ab
 from mcparr.safety.masker import Category, Declared
-from mcparr.safety.redact import holding
+from mcparr.safety.redact import REDACTED_HOST, holding
 
 KIND = "autobrr"
 KEY = "fake-api-key-0000"
@@ -212,6 +213,54 @@ PUSHES = (
 )
 
 
+# File and release names in an error (#384), where a host name beside one must stay hidden. Each
+# is read by the rule for a name that ends in a file extension, and not by the one for a host name.
+FILE_NAMES = (
+    "push rejected: https://example.org/download/12/Some.Release.Name.2023.mkv",
+    "failed: /data/films/Some.Film.2023.1080p.WEB.H264-GRP.mkv",
+    "subtitle error: /data/tv/Show.Name/Show.Name.S01E02.en.srt not found",
+    "match releases: got Show.Name.S01E02.720p.WEB-DL.DDP5.1.H.264-NTb.mp4 want Other.Show*",
+    'Post "https://relay.example.net/api/add": file Some.Release.2023.torrent was refused',
+    "archive error: /downloads/Some.Release.Name.2023.rar is not a torrent",
+    "https://tracker.example.test/redirect/irc.example.net/Some.Release.2023.mkv",
+    "failed: Some.Release.Name.2023.MKV.",
+)
+# Names the rule leaves hidden, as a host name would be: a file extension that a host name may end
+# in, a name that holds the end of a host name, and a name with no extension.
+HIDDEN_NAMES = (
+    ("failed: Some.Release.Name.2023.zip", "Some.Release.Name.2023.zip"),
+    ("failed: irc.example.zip", "irc.example.zip"),
+    ("failed: irc.example.net.mkv", "irc.example.net"),
+    ("failed: Some.Release.tracker.example.net.2023.mkv", "tracker.example.net"),
+    ("failed: Some.Release.Name.2023.1080p.WEB.H264-GRP", "Some.Release.Name.2023"),
+    ("failed: /redirect/irc.example.net/x", "irc.example.net"),
+)
+
+
+# What shows now that main hid, once a file or release name is taken out (#384): a run of name
+# characters that ends in a file extension, and has no label that could end a host name. Written
+# apart from the kind's rule, as the yardstick for it: a host name that the kind lets show, as part
+# of a name or beside one, stays in the text and is found by the tests that compare it with main.
+_FILE_NAME = re.compile(
+    r"(?<![A-Za-z0-9.-])(?:[A-Za-z0-9-]+\.)+(?:mkv|mp4|avi|srt|rar|torrent|flac|7z|webm|iso)"
+    r"(?![A-Za-z0-9-])",
+    re.IGNORECASE,
+)
+_HOST_LABEL = re.compile(
+    r"\.(?:com|net|org|test|example|invalid|local|lan|zip|mov|sub|ru|de|uk|io|me|tv|cc|to)\.", re.I
+)
+
+
+def without_file_names(shown: str) -> str:
+    """``shown`` with each file or release name it holds as main wrote it: hidden as a host."""
+
+    def hide(found: re.Match[str]) -> str:
+        name = found.group()
+        return name if _HOST_LABEL.search(name) else REDACTED_HOST
+
+    return _FILE_NAME.sub(hide, shown)
+
+
 def traced() -> bool:
     """Whether a tracer is on (a run under coverage), which makes the code about 4 times slower."""
     return sys.gettrace() is not None or bool(sys.monitoring.get_tool(sys.monitoring.COVERAGE_ID))
@@ -256,11 +305,15 @@ SHORT_WORDS = frozenset(
     {FORMS[8], REJECTIONS[9], RELEASES[5], "Plex IRC", "Movies 4K Freeleech"}
     | {"Movies Torrents", "#Movies-HD", PUSHES[2][0], PUSHES[2][1], PUSHES[2][2]}
 )
+# A name that ends in a file extension is not read as a host name (#384).
+FILE_NAME_ROWS = frozenset(FILE_NAMES)
+FILE_NAME_REASON = "a file or release name is not read as a host name"
 REASONS = {
     "an address at a network value is masked whole": ADDRESS_AT_VALUE,
     "a host name that holds a network value is masked whole": HOST_WITH_VALUE,
     "a held key in a form main does not read": KEY_FORMS,
     "a short held word, in any case and inside a word": SHORT_WORDS,
+    FILE_NAME_REASON: FILE_NAME_ROWS,
 }
 
 
@@ -292,10 +345,14 @@ def rows() -> list[Row]:
     found.extend(["match", key, value] for key, value in MATCHES)
     found.extend(["channel name", text] for text in CHANNELS)
     found.extend(["push", *push] for push in PUSHES)
+    # After the rows above, so that the numbers of the rows that were there stay what they were.
+    found.extend(["network", 1, text] for text in FILE_NAMES)
+    found.extend(["network", 1, text] for text, _ in HIDDEN_NAMES)
     return found
 
 
-# The lines of HOSTS, NICKS and SHORT_VALUES, with the part of each that must stay hidden.
+# The lines of HOSTS, NICKS and SHORT_VALUES, and of the names above, with the part of each that
+# must stay hidden.
 MUST_STAY_HIDDEN: tuple[tuple[Row, str], ...] = (
     *((["network", 1, text], hidden) for text, hidden in HOSTS),
     (["network", 1, NICKS[0]], "bob"),
@@ -306,6 +363,11 @@ MUST_STAY_HIDDEN: tuple[tuple[Row, str], ...] = (
     (["network", 2, SHORT_VALUES[1]], "kestrel"),
     (["network", 2, SHORT_VALUES[2]], "ns1x"),
     (["network", 2, SHORT_VALUES[3]], "luna"),
+    (["network", 1, FILE_NAMES[0]], "example.org"),
+    (["network", 1, FILE_NAMES[4]], "relay.example.net"),
+    (["network", 1, FILE_NAMES[6]], "tracker.example.test"),
+    (["network", 1, FILE_NAMES[6]], "irc.example.net"),
+    *((["network", 1, text], hidden) for text, hidden in HIDDEN_NAMES),
 )
 
 

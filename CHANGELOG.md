@@ -5,6 +5,13 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **autobrr shows file and release names (#384):** a run of letters, digits and hyphens between dots
+  that ends in the extension of a media, subtitle, archive or torrent file (`.mkv`, `.mp4`, `.srt`,
+  `.rar`, `.torrent` and others) is no longer hidden as a host name. A host name stays hidden
+  wherever it stands, in a path, query or redirect too. A name stays hidden, as before, when its
+  extension is one a host may end in (`.zip`, `.mov`, `.ts`, `.sub`), when a label of it could end a
+  host name (`.com`, `.net`, `.example`, any two letters but a subtitle's `en`), when it holds a held
+  value, when a label looks like a key, and when it has no extension.
 - **autobrr masks on the shared masker (#333, #311, #336):** the values of an IRC network (server,
   nick, NickServ account, proxy, passwords, invite words) are declared to it. A network of 1,000
   values and an error of 1 MB took 12 s to read and takes under 0.8 s (measured on one machine),

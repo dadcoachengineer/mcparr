@@ -128,6 +128,70 @@
   "why": "a host name that holds a network value is masked whole"
  },
  {
+  "scenario": "none",
+  "row": 167,
+  "now": [
+   "<<untrusted:autobrr.network.error>>push rejected: https://[REDACTED-HOST]/download/12/Some.Release.Name.2023.mkv<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "none",
+  "row": 168,
+  "now": [
+   "<<untrusted:autobrr.network.error>>failed: /data/films/Some.Film.2023.1080p.WEB.H264-GRP.mkv<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "none",
+  "row": 169,
+  "now": [
+   "<<untrusted:autobrr.network.error>>subtitle error: /data/tv/[REDACTED-HOST]/Show.Name.S01E02.en.srt not found<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "none",
+  "row": 170,
+  "now": [
+   "<<untrusted:autobrr.network.error>>match releases: got Show.Name.S01E02.720p.WEB-DL.DDP5.1.H.264-NTb.mp4 want [REDACTED-HOST]*<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "none",
+  "row": 171,
+  "now": [
+   "<<untrusted:autobrr.network.error>>Post \"https://[REDACTED-HOST]/api/add\": file Some.Release.2023.torrent was refused<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "none",
+  "row": 172,
+  "now": [
+   "<<untrusted:autobrr.network.error>>archive error: /downloads/Some.Release.Name.2023.rar is not a torrent<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "none",
+  "row": 173,
+  "now": [
+   "<<untrusted:autobrr.network.error>>https://[REDACTED-HOST]/redirect/[REDACTED-HOST]/Some.Release.2023.mkv<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "none",
+  "row": 174,
+  "now": [
+   "<<untrusted:autobrr.network.error>>failed: Some.Release.Name.2023.MKV.<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
   "scenario": "keys",
   "row": 56,
   "now": [
@@ -286,6 +350,70 @@
    "<<untrusted:autobrr.network.error>>dial tcp [REDACTED-HOST]:6697: connection refused<</>>"
   ],
   "why": "a host name that holds a network value is masked whole"
+ },
+ {
+  "scenario": "keys",
+  "row": 167,
+  "now": [
+   "<<untrusted:autobrr.network.error>>push rejected: https://[REDACTED-HOST]/download/12/Some.Release.Name.2023.mkv<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "keys",
+  "row": 168,
+  "now": [
+   "<<untrusted:autobrr.network.error>>failed: /data/films/Some.Film.2023.1080p.WEB.H264-GRP.mkv<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "keys",
+  "row": 169,
+  "now": [
+   "<<untrusted:autobrr.network.error>>subtitle error: /data/tv/[REDACTED-HOST]/Show.Name.S01E02.en.srt not found<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "keys",
+  "row": 170,
+  "now": [
+   "<<untrusted:autobrr.network.error>>match releases: got Show.Name.S01E02.720p.WEB-DL.DDP5.1.H.264-NTb.mp4 want [REDACTED-HOST]*<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "keys",
+  "row": 171,
+  "now": [
+   "<<untrusted:autobrr.network.error>>Post \"https://[REDACTED-HOST]/api/add\": file Some.Release.2023.torrent was refused<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "keys",
+  "row": 172,
+  "now": [
+   "<<untrusted:autobrr.network.error>>archive error: /downloads/Some.Release.Name.2023.rar is not a torrent<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "keys",
+  "row": 173,
+  "now": [
+   "<<untrusted:autobrr.network.error>>https://[REDACTED-HOST]/redirect/[REDACTED-HOST]/Some.Release.2023.mkv<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "keys",
+  "row": 174,
+  "now": [
+   "<<untrusted:autobrr.network.error>>failed: Some.Release.Name.2023.MKV.<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
  },
  {
   "scenario": "short",
@@ -502,5 +630,69 @@
    "<<untrusted:autobrr.push.rejection>>action error: user [REDACTED] may not scan Library '[REDACTED]'<</>>"
   ],
   "why": "a short held word, in any case and inside a word"
+ },
+ {
+  "scenario": "short",
+  "row": 167,
+  "now": [
+   "<<untrusted:autobrr.network.error>>push rejected: https://[REDACTED-HOST]/download/12/Some.Release.Name.2023.mkv<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "short",
+  "row": 168,
+  "now": [
+   "<<untrusted:autobrr.network.error>>failed: /data/films/Some.Film.2023.1080p.WEB.H264-GRP.mkv<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "short",
+  "row": 169,
+  "now": [
+   "<<untrusted:autobrr.network.error>>subtitle error: /data/tv/[REDACTED-HOST]/Show.Name.S01E02.en.srt not found<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "short",
+  "row": 170,
+  "now": [
+   "<<untrusted:autobrr.network.error>>match releases: got Show.Name.S01E02.720p.WEB-DL.DDP5.1.H.264-NTb.mp4 want [REDACTED-HOST]*<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "short",
+  "row": 171,
+  "now": [
+   "<<untrusted:autobrr.network.error>>Post \"https://[REDACTED-HOST]/api/add\": file Some.Release.2023.torrent was refused<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "short",
+  "row": 172,
+  "now": [
+   "<<untrusted:autobrr.network.error>>archive error: /downloads/Some.Release.Name.2023.rar is not a torrent<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "short",
+  "row": 173,
+  "now": [
+   "<<untrusted:autobrr.network.error>>https://[REDACTED-HOST]/redirect/[REDACTED-HOST]/Some.Release.2023.mkv<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "short",
+  "row": 174,
+  "now": [
+   "<<untrusted:autobrr.network.error>>failed: Some.Release.Name.2023.MKV.<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
  }
 ]

@@ -58,6 +58,7 @@ def _shown_more_in_autobrr(
         network = masking_autobrr.NETWORKS[index]
         with holding(masking_kinds.held(scenario)):
             ours = autobrr_proto(FIELD, text, network, **abilities)
+            ours = ours if ours is None else masking_autobrr.without_file_names(ours)
             if shows_more_than(ours, autobrr_today(FIELD, text, network)):
                 found.append((scenario, index, text))
     return found
