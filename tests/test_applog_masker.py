@@ -426,6 +426,22 @@ def test_nothing_shows_that_the_redactor_with_its_last_step_hides() -> None:
     assert "hun#" not in redact.redact_for_log(text)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Fake%2526Key%253C1%253E@nas.example.net/x",
+        "caf%25C3%25A9-pass@nas.example.net/x",
+        "log: ab1cd\\u0026ef2gh@[2001:db8::1]:80",
+    ],
+)
+def test_a_record_main_s_error_bound_hid_whole_is_written_as_main_s_log_wrote_it(text: str) -> None:
+    # The fallback that hides a whole error, label or Activity entry is not the log's: main's log
+    # gave the redactor's text under the held values, never the marker alone, and so does this.
+    _hold("Fake&Key<1>", "caf\u00e9-pass", "ab1cd&ef2gh")
+    assert redact.redact_for_log(text) != "[REDACTED]"
+    assert mask_for_log(text) == redact.redact_for_log(text)
+
+
 # --- the lines of main -------------------------------------------------------------------------
 
 _SNAPSHOT: dict[str, Any] = json.loads(

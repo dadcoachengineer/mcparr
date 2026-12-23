@@ -1460,7 +1460,9 @@ def mask_text_found(
 ) -> tuple[str | None, bool]:
     """:func:`mask_text` with no cut, and whether a value that a call holds was found in the text,
     in any form the masker reads: for a caller that compares the answer with another where it
-    was. Where ``found`` is given, True is added to it as :func:`_mask_spans` adds it."""
+    was. The bool returned is True only for a value found. Where ``found`` is given, True is also
+    added to it where the passes fell back to older output with no value found (see
+    :func:`_mask_spans`): the two say different things."""
     seen = [False]
 
     def run() -> str | None:
@@ -1577,7 +1579,8 @@ def _mask_found(
     found: list[bool] | None = None,
 ) -> tuple[str | None, bool]:
     """:func:`mask` for ``line`` as it is to be read, with ``masker``'s values,
-    and whether one was found.
+    and whether one was found (not whether the passes fell back: that is ``found``'s, see
+    :func:`_mask_spans`).
 
     Where a value is found, nothing shows that the redactor hides with nothing held. Its last step
     looks for a secret's name before the secret's marker (``password=[REDACTED]&cd``), and the
@@ -1603,7 +1606,11 @@ def _mask_found(
 
 
 def masked_whole(
-    text: str, lines: bool, found: list[bool] | None = None, redacted_first: bool = False
+    text: str,
+    lines: bool,
+    found: list[bool] | None = None,
+    redacted_first: bool = False,
+    log: bool = False,
 ) -> tuple[str | None, list[str]]:
     """:func:`mask_text` without the cut and the last step, and what main gave for the text (also
     without the step, which the caller puts over it) to compare the result of ours with. Where the
@@ -1612,13 +1619,24 @@ def masked_whole(
     it and not where the marked one does (``user@[2001:db8::15]%40<hex>``). That is run once more,
     and the masker never shows what it hides (see :func:`_as_much_as_redact`). None for the answer
     where the whole text is to be masked: where the masker says so, or where main's bound gave the
-    marker alone. ``found`` is given to :func:`mask_text_found`."""
+    marker alone. ``found`` is given to :func:`mask_text_found`: it is also filled where the passes
+    fell back to older output with no value found, which the returned answer does not say (the
+    log compares with the redactor there).
+
+    With ``log`` main's answer is what :func:`~mcparr.safety.redact.redact_for_log` gave: the
+    redactor under the held values, which has a fallback of its own and gives a text, never the
+    marker alone where main's log did not. The marker alone comes only from the masker."""
     masked, seen = mask_text_found(text, lines=lines, found=found)
     held = current_held()
     # Where the masker found no value, and the redactor's search finds none, the text is masked
     # as main masked it.
     if masked is None or held is None or not (seen or holds_held(text)):
         return masked, []
+    if log:
+        # The call's and the process's values are held (see :func:`mask_for_log`): the redactor
+        # removes them itself, as it did for the log.
+        outputs = [_redact_unstepped(text)]
+        return _as_much_as_redact(text, masked, tuple(outputs)), outputs
     outputs = [_before(held, text, lines)]
     if redacted_first:
         outputs.append(_before(held, text, lines, redacted_first=True))
@@ -1702,7 +1720,7 @@ def _for_log_cut_shorter(text: str) -> str:
     stands in its place."""
     found: list[bool] = []
     with unstepped():
-        masked, _ = masked_whole(text, True, found)
+        masked, _ = masked_whole(text, True, found, log=True)
     if masked is None:
         return REDACTED
     body, notice = _without_notice(masked)
