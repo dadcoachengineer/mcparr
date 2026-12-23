@@ -13,14 +13,19 @@ heading to the next, as the notes of that version's GitHub Release.
   A value held only as a user name is matched as before. A cut to length no longer leaves half a
   marker. The titles `seerr_requests` takes from Sonarr and Radarr are masked under their names
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
+- **A held word in front of a secret no longer shows the secret's end:** with `plex` held as a
+  password, `plex=password=ab&cd` gave `[REDACTED]=[REDACTED]&cd`, as the marker had hidden the
+  name that the last step looks for. What a raw `&` joins to a marker is hidden with it now, but
+  for a next parameter (`&page=2`) and an HTML reference (`&amp;`). So `plex&chill` is
+  `[REDACTED]` as a whole ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **Sonarr, Radarr, Prowlarr, Bazarr and Recyclarr use the shared masker:** the text they return
   (release names, queue, health and subtitle messages, indexer and instance names, log records)
   is masked as before, with two more things hidden: a held key written as a percent escape, a
   JSON escape or an HTML reference, and a held password of 4 to 7 characters inside a longer word
   or in another case. Where a held password is a word of a header's name, as in
   `X-Plex-Token: ...`, the space after the colon goes. A cut to length no longer leaves half a
-  marker. In 1,156 lines of realistic text, nothing held changed 6 lines (the cut), and with keys
-  held 82
+  marker. The titles that `seerr_requests` takes from Sonarr and Radarr change in the same way. In
+  1,156 lines of realistic text, nothing held changed 6 lines (the cut), and with keys held 82
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **Nginx Proxy Manager, read-only:** four tools, `npm_status`, `npm_proxy_hosts` (with a search
   by domain name), `npm_certificates` (soonest to expire first, with days left) and
