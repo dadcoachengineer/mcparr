@@ -1003,22 +1003,54 @@ async def test_the_same_fifty_ports_are_shown_whatever_the_order() -> None:
         assert dumped(output) == shown
 
 
-async def test_a_flood_of_ports_is_not_read_in_full() -> None:
-    flood = [{"PrivatePort": 60000 - n, "Type": "tcp"} for n in range(50_000)]
-    output = await containers_with(flood)
-    ports = output.containers[0].ports
-    assert len(ports) == dk.MAX_PORTS
-    assert [p.private for p in ports] == sorted(p.private for p in ports)
-    # Only the first 1,000 entries were looked at: 60000 down to 59001.
-    assert min(p.private for p in ports) == 59001
+async def test_a_flood_of_ports_shows_the_same_fifty_whatever_the_order() -> None:
+    flood = [{"PrivatePort": 1 + n % 60000, "Type": "tcp"} for n in range(5000)]
+    first = await containers_with(flood)
+    for ports in (flood[::-1], flood[2500:] + flood[:2500]):
+        assert dumped(await containers_with(ports)) == dumped(first)
+    assert [p.private for p in first.containers[0].ports] == list(range(1, 51))
 
 
 async def test_a_container_with_names_from_links_is_named_by_its_own_name() -> None:
-    for names in (["/db", "/web/dbalias"], ["/web/dbalias", "/db"]):
+    # The link's name sorts before the container's own, so taking the smallest name, or the first,
+    # gives the alias.
+    for names in (["/aaa/dbalias", "/db"], ["/db", "/aaa/dbalias"]):
         listed = [summary("db", "running", Names=names)]
         output, _ = await call(DOCKER, "docker_containers", {LIST: listed})
         assert isinstance(output, dk.Containers)
         assert output.containers[0].name == "<<untrusted:docker.container.name>>db<</>>"
+
+
+async def test_containers_come_by_name_and_those_without_one_in_a_fixed_order() -> None:
+    nameless = [
+        {"Image": "example/b:1", "Created": 2, "State": "running"},
+        {"Image": "example/a:1", "Created": 3, "State": "running"},
+        {"Image": "example/a:1", "Created": 1, "State": "running"},
+    ]
+    listed = [summary("web", "running"), summary("db", "running"), *nameless]
+    seen = set()
+    for shift in range(len(listed)):
+        output, _ = await call(DOCKER, "docker_containers", {LIST: listed[shift:] + listed[:shift]})
+        assert isinstance(output, dk.Containers)
+        seen.add(dumped(output))
+        found = output
+    assert len(seen) == 1
+    assert [c.name for c in found.containers][:3] == [None, None, None]
+
+
+async def test_sixty_mounts_show_the_same_fifty_whatever_the_order() -> None:
+    mounts = [{"Type": "bind", "Destination": f"/m{n:02d}", "RW": True} for n in range(60)]
+    seen = set()
+    for ordered in (mounts, mounts[::-1], mounts[30:] + mounts[:30]):
+        found = inspection() | {"Mounts": ordered}
+        output, _ = await call(
+            DOCKER, "docker_container", {"/containers/web/json": found}, {"container": "web"}
+        )
+        assert isinstance(output, dk.Detail)
+        seen.add(dumped(output))
+        assert len(output.mounts) == 50
+        assert output.mounts[-1].destination == "<<untrusted:docker.mount.destination>>/m49<</>>"
+    assert len(seen) == 1
 
 
 async def test_mounts_come_by_destination_whatever_the_order() -> None:

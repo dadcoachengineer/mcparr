@@ -38,7 +38,6 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
-from itertools import islice
 from typing import Annotated, Any, Final, Literal
 
 import anyio
@@ -173,7 +172,7 @@ def _primary(names: list[Any]) -> object:
     """The container's own name among the names Docker lists for it. A link adds names of the form
     ``/parent/alias``, and the order of the list isn't promised, so a name with no second slash
     is preferred and the smallest one is taken."""
-    strings = [n for n in islice(names, MAX_SCANNED) if isinstance(n, str)]
+    strings = [n for n in names if isinstance(n, str)]
     own = [n for n in strings if "/" not in n.removeprefix("/")]
     return min(own or strings, default=None)
 
@@ -231,9 +230,6 @@ class ContainersInput(PagedInput):
 
 MAX_PORTS: Final = 50
 MAX_MOUNTS: Final = 50
-# How many entries of a list Docker doesn't order are read to pick the ones shown. A list longer
-# than this is a crafted answer: its first entries are read, as before, and no more.
-MAX_SCANNED: Final = 1000
 
 
 def _port_key(item: object) -> tuple[int, str, int, str] | None:
@@ -260,7 +256,7 @@ def _ports(value: object) -> list[Port]:
     """A container's ports, by container port, protocol and published port. Docker doesn't keep
     the order of its list from one call to the next, so the ports are sorted before the first
     ``MAX_PORTS`` are taken, and the same ones are shown each time."""
-    keys = (key for key in map(_port_key, islice(_items(value), MAX_SCANNED)) if key is not None)
+    keys = (key for key in map(_port_key, _items(value)) if key is not None)
     return [
         Port(private=private, public=public or None, protocol=protocol or None)
         for private, protocol, public, _ in heapq.nsmallest(MAX_PORTS, keys)
@@ -457,7 +453,7 @@ def _mount_key(item: dict[str, Any]) -> tuple[str, str, bool]:
 def _mounts(value: object) -> list[Mount]:
     """A container's mounts, by destination, then type. Docker builds the list from a map, so its
     order changes between calls. The first ``MAX_MOUNTS`` are taken after the sort."""
-    found = [item for item in islice(_items(value), MAX_SCANNED) if isinstance(item, dict)]
+    found = [item for item in _items(value) if isinstance(item, dict)]
     return [
         Mount(
             destination=text(KIND, "mount.destination", item.get("Destination"), max_length=200),
