@@ -2,9 +2,12 @@
 masking corpus reaches each of them (#333, step 3).
 
 :func:`called_fields` reads a kind's module (it does not run it) for every ``text(KIND, "field",
-...)`` and ``message(...)`` call, and :func:`uncovered` says which of those fields no case of the
-corpus holds. A call whose field is not a string constant is returned as ``"<not a constant>"``,
-so it fails the check too. A corpus case is ``(service, field, text)``.
+...)`` and ``message(...)`` call, also one through a module (``common.text``) or under another name
+(``import text as shown``), and :func:`uncovered` says which of those fields no case of the corpus
+holds. :func:`calls_for_another` finds the calls that name another service than their module's own.
+Text that a tool returns without either function isn't seen here: each group's test lists that.
+A call whose field is not a string constant is returned as ``"<not a constant>"``, so it fails the
+check too. A corpus case is ``(service, field, text)``.
 """
 
 from __future__ import annotations
@@ -18,18 +21,42 @@ NOT_A_CONSTANT = "<not a constant>"
 CALLS = frozenset({"text", "message"})
 
 
+def _calls(module: ModuleType) -> list[tuple[ast.expr | None, ast.expr | None]]:
+    """The service and the field that each call in ``module``'s source is given."""
+    tree = ast.parse(inspect.getsource(module))
+    names = set(CALLS)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            names |= {a.asname for a in node.names if a.name in CALLS and a.asname}
+    found: list[tuple[ast.expr | None, ast.expr | None]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        named = {k.arg: k.value for k in node.keywords}
+        if isinstance(node.func, ast.Attribute):
+            # ``output.text()`` is a method that is given neither.
+            if node.func.attr not in CALLS or not (node.args or named):
+                continue
+        elif not (isinstance(node.func, ast.Name) and node.func.id in names):
+            continue
+        service = node.args[0] if node.args else named.get("service")
+        found.append((service, node.args[1] if len(node.args) > 1 else named.get("field")))
+    return found
+
+
+def calls_for_another(module: ModuleType) -> set[str]:
+    """The field of each call whose service is not the module's own ``KIND``."""
+    return {
+        str(field.value) if isinstance(field, ast.Constant) else NOT_A_CONSTANT
+        for service, field in _calls(module)
+        if not (isinstance(service, ast.Name) and service.id == "KIND")
+    }
+
+
 def called_fields(module: ModuleType) -> set[str]:
     """The field of each ``text()`` and ``message()`` call in ``module``'s source."""
     found: set[str] = set()
-    for node in ast.walk(ast.parse(inspect.getsource(module))):
-        if not (
-            isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in CALLS
-        ):
-            continue
-        field: ast.expr | None = node.args[1] if len(node.args) > 1 else None
-        for keyword in node.keywords:
-            if keyword.arg == "field":
-                field = keyword.value
+    for _, field in _calls(module):
         if isinstance(field, ast.Constant) and isinstance(field.value, str):
             found.add(field.value)
         else:
