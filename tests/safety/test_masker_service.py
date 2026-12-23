@@ -173,8 +173,8 @@ EXPECTED: dict[str, dict[str, int]] = {
     "none/arguments": {FALLBACK: 10},
     "none/short": {FALLBACK: 2},
     "held/error": {FALLBACK: 18, CREDENTIAL: 54, CASE: 68, WORD: 29, USER_NAME: 9, SHAPE: 1},
-    "held/label": {FALLBACK: 2, CREDENTIAL: 9, CUT: 11, CASE: 7, WORD: 5, USER_NAME: 1},
-    "held/client": {CREDENTIAL: 5, CUT: 1, CASE: 1, USER_NAME: 1},
+    "held/label": {FALLBACK: 2, CREDENTIAL: 9, CUT: 10, CASE: 7, WORD: 5, USER_NAME: 1, SHAPE: 1},
+    "held/client": {CREDENTIAL: 5, SHAPE: 1, CASE: 1, USER_NAME: 1},
     "held/arguments": {
         FALLBACK: 10,
         CREDENTIAL: 18,
