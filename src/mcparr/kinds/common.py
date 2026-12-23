@@ -22,12 +22,14 @@ from pydantic import Field
 
 from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.rules import ArgValue, Scalar
+from mcparr.safety import marker_guard
 from mcparr.safety.fence import FENCE_CLOSE, fence, one_line
+from mcparr.safety.markers import mark_runs_within
 from mcparr.safety.masker import MARKERS, Declared, mask, mask_text
 from mcparr.safety.redact import (
     REDACTED,
     held_bounded,
-    last_step_within,
+    last_step_at,
     redact_within,
     shows_other,
     unstepped,
@@ -197,17 +199,41 @@ def text(
     With ``declared``, the values a kind declares sensitive for the call, the text takes the
     shared masker's path (:func:`mcparr.safety.masker.mask`), and the cut to ``max_length`` never
     splits a marker (#333). A kind that has moved (see :func:`use_masker`) gets that path, with
-    the values the call holds alone, where it declares nothing.
+    the values the call holds alone, where it declares nothing. Where a call is numbered
+    (:mod:`mcparr.safety.markers`), a masked address, host name, email or user name is written so
+    that the call's last step gives it its number. The cut to ``max_length`` falls where it falls
+    on the masker's answer without the last step, and a number is given only where its text still
+    fits (see :func:`mcparr.safety.markers.mark_runs_within`).
     """
     if not isinstance(value, str) or value == "":
         return None
     if declared is not None or service in _MASKER_KINDS:
-        # The picks are made with no last step, and the cut falls where it falls on that answer:
-        # the step is laid over what is left (#379).
+        # Every pick, and the cut, are made on the answer without the last step: the cut falls
+        # where it falls there, and the step and the numbers are laid over what is left, each
+        # within the room the cut leaves (#379).
         with unstepped():
             masked = mask(value, declared) if declared is not None else mask_text(value)
-        shown, cut = last_step_within(REDACTED if masked is None else masked, max_length, MARKERS)
-        return fence(service, field, shown, max_length=max_length, whole=MARKERS, cut=cut)
+        stepped, at, cut = last_step_at(REDACTED if masked is None else masked, max_length, MARKERS)
+        shown, at = marker_guard.attempt(
+            "numbering a text",
+            mark_runs_within,
+            lambda: (stepped, at),
+            value,
+            stepped,
+            declared,
+            service,
+            at=at,
+            limit=max_length,
+            lines=False,
+        )
+        return fence(
+            service,
+            field,
+            shown[:at],
+            max_length=max(max_length, at),
+            whole=MARKERS,
+            cut=cut or at < len(shown),
+        )
     # Redacted as one line, as the fence shows it: a line break the fence turns into a space must
     # not hide a secret's shape or a held value from the redactor (#167). Bounded as fenced, after
     # the cut to length (#134).

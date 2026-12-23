@@ -257,6 +257,25 @@ Each must be proven by a test.
   a part of one (#167), at a cut too (#134). A result that is no longer valid once cleaned is not
   returned.
   Errors carry the service, instance and HTTP status, never the URL.
+  **Numbered markers (#333).** In a result or an error sent over HTTP by a kind on the shared masker,
+  an address, host name, email or user name reads `[REDACTED-IP-1]`, `[REDACTED-HOST-1]`,
+  `[REDACTED-EMAIL-1]` or `[REDACTED-USER-1]`: one number for each value, the same in the structured
+  data, the text and every call until MCParr restarts. A client cannot read the value from its
+  marker. It can learn that two markers are one value, in which order values were first seen in the
+  process, and how many distinct values the process has met. It can also test a guess: a value it
+  puts in a tool argument that comes back in a masked text (a container's name for
+  `docker_container`, a title for `sonarr_item`, `radarr_item`, `calibreweb_find` or `stack_find`)
+  comes back as the number of that value, so it learns whether its guess is the value that was
+  masked. If the numbering fails, the call answers without numbers and logs one warning. Such a call, and any call over HTTP while numbers are off, still makes text from outside that is written like a numbered marker read as text. If a reload cannot clear the table of numbers, numbers stop and Health says so; the next reload tries again with a new table, whose numbers begin again. Near the 256 KiB limit a result over HTTP can hold one item fewer than over stdio, as a number is longer than a plain marker. A credential
+  keeps `[REDACTED]`, also a user name that is held as one. At most 16 values of a kind are
+  numbered in a call; a later one keeps the marker it has without numbers. Text from outside that is
+  written like a numbered marker is made to read as text (its brackets become parentheses). Over
+  stdio, in the log, in Activity and in the log export a marker has no number. The table behind
+  the numbers is in memory, keeps at most 4,096 values of a kind, and forgets a value that a
+  credential comes to equal. A value pushed out (someone who can put many distinct addresses
+  into results can do it, 16 new ones a call) gets a new number when it returns, never an old one,
+  so check a number across calls before relying on it. A result with a value past the 16th ends
+  its text with a line that says those have no number.
 - R5. **Untrusted text is data.** Every free-text value from a service (titles, release names, torrent
   names, announces, log lines) is fenced as `<<untrusted:SERVICE.FIELD>>…<</>>`, its own angle brackets
   escaped, control, zero-width and bidi characters stripped, and its length capped.

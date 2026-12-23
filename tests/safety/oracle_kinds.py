@@ -24,10 +24,13 @@ from urllib.parse import quote
 from mcparr.kinds import autobrr, docker, tdarr
 from mcparr.kinds.common import bounded_text, message, text
 from mcparr.safety import redact as redactor
-from mcparr.safety.masker import Category, Declared, Literal, mask
+from mcparr.safety.masker import Category, Declared, Literal, mask, mask_text
 from mcparr.safety.redact import HeldSecrets, holding, redact, scrub_held, trim_held
 from mcparr.service import _activity_arguments, _error_result, _held_label
 from safety import shapes_logins
+
+# A kind that has moved to the shared masker, for the functions that take its path.
+MOVED = "sonarr"
 
 # Letters and digits, and values with a mark that only a fix since f2c9936 holds in some form.
 HELD = [
@@ -200,6 +203,12 @@ def functions(value: str, held: HeldSecrets | None) -> dict[str, Callable[[], st
         "common.declared": lambda: str(text("s", "f", value, declared=declared)),
         "common.message": lambda: str(message("s", "f", value)),
         "common.bounded_text": lambda: str(bounded_text("s", "f", lambda: text("s", "f", value))),
+        "masker.text.64": lambda: str(mask_text(value, max_length=64)),
+        "masker.text.300": lambda: str(mask_text(value, max_length=300)),
+        "masker.lines.120": lambda: str(mask_text(value, lines=True, max_length=120)),
+        "common.moved.64": lambda: str(text(MOVED, "f", value, max_length=64)),
+        "common.moved.300": lambda: str(text(MOVED, "f", value)),
+        "common.declared.64": lambda: str(text("s", "f", value, declared=declared, max_length=64)),
         "autobrr.errors": lambda: json.dumps(autobrr._errors("error", [value], secrets)),
         "docker.line": lambda: _docker(raw),
         "tdarr.decoded": lambda: repr(tdarr._report_decoded({"text": "\n".join(lines)})),

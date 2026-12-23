@@ -1807,22 +1807,28 @@ def last_step(text: str) -> str:
     return text
 
 
-def last_step_within(answer: str, limit: int, whole: Collection[str] = ()) -> tuple[str, bool]:
-    """``answer`` with the last step, cut to ``limit`` characters where ``answer`` itself would be
-    cut (at the start of one of ``whole`` that the cut would split), and whether it was cut. What
-    the step hides takes less room than it did, so a cut of the stepped text would show text that
-    the cut of ``answer`` left out: that no pick among outputs has seen, or that an earlier cut
-    has split so that no pass knows it. Here it shows a part of ``answer`` as cut, whatever was
-    done to the text before (#379)."""
+def last_step_at(answer: str, limit: int, whole: Collection[str] = ()) -> tuple[str, int, bool]:
+    """``answer`` with the last step, where the cut to ``limit`` characters falls in it, and
+    whether it was cut: the cut falls where ``answer`` itself would be cut (at the start of one
+    of ``whole`` that the cut would split). What the step hides takes less room than it did, so a
+    cut of the stepped text would show text that the cut of ``answer`` left out: that no pick
+    among outputs has seen, or that an earlier cut has split so that no pass knows it. The text
+    to show is the first ``at`` characters of the stepped answer: a part of ``answer`` as cut,
+    whatever was done to the text before (#379)."""
     cut = len(answer) > limit
     at = _cut(answer, limit, whole) if cut else len(answer)
     if last_step(answer) == answer:
-        return answer[:at], cut
+        return answer, at, cut
     stepped, at = _stepped(answer, at)
-    shown = stepped[:at]
-    if len(shown) > limit:  # a marker can be longer than what it hides
-        return shown[: _cut(shown, limit, _MARKERS)], True
-    return shown, cut
+    if at > limit:  # a marker can be longer than what it hides
+        return stepped, _cut(stepped[:at], limit, _MARKERS), True
+    return stepped, at, cut
+
+
+def last_step_within(answer: str, limit: int, whole: Collection[str] = ()) -> tuple[str, bool]:
+    """:func:`last_step_at`, as the text to show and whether it was cut (#379)."""
+    stepped, at, cut = last_step_at(answer, limit, whole)
+    return stepped[:at], cut
 
 
 def redact_within(text: str, limit: int) -> tuple[str, bool]:

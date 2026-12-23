@@ -50,6 +50,7 @@ from mcparr.logins import LoginLocks, login_gate
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import USER_NAME_PARTS, Runtime, UnsavedValues
+from mcparr.safety import marker_guard, markers
 from mcparr.safety.fence import clean_text, one_line
 from mcparr.safety.masker import MARKERS, _as_much_as_redact, mask_text_found
 from mcparr.safety.redact import (
@@ -88,6 +89,8 @@ TOOL_HEALTH_PREFIX: Final = "tool:"
 SHORT_CREDENTIAL_HEALTH_PREFIX: Final = "short-credential:"
 # Kept apart from the instance's own, as a Test may name an instance that is not saved (#281).
 SHORT_UNSAVED_HEALTH_PREFIX: Final = "short-unsaved-credential:"
+# The health message that numbered markers have stopped (#333).
+NUMBERING_HEALTH_KEY: Final = "numbered-markers"
 # A held value shorter than this, such as a 4-digit PIN, masks every whole word equal to it, a
 # year say (#134).
 SHORT_CREDENTIAL_BELOW: Final = 5
@@ -640,8 +643,11 @@ def _validation_message(error: ValidationError, held: HeldSecrets) -> str:
     return "invalid arguments: " + "; ".join(parts)
 
 
-def _fit(output: ToolOutput) -> tuple[ToolOutput, dict[str, Any], int] | None:
-    """A list result cut from the end to its most items within the size limit (#106).
+def _fit(
+    output: ToolOutput, measure: Callable[[dict[str, Any]], int]
+) -> tuple[ToolOutput, dict[str, Any], int] | None:
+    """A list result cut from the end to its most items within the size limit (#106), the size
+    being ``measure`` of what the client gets.
 
     None if ``output`` is not a list result, or if not even its first item fits.
     """
@@ -653,7 +659,7 @@ def _fit(output: ToolOutput) -> tuple[ToolOutput, dict[str, Any], int] | None:
         count = (low + high) // 2
         shorter = output.first(count)
         structured = shorter.model_dump(mode="json")
-        if len(json.dumps(structured)) <= MAX_RESULT_BYTES:
+        if measure(structured) <= MAX_RESULT_BYTES:
             best, low = (shorter, structured, count), count + 1
         else:
             high = count - 1
@@ -670,7 +676,8 @@ def _error_result(
 ) -> types.CallToolResult:
     """An error result of ``message``, as the assistant reads it, masked with line breaks kept;
     with ``held``, its values too (#134, #333). An error of one of :data:`_REDACTOR_KINDS` (the
-    ``kind`` of the tool that failed) is redacted as before.
+    ``kind`` of the tool that failed) is redacted as before. Where the call is numbered, an
+    address or an email in it is too, with the numbers of the call's results (#333).
 
     ``message`` is ``"<tool>: <cause>"`` when ``tool`` is given. Where the masker hides the whole
     of it (of a kind that has moved), the result keeps the tool's name, masked as any name is,
@@ -692,7 +699,102 @@ def _error_result(
                 )
                 if name:
                     shown = f"{name}: {REDACTED if cause is None else cause}"
+    shown = marker_guard.attempt(
+        "numbering an error",
+        markers.mark_runs,
+        lambda: shown,
+        message,
+        shown,
+        None,
+        kind or "",
+        lines=True,
+    )
     return types.CallToolResult(content=[types.TextContent(type="text", text=shown)], is_error=True)
+
+
+def _numbered(
+    call: markers.Call, result: types.CallToolResult, size: int
+) -> tuple[types.CallToolResult, int]:
+    """``result`` with its markers numbered (see :mod:`mcparr.safety.markers`), and its size as
+    the client gets it. The structured content is read first, then each text, so the numbers
+    follow the result's own order. Where this fails, or a number would make the result longer
+    than the limit, the result is returned as it is without numbers, never with a sentinel and
+    never as a failed call (see :mod:`mcparr.safety.marker_guard`)."""
+    return marker_guard.attempt(
+        "numbering a result", _finish, lambda: _unnumbered(result, size), call, result, size
+    )
+
+
+def _finish(
+    call: markers.Call, result: types.CallToolResult, size: int
+) -> tuple[types.CallToolResult, int]:
+    finish = markers.Finisher(call)
+    structured = (
+        finish.tree(result.structured_content) if result.structured_content is not None else None
+    )
+    content = [
+        types.TextContent(type="text", text=finish.rewrite(block.text))
+        if isinstance(block, types.TextContent)
+        else block
+        for block in result.content
+    ]
+    if finish.capped and content and isinstance(content[-1], types.TextContent):
+        content[-1] = types.TextContent(
+            type="text", text=f"{content[-1].text}\n\n{markers.CAP_NOTE}"
+        )
+    numbered = result.model_copy(update={"content": content, "structured_content": structured})
+    wire = len(json.dumps(structured)) if structured is not None else size
+    if wire > MAX_RESULT_BYTES:
+        # The size was measured with the numbers the table would give then (see _wire_size); one
+        # that took numbers since may have made them wider. Without numbers it is never longer.
+        _log.warning("a numbered result was over the size limit; returned without numbers")
+        return _unnumbered(result, size)
+    return numbered, wire
+
+
+def _unnumbered(result: types.CallToolResult, size: int) -> tuple[types.CallToolResult, int]:
+    """``result`` as it is without numbers: each sentinel the call wrote as the marker it stands
+    for. Needs nothing of the numbering but the pattern of a sentinel."""
+    structured = result.structured_content
+    if structured is not None:
+        structured = marker_guard.plain_markers(structured)
+    content = [
+        types.TextContent(type="text", text=marker_guard.plain_markers(block.text))
+        if isinstance(block, types.TextContent)
+        else block
+        for block in result.content
+    ]
+    plain = result.model_copy(update={"content": content, "structured_content": structured})
+    return plain, len(json.dumps(structured)) if structured is not None else size
+
+
+def _wire_size(structured: dict[str, Any]) -> int:
+    """The size of ``structured`` as the client will get it: its markers with the numbers the
+    table gives them (a sentinel is longer than any of them), within one result's cap. Where the
+    numbering has failed, as the result will then be, without numbers."""
+    return marker_guard.attempt(
+        "measuring a result",
+        _numbered_size,
+        lambda: len(json.dumps(marker_guard.plain_markers(structured))),
+        structured,
+    )
+
+
+def _numbered_size(structured: dict[str, Any]) -> int:
+    call = markers.active()
+    if call is None or not call.wrote:
+        return len(json.dumps(structured))
+    return len(json.dumps(markers.Finisher(call, dry=True).tree(structured)))
+
+
+def _demoted(structured: dict[str, Any]) -> dict[str, Any]:
+    """``structured`` with each sentinel the call wrote as the marker it had, for a look at what
+    the result holds; the tree itself where the call wrote none."""
+    call = markers.active()
+    if call is None or not call.wrote:
+        return structured
+    demoted: dict[str, Any] = markers.demote_tree(call, structured)
+    return demoted
 
 
 class McpService:
@@ -721,6 +823,11 @@ class McpService:
         self._db = db
         self._health = health
         self._transport = transport
+        # What each number of a numbered marker stands for, in memory, for this process (#333).
+        self.markers = markers.Table()
+        # Set where the table cannot be cleaned of a value that is a credential now: no number is
+        # written again in this process (see _hold_for_log).
+        self._numbering_off = False
         # Shared with the interface's Test in a process that serves both (cli.web_state).
         self.login_locks = LoginLocks()
         # A token a login gave is held (masked everywhere) from the moment it is kept.
@@ -879,8 +986,34 @@ class McpService:
                 )
 
     def _hold_for_log(self) -> None:
-        """This process's log removes the running configuration's values from now on (#134)."""
-        hold_for_process(self._held)
+        """This process's log removes the running configuration's values from now on (#134), and
+        the table of numbered markers forgets each value that a credential now equals (#333)."""
+        held = self._held
+        hold_for_process(held)
+        # If the table cannot be cleaned it may hold a value that a credential equals now, so no
+        # number is written until a later reload cleans a table of its own (see _renew_numbering).
+        marker_guard.attempt_apart(
+            "forgetting held values", self._renew_numbering, self._stop_numbering, held
+        )
+
+    def _renew_numbering(self, held: HeldSecrets) -> None:
+        if self._numbering_off:
+            # An earlier reload failed: try again with a new table, whose numbers begin again.
+            self.markers = markers.Table()
+        self.markers.drop_equal(markers.credentials_of(held))
+        if self._numbering_off:
+            self._numbering_off = False
+            self._health.clear(NUMBERING_HEALTH_KEY)
+
+    def _stop_numbering(self) -> None:
+        self._numbering_off = True
+        self._health.set(
+            NUMBERING_HEALTH_KEY,
+            Severity.WARNING,
+            "numbered markers have stopped: MCParr could not clear its table of numbers after "
+            "a change of credentials, so results over HTTP read [REDACTED-IP] and the like "
+            "without numbers. The next reload tries again; a restart brings them back",
+        )
 
     def hold_tested(self, instance: str, values: Iterable[str]) -> None:
         """Hold the values the interface's Test uses for ``instance``, saved or not, after the
@@ -964,12 +1097,27 @@ class McpService:
         result_bytes = 0
         used: set[tuple[str, str]] = set()
         try:
-            if spec is None:
-                outcome = "refused"
-                name = _error_label(self._held, params.name)
-                result = _error_result(f"no tool named {name!r} is offered", self._held)
-            else:
-                result, outcome, result_bytes = await self._run(spec, arguments, used)
+            # Numbered markers are for a result a client reads over HTTP: a stdio process has
+            # numbers of its own, which no page of the server could look up (#333).
+            with marker_guard.contained(
+                (lambda: markers.numbering(self.markers))
+                if isinstance(ctx.request, HTTPConnection) and not self._numbering_off
+                else None
+            ) as numbered:
+                if spec is None:
+                    outcome = "refused"
+                    name = _error_label(self._held, params.name)
+                    result = _error_result(f"no tool named {name!r} is offered", self._held)
+                else:
+                    result, outcome, result_bytes = await self._run(spec, arguments, used)
+                if numbered is not None:
+                    result, result_bytes = _numbered(numbered, result, result_bytes)
+                elif isinstance(ctx.request, HTTPConnection):
+                    # A call over HTTP without numbers (off, or failed to start): text from
+                    # outside that is written like a numbered marker still reads as text, as a
+                    # client that has seen numbers would take it for ours. Over stdio no number
+                    # was ever given, so nothing there can be taken for one.
+                    result, result_bytes = _unnumbered(result, result_bytes)
             return result
         except anyio.get_cancelled_exc_class():
             outcome = "cancelled"
@@ -1053,16 +1201,24 @@ class McpService:
             return result, "error", 0
         structured = output.model_dump(mode="json")
         dumped = json.dumps(structured)
+        # A numbered result is looked at as it will be written, its sentinels as the markers they
+        # stand for: what a held value looks for is the text, not a call's random tags (#333).
+        checked = marker_guard.attempt(
+            "reading a result",
+            _demoted,
+            lambda: marker_guard.plain_markers(structured),
+            structured,
+        )
+        looked = dumped if checked is structured else json.dumps(checked)
         # Every string looked at as scrub sees it, hidden characters taken out too (#167), when the
         # dump shows one: it escapes them, so a value they split would not be seen there.
         if held and (
-            held.appears_in(dumped)
-            or (may_hide(dumped) and held.scrub_json(structured) != structured)
+            held.appears_in(looked) or (may_hide(looked) and held.scrub_json(checked) != checked)
         ):
             # A value that reached the result without passing the redactor: removed from the
             # whole result, which must still be a valid result of its tool, or none is returned.
             try:
-                cleaned = clean_result(spec.output_model, structured, held)
+                cleaned = clean_result(spec.output_model, checked, held)
                 output = spec.output_model.model_validate_json(json.dumps(cleaned))
             except ValidationError:
                 _log.warning("%s: a result that held a credential could not be cleaned", spec.name)
@@ -1080,9 +1236,9 @@ class McpService:
             structured = output.model_dump(mode="json")
             dumped = json.dumps(structured)
             self._note_user_names(held, runtime)
-        size = len(dumped)
+        size = _wire_size(structured)
         if size > MAX_RESULT_BYTES:
-            fitted = _fit(output)
+            fitted = _fit(output, _wire_size)
             if fitted is None:
                 _log.warning("%s returned %d bytes, over the limit", spec.name, size)
                 return (
@@ -1103,7 +1259,7 @@ class McpService:
                 size,
                 count,
             )
-            size = len(json.dumps(structured))
+            size = _wire_size(structured)
         return (
             types.CallToolResult(
                 content=[types.TextContent(type="text", text=result_text(output, structured))],
