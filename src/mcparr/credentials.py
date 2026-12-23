@@ -533,17 +533,25 @@ def _own_name(name: str) -> bool:
 
 
 def is_own_file(path: Path, data_dir: Path) -> bool:
-    """Whether ``path``, with links and ``..`` resolved, names one of MCParr's own files."""
+    """Whether ``path`` is one of MCParr's own files: by its name, with links and ``..``
+    resolved, or by its identity, so a hard link to one, another spelling of its name, and the
+    file that one of them is itself a link to are found too."""
     try:
         resolved = Path(os.path.realpath(path))
         root = Path(os.path.realpath(data_dir))
     except (OSError, ValueError):
         return True  # cannot tell: refuse
-    return resolved.parent == root and _own_name(resolved.name)
+    if resolved.parent == root and _own_name(resolved.name):
+        return True
+    try:
+        info = os.stat(resolved)
+    except (OSError, ValueError):
+        return False  # nothing there to read
+    return (info.st_dev, info.st_ino) in _own_file_ids(data_dir)
 
 
 def _own_file_ids(data_dir: Path) -> set[tuple[int, int]]:
-    """The (device, inode) of each of MCParr's own files, so a hard link to one is found."""
+    """The (device, inode) of each of MCParr's own files, of its target where one is a link."""
     ids: set[tuple[int, int]] = set()
     try:
         with os.scandir(data_dir) as entries:
@@ -551,7 +559,7 @@ def _own_file_ids(data_dir: Path) -> set[tuple[int, int]]:
                 if not _own_name(entry.name):
                     continue
                 try:
-                    info = entry.stat(follow_symlinks=False)
+                    info = entry.stat()
                 except OSError:
                     continue
                 ids.add((info.st_dev, info.st_ino))
@@ -563,16 +571,16 @@ def _own_file_ids(data_dir: Path) -> set[tuple[int, int]]:
 def _read_reference(path: Path, data_dir: Path) -> str:
     """A referenced file's text: a regular file of at most 64 KiB, so a FIFO cannot hang startup.
 
-    One of MCParr's own files is refused: by its path, links and ``..`` resolved, and by the
-    opened file's identity, so a hard link, or a link swapped in after the first check, does not
-    get past it either.
+    One of MCParr's own files is refused before it is opened, and once more by the identity of
+    the file that was opened, so a link swapped in after the first check does not get past it. The
+    identities are read both before and after the opening, as MCParr replaces its files.
     """
     if is_own_file(path, data_dir):
         raise OwnDataError(OWN_DATA_REFUSAL)
     own = _own_file_ids(data_dir)
 
     def refuse_own(info: os.stat_result) -> None:
-        if (info.st_dev, info.st_ino) in own:
+        if (info.st_dev, info.st_ino) in own | _own_file_ids(data_dir):
             raise OwnDataError(OWN_DATA_REFUSAL)
 
     return read_regular(path, _MAX_FILE_BYTES, check=refuse_own).decode("utf-8")
