@@ -1129,6 +1129,15 @@ class HeldSecrets:
             spans += found if at is None else [(at[s], at[e - 1] + 1) for s, e in found]
         return spans
 
+    def scrub_outside(self, text: str, start: int, end: int) -> str:
+        """``text`` with every held value replaced by the marker, except one that lies wholly
+        inside ``text[start:end]``: MCParr's own constant text there. A value that reaches out of
+        that part is hidden, the part of it inside as well."""
+        if not self:
+            return text
+        spans = [s for s in self._spans(text) if not (start <= s[0] and s[1] <= end)]
+        return _masked(text, spans) if spans else text
+
     def scrub(
         self,
         text: str,

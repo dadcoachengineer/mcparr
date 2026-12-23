@@ -402,6 +402,9 @@ class Call:
         self._by_token: dict[str, tuple[str, str, str]] = {}
         self._services: dict[tuple[str, str], set[str]] = {}
         self._written: dict[tuple[str, str], str] = {}
+        # The held values of a result that the last check cleaned and left sentinels in (#407):
+        # the numbered result is looked at again for them.
+        self.guard: HeldSecrets | None = None
 
     @property
     def wrote(self) -> bool:
