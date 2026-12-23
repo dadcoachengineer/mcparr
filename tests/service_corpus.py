@@ -25,6 +25,7 @@ app writes it. Every value is fake.
 
 from __future__ import annotations
 
+import base64
 import html
 import json
 import random
@@ -51,12 +52,52 @@ SHORT = ("plex", "movies")
 USER_NAMES = ("jsmith", "admin")
 HELD = (KEY, PASSWORD, SYMBOLS, ACCENTED, *SHORT, *USER_NAMES)
 MODES = ("none", "held")
+# Held values for the random texts only (the snapshot of main is of HELD alone): a password with
+# every character that a written form changes (``& < > ' " ! %`` and a letter beyond ASCII), and a
+# key with an invisible character inside it.
+SYMBOL_PASSWORD = "pa&ss<w>rd'\"!%\u00e91xyz"
+INVISIBLE_KEY = "fake\u200bkey-2222-XyZ789"
+WIDE_HELD = (*HELD, SYMBOL_PASSWORD, INVISIBLE_KEY)
 
 
 def held_for(mode: str) -> HeldSecrets:
     if mode == "none":
         return HeldSecrets(())
     return HeldSecrets(HELD, watch=USER_NAMES, user_names=USER_NAMES)
+
+
+def wide_held() -> HeldSecrets:
+    """:data:`WIDE_HELD`, with :data:`USER_NAMES` held as user names only."""
+    return HeldSecrets(WIDE_HELD, watch=USER_NAMES, user_names=USER_NAMES)
+
+
+def written(value: str) -> list[str]:
+    """``value`` in the forms that follow from writing it again, as :func:`forms` does not: in
+    Base64 (standard, URL alphabet, with no padding), glued to an address as ``x@<Base64>`` and
+    ``<Base64>@example.com``, as JSON inside JSON (the escapes written again, and a whole
+    document escaped as a string), and between tabs, alone."""
+    raw = value.encode()
+    plain = base64.b64encode(raw).decode()
+    url = base64.urlsafe_b64encode(raw).decode()
+    once = json.dumps(value)[1:-1]
+    twice = json.dumps(once)[1:-1]
+    document = json.dumps(json.dumps({"k": value}))[1:-1]
+    return [
+        plain,
+        url,
+        plain.rstrip("="),
+        f"x@{plain}",
+        f"{plain}@example.com",
+        f"user={url}",
+        once,
+        twice,
+        document,
+        json.dumps({"inner": json.dumps({"k": value})}),
+        f"\t{value}\t",
+        f"\t{value}",
+        f"{value}\t",
+        f"x@{value}",
+    ]
 
 
 def forms(value: str) -> list[str]:
@@ -230,6 +271,28 @@ FOUND_ARGUMENTS: tuple[dict[str, Any], ...] = (
             "n": "S3cr3t&P@ss/word+=2024!@2001:db8::15%406deeD56a576B80b51851fB3a495DAAAD0DeDE0 "
         }
     },
+)
+
+
+# Texts a random comparison with the wide held values found, where an answer showed what main's
+# hid: a value in Base64 with a character inside it that a fence keeps (U+FE0F) or that JSON
+# writes as an escape, in a place where the held-value search of the redactor finds nothing; and
+# the texts of the review of this move (a password as JSON writes it beside its Base64 and an
+# address, a key with a zero-width character in JSON inside JSON, a user name in Base64 after
+# ``x@`` and alone between tabs).
+_B64_USER = base64.b64encode(b"jsmith").decode()
+_B64_PASSWORD = base64.b64encode(SYMBOL_PASSWORD.encode()).decode()
+WIDE_FOUND = (
+    "user=cGEmc3M\ufe0f8dz5yZCciISXDqTF4eXo=<pa\x7f&<",
+    "anNtaXRo'x@cGEmc\x7f3M8dz5yZCciISXDqTF4eXo=&",
+    "plex\t ZmFrZS1wYXNzLTExMTE=/\u200b\\na\u00efve-p\u00e4ssword-9;ZmFrZS1wYXN 3649 jsmith: ",
+    "52884/user=ZmFrZS1hcGlrZXktMDAwMC1BYkMxMjM=&\u00e9>pa&ss<w>rd'\\\"!%\\u00e91xyz@x@"
+    "ZmFrZeKAi2tleS0yMjIyLVh5Wjc4OQ==\n",
+    json.dumps(SYMBOL_PASSWORD)[1:-1] + f" {_B64_PASSWORD}@example.com",
+    json.dumps(json.dumps(INVISIBLE_KEY)[1:-1])[1:-1] + " and " + json.dumps(INVISIBLE_KEY),
+    f"x@{_B64_USER}",
+    f"\t{USER_NAMES[0]}\t",
+    f"it said\t{USER_NAMES[1]}\tonly",
 )
 
 
@@ -434,7 +497,7 @@ def random_texts(seed: int, count: int) -> list[str]:
     each form, words that open a secret's shape, numbers and noise, joined by separators that
     shapes read."""
     chooser = random.Random(seed)  # noqa: S311 - a repeatable corpus, not a secret
-    held = [form for value in HELD for form in forms(value)]
+    held = [form for value in WIDE_HELD for form in [*forms(value), *written(value)]]
     pieces = [*PIECES, *held, *_WORDS, *BODIES]
     texts: list[str] = []
     for _ in range(count):
