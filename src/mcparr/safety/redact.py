@@ -472,6 +472,15 @@ _EMAIL_V6: Final = re.compile(
 # that are tried, and the work for each place, are bounded.
 _V6_RUN: Final = re.compile(r"[0-9A-Fa-f:.]{1,46}")
 _V6_ZONE: Final = re.compile(_V6_ZONE_TEXT)
+# A zone is 32 characters at most, as an interface name is not longer. A key that ``%40`` or ``%3A``
+# joined to an address (``user@2001:db8::15%40`` and 40 hex digits) was read as such a zone up to
+# that limit, and what was left of it showed (#380). A word after the ``%`` that is longer than the
+# limit is no name: the zone takes in all of it, to a character that an address, another login or a
+# parameter goes on with (that is not the end of a key, and the later passes read it as they did).
+# A shorter word is a zone as before, which ends at its last letter or digit.
+_V6_ZONE_WORD: Final = re.compile(r"[0-9A-Za-z._~-]*[0-9A-Za-z_~-]")
+_V6_ZONE_WORD_STOPS: Final = tuple("@%+:[=")
+_V6_ZONE_LIMIT: Final = 32
 _V6_COLONS: Final = 8
 _HEX_COLONS: Final = re.compile(r"[0-9A-Fa-f:]{0,45}$")
 # Run after the token-like pass, on what it left: an address beside a held value's mark, which is
@@ -546,6 +555,10 @@ def ipv6_end(text: str, start: int) -> int | None:
         end = begin + length
         zone = _V6_ZONE.match(text, end)
         after = zone.end() if zone else end
+        word = _V6_ZONE_WORD.match(text, zone.start() + 1) if zone else None
+        if word and len(word[0]) > _V6_ZONE_LIMIT:
+            stop = text[word.end() : word.end() + 1]
+            after = word.end() if stop not in _V6_ZONE_WORD_STOPS else after
         if bracket:
             if text.startswith("]", after):
                 return after + 1

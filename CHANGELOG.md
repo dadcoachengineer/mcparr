@@ -49,6 +49,12 @@ heading to the next, as the notes of that version's GitHub Release.
   - A `[REDACTED]` inside a password's word counts as one character, so the rest of it goes too. A
     login with `%2540` is also masked where autobrr's error text made its host a marker.
   ([#366](https://github.com/dadcoachengineer/mcparr/issues/366)).
+- **The end of a key after an IPv6 login is masked:** `user@2001:db8::15%40` and a key of 38 or 40
+  characters (also with `%3A`) showed the last 8 to 10 characters, because the login read the key
+  as an interface zone up to its 32-character limit. Now the zone takes in the rest of the word,
+  unless an address, a port, another login or a parameter follows it. A real zone
+  (`2001:db8::1%eth0`) is as before
+  ([#380](https://github.com/dadcoachengineer/mcparr/issues/380)).
 - **A session cookie or a bearer token in an error no longer hides the whole text:** in an Uptime
   Kuma monitor name or a torrent name, a text with a cookie such as `sid_1=abc123`, or a bearer
   value glued to an address, was hidden whole. Now only the words that carry it are `[REDACTED]`
