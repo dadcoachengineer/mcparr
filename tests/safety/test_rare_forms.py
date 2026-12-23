@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from mcparr.kinds import autobrr
 from mcparr.kinds.common import message, text, unfenced
 from mcparr.safety import rare_forms
 from mcparr.safety import redact as redactor
@@ -70,7 +71,12 @@ DATA = Path(__file__).parent / "data"
         ("password is C:\\Users\\Hunter2!x", "password is C:\\Users\\Hunter2!x"),
         ("password is Show-Name-S01E02-GRP", "password is Show-Name-S01E02-GRP"),
         ("password is Movie-2021-Remux-GRP", "password is Movie-2021-Remux-GRP"),
-        ("password is Tr0ub4dor[REDACTED]", "password is Tr0ub4dor[REDACTED]"),
+        # A marker in the word (a held value a pass found in it) is one character of it.
+        ("password is Tr0ub4dor[REDACTED]", f"password is {R}"),
+        ("password is Hu[REDACTED]2!xyz9.", f"password is {R}."),
+        ("password is Required[REDACTED]", "password is Required[REDACTED]"),
+        ("password is [REDACTED]", "password is [REDACTED]"),
+        ("password is [REDACTED][REDACTED]", "password is [REDACTED][REDACTED]"),
     ],
 )
 def test_a_password_in_a_sentence(value: str, now: str) -> None:
@@ -197,6 +203,36 @@ def test_a_login_with_an_at_encoded_twice(value: str, now: str) -> None:
 )
 def test_a_qbittorrent_cookie_that_a_next_parameter_follows(value: str, now: str) -> None:
     assert redact(value) == now
+
+
+@pytest.mark.parametrize(
+    ("value", "now"),
+    [
+        ("u:Pass1234%2540example.com", f"u:{E}"),
+        ("u:Pa[REDACTED]ss12%2540example.com", f"u:{E}"),
+        ("password is Hunter2!xyz9 ok", f"password is {R} ok"),
+        ("QBT_SID_8080=abc123def&user=x", f"{R}&amp;user=x"),
+        ("key AKIAIOSFODNN7EXAMPLE ok", f"key {R} ok"),
+    ],
+)
+def test_the_rules_hold_in_an_autobrr_error(value: str, now: str) -> None:
+    assert autobrr._errors("error", [value]) == [f"<<untrusted:autobrr.error>>{now}<</>>"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "main.py:42:Pass1234%2540example.com ok",
+        "a.py:42:7:Pass1234%2540example.com",
+        "x.py:123456:Pass1234%2540example.com",
+    ],
+)
+def test_no_text_is_read_as_a_password_after_a_line_number(value: str) -> None:
+    assert rare_forms.apply(value) == value
+
+
+def test_the_line_number_rule_is_the_redactors() -> None:
+    assert rare_forms._AFTER_LINE == redactor._AFTER_LINE
 
 
 def test_the_rules_hold_on_every_path() -> None:

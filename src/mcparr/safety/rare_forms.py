@@ -41,19 +41,21 @@ _MIXED_WORD: Final = re.compile(r"(?=[A-Za-z0-9]*[A-Za-z])(?=[A-Za-z0-9]*[0-9])[
 _DRIVE_PATH: Final = re.compile(r"[A-Za-z]:\\")
 _EMAIL_SHAPE: Final = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 _IDENTIFIER_PATH: Final = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+")
-_PLACEHOLDER: Final = re.compile(
-    r"(?i)\$\{?\w+\}?|<[^>]*>|\*+|x{4,}|\.{3,}|[^\s\[\]]*\[REDACTED(?:-[A-Z]+)?\][^\s\[\]]*"
-)
+_MARK_RE: Final = re.compile(_MARK)
+_MARK_END: Final = re.compile(rf"{_MARK}\Z")
+_PLACEHOLDER: Final = re.compile(r"(?i)\$\{?\w+\}?|<[^>]*>|\*+|x{4,}|\.{3,}")
 
 
 def _is_password_shaped(value: str) -> bool:
     """8 to 128 printable ASCII characters, at least three of the four kinds (lower case, upper
     case, digit, other), and either a word that holds a letter and a digit, or an other that is
     not the last character. Not a placeholder, a path, a URL, an address, a dotted name, a file
-    name or a release name."""
-    if not 8 <= len(value) <= 128 or not value.isascii() or not value.isprintable():
+    name or a release name. A marker in the value (a held value that a pass found in it) is one
+    other character, so the rest of the password is masked with it."""
+    if _PLACEHOLDER.fullmatch(value):
         return False
-    if _PLACEHOLDER.fullmatch(value) or "[REDACTED" in value:
+    value = _MARK_RE.sub("#", value)
+    if not 8 <= len(value) <= 128 or not value.isascii() or not value.isprintable():
         return False
     lower = any(c.islower() for c in value)
     upper = any(c.isupper() for c in value)
@@ -77,6 +79,11 @@ def _is_password_shaped(value: str) -> bool:
     return not (_FILE_NAME.fullmatch(value) or _RELEASE_PART.search(value))
 
 
+def _ends_marker(text: str, start: int, stop: int) -> bool:
+    """Whether the ``]`` at ``stop - 1`` closes a marker that begins after ``start``."""
+    return text[stop - 1] == "]" and _MARK_END.search(text, start, stop) is not None
+
+
 def _prose_passwords(text: str) -> str:
     parts: list[str] = []
     done = 0
@@ -89,7 +96,7 @@ def _prose_passwords(text: str) -> str:
         if end - start > 129:
             continue
         stop = end
-        while stop > start and text[stop - 1] in _VALUE_END:
+        while stop > start and text[stop - 1] in _VALUE_END and not _ends_marker(text, start, stop):
             stop -= 1
         if _is_password_shaped(text[start:stop]):
             parts += [text[done:start], _MARKER]
@@ -108,7 +115,10 @@ _AWS_KEY_ID: Final = re.compile(
 # 3. A login whose "@" is written twice encoded (``%2540``): what the passes mask for ``%40``, its
 # password and its host, here as a marker. Same start and same password characters as the last
 # step's rule for ``%40`` (redact._BEFORE_HOST).
-_LOGIN_START: Final = r"((?<!pkg):(?![/\\]|[0-9A-Fa-f.]{1,16}/))"
+_AFTER_LINE: Final = (
+    r"(?<!:[0-9])(?<!:[0-9]{2})(?<!:[0-9]{3})(?<!:[0-9]{4})(?<!:[0-9]{5})(?<!:[0-9]{6})"
+)
+_LOGIN_START: Final = rf"((?<!pkg){_AFTER_LINE}:(?![/\\]|[0-9A-Fa-f.]{{1,16}}/))"
 _LOGIN_CHAR: Final = r"[^\s\"'`@:,;&=|<>()\[\]{}]"
 _DOUBLE_HOST: Final = (
     r"(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}"
@@ -119,8 +129,15 @@ _DOUBLE_HOST: Final = (
     r"|(?i:localhost)(?![A-Za-z0-9_-]|\.[A-Za-z0-9])"
     r"|(?=[0-9_-]{0,62}[A-Za-z])[A-Za-z0-9][A-Za-z0-9_-]{0,62}(?=:\d{1,5}(?![A-Za-z0-9])))"
 )
+_PASSWORD: Final = rf"(?:{_LOGIN_CHAR}|{_MARK}){{1,256}}"
+# Where autobrr's passes took ``2540example.com`` for a host, the text is ``%[REDACTED-HOST]``:
+# read as the same login only where the password holds a letter and a digit (``ab:90%`` is a
+# percentage, as redact._BEFORE_MARKED_HOST also leaves it).
+_MARKED_HOST: Final = (
+    rf"(?=[^\s%]*[A-Za-z])(?=[^\s%]*[0-9]){_PASSWORD}%(?=\[REDACTED-HOST\])\[REDACTED-HOST\]"
+)
 _DOUBLE_ENCODED_LOGIN: Final = re.compile(
-    rf"{_LOGIN_START}(?:{_LOGIN_CHAR}|{_MARK}){{1,256}}%2540{_DOUBLE_HOST}"
+    rf"{_LOGIN_START}(?:{_PASSWORD}%2540{_DOUBLE_HOST}|{_MARKED_HOST})"
 )
 
 # 4. qBittorrent's session cookie, named for its port (``QBT_SID_8080``), that a next parameter
@@ -138,7 +155,7 @@ def _login(match: re.Match[str]) -> str:
 
 def apply(body: str) -> str:
     """``body`` with the four rules."""
-    if "%2540" in body:
+    if "%2540" in body or "%[REDACTED-HOST]" in body:
         body = _DOUBLE_ENCODED_LOGIN.sub(_login, body)
     if "&" in body:
         body = _SESSION_COOKIE.sub(_MARKER, body)
