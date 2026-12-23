@@ -183,6 +183,32 @@ def use_masker(kind: str) -> None:
     _MASKER_KINDS.add(kind)
 
 
+def masked_plain(value: str, *, lines: bool = False) -> str:
+    """``value`` as a kind that has moved to the shared masker masks it, with no last step: the
+    values the call holds masked as one text (see :func:`mcparr.safety.masker.mask_text`), the
+    whole text hidden where the masker gives none. Every pick a kind makes is made on this, and
+    :func:`stepped_text` lays the step over what is picked (#379). With ``lines`` the line breaks
+    of ``value`` stay."""
+    with unstepped():
+        masked = mask_text(value, lines=lines)
+    return REDACTED if masked is None else masked
+
+
+def stepped_text(
+    service: str, value: str, masked: str, limit: int, *, lines: bool = False
+) -> tuple[str, bool]:
+    """What :func:`text` shows of ``masked``, ``value`` masked without the step (see
+    :func:`masked_plain`), cut to ``limit``: the cut falls where it falls on ``masked``, and the
+    step, the call's setting and the numbers are laid over what is left, within the room the cut
+    leaves. The text, and whether it is cut. ``value`` may be a text that ``masked`` is only
+    partly of: what cannot be laid over it is left as ``masked`` has it."""
+    stepped, at, cut = last_step_at(masked, limit, MARKERS)
+    declared = declared_names()
+    read, at = read_over(service, value, declared, masked, stepped, at, limit, lines=lines)
+    shown, at = mark_runs_within(value, read, declared, service, at=at, limit=limit, lines=lines)
+    return shown[:at], cut or at < len(shown)
+
+
 def text(
     service: str,
     field: str,

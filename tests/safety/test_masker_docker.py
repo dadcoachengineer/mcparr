@@ -289,7 +289,7 @@ def test_the_errors_of_docker_s_tools_are_masked_by_the_masker() -> None:
     assert "docker" not in service._REDACTOR_KINDS
     held = HeldSecrets([PASSWORD])
     text = "docker_logs: docker instance 'Bearer abcdef123!2001:db8::1': unreachable (hunter2x)"
-    old = service._error_result(text, held, "tdarr").content[0]
+    old = service._error_result(text, held, "autobrr").content[0]
     new = service._error_result(text, held, "docker").content[0]
     assert getattr(new, "text", None) == getattr(
         service._error_result(text, held, "radarr").content[0], "text", None

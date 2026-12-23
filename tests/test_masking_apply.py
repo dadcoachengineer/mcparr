@@ -65,12 +65,12 @@ async def _call(case: Case, answers: object) -> tuple[ToolOutput, object]:
     )
 
 
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.service)
+@pytest.mark.parametrize("case", CASES, ids=lambda case: f"{case.service}-{case.tool}")
 async def test_the_default_gives_what_no_policy_gives(case: Case) -> None:
     assert await result(case, HOSTILE, DEFAULT) == await result(case, HOSTILE, None)
 
 
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.service)
+@pytest.mark.parametrize("case", CASES, ids=lambda case: f"{case.service}-{case.tool}")
 @pytest.mark.parametrize("kind", list(PIECES))
 async def test_a_kind_shown_by_itself_is_in_the_result_and_no_other_is(
     case: Case, kind: str
@@ -83,7 +83,7 @@ async def test_a_kind_shown_by_itself_is_in_the_result_and_no_other_is(
     assert KEY not in out
 
 
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.service)
+@pytest.mark.parametrize("case", CASES, ids=lambda case: f"{case.service}-{case.tool}")
 async def test_with_everything_shown_no_credential_is_in_a_result(case: Case) -> None:
     everything = DEFAULT | {V.ADDRESS, V.EMAIL, V.USER_NAME, V.IRC_NICK}
     out = await result(case, HOSTILE, everything)
@@ -95,11 +95,16 @@ async def test_with_everything_shown_no_credential_is_in_a_result(case: Case) ->
             assert form not in out, (case.service, form)
 
 
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.service)
+@pytest.mark.parametrize("case", CASES, ids=lambda case: f"{case.service}-{case.tool}")
 async def test_a_path_is_masked_only_where_the_service_has_paths_and_the_operator_masks_them(
     case: Case,
 ) -> None:
     shown_by_default = await result(case, HOSTILE, DEFAULT)
-    assert PATH in shown_by_default or V.FILE_PATH not in case.kind.values
     masked = await result(case, HOSTILE, DEFAULT - {V.FILE_PATH})
+    if case.extra.get("paths") is False:
+        # A field the kind drops folders from whatever the setting: there is no path to mask.
+        assert PATH not in shown_by_default
+        assert PATH not in masked
+        return
+    assert PATH in shown_by_default or V.FILE_PATH not in case.kind.values
     assert (PATH not in masked) is (V.FILE_PATH in case.kind.values)

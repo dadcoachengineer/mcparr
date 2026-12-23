@@ -5,9 +5,10 @@ steps 5 to 7).
    snapshot holds, which a script made from main at ``masking_kinds.COMMIT``.
 2. What each kind returns for every row, nothing held, keys held, and short words and user names
    held, is what main returned, but for the answers ``data/kinds_<kind>_changes.json`` lists. Each
-   of those is explained (#357, #364, or a reason of its own kind), and shows nothing that main's
-   answer hid. A branch that
-   moves a kind lists the answers it changes there and explains each.
+   of those is explained (#357, #364, or a reason of its own kind: Docker's, or for Tdarr a
+   held key written in an escape, or a held short word, that the masker hides), and shows nothing
+   that main's answer hid. A branch that moves a kind lists the answers it changes there and
+   explains each.
 3. Every field a kind fences text in is reached by a row.
 4. The lines of autobrr that today's host-name pass, its rule for a nick followed by digits and its
    rule for a short network value hide keep the part that is hidden hidden. These are not held
@@ -47,9 +48,14 @@ FENCE = re.compile(r"<<untrusted:[a-z0-9_.]*>>|<</>>")
 SEEDS = ("1", "2")
 # A field whose text a kind keeps for itself, never fenced: Tdarr's stored file name.
 UNFENCED = {"tdarr": {"file"}}
-# The reasons a listed answer may have: the two issues, and Docker's own (it has moved, #333).
-ISSUES = ("#357", "#364")
-OWN_REASONS = {"docker": tuple(masking_docker.REASONS)}
+LINES = ("#357", "#364")
+# What explains an answer of each kind: the two issues, and for the kinds that have moved to the
+# shared masker (#333) their own reasons.
+EXPLAINED = {
+    "docker": (*LINES, *masking_docker.REASONS),
+    "autobrr": LINES,
+    "tdarr": (*LINES, masking_kinds.KEY_FORM, masking_kinds.SHORT_WORD),
+}
 
 
 @pytest.fixture(scope="module")
@@ -98,8 +104,8 @@ def test_each_listed_answer_is_explained_and_shows_nothing_main_hid(kind: str) -
     main = SNAPSHOT[kind]["returned"]
     for change in CHANGES[kind]:
         row = SNAPSHOT[kind]["rows"][change["row"]]
-        assert change["why"] in (*ISSUES, *OWN_REASONS.get(kind, ())), row
-        assert masking_kinds.why(row) == change["why"], row
+        assert change["why"] in EXPLAINED[kind], row
+        assert masking_kinds.why(row, change["scenario"]) == change["why"], row
         then = main[change["scenario"]][change["row"]]
         assert then != change["now"]
         for before, after in zip(_texts(then), _texts(change["now"]), strict=True):
@@ -114,7 +120,10 @@ def test_the_listed_answers_are_counted_by_their_reasons() -> None:
         "a held form main does not read": 10,
         "a short held word, in any case and inside a word": 7,
         "a first line of a stream cut at 8 KiB": 4,
+        masking_kinds.KEY_FORM: 8,
+        masking_kinds.SHORT_WORD: 13,
     }
+    assert {c["why"] for c in CHANGES["autobrr"]} <= set(LINES)
 
 
 @pytest.mark.parametrize("kind", KINDS)

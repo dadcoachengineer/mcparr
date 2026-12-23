@@ -26,6 +26,13 @@ from test_kind_openaudible import sample_log as openaudible_log
 from test_kind_openaudible import status_json as openaudible_status
 from test_kind_recyclarr import SERVER_FILE as RECYCLARR_SERVER_FILE
 from test_kind_recyclarr import job as recyclarr_job
+from test_kind_tdarr import answers as tdarr_answers
+from test_kind_tdarr import (
+    failed_answers,
+    node,
+    report,
+    report_path,
+)
 
 from mcparr.kinds.base import ServiceKind
 from mcparr.kinds.bazarr import BAZARR
@@ -46,6 +53,7 @@ from mcparr.kinds.recyclarr import RECYCLARR
 from mcparr.kinds.seerr import SEERR
 from mcparr.kinds.sonarr import SONARR
 from mcparr.kinds.tautulli import TAUTULLI
+from mcparr.kinds.tdarr import TDARR
 
 # The folder the file kinds' fixtures are written in, removed when the run ends.
 _FILES = Path(tempfile.mkdtemp(prefix="mcparr-masking-apply-"))
@@ -243,6 +251,17 @@ def _npm(text: str) -> Mapping[str, Answer]:
     return {"/api/tokens": login, "/api/nginx/access-lists": [row]}
 
 
+# --- Tdarr: a node's name, which keeps a path, and a job's report line, which drops folders ------
+
+
+def _tdarr_nodes(text: str) -> Mapping[str, Answer]:
+    return tdarr_answers(**{"/api/v2/get-nodes": {"node-1": node(_id="node-1", nodeName=text)}})
+
+
+def _tdarr_job(text: str) -> Mapping[str, Answer]:
+    return failed_answers(**{report_path("job-new"): report("job-new", text=text)})
+
+
 def _file_case(
     kind: ServiceKind,
     tool: str,
@@ -313,4 +332,13 @@ CASES: tuple[Case, ...] = (
     Case(QBITTORRENT, "qbittorrent_torrents", {}, _qbittorrent),
     Case(NPM, "npm_access_lists", {}, _npm),
     Case(DOCKER, "docker_containers", {}, _docker),
+    Case(TDARR, "tdarr_nodes", {}, _tdarr_nodes),
+    # A report line has its folders dropped by Tdarr whatever the setting: no path in it to mask.
+    Case(
+        TDARR,
+        "tdarr_job",
+        {"footprint_id": "fp-show-2"},
+        _tdarr_job,
+        extra={"paths": False},
+    ),
 )

@@ -34,8 +34,8 @@ SERVICES = {
 HOSTILE = "srv 192.0.2.50 mail amy@example.com user jsmith key Zq9-fake-key-0000 path /mnt/media/tv"
 
 
-def test_there_is_one_case_for_each_of_the_services() -> None:
-    assert sorted(case.service for case in CASES) == sorted(SERVICES)
+def test_there_is_a_case_for_each_of_the_services_and_two_for_tdarr() -> None:
+    assert sorted(case.service for case in CASES) == sorted([*SERVICES, "tdarr", "tdarr"])
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.service)

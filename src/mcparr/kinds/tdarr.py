@@ -58,12 +58,11 @@ library a worker's file is in, so the queue reports processing per instance, fro
 
 from __future__ import annotations
 
-import bisect
 import hashlib
 import json
 import math
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -81,35 +80,24 @@ from mcparr.kinds.common import (
     InstanceInput,
     as_dict,
     as_list,
-    bounded_text,
     choose_instance,
     flag,
     get_json,
-    message,
+    masked_plain,
     number,
+    stepped_text,
     text,
-    unfenced,
+    use_masker,
     word,
 )
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ResponseTooLarge, ServiceClient, ServiceError
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
-from mcparr.safety.fence import fence, one_line
-from mcparr.safety.redact import (
-    HELD_MARK,
-    REDACTED,
-    cut_held,
-    held_bounded,
-    held_spans,
-    last_step_within,
-    mark_room,
-    note_held,
-    redact,
-    scrub_held,
-    shows_other,
-    unstepped,
-    watches_held,
-)
+from mcparr.safety.encoded import margin
+from mcparr.safety.fence import _cut, fence, one_line
+from mcparr.safety.markers import MARKER_FORMS
+from mcparr.safety.masker import MARKERS, Span, _laid, held_masker, marked, merged
+from mcparr.safety.redact import HELD_MARK, REDACTED, current_held
 from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_MEMORY_VALUE,
@@ -122,6 +110,7 @@ from mcparr.tools.registry import (
 )
 
 KIND: Final = "tdarr"
+use_masker(KIND)
 
 
 @cache
@@ -269,14 +258,19 @@ _ETA: Final = re.compile(r"[0-9]{1,4}(?::[0-9]{2}){1,2}")
 # What a report line can carry that docs/services.md rules out, reduced before it is returned:
 # Tdarr's own file record, the job, node and worker that wrote the line, and folder paths.
 _FILE_RECORD: Final = re.compile(r"fileVfileVersionLogJSONString:.*", re.DOTALL)
-# Every repeat is bounded, so a hostile line costs time linear in its length. A name has room for
-# a held value's mark in place of the value (see mark_room).
-_NAME: Final = mark_room(r"^\[\]\n", 0, 128)
+_RECORD_LEFT: Final = "[Tdarr's file record left out]"
+# Every repeat is bounded, so a hostile line costs time linear in its length. This is read on a
+# masked line (see _Report), so a name may hold a marker, which is written with brackets: one
+# stands for a whole part of the name, and a name's own brackets still end it.
+_MASKED: Final = r"\[REDACTED[^\[\]\n]{0,40}\]"
+_NAME: Final = rf"(?:[^\[\]\n]|{_MASKED}){{0,128}}"
 _WRITER: Final = re.compile(
-    r"(?:(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{1,64}:)?"
+    rf"(?:(?:(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{{1,64}}|{_MASKED}):)?"
     rf"Node\[{_NAME}\]:Worker\[{_NAME}\]:\s*"
 )
-_NAMED: Final = re.compile(rf"\b(Node|Worker)\[{_NAME}\]")
+# A masked run may take the name's end with it ("Node[token=" and a value as far as the next
+# space): what is left of the name is dropped with it.
+_NAMED: Final = re.compile(rf"\b(Node|Worker)\[(?:{_NAME}\]|[^\[\]\n]{{0,128}}{_MASKED}(?!\]))")
 # The node or worker a job is sent to, which Tdarr names after the colon, to the line's end (#130).
 _SENT_TO: Final = re.compile(r"(sending job to (?:Node relay|worker):).*", re.IGNORECASE)
 # A node's configuration, which Tdarr writes as JSON near the start of a job: left out to the line's
@@ -380,51 +374,41 @@ def _obj(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _file_name(value: object) -> str | None:
-    """The last part of a worker's file path: its folders are never reported."""
-    if not isinstance(value, str):
-        return None
-    # Bounded as returned: the split after the mark is part of what is bounded (#134).
-    return bounded_text(
-        KIND, "worker.file", lambda: text(KIND, "worker.file", _last_part_held(value))
+# A path's separators, as a worker's file path is split for its last part.
+_SEPARATOR: Final = re.compile(r"[/\\]")
+_NOT_SEPARATOR: Final = re.compile(r"[^/\\]")
+# The markers a cut never splits.
+_WHOLE: Final = (*MARKERS, MARKER_FORMS)
+# The most a file's name shows, as text() cuts any name.
+_NAME_LENGTH: Final = 300
+
+
+def _cuts_a_path(raw: str, shown: str) -> bool:
+    """Whether ``shown``, ``raw`` masked, has a run that took a path's separator and starts inside
+    a part, not at its start: a last part read from ``shown`` would run back into the part before
+    the separator, a folder (#134). Where the runs of ``raw`` cannot be told, it does."""
+    if "[REDACTED" not in shown or _SEPARATOR.search(raw) is None:
+        return False
+    laid = _laid(raw, shown)
+    if laid is None:
+        return True
+    return any(
+        start > 0 and _NOT_SEPARATOR.match(raw[start - 1]) and _SEPARATOR.search(raw, start, end)
+        for start, end, _ in laid
     )
 
 
-# A path's separators, as a worker's file path is split for its last part.
-_SEPARATOR: Final = re.compile(r"[/\\]")
-
-
-def _last_part_held(value: str) -> str:
-    """``value``'s last part, after every held value in the whole path is removed, so none a
-    separator splits is left in it. A watched user name is noted only from the part kept, not
-    from a folder left out (#300)."""
-    if watches_held(value):
-        note_held(value[_last_separator(value, held_spans(value)) + 1 :])
-    return _SEPARATOR.split(scrub_held(value, note=False))[-1]
-
-
-def _last_separator(value: str, spans: list[tuple[int, int]]) -> int:
-    """Where ``value``'s last separator outside every one of ``spans`` is, or -1: found from
-    the end, stepping over a whole span at a time, so the time is linear in the path."""
-    merged: list[list[int]] = []
-    for start, end in sorted(spans):
-        if merged and start <= merged[-1][1]:
-            merged[-1][1] = max(merged[-1][1], end)
-        else:
-            merged.append([start, end])
-    starts = [start for start, _ in merged]
-    # Each kind is searched again only once the span stepped over is before it.
-    slash, back = value.rfind("/"), value.rfind("\\")
-    while (at := max(slash, back)) != -1:
-        inside = bisect.bisect_right(starts, at) - 1
-        if inside < 0 or at >= merged[inside][1]:
-            return at
-        end = merged[inside][0]
-        if slash >= end:
-            slash = value.rfind("/", 0, end)
-        if back >= end:
-            back = value.rfind("\\", 0, end)
-    return -1
+def _file_name(value: object) -> str | None:
+    """The last part of a worker's file path: its folders are never reported. Each held value in
+    the whole path is taken out first, so none a separator splits is left in the part kept (#134);
+    the part is masked, and the step and the call's setting are laid over it."""
+    if not isinstance(value, str):
+        return None
+    last = _last_part_marked(one_line(value))
+    if not last:
+        return None
+    shown, cut = stepped_text(KIND, last, masked_plain(last), _NAME_LENGTH)
+    return fence(KIND, "worker.file", shown, max_length=_NAME_LENGTH, whole=_WHOLE, cut=cut)
 
 
 # --- schedules (#268, #293)
@@ -1343,29 +1327,24 @@ def _no_error(outcome: str | None) -> bool:
     )
 
 
-def _reduced(line: str) -> str:
-    """``line`` without what docs/services.md says is never returned: Tdarr's file-record JSON, a
-    node's configuration, a flow function's code that reads as source, the job, node and worker
-    that wrote it, or that its job was sent to, and the folders of any path (only its last part is
-    kept). A path with spaces is found only in quotes; unquoted, its folders up to a space may
-    remain."""
-    # A held credential the cut would split goes whole, and every held one goes before a path is
-    # shortened, which could break one up (GHSA-g586-q6f4-wwfc).
-    line = cut_held(line, MAX_LINE_CHARS)
-    # A watched user name is noted from what the line keeps, as written, not from a part left
-    # out (#300).
-    # The line as written is reduced again only when the reduction left out a held value.
-    scrubbed = scrub_held(line, note=False)
-    kept = _left(scrubbed)
-    if watches_held(line):
-        whole = kept.count(HELD_MARK) == scrubbed.count(HELD_MARK)
-        note_held(line if whole else _left(line))
-    return kept
+# The most characters of report lines masked as one text.
+_BLOCK_CHARS: Final = 60_000
+# A report line that can hold what a tool looks for in it, as written: the masker only takes text
+# out of a line, so a line without it is not looked at.
+_AN_ERROR: Final = re.compile("error|fail", re.IGNORECASE)
+
+
+def _a_record(raw: str) -> bool:
+    """Whether a line, as written, may hold an ffmpeg progress record."""
+    return "frame=" in raw and "fps=" in raw
+
+
+_HELD_UP_TEXT: Final = "Too many packets buffered for output stream"
 
 
 def _left(line: str) -> str:
     """What :func:`_reduced` keeps of ``line``, once held values are removed."""
-    line = _FILE_RECORD.sub("[Tdarr's file record left out]", line)
+    line = _FILE_RECORD.sub(_RECORD_LEFT, line)
     line = _WRITER.sub("", line)
     line = _NAMED.sub(r"\1[]", line)
     named = line.find(_NODE_CONFIG)
@@ -1377,15 +1356,6 @@ def _left(line: str) -> str:
     line = _DOUBLE_QUOTED_PATH.sub(lambda m: f'"{_last_part(m[1])}"', line)
     line = _SINGLE_QUOTED_PATH.sub(lambda m: f"'{_last_part(m[1])}'", line)
     return _FOLDERS.sub("", line)
-
-
-def _lines(report: dict[str, Any]) -> list[str]:
-    """The end of a report's text, reduced (see :func:`_reduced`), its blank lines left out."""
-    body = report.get("text")
-    if not isinstance(body, str):
-        return []
-    lines = (_reduced(line).strip() for line in body.splitlines()[-MAX_SCANNED_LINES:])
-    return [line for line in lines if line]
 
 
 # ffmpeg's progress line, as a health check or transcode writes it to the report:
@@ -1420,39 +1390,239 @@ class Decoded:
         return round(self.frames / self.seconds, 2)
 
 
-def _decoded(lines: list[str]) -> Decoded | None:
-    """The frame count and decoded time of the last ffmpeg progress record: from a line's last
-    ``frame=`` to its end, holding ``fps=`` as ffmpeg's does (so a plugin's own ``frame=`` is not
-    one). Its time is None if that record has none (``time=N/A``): a time is never taken from an
-    earlier record on the same line."""
-    for line in reversed(lines):
-        record = next(reversed(list(_FRAMES.finditer(line))), None)
-        if record is None or not _RATE.search(line, record.end()):
-            continue
-        found = _TIME.search(line, record.end())
-        seconds = None
-        if found is not None:
-            hours, minutes, rest = found.groups()
-            seconds = round(int(hours) * 3600 + int(minutes) * 60 + float(rest), 2)
-        # Anywhere in the report: one that holds two ffmpeg runs is flagged if either was.
-        held_up = any(_HELD_UP.search(earlier) for earlier in lines)
-        return Decoded(int(record[1]), seconds, held_up)
-    return None
+# What stands between two lines of a text masked as one: a line that ends in a key ("token=") would
+# otherwise take the first word of the line after it as its value, and so hide what the reduction
+# of that line looks for.
+_BETWEEN: Final = "\n#\n"
+
+
+def _masked_lines(lines: Sequence[str]) -> list[str]:
+    """``lines``, none holding a line break, masked as one text with no last step: each line's
+    masked text. Where the masker hides the text whole, or joins two of its lines, each half of
+    ``lines`` is masked in turn, so that a line is hidden whole only where it is the text by
+    itself."""
+    plains = masked_plain(_BETWEEN.join(lines), lines=True).split(_BETWEEN)
+    if len(plains) == len(lines):
+        return plains
+    if len(lines) == 1:
+        return [REDACTED]
+    half = len(lines) // 2
+    return _masked_lines(lines[:half]) + _masked_lines(lines[half:])
+
+
+class _Report:
+    """The last :data:`MAX_SCANNED_LINES` lines of a job's report, each as the tool shows it, made
+    when it is first asked for. A line is masked with the lines asked for with it, as one text, and
+    then cut to :data:`MAX_LINE_CHARS` and reduced (see :func:`_left`): the masker sees all of a
+    line before any of it is dropped, so a value the reduction would split is hidden whole. A line
+    with nothing left is not one: it is left out and not counted (#133, #134, #300). Each line is
+    kept in two forms: its answer, with no last step, from which every pick is made (the error
+    line, the progress record), and the text shown, which has the step, the call's setting and the
+    numbers laid over the answer, within :data:`REPORT_LINE_LENGTH` (#379)."""
+
+    def __init__(self, report: dict[str, Any]) -> None:
+        body = report.get("text")
+        held = current_held()
+        # A line is read as far past its cut as a held value's longest form, for the masker to see
+        # a value that crosses the cut. Where the line is longer, the last characters read are
+        # left out, as far as that form: a value that crosses where the reading stops.
+        self._edge = margin(held) if held is not None and held.values else 0
+        raw = body.splitlines()[-MAX_SCANNED_LINES:] if isinstance(body, str) else []
+        limit = MAX_LINE_CHARS + self._edge
+        self._cut = [len(line) > limit for line in raw]
+        # Tdarr's file record is dropped before the masker reads the line, as a shape that the
+        # record runs on from (an address glued to it) is not read as one otherwise.
+        self._raw = [one_line(_FILE_RECORD.sub(_RECORD_LEFT, line[:limit])) for line in raw]
+        self._answer: list[str | None] = [None] * len(raw)
+        self._shown: list[str | None] = [None] * len(raw)
+        self._cut_shown = [False] * len(raw)
+        self._left_of_raw: dict[int, str] = {}
+        # Where a line is hidden whole: what it said is not known, so no earlier line stands in.
+        self._hidden: set[int] = set()
+
+    def _fill(self, wanted: Sequence[int]) -> None:
+        """Make the lines at ``wanted`` that are not made, in blocks of one text."""
+        block: list[int] = []
+        size = 0
+        for i in wanted:
+            if self._shown[i] is not None:
+                continue
+            if not self._raw[i].strip():
+                self._answer[i] = self._shown[i] = ""
+                continue
+            if block and size + len(self._raw[i]) + 1 > _BLOCK_CHARS:
+                self._read(block)
+                block, size = [], 0
+            block.append(i)
+            size += len(self._raw[i]) + 1
+        if block:
+            self._read(block)
+
+    def _read(self, block: Sequence[int]) -> None:
+        for i, plain in zip(block, _masked_lines([self._raw[i] for i in block]), strict=True):
+            raw = self._raw[i]
+            left = self._left_of_raw[i] = _left(raw)
+            if plain.strip() == REDACTED or (_cuts_a_path(raw, plain) and left != raw):
+                self._answer[i] = self._shown[i] = REDACTED
+                self._hidden.add(i)
+                continue
+            if self._cut[i]:
+                plain = plain[: _cut(plain, max(0, len(plain) - self._edge), _WHOLE)]
+            if len(plain) > MAX_LINE_CHARS:
+                plain = plain[: _cut(plain, MAX_LINE_CHARS, _WHOLE)]
+            answer = _left(plain).strip()
+            self._answer[i] = answer
+            self._shown[i] = ""
+            if answer:
+                # The step and the setting are laid over the answer, which is the line as the
+                # reduction leaves it: ``left`` stands for the text it was made from.
+                self._shown[i], self._cut_shown[i] = stepped_text(
+                    KIND, left.strip(), answer, REPORT_LINE_LENGTH
+                )
+                self._cut_shown[i] = self._cut_shown[i] or self._cut[i]
+
+    def prepare(self, wanted: int) -> None:
+        """Make, in one text, the lines a job is most likely to show: the last ``wanted`` and one
+        more, and the last few that may name an error or hold a progress record. Fewer texts are
+        masked than when each is asked for in turn."""
+        found: set[int] = set()
+        for test, count in ((None, wanted + 1), (_AN_ERROR.search, 4), (_a_record, 4)):
+            taken = 0
+            for at in range(len(self._raw) - 1, -1, -1):
+                if taken == count:
+                    break
+                raw = self._raw[at]
+                if raw.strip() and (test is None or test(raw)):
+                    found.add(at)
+                    taken += 1
+        self._fill(sorted(found))
+
+    def line(self, i: int) -> str:
+        """The line at ``i``, fenced as it is shown: it is one of :meth:`indexes`."""
+        self._fill([i])
+        return fence(
+            KIND,
+            "report.line",
+            self._shown[i] or "",
+            max_length=REPORT_LINE_LENGTH,
+            cut=self._cut_shown[i],
+        )
+
+    def cost(self, i: int) -> int:
+        """What the line at ``i`` costs in a result: what it costs shown, what it costs fenced
+        with no last step, or before it is masked, whichever is most (see :func:`_job_report`)."""
+        left = (
+            self._left_of_raw[i]
+            if len(self._raw[i]) <= MAX_LINE_CHARS
+            else _left(self._raw[i][:MAX_LINE_CHARS])
+        )
+        unmasked = fence(KIND, "report.line", left.strip(), max_length=REPORT_LINE_LENGTH)
+        unstepped = fence(
+            KIND, "report.line", self._answer[i] or "", max_length=REPORT_LINE_LENGTH, whole=_WHOLE
+        )
+        shown = self.line(i)
+        return max(len(json.dumps(x)) for x in (shown, unmasked, unstepped)) + 2
+
+    def indexes(self, test: Callable[[str], object] | None = None, batch: int = 4) -> Iterator[int]:
+        """Where the lines that are left stand, the last first. Only a line whose text as written
+        passes ``test`` is made, ``batch`` at a time, twice as many at each turn."""
+        at = len(self._raw)
+        while at > 0:
+            picked: list[int] = []
+            while at > 0 and len(picked) < batch:
+                at -= 1
+                if self._raw[at].strip() and (test is None or test(self._raw[at])):
+                    picked.append(at)
+            self._fill(picked[::-1])
+            for i in picked:
+                if self._answer[i]:
+                    yield i
+            batch = min(2 * batch, 256)
+
+    def last(self, count: int) -> tuple[list[int], bool]:
+        """Where the last ``count`` lines stand, first first, and whether a line comes before.
+        Once ``count`` are found, one line at a time is made to tell it."""
+        found: list[int] = []
+        at = len(self._raw)
+        batch = count
+        while at > 0:
+            picked: list[int] = []
+            while at > 0 and len(picked) < batch:
+                at -= 1
+                if self._raw[at].strip():
+                    picked.append(at)
+            self._fill(picked[::-1])
+            kept = [i for i in picked if self._answer[i]]
+            for i in kept:
+                if len(found) == count:
+                    return found[::-1], True
+                found.append(i)
+            batch = max(count - len(found), 1) if kept else min(2 * batch, 256)
+        return found[::-1], False
+
+    def all(self) -> list[str]:
+        self._fill(range(len(self._raw)))
+        return [line for line in self._shown if line]
+
+    def error(self) -> str | None:
+        """The last line that names an error or a failure: Tdarr stores no error message."""
+        for i in self.indexes(_AN_ERROR.search):
+            answer = self._answer[i] or ""
+            if i in self._hidden and _ERROR.search(self._raw[i]):
+                # The line that holds the error is hidden: that is the answer, not an earlier one.
+                return fence(KIND, "report.error", REDACTED, max_length=MESSAGE_LENGTH)
+            if _ERROR.search(answer):
+                return fence(
+                    KIND,
+                    "report.error",
+                    self._shown[i] or "",
+                    max_length=MESSAGE_LENGTH,
+                    cut=self._cut_shown[i],
+                )
+        return None
+
+    def decoded(self) -> Decoded | None:
+        """The frame count and decoded time of the last ffmpeg progress record: from a line's last
+        ``frame=`` to its end, holding ``fps=`` as ffmpeg's does (so a plugin's own ``frame=`` is
+        not one). Its time is None if that record has none (``time=N/A``): a time is never taken
+        from an earlier record on the same line. A number that a hidden value follows is not
+        read."""
+        for i in self.indexes(_a_record):
+            if i in self._hidden:
+                # The last progress line is hidden: it gives no numbers, nor does an earlier one.
+                return None
+            line = self._answer[i] or ""
+            record = next(reversed(list(_FRAMES.finditer(line))), None)
+            if record is None or not _RATE.search(line, record.end()):
+                continue
+            if line.startswith("[REDACTED", record.end()):
+                # A value hidden where the number goes on: not read, nor is an earlier record.
+                return None
+            found = _TIME.search(line, record.end())
+            seconds = None
+            if found is not None and not line.startswith("[REDACTED", found.end()):
+                hours, minutes, rest = found.groups()
+                seconds = round(int(hours) * 3600 + int(minutes) * 60 + float(rest), 2)
+            # Anywhere in the report: one that holds two ffmpeg runs is flagged if either was.
+            held_up = any(
+                _HELD_UP.search(self._answer[j] or "")
+                for j in self.indexes(lambda raw: _HELD_UP_TEXT in raw)
+            )
+            return Decoded(int(record[1]), seconds, held_up)
+        return None
+
+
+def _lines(report: dict[str, Any]) -> list[str]:
+    """The end of a report's text as the tool shows it (see :class:`_Report`)."""
+    return _Report(report).all()
 
 
 def _report_decoded(report: dict[str, Any]) -> Decoded | None:
-    """:func:`_decoded` of ``report``'s lines, bounded from the report to the numbers (#134)."""
-    return held_bounded(
-        lambda: _decoded(_lines(report)),
-        None,
-        shows=lambda decoded, before: shows_other(repr(decoded), repr(before)),
-    )
+    return _Report(report).decoded()
 
 
-def _error(lines: list[str]) -> str | None:
-    """The last line that names an error or a failure: Tdarr stores no error message."""
-    found = next((line for line in reversed(lines) if _ERROR.search(line)), None)
-    return message(KIND, "report.error", found)
+def _report_error(report: dict[str, Any]) -> str | None:
+    return _Report(report).error()
 
 
 # --- the failed files
@@ -1566,11 +1736,6 @@ async def _error_of(client: ServiceClient, footprint: str, check: Check) -> str 
     if _no_error(outcome):
         return None
     return await anyio.to_thread.run_sync(_report_error, report)
-
-
-def _report_error(report: dict[str, Any]) -> str | None:
-    """:func:`_error` of ``report``'s lines, bounded from the report to the line given (#134)."""
-    return bounded_text(KIND, "report.error", lambda: _error(_lines(report)), MESSAGE_LENGTH)
 
 
 async def failed(context: ToolContext, arguments: FailedInput) -> Failed:
@@ -1705,24 +1870,23 @@ def _decoded_text(job: JobReport) -> str:
 
 
 def _job_report(
-    name: ReportName, report: dict[str, Any], lines: list[str], wanted: int, budget: list[int]
+    name: ReportName, report: dict[str, Any], wanted: int, budget: list[int]
 ) -> JobReport:
-    """One job, with at most ``wanted`` of its report's ``lines`` from the end, while
-    ``budget[0]`` (bytes of JSON left for lines in this result) lasts."""
+    """One job, with at most ``wanted`` lines from the end of its report, while ``budget[0]``
+    (bytes of JSON left for lines in this result) lasts. A line is charged what it costs fenced
+    before it is masked, or what it costs masked if that is more, so a job never leaves a later
+    job more room than the text before masking would."""
     record = _obj(report.get("jobRecord"))
     outcome = word(record.get("status"), max_length=60)
-    decoded = _decoded(lines)
+    lines = _Report(report)
+    lines.prepare(wanted)
+    decoded = lines.decoded()
+    stand, more = lines.last(wanted)
     shown: list[str] = []
-    for raw in reversed(lines[-wanted:]):
-        # A report line is never blank (see _lines), so it is always fenced text.
-        # Charged as it is without the last step: a line that the step shortens makes no room for
-        # one that no bound has seen (#379).
-        with unstepped():
-            answer = redact(one_line(raw))
-        shown_line, cut = last_step_within(answer, REPORT_LINE_LENGTH)
-        line = fence(KIND, "report.line", shown_line, max_length=REPORT_LINE_LENGTH, cut=cut)
-        charged = fence(KIND, "report.line", answer, max_length=REPORT_LINE_LENGTH)
-        cost = max(len(json.dumps(line)), len(json.dumps(charged))) + 2
+    for i in reversed(stand):
+        # A report line is never blank (see _Report), so it is always fenced text.
+        line = lines.line(i)
+        cost = lines.cost(i)
         if cost > budget[0]:
             break
         budget[0] -= cost
@@ -1737,63 +1901,13 @@ def _job_report(
         ended=_epoch(record.get("end")),
         # A job that succeeded, or was not required, has no error, though its report may name
         # one in passing (#131, #150).
-        error=None if _no_error(outcome) else _error(lines),
+        error=None if _no_error(outcome) else lines.error(),
         frames=decoded.frames if decoded is not None else None,
         decoded_seconds=decoded.seconds if decoded is not None else None,
         implied_fps=decoded.rate if decoded is not None else None,
         lines=shown,
-        lines_truncated=len(shown) < len(lines),
+        lines_truncated=more or len(shown) < len(stand),
     )
-
-
-def _bounded_job_report(
-    name: ReportName, report: dict[str, Any], wanted: int, budget: list[int]
-) -> JobReport:
-    """:func:`_job_report` of ``report``'s lines, bounded from the report to the job given, the
-    lines picked and cut to ``budget`` included; ``budget`` is left as the job given leaves it
-    (#134)."""
-    left = budget[0]
-    # The budget a job leaves, never more than the job with f2c9936's forms alone leaves, so no
-    # job after it is given lines that the shorter text of this one made room for.
-    charged = [left]
-
-    def made() -> tuple[JobReport, int]:
-        within = [left]
-        return _job_report(name, report, _lines(report), wanted, within), within[0]
-
-    def shows(job: tuple[JobReport, int], before: tuple[JobReport, int]) -> bool:
-        charged[0] = before[1]
-        return shows_other(_job_text(job[0]), _job_text(before[0]))
-
-    masked = fence(KIND, "report.line", REDACTED)
-    fallback = JobReport(
-        job_id=name.job_id,
-        kind=word(name.kind),
-        outcome=word(_obj(report.get("jobRecord")).get("status"), max_length=60),
-        running=None,
-        started=None,
-        ended=None,
-        error=None,
-        frames=None,
-        decoded_seconds=None,
-        implied_fps=None,
-        lines=[],
-        lines_truncated=True,
-    )
-    cost = len(json.dumps(masked)) + 2
-    if cost <= left:
-        fallback.lines.append(masked)
-    job, given = held_bounded(made, (fallback, left - len(fallback.lines) * cost), shows=shows)
-    budget[0] = min(given, charged[0])
-    return job
-
-
-def _job_text(job: JobReport) -> str:
-    """The text of ``job`` that comes from its report, for a bound (#134)."""
-    numbers = (job.frames, job.decoded_seconds, job.implied_fps)
-    shown = (str(number) for number in numbers if number is not None)
-    texts = (unfenced(job.error), *map(unfenced, job.lines), *shown)
-    return "\n".join(texts)
 
 
 async def jobs(context: ToolContext, arguments: JobInput) -> Jobs:
@@ -1806,7 +1920,7 @@ async def jobs(context: ToolContext, arguments: JobInput) -> Jobs:
         for name in names[: arguments.jobs]:
             report = await _report(client, name.job_id)
             wanted = arguments.lines
-            job = await anyio.to_thread.run_sync(_bounded_job_report, name, report, wanted, budget)
+            job = await anyio.to_thread.run_sync(_job_report, name, report, wanted, budget)
             found.append(job)
     finally:
         await client.aclose()
@@ -2045,11 +2159,31 @@ def _file_path(value: object) -> str | None:
     return value
 
 
+def _holds_a_value(value: str) -> list[Span]:
+    """The values the call holds in ``value``, as the masker finds them, none of them noted."""
+    held = current_held()
+    if held is None or not held.values:
+        return []
+    return held_masker(held).spans(value)
+
+
+def _last_part_from(value: str, spans: list[Span]) -> int:
+    """Where the last part of ``value`` starts: a separator inside a held value is not one."""
+    start = done = 0
+    for span in merged(spans):
+        for found in _SEPARATOR.finditer(value, done, span.start):
+            start = found.end()
+        done = span.end
+    for found in _SEPARATOR.finditer(value, done):
+        start = found.end()
+    return start
+
+
 def _stored_path(value: object) -> str | None:
     """A file's path to keep, only to ask Tdarr later whether it still has the file: never
     returned, and not kept when it holds a value MCParr hides."""
     path = _file_path(value)
-    return path if path is not None and scrub_held(path, note=False) == path else None
+    return path if path is not None and not _holds_a_value(path) else None
 
 
 class _NotARecord(Exception):
@@ -2083,21 +2217,31 @@ async def _present(client: ServiceClient, path: str) -> bool | None:
         return None
 
 
+def _last_part_marked(value: str) -> str:
+    """The last part of ``value``, with each held value in the whole path replaced by
+    :data:`HELD_MARK`, and never a folder: where a held value starts inside a part and runs on
+    through a separator, the mark alone, as the part would run back into the folder. A user name is
+    noted from the part kept (#300)."""
+    spans = _holds_a_value(value)
+    if not spans:
+        return _SEPARATOR.split(value)[-1]
+    held = current_held()
+    shown = marked(value, spans, HELD_MARK)
+    cut = _cuts_a_path(value, shown.replace(HELD_MARK, REDACTED))
+    from_at = 0 if cut else _last_part_from(value, spans)
+    if held is not None:
+        held.note_values(span.watched for span in spans if span.watched and span.end > from_at)
+    if cut:
+        return HELD_MARK
+    return _SEPARATOR.split(shown)[-1]
+
+
 def _stored_name(value: object) -> str | None:
-    """A file's name to keep: its last part, held values removed, never a folder."""
+    """A file's name to keep: its last part, with each held value in the whole path replaced by
+    :data:`HELD_MARK`, and never a folder: the mark is shown as a marker where the name is."""
     if not isinstance(value, str):
         return None
-    # Bounded as it is shown, a file's text, cut to its length (see _suspect, file) (#134).
-
-    def kept() -> tuple[str, str]:
-        name = _last_part_held(value)[:MAX_STORED_NAME]
-        return name, unfenced(text(KIND, "file", name))
-
-    def shows(name: tuple[str, str], before: tuple[str, str]) -> bool:
-        return shows_other(name[1], before[1])
-
-    name, _ = held_bounded(kept, (HELD_MARK, REDACTED), shows=shows)
-    return name or None
+    return _last_part_marked(value)[:MAX_STORED_NAME] or None
 
 
 def _about_the_file(error: ServiceError) -> bool:

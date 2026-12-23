@@ -143,7 +143,7 @@ def test_a_text_that_a_cut_shortens_has_the_step_whatever_is_held(
         found = [call() for name, call in functions.items() if name != "tdarr.stored_name"]
         report = {"text": f"{value}\n{long}\nerror: {long}"}
         job = tdarr.ReportName(name="n", kind="transcode", job_id="1", started=None)
-        found.append(repr(tdarr._bounded_job_report(job, report, 5, [100_000])))
+        found.append(repr(tdarr._job_report(job, report, 5, [100_000])))
     for output in found:
         assert "cdef" not in output
 
@@ -330,7 +330,7 @@ def test_a_text_that_was_cut_before_it_was_redacted_shows_no_login_the_cut_split
             report = f"password=a&{secret[: 2_010 + start]}{login}"
             line = f"password=a&{secret[: 8_150 + start]}{login}"
             job = tdarr.ReportName(name="n", kind="transcode", job_id="1", started=None)
-            shown = tdarr._bounded_job_report(job, {"text": report}, 5, [100_000])
+            shown = tdarr._job_report(job, {"text": report}, 5, [100_000])
             assert "Qad" not in repr(shown)
             assert "Qad" not in repr(docker._line(None, line.encode()))
             whole = f"password=a&{secret[:1]}{'x' * (65_500 + start)}{login}"
@@ -341,9 +341,9 @@ def test_a_report_line_that_the_step_shortens_makes_no_room_for_another() -> Non
     job = tdarr.ReportName(name="n", kind="transcode", job_id="1", started=None)
     lines = "\n".join(f"line {n} password=a&{'b!' * 150}" for n in range(40))
     budget = [4_000]
-    now = tdarr._bounded_job_report(job, {"text": lines}, 40, budget)
+    now = tdarr._job_report(job, {"text": lines}, 40, budget)
     with redactor.unstepped():
-        main = tdarr._bounded_job_report(job, {"text": lines}, 40, [4_000])
+        main = tdarr._job_report(job, {"text": lines}, 40, [4_000])
     assert 0 < len(now.lines) == len(main.lines) < 40
     assert "b!" not in repr(now.lines)
 
@@ -384,7 +384,7 @@ def test_an_older_error_of_autobrr_that_is_cut_says_so() -> None:
 
 def test_a_report_line_is_cut_at_500_characters() -> None:
     job = tdarr.ReportName(name="n", kind="transcode", job_id="1", started=None)
-    lines = tdarr._bounded_job_report(job, {"text": "word " * 200}, 1, [4_000]).lines
+    lines = tdarr._job_report(job, {"text": "word " * 200}, 1, [4_000]).lines
     assert common.unfenced(lines[0]) == ("word " * 100) + "…[truncated]"
 
 
@@ -392,6 +392,6 @@ def test_report_lines_that_the_step_makes_longer_stay_within_their_budget() -> N
     # A marker is longer than each of these logins, so the line costs more with the step.
     job = tdarr.ReportName(name="n", kind="transcode", job_id="1", started=None)
     text = "\n".join("a:b@x:1 " * 20 for _ in range(40))
-    lines = tdarr._bounded_job_report(job, {"text": text}, 40, [4_000]).lines
+    lines = tdarr._job_report(job, {"text": text}, 40, [4_000]).lines
     assert 0 < len(lines) < 40
     assert sum(len(json.dumps(line)) + 2 for line in lines) <= 4_000

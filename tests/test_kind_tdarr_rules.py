@@ -65,9 +65,15 @@ async def test_a_node_with_sixty_four_jobs_lists_them_all() -> None:
     assert not found.jobs_truncated
 
 
-def test_a_report_line_is_cut_at_two_thousand_and_forty_eight_characters() -> None:
-    assert td._reduced("x" * 5000) == "x" * 2048
-    assert td._reduced("x" * 2048) == "x" * 2048
+def test_a_report_line_is_read_to_2048_characters_and_shown_to_500() -> None:
+    # The folders are dropped from what is read; what is shown of it is cut at 500 (#379).
+    assert td._lines({"text": "x" * 5000}) == ["x" * 500]
+    assert td._lines({"text": "x" * 500}) == ["x" * 500]
+    far = "y" * 600 + " /m/Folder/file.mkv"
+    assert td._lines({"text": far}) == ["y" * 500]
+    answers = td._Report({"text": far})
+    answers._fill([0])
+    assert answers._answer == ["y" * 600 + " file.mkv"]
 
 
 def test_a_report_is_read_from_its_last_five_thousand_lines() -> None:
