@@ -2,7 +2,7 @@
 
 ReadMeABook, Calibre-Web, OpenAudible and qbit_manage return their free text through ``text()``
 alone, so the switch (``use_masker``) is the whole move. Each test compares with main
-(``2871863``), whose output ``masking_corpus_books.py`` snapshotted for 959 realistic cases under
+(``2871863``), whose output ``masking_corpus_books.py`` snapshotted for 984 realistic cases under
 four sets of held values, then runs this checkout under three hash seeds:
 
 1. Nothing held: no case changes. With long keys held, or with also user names held, only the
@@ -130,7 +130,7 @@ def test_the_snapshot_is_mains_for_this_corpus() -> None:
     assert SNAPSHOT["modes"] == {mode: list(values) for mode, values in corpus.MODES.items()}
     assert SNAPSHOT["user_names"] == list(corpus.USER_NAMES)
     assert corpus.cases() == CASES
-    assert len(CASES) > 900
+    assert len(CASES) == 984  # the CHANGELOG gives this number
     assert set(SNAPSHOT["returned"]) == set(corpus.MODES)
 
 
@@ -170,6 +170,8 @@ LEFT_ALONE = {
     "readmeabook status": "word(): letters, digits, dash, underscore and space, 40 at most",
     "calibreweb formats": "from a regex over the download link: a file extension",
     "openaudible version": "clean_version(): a version number",
+    "openaudible connected, license": "letters and spaces, and None where redact() changes it",
+    "openaudible event source": "two identifiers, and None where redact() changes them",
 }
 
 
