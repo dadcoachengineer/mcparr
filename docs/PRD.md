@@ -337,7 +337,7 @@ Rules for the interface (each proven by a test):
   is refused at Save, at Test and at use. What guards the rest: a session ends after a day idle or
   seven days, signing out ends it, HTTPS keeps it from being read in transit, and the Origin and CSRF
   checks and the throttles stand in front of every change; the HTTP client's check on every request
-  guards the stored credentials. The password is asked
+  but a Test's guards the stored credentials. The password is asked
   for again only to change the administrator's username or password, and a `password` sent with any
   other request is refused as an unknown field.
 - Text from the services and the logs is rendered as text, never as HTML.
@@ -367,11 +367,12 @@ is generated from it, so adding a service needs no interface code.
   value back. A reference is an environment variable name, or a file with a format and an optional key:
   `raw` (the whole file, trimmed), `dotenv` (the value of `KEY=`), or `yaml` (a dotted path such as
   `qbt.pass`). A credential with several parts (a login's user and password) has one reference per part.
-  A file reference may not name one of MCParr's own files in its data directory (`credentials.json`,
-  `mcparr.db` with its `-wal`, `-shm` and `-journal`, `config.yaml` and `config.yaml.bak`, `setup-token`, and
-  the temporary files made when writing them), however the path is spelled (a link, `..`, a hard link). It is
-  refused at Save and at Test, and stops startup like a missing file; any other file there, such as a key file
-  you keep in the data directory, is read as before.
+  A file reference may not name one of MCParr's own files in its data directory
+  (`credentials.json`, `mcparr.db` with its `-wal`, `-shm` and `-journal`, `config.yaml` and
+  `config.yaml.bak`, `setup-token`, and the temporary files made when writing them), however the
+  path is spelled (a link, `..`, a hard link), and also where one of them is itself a link to a
+  file elsewhere. It is refused at Save and at Test, and stops startup like a missing file; any
+  other file there, such as a key file you keep in the data directory, is read as before.
   A referenced value that is not a plain string (a YAML tag such as `!ENV`, a list) is refused at startup
   (R6).
 - One port serves the interface at `/`, its API at `/api/v1` (session login) and, when switched on, the
