@@ -234,6 +234,16 @@ class ServiceClient:
         """Whether a login of this client was accepted."""
         return self._logged_in
 
+    @property
+    def can_sign_in(self) -> bool:
+        """Whether this client holds a login, which its first read of a rule that needs one runs."""
+        return self._login is not None
+
+    @property
+    def holds_token(self) -> bool:
+        """Whether a login of this client gave a token (a kind whose API may need none)."""
+        return self._token is not None
+
     async def aclose(self) -> None:
         await self._client.aclose()
 

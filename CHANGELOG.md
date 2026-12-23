@@ -18,6 +18,9 @@ heading to the next, as the notes of that version's GitHub Release.
   keeps the token in memory only. It sends no other command. A rejected login is stored and not
   sent again, as for qBittorrent. Use a Threadfin user of its own with the API right alone:
   Threadfin has no read-only right.
+  With a user name set, Test signs in too, says why a sign-in failed, and can retry a rejected one;
+  with none, Test never touches the API. An unreadable answer is `counts_unknown`, and an error or
+  redirect from `/api/` keeps the tuner's data (`api: failed`).
 - **The web interface asks for your password again only to change the username or the password:**
   saving settings, making a bearer token, adding or changing a log destination, saving or testing an
   instance's address, and trying a rejected login again no longer ask. A line above the buttons names
