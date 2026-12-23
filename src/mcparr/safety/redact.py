@@ -473,7 +473,27 @@ _EMAIL_V6: Final = re.compile(
 # see what follows it), and the most colons in one (``1:2:3:4:5:6:7::``), so that the ends of it
 # that are tried, and the work for each place, are bounded.
 _V6_RUN: Final = re.compile(r"[0-9A-Fa-f:.]{1,46}")
+_V6_START: Final = re.compile(r"\[?[0-9A-Fa-f]{0,4}:")
 _V6_ZONE: Final = re.compile(_V6_ZONE_TEXT)
+# ``%40`` and ``%3A`` are an ``@`` and a ``:``, and begin no interface's name. A key that one of
+# them joined to an address (``user@2001:db8::15%40`` and 40 hex digits) was read as a zone up to
+# the zone's 32 characters, or to the first ``/`` or ``+`` in it, and what was left of it showed
+# (#380). So a word after one of them, of as many characters as the token pass reads as a key on,
+# goes with the login to its end, a port or a name glued to it too. After the padding of a Base64
+# key goes the next word, which the pass for a secret's name reads as the value after a ``=``. Any
+# other word after a ``%`` is a key if it is longer than a zone can be. To take in the start of
+# what follows could show the rest of that: this reading is one more output, given only where it
+# shows nothing that the one without it hides (see :func:`with_joined_keys`).
+_KEY_CHAR: Final = r"[^\s&\"'`<>,;()\[\]{}]"
+_V6_JOINED: Final = re.compile(
+    rf"%(?:(?:25)?(?:40|3[Aa]){_KEY_CHAR}{{20,}}|[0-9A-Za-z_~-]{{33,}})"
+    rf"(?:(?<==)[ \t]{{1,8}}{_KEY_CHAR}+)?(?<![.:])"
+)
+# Where the second reading can differ at all: such a word after what an address can end in, so not
+# after ``http`` in an encoded URL (``http%3A%2F%2F``).
+# It begins with the ``%``, so that a text without one costs nothing.
+_V6_JOINED_THERE: Final = re.compile(_V6_JOINED.pattern.replace("%", r"%(?<=[0-9A-Fa-f:.\]]%)", 1))
+_READ_JOINED: Final[ContextVar[bool]] = ContextVar("mcparr_read_joined", default=False)
 _V6_COLONS: Final = 8
 _HEX_COLONS: Final = re.compile(r"[0-9A-Fa-f:]{0,45}$")
 # Run after the token-like pass, on what it left: an address beside a held value's mark, which is
@@ -550,13 +570,20 @@ def ipv6_end(text: str, start: int) -> int | None:
         after = zone.end() if zone else end
         if bracket:
             if text.startswith("]", after):
-                return after + 1
+                return _joined_end(text, after + 1)
             continue
         following = text[end : end + 1]
         if following.isascii() and following.isalnum():
             continue
-        return after
+        return max(after, _joined_end(text, end))
     return None
+
+
+def _joined_end(text: str, end: int) -> int:
+    """Where the key ends that a ``%`` joins to the address that ends at ``end`` (see _V6_JOINED),
+    while that is read; or ``end``."""
+    joined = _V6_JOINED.match(text, end) if _READ_JOINED.get() else None
+    return joined.end() if joined else end
 
 
 def _ends_an_address(match: re.Match[str], local: str) -> bool:
@@ -592,9 +619,14 @@ def _email_v6(text: str) -> str:
         # keeps the text from being written twice if one ever does.
         if match.start() < done:
             continue
+        if _V6_START.match(text, match.end()) is None:
+            continue
+        # First what needs no look at the text after it: that can be read to the end of a long word
+        # (see _V6_JOINED), and only a login that is replaced takes that word out of the way.
+        if _ends_an_address(match, match.group(1) or match.group(2)):
+            continue
         end = ipv6_end(text, match.end())
-        local = match.group(1) or match.group(2)
-        if end is None or _ends_an_address(match, local):
+        if end is None:
             continue
         out += (text[done : match.start()], REDACTED_EMAIL)
         done = end
@@ -1594,10 +1626,44 @@ def redact(text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool 
     return answer if keep_marks else last_step(answer)
 
 
+def with_joined_keys[T](text: str, make: Callable[[], T], shown: Callable[[T], str | None]) -> T:
+    """What ``make`` gives for ``text``; or, where a key may be joined to an IPv6 address, what it
+    gives with that key read (see _V6_JOINED), if ``shown`` of that shows nothing that ``shown`` of
+    the first hides (#380). Both are whole answers, each made of the outputs of one reading: what
+    the two disagree on says nothing about a secret, and a caller that hid it could hide the name
+    by which the last step finds a password. The last step reads such names too, so the answers
+    are compared without it and with it."""
+    first = make()
+    before = shown(first)
+    if before is None or _READ_JOINED.get() or "%" not in text:
+        return first
+    # As the passes read it: an invisible character parts no address from a key.
+    if _V6_JOINED_THERE.search(strip_invisible(text)) is None:
+        return first
+    token = _READ_JOINED.set(True)
+    try:
+        joined = make()
+    finally:
+        _READ_JOINED.reset(token)
+    after = shown(joined)
+    if after is None or shows_other(after, before) or shows_other(stepped(after), stepped(before)):
+        return first
+    return joined
+
+
 def _redact_main(
     text: str, *, max_length: int = DEFAULT_MAX_LENGTH, keep_marks: bool = False
 ) -> str:
-    """:func:`redact` without the last step: what main gives, to the pick among its outputs."""
+    """:func:`redact` without the last step: what main gives, to the pick among its outputs, or
+    that with a joined key read (see :func:`with_joined_keys`)."""
+    return with_joined_keys(
+        text,
+        lambda: _redact_once(text, max_length=max_length, keep_marks=keep_marks),
+        lambda answer: answer,
+    )
+
+
+def _redact_once(text: str, *, max_length: int, keep_marks: bool) -> str:
     # f2c9936 held fewer forms of a value. A mark where one held since stands can keep a pass
     # from masking the text beside it, where the form was left and that text masked: where this
     # output shows more than the same passes give with those forms alone, which show no more than

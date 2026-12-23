@@ -24,6 +24,12 @@ heading to the next, as the notes of that version's GitHub Release.
     all that is glued to it, to a space, a comma or a semicolon. A login with `%2540` is also
     masked where another pass made its host a marker.
   ([#366](https://github.com/dadcoachengineer/mcparr/issues/366)).
+- **The end of a key after an IPv6 login is masked:** `user@2001:db8::15%40` and a key (also with
+  `%3A`) showed the end of the key, because the login read it as an interface zone up to its
+  32-character limit, or to the first `/` or `+` of a Base64 key. Now the login takes in the whole
+  word, with a port or a name glued to the key, unless that would show something that was hidden.
+  A real zone (`2001:db8::1%eth0`) is as before
+  ([#380](https://github.com/dadcoachengineer/mcparr/issues/380)).
 - **Errors, labels and Activity use the shared masker:** the error a tool returns, the tool,
   instance and client names Activity records, and a call's arguments in Activity are masked by the
   shared masker. A cut to 64 or 2,000 characters no longer splits a `[REDACTED]`. A held
