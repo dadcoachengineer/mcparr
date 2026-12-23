@@ -244,3 +244,43 @@ def test_a_megabyte_of_tails_takes_linear_time(unit: str) -> None:
     within(30, lambda: redact(value, max_length=len(value)))
     large = time.perf_counter() - start
     assert large < max(small * 12, 6.0)
+
+
+@pytest.mark.timing
+def test_160000_tails_in_a_text_with_no_query_take_linear_time() -> None:
+    # The words with a "?" or an "&" are looked for once, not for each run (a text with none made
+    # each run look through the whole text: 25 s against 2 s).
+    unit = f".x265-{LONG} "
+    small_text = unit * 16_000
+    big_text = unit * 160_000
+    start = time.perf_counter()
+    redact(small_text, max_length=len(small_text))
+    small = time.perf_counter() - start
+    start = time.perf_counter()
+    within(60, lambda: redact(big_text, max_length=len(big_text)))
+    large = time.perf_counter() - start
+    assert large < max(small * 14, 12.0)
+
+
+@pytest.mark.parametrize("tag", ["nf", "dl", "dd", "ws", "it"])
+def test_a_tag_of_two_letters_is_no_tag(tag: str) -> None:
+    # A key holds one between two dashes more often than a tag of three letters or more.
+    assert NINE not in redact(f"a.{tag}-{NINE}")
+    assert NINE in redact(f"a.x265-{NINE}")
+
+
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [
+        (f"a [x264]-{NINE} b", True),
+        (f"a (x264) -{NINE} b", True),
+        (f"a [nf]-{NINE} b", False),
+        (f"a [Zq9xW]-{NINE} b", False),
+        (f"a [x264-{NINE} b", True),
+    ],
+)
+def test_a_dash_and_group_after_brackets_is_a_tail_only_when_the_bracket_holds_a_tag(
+    name: str, shown: bool
+) -> None:
+    out = redact(name)
+    assert (NINE in out) == shown
