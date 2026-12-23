@@ -110,6 +110,7 @@ from mcparr.safety.redact import (
     redact,
     redact_as_before,
     redact_strict_outputs,
+    shows_other,
     stepped,
     unstepped,
     with_last_step,
@@ -1194,25 +1195,25 @@ def _mask_spans(line: str, spans: list[Span], held: HeldSecrets | None) -> str |
     return masked
 
 
-def _step_runs(text: str) -> tuple[_Runs, _Runs]:
+def _step_runs(text: str) -> tuple[_Runs, _Runs, str]:
     """What the redactor's last step hides in ``text`` with nothing held, beyond what the passes
     before it hide: the runs it takes into a secret's marker, and those it gives another one (a
-    login's password, which goes with the marker of an email)."""
+    login's password, which goes with the marker of an email). And the answer it gives."""
     secrets: _Runs = []
     logins: _Runs = []
     if "&" not in text and "@" not in text and "%40" not in text:
-        return secrets, logins
+        return secrets, logins, text
     alone = redact_strict_outputs(text)[0][0]  # the redactor's answer, without the step
     if (more := stepped(alone)) == alone:
-        return secrets, logins
+        return secrets, logins, more
     before, after = _laid(text, alone), _laid(text, more)
     if before is None or after is None:
-        return secrets, logins
+        return secrets, logins, more
     hidden = _union((s, e) for s, e, _ in before)
     for start, end, markers in after:
         runs = secrets if set(markers) == {REDACTED} else logins
         runs += _not_in([(start, end)], hidden)
-    return secrets, logins
+    return secrets, logins, more
 
 
 def _mask(line: str, masker: Masker, held: HeldSecrets | None) -> str | None:
@@ -1222,22 +1223,20 @@ def _mask(line: str, masker: Masker, held: HeldSecrets | None) -> str | None:
     looks for a secret's name before the secret's marker (``password=[REDACTED]&cd``), and the
     marker of a held value can take that name in (``plex=password=ab&cd`` with ``plex`` held). So
     what the step hides is found in the line as it came, and marked with the values: a secret's
-    end always, and a login's password only where the answer, with the step, still shows a part of
-    it, as the marker that the step writes there says more (``[REDACTED-EMAIL]``)."""
+    end always, and a login's password only where the answer, with the step, shows anything that
+    the one with nothing held doesn't, as the marker that the step writes there says more
+    (``[REDACTED-EMAIL]``)."""
     spans = masker.spans(line)
     if not spans:
         return _mask_spans(line, spans, held)
     mapped = strip_invisible_map(line)
     text, places = mapped if mapped is not None else (line, range(len(line)))
-    secrets, logins = _step_runs(text)
+    secrets, logins, alone = _step_runs(text)
 
     def of(runs: _Runs) -> list[Span]:
         return [Span(places[s], places[e - 1] + 1, Category.CREDENTIAL) for s, e in runs if s < e]
 
     masked = _mask_spans(line, [*spans, *of(secrets)], held)
-    if masked is None or not logins:
-        return masked
-    sure = _laid(text, stepped(masked), certain=True)
-    if sure is not None and not _not_in(_union(logins), _union((s, e) for s, e, _ in sure)):
+    if masked is None or not logins or not shows_other(stepped(masked), alone):
         return masked
     return _mask_spans(line, [*spans, *of(secrets), *of(logins)], held)
