@@ -325,9 +325,11 @@ def entries() -> list[Entry]:
     found += _fields("seerr", (("request.requester", 100),), _REQUESTERS + _USERS)
     found += _fields("maintainerr", (("collection.title", 200),), _MAINTAINERR + _RELEASES[:20])
     found += _fields("kometa", (("problem.message", 300),), _KOMETA)
-    # What Seerr gives a title: Sonarr's or Radarr's, fenced under their names today (the field is
-    # ``title``). Its own settings will cover it (step 4), so the corpus holds it as Seerr's.
-    found += _fields("seerr", (("title", 300),), _RELEASES)
+    # What Seerr gives a title is Sonarr's or Radarr's: ``text(kind, "title", ...)`` with that
+    # kind, so the fence and the masker see ``sonarr`` or ``radarr``, not ``seerr`` (a later step
+    # gives these titles Seerr's own settings, and the call keeps its kind until then).
+    found += _fields("sonarr", (("title", 300),), _RELEASES)
+    found += _fields("radarr", (("title", 300),), _RELEASES)
     # A header value the redactor hides, with the length limit inside the marker: the one change
     # allowed with nothing held (the cut now moves back to before the marker).
     found.append(Entry("kometa", "problem.message", 300, _CUT_IN_A_MARKER))
@@ -355,7 +357,16 @@ SCENARIOS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
 
 def outputs(corpus: list[Entry]) -> dict[str, list[str | None]]:
     """What ``text()`` returns for each of ``corpus``, under each of :data:`SCENARIOS`."""
-    from mcparr.kinds import common, kometa, maintainerr, plex, seerr, tautulli  # noqa: F401  (a kind moves when its module loads)  # noqa: F401
+    from mcparr.kinds import (  # noqa: F401  (a kind moves when its module loads)
+        common,
+        kometa,
+        maintainerr,
+        plex,
+        radarr,
+        seerr,
+        sonarr,
+        tautulli,
+    )
 
     found: dict[str, list[str | None]] = {}
     for name, (values, users) in SCENARIOS.items():
