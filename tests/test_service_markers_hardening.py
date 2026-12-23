@@ -17,7 +17,7 @@ import markers_service as ms
 import mcp_types as types
 import pytest
 
-from mcparr.safety import markers
+from mcparr.safety import marker_guard, markers
 from mcparr.safety.masker import Category, Literal
 from mcparr.service import MAX_RESULT_BYTES, NUMBERING_HEALTH_KEY
 
@@ -127,8 +127,6 @@ async def test_two_threads_that_fail_together_log_one_warning(
 ) -> None:
     import contextvars
     import threading
-
-    from mcparr.safety import marker_guard
 
     barrier = threading.Barrier(2)
 
@@ -314,8 +312,6 @@ async def test_a_reload_that_cannot_clear_the_table_stops_numbers_says_so_and_tr
 
 
 def test_the_map_keys_of_a_result_without_numbers_are_read_as_text_too() -> None:
-    from mcparr.safety import marker_guard
-
     out = marker_guard.plain_markers(
         {
             "[REDACTED-IP~12345678]": ["[REDACTED-USER^01234567]"],
@@ -323,3 +319,29 @@ def test_the_map_keys_of_a_result_without_numbers_are_read_as_text_too() -> None
         }
     )
     assert out == {"[REDACTED-IP]": ["[REDACTED]"], "(REDACTED-IP-9)": "(redacted-ip-9)"}
+
+
+def test_a_reload_within_a_call_whose_numbering_failed_still_cleans_the_table(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A reload can run in the context of a call, whose failure is that call's own: the table is
+    # cleaned all the same, and the process goes on with its numbers.
+    service = ms.make(tmp_path)
+    cleaned: list[object] = []
+    monkeypatch.setattr(service.markers, "drop_equal", cleaned.append)
+
+    def boom() -> str:
+        raise RuntimeError("fake")
+
+    with caplog.at_level(logging.WARNING), marker_guard.contained(None):
+        assert marker_guard.attempt("a step", boom, lambda: "plain") == "plain"
+        assert marker_guard.failed()
+        service._hold_for_log()
+    assert len(cleaned) == 1
+    assert not service._numbering_off
+    # And the other way round: what fails in the reload is no failure of the call.
+    monkeypatch.setattr(service.markers, "drop_equal", lambda _held: boom())
+    with marker_guard.contained(None):
+        service._hold_for_log()
+        assert not marker_guard.failed()
+    assert service._numbering_off
