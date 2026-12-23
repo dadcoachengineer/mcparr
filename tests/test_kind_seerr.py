@@ -19,6 +19,7 @@ from mcparr.kinds.seerr import REQUESTS, SEERR
 from mcparr.kinds.sonarr import SONARR
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.service import allowed_for
 from mcparr.tools.registry import ToolError
 from mcparr.web.tools import requests_of
@@ -386,6 +387,21 @@ async def test_titles_come_from_sonarrs_and_radarrs_stored_libraries() -> None:
     ]
     assert "/media/" not in dumped(output)
     assert "Example Film<</>> (approved), by" in output.text()
+
+
+async def test_a_title_of_sonarrs_or_radarrs_is_masked_as_their_own_tools_mask_it() -> None:
+    # A held key as HTML references and as percent escapes, and a short password in another case:
+    # the shared masker finds them, and the redactor that Seerr's own text goes through doesn't.
+    series = [{"title": "Show fake&#45;api-key-0000 end", "tvdbId": 81189}]
+    movies = [{**MOVIES[0], "title": "Film fake%2Dapi-key-0000 and PLEX"}]
+    with holding(HeldSecrets(["fake-api-key-0000", "plex"])):
+        output, _ = await call(
+            SEERR, "seerr_requests", answers(), others=libraries(series=series, movies=movies)
+        )
+    assert isinstance(output, se.Requests)
+    film, show, _ = output.requests
+    assert show.title == fenced("sonarr", "title", "Show [REDACTED] end")
+    assert film.title == fenced("radarr", "title", "Film [REDACTED] and [REDACTED]")
 
 
 async def test_a_tvdb_match_wins_over_a_tmdb_one() -> None:

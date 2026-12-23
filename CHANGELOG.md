@@ -13,11 +13,22 @@ heading to the next, as the notes of that version's GitHub Release.
   until those services move, but for the place named in an invalid-arguments message, which no
   longer shows the front of a held value. An error that is hidden whole keeps the tool's name
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
+- **A held password, key or token written in Base64 is masked:** a value of 4 or more
+  characters that a text holds as Base64 (standard or URL alphabet, with or without padding, at
+  any byte offset, alone, in a longer run, or encoded twice) was shown. Now the whole run is
+  `[REDACTED]`, also where a length limit cuts the run, and where a cut leaves the run at the
+  edge of a text with part of a value, as docker logs are cut. A value of 4 to 7 characters is
+  found inside a longer decoded word by the masker (as in plain text), and as a whole word by
+  `redact()`. A value held only as a user name is not looked for in Base64. Not read: Base64
+  split by other characters or across lines, UTF-16, Base32, three layers
+  ([#365](https://github.com/dadcoachengineer/mcparr/issues/365)).
 - **ReadMeABook, Calibre-Web, OpenAudible and qbit_manage mask their text with the shared
   masker:** a held key written percent-encoded or as HTML character references now shows as
   `[REDACTED]`, a held short password (`plex`) is masked in any case and inside a longer word
   (`Plexiglass`), and a cut at the length limit no longer ends inside a marker. Nothing else
-  changes on 959 realistic cases
+  changes on 984 realistic cases. In every service on the shared masker, a text that has the same
+  header twice, with a held word in the header's name (`X-Plex-Token: a X-Plex-Token: b` with
+  `plex` held), is hidden whole
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **Plex, Tautulli, Seerr, Maintainerr and Kometa mask on the shared masker:** their titles, user
   and display names, library names, product names and Kometa's problem messages are masked as one
@@ -27,19 +38,20 @@ heading to the next, as the notes of that version's GitHub Release.
   A value held only as a user name is matched as before. A cut to length no longer leaves half a
   marker. The titles `seerr_requests` takes from Sonarr and Radarr are masked under their names
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
-- **A held word in front of a secret no longer shows the secret's end:** with `plex` held as a
+- **A held word beside a secret no longer shows the secret's end:** with `plex` held as a
   password, `plex=password=ab&cd` gave `[REDACTED]=[REDACTED]&cd`, as the marker had hidden the
-  name that the last step looks for. A marker before the value counts as a name now, and the
-  whole value is hidden. The next parameter of an address (`&page=2`) still shows
+  name that the last step looks for. The shared masker looks for the end of such a secret before
+  it hides anything, and hides it with the held values
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **Sonarr, Radarr, Prowlarr, Bazarr and Recyclarr use the shared masker:** the text they return
   (release names, queue, health and subtitle messages, indexer and instance names, log records)
   is masked as before, with two more things hidden: a held key written as a percent escape, a
   JSON escape or an HTML reference, and a held password of 4 to 7 characters inside a longer word
-  or in another case. Where a held password is a word of a header's name, as in
-  `X-Plex-Token: ...`, the space after the colon goes. A cut to length no longer leaves half a
-  marker. The titles that `seerr_requests` takes from Sonarr and Radarr change in the same way. In
-  1,156 lines of realistic text, nothing held changed 6 lines (the cut), and with keys held 82
+  or in another case. A header written with no space after its colon (`X-Plex-Token:abc`) isn't
+  given one any more where a held password is a word of its name. A cut to length no longer
+  leaves half a marker. The titles that `seerr_requests` takes from Sonarr and Radarr change in
+  the same way. In 1,156 lines of realistic text, nothing held changed 6 lines (the cut), and
+  with keys held 82
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **Nginx Proxy Manager, read-only:** four tools, `npm_status`, `npm_proxy_hosts` (with a search
   by domain name), `npm_certificates` (soonest to expire first, with days left) and
@@ -233,15 +245,6 @@ shared masker ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
   engine (such as `rust`) and its version, or that the version is unknown (Tdarr 3.11 sends none),
   as the structured result already did. A client that reads only the text saw neither
   ([#344](https://github.com/dadcoachengineer/mcparr/issues/344)).
-- **A held password, key or token written in Base64 is masked:** a value of 4 or more
-  characters that a text holds as Base64 (standard or URL alphabet, with or without padding, at
-  any byte offset, alone, in a longer run, or encoded twice) was shown. Now the whole run is
-  `[REDACTED]`, also where a length limit cuts the run, and where a cut leaves the run at the
-  edge of a text with part of a value, as docker logs are cut. A value of 4 to 7 characters is
-  found inside a longer decoded word by the masker (as in plain text), and as a whole word by
-  `redact()`. A value held only as a user name is not looked for in Base64. Not read: Base64 split by other
-  characters or across lines, UTF-16, Base32, three layers
-  ([#365](https://github.com/dadcoachengineer/mcparr/issues/365)).
 
 ## 0.4.3
 
