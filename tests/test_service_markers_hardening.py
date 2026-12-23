@@ -308,7 +308,9 @@ async def test_a_reload_that_cannot_clear_the_table_stops_numbers_says_so_and_tr
     assert NUMBERING_HEALTH_KEY not in [m.key for m in service._health.messages()]
     assert service.markers is not old
     back = snapshot(await ms.call(service, case))
-    assert "[REDACTED-IP-1]" in back  # a new table: the numbers begin again
+    # A new table goes on from the numbers given: the value is new to it, and 1 is not given again.
+    assert "[REDACTED-IP-2]" in back
+    assert "[REDACTED-IP-1]" not in back
 
 
 def test_the_map_keys_of_a_result_without_numbers_are_read_as_text_too() -> None:

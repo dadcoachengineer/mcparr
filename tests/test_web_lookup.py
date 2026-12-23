@@ -521,7 +521,7 @@ async def test_a_number_never_given_a_number_forgotten_and_a_restart_each_say_wh
 
 
 async def test_the_page_reads_the_table_a_reload_builds_and_not_the_old_one(tmp_path: Path) -> None:
-    """A reload that cannot clean the table builds a new one, whose numbers begin again. The page
+    """A reload that cannot clean the table builds a new one, whose numbers go on. The page
     asks the service for its table at each request: a number of the old table, shown as it was,
     would be a number of nobody."""
     lab = Lab(tmp_path)
@@ -539,10 +539,10 @@ async def test_the_page_reads_the_table_a_reload_builds_and_not_the_old_one(tmp_
         assert lab.service.markers is not old
         assert built.markers() is lab.service.markers
         after = await ask(c, headers, "[REDACTED-IP-1]")
-    assert after["results"][0]["status"] == "never"
+    assert after["results"][0]["status"] == "before"
     assert "value" not in after["results"][0]
     assert after["counts"]["IP"] == 0
-    assert after["given"]["IP"] == 0
+    assert after["given"]["IP"] == 1
 
 
 async def test_a_number_pushed_out_is_never_given_to_another_value(tmp_path: Path) -> None:

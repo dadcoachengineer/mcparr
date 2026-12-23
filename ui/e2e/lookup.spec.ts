@@ -18,7 +18,7 @@ test.describe("lookup", () => {
     await box.fill("The assistant said [REDACTED-IP-3] refuses connections");
     await expect(page.getByRole("heading", { name: /\[REDACTED-IP-3\]/ })).toBeVisible();
     await expect(page.getByText("not given", { exact: true })).toBeVisible();
-    await expect(page.getByText("Numbers are lost at a restart")).toBeVisible();
+    await expect(page.getByText("probably ran against another MCParr server")).toBeVisible();
     await box.fill("ip 4");
     await expect(page.getByRole("heading", { name: /\[REDACTED-IP-4\]/ })).toBeVisible();
     await box.fill("hello");

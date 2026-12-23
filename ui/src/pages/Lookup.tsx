@@ -13,7 +13,7 @@ import { ErrorNote, PageToolbar } from "../components/Layout";
 import { formatTime } from "../hooks";
 
 // Lookup (#333, 4h): what a marker such as [REDACTED-IP-3] stands for. The assistant never gets
-// the value; a person signed in to this page does. The numbers are in the server's memory only.
+// the value; a person signed in to this page does. The values are in the server's memory only.
 
 // A pause after the last key or paste, so a lookup is not sent for every character.
 const TYPING_MS = 300;
@@ -170,10 +170,9 @@ function Answers({ answer }: { answer: LookupAnswer }): ReactNode {
         <p className="hint">
           In this run of the server a number
           stands for one value in every chat and session of every assistant, and is never used for
-          another value. Only a restart starts the numbers over
-          {answer.started_at !== null && <> (this run began {formatTime(answer.started_at)})</>},
-          so a chat from before that may use the same number for something else: compare the time
-          a number was first given with the time of the chat.
+          another value, also after a restart
+          {answer.started_at !== null && <> (this run began {formatTime(answer.started_at)})</>}.
+          A number from before it is no longer known.
         </p>
       )}
       {answer.more > 0 && (
@@ -285,6 +284,14 @@ function Result({ result, answer }: { result: LookupResult; answer: LookupAnswer
           new number, and an old number is never given to another value.
         </p>
       )}
+      {result.status === "before" && (
+        <p>
+          This server gave <code>{result.marker}</code> before it started
+          {started !== null && <> ({formatTime(started)})</>}. It does not keep values over a
+          restart, so what it stood for is no longer known, and the number is never given to
+          another value. Ask the assistant to run the tool again and look up the new marker.
+        </p>
+      )}
       {result.status === "never" && (
         <p>
           This server has not given <code>{result.marker}</code>
@@ -292,9 +299,8 @@ function Result({ result, answer }: { result: LookupResult; answer: LookupAnswer
             ? ` yet: it has numbered no ${inSentence(result.kind_label)} since it started`
             : `: the highest ${inSentence(result.kind_label)} number it has given is ${given}`}
           {started !== null && <> (it started {formatTime(started)})</>}. The chat that wrote it
-          probably ran before the server last restarted, or against another MCParr server, or the
-          number was made up. Numbers are lost at a restart. Ask the assistant to run the tool
-          again and look up the new marker.
+          probably ran against another MCParr server, or the number was made up. Ask the assistant
+          to run the tool again and look up the new marker.
         </p>
       )}
     </section>
@@ -309,6 +315,7 @@ function inSentence(label: string): string {
 const STATUS: Record<LookupResult["status"], string> = {
   found: "known",
   gone: "not kept any more",
+  before: "no longer known",
   never: "not given",
 };
 
@@ -325,8 +332,15 @@ function Numbers({ info }: { info: LookupInfo | null }): ReactNode {
         {total === 0
           ? "No value has a number yet."
           : `${total.toLocaleString()} ${total === 1 ? "value has" : "values have"} a number.`}{" "}
-        {info.started_at !== null && <>The numbers began {formatTime(info.started_at)}, when the server started.</>}
+        {info.started_at !== null && <>The server started {formatTime(info.started_at)}.</>}
       </p>
+      {!info.kept && (
+        <p className="warn">
+          The highest numbers could not be stored or read. They go on in memory, and after the
+          next start they may begin again: a number from an older chat may then stand for another
+          value.
+        </p>
+      )}
       <table className="table lookup-counts">
         <thead>
           <tr>
@@ -366,9 +380,10 @@ function HowItWorks({ info }: { info: LookupInfo | null }): ReactNode {
           number.
         </li>
         <li>
-          The numbers are kept in the memory of the server only. They are in no file or database,
-          no log, no export, no Activity row and no tool result, and a restart forgets them. After
-          a restart the same number can mean another value, so check when it was first given.
+          The values are kept in the memory of the server only: in no file, log, export, Activity
+          row or tool result, and a restart forgets them. The database keeps only the highest
+          number of each kind, so a number is never given to another value, and one from before a
+          restart is no longer known.
         </li>
         <li>
           At most {limits.per_kind.toLocaleString()} values of a kind are kept, each up to{" "}
