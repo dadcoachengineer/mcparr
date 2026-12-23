@@ -513,6 +513,15 @@ class Config(_Strict):
     tools: Tools = Tools()
     instances: tuple[Instance, ...] = ()
     log_export: tuple[LogDestination, ...] = ()
+    # Which kinds of value each service shows (#333). Kept as loaded, and written back as loaded
+    # (``config_document``). Whatever is written here is read by
+    # :func:`mcparr.masking_policy.resolve`, which fails to the strict side instead of refusing the
+    # file, so a wrong entry (a typo, a value that is not ``show`` or ``mask``) never stops a start
+    # or a reload. The file as a whole is still read by the strict loader: a duplicate key, an
+    # alias, nesting over 32 levels or a key that is not a plain value makes ``config.yaml``
+    # unreadable, here as anywhere else in it. Then a start fails with a message, and a reload
+    # keeps the policy that is running.
+    masking: Any = None
 
 
 @dataclass(frozen=True)

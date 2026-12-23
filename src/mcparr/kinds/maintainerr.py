@@ -51,6 +51,7 @@ from mcparr.kinds.common import (
     word,
 )
 from mcparr.kinds.servarr import NoOptions
+from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.tools.registry import ToolContext, ToolError, ToolOutput, ToolSpec
@@ -330,6 +331,7 @@ TOOLS: Final = (
 )
 
 MAINTAINERR: Final = ServiceKind(
+    values=frozenset({ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME}),
     schema=SCHEMA,
     request_list=REQUESTS,
     probe=probe,

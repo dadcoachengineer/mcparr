@@ -62,6 +62,7 @@ from mcparr.kinds.common import (
     whole,
     word,
 )
+from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.fence import fence
@@ -709,6 +710,14 @@ TOOLS: Final = (
 )
 
 DOCKER: Final = ServiceKind(
+    values=frozenset(
+        {
+            ValueKind.ADDRESS,
+            ValueKind.EMAIL,
+            ValueKind.USER_NAME,
+            ValueKind.FILE_PATH,
+        }
+    ),
     schema=SCHEMA,
     request_list=REQUESTS,
     probe=probe,

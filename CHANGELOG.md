@@ -5,6 +5,13 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **`masking` in `config.yaml` is read, and does nothing yet:** the file may hold, per service, which
+  kinds of value its results show (`address`, `email`, `user_name`, `irc_nick`, `file_path`,
+  `tracker_name`, `display_name`; never a credential). An entry that can't be read masks the kind,
+  or is ignored, and is one line in the application log. The masker will use it in a later
+  release ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)). An older MCParr refuses
+  a `config.yaml` that has a `masking` section (it does not know the key), so take the section out
+  before going back to an older release.
 - **Plex and Tautulli say which streams are live TV:** `plex_sessions` and `tautulli_activity`
   give each stream a `live`, a count of live streams beside the count of all, and, for Tautulli,
   the channel's name and call sign as outside text. When Plex does not say, `live` is null in

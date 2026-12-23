@@ -43,6 +43,7 @@ from mcparr.kinds.common import (
     word,
 )
 from mcparr.kinds.servarr import Status, headers, probe, read_status, schema
+from mcparr.masking_policy import ValueKind
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.tools.registry import ToolContext, ToolItem, ToolSpec
 
@@ -302,6 +303,15 @@ TOOLS: Final = (
 )
 
 PROWLARR: Final = ServiceKind(
+    values=frozenset(
+        {
+            ValueKind.ADDRESS,
+            ValueKind.EMAIL,
+            ValueKind.USER_NAME,
+            ValueKind.FILE_PATH,
+            ValueKind.TRACKER_NAME,
+        }
+    ),
     schema=SCHEMA,
     request_list=REQUESTS,
     probe=probe,

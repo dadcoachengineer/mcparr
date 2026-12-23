@@ -58,6 +58,7 @@ from mcparr.kinds.common import (
     word,
 )
 from mcparr.kinds.servarr import NoOptions
+from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.fence import FENCE_CLOSE, clean_text, fence, one_line
@@ -819,6 +820,15 @@ TOOLS: Final = (
 )
 
 AUTOBRR: Final = ServiceKind(
+    values=frozenset(
+        {
+            ValueKind.ADDRESS,
+            ValueKind.EMAIL,
+            ValueKind.USER_NAME,
+            ValueKind.IRC_NICK,
+            ValueKind.TRACKER_NAME,
+        }
+    ),
     schema=SCHEMA,
     request_list=REQUESTS,
     probe=probe,

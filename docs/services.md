@@ -62,6 +62,57 @@ beside a held value that changes the line's structure. A name in a report line M
 not return (`tdarr_failed` returns a report's last error line, `tdarr_job` its last lines) gives
 the warning too.
 
+## Kinds of value a setting can show
+
+Per service, a setting will show or mask each kind of value its results can hold
+([#333](https://github.com/dadcoachengineer/mcparr/issues/333)). Defaults come from the rating
+(AGENTS.md): `address`, `email`, `user_name` and `irc_nick` are masked, `file_path`, `tracker_name`
+and `display_name` are shown, and a credential is never shown. The rule for a kind of a service:
+
+- `address`, `email`, `user_name`: every service whose results hold free text (`text()` or
+  `message()`). A shape in any free text can be an address or an email, and MCParr masks a value it
+  holds only as a user name, of any instance, in the text of every service (#343). A value that is
+  also a credential anywhere is masked whatever a setting says.
+- `irc_nick`: autobrr, whose connection errors can hold the IRC values it read (nicks, NickServ
+  account, proxy user, invite bot).
+- **A kind is listed for a service if its results can hold it and the masker can find it
+  there.** The masker finds a value in three ways: by its shape in any free text (`address`,
+  `email`, and `file_path`, as step 4b does it, best effort); because MCParr holds it (`user_name`,
+  in any free text); and because the adapter returns it in a field it can declare (`tracker_name`,
+  `display_name`, `irc_nick`, and `file_path` where a path is a field). A kind nothing can find in
+  a service's text is not listed, since a setting for it would do nothing.
+
+| Service | Kinds beyond `address`, `email`, `user_name` | Where it comes from |
+|---|---|---|
+| Sonarr, Radarr, Prowlarr | `file_path`, `tracker_name` | `file_path`: health and queue messages (a missing root folder), by shape. `tracker_name`: the queue item's `indexer` field, an indexer's `name` field |
+| Bazarr | `file_path` | a health issue's `object` field and a root folder's `path` field |
+| Plex, Tautulli, Seerr | `display_name` | the session's, play's or request's user display-name field |
+| qBittorrent | `tracker_name` | a tracker's host field |
+| autobrr | `irc_nick`, `tracker_name` | `irc_nick`: the IRC nick, NickServ account, proxy user and invite bot fields of a network, which an error text builds from. `tracker_name`: the indexer name field |
+| Tdarr | `file_path` | a file's name field, cut from its path; report lines, by shape |
+| Calibre-Web | `file_path` | an ingest file's path inside the ingest folder |
+| Docker | `file_path` | a mount's destination field; container logs, by shape |
+| Kometa, Recyclarr | `file_path` | log lines, by shape |
+| OpenAudible | `file_path` | status and log text, by shape |
+| qBit Manage, Maintainerr, Uptime Kuma, ReadMeABook, Nginx Proxy Manager | none | titles and names only; no field is a path, a name or a tracker |
+| FlareSolverr, MouseHole, Shelfmark, Threadfin | no kinds at all | no free text |
+
+Only the services on the shared masker take a setting: Uptime Kuma, qBittorrent, Nginx Proxy
+Manager and the 14 that moved in step 3 (Sonarr, Radarr, Prowlarr, Bazarr, Recyclarr, Plex,
+Tautulli, Seerr, Maintainerr, Kometa, ReadMeABook, Calibre-Web, OpenAudible, qBit Manage). The
+others (Tdarr, Docker, autobrr) mask every kind as they always did, and an entry for them in
+`config.yaml` is ignored (a line in the application log says so) until they move.
+
+**What a bad `masking` section does.** A wrong entry never stops MCParr: an unknown service or kind is
+ignored, and a value that is not `show` or `mask`, or a service entry that is not a mapping, masks
+that kind or service, with one line in the application log. `services:` left empty (or set to
+`null`) means that every service shows nothing, not even a kind that is shown by default. A
+`config.yaml` that the strict loader refuses is another matter, in this section as anywhere in the
+file: a duplicate key, an alias, nesting over 32 levels or a key that is not a plain value makes the
+whole file unreadable. A start then fails with a message, and a reload keeps the policy that is
+running. A save on another settings page writes the section back as it was loaded, so it never
+changes what the section means.
+
 ## How a tool answers
 
 Each tool answers with structured content, as its output schema describes, and one text block: a

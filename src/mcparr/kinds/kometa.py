@@ -55,6 +55,7 @@ from mcparr.files import read_head, read_in_thread, read_tail
 from mcparr.kinds.base import ServiceKind, clean_version
 from mcparr.kinds.common import InstanceInput, choose_instance, text, use_masker
 from mcparr.kinds.logtext import RUN_TIME, Record, iso, lines, text_record
+from mcparr.masking_policy import ValueKind
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "kometa"
@@ -433,4 +434,18 @@ TOOLS: Final = (
     ),
 )
 
-KOMETA: Final = ServiceKind(schema=SCHEMA, request_list=None, probe=None, tools=TOOLS, paths=paths)
+KOMETA: Final = ServiceKind(
+    schema=SCHEMA,
+    request_list=None,
+    probe=None,
+    tools=TOOLS,
+    paths=paths,
+    values=frozenset(
+        {
+            ValueKind.ADDRESS,
+            ValueKind.EMAIL,
+            ValueKind.USER_NAME,
+            ValueKind.FILE_PATH,
+        }
+    ),
+)

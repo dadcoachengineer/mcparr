@@ -61,6 +61,7 @@ from mcparr.kinds.common import (
     word,
 )
 from mcparr.kinds.servarr import schema
+from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
@@ -496,6 +497,9 @@ TOOLS: Final = (
 )
 
 TAUTULLI: Final = ServiceKind(
+    values=frozenset(
+        {ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME, ValueKind.DISPLAY_NAME}
+    ),
     schema=SCHEMA,
     request_list=REQUESTS,
     probe=probe,

@@ -19,6 +19,7 @@ The interface edits ``config.yaml`` and the credential file, and nothing else do
 from __future__ import annotations
 
 import contextlib
+import copy
 import dataclasses
 import hashlib
 import json
@@ -130,10 +131,16 @@ def kind_schemas(kinds: Mapping[str, ServiceKind]) -> dict[str, Any]:
 
 def config_document(config: Config) -> dict[str, Any]:
     """``config`` as the plain data ``config.yaml`` holds, defaults left out."""
-    data = config.model_dump(mode="json", exclude_defaults=True)
+    data = config.model_dump(mode="json", exclude_defaults=True, exclude={"masking"})
     # A JSON round trip gives every value its own object, so YAML writes no anchors, which the
     # strict loader refuses.
     document: dict[str, Any] = json.loads(json.dumps(data))
+    if config.masking is not None:
+        # Written back as loaded. A JSON dump would change what the section means: bytes
+        # (`!!binary`, masked) become a string, so `address: !!binary c2hvdw==` would read as
+        # `show`, a float that is not a number becomes null, a set becomes a list. A copy has no
+        # shared objects, so YAML writes no anchors here either.
+        document["masking"] = copy.deepcopy(config.masking)
     return document
 
 
