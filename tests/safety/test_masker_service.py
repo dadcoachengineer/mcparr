@@ -1,6 +1,6 @@
 """Error results, labels and Activity on the shared masker (#333, step 3, PR 5), against the bar.
 
-1. Realistic text is as main (``edff057``) returned it, with and without held values, under every
+1. Realistic text is as main (``2f77ffa``) returned it, with and without held values, under every
    hash seed, but for the differences below, which each mask more and fall in a kind the working
    definition allows. Main's own functions are kept in ``main_service.py`` and give the snapshot.
 2. No place shows what main hides: not the corpus, and not random texts. A held credential in
@@ -657,8 +657,8 @@ def test_the_bound_is_made_without_the_last_step_and_the_step_goes_over_its_answ
     text: str,
 ) -> None:
     """#379: a text with a held value and a shape the last step widens is masked as main masks
-    it, the step included, in an error and in a label, and a cut (Activity) is of the stepped
-    answer, so no cut leaves the front of a password that the step hides."""
+    it, the step included, in an error and in a label, and a cut (Activity) falls where it falls
+    without the step, so no cut leaves the front of a password that the step hides."""
     held = HeldSecrets(["fake-apikey-0000-AbC123", "Tr0ub4dor&3x"])
     with holding(held):
         assert service._masked(text, lines=True) == main_service.error_text(held, text)

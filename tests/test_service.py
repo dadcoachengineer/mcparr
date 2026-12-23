@@ -28,7 +28,7 @@ from mcparr.db import Database
 from mcparr.health import Health, Severity
 from mcparr.kinds.common import message
 from mcparr.runtime import Runtime, load_runtime
-from mcparr.safety.fence import strip_invisible
+from mcparr.safety.fence import clean_text, strip_invisible
 from mcparr.safety.redact import REDACTED, HeldSecrets
 from mcparr.service import MAX_RESULT_BYTES, McpService, clean_result, may_hide
 from mcparr.tools.registry import (
@@ -1226,7 +1226,11 @@ async def test_a_real_call_masks_for_the_assistant_and_for_the_record_apart(
     """Patch both: each field of Activity's row comes from the record's masker, and each error
     from the assistant's, so a setting can reach one and not the other (#333, step 4)."""
     monkeypatch.setattr(service_module, "_for_assistant", lambda text, **_: f"A({text})")
-    monkeypatch.setattr(service_module, "_for_record", lambda text, **_: f"R({text})")
+    monkeypatch.setattr(
+        service_module,
+        "_for_record",
+        lambda text, clean=False, **_: f"R({clean_text(text) if clean else text})",
+    )
     async with client(setup) as c:
         unknown = await c.call_tool("zz", {"instance": "main"})
         ghost = await c.call_tool("fakearr_status", {"instance": "ghost"})
