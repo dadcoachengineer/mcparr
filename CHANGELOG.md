@@ -57,16 +57,6 @@ heading to the next, as the notes of that version's GitHub Release.
   text. A live stream has no progress. `tautulli_history` marks live plays and no longer shows one
   as 100% watched
   ([#373](https://github.com/dadcoachengineer/mcparr/issues/373)).
-- **Docker masks on the shared masker:** a held value is hidden in the forms the masker reads
-  (percent-encoded, JSON, HTML references, case, hidden characters, Base64) in container names,
-  images, networks, mounts, health output and log lines, as it is in the moved services. Checked
-  on 54,000 generated logs and health outputs against the code before: no held credential shows
-  in any of 24 written forms, one character (an `&`) shows that the code before hid, and 8 lines
-  that it had hidden whole now show with their values masked. A line
-  cut at 8 KiB loses the word the cut is in while values are held, and a first line of a stream
-  that is also cut shows as one marker. The three dots Docker adds to a cut health output stay
-  where a `password=` before them used to hide them. A container, image, Compose or network
-  name that is a held user name is hidden as before (#343).
 - **A schemeless password with punctuation, a one-word host, or an `&` in a secret is masked
   whole:** `user:hunter2x!tail@192.0.2.1` showed the password up to its last `!`,
   `user:hunter2x@localhost` and `app:hunter2x@postgres:5432` (how Docker names a service) showed
