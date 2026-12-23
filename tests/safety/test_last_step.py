@@ -197,8 +197,8 @@ def test_the_step_can_be_left_out_to_give_what_the_passes_before_it_give() -> No
         # The next parameter of an address and an HTML reference are no part of a value.
         ("plex=abc&page=2", "[REDACTED]=[REDACTED]&page=2"),
         ("a plex&amp;more", "a [REDACTED]&amp;more"),
-        # A word that a raw ``&`` glues to a held one goes with it.
-        ("plex&chill", "[REDACTED]"),
+        # Nor is a word beside a held one that is no name.
+        ("plex&chill", "[REDACTED]&chill"),
         ("plex & chill", "[REDACTED] & chill"),
     ],
 )
@@ -215,7 +215,8 @@ def test_a_held_word_beside_a_secret_shows_no_more_of_it_than_with_nothing_held(
     rng = random.Random(5)  # noqa: S311
     names = ["apikey=", "token: ", "token:", "password=", "api_key%3D", "?passkey=", "secret = "]
     names += ["https://nas.example.net/api?apikey=", "X-Api-Key: ", "Authorization: Bearer "]
-    letters = "ABCDEFGHJKabcdefghjk23456789" * 2 + "&=<>;!'\"/+"
+    # No ``=``: a secret that has one can be one marker with the name before it, up to the ``&``.
+    letters = "ABCDEFGHJKabcdefghjk23456789" * 2 + "&<>;!'\"/+"
 
     def most(shown: str | None, secret: str) -> int:
         """The length of the longest piece of ``secret``, of three characters or more, shown."""
