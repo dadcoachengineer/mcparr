@@ -145,8 +145,11 @@ heading to the next, as the notes of that version's GitHub Release.
   a traceback with its causes, and a held HTML-decimal key, which showed, is hidden. Line breaks
   stay. Every kind of value is masked, whatever a service shows, and no marker is numbered. A
   record the masker fails on is written whole as `[REDACTED]`, one that can't be formatted is
-  written with the class of the error, and one logged while another is written waits for it. The
-  log keeps the first 65,536 characters of a record's masked text.
+  written with the class of the error, and one logged while another is written waits for it. A
+  record is cut once, at 65,536 characters of its masked text or where the redactor stops reading
+  it (65,536 characters, each held value counted as a short mark), whichever comes first, and ends
+  with one `…[truncated]`; a held value or a login across that limit no longer turns the whole
+  record into `[REDACTED]`.
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **ReadMeABook, Calibre-Web, OpenAudible and qbit_manage mask their text with the shared
   masker:** a held key written percent-encoded or as HTML character references now shows as

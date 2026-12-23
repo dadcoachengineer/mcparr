@@ -1012,6 +1012,25 @@ type _Runs = list[tuple[int, int]]
 # A run of the text that an output hides, with the markers it writes there.
 type _Hidden = list[tuple[int, int, tuple[str, ...]]]
 _PADDED: Final = re.compile(r"\s*(" + _MARKER.pattern + r")\s*")
+# The redactor's notice of a cut after a marker that took its first words in: ``[REDACTED] before
+# redaction]`` (a pass that hides the rest of a line, a header's value, does not stop at the cut).
+_EATEN_NOTICE: Final = re.compile(r"(?<=\]) before redaction\]\Z")
+
+
+def _without_notice(shown: str) -> tuple[str, bool]:
+    """``shown`` without the redactor's notice of a cut, and whether it had one: the notice, or
+    what a pass left of it, which is nothing that the text can have shown."""
+    body = shown.removesuffix(TRUNCATED)
+    if body != shown:
+        return body, True
+    eaten = _EATEN_NOTICE.search(shown, max(0, len(shown) - 32))
+    return (shown, False) if eaten is None else (shown[: eaten.start()], True)
+
+
+# The start of a marker, at the end of a text that was cut inside one.
+_MARKER_START: Final = re.compile(
+    "(?:" + "|".join(re.escape(m[:n]) for m in MARKERS for n in range(len(m) - 1, 0, -1)) + ")$"
+)
 
 
 def _laid(
@@ -1069,8 +1088,12 @@ def _lay(
     the note of that) is read as far as it goes: what is past the cut, which no fence shows, is
     in no run, and with ``reach`` the place the last piece of a cut text ends, at the earliest, is
     added to it. None where ``shown`` is no such text."""
-    cut = shown.endswith(TRUNCATED)
-    body = shown.removesuffix(TRUNCATED)
+    body, cut = _without_notice(shown)
+    if cut and (split := _MARKER_START.search(body, max(0, len(body) - 16))) is not None:
+        # A cut that falls inside a marker (the redactor cut text whose values were already
+        # replaced by one): what the marker stood for is not known, so the text is read as far
+        # as the marker's start and no further.
+        body = body[: split.start()]
     pieces = _MARKER.split(body)
     marks = _MARKER.findall(body)
     if len(pieces) == 1:
@@ -1246,13 +1269,35 @@ def _written_over(
     where that can be laid over the text so as to show a character of a run of ``must`` (the
     runs of ``found``, unless given): it is the text with runs replaced, which can be laid over
     it in more than one way too, and stands only if every way hides all that was to be hidden."""
-    written = _written(text, found, limit)
-    bound = len(text) if limit is None else limit
-    union = _union((s, min(e, bound)) for s, e, _ in (found if must is None else must) if s < bound)
-    certain = _laid(text, written, certain=True, padded=padded) or []
-    if _not_in(union, _union((s, e) for s, e, _ in certain)):
-        return None
-    return written
+    for bound in _bounds(found, limit):
+        written = _written(text, found, bound)
+        reach = len(text) if bound is None else bound
+        union = _union(
+            (s, min(e, reach)) for s, e, _ in (found if must is None else must) if s < reach
+        )
+        certain = _laid(text, written, certain=True, padded=padded) or []
+        if not _not_in(union, _union((s, e) for s, e, _ in certain)):
+            return written
+    return None
+
+
+# Where a cut text that cannot be verified is cut shorter (see ``_bounds``): the log's own only.
+_SHORTER: Final[contextvars.ContextVar[bool]] = contextvars.ContextVar(
+    "mcparr_cut_shorter", default=False
+)
+
+
+def _bounds(found: _Hidden, limit: int | None) -> Iterator[int | None]:
+    """The places a written text may be cut, in turn: at ``limit``; then, for the log (a record is
+    never lost for a cut that cannot be laid over the text one way only, as a piece standing at
+    the cut can stand in two places), where the last run before it starts, and where the first
+    does. A shorter text shows less, never more."""
+    yield limit
+    if limit is None or not _SHORTER.get():
+        return
+    starts = sorted({s for s, _, _ in found if s < limit})
+    yield from dict.fromkeys(reversed(starts[:1] + starts[-1:]))
+    yield 0
 
 
 _WORD: Final = re.compile(r"\S+")
@@ -1522,20 +1567,36 @@ def mask_for_log(text: str) -> str:
 
 
 def _for_log(text: str) -> str:
+    token = _SHORTER.set(True)
+    try:
+        return _for_log_cut_shorter(text)
+    finally:
+        _SHORTER.reset(token)
+
+
+def _for_log_cut_shorter(text: str) -> str:
     """:func:`mask_for_log` with the values held, whose are the call's or the process's. Every
-    pick is made without the last step and the step is laid over what is left (#379)."""
+    pick is made without the last step and the step is laid over what is left (#379). A record is
+    cut once and says so once: the redactor's own notice of a cut is taken off, and the log's
+    stands in its place."""
     found: list[bool] = []
     with unstepped():
         masked = masked_whole(text, True, found)
     if masked is None:
         return REDACTED
-    stepped, at, cut = last_step_at(masked, LOG_MAX_LENGTH, MARKERS)
+    body, notice = _without_notice(masked)
+    stepped, at, cut = last_step_at(body, LOG_MAX_LENGTH, MARKERS)
     shown = stepped[:at]
     # The log shows no character that the redactor, with its last step, hides: it is what the log
     # used before the masker, and the step can hide a run that the masker's marker does not take
     # in (``name:pw#[REDACTED]`` where the redactor gives ``name:[REDACTED]``). The redactor is run
-    # only where a value was found or the passes fell back: of 31,099 texts, the answers of the
-    # two were the same on each of 22,594 where neither happened.
-    if found and not cut and (main := redact(text)) != shown:
-        shown = _as_much_as_redact(text, shown, (main,)) or REDACTED
-    return shown + (TRUNCATION_MARKER if cut else "")
+    # only where a value was found or the passes fell back, and the record was read whole: of
+    # 31,099 texts, the answers of the two were the same on each of 22,594 where neither
+    # happened. A record cut by the limit or by the redactor's reach is not compared, as it was
+    # not before: that is a second run of the passes over its 65,536 characters, which doubles
+    # what a long record costs.
+    if found and not cut and not notice and (main := redact(text)) != shown:
+        if (compared := _as_much_as_redact(text, shown, (main,))) is None:
+            return REDACTED
+        shown = compared
+    return shown + (TRUNCATION_MARKER if cut or notice else "")
