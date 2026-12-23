@@ -19,7 +19,7 @@ from contextlib import nullcontext
 
 import pytest
 
-from mcparr.kinds import autobrr
+from mcparr.kinds import autobrr, common
 from mcparr.safety import redact as redactor
 from mcparr.safety.redact import HeldSecrets, holding
 from safety import oracle_kinds
@@ -83,6 +83,43 @@ def test_no_function_shows_what_it_hides_without_the_step_on_random_texts(
             and not _is_part_of(_MARKER.sub("", output), _MARKER.sub("", main[name]))
         ]
     assert not shows, "\n".join(shows[:10])
+
+
+def test_a_cut_after_the_step_reaches_no_held_value_that_the_answer_does_not_show() -> None:
+    """The text in the report of the fourth review of #379, and others like it: with the login
+    hidden, the cut reaches a held value that no pick had seen."""
+    first = f"u:Pw!{'x' * 117}@192.0.2.7 {'w' * 151} failed key=&nvpUwdDHunter2Hunter2%2521 "
+    values = [first + "jaKi&knwP fetch", *oracle_kinds.cut_texts(1, 60)]
+    differ = 0
+    shows: list[str] = []
+    for value in values:
+        # autobrr picks among its errors with nothing held too.
+        found = autobrr._unfenced(autobrr._errors("error", [value], ["hunter2x"])[0], "error")
+        with redactor.unstepped():
+            errors = autobrr._errors("error", [value], ["hunter2x"])
+        answer = autobrr._unfenced(errors[0], "error")
+        if redactor.shows_other(found, answer):
+            shows.append(f"autobrr.errors {value!r}: main {answer!r}, now {found!r}")
+        now = _outputs(value, held=True, step=True)
+        main = _outputs(value, held=True, step=False)
+        for name, output in now.items():
+            differ += output != main[name]
+            shows += [
+                f"{name} {value!r}: main {main[name]!r}, now {output!r}"
+                for word in (*oracle_kinds.HELD, "knwP")
+                if output.count(word) > main[name].count(word)
+            ]
+    assert not shows, "\n".join(shows[:10])
+    assert differ > 100
+
+
+def test_the_step_is_put_over_the_answer_as_it_stands_where_a_cut_would_reach_further() -> None:
+    value = f"password=a&{'b' * 200} user:p!w@192.0.2.1 " + "word " * 60
+    with holding(HeldSecrets(["&knwP"])):
+        now = common.text("s", "f", value, max_length=300)
+    assert now is not None
+    assert "user:[REDACTED-EMAIL]" in now  # "user:p![REDACTED-EMAIL]" without the step
+    assert now.endswith("…[truncated]<</>>")
 
 
 _WHOLE = {

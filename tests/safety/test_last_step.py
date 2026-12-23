@@ -148,18 +148,21 @@ def test_a_notice_of_a_cut_is_not_taken_in() -> None:
         "a:b!" * 50_000,
         "&" * 100_000,
         "password=a" + "&b" * 50_000,
+        "[REDACTED-IP]" * 1_500,
+        "[REDACTED-IP][REDACTED]" * 800,
+        ":[REDACTED]" * 1_500,
     ],
 )
 def test_a_marker_written_in_the_input_is_taken_in_and_the_time_stays_linear(value: str) -> None:
     import time
 
     start = time.perf_counter()
-    redactor._last_step(value)
+    redactor._last_step(value + "@")  # the last "@" lets every pattern look at the run before it
     short = time.perf_counter() - start
     start = time.perf_counter()
-    redactor._last_step(value * 4)
+    redactor._last_step(value * 4 + "@")
     long = time.perf_counter() - start
-    assert long < max(short * 12, 0.5)
+    assert long < max(short * 8, 0.2)
 
 
 def test_the_step_can_be_left_out_to_give_what_the_passes_before_it_give() -> None:

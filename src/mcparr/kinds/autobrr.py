@@ -78,6 +78,7 @@ from mcparr.safety.redact import (
     scrub_held,
     shows_more,
     shows_other,
+    stepped_answer,
     unstepped,
     value_forms,
 )
@@ -308,25 +309,24 @@ def _error_bounded(
     # masked it then, and a short held value glued in one was hidden by a pass the run no longer
     # meets: where this error shows a word more often than that one (see shows_more), or any form
     # of a held or network value that one did not, it is not given (#212). Every pick is made
-    # with no last step, as on main, and the answer picked has it over it (#379).
+    # with no last step, as on main, and the answer picked is made once more with it (#379).
     values = [*held_values(), *secrets]
     with unstepped():
         exact = _error_as_before(field, value, secrets)
-        looser = _looser(
-            _error_read_whole(field, value, secrets, overlapping), exact, field, values
-        )
+        answer = _error_read_whole(field, value, secrets, overlapping)
+        looser = _looser(answer, exact, field, values)
         # Then f2c9936's passes with a secret that overlaps a held value masked with it (#134), as
         # long as that hides all f2c9936's own error did; else the whole error is masked.
-        masked = looser and bool(overlapping)
-        if masked:
-            masked = _looser(
-                _error_as_before(field, value, secrets, overlapping), exact, field, values
-            )
-    if not looser:
-        return _error_read_whole(field, value, secrets, overlapping)
-    if masked:
-        return fence(KIND, field, REDACTED, max_length=MESSAGE_LENGTH)
-    return _error_as_before(field, value, secrets, overlapping)
+        if looser:
+            answer = _error_as_before(field, value, secrets, overlapping) if overlapping else exact
+            if overlapping and _looser(answer, exact, field, values):
+                return fence(KIND, field, REDACTED, max_length=MESSAGE_LENGTH)
+    read = _error_as_before if looser else _error_read_whole
+    return stepped_answer(
+        answer,
+        lambda: read(field, value, secrets, overlapping),
+        lambda error, bound: shows_other(_unfenced(error, field), _unfenced(bound, field)),
+    )
 
 
 def _looser(error: str | None, bound: str | None, field: str, values: list[str]) -> bool:

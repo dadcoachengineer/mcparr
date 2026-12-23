@@ -71,7 +71,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
-from typing import Final
+from typing import Final, cast
 from urllib.parse import quote, quote_plus
 
 from mcparr.safety.fence import (
@@ -1500,8 +1500,7 @@ def bounded[T](
     if not held.added or _BOUND.get() is not None:
         return make(held)
     # The pick is made as on main, with no last step anywhere in it; if the step would change
-    # the answer picked, ``make`` runs once more with it, so the step is the last operation on it
-    # (#379).
+    # the answer picked, ``make`` runs once more with it (see stepped_answer) (#379).
     stepping = _LAST_STEP.get()
     saw, note = [False], [False]
     tokens = _BOUND.set(saw), _STEP_NOTE.set(note)
@@ -1519,12 +1518,16 @@ def bounded[T](
     held._noted(noted)
     if not stepping or not note[0]:
         return made
-    token = _BOUND.set([False])
-    try:
-        with _noting(held):
-            return make(held)
-    finally:
-        _BOUND.reset(token)
+
+    def again() -> T:
+        token = _BOUND.set([False])
+        try:
+            with _noting(held):
+                return make(held)
+        finally:
+            _BOUND.reset(token)
+
+    return stepped_answer(made, again, shows or _shows_text)
 
 
 def held_bounded[T](
@@ -1686,7 +1689,7 @@ _BEFORE_HOST: Final = re.compile(
 # (``my-[REDACTED]``), and autobrr takes the ``40`` of a ``%40`` for the start of one.
 _BEFORE_MARKED_HOST: Final = re.compile(
     rf"{_LOGIN_START}"
-    rf"(?=(?:{_MARK}|[A-Za-z0-9._%+\-])*[^A-Za-z0-9._%+\-\s\"'`@:,;&=|<>()\[\]{{}}])"
+    rf"(?=(?:{_MARK}|[A-Za-z0-9._%+\-]){{0,256}}[^A-Za-z0-9._%+\-\s\"'`@:,;&=|<>()\[\]{{}}])"
     rf"(?:{_LOGIN_CHAR}|{_MARK}){{1,256}}(?:{_AT}|%(?=\[REDACTED-HOST\]))"
     r"(?:[A-Za-z0-9-]{1,62}-)?\[?\[REDACTED(?:-IP|-HOST)?\]\]?"
 )
@@ -1719,6 +1722,18 @@ def last_step(text: str) -> str:
     if note is not None and not note[0] and _last_step(text) != text:
         note[0] = True
     return text
+
+
+def stepped_answer[T](answer: T, again: Callable[[], T], shows: Callable[[T, T], bool]) -> T:
+    """``again()``, which makes ``answer`` once more with the last step in it: or, where that
+    shows a character or a piece that ``answer`` does not (``shows``), the step over ``answer`` as
+    it stands. What the step hides takes less room, so a cut to length after it reaches text that
+    the cut of ``answer`` left out, and no pick has seen that text: it can hold what a pick would
+    have masked (#379)."""
+    stepped = again()
+    if not shows(stepped, answer):
+        return stepped
+    return cast("T", last_step(answer)) if isinstance(answer, str) else answer
 
 
 def with_last_step(make: Callable[[], str | None]) -> str | None:

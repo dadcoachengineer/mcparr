@@ -13,7 +13,8 @@ heading to the next, as the notes of that version's GitHub Release.
   This is one last step over the answer of the passes that ran before it, every pick among their
   outputs included. It only replaces text by a marker, or widens a marker, so it shows no
   character that those passes hide, and a text that they mask whole is still masked whole. A
-  text cut to a length limit can reach a little further, as what is hidden takes less room.
+  text cut to a length limit can reach a little further into the masked text, as what is hidden
+  takes less room, but never to a saved value that those passes would have masked.
   - A secret's value ends only where a next parameter starts (a name and `=`, as in `&page=2`),
     at an HTML reference such as `&amp;`, or at the marks that ended it before. A harmless ending
     with no `=` (`&flag`) is hidden with the value. A password that holds `&`, letters and `=`
@@ -25,8 +26,8 @@ heading to the next, as the notes of that version's GitHub Release.
     (`@sha256:0123`) and `word:word@word` with no port read as before. The host is a name with a
     dot, an IPv4 or IPv6 address, `localhost`, or one word with a letter in it and a port of 1
     to 5 digits (`user:hunter2x@nas`, with no port, still shows).
-  - A `[REDACTED]` or `[REDACTED-EMAIL]` that stands in the input is read as one the passes
-    wrote, so a login or a value before it may be hidden with it.
+  - A marker such as `[REDACTED]` that stands in the input is read as one the passes wrote, so a
+    login or a value before it may be hidden with it.
   - Cost, beside the redactor without the step: the same for plain text, 1.1 to 1.5 times for text
     dense with `&` and `@`, and linear in the length. A call that holds a value with `&`, a quote
     or the like makes an answer that the step changes once more: 1.2 to 1.5 times the time.
