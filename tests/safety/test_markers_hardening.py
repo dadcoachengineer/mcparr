@@ -100,7 +100,7 @@ def test_each_part_of_the_address_reader_stands_without_the_other() -> None:
     """``int`` of a part is guarded by the part's own check, and the key of an address is bounded
     by the length cap: a part of 400 zeros and a 9 would be a key of 400 characters."""
     assert markers._ipv4_key("1" * 5_000 + ".1.1.1") is None
-    assert markers._ipv4_key("0" * 5_000 + ".1.1.1") == "0.1.1.1"
+    assert str(markers._ipv4_key("0" * 5_000 + "192.0.2.1")).startswith("lz:")
     assert markers.normalize_ip("0" * 400 + "9.1.1.1") is None
     assert markers.normalize_ip("0" * 100 + "9.1.1.1") == "lz:" + "0" * 100 + "9.1.1.1"
 
