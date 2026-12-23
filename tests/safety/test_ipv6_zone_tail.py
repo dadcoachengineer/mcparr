@@ -90,7 +90,7 @@ def test_what_either_reading_is_unsure_of_stays_hidden_in_the_masker() -> None:
 
 def test_the_two_readings_are_compared_before_the_last_step_too() -> None:
     value = (
-        "eth0[REDACTED]u%40%2540user@example.com:089f8b17d4e764aauser@[fe80::1%eth0]%256VXlYHIfCSQ"
+        "eth0[REDACTED]u%40%2540user@example.com:089f8b17d4e764aauser@[2001:db8::1%eth0]%256VXlYHIfCSQ"
         "-t0uFcV_Efio4LkXqcX83egKOvqwAkBNTpW5NIx8OY8mJaYCOp6VPBPl1MqCONuQwryQ=AKIAIOSFODNN7EXAMPLE"
     )
     assert redact(value) == f"eth0[REDACTED]{E}:{E}%[REDACTED]=[REDACTED]"
@@ -99,7 +99,7 @@ def test_the_two_readings_are_compared_before_the_last_step_too() -> None:
 def test_the_wider_reading_is_given_only_where_it_shows_nothing_more() -> None:
     # Main read "==)CQYJcX89wGI=" as a name with a value, and hid it.
     key = "rAEe76zahdasAKb6XkqODyU=="
-    value = f"user@[fe80::1%eth0]%40{key})CQYJcX89wGI="
+    value = f"user@[2001:db8::1%eth0]%40{key})CQYJcX89wGI="
     assert "CQYJcX89wGI" not in redact(value)
     first = redactor._outputs_once(value, max_length=1000, keep_marks=False)[0]
     assert redactor._outputs(value, max_length=1000, keep_marks=False)[0] == first
