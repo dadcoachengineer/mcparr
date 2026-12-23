@@ -99,6 +99,33 @@ def test_nothing_held_is_one_masker_that_finds_nothing() -> None:
     assert mask_text(f"a {KEY} b") == redact(f"a {KEY} b")
 
 
+@pytest.mark.parametrize("lines", [False, True])
+def test_mask_text_ends_with_the_last_step_as_mask_and_redact_do(lines: bool) -> None:
+    """#379: the passes run to their answer, every pick included, and the step runs over it, so a
+    text with nothing held is masked as :func:`redact` masks it (#357, #364)."""
+    for value in (
+        "user:hunter2x!tail@192.0.2.1",
+        "app:hunter2x@postgres:5432",
+        "password=a&b next",
+    ):
+        assert mask_text(value, lines=lines) == redact(value) == mask(value, Declared())
+        assert "hunter2x" not in str(mask_text(value, lines=lines))
+        assert "a&b" not in str(mask_text(value, lines=lines))
+
+
+def test_mask_text_cuts_where_the_text_without_the_step_is_cut() -> None:
+    """The cut falls where it falls without the last step, and the step is laid over what is
+    left (#379): a cut of the text before the step would show the front of a password the step
+    hides whole, and a cut of the stepped text would show text that the cut did not."""
+    value = "user:hunter2x!tail@192.0.2.1"
+    for limit in range(1, len(value)):
+        cut = mask_text(value, max_length=limit)
+        assert cut is not None
+        assert len(cut.removesuffix(TRUNCATION_MARKER)) <= limit, (limit, cut)
+        assert "hunter2x" not in cut, (limit, cut)
+        assert "tail" not in cut, (limit, cut)
+
+
 # --- 2. lines ---
 
 _TRACEBACK = (

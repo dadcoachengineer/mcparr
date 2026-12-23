@@ -90,7 +90,6 @@ from typing import Final, NamedTuple
 
 from mcparr.safety.fence import (
     TRUNCATION_MARKER,
-    _cut,
     one_line,
     removes,
     strip_invisible,
@@ -106,9 +105,11 @@ from mcparr.safety.redact import (
     TRUNCATED,
     HeldSecrets,
     current_held,
+    last_step_within,
     redact,
     redact_as_before,
     redact_strict_outputs,
+    unstepped,
     with_last_step,
     written_forms,
 )
@@ -1124,17 +1125,21 @@ def mask_text(value: str, *, lines: bool = False, max_length: int | None = None)
     log or an error, and not one line as a fence shows it. With ``max_length`` the text is cut
     there, and the cut never splits a marker, as a fence's. None where the whole text is to be
     masked."""
-    return with_last_step(lambda: _masked_text(value, lines, max_length))
+    if max_length is None:
+        return with_last_step(lambda: _masked_text(value, lines))
+    with unstepped():
+        masked = _masked_text(value, lines)
+    if masked is None:
+        return None
+    # The cut falls where it falls on the answer without the last step, and the step is laid over
+    # what is left: what is shown is a part of what the text shows without the step (#379).
+    shown, cut = last_step_within(masked, max_length, MARKERS)
+    return shown + TRUNCATION_MARKER if cut else shown
 
 
-def _masked_text(value: str, lines: bool, max_length: int | None) -> str | None:
-    """:func:`mask_text` without the last step, which it puts over this answer (#379): the
-    choice to cut is made, and the cut, on the answer of the passes alone, as on main."""
-    masker = held_masker(current_held())
-    masked = _mask(value if lines else one_line(value), masker, current_held())
-    if masked is None or max_length is None or len(masked) <= max_length:
-        return masked
-    return masked[: _cut(masked, max_length, MARKERS)] + TRUNCATION_MARKER
+def _masked_text(value: str, lines: bool) -> str | None:
+    """:func:`mask_text` without the cut and the last step."""
+    return _mask(value if lines else one_line(value), held_masker(current_held()), current_held())
 
 
 def _same_marks(held: HeldSecrets, line: str, marks: str) -> bool:
