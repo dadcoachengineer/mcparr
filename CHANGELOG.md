@@ -24,8 +24,9 @@ heading to the next, as the notes of that version's GitHub Release.
     to 5 digits (`user:hunter2x@nas`, with no port, still shows).
   - A `[REDACTED]` or `[REDACTED-EMAIL]` that stands in the input is read as one the passes
     wrote, so a login or a value before it may be hidden with it.
-  - Cost, measured on 256 KB: 1.02 times the time of the passes before it for log text, 1.14 times
-    for text dense with `&` and `@`, and linear in the length.
+  - Cost, measured on 256 KB, as the time with the step over the time without it: 1.01 for plain
+    text, 1.06 to 1.12 for mixed log lines, 1.17 to 1.22 for text dense with `&` and `@` (many
+    runs, the machine idle and loaded), and linear in the length.
   ([#357](https://github.com/dadcoachengineer/mcparr/issues/357),
   [#364](https://github.com/dadcoachengineer/mcparr/issues/364)).
 - **A session cookie or a bearer token in an error no longer hides the whole text:** in an Uptime

@@ -1680,6 +1680,20 @@ _BEFORE_MARKED_HOST: Final = re.compile(
 _LAST_STEP: Final[ContextVar[bool]] = ContextVar("mcparr_last_step", default=True)
 
 
+@contextmanager
+def unstepped() -> Iterator[None]:
+    """Within this block the outputs are as they were before the last step. A choice between an
+    output and an older output (autobrr's, which is made without the step) is made here, and the
+    output chosen is then made with the step: the step comes after the choice, so no comparison
+    sees a text it has changed (#379). Every other choice compares two outputs that both have the
+    step, and the tests on the kinds show it never picks differently from main."""
+    token = _LAST_STEP.set(False)
+    try:
+        yield
+    finally:
+        _LAST_STEP.reset(token)
+
+
 def _is_secret_name_before(text: str, pos: int) -> bool:
     """Whether a secret's name and its separator end at ``pos``."""
     head = text[max(0, pos - _SEP_REACH) : pos]

@@ -170,3 +170,19 @@ def test_a_kind_that_reads_the_marks_is_given_the_text_before_the_step() -> None
 )
 def test_a_password_before_a_marker_for_the_host(value: str, now: str) -> None:
     assert redactor._last_step(value) == now
+
+
+@pytest.mark.parametrize(
+    ("value", "now"),
+    [
+        # A password that ends in a mark an email's local part can hold is read as one (or not at
+        # all) by the passes before the step; one that ends in another mark is masked.
+        ("jsmith::1347%40db.example.com x", "jsmith::1347%40db.example.com x"),
+        ("jsmith::134!%40db.example.com x", f"jsmith::{E} x"),
+        ("jsmith:13!47%40db.example.com x", f"jsmith:{E} x"),
+    ],
+)
+def test_a_password_before_a_dotted_host_ends_in_a_mark_an_address_cannot_hold(
+    value: str, now: str
+) -> None:
+    assert redact(value) == now

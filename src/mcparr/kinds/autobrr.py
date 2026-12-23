@@ -77,6 +77,7 @@ from mcparr.safety.redact import (
     scrub_held,
     shows_more,
     shows_other,
+    unstepped,
     value_forms,
 )
 from mcparr.tools.registry import ToolContext, ToolItem, ToolSpec
@@ -301,16 +302,20 @@ def _shows_other(error: str | None, bound: str | None, field: str, values: list[
 def _error_bounded(
     field: str, value: str, secrets: list[str], overlapping: Sequence[re.Pattern[str]] = ()
 ) -> str | None:
-    found = _error_read_whole(field, value, secrets, overlapping)
-    # Then what f2c9936 gave for the same text is the bound. The mark lets the passes read a run
-    # whole, which masks more, but a run can carry a key or a value past the limit of a pattern
-    # that masked it then, and a short held value glued in one was hidden by a pass the run no
-    # longer meets: where this error shows a word more often than that one (see shows_more), or
-    # any form of a held or network value that one did not, it is not given (#212).
-    exact = _error_as_before(field, value, secrets)
+    # What f2c9936 gave for the same text is the bound. The mark lets the passes read a run whole,
+    # which masks more, but a run can carry a key or a value past the limit of a pattern that
+    # masked it then, and a short held value glued in one was hidden by a pass the run no longer
+    # meets: where this error shows a word more often than that one (see shows_more), or any form
+    # of a held or network value that one did not, it is not given (#212). The choice is made as
+    # it was before the redactor's last step, which comes after it: the errors are compared
+    # without it, and the one chosen is then made with it (#379).
     values = [*held_values(), *secrets]
-    if not _looser(found, exact, field, values):
-        return found
+    with unstepped():
+        found = _error_read_whole(field, value, secrets, overlapping)
+        exact = _error_as_before(field, value, secrets)
+        keep = not _looser(found, exact, field, values)
+    if keep:
+        return _error_read_whole(field, value, secrets, overlapping)
     # Then f2c9936's passes with a secret that overlaps a held value masked with it (#134), as
     # long as that hides all f2c9936's own error did; else the whole error is masked.
     if not overlapping:

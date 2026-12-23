@@ -1,0 +1,156 @@
+"""The functions of the kinds and the service that take text from outside, run on random texts
+(#379).
+
+``outputs(value, held)`` gives what each function returns for ``value``, as a string, with nothing
+held (``held`` False) or with the values of ``HELD`` held. ``texts(seed, count)`` makes the texts:
+a login or a value with an ``&`` (#357, #364) joined to a form that only a fix since f2c9936 hides
+(``sid_1: x!tail``), and to a held value glued to either. Run as a script it writes the outputs of
+the ``mcparr`` on the path to a file, so that two versions can be compared:
+
+    PYTHONPATH=SRC:tests python oracle_kinds.py SEED COUNT OUT
+
+All values are fake; addresses are documentation ones.
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import sys
+from collections.abc import Callable
+from contextlib import nullcontext
+
+from mcparr.kinds import autobrr, docker, tdarr
+from mcparr.kinds.common import bounded_text, message, text
+from mcparr.safety.redact import HeldSecrets, holding
+from mcparr.service import _activity_arguments, _error_result, _held_label
+from safety import shapes_logins
+
+HELD = ["hunter2x", "S3cr3t", "Tr0ub4dor", "irc.example.net", "jsmith"]
+_USERS = ["jsmith"]
+_AMPERSANDS = [
+    "password=a&b",
+    "?token=fake&pass0000&page=2",
+    "?api_key=a&b&Authorization=ab%26cd",
+    "secret: &fake0000",
+    "password=abc&flag",
+    "apikey=x&amp;y",
+    "Authorization: Bearer abc123!def&",
+    "password=hunter2x&b",
+    "token=a&hunter2x&c",
+]
+_SINCE_F2C9936 = [
+    "sid_1: x!tail",
+    "sid_1 = Tr0ub4dor",
+    "sid_1: S3cr3t!tail",
+    "X-Plex-Token : x&y",
+    "QBT_SID_8080=fake&pass0000",
+    "x Bearer abcdef123456!rest y",
+    "Set-Cookie: sid_1=abc123",
+]
+_HELD_GLUED = [
+    "user:hunter2x!tail@irc.example.net",
+    "jsmith:hunter2x@localhost",
+    "hunter2x!user:p!w@192.0.2.1",
+    "user:S3cr3t@postgres:5432",
+    "password=Tr0ub4dor&b",
+    "irc.example.net:hun$ter@2001:db8::1",
+    "jsmith:p!w@db.example.com",
+    "S3cr3tsid_1: x!tail",
+]
+MAX_TEXT = 100
+_GLUES = ["", " ", " ", "&", ",", "/", ":", "\t"]
+
+
+def texts(seed: int, count: int) -> list[str]:
+    """``count`` texts for ``seed``, the same on every run."""
+    rng = random.Random(seed)  # noqa: S311
+    found: list[str] = []
+    for _ in range(count):
+        pieces: list[str] = []
+        for _ in range(rng.choice([1, 2, 2, 3])):
+            kind = rng.random()
+            if kind < 0.3:
+                pieces.append(rng.choice(shapes_logins.texts(rng.randrange(10**9), 1)))
+            elif kind < 0.5:
+                pieces.append(rng.choice(_AMPERSANDS))
+            elif kind < 0.7:
+                pieces.append(rng.choice(_SINCE_F2C9936))
+            else:
+                pieces.append(rng.choice(_HELD_GLUED))
+        out = pieces[0]
+        for piece in pieces[1:]:
+            out += rng.choice(_GLUES) + piece
+        # Short enough that no function cuts its output (a longer one shows what lies past a cut).
+        found.append(out if len(out) <= MAX_TEXT else out[:MAX_TEXT])
+    return found
+
+
+def _functions(value: str, held: HeldSecrets | None) -> dict[str, Callable[[], str]]:
+    secrets = [HELD[0], "ab12cd34"]
+    lines = [value, "frame= 12 fps=5 time=00:00:01.00", value]
+    raw = value.encode("utf-8")
+    guard = held if held is not None else HeldSecrets([])
+    return {
+        "common.text": lambda: str(text("s", "f", value)),
+        "common.message": lambda: str(message("s", "f", value)),
+        "common.bounded_text": lambda: str(bounded_text("s", "f", lambda: text("s", "f", value))),
+        "autobrr.errors": lambda: json.dumps(autobrr._errors("error", [value], secrets)),
+        "docker.line": lambda: _docker(raw),
+        "tdarr.decoded": lambda: repr(tdarr._report_decoded({"text": "\n".join(lines)})),
+        "tdarr.error": lambda: str(tdarr._error([f"error: {value}"])),
+        "tdarr.stored_name": lambda: str(tdarr._stored_name(value)),
+        "tdarr.job": lambda: _job(value),
+        "service.label": lambda: _held_label(guard, value),
+        "service.activity": lambda: _activity_arguments(guard, {"a": value}),
+        "service.error": lambda: _error_text(value, held),
+    }
+
+
+def _docker(raw: bytes) -> str:
+    line = docker._line(None, b"2026-12-01T10:00:01Z " + raw)
+    return f"{line.time} {line.text}"
+
+
+def _job(value: str) -> str:
+    name = tdarr.ReportName(name="n", kind="transcode", job_id="1", started=None)
+    job = tdarr._bounded_job_report(name, {"text": value + "\nline two"}, 5, [100_000])
+    return json.dumps(job.lines)
+
+
+def cut(name: str, output: str) -> bool:
+    """Whether ``output`` of ``name`` may be cut at its limit, so that what it shows is not
+    comparable with another's (the other's marker is longer or shorter)."""
+    return name == "service.label" and len(output) >= 60
+
+
+def _error_text(value: str, held: HeldSecrets | None) -> str:
+    result = _error_result(value, held)
+    block = result.content[0]
+    return str(getattr(block, "text", ""))
+
+
+def outputs(value: str, *, held: bool) -> dict[str, str]:
+    """What each function gives for ``value``; an exception is given as its class."""
+    secrets = HeldSecrets(HELD, user_names=_USERS) if held else None
+    found: dict[str, str] = {}
+    with holding(secrets) if secrets is not None else nullcontext():
+        for name, call in _functions(value, secrets).items():
+            try:
+                found[name] = call()
+            except Exception as error:  # noqa: BLE001 - the class is compared, not the text
+                found[name] = f"raised {type(error).__name__}"
+    return found
+
+
+def main(seed: int, count: int, path: str) -> None:
+    rows = [
+        [value, outputs(value, held=False), outputs(value, held=True)]
+        for value in texts(seed, count)
+    ]
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(rows, handle)
+
+
+if __name__ == "__main__":
+    main(int(sys.argv[1]), int(sys.argv[2]), sys.argv[3])
