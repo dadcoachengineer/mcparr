@@ -12,6 +12,13 @@ heading to the next, as the notes of that version's GitHub Release.
   release ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)). An older MCParr refuses
   a `config.yaml` that has a `masking` section (it does not know the key), so take the section out
   before going back to an older release.
+- **A header glued to a value is hidden in part, not whole:** in an Uptime Kuma monitor name or a
+  torrent name with a held credential in it, a header with no space after its colon
+  (`X-Plex-Token:abc123`) hid the whole text where the redactor hides only the value. Now only
+  the value and the held credential are `[REDACTED]`. The shared masker also gains a held-only
+  form, one for texts with line breaks and a switch for each service, all off, so no other
+  output changes
+  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **A session cookie or a bearer token in an error no longer hides the whole text:** in an Uptime
   Kuma monitor name or a torrent name, a text with a cookie such as `sid_1=abc123`, or a bearer
   value glued to an address, was hidden whole. Now only the words that carry it are `[REDACTED]`
