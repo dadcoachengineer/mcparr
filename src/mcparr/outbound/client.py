@@ -395,6 +395,9 @@ class ServiceClient:
                     return
                 paused = gate.sessions.blocked(key) if gate.honor_pause else 0.0
                 if paused > 0:
+                    # A login refused since then, a person's Test, is what there is to say.
+                    if await anyio.to_thread.run_sync(gate.rejected_meanwhile):
+                        raise LoginWithheld(self.kind, self.instance)
                     raise LoginPaused(self.kind, self.instance, paused)
             # The login can outlast this call's deadline by one timeout (see _send_login).
             seconds = self._deadline + self._timeout + LOGIN_LEASE_MARGIN_SECONDS
