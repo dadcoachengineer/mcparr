@@ -50,6 +50,8 @@ test.describe("masking", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.locator("input[type=password], input[type=checkbox]")).toHaveCount(0);
     await expect(page.getByText("Always masked").first()).toBeVisible();
+    await expect(page.getByText(/always hide passwords, addresses, email addresses/)).toBeVisible();
+    await expect(page.getByText("always use the default masking")).toBeVisible();
     // The credential row has no control: its row holds no select, button or input.
     const credentials = page.getByRole("row", { name: /^Credentials/ }).first();
     await expect(credentials.locator("select, button, input")).toHaveCount(0);
@@ -83,6 +85,14 @@ test.describe("masking", () => {
     await expect(page.getByText("Once saved, the assistant will see")).toHaveCount(0);
     await expect(page.getByText("changed", { exact: true })).toBeVisible();
     await expect(page.getByText("shows addresses")).toBeVisible();
+    // The row says it shows more than the default, also after a reload, in one short line.
+    const reminder = page.getByText(
+      "More than the default: the assistant sees IP addresses and host names from qBittorrent.",
+    );
+    await expect(reminder).toBeVisible();
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await expect(reminder).toBeVisible();
+    await expect(page.getByText("More than the default")).toHaveCount(1);
     expect(sent).toHaveLength(1);
     expect(sent[0]?.postData()).not.toContain("password");
 
@@ -99,6 +109,7 @@ test.describe("masking", () => {
     await save.focus();
     await page.keyboard.press("Enter");
     await expect.poll(configText).not.toMatch(/masking/);
+    await expect(page.getByText("More than the default")).toHaveCount(0);
     await expect(log.getByRole("row")).toHaveCount(3);
     expect(sent).toHaveLength(2);
   });
