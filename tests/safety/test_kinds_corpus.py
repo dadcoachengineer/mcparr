@@ -5,7 +5,8 @@ steps 5 to 7).
    snapshot holds, which a script made from main at ``masking_kinds.COMMIT``.
 2. What each kind returns for every row, nothing held, keys held, and short words and user names
    held, is what main returned, but for the answers ``data/kinds_<kind>_changes.json`` lists. Each
-   of those is explained (#357 or #364), and shows nothing that main's answer hid. A branch that
+   of those is explained (#357, #364, or a reason of its own kind), and shows nothing that main's
+   answer hid. A branch that
    moves a kind lists the answers it changes there and explains each.
 3. Every field a kind fences text in is reached by a row.
 4. The lines of autobrr that today's host-name pass, its rule for a nick followed by digits and its
@@ -94,7 +95,7 @@ def test_each_listed_answer_is_explained_and_shows_nothing_main_hid(kind: str) -
     main = SNAPSHOT[kind]["returned"]
     for change in CHANGES[kind]:
         row = SNAPSHOT[kind]["rows"][change["row"]]
-        assert change["why"] in ("#357", "#364"), row
+        assert change["why"] != "unexplained", row
         assert masking_kinds.why(row) == change["why"], row
         then = main[change["scenario"]][change["row"]]
         assert then != change["now"]
@@ -104,7 +105,7 @@ def test_each_listed_answer_is_explained_and_shows_nothing_main_hid(kind: str) -
 
 def test_the_listed_answers_are_the_lines_of_the_two_issues() -> None:
     found = Counter(c["why"] for k in KINDS for c in CHANGES[k])
-    assert found == {"#357": 15 + 15 + 15, "#364": 12 + 9 + 12}
+    assert (found["#357"], found["#364"]) == (15 + 15 + 15, 12 + 9 + 12)
 
 
 @pytest.mark.parametrize("kind", KINDS)

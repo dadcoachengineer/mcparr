@@ -140,6 +140,44 @@ ERRORS = (
 )
 
 
+# What the shared masker hides that main did not, each with the reason (#333, step 6). A row is
+# listed in ``data/kinds_docker_changes.json`` with the first reason its parts hold.
+# A held key written in a form main does not read.
+FORMS = frozenset(
+    line
+    for line in LINES
+    if line.startswith("key fake") and any(mark in line for mark in ("%2D", "\\u002d", "&#"))
+)
+# A short held word (a credential of four characters or more, or a user name) found in any case
+# and inside a word, as the masker finds it.
+SHORT_WORDS = frozenset(
+    {
+        "Admin console, dashboard and plex",
+        "The mediaplex service and the moviesite",
+        "plexinc/pms-docker:latest",
+        "/media/Movies",
+    }
+    | {line for line in LINES if "Plex Media Server" in line}
+)
+# A first line of its stream that is longer than the cut at 8 KiB: both of its edges are unsure, and
+# the masker takes one edge at a time, so with values held it is not shown.
+LONG_FIRST = frozenset(line for line in LINES if len(line) > dk.MAX_LINE_BYTES - 100)
+REASONS = {
+    "a held form main does not read": FORMS,
+    "a short held word, in any case and inside a word": SHORT_WORDS,
+    "a first line of a stream cut at 8 KiB": LONG_FIRST,
+}
+
+
+def why(row: Row) -> str | None:
+    """The reason the shared masker hides more of ``row`` than main did, or None."""
+    texts = [t for part in row for t in (part if isinstance(part, list) else [part])]
+    for reason, lines in REASONS.items():
+        if any(t in lines for t in texts):
+            return reason
+    return None
+
+
 def rows() -> list[Row]:
     found: list[Row] = []
     for line in LINES:

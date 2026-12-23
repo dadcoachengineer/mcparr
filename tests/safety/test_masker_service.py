@@ -7,7 +7,7 @@
    each encoding of bar 2 never shows, in an error, a label, a client name or an Activity entry.
 3. Line breaks stay in an error. A cut (a label's 64 characters, Activity's 2,000) never splits a
    marker.
-4. Tdarr, Docker and autobrr keep their errors as they were.
+4. Tdarr and autobrr keep their errors as they were (Docker moved: step 6).
 5. What the assistant reads and what MCParr writes down are masked apart, each from the text as
    it came, so that a setting can reach the first and not the second (step 4).
 6. The cost: 1,500 calls with 5 held values take at most 1.5 times what main's take.
@@ -334,10 +334,10 @@ def test_main_split_a_marker_where_the_new_cut_does_not() -> None:
     assert main_service.held_label(held, text) == "w" * 60 + "[RED"
 
 
-# --- 4. Tdarr, Docker and autobrr keep their errors ---
+# --- 4. Tdarr and autobrr keep their errors ---
 
 
-@pytest.mark.parametrize("kind", ["tdarr", "docker", "autobrr"])
+@pytest.mark.parametrize("kind", ["tdarr", "autobrr"])
 @pytest.mark.parametrize("mode", MODES)
 def test_the_errors_of_the_kinds_not_yet_moved_are_main_s_byte_for_byte(
     kind: str, mode: str
@@ -376,7 +376,7 @@ def test_a_validation_error_is_labelled_as_before_for_the_kinds_not_yet_moved() 
     held = service_corpus.held_for("held")
     error = _invalid("Bearer abcdef123!2001:db8::1")
     old = service._validation_message(error, "tdarr", held)
-    assert old == service._validation_message(error, "docker", held)
+    assert old == service._validation_message(error, "autobrr", held)
     assert old.startswith("invalid arguments: Bearer [REDACTED]![REDACTED-IP]: ")
     new = service._validation_message(error, "radarr", held)
     assert new.startswith("invalid arguments: Bearer [REDACTED]: ")

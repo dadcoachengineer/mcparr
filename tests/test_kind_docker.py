@@ -635,13 +635,13 @@ async def test_a_flood_of_lines_builds_only_those_asked_for(
 
 async def test_a_huge_line_is_cut_before_it_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
     read: list[int] = []
-    real = common.message
+    real = common.text
 
-    def message(service: str, field: str, value: object) -> str | None:
+    def text(service: str, field: str, value: object, **options: Any) -> str | None:
         read.append(len(str(value)))
-        return real(service, field, value)
+        return real(service, field, value, **options)
 
-    monkeypatch.setattr(dk, "message", message)
+    monkeypatch.setattr(dk, "text", text)
     body = frame(1, b"2026-12-16T10:00:00Z " + b"y" * 4_000_000 + b"\n")
     output, _ = await call(
         DOCKER,
@@ -729,6 +729,7 @@ async def test_the_list_text_shows_the_digest_of_a_container_named_by_image_id()
 # --- GHSA-g586-q6f4-wwfc: a held value across the line cut ----------------------------------------
 
 HELD_PASSWORD = "Zq7-fake-password-0000"
+OLDER = b"2026-12-16T09:59:59Z an older line\n"
 WIDE_PASSWORD = "Zq7é-fake-密码-0000"  # 2- and 3-byte characters across the byte cut
 
 
@@ -744,32 +745,58 @@ async def test_a_held_value_across_the_line_cut_leaves_no_part_of_it(
     stamp, said = b"2026-12-16T10:00:00Z ", b' OPDS Login failed for user "'
     run = b"0123456789abcdef" * dk.MAX_LINE_BYTES
     head = stamp + run[: dk.MAX_LINE_BYTES - len(stamp) - len(said) - split] + said
-    body = frame(1, head + password.encode() + b'"\n')
+    # Not the first line of the answer, which has its own edge (see the test after the next).
+    body = frame(1, OLDER + head + password.encode() + b'"\n')
     answers = {"/containers/web/json": inspection(), LOGS: body}
     arguments = {"container": "web"}
     unheld, _ = await call(DOCKER, "docker_logs", answers, arguments, options=ALLOWED)
     assert isinstance(unheld, dk.Logs)
     # Without the held value, its first part shows: the cut is where the test means it to be.
-    assert password.encode()[:split].decode() in str(unheld.lines[0].text)
+    assert password.encode()[:split].decode() in str(unheld.lines[-1].text)
     with holding(HeldSecrets([password])):
         output, _ = await call(DOCKER, "docker_logs", answers, arguments, options=ALLOWED)
     assert isinstance(output, dk.Logs)
-    [line] = output.lines
-    assert str(line.text).endswith(f'failed for user "{REDACTED}<</>>')
+    line = output.lines[-1]
+    assert str(line.text).endswith("failed for user <</>>")
     assert password[:3] not in str(line.text)
     assert password[:3] not in dumped(output)
+
+
+@pytest.mark.parametrize("held", [True, False])
+async def test_a_first_line_that_is_also_cut_has_two_edges_and_is_not_shown_while_values_are_held(
+    held: bool,
+) -> None:
+    stamp = b"2026-12-16T10:00:00Z "
+    said = b' OPDS Login failed for user "'
+    run = b"0123456789abcdef" * dk.MAX_LINE_BYTES
+    head = stamp + run[: dk.MAX_LINE_BYTES - len(stamp) - len(said) - 8] + said
+    body = frame(1, head + HELD_PASSWORD.encode() + b'"\n')
+    answers = {"/containers/web/json": inspection(), LOGS: body}
+    with holding(HeldSecrets([HELD_PASSWORD] if held else [])):
+        output, _ = await call(
+            DOCKER, "docker_logs", answers, {"container": "web"}, options=ALLOWED
+        )
+    assert isinstance(output, dk.Logs)
+    [line] = output.lines
+    assert line.time == "2026-12-16T10:00:00Z"
+    if held:
+        assert str(line.text) == f"<<untrusted:docker.log.line>>{REDACTED}<</>>"
+    else:
+        assert HELD_PASSWORD[:8] in str(line.text)
 
 
 async def test_a_held_value_inside_the_cut_is_removed_and_the_line_kept() -> None:
     stamp = b"2026-12-16T10:00:00Z "
     line = stamp + b"user " + HELD_PASSWORD.encode() + b" " + b"z" * dk.MAX_LINE_BYTES
-    answers = {"/containers/web/json": inspection(), LOGS: frame(1, line + b"\n")}
+    answers = {"/containers/web/json": inspection(), LOGS: frame(1, OLDER + line + b"\n")}
     with holding(HeldSecrets([HELD_PASSWORD])):
         output, _ = await call(
             DOCKER, "docker_logs", answers, {"container": "web"}, options=ALLOWED
         )
     assert isinstance(output, dk.Logs)
-    assert str(output.lines[0].text).startswith(f"<<untrusted:docker.log.line>>user {REDACTED} zzz")
+    assert str(output.lines[-1].text).startswith(
+        f"<<untrusted:docker.log.line>>user {REDACTED} zzz"
+    )
 
 
 @pytest.mark.parametrize("tail", [b"z", "é".encode(), b"\r"])
@@ -795,8 +822,10 @@ def test_a_value_docker_split_into_two_partial_messages_leaves_no_part() -> None
     # Docker writes a line longer than 16 KiB as partial messages, each a frame with its own time.
     said = b"login failed for user "
     line = said + b"x" * (16 * 1024 - len(said) - 6) + HELD_PASSWORD.encode() + b" end\n"
-    content = frame(1, STAMP_A + line[: 16 * 1024]) + frame(1, STAMP_B + line[16 * 1024 :])
-    [text] = logs_of(content)
+    # Not the first line of its stream, which has its own edge.
+    content = frame(1, STAMP_A + b"older\n")
+    content += frame(1, STAMP_A + line[: 16 * 1024]) + frame(1, STAMP_B + line[16 * 1024 :])
+    text = logs_of(content)[-1]
     assert text.startswith("<<untrusted:docker.log.line>>login failed for user xxx")
     for part in (HELD_PASSWORD[:3], HELD_PASSWORD[6:], "end"):
         assert part not in text

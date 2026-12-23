@@ -376,6 +376,7 @@ def test_every_shipped_kind_declares_values_and_no_credential() -> None:
         "sonarr", "radarr", "prowlarr", "bazarr", "recyclarr",  # moved: step 3, PR 4
         "plex", "tautulli", "seerr", "maintainerr", "kometa",
         "readmeabook", "calibreweb", "openaudible", "qbitmanage",
+        "docker",  # moved: step 6
     }  # fmt: skip
     assert {name for name, kind in KINDS.items() if not kind.values} == {
         "flaresolverr",

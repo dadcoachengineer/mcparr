@@ -143,9 +143,9 @@ A setting reaches the results and errors of the service's own tools. `stack_find
 whatever a service shows or hides in its own tools. The page says so.
 
 Only the services on the shared masker take a setting: Uptime Kuma, qBittorrent, Nginx Proxy
-Manager and the 14 that moved in step 3 (Sonarr, Radarr, Prowlarr, Bazarr, Recyclarr, Plex,
-Tautulli, Seerr, Maintainerr, Kometa, ReadMeABook, Calibre-Web, OpenAudible, qBit Manage). The
-others (Tdarr, Docker, autobrr) mask every kind as they always did, and an entry for them in
+Manager, Docker and the 14 that moved in step 3 (Sonarr, Radarr, Prowlarr, Bazarr, Recyclarr,
+Plex, Tautulli, Seerr, Maintainerr, Kometa, ReadMeABook, Calibre-Web, OpenAudible, qBit Manage).
+The others (Tdarr, autobrr) mask every kind as they always did, and an entry for them in
 `config.yaml` is ignored (a line in the application log says so) until they move.
 
 ## How a tool answers
