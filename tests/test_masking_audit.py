@@ -485,6 +485,26 @@ def test_a_widening_that_is_held_back_warns_and_sets_health_once_not_at_every_po
     assert len(rows(harness.db)) == 1
 
 
+def test_the_same_reason_is_said_again_after_a_policy_was_served(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    working = harness.db.update_masking
+    _widen_and_break(harness, monkeypatch)
+    failing = harness.db.update_masking
+    assert not harness.reloader.check()
+    monkeypatch.setattr(harness.db, "update_masking", working)
+    assert harness.reloader.check()
+    assert harness.health.messages() == []
+    monkeypatch.setattr(harness.db, "update_masking", failing)
+    harness.write({"moved": {"address": "show", "email": "show"}})
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        assert not harness.reloader.check()
+        assert not harness.reloader.check()
+    assert len(harness.health.messages()) == 1
+    assert len([r for r in caplog.records if r.levelno >= logging.WARNING]) == 1
+
+
 def test_a_held_widening_that_fails_for_another_reason_is_said_again(
     harness: Harness, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
