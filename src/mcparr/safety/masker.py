@@ -118,11 +118,10 @@ from mcparr.safety.redact import (
     TRUNCATED,
     HeldSecrets,
     current_held,
-    holding,
+    holding_for_log,
     holds_held,
     last_step_at,
     last_step_within,
-    process_held,
     redact,
     redact_as_before,
     redact_strict_outputs,
@@ -1512,15 +1511,14 @@ def mask_for_log(text: str) -> str:
     """``text``, a part of a log record, masked for every place MCParr writes its log (the
     console and the database, which the log page and the export read): its line breaks stay,
     every kind of value is masked, no setting shows one, and no marker is numbered, since a
-    record is read by people who have no call's table (#333). The values are the call's, or, with
-    none (the loop outside a tool call, a worker thread, a library's record), the process's own
-    (see :func:`~mcparr.safety.redact.hold_for_process`); with none of either, the shapes alone.
+    record is read by people who have no call's table (#333). The values are the call's and the
+    process's together, as :func:`~mcparr.safety.redact.holding_for_log` has them: a token a login
+    gives during the call is only in the process's. With no call (the loop, a worker thread, a
+    library's record), the process's own (see :func:`~mcparr.safety.redact.hold_for_process`);
+    with none of either, the shapes alone.
     Cut at :data:`LOG_MAX_LENGTH`, never through a marker."""
-    process = process_held()
-    if current_held() is None and process is not None:
-        with holding(process):
-            return _for_log(text)
-    return _for_log(text)
+    with holding_for_log():
+        return _for_log(text)
 
 
 def _for_log(text: str) -> str:

@@ -1354,13 +1354,57 @@ def process_held() -> HeldSecrets | None:
     return _PROCESS_HELD
 
 
+# The last union ``holding_for_log`` built: (the call's set, the process's set, both together).
+_BOTH: tuple[HeldSecrets, HeldSecrets, HeldSecrets] | None = None
+
+
+def _both(current: HeldSecrets, process: HeldSecrets) -> HeldSecrets:
+    """``current``'s and ``process``'s values together. A value is kept apart as a user name only
+    where every set that holds it holds it so (see :class:`HeldSecrets`)."""
+    global _BOTH
+    last = _BOTH
+    if last is not None and last[0] is current and last[1] is process:
+        return last[2]
+    values = dict.fromkeys([*current.values, *process.values])
+    names = {
+        v
+        for v in values
+        if (v not in current.values or v in current.user_names)
+        and (v not in process.values or v in process.user_names)
+    }
+    both = HeldSecrets(values, watch=current.watch | process.watch, user_names=names)
+    _BOTH = (current, process, both)
+    return both
+
+
+@contextmanager
+def holding_for_log() -> Iterator[None]:
+    """Within this block, what MCParr's own log writes has the values of the call or Test that is
+    running and those of the process together (#134). A call holds the values it had at its
+    start: a token a login gives during it is in the process's set at once and not in the call's,
+    so a library's record of the call's failure could show it. With no call, the process's own."""
+    current, process = _HELD.get(), _PROCESS_HELD
+    if process is None or current is process:
+        yield
+    elif current is None:
+        with holding(process):
+            yield
+    elif set(process.values) <= set(current.values):
+        yield
+    else:
+        both = _both(current, process)
+        with holding(both):
+            try:
+                yield
+            finally:
+                current.seen |= both.seen
+
+
 def redact_for_log(text: str) -> str:
     """:func:`redact` for a line of MCParr's own log: held values are removed in or out of a tool
     call, so one that reaches a log line through an error's text is not written down (#134)."""
-    if _HELD.get() is None and _PROCESS_HELD is not None:
-        with holding(_PROCESS_HELD):
-            return redact(text)
-    return redact(text)
+    with holding_for_log():
+        return redact(text)
 
 
 def held_margin() -> int:
