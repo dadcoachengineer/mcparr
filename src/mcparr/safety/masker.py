@@ -85,9 +85,17 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 from enum import StrEnum
+from itertools import accumulate
 from typing import Final, NamedTuple
 
-from mcparr.safety.fence import _cut, one_line, removes, strip_invisible, strip_invisible_map
+from mcparr.safety.fence import (
+    TRUNCATION_MARKER,
+    _cut,
+    one_line,
+    removes,
+    strip_invisible,
+    strip_invisible_map,
+)
 from mcparr.safety.redact import (
     HELD_MARK,
     REDACTED,
@@ -229,7 +237,7 @@ class _View:
     ``under`` it (None for the text itself). The view's text is made at C speed where it can be;
     its edits are found only as far as a value is found in it, to map that value back."""
 
-    __slots__ = ("_more", "_pieces", "_shifts", "_starts", "text", "under")
+    __slots__ = ("_ends", "_more", "_pieces", "_shifts", "_starts", "text", "under")
 
     def __init__(
         self, text: str, under: _View | None = None, edits: Iterator[_Edit] | None = None
@@ -240,6 +248,9 @@ class _View:
         self._starts: list[int] = []
         self._shifts: list[int] = []
         self._pieces: list[tuple[tuple[int, int, int], ...]] = []
+        # For each edit, where each of its pieces ends in the view: found once, so that the piece
+        # a character is in is found by bisection, whatever the length of the run of escapes.
+        self._ends: list[list[int]] = []
 
     def _first_and_last(self, at: int) -> tuple[int, int]:
         """Where the span the character at ``at`` stands for starts, and its last character."""
@@ -252,14 +263,16 @@ class _View:
             self._starts.append(start)
             self._shifts.append(shift)
             self._pieces.append(pieces)
+            self._ends.append(
+                list(accumulate((count for count, _, _ in pieces), initial=start))[1:]
+            )
         edit_at = bisect_right(self._starts, at) - 1
         if edit_at < 0:
             return at, at
-        here = self._starts[edit_at]
-        for count, start, end in self._pieces[edit_at]:
-            here += count
-            if at < here:
-                return start, end - 1
+        piece = bisect_right(self._ends[edit_at], at)
+        if piece < len(self._pieces[edit_at]):
+            _, start, end = self._pieces[edit_at][piece]
+            return start, end - 1
         return at + self._shifts[edit_at], at + self._shifts[edit_at]
 
     def span(self, start: int, end: int) -> tuple[int, int]:
@@ -1082,20 +1095,14 @@ _HELD_ONLY: Final[weakref.WeakKeyDictionary[HeldSecrets, Masker]] = weakref.Weak
 _HELD_ONLY_LOCK: Final = threading.Lock()
 _NOTHING_HELD: Final = Masker(Declared())
 
-# The most of a text :func:`mask_text` reads. The redactor then keeps the first 65,536 characters
-# of what it reads, with each held value as its mark (14 characters), and says it cut the rest. A
-# text longer than this is read as far as this, or as far back as where a held value that the end
-# would cut starts, so none is left showing in part where the marks leave the text short (#333).
-READ_AS_FAR_AS: Final = 262_144
-# How far past that a value is looked for, for each character of the longest form held: a
-# character written as a decimal or hex reference takes at most 10.
-_LOOK_PAST: Final = 12
-
 
 def held_masker(held: HeldSecrets | None) -> Masker:
     """The :class:`Masker` for ``held``'s values alone, made once for the held set."""
     if held is None or not held.values:
         return _NOTHING_HELD
+    # A masker is read without the lock (one dict lookup); one is built under it, once.
+    if (found := _HELD_ONLY.get(held)) is not None:
+        return found
     with _HELD_ONLY_LOCK:
         found = _HELD_ONLY.get(held)
         if found is None:
@@ -1105,39 +1112,28 @@ def held_masker(held: HeldSecrets | None) -> Masker:
 
 def mask_text(value: str, *, lines: bool = False, max_length: int | None = None) -> str | None:
     """:func:`mask` for a text with no declared value: what a call holds is masked, with one
-    masker for all its texts (see :func:`held_masker`). The redactor keeps the first 65,536
-    characters of the text with its values marked, and says it cut the rest. A text of more than
-    :data:`READ_AS_FAR_AS` characters is read no further than that, and no further than where a
-    held value starts that the end of it would cut: that is a bound on the work, and it comes
-    into play where the marks leave less than 65,536 characters. It ends in the note of the cut.
-    With ``lines`` its line breaks stay as they are, for a log or an error, and not one line as a
-    fence shows it. With ``max_length`` the text is cut there, and the cut never splits a marker.
-    None where the whole text is to be masked."""
-    held = current_held()
-    masker = held_masker(held)
-    text, cut = value, False
-    if len(value) > READ_AS_FAR_AS:
-        reach = value[: READ_AS_FAR_AS + _LOOK_PAST * (held.longest if held is not None else 0)]
-        end = READ_AS_FAR_AS
-        for run in merged(masker.spans(reach if lines else one_line(reach))):
-            if run.start < end < run.end:
-                end = run.start
-        text, cut = value[:end], True
-    masked = _mask(text if lines else one_line(text), masker, held)
-    if masked is None:
-        return None
-    if cut and not masked.endswith(TRUNCATED):
-        masked += TRUNCATED
-    if max_length is None or len(masked) <= max_length:
+    masker for all its texts (see :func:`held_masker`). The whole text is read, whatever its
+    length: the redactor shows no more than its first 65,536 characters, but a value past them can
+    still be a form that the cut splits. With ``lines`` its line breaks stay as they are, for a
+    log or an error, and not one line as a fence shows it. With ``max_length`` the text is cut
+    there, and the cut never splits a marker, as a fence's. None where the whole text is to be
+    masked."""
+    masker = held_masker(current_held())
+    masked = _mask(value if lines else one_line(value), masker, current_held())
+    if masked is None or max_length is None or len(masked) <= max_length:
         return masked
-    return masked[: _cut(masked, max_length, MARKERS)]
+    return masked[: _cut(masked, max_length, MARKERS)] + TRUNCATION_MARKER
 
 
 def _same_marks(held: HeldSecrets, line: str, marks: str) -> bool:
     """Whether :func:`~mcparr.safety.redact.redact` marks the values in ``line`` as ``marks``
     does, with no bound to compare with (``held`` holds no form f2c9936 did not, which is found
     in ``line``), so its shape passes are given ``marks`` as they were."""
-    if not held.values or held.adds_to_before(line):
+    # A safeguard nobody has seen fire (290,000 texts tried): where the redactor holds a form that
+    # f2c9936 did not, it also gives the whole text if its output shows anything that the same
+    # passes with f2c9936's forms alone hide, which a mark standing in a form's place can make
+    # them. ``masked`` is not compared with that bound, so the redactor is run (#134).
+    if held.adds_to_before(line):
         return False
     return held.scrub(line, HELD_MARK, note=False) == marks
 

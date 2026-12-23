@@ -27,6 +27,15 @@ _ROWS: list[dict[str, Any]] = json.loads(
 )
 
 
+# The one realistic line that holds a bare IPv6 address with a colon after it, which main (6e5bef9)
+# showed (#359): text, then what the masker gives now.
+_FIXED_SINCE: dict[str, str] = {
+    "mount.cifs //[2001:db8::7]/media failed for 2001:db8::45: permission denied": (
+        "mount.cifs //[[REDACTED-IP]]/media failed for [REDACTED-IP]: permission denied"
+    ),
+}
+
+
 def test_the_table_is_wide_enough() -> None:
     # 364 realistic lines, then six crafted headers.
     assert len(_ROWS) == 370
@@ -47,9 +56,13 @@ _HEADERS_NOW: dict[int, str] = {
 }
 
 
+def test_the_line_that_changed_is_in_the_table() -> None:
+    assert [row["text"] for row in _ROWS if row["text"] in _FIXED_SINCE]
+
+
 @pytest.mark.parametrize("row", _ROWS, ids=[f"{i}" for i in range(len(_ROWS))])
 def test_a_line_is_masked_as_on_main(row: dict[str, Any]) -> None:
-    expected = _HEADERS_NOW.get(_ROWS.index(row), row["expected"])
+    expected = _HEADERS_NOW.get(_ROWS.index(row), _FIXED_SINCE.get(row["text"], row["expected"]))
     held = HeldSecrets(row["held"], watch=row["watch"], user_names=row["user_names"])
     declared = Declared(tuple(Literal(v, Category.CREDENTIAL) for v in row["declared"]))
     with holding(held):
