@@ -340,10 +340,7 @@ async def test_activity_is_projected_without_addresses_devices_or_emails() -> No
         "fake-api-key-6666",
     ):
         assert secret not in text, secret
-    assert (
-        "2 streams (0 live, 2 not saying whether live, 1 direct play, 0 direct stream, 1 transcode)"
-        in output.text()
-    )
+    assert "2 streams (1 direct play, 0 direct stream, 1 transcode)" in output.text()
 
 
 async def test_no_activity_when_tautulli_cannot_reach_plex() -> None:
@@ -765,15 +762,22 @@ def test_no_tool_here_depends_on_threadfin() -> None:
     assert "threadfin" not in " ".join(t.name for t in TAUTULLI.tools)
 
 
-async def test_the_text_says_how_many_streams_do_not_say_whether_live() -> None:
+async def test_the_text_counts_live_streams_only_when_there_are_some() -> None:
     output, _ = await call(
         TAUTULLI, "tautulli_activity", _activity(SESSION, {**SESSION, "live": 0}, LIVE)
     )
     assert isinstance(output, tt.Activity)
-    assert "(1 live, 1 not saying whether live, " in output.text().splitlines()[0]
-    output, _ = await call(TAUTULLI, "tautulli_activity", _activity(LIVE, {**SESSION, "live": 0}))
+    assert (output.live_count, output.live_unknown) == (1, 1)
+    assert "streams (1 live, 1 direct play, " in output.text().splitlines()[0]
+    output, _ = await call(TAUTULLI, "tautulli_activity", _activity({**SESSION, "live": 0}))
     assert isinstance(output, tt.Activity)
-    assert "not saying" not in output.text()
+    assert "live" not in output.text()
+
+
+def test_the_fields_say_that_tautullis_no_covers_plexs_silence() -> None:
+    # Tautulli writes 0 for "not live" and for a session Plex said nothing about.
+    for model in (tt.Session, tt.Play):
+        assert "also does when Plex did not say" in str(model.model_fields["live"].description)
 
 
 async def test_a_channel_name_and_call_sign_are_cut_at_100_characters() -> None:

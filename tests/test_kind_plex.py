@@ -568,7 +568,8 @@ async def test_sessions_are_projected_without_addresses_devices_or_ids() -> None
         "/transcode/",
     ):
         assert secret not in text, secret
-    assert "2 sessions (0 live, 2 not saying whether live)" in output.text()
+    assert output.live_unknown == 2
+    assert output.text().splitlines()[0].endswith("2 sessions")
     assert "25%, transcoding" in output.text()
 
 
