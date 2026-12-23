@@ -17,7 +17,6 @@ Run it as ``python tests/masking_autobrr.py`` (see :mod:`masking_kinds`).
 
 from __future__ import annotations
 
-import re
 import sys
 
 import masking_kinds
@@ -214,51 +213,46 @@ PUSHES = (
 
 
 # File and release names in an error (#384), where a host name beside one must stay hidden. Each
-# is read by the rule for a name that ends in a file extension, and not by the one for a host name.
+# is a name that proves itself a release or an episode; the labels before its first sign are shown
+# only when there is one of them.
+M = "Matrix.1999.1080p.BluRay.x264-GRP.mkv"
+GLUED = f"failed: tracker.example.test.The.{M}"
 FILE_NAMES = (
-    "push rejected: https://example.org/download/12/Some.Release.Name.2023.mkv",
-    "failed: /data/films/Some.Film.2023.1080p.WEB.H264-GRP.mkv",
-    "subtitle error: /data/tv/Show.Name/Show.Name.S01E02.en.srt not found",
+    f"push rejected: https://example.org/download/12/{M}",
+    f"failed: /data/films/The.{M}",
+    "subtitle error: /data/tv/Show/Show.S01E02.en.srt not found",
     "match releases: got Show.Name.S01E02.720p.WEB-DL.DDP5.1.H.264-NTb.mp4 want Other.Show*",
-    'Post "https://relay.example.net/api/add": file Some.Release.2023.torrent was refused',
-    "archive error: /downloads/Some.Release.Name.2023.rar is not a torrent",
-    "https://tracker.example.test/redirect/irc.example.net/Some.Release.2023.mkv",
+    'Post "https://relay.example.net/api/add": file Some.2023.1080p.torrent was refused',
+    "archive error: /downloads/Dune.2021.2160p.UHD.BluRay.x264-GRP.rar is not a torrent",
+    f"https://tracker.example.test/redirect/irc.example.net/{M}",
     "failed: Some.Release.Name.2023.MKV.",
 )
-# Names the rule leaves hidden, as a host name would be: a file extension that a host name may end
-# in, a name that holds the end of a host name, and a name with no extension.
+# What each of those shows that main hid, by the exact text: what is shown, and what main wrote in
+# its place. Nothing else may differ.
+SHOWN_NAMES: dict[str, tuple[tuple[str, str], ...]] = {
+    FILE_NAMES[0]: ((M, REDACTED_HOST),),
+    FILE_NAMES[1]: ((f"{REDACTED_HOST}.{M[7:]}", REDACTED_HOST),),
+    FILE_NAMES[2]: (("Show.S01E02.en.srt", REDACTED_HOST),),
+    FILE_NAMES[3]: (("Show.Name.S01E02.720p.WEB-DL.DDP5.1.H.264-NTb.mp4", REDACTED_HOST),),
+    FILE_NAMES[4]: (("Some.2023.1080p.torrent", REDACTED_HOST),),
+    FILE_NAMES[5]: (("Dune.2021.2160p.UHD.BluRay.x264-GRP.rar", REDACTED_HOST),),
+    FILE_NAMES[6]: ((M, REDACTED_HOST),),
+    FILE_NAMES[7]: ((f"{REDACTED_HOST}.2023.MKV", REDACTED_HOST),),
+    GLUED: ((f"{REDACTED_HOST}.{M[7:]}", REDACTED_HOST),),
+}
+# Names that stay hidden: no sign of a release, a host glued to a title, a file extension that a
+# host may end in, a name that is an extension and nothing else, and a name with no extension.
 HIDDEN_NAMES = (
-    ("failed: Some.Release.Name.2023.zip", "Some.Release.Name.2023.zip"),
+    ("failed: Some.Release.Name.2023.1080p.zip", "Some.Release.Name.2023"),
     ("failed: irc.example.zip", "irc.example.zip"),
     ("failed: irc.example.net.mkv", "irc.example.net"),
-    ("failed: Some.Release.tracker.example.net.2023.mkv", "tracker.example.net"),
+    ("failed: irc.torrent", "irc.torrent"),
+    ("failed: report.mkv", "report.mkv"),
+    (GLUED, "tracker.example.test"),
+    ("failed: Show.S01E02.1080p.tracker.example.test.mkv", "tracker.example.test"),
     ("failed: Some.Release.Name.2023.1080p.WEB.H264-GRP", "Some.Release.Name.2023"),
     ("failed: /redirect/irc.example.net/x", "irc.example.net"),
 )
-
-
-# What shows now that main hid, once a file or release name is taken out (#384): a run of name
-# characters that ends in a file extension, and has no label that could end a host name. Written
-# apart from the kind's rule, as the yardstick for it: a host name that the kind lets show, as part
-# of a name or beside one, stays in the text and is found by the tests that compare it with main.
-_FILE_NAME = re.compile(
-    r"(?<![A-Za-z0-9.-])(?:[A-Za-z0-9-]+\.)+(?:mkv|mp4|avi|srt|rar|torrent|flac|7z|webm|iso)"
-    r"(?![A-Za-z0-9-])",
-    re.IGNORECASE,
-)
-_HOST_LABEL = re.compile(
-    r"\.(?:com|net|org|test|example|invalid|local|lan|zip|mov|sub|ru|de|uk|io|me|tv|cc|to)\.", re.I
-)
-
-
-def without_file_names(shown: str) -> str:
-    """``shown`` with each file or release name it holds as main wrote it: hidden as a host."""
-
-    def hide(found: re.Match[str]) -> str:
-        name = found.group()
-        return name if _HOST_LABEL.search(name) else REDACTED_HOST
-
-    return _FILE_NAME.sub(hide, shown)
 
 
 def traced() -> bool:
@@ -306,7 +300,7 @@ SHORT_WORDS = frozenset(
     | {"Movies Torrents", "#Movies-HD", PUSHES[2][0], PUSHES[2][1], PUSHES[2][2]}
 )
 # A name that ends in a file extension is not read as a host name (#384).
-FILE_NAME_ROWS = frozenset(FILE_NAMES)
+FILE_NAME_ROWS = frozenset({*FILE_NAMES, GLUED})
 FILE_NAME_REASON = "a file or release name is not read as a host name"
 REASONS = {
     "an address at a network value is masked whole": ADDRESS_AT_VALUE,
@@ -367,6 +361,7 @@ MUST_STAY_HIDDEN: tuple[tuple[Row, str], ...] = (
     (["network", 1, FILE_NAMES[4]], "relay.example.net"),
     (["network", 1, FILE_NAMES[6]], "tracker.example.test"),
     (["network", 1, FILE_NAMES[6]], "irc.example.net"),
+    (["network", 1, FILE_NAMES[1]], "The.Matrix"),
     *((["network", 1, text], hidden) for text, hidden in HIDDEN_NAMES),
 )
 

@@ -26,8 +26,7 @@ A value under four characters is found only as a word, and with digits after it 
 alone (an alternative nick such as ``bob2``; a port's digits stay); one of four to seven characters
 is found inside a longer word, as autobrr's own rule always did. Anything shaped like a host name is
 masked, though not its port number. A name that ends in the extension of a media, subtitle, archive
-or torrent file (``Some.Release.2023.mkv``) is not one, unless a label of it could end a host name
-(see ``_is_file_name``).
+or torrent file is not one, if a label of it proves it a release or an episode (``release``).
 """
 
 from __future__ import annotations
@@ -105,60 +104,107 @@ _HOST: Final = re.compile(
 )
 # The dotted run of name characters that starts at a host-name match: the whole name it is part of.
 _RUN: Final = re.compile(r"[A-Za-z0-9-]++(?:\.[A-Za-z0-9-]++)*+")
-# The extensions of the files a release is, and of its subtitles, archives and torrent file. Only
-# ones that are no top-level domain and are three letters or more: a host name may end in a domain
-# that is also an extension (``.zip``, ``.mov``), and so may a made-up one (``.ts``, ``.sub``), so
-# those names stay hidden. An extension with a digit (``.mp4``, ``.7z``) is no host name's end, but
-# a name that has one is shown whole, not up to where its last label starts.
 _SUBTITLE_EXTENSIONS: Final = frozenset({"srt", "ass", "ssa", "vtt", "idx", "sup", "smi"})
+# The extensions of a media, subtitle, archive or torrent file. Not ``.zip``, ``.mov``, ``.ts`` or
+# ``.sub``: a host name may end in one, so such a name has no way to prove it is not a host.
 _FILE_EXTENSIONS: Final = _SUBTITLE_EXTENSIONS | {
     *("mkv", "mp4", "m4v", "avi", "wmv", "mpg", "mpeg", "flv", "webm", "ogm", "ogv", "vob"),
     *("divx", "m2ts", "flac", "aac", "ogg", "opus", "m4a", "m4b", "wav", "wma", "ape", "mp3"),
     *("rar", "tar", "tgz", "7z", "bz2", "iso", "torrent"),
 }
-# A label of a host name's end, apart from the first label: any two letters, and these.
-_HOST_ENDS: Final = frozenset(
+# What a release's name has that no host name and no key has (#384). A name is shown only if one of
+# these stands in it as a label of its own, after at least one other label. Strong signs: a
+# resolution (``1080p``), an episode (``S01E02``) or a known source or codec. A year (``2023``)
+# alone is not enough to show the label before it.
+_RESOLUTION: Final = re.compile(r"[0-9]{3,4}[pi]|4k|8k", re.IGNORECASE)
+_EPISODE: Final = re.compile(r"s[0-9]{1,3}(?:e[0-9]{1,4})*", re.IGNORECASE)
+_YEAR: Final = re.compile(r"(?:19|20)[0-9]{2}")
+_STRONG_WORDS: Final = frozenset(
     {
-        *("com", "net", "org", "edu", "gov", "mil", "int", "info", "biz", "io", "me", "tv", "cc"),
-        *("co", "to", "ai", "app", "dev", "xyz", "club", "online", "site", "top", "vip", "pro"),
-        *("one", "link", "live", "cloud", "zip", "mov", "sub", "test", "example", "invalid"),
-        *("local", "localhost", "lan", "internal", "home", "arpa", "corp", "intranet", "private"),
-        *("onion", "i2p"),
+        *("bluray", "bdrip", "brrip", "webrip", "web", "hdtv", "pdtv", "dvdrip", "dvd", "remux"),
+        *("hdrip", "bd", "uhd", "x264", "x265", "h264", "h265", "hevc", "avc", "xvid", "divx"),
+        *("vc1", "av1", "mpeg2"),
     }
 )
-# A label like a key or a token: 16 characters or more of letters and digits that is not a word.
-_WORD: Final = re.compile(r"[A-Z]?[a-z]+|[A-Z]+")
+# Labels that may follow the first sign: more of the same, and the usual tags of a release. Not a
+# word that a host name could end in; a language code only in a subtitle's name, and not one that is
+# a country's domain (``fr``, ``de``).
+_TAG_WORDS: Final = _STRONG_WORDS | {
+    *("hdr", "hdr10", "dv", "sdr", "proper", "repack", "internal", "extended", "uncut"),
+    *("unrated", "remastered", "theatrical", "imax", "limited", "multi", "dual", "dubbed"),
+    *("subbed", "complete", "atmos", "truehd", "dts", "aac", "ac3", "eac3", "ddp", "dd"),
+    *("flac", "opus", "lpcm", "h", "x", "forced", "sdh"),
+}
+_AUDIO: Final = re.compile(r"(?:ddp?|aac|e?ac|dts|flac|opus|lpcm|mp)[0-9]{1,3}", re.IGNORECASE)
+_LANGUAGES: Final = frozenset(
+    {
+        *("en", "zh", "ja", "ko", "eng", "fre", "fra", "ger", "deu", "spa", "ita", "por", "dut"),
+        *("rus", "jpn", "kor", "chi"),
+    }
+)
+# The label before the first sign: a word of letters, as a title is made of.
+_TITLE_WORD: Final = re.compile(r"[A-Za-z][A-Za-z'-]{0,29}")
+# The group a tag may end in (``H264-NTb``, ``WEB-DL``): letters, and at most two digits at the end.
+_GROUP: Final = re.compile(r"[A-Za-z]{1,20}(?:-[A-Za-z]{1,20})*[0-9]{0,2}")
 
 
-# A language code of two letters that is no country's domain, which may stand before a subtitle
-# extension: ``Show.S01E02.en.srt``. ``fr`` and ``de`` are domains, so such a name stays hidden.
-_LANGUAGES: Final = frozenset({"en", "zh", "ja", "ko", "cs", "el", "he"})
+def _tag(label: str) -> str:
+    """The part of ``label`` before its first hyphen, in lower case; none of it is returned if the
+    rest of the label is not a release group's name."""
+    head, hyphen, group = label.partition("-")
+    if hyphen and not _GROUP.fullmatch(group):
+        return ""
+    return head.lower()
 
 
-def _ends_a_host(label: str, last: bool, subtitle: bool) -> bool:
-    """Whether ``label`` could be the end of a host name."""
-    shown = label.lower()
-    if shown in _HOST_ENDS:
+def _strong(label: str) -> bool:
+    shown = _tag(label)
+    return bool(shown in _STRONG_WORDS or _RESOLUTION.fullmatch(shown) or _EPISODE.fullmatch(shown))
+
+
+def _tail(label: str, before: str, subtitle: bool) -> bool:
+    """Whether ``label``, after the first sign and after the label ``before``, is one a release
+    has: a sign, a tag, digits (``5.1``, ``264``), an audio format (``DDP5``), a year, and in a
+    subtitle's name a language code after a label with a digit in it (``S01E02.en``)."""
+    shown = _tag(label)
+    if not shown:
+        return False
+    if (
+        shown in _TAG_WORDS
+        or shown.isdigit()
+        or _AUDIO.fullmatch(shown)
+        or _strong(label)
+        or _YEAR.fullmatch(shown)
+    ):
         return True
-    return len(shown) == 2 and shown.isalpha() and not (last and subtitle and shown in _LANGUAGES)
+    return subtitle and shown in _LANGUAGES and any(c.isdigit() for c in before)
 
 
-def _is_file_name(name: str) -> bool:
-    """Whether ``name``, a dotted run of letters, digits and hyphens that the host-name pass
-    matched, is a file or release name: it ends in a file extension, and no label of it could end a
-    host name (``irc.example.net.mkv``), carry a held value's mark, or be a key
-    (``0123abcd0123abcd0123abcd.torrent``). Anything else is read as a host name, as it was."""
+def release(name: str) -> str | None:
+    """What of ``name``, a dotted run of letters, digits and hyphens that the host-name pass
+    matched, may be shown, or None if all of it is hidden. A name is shown only if it proves to be
+    a release or an episode: it ends in a file extension, a label of it is a sign (see
+    ``_strong``), or a year after a label of letters, every label after the first sign is one a
+    release has (``_tail``), nothing in it carries a held value's mark, and the label before the
+    first sign is a word. The labels before the first sign could be a host name glued to a title,
+    and nothing tells them apart: one label is shown, more are hidden, as one marker."""
     *labels, extension = name.split(".")
     extension = extension.lower()
-    if extension not in _FILE_EXTENSIONS or HELD_MARK in name.lower():
-        return False
+    if extension not in _FILE_EXTENSIONS or HELD_MARK in name.lower() or len(labels) < 2:
+        return None
+    first = next(
+        (i for i, label in enumerate(labels) if _strong(label) or _YEAR.fullmatch(label)), None
+    )
+    if first is None or first == 0 or not all(_TITLE_WORD.fullmatch(x) for x in labels[:first]):
+        return None
     subtitle = extension in _SUBTITLE_EXTENSIONS
-    for index, label in enumerate(labels):
-        if index and _ends_a_host(label, index == len(labels) - 1, subtitle):
-            return False
-        if len(label) >= 16 and "-" not in label and not _WORD.fullmatch(label):
-            return False
-    return True
+    for index in range(first + 1, len(labels)):
+        if not _tail(labels[index], labels[index - 1], subtitle):
+            return None
+    if first == 1 and any(_strong(label) for label in labels[first:]):
+        return name
+    hidden = ".".join(labels[:first])
+    return REDACTED_HOST + name[len(hidden) :]
 
 
 # The same, on text that held a held value's mark (#212): also right after a marker and a ".",
@@ -374,21 +420,27 @@ def _hosts(masked: str) -> str:
 
 
 def _host_names(pattern: re.Pattern[str], text_: str) -> str:
-    """``text_`` with each host name masked, but a file or release name (``_is_file_name``).
+    """``text_`` with each host name masked, but a release's name as ``release`` gives it.
     Where the setting shows addresses, a name is left as it is unless it is a run with a value taken
     out in it or beside it: that one is part of the value, and stays hidden."""
     shows = bool(current_setting().address)
-
-    def hide(found: re.Match[str]) -> str:
+    pieces: list[str] = []
+    done = 0
+    for found in pattern.finditer(text_):
+        if found.start() < done:
+            continue
         run = _RUN.match(text_, found.start())
-        if run is not None and _is_file_name(run.group()):
-            return found.group()
-        if not shows:
-            return REDACTED_HOST
+        shown = release(run.group()) if run is not None else None
+        if run is not None and shown is not None:
+            pieces += (text_[done : found.start()], shown)
+            done = run.end()
+            continue
         around = text_[max(0, found.start() - len(HELD_MARK)) : found.end() + len(HELD_MARK)]
-        return REDACTED_HOST if HELD_MARK in around else found.group()
-
-    return pattern.sub(hide, text_)
+        kept = shows and HELD_MARK not in around
+        pieces += (text_[done : found.start()], found.group() if kept else REDACTED_HOST)
+        done = found.end()
+    pieces.append(text_[done:])
+    return "".join(pieces)
 
 
 @functools.cache

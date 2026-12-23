@@ -131,7 +131,7 @@
   "scenario": "none",
   "row": 167,
   "now": [
-   "<<untrusted:autobrr.network.error>>push rejected: https://[REDACTED-HOST]/download/12/Some.Release.Name.2023.mkv<</>>"
+   "<<untrusted:autobrr.network.error>>push rejected: https://[REDACTED-HOST]/download/12/Matrix.1999.1080p.BluRay.x264-GRP.mkv<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -139,7 +139,7 @@
   "scenario": "none",
   "row": 168,
   "now": [
-   "<<untrusted:autobrr.network.error>>failed: /data/films/Some.Film.2023.1080p.WEB.H264-GRP.mkv<</>>"
+   "<<untrusted:autobrr.network.error>>failed: /data/films/[REDACTED-HOST].1999.1080p.BluRay.x264-GRP.mkv<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -147,15 +147,7 @@
   "scenario": "none",
   "row": 169,
   "now": [
-   "<<untrusted:autobrr.network.error>>subtitle error: /data/tv/[REDACTED-HOST]/Show.Name.S01E02.en.srt not found<</>>"
-  ],
-  "why": "a file or release name is not read as a host name"
- },
- {
-  "scenario": "none",
-  "row": 170,
-  "now": [
-   "<<untrusted:autobrr.network.error>>match releases: got Show.Name.S01E02.720p.WEB-DL.DDP5.1.H.264-NTb.mp4 want [REDACTED-HOST]*<</>>"
+   "<<untrusted:autobrr.network.error>>subtitle error: /data/tv/Show/Show.S01E02.en.srt not found<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -163,7 +155,7 @@
   "scenario": "none",
   "row": 171,
   "now": [
-   "<<untrusted:autobrr.network.error>>Post \"https://[REDACTED-HOST]/api/add\": file Some.Release.2023.torrent was refused<</>>"
+   "<<untrusted:autobrr.network.error>>Post \"https://[REDACTED-HOST]/api/add\": file Some.2023.1080p.torrent was refused<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -171,7 +163,7 @@
   "scenario": "none",
   "row": 172,
   "now": [
-   "<<untrusted:autobrr.network.error>>archive error: /downloads/Some.Release.Name.2023.rar is not a torrent<</>>"
+   "<<untrusted:autobrr.network.error>>archive error: /downloads/Dune.2021.2160p.UHD.BluRay.x264-GRP.rar is not a torrent<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -179,7 +171,7 @@
   "scenario": "none",
   "row": 173,
   "now": [
-   "<<untrusted:autobrr.network.error>>https://[REDACTED-HOST]/redirect/[REDACTED-HOST]/Some.Release.2023.mkv<</>>"
+   "<<untrusted:autobrr.network.error>>https://[REDACTED-HOST]/redirect/[REDACTED-HOST]/Matrix.1999.1080p.BluRay.x264-GRP.mkv<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -187,7 +179,15 @@
   "scenario": "none",
   "row": 174,
   "now": [
-   "<<untrusted:autobrr.network.error>>failed: Some.Release.Name.2023.MKV.<</>>"
+   "<<untrusted:autobrr.network.error>>failed: [REDACTED-HOST].2023.MKV.<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "none",
+  "row": 180,
+  "now": [
+   "<<untrusted:autobrr.network.error>>failed: [REDACTED-HOST].1999.1080p.BluRay.x264-GRP.mkv<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -355,7 +355,7 @@
   "scenario": "keys",
   "row": 167,
   "now": [
-   "<<untrusted:autobrr.network.error>>push rejected: https://[REDACTED-HOST]/download/12/Some.Release.Name.2023.mkv<</>>"
+   "<<untrusted:autobrr.network.error>>push rejected: https://[REDACTED-HOST]/download/12/Matrix.1999.1080p.BluRay.x264-GRP.mkv<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -363,7 +363,7 @@
   "scenario": "keys",
   "row": 168,
   "now": [
-   "<<untrusted:autobrr.network.error>>failed: /data/films/Some.Film.2023.1080p.WEB.H264-GRP.mkv<</>>"
+   "<<untrusted:autobrr.network.error>>failed: /data/films/[REDACTED-HOST].1999.1080p.BluRay.x264-GRP.mkv<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -371,15 +371,7 @@
   "scenario": "keys",
   "row": 169,
   "now": [
-   "<<untrusted:autobrr.network.error>>subtitle error: /data/tv/[REDACTED-HOST]/Show.Name.S01E02.en.srt not found<</>>"
-  ],
-  "why": "a file or release name is not read as a host name"
- },
- {
-  "scenario": "keys",
-  "row": 170,
-  "now": [
-   "<<untrusted:autobrr.network.error>>match releases: got Show.Name.S01E02.720p.WEB-DL.DDP5.1.H.264-NTb.mp4 want [REDACTED-HOST]*<</>>"
+   "<<untrusted:autobrr.network.error>>subtitle error: /data/tv/Show/Show.S01E02.en.srt not found<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -387,7 +379,7 @@
   "scenario": "keys",
   "row": 171,
   "now": [
-   "<<untrusted:autobrr.network.error>>Post \"https://[REDACTED-HOST]/api/add\": file Some.Release.2023.torrent was refused<</>>"
+   "<<untrusted:autobrr.network.error>>Post \"https://[REDACTED-HOST]/api/add\": file Some.2023.1080p.torrent was refused<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -395,7 +387,7 @@
   "scenario": "keys",
   "row": 172,
   "now": [
-   "<<untrusted:autobrr.network.error>>archive error: /downloads/Some.Release.Name.2023.rar is not a torrent<</>>"
+   "<<untrusted:autobrr.network.error>>archive error: /downloads/Dune.2021.2160p.UHD.BluRay.x264-GRP.rar is not a torrent<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -403,7 +395,7 @@
   "scenario": "keys",
   "row": 173,
   "now": [
-   "<<untrusted:autobrr.network.error>>https://[REDACTED-HOST]/redirect/[REDACTED-HOST]/Some.Release.2023.mkv<</>>"
+   "<<untrusted:autobrr.network.error>>https://[REDACTED-HOST]/redirect/[REDACTED-HOST]/Matrix.1999.1080p.BluRay.x264-GRP.mkv<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -411,7 +403,15 @@
   "scenario": "keys",
   "row": 174,
   "now": [
-   "<<untrusted:autobrr.network.error>>failed: Some.Release.Name.2023.MKV.<</>>"
+   "<<untrusted:autobrr.network.error>>failed: [REDACTED-HOST].2023.MKV.<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "keys",
+  "row": 180,
+  "now": [
+   "<<untrusted:autobrr.network.error>>failed: [REDACTED-HOST].1999.1080p.BluRay.x264-GRP.mkv<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -635,7 +635,7 @@
   "scenario": "short",
   "row": 167,
   "now": [
-   "<<untrusted:autobrr.network.error>>push rejected: https://[REDACTED-HOST]/download/12/Some.Release.Name.2023.mkv<</>>"
+   "<<untrusted:autobrr.network.error>>push rejected: https://[REDACTED-HOST]/download/12/Matrix.1999.1080p.BluRay.x264-GRP.mkv<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -643,7 +643,7 @@
   "scenario": "short",
   "row": 168,
   "now": [
-   "<<untrusted:autobrr.network.error>>failed: /data/films/Some.Film.2023.1080p.WEB.H264-GRP.mkv<</>>"
+   "<<untrusted:autobrr.network.error>>failed: /data/films/[REDACTED-HOST].1999.1080p.BluRay.x264-GRP.mkv<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -651,15 +651,7 @@
   "scenario": "short",
   "row": 169,
   "now": [
-   "<<untrusted:autobrr.network.error>>subtitle error: /data/tv/[REDACTED-HOST]/Show.Name.S01E02.en.srt not found<</>>"
-  ],
-  "why": "a file or release name is not read as a host name"
- },
- {
-  "scenario": "short",
-  "row": 170,
-  "now": [
-   "<<untrusted:autobrr.network.error>>match releases: got Show.Name.S01E02.720p.WEB-DL.DDP5.1.H.264-NTb.mp4 want [REDACTED-HOST]*<</>>"
+   "<<untrusted:autobrr.network.error>>subtitle error: /data/tv/Show/Show.S01E02.en.srt not found<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -667,7 +659,7 @@
   "scenario": "short",
   "row": 171,
   "now": [
-   "<<untrusted:autobrr.network.error>>Post \"https://[REDACTED-HOST]/api/add\": file Some.Release.2023.torrent was refused<</>>"
+   "<<untrusted:autobrr.network.error>>Post \"https://[REDACTED-HOST]/api/add\": file Some.2023.1080p.torrent was refused<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -675,7 +667,7 @@
   "scenario": "short",
   "row": 172,
   "now": [
-   "<<untrusted:autobrr.network.error>>archive error: /downloads/Some.Release.Name.2023.rar is not a torrent<</>>"
+   "<<untrusted:autobrr.network.error>>archive error: /downloads/Dune.2021.2160p.UHD.BluRay.x264-GRP.rar is not a torrent<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -683,7 +675,7 @@
   "scenario": "short",
   "row": 173,
   "now": [
-   "<<untrusted:autobrr.network.error>>https://[REDACTED-HOST]/redirect/[REDACTED-HOST]/Some.Release.2023.mkv<</>>"
+   "<<untrusted:autobrr.network.error>>https://[REDACTED-HOST]/redirect/[REDACTED-HOST]/Matrix.1999.1080p.BluRay.x264-GRP.mkv<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -691,7 +683,15 @@
   "scenario": "short",
   "row": 174,
   "now": [
-   "<<untrusted:autobrr.network.error>>failed: Some.Release.Name.2023.MKV.<</>>"
+   "<<untrusted:autobrr.network.error>>failed: [REDACTED-HOST].2023.MKV.<</>>"
+  ],
+  "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "short",
+  "row": 180,
+  "now": [
+   "<<untrusted:autobrr.network.error>>failed: [REDACTED-HOST].1999.1080p.BluRay.x264-GRP.mkv<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  }

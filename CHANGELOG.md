@@ -5,13 +5,15 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
-- **autobrr shows file and release names (#384):** a run of letters, digits and hyphens between dots
-  that ends in the extension of a media, subtitle, archive or torrent file (`.mkv`, `.mp4`, `.srt`,
-  `.rar`, `.torrent` and others) is no longer hidden as a host name. A host name stays hidden
-  wherever it stands, in a path, query or redirect too. A name stays hidden, as before, when its
-  extension is one a host may end in (`.zip`, `.mov`, `.ts`, `.sub`), when a label of it could end a
-  host name (`.com`, `.net`, `.example`, any two letters but a subtitle's `en`), when it holds a held
-  value, when a label looks like a key, and when it has no extension.
+- **autobrr shows a release's file name (#384):** a name is no longer hidden as a host name if it
+  proves to be a release or an episode: it ends in the extension of a media, subtitle, archive or
+  torrent file, has a sign as a label of its own (a resolution such as `1080p`, an episode such as
+  `S01E02`, a known source or codec, or a year after a word), and every label after the first sign
+  is one a release has. One word may stand before the sign (`Matrix.1999.1080p.BluRay.x264-GRP.mkv`).
+  More than one could be a host name glued to a title, so they are hidden as one marker and the
+  rest shows (`[REDACTED-HOST].1999.1080p.BluRay.x264-GRP.mkv`). Anything else stays hidden as
+  before: `report.mkv`, `irc.torrent`, a key with an extension, a name with no extension, and a
+  host name wherever it stands.
 - **autobrr masks on the shared masker (#333, #311, #336):** the values of an IRC network (server,
   nick, NickServ account, proxy, passwords, invite words) are declared to it. A network of 1,000
   values and an error of 1 MB took 12 s to read and takes under 0.8 s (measured on one machine),

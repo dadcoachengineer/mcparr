@@ -112,7 +112,10 @@ def test_each_listed_answer_is_explained_and_shows_nothing_main_hid(kind: str) -
         assert then != change["now"]
         for before, after in zip(_texts(then), _texts(change["now"]), strict=True):
             if change["why"] == masking_autobrr.FILE_NAME_REASON:
-                after = masking_autobrr.without_file_names(after)
+                # Only the listed texts, which the row names exactly, differ from main's.
+                for shown, as_main in masking_autobrr.SHOWN_NAMES[row[2]]:
+                    assert shown in after, (row, shown)
+                    after = after.replace(shown, as_main)
             assert not shows_other(after, before), (row, before, after)
 
 
@@ -148,7 +151,7 @@ def test_every_field_a_kind_fences_text_in_is_reached_by_a_row(kind: str) -> Non
 
 
 def test_the_lines_of_autobrr_that_no_value_names_keep_their_hidden_part_hidden() -> None:
-    assert len(masking_autobrr.MUST_STAY_HIDDEN) == 24
+    assert len(masking_autobrr.MUST_STAY_HIDDEN) == 28
     for scenario in masking_kinds.SCENARIOS:
         with holding(masking_kinds.held(scenario)):
             for row, hidden in masking_autobrr.MUST_STAY_HIDDEN:
