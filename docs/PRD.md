@@ -203,7 +203,8 @@ Each must be proven by a test.
   forms, JSON-escaped (as Python, Go and .NET write JSON), percent-encoded (as Python, Go,
   JavaScript and .NET do, in either case of hex, and twice) and markup-escaped (as the fence,
   Python, Go and .NET do), and each credential of 4 or more characters also as Base64 (either
-  alphabet, padded or not, in a longer run, or encoded twice; the whole run is removed; #365),
+  alphabet, padded or not, in a longer run, or encoded twice; the whole run is removed; outside
+  the shared masker one of 4 to 7 characters only as a whole word of what is decoded; #365),
   and the base64 credentials of the `Authorization: Basic` header MCParr
   sends each instance of the running configuration (not yet a Test's unsaved values or an old
   value; #134; where marking a form 0.4.1 did not hold, or a step after the mark such as a
