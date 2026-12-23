@@ -25,18 +25,19 @@ heading to the next, as the notes of that version's GitHub Release.
   seeing it. The numbers start again when MCParr restarts and are not stored: stdio, the log,
   Activity and the log export keep `[REDACTED-IP]`. At most 16 values of a kind are numbered in
   one call. Text from a service that is written like a numbered marker now reads as text
+  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **Settings, Masking page:** choose, per service, which kinds of value its results show (a change
-  applies at Save, with no password), see in the row before saving that a setting shows more than its
-  default, and read the log of changes. It lists what `config.yaml` holds that it cannot show, and
-  keeps entries for services and kinds this release does not know
+  applies at Save, with no password). A setting that shows more than its default says so in its
+  row, before and after saving. The page also shows the log of changes, lists what `config.yaml`
+  holds that it cannot show, and keeps entries for services and kinds this release does not know
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
-- **A log of changes to what each service shows:** each change to a service's `masking` settings is
-  one row (service, kind of value, old and new state, `web` or `file`, and when) in the database
-  and one application-log line. A hand edit, found by the server or a `--stdio` process, is logged
-  once, also when it was made while MCParr was off. A row never holds a value or text from the file,
-  and the table refuses `UPDATE` and `DELETE`. It holds at most 50,000 rows: past that, the
-  oldest rows are deleted as the newest are added, so the newest change is always recorded
-  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
+- **A log of changes to what each service shows:** each change to a service's `masking` settings
+  is one row (service, kind of value, old and new state, `web` or `file`, and when) in the
+  database and one application-log line. A hand edit, found by the server or a `--stdio` process,
+  is logged once, also when it was made while MCParr was off. A row never holds a value or text
+  from the file, and the table refuses `UPDATE` and `DELETE`. It holds at most 50,000 rows: past
+  that, the oldest rows are deleted as the newest are added, so the newest change is always
+  recorded ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **Plex and Tautulli say which streams are live TV:** `plex_sessions` and `tautulli_activity`
   give each stream a `live`, a count of live streams beside the count of all, and, for Tautulli,
   the channel's name and call sign as outside text. When Plex does not say, `live` is null in
