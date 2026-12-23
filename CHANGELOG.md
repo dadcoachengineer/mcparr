@@ -11,28 +11,30 @@ heading to the next, as the notes of that version's GitHub Release.
   `plex_sessions`, and false in Tautulli's tools, as Tautulli writes 0 for that too. A live stream
   has no progress. `tautulli_history` marks live plays and no longer shows one as 100% watched
   ([#373](https://github.com/dadcoachengineer/mcparr/issues/373)).
-- **Four rare forms of a credential are masked:** a password named in a sentence
-  (`the password is Tr0ub4dor&3xyz`), an AWS access key ID (`AKIA` and the other documented
-  prefixes, then 16 capitals or digits, as a word of its own), a login whose `@` is written
-  `%2540`, and a qBittorrent cookie that a next parameter follows
-  (`QBT_SID_8080=abc123def&user=x`) showed their value. Now each is `[REDACTED]` or
-  `[REDACTED-EMAIL]`, in the same last step.
-  - The word after `password`, `passphrase`, `passcode` or `pwd` and `is`, `was`, `are`,
-    `will be`, `set to`, `changed to` or `reset to` is masked when it has 8 to 128 characters, at
-    least three of lower case, upper case, digit and other, and a word with a letter and a digit
-    or a symbol that is not last. "Password is required", file names, release names, paths,
-    URLs and addresses are as before. English only: other languages have their own words and
-    word order. A technical token of that shape (`Argon2id`, `PostgreSQL16`) after one of
-    those verbs is hidden too.
-  - A capital word of 20 characters with an AWS prefix is masked, whatever it is.
-  - A `[REDACTED]` inside a password's word counts as one character, so the rest of it goes too. A
-    login with `%2540` is also masked where autobrr's error text made its host a marker.
+- **Four rare forms of a credential are masked:** a password named in a sentence (`the password is
+  Tr0ub4dor&3xyz`), an AWS access key ID (`AKIA` and the other documented prefixes, then 16
+  capitals or digits, as a word of its own), a login whose `@` is written `%2540`, and a
+  qBittorrent cookie with an `&` after it (`QBT_SID_8080=abc123def&user=x`) showed their value.
+  Now each is `[REDACTED]` or `[REDACTED-EMAIL]`, in the same last step.
+  - The word after `password`, `passphrase`, `passcode` or `pwd` and `is`, `was`, `are`, `will
+    be`, `set to`, `reset to`, `changed to` or `updated to` (also `has been changed to`) is masked
+    when it has 8 to 128 characters, at least three of lower case, upper case, digit and other,
+    and a word with a letter and a digit or a symbol that is not last. "Password is required",
+    file names, release names, paths, URLs and addresses are as before. English only: other
+    languages have their own words and word order. A technical token of that shape (`Argon2id`,
+    `PostgreSQL16`) after one of those verbs is hidden too.
+  - A `[REDACTED]` inside a password's word counts as one character, and as long as a password has
+    to be, so the rest of the word goes too.
+  - A capital word of 20 characters with an AWS prefix is masked, whatever it is, and so is an
+    address with `%2540` after a colon (`mailto:support%2540example.com`). With the cookie goes
+    all that is glued to it, to a space, a comma or a semicolon. A login with `%2540` is also
+    masked where another pass made its host a marker.
   ([#366](https://github.com/dadcoachengineer/mcparr/issues/366)).
-- **The end of a key after an IPv6 login is masked:** `user@2001:db8::15%40` and a key of 38 or 40
-  characters (also with `%3A`) showed the last 8 to 10 characters, because the login read the key
-  as an interface zone up to its 32-character limit. Now the zone takes in the rest of the word,
-  unless an address, a port, another login or a parameter follows it. A real zone
-  (`2001:db8::1%eth0`) is as before
+- **The end of a key after an IPv6 login is masked:** `user@2001:db8::15%40` and a key (also with
+  `%3A`) showed the end of the key, because the login read it as an interface zone up to its
+  32-character limit, or to the first `/` or `+` of a Base64 key. Now the login takes in the whole
+  word, with a port or a name glued to the key, unless that would show something that was hidden.
+  A real zone (`2001:db8::1%eth0`) is as before
   ([#380](https://github.com/dadcoachengineer/mcparr/issues/380)).
 - **Errors, labels and Activity use the shared masker:** the error a tool returns, the tool,
   instance and client names Activity records, and a call's arguments in Activity are masked by the
