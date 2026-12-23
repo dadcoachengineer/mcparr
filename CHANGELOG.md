@@ -5,6 +5,14 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Nginx Proxy Manager, read-only:** four tools, `npm_status`, `npm_proxy_hosts` (with a search
+  by domain name), `npm_certificates` (soonest to expire first, with days left) and
+  `npm_access_lists` (counts only). MCParr logs in with an NPM user's email and password and keeps
+  the token in memory for its day; a rejected login is stored and not sent again, as for
+  qBittorrent, and an account with two-factor sign-in is reported as a configuration error. The
+  host name a proxy host forwards to shows, an IP address reads `[REDACTED-IP]`, and no access list
+  login, certificate key or custom nginx config is returned
+  ([#330](https://github.com/dadcoachengineer/mcparr/issues/330)).
 - **Threadfin:** one new tool, `threadfin_status`: its version, global Tuner setting and whether
   it is rebuilding its channels, and, when its API is on in its settings, how many streams its
   playlists hold, how many pass its filters, its guide source and, for XEPG, how many channels are
@@ -16,7 +24,8 @@ heading to the next, as the notes of that version's GitHub Release.
 - **Threadfin's API sign-in:** a Threadfin instance may have a user name and a password. When
   Threadfin's API wants a sign-in, MCParr logs in, sends the status command with the token, and
   keeps the token in memory only. It sends no other command. A rejected login is stored and not
-  sent again, as for qBittorrent. Use a Threadfin user of its own with the API right alone:
+  sent again, as for qBittorrent. After a login that fails with an HTTP error that is no
+  rejection, none is sent for a minute. Use a Threadfin user of its own with the API right alone:
   Threadfin has no read-only right.
   With a user name set, Test signs in too, says why a sign-in failed, and can retry a rejected one;
   with none, Test never touches the API. An unreadable answer is `counts_unknown`, and an error or

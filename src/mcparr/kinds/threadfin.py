@@ -78,7 +78,13 @@ from mcparr.kinds.common import (
     whole,
 )
 from mcparr.kinds.servarr import NoOptions
-from mcparr.outbound.client import LoginWithheld, Response, ServiceClient, ServiceError
+from mcparr.outbound.client import (
+    LoginPaused,
+    LoginWithheld,
+    Response,
+    ServiceClient,
+    ServiceError,
+)
 from mcparr.outbound.login import LoginAnswerUnexpected, LoginForm, LoginRejected
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.tools.registry import ToolContext, ToolError, ToolOutput, ToolSpec
@@ -178,6 +184,10 @@ LOGIN: Final = LoginForm(
     fields=lambda c: {"username": c["username"], "password": c["password"]},
     session=_session,
     parts=frozenset({"username", "password"}),
+    # After a login that ended in an HTTP error that is no rejection (a proxy's 401 or 403, a 502),
+    # none is sent for this long, as for Nginx Proxy Manager, so a loop of calls is not a loop of
+    # logins. A login Threadfin refuses is stored instead, and not sent again at all.
+    backoff_seconds=60.0,
     # Threadfin never answers 401 on /api/ (a refusal is a 200 with status false), so a 401 is from
     # something in front of it, which did not judge the credential: not a rejection.
     rejected_statuses=frozenset(),
@@ -253,7 +263,8 @@ NOTES: Final[dict[Api, str]] = {
     Api.blocked: "something in front of Threadfin (a proxy or a login page) refused the request; "
     "no credential was judged or stored",
     Api.sign_in_unexpected: "Threadfin's answer to the sign-in was not one it gives (something "
-    "in front of it may have answered); nothing was stored",
+    "in front of it may have answered), or the last sign-in failed and none is sent for a "
+    "minute; nothing was stored",
     Api.sign_in_rejected: "its user name or password was refused, and is not sent again until "
     "changed or retried from the instance's Test",
     Api.no_api_right: "the instance's Threadfin user lacks the API right",
@@ -271,7 +282,8 @@ PROBLEMS: Final[dict[Api, str]] = {
     Api.blocked: "something in front of Threadfin (a proxy or a login page) refused the request "
     "to its API, so the sign-in was not judged",
     Api.sign_in_unexpected: "Threadfin's answer to the sign-in was not one it gives (something "
-    "in front of it may have answered): nothing was stored",
+    "in front of it may have answered), or the last sign-in failed and none is sent for a "
+    "minute: nothing was stored",
     Api.sign_in_rejected: "Threadfin refused the instance's user name or password: change them, "
     "or retry from Test once Threadfin accepts them; they are not sent again until then",
     Api.no_api_right: "Threadfin accepted the user name and password, but the user lacks the "
@@ -306,7 +318,8 @@ class Status(ToolOutput):
         "refused_signed_in: the sign-in was accepted but the status command was refused; "
         "blocked: something in front of Threadfin answered 401 or 403, which Threadfin never "
         "does on its API, so no credential was judged; sign_in_unexpected: the answer to the "
-        "sign-in was not one Threadfin gives"
+        "sign-in was not one Threadfin gives, or the last sign-in failed and none is sent for a "
+        "minute"
     )
     api_http_status: int | None = Field(
         default=None,
@@ -398,6 +411,8 @@ async def _api(client: ServiceClient) -> tuple[Api, dict[str, object], int | Non
         data = as_dict(await get_json(client, "api_status"), KIND, client.instance)
     except LoginWithheld:
         return Api.sign_in_rejected, {}, None
+    except LoginPaused:
+        return Api.sign_in_unexpected, {}, None
     except ServiceError as error:
         if error.status == API_OFF:
             return Api.off, {}, None

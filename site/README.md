@@ -84,7 +84,7 @@ change, check the page against them, in particular:
 - the counts in the services heading: services are the rows of the per-service table in
   `docs/services.md` other than Stack; tools are the names `build_registry` in
   `src/mcparr/service.py` registers. The hero
-  and the page's description name four services and count the rest ("19 other"), so they change
+  and the page's description name four services and count the rest ("20 other"), so they change
   with the service count too;
 - the questions in "Features": each names only tools that exist and describes only
   fields they return (each tool's `ToolSpec` and output model in `src/mcparr/kinds/` and
