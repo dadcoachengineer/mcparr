@@ -44,7 +44,9 @@ DB_FILE: Final = "mcparr.db"
 BUSY_TIMEOUT_MS: Final = 5000
 SCHEMA_VERSION: Final = 2
 MAX_LOG_LABEL: Final = 100
-# The masking log is kept for good, so a file that flips without end must not fill the disk.
+# The masking log is kept for good, so a file that flips without end must not fill the disk. At
+# the limit the oldest rows go, in the transaction that adds the newest, so the newest change is
+# always recorded.
 MAX_MASKING_ROWS: Final = 50_000
 _DAY: Final = 86400.0
 
@@ -754,7 +756,8 @@ class Database:
 
         ``decide`` gets the policy last logged (None if none was) while the write lock is held, so
         two processes cannot both log one change, and returns what to store, or None to store
-        nothing. Returns the rows stored: fewer than asked if the log is full.
+        nothing. Returns the rows stored. At :data:`MAX_MASKING_ROWS` the oldest rows are deleted,
+        in the same transaction, so a change is always recorded.
         """
         with self._connect() as conn:
             row = conn.execute("SELECT policy, revision FROM masking_snapshot").fetchone()
@@ -762,12 +765,7 @@ class Database:
             update = decide(logged)
             if update is None:
                 return None
-            room = max(
-                0,
-                MAX_MASKING_ROWS
-                - conn.execute("SELECT COUNT(*) FROM masking_changes").fetchone()[0],
-            )
-            stored = update.changes[:room]
+            stored = update.changes[-MAX_MASKING_ROWS:]
             for change in stored:
                 conn.execute(
                     "INSERT INTO masking_changes"
@@ -790,6 +788,9 @@ class Database:
                 " revision = masking_snapshot.revision + 1",
                 (json.dumps(update.policy, sort_keys=True),),
             )
+            excess = conn.execute("SELECT COUNT(*) FROM masking_changes").fetchone()[0]
+            if excess > MAX_MASKING_ROWS:
+                _trim_masking_log(conn, excess - MAX_MASKING_ROWS)
             return stored
 
     def masking_changes(self, limit: int = 200) -> list[MaskingChange]:
@@ -828,15 +829,53 @@ def _read_snapshot(text: str) -> dict[str, list[str]] | None:
     return data
 
 
+# Set in ``meta``, inside the one transaction that trims the log, to the newest id the delete
+# trigger lets go. A transaction that does not commit leaves no trace of it, so after a crash
+# the table refuses DELETE as before.
+_TRIM_KEY: Final = "masking_trim_to"
+_NO_DELETE_SQL: Final = (
+    "CREATE TRIGGER masking_changes_no_delete BEFORE DELETE ON masking_changes"
+    " WHEN OLD.id > COALESCE((SELECT CAST(value AS INTEGER) FROM meta"
+    " WHERE key = 'masking_trim_to'), 0)"
+    " BEGIN SELECT RAISE(ABORT, 'masking_changes is append-only'); END"
+)
+
+
 def _add_masking_log_guard(conn: sqlite3.Connection) -> None:
-    """Make ``masking_changes`` refuse UPDATE and DELETE. That guards against a bug, not against
-    someone who can write the database file. Safe to run again."""
-    for verb in ("UPDATE", "DELETE"):
-        conn.execute(
-            f"CREATE TRIGGER IF NOT EXISTS masking_changes_no_{verb.lower()}"
-            f" BEFORE {verb} ON masking_changes"
-            " BEGIN SELECT RAISE(ABORT, 'masking_changes is append-only'); END"
-        )
+    """Make ``masking_changes`` refuse UPDATE and DELETE, but for the trim of the oldest rows
+    (:func:`_trim_masking_log`). That guards against a bug, not against someone who can write the
+    database file. Safe to run again; replaces the first release's trigger, which refused every
+    DELETE."""
+    conn.execute(
+        "CREATE TRIGGER IF NOT EXISTS masking_changes_no_update"
+        " BEFORE UPDATE ON masking_changes"
+        " BEGIN SELECT RAISE(ABORT, 'masking_changes is append-only'); END"
+    )
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'trigger'"
+        " AND name = 'masking_changes_no_delete'"
+    ).fetchone()
+    if row is None or _TRIM_KEY not in row[0]:
+        conn.execute("DROP TRIGGER IF EXISTS masking_changes_no_delete")
+        conn.execute(_NO_DELETE_SQL)
+
+
+def _trim_masking_log(conn: sqlite3.Connection, count: int) -> None:
+    """Delete the oldest ``count`` rows. Runs in the caller's write transaction."""
+    last = conn.execute(
+        "SELECT id FROM masking_changes ORDER BY id LIMIT 1 OFFSET ?", (count - 1,)
+    ).fetchone()[0]
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?, ?)"
+        " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        (_TRIM_KEY, str(last)),
+    )
+    conn.execute("DELETE FROM masking_changes WHERE id <= ?", (last,))
+    _end_trim(conn)
+
+
+def _end_trim(conn: sqlite3.Connection) -> None:
+    conn.execute("DELETE FROM meta WHERE key = ?", (_TRIM_KEY,))
 
 
 def _login_rejection_seq(conn: sqlite3.Connection) -> int:
