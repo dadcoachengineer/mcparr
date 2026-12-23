@@ -528,7 +528,8 @@ def _before(
 # The text MCParr writes down (a label, an Activity entry) and the text it sends back to the
 # assistant (an error) are masked by two functions, each from the text as it came, never one from
 # the other's output. Today both mask every kind of value. The settings of #333's step 4 reach
-# the assistant's, and Activity, the log and the export keep masking every kind: so no string is
+# the assistant's, and Activity, the log and the export keep hiding credentials, addresses, email
+# addresses and user names, whatever a setting shows: so no string is
 # masked once and used for both, and a text that goes to both is masked twice.
 
 

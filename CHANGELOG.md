@@ -11,7 +11,9 @@ heading to the next, as the notes of that version's GitHub Release.
   under `masking:`. A masked name is hidden in its field and wherever else the same result holds
   it. A result from a service that shows more than its defaults opens with
   `Kinds shown: ...`, and Activity has a column for it. With the defaults nothing changes. A
-  credential is never shown, and Activity, the log and the export mask every kind. A path in free
+  credential is never shown. Activity, the log and the export always hide credentials, addresses,
+  email addresses and user names, whatever a setting shows (a path in a call's own arguments reads in
+  Activity: the assistant wrote it). A path in free
   text is found by its shape and masked whole, spaces in its names included (an absolute, drive,
   UNC or home path, a file URL, a quoted or percent-encoded path); an address in a field an app
   fills from a fixed list (Plex's agent and guid, Tautulli's quality profile, Bazarr's time and

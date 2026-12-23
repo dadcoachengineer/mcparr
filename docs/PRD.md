@@ -181,7 +181,8 @@ Each must be proven by a test.
   value for that service in `config.yaml` (`masking:`, written by the web interface), no user email,
   user name or IP address either. A result from a service that shows more than its defaults opens
   with `Kinds shown: ...`, and Activity records the same list; Activity, the application log and
-  the log export mask every kind always. A masked tracker or indexer name, display name or path is
+  the log export always hide credentials, addresses, email addresses and user names, whatever a
+  setting shows (the assistant wrote a call's arguments, so a path in them reads in Activity). A masked tracker or indexer name, display name or path is
   hidden in its field and wherever else the same result holds it. A tool that reads several
   services (`stack_find`, `stack_health`) follows no service's setting: it masks as the defaults
   do. Structured results are projected by allowlist. A log
