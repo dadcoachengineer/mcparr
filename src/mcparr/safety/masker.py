@@ -1146,6 +1146,20 @@ def mask_text(value: str, *, lines: bool = False, max_length: int | None = None)
     return shown + TRUNCATION_MARKER if cut else shown
 
 
+def mask_text_found(value: str, *, lines: bool = False) -> tuple[str | None, bool]:
+    """:func:`mask_text` with no cut, and whether a value that a call holds was found in the text,
+    in any form the masker reads: for a caller that compares the answer with another where it
+    was."""
+    found = [False]
+
+    def run() -> str | None:
+        held = current_held()
+        masked, found[0] = _mask_found(value if lines else one_line(value), held_masker(held), held)
+        return masked
+
+    return with_last_step(run), found[0]
+
+
 def _masked_text(value: str, lines: bool) -> str | None:
     """:func:`mask_text` without the cut and the last step."""
     return _mask(value if lines else one_line(value), held_masker(current_held()), current_held())
@@ -1166,6 +1180,11 @@ def _same_marks(held: HeldSecrets, line: str, marks: str) -> bool:
 
 def _mask(line: str, masker: Masker, held: HeldSecrets | None) -> str | None:
     """:func:`mask` for ``line`` as it is to be read, with ``masker``'s values."""
+    return _mask_found(line, masker, held)[0]
+
+
+def _mask_found(line: str, masker: Masker, held: HeldSecrets | None) -> tuple[str | None, bool]:
+    """:func:`_mask`, and whether ``masker`` found a value in ``line``."""
     spans = masker.spans(line)
     marks = marked(line, spans, HELD_MARK)
     outputs, weaker = redact_strict_outputs(marks)
@@ -1191,4 +1210,4 @@ def _mask(line: str, masker: Masker, held: HeldSecrets | None) -> str | None:
             masked = _as_much_as_redact(line, masked, outputs)
     if masked is not None and held is not None:
         held.note_values(span.watched for span in spans if span.watched)
-    return masked
+    return masked, bool(spans)

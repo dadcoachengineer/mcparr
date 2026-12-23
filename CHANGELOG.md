@@ -11,7 +11,7 @@ heading to the next, as the notes of that version's GitHub Release.
   splits a `[REDACTED]`. A held credential written as an HTML reference (`&#45;`) or in another
   case, which showed before, is masked. The errors of Tdarr, Docker and autobrr stay as they were
   until those services move, but for the place named in an invalid-arguments message, which no
-  longer shows the front of a held value
+  longer shows the front of a held value. An error that is hidden whole keeps the tool's name
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **ReadMeABook, Calibre-Web, OpenAudible and qbit_manage mask their text with the shared
   masker:** a held key written percent-encoded or as HTML character references now shows as
