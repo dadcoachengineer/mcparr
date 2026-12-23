@@ -17,7 +17,8 @@ It catches only the numbering. A text is masked before it reaches any of these p
 masks it is never called inside one, so a failure of the masking still hides everything, as it
 did. Once one step of a call has failed, the call writes no more numbers: its texts keep the plain
 markers they have, and the end of the call turns each sentinel it wrote into the plain marker it
-stands for with :func:`plain_markers`, which needs nothing but one compiled pattern.
+stands for with :func:`plain_markers`. That also makes text from outside that is written like a
+numbered marker read as text, and falls back to one compiled pattern if that fails.
 
 Nothing here logs a value: an exception's text can hold the text that made it fail, so only its
 class and the place where it was raised are written down.
@@ -28,11 +29,13 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import logging
+import re
 import threading
 import traceback
 from collections.abc import Callable, Iterator
-from typing import Any
+from typing import Any, Final
 
+from mcparr.safety import markers
 from mcparr.safety.markers import SENTINEL
 
 _log = logging.getLogger(__name__)
@@ -90,6 +93,16 @@ def attempt[T](
         return fallback()
 
 
+def attempt_apart[T](step: str, run: Callable[..., T], fallback: Callable[[], T], *args: Any) -> T:
+    """:func:`attempt` for a step outside any call (a reload): it neither reads nor sets the
+    failure state of a call that happens to be running, and logs its own warning."""
+    try:
+        return run(*args)
+    except Exception as error:  # noqa: BLE001 - numbers are an addition: see the module text
+        _log.warning("numbering failed in %s%s", step, _where(error))
+        return fallback()
+
+
 @contextlib.contextmanager
 def contained[T](
     start: Callable[[], contextlib.AbstractContextManager[T]] | None,
@@ -113,12 +126,15 @@ def contained[T](
 
 
 def plain_markers[V](value: V) -> V:
-    """``value``, strings, lists and dicts as a tool gives them, with each sentinel written as
-    the plain marker it stands for. It reads the sentinel itself: ``~`` after the kind where the
-    plain marker names the kind (``[REDACTED-IP]``), ``^`` where it is ``[REDACTED]``. The last
-    resort of a failed call, with nothing of the numbering behind it but the pattern."""
+    """``value``, strings, lists and dicts as a tool gives them, as a call over HTTP reads
+    without numbers: each sentinel written as the plain marker it stands for (it reads the
+    sentinel itself: ``~`` after the kind where the plain marker names the kind,
+    ``[REDACTED-IP]``, and ``^`` where it is ``[REDACTED]``), and each run of text from outside
+    that is written like a numbered marker made to read as text, as a client that has seen
+    numbers would take it for ours. Used for every such call: numbers off, failed, or never
+    started. Over stdio no number was ever given, so text there is as it is."""
     if isinstance(value, str):
-        return _plain(value) if ("~" in value or "^" in value) else value  # type: ignore[return-value]
+        return _plain(value)  # type: ignore[return-value]
     if isinstance(value, list):
         return [plain_markers(item) for item in value]  # type: ignore[return-value]
     if isinstance(value, dict):
@@ -126,7 +142,19 @@ def plain_markers[V](value: V) -> V:
     return value
 
 
+# The last of the last resorts: a run written like a numbered marker, in plain ASCII.
+_CRUDE: Final = re.compile(r"\[(REDACTED-(?:IP|EMAIL|HOST|USER)-[0-9]+)\]", re.IGNORECASE)
+
+
 def _plain(text: str) -> str:
-    return SENTINEL.sub(
+    text = SENTINEL.sub(
         lambda m: "[REDACTED]" if m.group(2) == "^" else f"[REDACTED-{m.group(1)}]", text
     )
+    try:
+        return markers.read_as_text(text)
+    except Exception as error:  # noqa: BLE001 - see the module text
+        state = _STATE.get()
+        if state is not None:
+            state.fail("reading text from outside", error)
+        # Where the full reading fails, a run in plain ASCII is still made to read as text.
+        return _CRUDE.sub(lambda m: f"({m.group(1)})", text)
