@@ -1,0 +1,680 @@
+"""The made-up stack every scenario test reads: one place for the truth, as plain data.
+
+Every app in ``apps.py`` shows its own part of this world in its own words. A question's situation
+(``questions.py``) is a change to a copy of it, made with :func:`dataclasses.replace`. Nothing here
+is real: names are invented, addresses are from the documentation ranges, and every time is a fixed
+distance from :data:`NOW`.
+
+To add a title, a person, a download or a disk, add it to :func:`build_world`. An app that should
+see it reads it in ``apps.py``; if a new way to join two apps appears, add a row to ``links.py``.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
+
+NOW = datetime(2026, 12, 24, 12, 0, 0, tzinfo=UTC)
+
+
+def ago(*, days: float = 0, hours: float = 0, minutes: float = 0) -> datetime:
+    """A moment before :data:`NOW`."""
+    return NOW - timedelta(days=days, hours=hours, minutes=minutes)
+
+
+def iso(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def epoch(moment: datetime) -> int:
+    return int(moment.timestamp())
+
+
+@dataclass(frozen=True)
+class Person:
+    """One person, with the name each app shows for them (a name an app hides is ``None``)."""
+
+    key: str
+    seerr: str  # Seerr's display name; it falls back to the email, which MCParr hides
+    email: str
+    plex: str
+    jellyfin: str
+    tautulli: str
+    tracearr: str
+
+
+@dataclass(frozen=True)
+class Title:
+    """A movie, a show or an album, with the ids each app knows it by."""
+
+    key: str
+    kind: str  # movie, show, album
+    name: str
+    year: int
+    tmdb: int | None = None
+    tvdb: int | None = None
+    imdb: str | None = None
+    # The release name a download of it carries: how a download client knows it.
+    release: str = ""
+    size_gb: float = 0.0
+
+
+@dataclass(frozen=True)
+class Copy:
+    """One file of a title in an arr instance (a movie in HD and in 4K has two copies)."""
+
+    title: str  # Title.key
+    instance: str  # the arr instance holding it: hd, uhd, tv
+    arr_id: int
+    quality: str
+    size_gb: float
+    imported: datetime | None  # None: not on disk
+    monitored: bool = True
+    episode: tuple[int, int] | None = None  # (season, episode) of a show's file
+
+
+@dataclass(frozen=True)
+class Request:
+    id: int
+    title: str
+    person: str
+    status: str  # pending, approved, available, declined
+    created: datetime
+    is4k: bool = False
+
+
+@dataclass(frozen=True)
+class Grab:
+    """A release an arr instance sent to a download client."""
+
+    title: str
+    instance: str
+    release: str
+    when: datetime
+    indexer: str
+    client: str  # qbittorrent, transmission, deluge
+    episode: tuple[int, int] | None = None
+
+
+@dataclass(frozen=True)
+class Download:
+    """A torrent in a download client."""
+
+    release: str
+    title: str
+    client: str  # qbittorrent, transmission, deluge
+    state: str  # seeding, downloading, stalled, queued, error, paused
+    progress: float  # 0..1
+    size_gb: float
+    category: str
+    added: datetime
+    hash: str  # the torrent's own id; MCParr's tools do not return it
+    error: str = ""
+    episode: tuple[int, int] | None = None
+
+
+@dataclass(frozen=True)
+class QueueItem:
+    """A row of an arr instance's queue: what it waits for, or cannot import."""
+
+    title: str
+    instance: str
+    release: str
+    state: str  # downloading, importPending, importBlocked
+    message: str
+    client: str
+    download_hash: str
+    episode: tuple[int, int] | None = None
+
+
+@dataclass(frozen=True)
+class Play:
+    """One person watching one title, on one media server."""
+
+    title: str
+    person: str
+    server: str  # plex, jellyfin, emby
+    when: datetime
+    percent: int
+    version: str = ""  # which copy: hd or uhd
+    episode: tuple[int, int] | None = None
+
+
+@dataclass(frozen=True)
+class Stream:
+    """A session playing right now."""
+
+    title: str
+    person: str
+    server: str
+    transcode: bool
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class Disk:
+    path: str  # the folder an arr app shows
+    label: str
+    total_gb: int
+    used_gb: int
+
+
+@dataclass(frozen=True)
+class Container:
+    name: str
+    image: str
+    state: str  # running, restarting, exited
+    healthy: bool
+    restarts: int
+    started: datetime
+    log: tuple[tuple[datetime, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class Monitor:
+    name: str
+    kind: str  # http, push
+    up: bool
+    group: str = ""
+    watches: str = ""  # the app or container it watches, by name
+    note: str = ""  # what its check says; Uptime Kuma's metrics carry none of it
+
+
+@dataclass(frozen=True)
+class NightlyJob:
+    name: str
+    ran: datetime
+    ok: bool
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class Indexer:
+    id: int
+    name: str
+    up: bool = True
+
+
+@dataclass(frozen=True)
+class Transcode:
+    """A file Tdarr has worked on, or waits to."""
+
+    title: str
+    path: str
+    state: str  # queued, working, done, error
+    codec_from: str = ""
+    codec_to: str = ""
+    error: str = ""
+
+
+@dataclass(frozen=True)
+class ProxyHost:
+    domain: str
+    app: str  # the app behind it, by name
+    port: int
+    cert_days: int  # days until the certificate runs out
+
+
+@dataclass(frozen=True)
+class World:
+    people: tuple[Person, ...] = ()
+    titles: tuple[Title, ...] = ()
+    copies: tuple[Copy, ...] = ()
+    requests: tuple[Request, ...] = ()
+    grabs: tuple[Grab, ...] = ()
+    downloads: tuple[Download, ...] = ()
+    queue: tuple[QueueItem, ...] = ()
+    plays: tuple[Play, ...] = ()
+    streams: tuple[Stream, ...] = ()
+    disks: tuple[Disk, ...] = ()
+    containers: tuple[Container, ...] = ()
+    monitors: tuple[Monitor, ...] = ()
+    jobs: tuple[NightlyJob, ...] = ()
+    indexers: tuple[Indexer, ...] = ()
+    transcodes: tuple[Transcode, ...] = ()
+    hosts: tuple[ProxyHost, ...] = ()
+    # What an app reports about itself: warnings of an arr instance, by instance name.
+    warnings: dict[str, str] = field(default_factory=dict)
+    # What the media servers have scanned: a title's key, or ``paper:2:5`` for a show's episode
+    # (a file on disk that is not here is not yet in their libraries).
+    scanned: frozenset[str] = frozenset()
+
+    def person(self, key: str) -> Person:
+        return next(p for p in self.people if p.key == key)
+
+    def title(self, key: str) -> Title:
+        return next(t for t in self.titles if t.key == key)
+
+
+def episode_key(title: str, episode: tuple[int, int]) -> str:
+    return f"{title}:{episode[0]}:{episode[1]}"
+
+
+# The keys the questions and links name.
+ANNA, BEN, CLEO, DARA = "anna", "ben", "cleo", "dara"
+LANTERN, PAPER, QUIET, GLASS, HARD, UNSEEN = (
+    "lantern",
+    "paper",
+    "quiet",
+    "glass",
+    "hard",
+    "unseen",
+)
+# The arr instances the world has: two of Radarr (HD and 4K), one of Sonarr.
+HD, UHD, TV = "hd", "uhd", "tv"
+
+
+def build_world() -> World:
+    people = (
+        Person(ANNA, "Anna", "anna@example.com", "Anna R", "anna", "Anna R", "Anna R"),
+        Person(BEN, "Ben", "ben@example.com", "Ben", "ben", "Ben", "Ben"),
+        Person(CLEO, "Cleo", "cleo@example.com", "Cleo", "cleo", "Cleo", "Cleo"),
+        # Seerr shows the email when a person has no display name: MCParr hides emails.
+        Person(DARA, "dara@example.com", "dara@example.com", "Dara", "dara", "Dara", "Dara"),
+    )
+    titles = (
+        Title(
+            LANTERN,
+            "movie",
+            "Lantern Harbor",
+            2022,
+            tmdb=910001,
+            imdb="tt9100011",
+            release="Lantern.Harbor.2022.1080p.WEB-DL.DDP5.1.H264-EXAMPLE",
+            size_gb=9.0,
+        ),
+        Title(
+            PAPER,
+            "show",
+            "Paper Lanterns",
+            2020,
+            tmdb=82001,
+            tvdb=780001,
+            imdb="tt9200021",
+            release="Paper.Lanterns.S02E05.1080p.WEB-DL.DDP5.1.H264-EXAMPLE",
+            size_gb=2.4,
+        ),
+        Title(
+            QUIET,
+            "album",
+            "Quiet Rivers",
+            2024,
+            release="The.Example.Band-Quiet.Rivers-2024-FLAC-EXAMPLE",
+            size_gb=0.4,
+        ),
+        Title(
+            GLASS,
+            "movie",
+            "Glass Meridian",
+            2020,
+            tmdb=910002,
+            imdb="tt9100022",
+            release="Glass.Meridian.2020.2160p.UHD.BluRay.REMUX-EXAMPLE",
+            size_gb=38.0,
+        ),
+        # A name with accents, an ampersand, a colon and a bracket: names rarely join it.
+        Title(
+            HARD,
+            "movie",
+            "Åsa & the Crème Brûlée: Director's Cut [2021]",
+            2021,
+            tmdb=910003,
+            imdb="tt9100033",
+            release="Asa.and.the.Creme.Brulee.Directors.Cut.2021.1080p.BluRay.x264-EXAMPLE",
+            size_gb=12.0,
+        ),
+        Title(
+            UNSEEN,
+            "movie",
+            "Silent Orchard",
+            2018,
+            tmdb=910004,
+            imdb="tt9100044",
+            release="Silent.Orchard.2018.1080p.BluRay.x264-EXAMPLE",
+            size_gb=24.0,
+        ),
+    )
+    copies = (
+        Copy(LANTERN, HD, 11, "WEBDL-1080p", 9.0, ago(days=12)),
+        Copy(GLASS, HD, 21, "Bluray-1080p", 9.0, ago(days=60)),
+        Copy(GLASS, UHD, 3, "Remux-2160p", 38.0, ago(days=2)),
+        Copy(HARD, HD, 41, "Bluray-1080p", 12.0, ago(days=30)),
+        Copy(UNSEEN, HD, 31, "Bluray-1080p", 24.0, ago(days=200)),
+        *(
+            Copy(PAPER, TV, 7, "WEBDL-1080p", 2.4, ago(days=7 * (5 - n) + 1.4), episode=(2, n))
+            for n in range(1, 5)
+        ),
+        Copy(PAPER, TV, 7, "WEBDL-1080p", 2.4, ago(hours=30), episode=(2, 5)),
+    )
+    requests = (
+        Request(101, LANTERN, ANNA, "available", ago(days=14)),
+        Request(102, PAPER, BEN, "available", ago(days=60)),
+        Request(103, GLASS, CLEO, "available", ago(days=70)),
+        Request(104, GLASS, DARA, "available", ago(days=3), is4k=True),
+    )
+    grabs = (
+        Grab(
+            LANTERN, HD, titles[0].release, ago(days=12, hours=1), "Example Indexer", "qbittorrent"
+        ),
+        Grab(
+            PAPER,
+            TV,
+            titles[1].release,
+            ago(hours=31),
+            "Example Indexer",
+            "qbittorrent",
+            episode=(2, 5),
+        ),
+        Grab(HARD, HD, titles[4].release, ago(days=30, hours=1), "Other Indexer", "transmission"),
+    )
+    downloads = (
+        Download(
+            titles[0].release,
+            LANTERN,
+            "qbittorrent",
+            "seeding",
+            1.0,
+            9.0,
+            "movies",
+            ago(days=12, hours=1),
+            "a1" * 20,
+        ),
+        Download(
+            titles[1].release,
+            PAPER,
+            "qbittorrent",
+            "seeding",
+            1.0,
+            2.4,
+            "tv",
+            ago(hours=31),
+            "b2" * 20,
+            episode=(2, 5),
+        ),
+        Download(
+            titles[3].release,
+            GLASS,
+            "qbittorrent",
+            "downloading",
+            0.62,
+            38.0,
+            "movies-4k",
+            ago(hours=5),
+            "c3" * 20,
+        ),
+        Download(
+            titles[2].release,
+            QUIET,
+            "deluge",
+            "seeding",
+            1.0,
+            0.4,
+            "music",
+            ago(days=9),
+            "d4" * 20,
+        ),
+        Download(
+            titles[4].release,
+            HARD,
+            "transmission",
+            "seeding",
+            1.0,
+            12.0,
+            "movies",
+            ago(days=30, hours=1),
+            "e5" * 20,
+        ),
+        Download(
+            titles[5].release,
+            UNSEEN,
+            "transmission",
+            "seeding",
+            1.0,
+            24.0,
+            "movies",
+            ago(days=200),
+            "f7" * 20,
+        ),
+        Download(
+            "Old.Documentary.1999.720p.HDTV.x264-EXAMPLE",
+            "",
+            "deluge",
+            "queued",
+            0.0,
+            4.0,
+            "movies",
+            ago(days=1),
+            "f6" * 20,
+        ),
+    )
+    plays = (
+        Play(LANTERN, ANNA, "plex", ago(days=5), 38),
+        Play(LANTERN, CLEO, "plex", ago(days=4), 100),
+        Play(PAPER, BEN, "plex", ago(days=1), 100, episode=(2, 4)),
+        Play(GLASS, BEN, "plex", ago(days=20), 100, version="hd"),
+        Play(GLASS, CLEO, "plex", ago(days=10), 100, version="hd"),
+        Play(GLASS, CLEO, "plex", ago(days=1), 100, version="uhd"),
+        Play(HARD, BEN, "jellyfin", ago(days=15), 100),
+        Play(HARD, CLEO, "jellyfin", ago(days=8), 100),
+    )
+    disks = (
+        Disk("/media", "media", 10_000, 6_200),
+        Disk("/", "system", 100, 30),
+    )
+    containers = (
+        Container("plex", "example/plex:1.42.1.10060", "running", True, 0, ago(days=9)),
+        Container("sonarr", "example/sonarr:4.0.20.3014", "running", True, 0, ago(days=9)),
+        Container("radarr-hd", "example/radarr:5.14.0.9383", "running", True, 0, ago(days=9)),
+        Container("radarr-uhd", "example/radarr:5.14.0.9383", "running", True, 0, ago(days=9)),
+        Container("qbittorrent", "example/qbittorrent:5.0.2", "running", True, 0, ago(days=9)),
+        Container("tdarr", "example/tdarr:2.30.01", "running", True, 0, ago(days=9)),
+    )
+    monitors = (
+        Monitor("Plex", "http", True, "Media Services", watches="plex"),
+        Monitor("Sonarr", "http", True, "Media Services", watches="sonarr"),
+        Monitor("Radarr HD", "http", True, "Media Services", watches="radarr-hd"),
+        Monitor("Radarr 4K", "http", True, "Media Services", watches="radarr-uhd"),
+        Monitor("qBittorrent", "http", True, "Media Services", watches="qbittorrent"),
+        Monitor("Disk check media", "push", True, "Media Services", watches="/media"),
+    )
+    jobs = (NightlyJob("qbit_manage", ago(hours=9), True, "Run finished"),)
+    indexers = (Indexer(1, "Example Indexer"), Indexer(2, "Other Indexer"))
+    transcodes = (
+        Transcode(
+            PAPER,
+            "/media/tv/Paper Lanterns/Season 2/Paper Lanterns - S02E04 - Chapter 4 WEBDL-1080p.mkv",
+            "done",
+            "h264",
+            "hevc",
+        ),
+        Transcode(
+            UNSEEN,
+            "/media/movies/Silent Orchard (2018)/Silent Orchard (2018) Bluray-1080p.mkv",
+            "queued",
+            "h264",
+            "hevc",
+        ),
+    )
+    queue = (
+        QueueItem(
+            GLASS,
+            UHD,
+            titles[3].release,
+            "downloading",
+            "",
+            "qBittorrent",
+            "c3" * 20,
+        ),
+    )
+    hosts = (
+        ProxyHost("plex.example.com", "plex", 32400, 60),
+        ProxyHost("requests.example.com", "seerr", 5055, 25),
+    )
+    return World(
+        people=people,
+        titles=titles,
+        copies=copies,
+        requests=requests,
+        grabs=grabs,
+        downloads=downloads,
+        queue=queue,
+        plays=plays,
+        disks=disks,
+        containers=containers,
+        monitors=monitors,
+        jobs=jobs,
+        indexers=indexers,
+        transcodes=transcodes,
+        hosts=hosts,
+        scanned=frozenset(
+            [t.key for t in titles] + [episode_key(PAPER, (2, n)) for n in range(1, 6)]
+        ),
+    )
+
+
+# --- situations: a change to a copy of the world, named for what it makes true --------------------
+
+EPISODE = (2, 5)
+
+
+def _without_episode_copy(world: World) -> World:
+    return replace(world, copies=tuple(c for c in world.copies if c.episode != EPISODE))
+
+
+def _download_of_episode(world: World, **changes: object) -> tuple[Download, ...]:
+    return tuple(
+        replace(d, **changes) if d.episode == EPISODE else d  # type: ignore[arg-type]
+        for d in world.downloads
+    )
+
+
+def episode_stuck(world: World) -> World:
+    """The new episode's torrent has stalled at 31 percent; Sonarr waits for it."""
+    world = _without_episode_copy(world)
+    release = world.title(PAPER).release
+    return replace(
+        world,
+        downloads=_download_of_episode(
+            world, state="stalled", progress=0.31, added=ago(days=3), category="tv"
+        ),
+        queue=(
+            *world.queue,
+            QueueItem(PAPER, TV, release, "downloading", "", "qBittorrent", "b2" * 20, EPISODE),
+        ),
+        scanned=world.scanned - {episode_key(PAPER, EPISODE)},
+    )
+
+
+def episode_not_imported(world: World) -> World:
+    """The torrent is done, but Sonarr cannot match the files to the episode."""
+    world = _without_episode_copy(world)
+    release = world.title(PAPER).release
+    return replace(
+        world,
+        queue=(
+            *world.queue,
+            QueueItem(
+                PAPER,
+                TV,
+                release,
+                "importBlocked",
+                "No files found are eligible for import",
+                "qBittorrent",
+                "b2" * 20,
+                EPISODE,
+            ),
+        ),
+        scanned=world.scanned - {episode_key(PAPER, EPISODE)},
+    )
+
+
+def episode_not_scanned(world: World) -> World:
+    """Sonarr imported the episode, but the media servers have not scanned it yet."""
+    return replace(world, scanned=world.scanned - {episode_key(PAPER, EPISODE)})
+
+
+def media_disk_full(world: World) -> World:
+    """The media disk is at 95 percent, the system disk at 30; the disk check monitor is red."""
+    disks = tuple(replace(d, used_gb=9_500) if d.label == "media" else d for d in world.disks)
+    monitors = tuple(
+        replace(m, up=False, note="the media disk is over the limit of 90 percent")
+        if m.name == "Disk check media"
+        else m
+        for m in world.monitors
+    )
+    return replace(world, disks=disks, monitors=monitors)
+
+
+def one_warning_one_stopped(world: World) -> World:
+    """Radarr (HD) warns that its indexers fail, and the qBittorrent container is stopped."""
+    containers = tuple(
+        replace(c, state="exited", healthy=False) if c.name == "qbittorrent" else c
+        for c in world.containers
+    )
+    monitors = tuple(replace(m, up=False) if m.name == "qBittorrent" else m for m in world.monitors)
+    return replace(
+        world,
+        containers=containers,
+        monitors=monitors,
+        warnings={**world.warnings, HD: "Indexers unavailable due to failures: Other Indexer"},
+        indexers=tuple(replace(i, up=False) if i.id == 2 else i for i in world.indexers),
+    )
+
+
+def busy_evening(world: World) -> World:
+    """Two people stream (one transcodes), a 4K download runs, and Tdarr is working a file."""
+    transcodes = tuple(
+        replace(t, state="working") if t.title == UNSEEN else t for t in world.transcodes
+    )
+    return replace(
+        world,
+        streams=(
+            Stream(GLASS, CLEO, "plex", transcode=True, reason="The video codec is not supported"),
+            Stream(LANTERN, BEN, "jellyfin", transcode=False),
+        ),
+        transcodes=transcodes,
+    )
+
+
+def buffering_living_room(world: World) -> World:
+    """One person transcodes on Emby, another plays directly on Jellyfin."""
+    return replace(
+        world,
+        streams=(
+            Stream(GLASS, CLEO, "emby", transcode=True, reason="The audio codec is not supported"),
+            Stream(LANTERN, BEN, "jellyfin", transcode=False),
+        ),
+    )
+
+
+def stalled_downloads(world: World) -> World:
+    """One torrent stalled in Transmission, one in Deluge, one queued, and the rest fine."""
+    return replace(
+        world,
+        downloads=(
+            *world.downloads,
+            Download(
+                "Stalled.Concert.2019.1080p.WEB-DL-EXAMPLE",
+                "",
+                "transmission",
+                "stalled",
+                0.12,
+                6.0,
+                "movies",
+                ago(days=6),
+                "a7" * 20,
+            ),
+            Download(
+                "Stalled.Series.S01.1080p.WEB-DL-EXAMPLE",
+                "",
+                "deluge",
+                "error",
+                0.4,
+                20.0,
+                "tv",
+                ago(days=4),
+                "a8" * 20,
+                error="Tracker gave an error: Unregistered torrent",
+            ),
+        ),
+    )

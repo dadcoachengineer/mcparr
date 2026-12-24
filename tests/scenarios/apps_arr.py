@@ -1,0 +1,631 @@
+"""Sonarr, Radarr (two instances), Seerr, Prowlarr and autobrr, each answering from the world."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Any
+
+import httpx
+
+from scenarios.apps_base import missing, ok, page_of, route
+from scenarios.world import (
+    HD,
+    NOW,
+    TV,
+    UHD,
+    Copy,
+    Download,
+    QueueItem,
+    World,
+    ago,
+    iso,
+)
+
+GB = 10**9
+SEASON = 2
+# Sonarr's event codes, as the tool sends them.
+EVENT_CODES = {"grabbed": "1", "downloadFolderImported": "3", "downloadFailed": "4"}
+
+
+def _status(name: str, version: str) -> dict[str, Any]:
+    return {"appName": name, "version": version, "branch": "main", "startTime": iso(ago(days=9))}
+
+
+def _health(world: World, instance: str) -> list[dict[str, Any]]:
+    message = world.warnings.get(instance)
+    if message is None:
+        return []
+    return [{"source": "IndexerStatusCheck", "type": "warning", "message": message}]
+
+
+def _disks(world: World) -> list[dict[str, Any]]:
+    return [
+        {
+            "path": disk.path,
+            "label": disk.label,
+            "freeSpace": (disk.total_gb - disk.used_gb) * GB,
+            "totalSpace": disk.total_gb * GB,
+        }
+        for disk in world.disks
+    ]
+
+
+def _roots(world: World, name: str) -> list[dict[str, Any]]:
+    media = world.disks[0]
+    return [
+        {
+            "id": 1,
+            "path": f"/media/{name}",
+            "accessible": True,
+            "freeSpace": (media.total_gb - media.used_gb) * GB,
+        }
+    ]
+
+
+def _download_for(world: World, release: str) -> Download | None:
+    return next((d for d in world.downloads if d.release == release), None)
+
+
+def _hash_of(world: World, release: str) -> str:
+    found = _download_for(world, release)
+    return found.hash.upper() if found else ""
+
+
+def _paged(request: httpx.Request, records: list[Any]) -> httpx.Response:
+    return ok(
+        {
+            "page": int(request.url.params.get("page", "1")),
+            "pageSize": int(request.url.params.get("pageSize", "10")),
+            "totalRecords": len(records),
+            "records": page_of(request, records),
+        }
+    )
+
+
+def _queue_record(world: World, item: QueueItem, shape: dict[str, Any]) -> dict[str, Any]:
+    download = _download_for(world, item.release)
+    size = int((download.size_gb if download else 1.0) * GB)
+    done = download.progress if download else 1.0
+    return {
+        "title": item.release,
+        "status": "downloading" if item.state == "downloading" else "completed",
+        "trackedDownloadStatus": "warning" if item.state == "importBlocked" else "ok",
+        "trackedDownloadState": item.state,
+        "protocol": "torrent",
+        "size": size,
+        "sizeleft": int(size * (1 - done)),
+        "added": iso(download.added) if download else iso(ago(hours=1)),
+        "quality": {"quality": {"name": "WEBDL-1080p"}},
+        "downloadClient": item.client,
+        "indexer": "Example Indexer",
+        "downloadId": item.download_hash.upper(),
+        "statusMessages": [{"title": item.release, "messages": [item.message]}]
+        if item.message
+        else [],
+        **shape,
+    }
+
+
+# --- Sonarr ---------------------------------------------------------------------------------------
+
+
+def _air(episode: int) -> datetime:
+    return NOW + timedelta(days=4) if episode == 6 else ago(days=7 * (5 - episode) + 1.5)
+
+
+def _show_copies(world: World) -> list[Copy]:
+    return [c for c in world.copies if c.instance == TV]
+
+
+def _series(world: World) -> list[dict[str, Any]]:
+    out = []
+    for key in dict.fromkeys(c.title for c in _show_copies(world)):
+        title = world.title(key)
+        copies = [c for c in _show_copies(world) if c.title == key]
+        files = [c for c in copies if c.imported is not None]
+        out.append(
+            {
+                "id": copies[0].arr_id,
+                "title": title.name,
+                "sortTitle": title.name.lower(),
+                "year": title.year,
+                "status": "continuing",
+                "monitored": True,
+                "tvdbId": title.tvdb,
+                "tmdbId": title.tmdb,
+                "imdbId": title.imdb,
+                "path": f"/media/tv/{title.name}",
+                "added": iso(ago(days=60)),
+                "statistics": {
+                    "seasonCount": 2,
+                    "episodeCount": 16,
+                    "episodeFileCount": 10 + len(files),
+                    "sizeOnDisk": int((10 * 2.4 + 2.4 * len(files)) * GB),
+                },
+            }
+        )
+    return out
+
+
+def _episodes(world: World) -> list[dict[str, Any]]:
+    series = _series(world)
+    if not series:
+        return []
+    shown = series[0]
+    out = []
+    for number in range(1, 7):
+        copy = next((c for c in _show_copies(world) if c.episode == (SEASON, number)), None)
+        out.append(
+            {
+                "id": 1000 + SEASON * 100 + number,
+                "seriesId": shown["id"],
+                "seasonNumber": SEASON,
+                "episodeNumber": number,
+                "title": f"Chapter {number}",
+                "airDateUtc": iso(_air(number)),
+                "hasFile": bool(copy and copy.imported is not None),
+                "monitored": copy.monitored if copy else True,
+                "series": shown,
+            }
+        )
+    return out
+
+
+def _episode_of(world: World, episode: tuple[int, int] | None) -> dict[str, Any]:
+    found = [e for e in _episodes(world) if (e["seasonNumber"], e["episodeNumber"]) == episode]
+    return found[0] if found else {}
+
+
+def _sonarr_history(world: World) -> list[dict[str, Any]]:
+    series = _series(world)
+    events: list[tuple[datetime, dict[str, Any]]] = []
+    for grab in world.grabs:
+        if grab.instance != TV:
+            continue
+        events.append(
+            (
+                grab.when,
+                {
+                    "date": iso(grab.when),
+                    "eventType": "grabbed",
+                    "sourceTitle": grab.release,
+                    "quality": {"quality": {"name": "WEBDL-1080p"}},
+                    "downloadId": _hash_of(world, grab.release),
+                    "series": series[0],
+                    "episode": _episode_of(world, grab.episode),
+                },
+            )
+        )
+    for copy in _show_copies(world):
+        if copy.imported is not None and copy.episode is not None:
+            grabbed = next((g for g in world.grabs if g.episode == copy.episode), None)
+            events.append(
+                (
+                    copy.imported,
+                    {
+                        "date": iso(copy.imported),
+                        "eventType": "downloadFolderImported",
+                        "sourceTitle": grabbed.release if grabbed else f"Chapter {copy.episode[1]}",
+                        "quality": {"quality": {"name": copy.quality}},
+                        "downloadId": _hash_of(world, grabbed.release) if grabbed else "",
+                        "series": series[0],
+                        "episode": _episode_of(world, copy.episode),
+                    },
+                )
+            )
+    return [e for _, e in sorted(events, key=lambda pair: pair[0], reverse=True)]
+
+
+def _only(records: list[dict[str, Any]], request: httpx.Request) -> list[dict[str, Any]]:
+    code = request.url.params.get("eventType")
+    if code is not None:
+        names = {v: k for k, v in EVENT_CODES.items()}
+        records = [r for r in records if r["eventType"] == names.get(code)]
+    return records
+
+
+def sonarr(world: World, request: httpx.Request) -> httpx.Response:
+    path = request.url.path
+    if path.startswith("/api/v3/series/"):
+        wanted = int(path.rsplit("/", 1)[1])
+        found = [s for s in _series(world) if s["id"] == wanted]
+        return ok(found[0]) if found else missing()
+    shape = {"series": (_series(world) or [{}])[0]}
+
+    def queue() -> httpx.Response:
+        records = [
+            _queue_record(world, i, {**shape, "episode": _episode_of(world, i.episode)})
+            for i in world.queue
+            if i.instance == TV
+        ]
+        return _paged(request, records)
+
+    def missing_episodes() -> httpx.Response:
+        records = [
+            e
+            for e in _episodes(world)
+            if not e["hasFile"] and e["monitored"] and e["airDateUtc"] <= iso(NOW)
+        ]
+        return _paged(request, records)
+
+    def calendar() -> httpx.Response:
+        start, end = request.url.params.get("start", ""), request.url.params.get("end", "~")
+        return ok(
+            [e for e in _episodes(world) if e["monitored"] and start <= e["airDateUtc"] <= end]
+        )
+
+    return route(
+        request,
+        {
+            "/api/v3/system/status": lambda: ok(_status("Sonarr", "4.0.20.3014")),
+            "/api/v3/health": lambda: ok(_health(world, TV)),
+            "/api/v3/queue": queue,
+            "/api/v3/history": lambda: _paged(request, _only(_sonarr_history(world), request)),
+            "/api/v3/wanted/missing": missing_episodes,
+            "/api/v3/calendar": calendar,
+            "/api/v3/diskspace": lambda: ok(_disks(world)),
+            "/api/v3/rootfolder": lambda: ok(_roots(world, "tv")),
+            "/api/v3/series": lambda: ok(_series(world)),
+        },
+    )
+
+
+# --- Radarr ---------------------------------------------------------------------------------------
+
+
+def _movies(world: World, instance: str) -> list[dict[str, Any]]:
+    out = []
+    for copy in world.copies:
+        if copy.instance != instance or copy.episode is not None:
+            continue
+        title = world.title(copy.title)
+        out.append(
+            {
+                "id": copy.arr_id,
+                "title": title.name,
+                "sortTitle": title.name.lower(),
+                "year": title.year,
+                "status": "released",
+                "monitored": copy.monitored,
+                "hasFile": copy.imported is not None,
+                "isAvailable": True,
+                "tmdbId": title.tmdb,
+                "imdbId": title.imdb,
+                "sizeOnDisk": int(copy.size_gb * GB) if copy.imported else 0,
+                "path": f"/media/movies/{title.name}",
+                "added": iso(ago(days=90)),
+                "movieFile": {"quality": {"quality": {"name": copy.quality}}}
+                if copy.imported
+                else None,
+            }
+        )
+    return out
+
+
+def _quality_of(world: World, title: str, instance: str) -> str:
+    found = [c.quality for c in world.copies if c.title == title and c.instance == instance]
+    return found[0] if found else "Unknown"
+
+
+def _radarr_history(world: World, instance: str) -> list[dict[str, Any]]:
+    movies = {m["tmdbId"]: m for m in _movies(world, instance)}
+    events: list[tuple[datetime, dict[str, Any]]] = []
+    for grab in world.grabs:
+        movie = movies.get(world.title(grab.title).tmdb)
+        if grab.instance != instance or movie is None:
+            continue
+        events.append(
+            (
+                grab.when,
+                {
+                    "date": iso(grab.when),
+                    "eventType": "grabbed",
+                    "sourceTitle": grab.release,
+                    "movie": movie,
+                    "quality": {"quality": {"name": _quality_of(world, grab.title, instance)}},
+                    "downloadId": _hash_of(world, grab.release),
+                },
+            )
+        )
+    for copy in world.copies:
+        movie = movies.get(world.title(copy.title).tmdb)
+        if copy.instance == instance and copy.imported is not None and movie is not None:
+            events.append(
+                (
+                    copy.imported,
+                    {
+                        "date": iso(copy.imported),
+                        "eventType": "downloadFolderImported",
+                        "sourceTitle": world.title(copy.title).release,
+                        "movie": movie,
+                        "quality": {"quality": {"name": copy.quality}},
+                    },
+                )
+            )
+    return [e for _, e in sorted(events, key=lambda pair: pair[0], reverse=True)]
+
+
+def radarr(instance: str, version: str):  # type: ignore[no-untyped-def]
+    def handle(world: World, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        movies = _movies(world, instance)
+        if path.startswith("/api/v3/movie/"):
+            wanted = int(path.rsplit("/", 1)[1])
+            found = [m for m in movies if m["id"] == wanted]
+            return ok(found[0]) if found else missing()
+        by_tmdb = {m["tmdbId"]: m for m in movies}
+
+        def queue() -> httpx.Response:
+            records = []
+            for item in world.queue:
+                if item.instance != instance:
+                    continue
+                movie = by_tmdb.get(world.title(item.title).tmdb, {})
+                records.append(_queue_record(world, item, {"movie": movie}))
+            return _paged(request, records)
+
+        def wanted_movies() -> httpx.Response:
+            records = [m for m in movies if m["monitored"] and not m["hasFile"]]
+            return _paged(request, records)
+
+        history = _only(_radarr_history(world, instance), request)
+        ids = request.url.params.get("movieIds")
+        if ids is not None:
+            history = [h for h in history if str(h["movie"]["id"]) == ids]
+        return route(
+            request,
+            {
+                "/api/v3/system/status": lambda: ok(_status("Radarr", version)),
+                "/api/v3/health": lambda: ok(_health(world, instance)),
+                "/api/v3/queue": queue,
+                "/api/v3/history": lambda: _paged(request, history),
+                "/api/v3/wanted/missing": wanted_movies,
+                "/api/v3/calendar": lambda: ok([]),
+                "/api/v3/diskspace": lambda: ok(_disks(world)),
+                "/api/v3/rootfolder": lambda: ok(_roots(world, "movies")),
+                "/api/v3/movie": lambda: ok(movies),
+            },
+        )
+
+    return handle
+
+
+# --- Seerr ----------------------------------------------------------------------------------------
+
+_REQUEST_STATUS = {"pending": 1, "approved": 2, "declined": 3, "available": 2}
+_MEDIA_STATUS = {"pending": 2, "approved": 3, "declined": 1, "available": 5}
+
+
+def _requests(world: World) -> list[dict[str, Any]]:
+    out = []
+    for request in world.requests:
+        title = world.title(request.title)
+        person = world.person(request.person)
+        user = {
+            "id": 1 + world.people.index(person),
+            "displayName": person.seerr,
+            "email": person.email,
+            "plexUsername": person.plex,
+            "userType": 1,
+        }
+        out.append(
+            {
+                "id": request.id,
+                "status": _REQUEST_STATUS[request.status],
+                "type": "tv" if title.kind == "show" else "movie",
+                "is4k": request.is4k,
+                "createdAt": iso(request.created),
+                "updatedAt": iso(request.created),
+                "media": {
+                    "id": request.id,
+                    "mediaType": "tv" if title.kind == "show" else "movie",
+                    "tmdbId": title.tmdb,
+                    "tvdbId": title.tvdb,
+                    "imdbId": title.imdb,
+                    "status": 3
+                    if request.is4k and request.status == "approved"
+                    else _MEDIA_STATUS[request.status],
+                    "status4k": 5 if request.is4k and request.status == "available" else 1,
+                },
+                "seasons": [{"id": 1, "seasonNumber": 1, "status": 1}]
+                if title.kind == "show"
+                else [],
+                "requestedBy": user,
+            }
+        )
+    return out
+
+
+def seerr(world: World, request: httpx.Request) -> httpx.Response:
+    def listed() -> httpx.Response:
+        rows = _requests(world)
+        kind = request.url.params.get("mediaType")
+        if kind in ("movie", "tv"):
+            rows = [r for r in rows if r["type"] == kind]
+        skip = int(request.url.params.get("skip", "0"))
+        take = int(request.url.params.get("take", "10"))
+        return ok(
+            {
+                "pageInfo": {"pages": 1, "pageSize": take, "results": len(rows), "page": 1},
+                "results": rows[skip : skip + take],
+            }
+        )
+
+    def counts() -> httpx.Response:
+        rows = world.requests
+        return ok(
+            {
+                "total": len(rows),
+                "movie": sum(world.title(r.title).kind == "movie" for r in rows),
+                "tv": sum(world.title(r.title).kind == "show" for r in rows),
+                "pending": sum(r.status == "pending" for r in rows),
+                "approved": sum(r.status == "approved" for r in rows),
+                "declined": sum(r.status == "declined" for r in rows),
+                "processing": 0,
+                "available": sum(r.status == "available" for r in rows),
+                "completed": sum(r.status == "available" for r in rows),
+            }
+        )
+
+    return route(
+        request,
+        {"/api/v1/request": listed, "/api/v1/request/count": counts},
+    )
+
+
+_SOURCE = {HD: "Radarr", UHD: "Radarr", TV: "Sonarr"}
+
+
+# --- Prowlarr -------------------------------------------------------------------------------------
+
+
+def prowlarr(world: World, request: httpx.Request) -> httpx.Response:
+    def indexers() -> httpx.Response:
+        return ok(
+            [
+                {
+                    "id": i.id,
+                    "name": i.name,
+                    "protocol": "torrent",
+                    "privacy": "private",
+                    "enable": True,
+                    "priority": 25,
+                    "implementation": "Cardigann",
+                }
+                for i in world.indexers
+            ]
+        )
+
+    def status() -> httpx.Response:
+        return ok(
+            [
+                {
+                    "indexerId": i.id,
+                    "disabledTill": iso(NOW + timedelta(hours=6)),
+                    "mostRecentFailure": iso(ago(hours=2)),
+                    "initialFailure": iso(ago(hours=20)),
+                }
+                for i in world.indexers
+                if not i.up
+            ]
+        )
+
+    def history() -> httpx.Response:
+        by_name = {i.name: i for i in world.indexers}
+        records: list[dict[str, Any]] = []
+        for number, grab in enumerate(sorted(world.grabs, key=lambda g: g.when, reverse=True)):
+            indexer = by_name[grab.indexer]
+            records.append(
+                {
+                    "id": 100 + number,
+                    "indexerId": indexer.id,
+                    "date": iso(grab.when),
+                    "eventType": "releaseGrabbed",
+                    "successful": True,
+                    "downloadId": _hash_of(world, grab.release),
+                    "data": {"grabTitle": grab.release, "source": _SOURCE[grab.instance]},
+                }
+            )
+        for number, indexer in enumerate(i for i in world.indexers if not i.up):
+            records.insert(
+                0,
+                {
+                    "id": 900 + number,
+                    "indexerId": indexer.id,
+                    "date": iso(ago(hours=2)),
+                    "eventType": "indexerQuery",
+                    "successful": False,
+                    "data": {"queryType": "tvsearch", "queryResults": "0", "source": "Sonarr"},
+                },
+            )
+        kind = {"releaseGrabbed": "releaseGrabbed", "indexerQuery": "indexerQuery"}.get(
+            request.url.params.get("eventType", "")
+        )
+        if kind:
+            records = [r for r in records if r["eventType"] == kind]
+        return ok({"totalRecords": len(records), "records": page_of(request, records)})
+
+    return route(
+        request,
+        {
+            "/api/v1/system/status": lambda: ok(_status("Prowlarr", "1.30.2.4939")),
+            "/api/v1/health": lambda: ok(_health(world, "indexers")),
+            "/api/v1/indexer": indexers,
+            "/api/v1/indexerstatus": status,
+            "/api/v1/history": history,
+        },
+    )
+
+
+# --- autobrr --------------------------------------------------------------------------------------
+
+
+def autobrr(world: World, request: httpx.Request) -> httpx.Response:
+    def releases() -> httpx.Response:
+        rows: list[dict[str, Any]] = []
+        for number, grab in enumerate(sorted(world.grabs, key=lambda g: g.when, reverse=True)):
+            download = _download_for(world, grab.release)
+            rows.append(
+                {
+                    "id": 70 + number,
+                    "filter_status": "FILTER_APPROVED",
+                    "rejections": [],
+                    "indexer": {"id": 1, "name": grab.indexer, "identifier": "example"},
+                    "filter": "Everything 1080p",
+                    "protocol": "torrent",
+                    "timestamp": iso(grab.when),
+                    "name": grab.release,
+                    "size": int((download.size_gb if download else 1.0) * GB),
+                    "action_status": [
+                        {
+                            "id": 1,
+                            "status": "PUSH_APPROVED",
+                            "action": "Send to client",
+                            "type": "QBITTORRENT",
+                            "client": grab.client,
+                            "filter": "Everything 1080p",
+                            "rejections": [],
+                            "timestamp": iso(grab.when),
+                        }
+                    ],
+                }
+            )
+        status = request.url.params.get("push_status")
+        if status:
+            rows = [r for r in rows if r["action_status"][0]["status"] == status]
+        limit = int(request.url.params.get("limit", "20"))
+        return ok({"count": len(rows), "next_cursor": 0, "data": rows[:limit]})
+
+    filters = [{"id": 5, "name": "Everything 1080p", "enabled": True, "priority": 10}]
+    return route(
+        request,
+        {
+            "/api/config": lambda: ok({"version": "1.60.0"}),
+            "/api/irc": lambda: ok(
+                [
+                    {
+                        "id": 1,
+                        "name": "Example Net",
+                        "enabled": True,
+                        "connected": True,
+                        "connected_since": iso(ago(days=9)),
+                        "healthy": True,
+                        "channels": [
+                            {
+                                "name": "#announce",
+                                "enabled": True,
+                                "state": "Monitoring",
+                                "monitoring": True,
+                                "last_announce": iso(ago(minutes=7)),
+                            }
+                        ],
+                    }
+                ]
+            ),
+            "/api/filters": lambda: ok(filters),
+            "/api/release": releases,
+        },
+    )
+
+
+__all__ = ["HD", "UHD", "autobrr", "prowlarr", "radarr", "seerr", "sonarr"]
