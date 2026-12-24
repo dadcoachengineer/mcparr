@@ -46,7 +46,7 @@ registers no tools. A kind can have several instances (for example a second Rada
 |---|---|
 | Library managers | Sonarr, Radarr, Bazarr |
 | Indexers and grabs | Prowlarr, autobrr |
-| Download | qBittorrent, qbit_manage, FlareSolverr, MouseHole |
+| Download | qBittorrent, NZBGet, qbit_manage, FlareSolverr, MouseHole |
 | Requests and cleanup | Seerr (also Overseerr and Jellyseerr), Maintainerr |
 | Media server and stats | Plex, Tautulli, Kometa, Threadfin |
 | Transcoding | Tdarr |
@@ -72,6 +72,7 @@ the server's size limit is cut from the end to fit, and marked truncated, rather
 | Prowlarr | `prowlarr_status`, `prowlarr_indexers` (name, protocol, enabled, priority, stored failure state; never the indexer's fields), `prowlarr_history` |
 | autobrr | `autobrr_irc`, `autobrr_filters` (the set match fields and action names; no client credentials), `autobrr_releases` (push status and rejections) |
 | qBittorrent | `qbittorrent_transfer`, `qbittorrent_torrents` (name, category, state, progress, ratio, seeding time, times, tracker host only), `qbittorrent_categories` |
+| NZBGet | `nzbget_queue`, `nzbget_history` (not paged by NZBGet, read as it arrives and paged by MCParr; never a URL, folder or parameter), `nzbget_transfer` (downloading, post-processing and scan paused apart, speed, quota, disk, per news server counts and no name), `nzbget_messages` (warnings and errors of its log), `nzbget_categories` (those in use) |
 | qbit_manage | `qbitmanage_last_run` (time and summary counts, from its log) |
 | FlareSolverr | `flaresolverr_health` (`GET /health`; never `POST /v1`, which runs browser requests) |
 | MouseHole | `mousehole_status` (its stored last update result and time; never its update trigger) |

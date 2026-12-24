@@ -3,6 +3,14 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **NZBGet, read-only:** `nzbget_queue`, `nzbget_history`, `nzbget_transfer`, `nzbget_messages` and
+  `nzbget_categories`, through its JSON-RPC API with HTTP Basic authentication. Every request is one
+  `POST /jsonrpc` whose whole body is pinned, so none can reach `config`, which gives the news
+  servers' passwords to the control user. The history, which NZBGet does not page, is read as it
+  arrives and only the page is kept.
+
 ## 0.5.0
 
 You decide what your assistant may see. Until now MCParr hid every address, email address and user

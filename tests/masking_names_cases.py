@@ -7,6 +7,7 @@ another text of the answer, upper case, as a title or a torrent's name holds it.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -16,6 +17,7 @@ from kind_harness import Answer
 
 from mcparr.kinds.autobrr import AUTOBRR
 from mcparr.kinds.base import ServiceKind
+from mcparr.kinds.nzbget import NZBGET
 from mcparr.kinds.plex import PLEX
 from mcparr.kinds.prowlarr import PROWLARR
 from mcparr.kinds.qbittorrent import QBITTORRENT
@@ -90,6 +92,26 @@ def _qbittorrent(value: str) -> Mapping[str, Answer]:
         "tracker": f"https://{value}/announce",
     }
     return {"/api/v2/torrents/info": [torrent], "/api/v2/torrents/count": b"1"}
+
+
+def _nzbget(value: str) -> Mapping[str, Answer]:
+    entry = {
+        "ID": 7,
+        "Name": f"Release.{value}.{value.upper()}.1080p {BESIDE}",
+        "Status": "FAILURE/FETCH",
+        "Kind": "URL",
+        "URL": f"https://{value}/getnzb?i=1",
+        "HistoryTime": 1_766_000_000,
+        "Category": BESIDE,
+    }
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        method = json.loads(request.content)["method"]
+        return httpx.Response(
+            200, json={"version": "1.1", "result": [entry] if method == "history" else []}
+        )
+
+    return {"/jsonrpc": answer}
 
 
 def _plex(value: str) -> Mapping[str, Answer]:
@@ -225,6 +247,7 @@ CASES: tuple[NameCase, ...] = (
     NameCase(
         QBITTORRENT, TRACKER, "qbittorrent_torrents", "tracker.nimbus.example.org", _qbittorrent
     ),
+    NameCase(NZBGET, TRACKER, "nzbget_history", "indexer.nimbus.example.org", _nzbget),
     NameCase(AUTOBRR, TRACKER, "autobrr_filters", INDEXER, _autobrr_filters, beside="plainword"),
     NameCase(AUTOBRR, TRACKER, "autobrr_filters", INDEXER, _autobrr_filter, arguments={"id": 1}),
     NameCase(AUTOBRR, TRACKER, "autobrr_releases", INDEXER, _autobrr_releases),
