@@ -697,8 +697,7 @@ def _grow(joined: str, start: int, end: int, hold: str, *, stops: bool = True) -
             through = named
         else:
             for first, last in rest:
-                begins = joined[first]
-                if not ((begins.isalnum() and not begins.islower()) or begins in "([{"):
+                if not (_begins_a_name(joined[first]) or joined[first] in "([{"):
                     break
                 through = last
     while through > start:
@@ -708,6 +707,13 @@ def _grow(joined: str, start: int, end: int, hold: str, *, stops: bool = True) -
         else:
             break
     return through
+
+
+def _begins_a_name(char: str) -> bool:
+    """Whether a word that begins with ``char`` may go on a path: a capital, a digit or a letter
+    without case. The Georgian letters (U+10D0 to U+10FF) are lower case for Python, but are the
+    letters of a script that has no capital in writing, so they count as the others do (#418)."""
+    return char.isalnum() and (not char.islower() or "\u10d0" <= char <= "\u10ff")
 
 
 _PAIRS: Final = {")": "(", "]": "[", "}": "{"}

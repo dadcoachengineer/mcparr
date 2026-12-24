@@ -135,6 +135,37 @@ test.describe("masking", () => {
     expect(await log.getByRole("row").count()).toBeGreaterThanOrEqual(13);
   });
 
+  test("older changes asked for right after a save stay, with the newest one", async ({ page }) => {
+    await masking(page);
+    const select = page.getByLabel("qBittorrent addresses");
+    const save = page.getByRole("button", { name: "Save" });
+    for (let turn = 0; turn < 11; turn += 1) {
+      await select.selectOption(turn % 2 === 0 ? "show" : "mask");
+      await save.click();
+      await expect(save).toBeDisabled();
+    }
+    const log = page.getByRole("region", { name: "Changes" });
+    const more = log.getByRole("button", { name: /^Show older changes/ });
+    await expect(more).toBeEnabled();
+    // The list that follows the next save comes late.
+    let held = 0;
+    await page.route(/masking\/changes\?limit=10$/, async (route) => {
+      held += 1;
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      await route.continue();
+    });
+    await select.selectOption("mask");
+    await save.click();
+    await expect(page.getByText("Once saved, the assistant will see")).toHaveCount(0);
+    await more.click();
+    await expect(more).toHaveCount(0);
+    await page.waitForTimeout(900);
+    expect(held).toBe(1);
+    await expect(more).toHaveCount(0);
+    expect(await log.getByRole("row").count()).toBeGreaterThanOrEqual(13);
+    await expect(log.getByRole("row").nth(1).getByRole("cell").nth(4)).toContainText(/hidden|mask/i);
+  });
+
   test("the page can be used from the keyboard alone", async ({ page }) => {
     await masking(page);
     await page.getByRole("button", { name: "Save" }).focus();

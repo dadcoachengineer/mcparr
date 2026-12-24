@@ -15,7 +15,6 @@ import time
 
 import pytest
 from masking_autobrr import read_errors
-from masking_timing import traced
 
 from mcparr.kinds import autobrr as ab
 from mcparr.safety.redact import REDACTED_HOST, HeldSecrets, holding
@@ -146,6 +145,15 @@ def test_the_example_of_the_issue() -> None:
         "AbCdEfGhIj.1999.1080p.BluRay.mkv",
         "h1zq.1999.1080p.mkv",
         "Matrix.1999.1080p.x264-kP9xLm2Q.mkv",
+        "Some.Movie.2023.fr.srt",
+        "Some.Movie.2023.net.mkv",
+        "Some.Movie.2023.1080p.example.mkv",
+        "Some.Movie.2023.1080p.ma.mkv",
+        "Some.Movie.2023.1080p.nf.mkv",
+        "Some.Movie.2023.1080p.it.mkv",
+        "Some.Movie.2023.1080p.MA.mkv",
+        "Some.Movie.2023.1080p.DTS-HD.ma.mkv",
+        "Some.Movie.2023.1080p.cr.mkv",
     ],
 )
 def test_a_name_without_proof_of_a_release_is_hidden_whole(name: str) -> None:
@@ -294,7 +302,7 @@ def test_the_signs_of_a_release() -> None:
 def test_a_megabyte_of_names_and_hosts_costs_about_what_it_did(text: str) -> None:
     started = time.perf_counter()
     read_errors("network.error", [text], [])
-    assert time.perf_counter() - started < (6.0 if traced() else 2.0)
+    assert time.perf_counter() - started < 2.0
 
 
 @pytest.mark.timing
@@ -313,4 +321,37 @@ def test_the_host_name_pass_itself_reads_a_megabyte_in_well_under_a_second(text:
     # The kind cuts a text before it reads it, so the tests above hardly reach this pass.
     started = time.perf_counter()
     ab._host_names(ab._HOST, text)
-    assert time.perf_counter() - started < (4.0 if traced() else 1.0)
+    assert time.perf_counter() - started < 1.0
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Show.S01E02.fr.srt",
+        "Show.S01E02.de.srt",
+        "Show.S01E02.720p.en.srt",
+        "Show.1x03.720p.HDTV.x264-GRP.mkv",
+        "Show.S01E02.720p.forced.en.srt",
+        "Show.S01E02.720p.sdh.eng.srt",
+        "Some.Movie.2023.1080p.BluRay.x264-GRP.mkv.torrent",
+        "Some.Movie.2023.1080p.AMZN.WEB-DL.DDP5.1.H.264-GRP.mkv",
+        "Some.Movie.2023.2160p.NF.WEB-DL.DTS-HD.MA.5.1.HDR10.HEVC-GRP.mkv",
+        "Some.Movie.2023.German.DL.1080p.BluRay.x264-GRP.mkv",
+        "Some.Movie.2023.FRENCH.1080p.BluRay.x264-GRP.mkv",
+        "Some.Movie.2023.MULTi.1080p.BluRay.x264-GRP.mkv",
+        "Some.Movie.2023.iNTERNAL.1080p.BluRay.x264-GRP.mkv",
+        "Some.Movie.2023.REPACK.PROPER.1080p.WEB.H264-GRP.mkv",
+        "Some.Movie.2023.IMAX.2160p.WEB.10bit.DV.HDR10.iT.x265-GRP.mkv",
+        "Some.Movie.2023.1080p.HULU.DSNP.ATVP.HMAX.MAX.PCOK.TrueHD.Atmos.7.1-GRP.mkv",
+    ],
+)
+def test_the_tags_real_releases_carry_read(name: str) -> None:
+    assert ab.release(name) == name
+    assert name in shown(f"failed: {name}")
+
+
+def test_a_two_letter_tag_that_is_also_a_country_needs_its_own_writing() -> None:
+    for tag in ("nf", "it", "Nf", "IT", "cr", "ma", "MA"):
+        assert ab.release(f"Some.Movie.2023.1080p.{tag}.mkv") is None, tag
+    assert ab.release("Some.Movie.2023.1080p.MA.5.1.mkv") is None
+    assert ab.release("Some.Movie.2023.1080p.DTS-HD.MA.mkv") is not None
