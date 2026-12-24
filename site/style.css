@@ -509,6 +509,23 @@ pre code {
   color: #8a8a8a;
 }
 
+.console-calls li {
+  padding-left: 3ch;
+  text-indent: -3ch;
+  overflow-wrap: anywhere;
+}
+
+.console-answer {
+  margin: 0.75rem 0 0;
+  color: #ffffff;
+  overflow-wrap: anywhere;
+}
+
+.console-answer::before {
+  content: "= ";
+  color: var(--brand);
+}
+
 /* Services */
 
 .groups {
@@ -523,6 +540,15 @@ pre code {
   border: 1px solid var(--border);
   border-radius: 4px;
   padding: 1rem 1.1rem;
+}
+
+.group .apps {
+  margin: 0 0 0.6rem;
+}
+
+.group summary {
+  cursor: pointer;
+  color: var(--muted);
 }
 
 .group h3 {

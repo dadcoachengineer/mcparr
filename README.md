@@ -23,21 +23,24 @@ on a private tracker. Fixes you approve one at a time are [next](#whats-next).
 
 ## What you can ask
 
-Questions that take more than one app. The answer names the apps it went through.
+Questions that take more than one app. The tools read what each app has stored, and your assistant
+puts the answers together.
 
-| Ask | The apps it goes through |
+| Ask | The apps it goes through, and what each tells it |
 |---|---|
-| *Why isn't my episode there?* | Sonarr says it is downloading. SABnzbd says why nothing moves, such as no news server being switched on. NZBGet works the same way. |
-| *What can I delete that nobody has watched?* | Plex, Tracearr, Radarr, Jellyfin and Emby. If it could not read every user, it says so and does not call the title unplayed. |
-| *Who asked for this, and did they watch it?* | Seerr and Tracearr. The person is a code, never a name. |
-| *Which release did this file come from, and what did Tdarr do to it?* | Sonarr or Radarr, autobrr, qBittorrent and Tdarr, by the file's name and the download's code, which is the same in every app. |
-| *How much space do finished downloads hold that still seed?* | qBittorrent. An upper bound, never a promise of what deleting frees. |
-| *What's broken across the stack right now?* | Sonarr, Radarr, Prowlarr, Bazarr and Uptime Kuma, each app's own health warnings first. |
+| *Why isn't my episode there?* | Sonarr says the episode is downloading. SABnzbd says the same download is paused, and a queue says when no news server is switched on. |
+| *What can I delete that nobody has watched?* | Plex, Jellyfin or Emby for the item and its play marks, Tracearr or Tautulli for the history, Radarr for the size. If it could not read every user, it says so and never calls a title unplayed. |
+| *Who asked for this, and did they watch it?* | Seerr for the request, Tracearr or Tautulli for the plays and how far they got. A code for each person (planned, [#543](https://github.com/dadcoachengineer/mcparr/pull/543)) lets the two match when names are hidden. |
+| *Which release did this file come from, and what did Tdarr do to it?* | Sonarr or Radarr for the grab and the file, autobrr for the release, qBittorrent for the torrent, Tdarr by the file's name. One code names the download in every app. |
+| *Is everything fine with my stack?* | Each app's own health warnings, then the Docker container behind an app that does not answer. |
+
+Also: how much space do finished downloads hold that still seed? Why did this transcode fail? Is an
+indexer down?
 
 **New in 0.6.0:** eight more apps (Tracearr, Transmission, Deluge, Jellyfin, Emby, SABnzbd, NZBGet
 and Lidarr), one code that follows a download from app to app, a Home page that says what needs
-attention, friendly names for instances, a list to choose the containers whose logs may be read,
-and device names and people hidden as you set it.
+attention, friendly names for instances, a list to choose the containers whose logs may be read, and
+a setting for whether names of people and devices are shown.
 
 ## Quickstart
 
