@@ -524,7 +524,8 @@ async def serve_http(
             also=lambda new: transport_health(new, health),
             audit=logged_reload(changes),
         )
-        # A save on the Masking or Tools page applies when it returns, through this reloader (#408).
+        # A save on the Tools and Masking page applies when it returns, through this reloader
+        # (#408).
         state.apply = reloader.reload
         if not logged or reloader.missed(before):
             reloader.retry()

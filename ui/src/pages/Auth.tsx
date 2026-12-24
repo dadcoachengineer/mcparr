@@ -8,7 +8,10 @@ interface AuthProps {
   onSession: (session: Session) => void;
 }
 
-export function LoginPage({ onSession }: AuthProps): ReactNode {
+export function LoginPage({
+  onSession,
+  notice = null,
+}: AuthProps & { notice?: string | null }): ReactNode {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -36,6 +39,7 @@ export function LoginPage({ onSession }: AuthProps): ReactNode {
         </h1>
         <form className="auth-panel-body" onSubmit={(event) => void submit(event)}>
           <p className="auth-caption">Log in to continue</p>
+          {notice !== null && <p role="status">{notice}</p>}
           <label>
             <span className="visually-hidden">Username</span>
             <input
