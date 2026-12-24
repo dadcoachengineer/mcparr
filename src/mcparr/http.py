@@ -14,7 +14,8 @@ Every request passes, in this order:
 Paths outside the URL base are not found. The allowlists and the token are read from the running
 configuration on every request, so a reload applies at once. An MCP response still open (a client's
 event stream) ends at the next message it would carry if by then the token it was let in with
-has been replaced or the transport is switched off (#12).
+has been replaced or the transport is switched off (#12). A POST to ``/mcp`` whose body is not
+complete :data:`MCP_BODY_SECONDS` after it began is answered with 408 and given up (#449).
 """
 
 from __future__ import annotations
@@ -36,6 +37,11 @@ from mcparr.runtime import Runtime
 from mcparr.web.api import SECURITY_HEADERS
 
 MCP_PATH: Final = "/mcp"
+# A POST to /mcp must be complete this long after it began, counted for the whole body, not from
+# the last byte: an MCP request is one small JSON message, so a working client needs far less. A
+# client that sends a head and not the body would otherwise hold its request, and a stop, without
+# limit (#449).
+MCP_BODY_SECONDS: Final = 30
 
 _log = logging.getLogger("mcparr.http")
 
@@ -65,6 +71,7 @@ async def _respond(send: Send, status: int, text: str, headers: list[tuple[bytes
 type _Refusal = tuple[int, str, list[tuple[bytes, bytes]]]
 
 _CHALLENGE: Final = [(b"www-authenticate", b'Bearer realm="mcparr"')]
+_CLOSE: Final = [(b"connection", b"close")]
 
 
 class _RefusalLog(CoalescedLog):
@@ -136,36 +143,62 @@ class HttpApp:
         15 seconds (sse-starlette's default), so even a quiet one ends within that."""
         admitted = runtime.credentials.mcp_token_sha256
         started = closed = False
-        with anyio.CancelScope() as request:
+        # Only a POST has a body that MCP waits for: a GET opens a stream, a DELETE ends a session.
+        waiting = scope.get("method") == "POST"
+        request = anyio.CancelScope()
 
-            async def guarded(message: MutableMapping[str, Any]) -> None:
-                nonlocal started, closed
-                if closed:
-                    return
-                current = self._runtime()
-                enabled = current.config.server.http_transport.enabled
-                if enabled and current.credentials.mcp_token_sha256 == admitted:
-                    started = started or message["type"] == "http.response.start"
-                    await send(message)
-                    return
-                closed = True
-                # The last message is sent before the request is cancelled, so the cancel cannot
-                # cut it off while the client is slow to read.
-                try:
-                    if not enabled:
-                        self._refused("MCP transport switched off while a response was open")
-                    else:
-                        self._refused("bearer token replaced while a response was open")
-                    if started:
-                        await send({"type": "http.response.body", "body": b"", "more_body": False})
-                    elif not enabled:
-                        await _respond(send, 404, "Not found\n", [])
-                    else:
-                        await _respond(send, 401, "Bearer token required\n", _CHALLENGE)
-                finally:
-                    request.cancel()
+        async def counted() -> MutableMapping[str, Any]:
+            nonlocal waiting
+            message: MutableMapping[str, Any] = await receive()
+            if message["type"] != "http.request" or not message.get("more_body", False):
+                waiting = False
+            return message
 
-            await self.manager.handle_request(scope, receive, guarded)
+        async def body_deadline() -> None:
+            nonlocal started
+            await anyio.sleep(MCP_BODY_SECONDS)
+            if not waiting:
+                return
+            self._refused("MCP request body not complete in time")
+            try:
+                if not started:
+                    started = True
+                    await _respond(send, 408, "Request body not received in time\n", _CLOSE)
+            finally:
+                request.cancel()
+
+        async def guarded(message: MutableMapping[str, Any]) -> None:
+            nonlocal started, closed
+            if closed:
+                return
+            current = self._runtime()
+            enabled = current.config.server.http_transport.enabled
+            if enabled and current.credentials.mcp_token_sha256 == admitted:
+                started = started or message["type"] == "http.response.start"
+                await send(message)
+                return
+            closed = True
+            # The last message is sent before the request is cancelled, so the cancel cannot
+            # cut it off while the client is slow to read.
+            try:
+                if not enabled:
+                    self._refused("MCP transport switched off while a response was open")
+                else:
+                    self._refused("bearer token replaced while a response was open")
+                if started:
+                    await send({"type": "http.response.body", "body": b"", "more_body": False})
+                elif not enabled:
+                    await _respond(send, 404, "Not found\n", [])
+                else:
+                    await _respond(send, 401, "Bearer token required\n", _CHALLENGE)
+            finally:
+                request.cancel()
+
+        async with anyio.create_task_group() as limit:
+            limit.start_soon(body_deadline)
+            with request:
+                await self.manager.handle_request(scope, counted, guarded)
+            limit.cancel_scope.cancel()
 
     async def _lifespan(self, receive: Receive, send: Send) -> None:
         await receive()

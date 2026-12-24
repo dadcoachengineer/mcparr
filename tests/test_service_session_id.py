@@ -8,6 +8,7 @@ import dataclasses
 import json
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
+from typing import Annotated
 
 import httpx
 import mcp_types as types
@@ -16,13 +17,14 @@ import yaml
 from fake_kinds import FAKE_SERVICE_KINDS, FAKEARR, InstanceName
 from held_log import redact_for_log
 from mcp import Client
+from pydantic import Field
 
 from mcparr.cli import tool_names
 from mcparr.credentials import open_credential_file
-from mcparr.db import Database
+from mcparr.db import ActivityEntry, Database
 from mcparr.health import Health
 from mcparr.http import HttpApp
-from mcparr.kinds.base import Probe
+from mcparr.kinds.base import AppWarning, Probe
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.login import SessionHandshake
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
@@ -37,7 +39,7 @@ from mcparr.web.api import WebState, build_api
 pytestmark = pytest.mark.anyio
 
 URL = "http://192.0.2.10:9091"
-ID = "fakeSessionId0123456789abcdefABCDEF0123456789"
+ID = "fakeSessionId0123456789abcdefABCDE"
 HEADER = "X-Fake-Session-Id"
 
 HOOKS: list[Callable[[], None]] = []
@@ -46,6 +48,7 @@ HOOKS: list[Callable[[], None]] = []
 class EchoInput(ToolInput):
     instance: InstanceName
     fail: bool = False
+    note: Annotated[str, Field(pattern=r"^[ -~]{0,200}$", max_length=200)] = ""
 
 
 class Echo(ToolOutput):
@@ -77,6 +80,12 @@ async def noting_probe(client: ServiceClient) -> Probe:
     return Probe(version=data.get("version"), note=str(data["appName"]))
 
 
+async def reading_warnings(client: ServiceClient) -> list[AppWarning]:
+    """The app's own list of warnings: what it says in ``warn``, as it wrote it."""
+    data = json.loads((await client.send("status")).content)
+    return [AppWarning("warning", "app", str(data["warn"]))]
+
+
 RPC = dataclasses.replace(
     FAKEARR,
     request_list=RequestList(
@@ -94,6 +103,9 @@ RPC = dataclasses.replace(
     ),
     handshake=SessionHandshake(HEADER),
     probe=noting_probe,
+    warnings=reading_warnings,
+    warning_requests=("status",),
+    warnings_tool="fakearr_status",
     tools=(
         *FAKEARR.tools,
         ToolSpec(
@@ -122,20 +134,24 @@ class Net:
     def __init__(self) -> None:
         self.sent: list[str | None] = []
         self.said = f"echoes {ID} back"
+        self.version = "4.0.6"
+        self.warn = "nothing to say"
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.sent.append(request.headers.get(HEADER))
         if request.headers.get(HEADER) != ID:
             return httpx.Response(409, headers={HEADER: ID})
-        return httpx.Response(200, json={"version": "4.0.6", "appName": self.said})
+        return httpx.Response(
+            200, json={"version": self.version, "appName": self.said, "warn": self.warn}
+        )
 
 
-def serve(tmp_path: Path) -> tuple[McpService, Net]:
+def serve(tmp_path: Path, name: str = "main") -> tuple[McpService, Net]:
     config = {
         "instances": [
             {
                 "kind": "fakearr",
-                "name": "main",
+                "name": name,
                 "url": URL,
                 "credential": {"api_key": {"env": "ARR_KEY"}},
             }
@@ -213,11 +229,11 @@ async def test_the_test_button_takes_the_id_and_holds_it_in_the_shared_store(
     assert ID in service._held.values
 
 
-def _client(service: McpService) -> Client:
+def _client(service: McpService, name: str = "test") -> Client:
     return Client(
         service.server,
         mode="legacy",
-        client_info=types.Implementation(name="test", version="1"),
+        client_info=types.Implementation(name=name, version="1"),
     )
 
 
@@ -327,6 +343,7 @@ async def test_the_test_button_does_not_show_the_id_in_the_answer_it_gave(
     tmp_path: Path,
 ) -> None:
     service, net = serve(tmp_path)
+    net.version = ID
     async with _interface(service, tmp_path, net) as c:
         draft = {
             "kind": "fakearr",
@@ -341,6 +358,69 @@ async def test_the_test_button_does_not_show_the_id_in_the_answer_it_gave(
     assert net.sent == [None, ID]
     assert ID not in result.text
     assert REDACTED in result.json()["detail"]
+    assert REDACTED in result.json()["version"]
+
+
+async def test_stack_health_hides_the_id_in_an_apps_own_warning_of_the_call_that_took_it(
+    tmp_path: Path,
+) -> None:
+    service, net = serve(tmp_path)
+    net.said = "plain"
+    net.warn = f"the session {ID} is open"
+    async with _client(service) as client:
+        answer = await client.call_tool("stack_health", {})
+    assert not answer.is_error
+    assert ID in service._held.values
+    assert "the session" in _shown(answer)
+    assert ID not in _shown(answer)
+    assert REDACTED in _shown(answer)
+
+
+def _row(service: McpService) -> ActivityEntry:
+    """The one row of Activity, as it is stored."""
+    (record,) = service._db.activity_page()
+    return record.entry
+
+
+async def test_the_activity_row_hides_a_key_a_save_replaced_during_the_call(
+    tmp_path: Path,
+) -> None:
+    # The old key is the instance's name, the client's name and a call argument: each is text
+    # the row keeps, and the call began holding the key that the save then replaced.
+    service, _ = serve(tmp_path, name=OLD_KEY)
+    replaced = load_runtime(
+        tmp_path,
+        kinds={k: v.schema for k, v in KINDS.items()},
+        tools=tool_names(KINDS),
+        env={"ARR_KEY": NEW_KEY},
+        create_credentials=True,
+    )
+    HOOKS.append(lambda: service.use(replaced))
+    async with _client(service, name=f"client {OLD_KEY}") as client:
+        await client.call_tool("fakearr_echo", {"instance": OLD_KEY, "note": f"a {OLD_KEY} b"})
+    assert OLD_KEY not in service._held.values
+    row = _row(service)
+    for text in (row.client, row.instance, row.arguments):
+        assert text is not None
+        assert OLD_KEY not in text
+    assert REDACTED in row.client
+    assert row.instance is not None
+    assert REDACTED in row.arguments
+
+
+async def test_the_activity_row_hides_a_session_id_that_appears_during_the_call(
+    tmp_path: Path,
+) -> None:
+    service, _ = serve(tmp_path)
+    assert ID not in service._held.values
+    async with _client(service, name=f"client {ID}") as client:
+        await client.call_tool("fakearr_echo", {"instance": "main", "note": f"a {ID} b"})
+    assert ID in service._held.values
+    row = _row(service)
+    assert ID not in row.client
+    assert ID not in row.arguments
+    assert REDACTED in row.client
+    assert REDACTED in row.arguments
 
 
 @pytest.mark.parametrize("header", ["X-Api-Key", "x-api-key"])

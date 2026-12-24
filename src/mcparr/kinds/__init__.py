@@ -8,8 +8,11 @@ from mcparr.kinds.autobrr import AUTOBRR
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.bazarr import BAZARR
 from mcparr.kinds.calibreweb import CALIBREWEB
+from mcparr.kinds.deluge import DELUGE
 from mcparr.kinds.docker import DOCKER
+from mcparr.kinds.emby import EMBY
 from mcparr.kinds.flaresolverr import FLARESOLVERR
+from mcparr.kinds.jellyfin import JELLYFIN
 from mcparr.kinds.kometa import KOMETA
 from mcparr.kinds.kuma import KUMA
 from mcparr.kinds.maintainerr import MAINTAINERR
@@ -30,6 +33,8 @@ from mcparr.kinds.sonarr import SONARR
 from mcparr.kinds.tautulli import TAUTULLI
 from mcparr.kinds.tdarr import TDARR
 from mcparr.kinds.threadfin import THREADFIN
+from mcparr.kinds.tracearr import TRACEARR
+from mcparr.kinds.transmission import TRANSMISSION
 
 KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
     {
@@ -43,10 +48,13 @@ KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
             FLARESOLVERR,
             MOUSEHOLE,
             QBITTORRENT,
+            DELUGE,
             QBITMANAGE,
             KOMETA,
             RECYCLARR,
             PLEX,
+            JELLYFIN,
+            EMBY,
             TAUTULLI,
             MAINTAINERR,
             SEERR,
@@ -60,6 +68,8 @@ KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
             THREADFIN,
             NPM,
             NZBGET,
+            TRANSMISSION,
+            TRACEARR,
         )
     }
 )

@@ -158,6 +158,8 @@ def test_it_reads_only_named_rules_of_these_kinds() -> None:
         "sonarr": ("library",),
         "radarr": ("library",),
         "plex": ("sections", "titles", "albums"),
+        "jellyfin": ("titles",),
+        "emby": ("titles",),
         "calibreweb": ("search",),
         "readmeabook": ("requests",),
         "openaudible": (),
@@ -167,11 +169,13 @@ def test_it_reads_only_named_rules_of_these_kinds() -> None:
     assert allowed_for(STACK_FIND, KINDS) == {
         kind: frozenset(names) for kind, names in STACK_FIND.reads
     }
-    # stack_health still probes every kind and reads nothing else.
+    # stack_health probes every kind and, for an app with a list of its own warnings (#450), reads
+    # that list; nothing else.
     registry = build_registry(KINDS, StackSources(instances=tuple, kinds=KINDS, messages=list))
     health = registry.tools["stack_health"]
     assert allowed_for(health, KINDS) == {
-        name: frozenset(kind.probe_requests) for name, kind in KINDS.items()
+        name: frozenset(kind.probe_requests) | frozenset(kind.warning_requests)
+        for name, kind in KINDS.items()
     }
     assert "stack_find" in registry.names
 
@@ -306,6 +310,41 @@ async def test_a_title_is_found_across_the_stack() -> None:
     out = dumped(output) + output.text()
     for leak in ("/tv/", "/movies/", "someone@example.com", "/media/books/secret.epub"):
         assert leak not in out
+
+
+async def test_jellyfin_is_searched_by_its_own_title_search() -> None:
+    from mcparr.kinds.jellyfin import JELLYFIN
+
+    def titles(request: httpx.Request) -> httpx.Response:
+        assert request.url.params["searchTerm"] == "expanse"
+        rows = [
+            {"Id": "a" * 32, "Type": "Series", "Name": "The Expanse", "ProductionYear": 2015},
+            {"Id": "b" * 32, "Type": "Movie", "Name": "Not a match"},
+        ]
+        return httpx.Response(200, json={"Items": rows, "TotalRecordCount": 2})
+
+    output, _ = await run({"title": "expanse"}, jf=(JELLYFIN, {"/Items": titles}))
+    [match] = [m for m in output.matches if m.service == "jellyfin"]
+    assert (match.type, match.id, match.year) == ("show", "a" * 32, 2015)
+    assert match.title == fenced("jellyfin", "item.title", "The Expanse")
+    jellyfin = next(s for s in output.sources if s.service == "jellyfin")
+    assert (jellyfin.state, jellyfin.matches) == ("ok", 1)
+
+
+async def test_emby_is_searched_by_its_own_title_search() -> None:
+    from mcparr.kinds.emby import EMBY
+
+    def titles(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/emby/Items"
+        assert request.url.params["SearchTerm"] == "expanse"
+        rows = [{"Id": "4001", "Type": "Series", "Name": "The Expanse", "ProductionYear": 2015}]
+        return httpx.Response(200, json={"Items": rows, "TotalRecordCount": 1})
+
+    output, _ = await run({"title": "expanse"}, em=(EMBY, {"/emby/Items": titles}))
+    [match] = [m for m in output.matches if m.service == "emby"]
+    assert (match.type, match.id, match.year) == ("show", "4001", 2015)
+    emby = next(s for s in output.sources if s.service == "emby")
+    assert (emby.state, emby.matches) == ("ok", 1)
 
 
 async def test_a_large_radarr_library_is_searched() -> None:
@@ -481,10 +520,12 @@ def test_the_tools_page_lists_exactly_what_the_server_allows() -> None:
         ("radarr", "GET", "/api/v3/movie"),
         ("plex", "GET", "/library/sections"),
         ("plex", "GET", "/library/sections/{section:int}/all"),
+        ("jellyfin", "GET", "/Items"),
+        ("emby", "GET", "/emby/Items"),
         ("calibreweb", "GET", "/opds/search"),
         ("readmeabook", "GET", "/api/requests"),
     }
-    assert len(requests_of(STACK_FIND, KINDS)) == 7  # titles and albums share a path
+    assert len(requests_of(STACK_FIND, KINDS)) == 9  # titles and albums share a path
     registry = build_registry(KINDS, StackSources(instances=tuple, kinds=KINDS, messages=list))
     for spec in registry.tools.values():
         allowed = allowed_for(spec, KINDS)

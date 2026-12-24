@@ -58,7 +58,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from mcparr.config import KindSchema
 from mcparr.files import FoundFile, read_in_thread, walk_files
-from mcparr.kinds.base import Folder, Probe, ServiceKind
+from mcparr.kinds.base import Folder, Probe, ServiceKind, ToolNeed
 from mcparr.kinds.common import (
     InstanceInput,
     Paged,
@@ -132,6 +132,10 @@ def paths(options: BaseModel) -> list[Path]:
     if not isinstance(options, Options):
         raise TypeError("not Calibre-Web's options")
     return [Folder(options.ingest_folder)] if options.ingest_folder is not None else []
+
+
+def _has_ingest_folder(options: BaseModel) -> bool:
+    return isinstance(options, Options) and options.ingest_folder is not None
 
 
 REQUESTS: Final = RequestList(
@@ -536,4 +540,5 @@ CALIBREWEB: Final = ServiceKind(
     tools=TOOLS,
     paths=paths,
     max_response_bytes=MAX_FEED_BYTES,
+    needs=(ToolNeed("calibreweb_ingest", "ingest_folder", _has_ingest_folder),),
 )

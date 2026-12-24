@@ -5,7 +5,8 @@ Confirmed in Sonarr's source (``src/Sonarr.Api.V3``, branch ``develop``, read 20
 
 - ``GET /api/v3/system/status`` and ``GET /api/v3/health``: build information, and the results
   of Sonarr's last health checks (``Results()``, not a new check);
-- ``GET /api/v3/queue``: the tracked downloads Sonarr already holds in memory;
+- ``GET /api/v3/queue``: the tracked downloads Sonarr already holds in memory (and, with
+  ``includeUnknownSeriesItems=true``, those it has matched to no series: a filter on that list);
 - ``GET /api/v3/history``, ``GET /api/v3/wanted/missing``, ``GET /api/v3/calendar``,
   ``GET /api/v3/series`` and ``GET /api/v3/series/{id}``: database reads.
 
@@ -43,12 +44,23 @@ from mcparr.kinds.common import (
     word,
 )
 from mcparr.kinds.servarr import (
+    OffsetInput,
+    SinceInput,
     Status,
+    Storage,
+    filtered_window,
     headers,
+    history_window,
+    moment,
     probe,
     quality,
     read_status,
+    read_storage,
+    read_warnings,
+    read_window,
+    records_sorted,
     schema,
+    shown_range,
     status_messages,
 )
 from mcparr.masking_policy import ValueKind
@@ -66,11 +78,15 @@ from mcparr.tools.registry import (
 
 KIND: Final = "sonarr"
 MAX_ITEMS: Final = 10
+QUEUE_ROWS: Final = 500
+
+SeriesId = Annotated[int, Field(ge=1, le=2_147_483_647)]
 
 
 SCHEMA: Final = schema(KIND)
 
 _PAGE = {"page": "1"}
+_WITH_SERIES = {"includeSeries": "true", "includeEpisode": "true"}
 REQUESTS: Final = RequestList(
     kind=KIND,
     rules=(
@@ -81,33 +97,31 @@ REQUESTS: Final = RequestList(
             "GET",
             "/api/v3/queue",
             fixed_query={**_PAGE, "includeSeries": "true", "includeEpisode": "true"},
-            free_query=frozenset({"pageSize"}),
+            free_query=frozenset({"pageSize", "includeUnknownSeriesItems"}),
         ),
         RequestRule(
             "history",
             "GET",
             "/api/v3/history",
             fixed_query={
-                **_PAGE,
                 "includeSeries": "true",
                 "includeEpisode": "true",
                 "sortKey": "date",
                 "sortDirection": "descending",
             },
-            free_query=frozenset({"pageSize", "eventType"}),
+            free_query=frozenset({"page", "pageSize", "eventType", "seriesIds"}),
         ),
         RequestRule(
             "missing",
             "GET",
             "/api/v3/wanted/missing",
             fixed_query={
-                **_PAGE,
                 "includeSeries": "true",
                 "monitored": "true",
                 "sortKey": "episodes.airDateUtc",
                 "sortDirection": "descending",
             },
-            free_query=frozenset({"pageSize"}),
+            free_query=frozenset({"page", "pageSize"}),
         ),
         RequestRule(
             "calendar",
@@ -116,6 +130,8 @@ REQUESTS: Final = RequestList(
             fixed_query={"includeSeries": "true", "unmonitored": "false"},
             free_query=frozenset({"start", "end"}),
         ),
+        RequestRule("diskspace", "GET", "/api/v3/diskspace"),
+        RequestRule("rootfolder", "GET", "/api/v3/rootfolder"),
         RequestRule("library", "GET", "/api/v3/series"),
         RequestRule("series", "GET", "/api/v3/series/{id:int}"),
     ),
@@ -166,6 +182,7 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
 
 class QueueItem(ToolItem):
     release: str | None
+    unknown: bool
     item: EpisodeRef
     status: str | None
     tracked_status: str | None
@@ -184,24 +201,46 @@ class QueueItem(ToolItem):
 class Queue(Paged):
     items_field = "items"
 
+    known_total: int | None
+    unknown_total: int | None
     items: list[QueueItem]
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} queued"]
+        head = f"{KIND} {self.instance}: {self.returned} of {self.total} queued"
+        if self.unknown_total is None:
+            head += f" (not counted: more than {QUEUE_ROWS} rows are queued)"
+        elif self.unknown_total:
+            head += (
+                f" ({self.known_total} known to Sonarr, {self.unknown_total} not recognized by it)"
+            )
+        lines = [head]
         for q in self.items:
             state = q.tracked_state or q.status or "?"
-            lines.append(f"{state}: {_ref_text(q.item)}")
+            what = (
+                f"not recognized by Sonarr: {q.release or '(no title)'}"
+                if q.unknown
+                else _ref_text(q.item)
+            )
+            lines.append(f"{state}: {what}")
         return "\n".join(lines)
+
+
+def _unknown(item: Mapping[str, Any]) -> bool:
+    """A download the app tracks but has matched to nothing in its library: no series id, and
+    no series (``QueueResourceMapper``: ``seriesId`` is the matched series's id, or null)."""
+    return item.get("seriesId") is None and not isinstance(item.get("series"), dict)
 
 
 async def queue(context: ToolContext, arguments: PagedInput) -> Queue:
     instance = choose_instance(context, KIND, arguments.instance)
-    data = await read(context, instance, "queue", query={"pageSize": arguments.limit})
-    items, total = records(data, KIND, instance)
+    # One request for up to QUEUE_ROWS rows, so that every count below is of the rows read.
+    query: dict[str, str | int] = {"pageSize": QUEUE_ROWS, "includeUnknownSeriesItems": "true"}
+    items, total = records(await read(context, instance, "queue", query=query), KIND, instance)
     declare(ValueKind.TRACKER_NAME, (item.get("indexer") for item in items))
     projected = [
         QueueItem(
             release=text(KIND, "queue.title", item.get("title")),
+            unknown=_unknown(item),
             item=_episode(item),
             status=word(item.get("status")),
             tracked_status=word(item.get("trackedDownloadStatus")),
@@ -218,11 +257,15 @@ async def queue(context: ToolContext, arguments: PagedInput) -> Queue:
         )
         for item in items[: arguments.limit]
     ]
+    counted = total <= len(items)
+    unknown_total = sum(1 for item in items if _unknown(item)) if counted else None
     return Queue(
         instance=instance,
         total=total,
         returned=len(projected),
         truncated=total > len(projected),
+        known_total=total - unknown_total if unknown_total is not None else None,
+        unknown_total=unknown_total,
         items=projected,
     )
 
@@ -245,8 +288,11 @@ class HistoryEvent(StrEnum):
 _EVENT_IDS: Final = {event: n for n, event in enumerate(HistoryEvent, start=1)}
 
 
-class HistoryInput(PagedInput):
+class HistoryInput(SinceInput):
     event: HistoryEvent | None = Field(default=None, description="Only events of this type")
+    series_id: SeriesId | None = Field(
+        default=None, description="Only events of this series, by Sonarr's series id"
+    )
 
 
 class HistoryItem(ToolItem):
@@ -260,20 +306,59 @@ class HistoryItem(ToolItem):
 class History(Paged):
     items_field = "items"
 
+    total: int | None  # type: ignore[assignment]  # None: more rows may follow, none counted
     items: list[HistoryItem]
+    offset: int = Field(default=0, exclude_if=lambda value: value == 0)
+    order_unproven: bool = Field(default=False, exclude_if=lambda value: not value)
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} history events"]
+        if self.total is None and self.returned == 0 and self.offset > 0:
+            return (
+                f"{KIND} {self.instance}: nothing at offset {self.offset} (the list ends before "
+                "it, or no more events are newer than since)"
+            )
+        seen = self.offset + self.returned
+        count = f"more than {seen}" if self.total is None else str(self.total)
+        lines = [
+            f"{KIND} {self.instance}: {self.returned} of {count} history events"
+            f"{shown_range(self.returned, self.offset)}"
+        ]
+        if self.order_unproven:
+            lines.append(
+                "(the app did not say how it sorts and the dates do not show the order, so the "
+                "list is read as newest first without proof)"
+            )
         lines.extend(f"{h.date} {h.event}: {_ref_text(h.item)}" for h in self.items)
         return "\n".join(lines)
 
 
 async def history(context: ToolContext, arguments: HistoryInput) -> History:
     instance = choose_instance(context, KIND, arguments.instance)
-    query: dict[str, int] = {"pageSize": arguments.limit}
+    extra: dict[str, int] = {}
     if arguments.event is not None:
-        query["eventType"] = _EVENT_IDS[arguments.event]
-    items, total = records(await read(context, instance, "history", query=query), KIND, instance)
+        extra["eventType"] = _EVENT_IDS[arguments.event]
+    if arguments.series_id is not None:
+        extra["seriesIds"] = arguments.series_id
+
+    unproven: list[bool] = []
+
+    async def fetch(page: int, size: int) -> tuple[list[dict[str, Any]], int]:
+        query: dict[str, int] = {"page": page, "pageSize": size, **extra}
+        answer = await read(context, instance, "history", query=query)
+        return records_sorted(
+            answer, KIND, instance, key="date", direction="descending", unproven=unproven
+        )
+
+    wanted = arguments.series_id
+    items, total = await history_window(
+        fetch,
+        arguments.offset,
+        arguments.limit,
+        since=moment(arguments.since),
+        holds=None if wanted is None else lambda row: row.get("seriesId") == wanted,
+        cannot_filter="Sonarr 4.0 and later can filter its history by series; this one answered "
+        "for other seriess too",
+    )
     projected = [
         HistoryItem(
             date=when(item.get("date")),
@@ -288,12 +373,33 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         instance=instance,
         total=total,
         returned=len(projected),
-        truncated=total > len(projected),
+        truncated=(total is None and bool(projected))
+        or (total is not None and arguments.offset + len(projected) < total),
+        order_unproven=bool(unproven),
+        offset=arguments.offset,
         items=projected,
     )
 
 
 # --- sonarr_missing -------------------------------------------------------------------------------
+
+
+class MissingInput(OffsetInput):
+    series_id: SeriesId | None = Field(
+        default=None, description="Only episodes of this series, by Sonarr's series id"
+    )
+    title: (
+        Annotated[
+            str,
+            Field(
+                min_length=1,
+                max_length=MAX_STRING_LENGTH,
+                description="Only episodes of series whose title holds this text",
+                json_schema_extra={FREE_TEXT: True},
+            ),
+        ]
+        | None
+    ) = None
 
 
 class MissingItem(ToolItem):
@@ -306,17 +412,43 @@ class Missing(Paged):
     items_field = "items"
 
     items: list[MissingItem]
+    offset: int = Field(default=0, exclude_if=lambda value: value == 0)
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} missing episodes"]
+        lines = [
+            f"{KIND} {self.instance}: {self.returned} of {self.total} missing episodes"
+            f"{shown_range(self.returned, self.offset)}"
+            f"{' (none match, or nothing is missing)' if self.total == 0 else ''}"
+        ]
         lines.extend(f"{m.air_date}: {_ref_text(m.item)}" for m in self.items)
         return "\n".join(lines)
 
 
-async def missing(context: ToolContext, arguments: PagedInput) -> Missing:
+async def missing(context: ToolContext, arguments: MissingInput) -> Missing:
     instance = choose_instance(context, KIND, arguments.instance)
-    data = await read(context, instance, "missing", query={"pageSize": arguments.limit})
-    items, total = records(data, KIND, instance)
+
+    async def fetch(page: int, size: int) -> tuple[list[dict[str, Any]], int]:
+        query: dict[str, int] = {"page": page, "pageSize": size}
+        return records(await read(context, instance, "missing", query=query), KIND, instance)
+
+    if arguments.series_id is None and arguments.title is None:
+        items, total = await read_window(fetch, arguments.offset, arguments.limit)
+    else:
+        wanted = fold(arguments.title or "x")
+        if not wanted.strip():
+            raise BadArguments(
+                "title: give at least one letter, digit or other mark that is not a space"
+            )
+
+        def keep(record: dict[str, Any]) -> bool:
+            if arguments.series_id is not None and record.get("seriesId") != arguments.series_id:
+                return False
+            series = record.get("series")
+            return arguments.title is None or (
+                isinstance(series, dict) and _matches(series, wanted)
+            )
+
+        items, total = await filtered_window(fetch, keep, arguments.offset, arguments.limit)
     projected = [
         MissingItem(
             item=_episode(item),
@@ -329,7 +461,8 @@ async def missing(context: ToolContext, arguments: PagedInput) -> Missing:
         instance=instance,
         total=total,
         returned=len(projected),
-        truncated=total > len(projected),
+        truncated=arguments.offset + len(projected) < total,
+        offset=arguments.offset,
         items=projected,
     )
 
@@ -515,11 +648,28 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
     )
 
 
+UNLISTED: Final = (
+    "Sonarr lists fixed drives only, so a network share is not in its list and has no size here; "
+    "another arr's storage tool (Radarr's) may have it."
+)
+
+
+# --- sonarr_storage --------------------------------------------------------------------------
+
+
+async def storage(context: ToolContext, arguments: InstanceInput) -> Storage:
+    return await read_storage(context, KIND, arguments, unlisted=UNLISTED)
+
+
 TOOLS: Final = (
     ToolSpec(
         name="sonarr_status",
         title="Sonarr status",
-        description="Sonarr's version and the results of its last health checks.",
+        description=(
+            "Sonarr's version and the warnings and errors it reports about itself (an update "
+            "available, an indexer failing, a missing folder): where to look when asked why "
+            "the app is red or whether it is healthy."
+        ),
         service=KIND,
         input_model=InstanceInput,
         output_model=Status,
@@ -527,11 +677,36 @@ TOOLS: Final = (
         requests=("status", "health"),
     ),
     ToolSpec(
+        name="sonarr_storage",
+        title="Sonarr storage",
+        description=(
+            "How full is the disk, is there room, why is storage red? Percent used, used, "
+            "free and size of each disk Sonarr sees, and its root folders, led by the free "
+            "space of each root folder, lowest first (a folder that is 'not accessible, or no "
+            "answer in time' may only have been slow). Mounts of one file system are one disk. The "
+            "figures are what Sonarr sees for the disk its series folders are on, and say "
+            "nothing of snapshots or a recycle bin on the storage behind it. Sonarr lists "
+            "fixed drives only: a network share is not among its disks, and then only the "
+            "free space of its root folder is known (Radarr's storage tool may have the "
+            "share's size). Another app on the same disk shows the same figures: do not add "
+            "them up."
+        ),
+        service=KIND,
+        input_model=InstanceInput,
+        output_model=Storage,
+        run=storage,
+        requests=("diskspace", "rootfolder"),
+    ),
+    ToolSpec(
         name="sonarr_queue",
         title="Sonarr queue",
         description=(
-            "Downloads Sonarr is tracking for series in its library: release, episode, state, "
-            "progress and errors, as Sonarr last saw them."
+            "Downloads Sonarr is tracking: release, episode, state, progress and errors, as "
+            "Sonarr last saw them. Downloads it does not recognize (added to the client by hand, "
+            "or a release it could not match to a series) are listed too, with `unknown` true "
+            "and Sonarr's messages. `known_total` and `unknown_total` say how many rows "
+            "are which (null when more than 500 are queued). A row is one episode: a "
+            "season pack gives a row for each episode."
         ),
         service=KIND,
         input_model=PagedInput,
@@ -542,7 +717,12 @@ TOOLS: Final = (
     ToolSpec(
         name="sonarr_history",
         title="Sonarr history",
-        description="Sonarr's history, newest first: grabs, imports, failures, deletions.",
+        description=(
+            "Sonarr's history, newest first: grabs, imports, failures, deletions. `since` (an "
+            "ISO date or time) and `series_id` narrow it, and `offset` reads the next page. "
+            "With `since`, `total` is null while the page ends before any older row, "
+            "since more may follow."
+        ),
         service=KIND,
         input_model=HistoryInput,
         output_model=History,
@@ -552,9 +732,12 @@ TOOLS: Final = (
     ToolSpec(
         name="sonarr_missing",
         title="Sonarr missing episodes",
-        description="Monitored episodes that have aired without a file, newest first.",
+        description=(
+            "Monitored episodes that have aired without a file, newest first. `offset` reads the "
+            "next page; `series_id` or `title` (part of a series title) keeps one series' episodes."
+        ),
         service=KIND,
-        input_model=PagedInput,
+        input_model=MissingInput,
         output_model=Missing,
         run=missing,
         requests=("missing",),
@@ -599,6 +782,9 @@ SONARR: Final = ServiceKind(
     request_list=REQUESTS,
     probe=probe,
     probe_requests=("status",),
+    warnings=read_warnings,
+    warning_requests=("health",),
+    warnings_tool="sonarr_status",
     headers=headers,
     tools=TOOLS,
 )
