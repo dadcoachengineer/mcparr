@@ -1531,6 +1531,73 @@ async def test_the_error_line_is_the_last_that_names_an_error(
     assert output.files[0].error == (fenced("report.error", expected) if expected else None)
 
 
+_AT = "2026-01-01T12:00:00.000Z"
+_BY = f"{_AT} job-new:Node[Node1]:Worker[worker-1]:"
+# The end of a report from Tdarr 3.11 whose transcode a plugin failed (#439).
+PLUGIN_FAILED = "\n".join(
+    [
+        f"{_BY}Error Error: New file size not within limits. lowerBound is 40%",
+        f"{_AT}     at Object.plugin (/app/plugins/size_check.js:66:11)",
+        f"{_AT} {_BY}Worker config: {{",
+        f'{_AT}   "infoLog": "File is already hevc. \\n",',
+        f'{_AT}   "error": true',
+        f"{_AT} }}",
+        f"{_AT} Pre-processing - size_check\u2612Plugin error! Error: "
+        "New file size not within limits. New file has size 0.304 MB. lowerBound is 40%",
+        f"{_AT}     at Object.plugin (/app/plugins/size_check.js:66:11)",
+        f"{_AT} ",
+        f"{_BY}Worker config [-error-]:",
+        f"{_BY}[Step W10] Worker processing end",
+        f"{_BY}Successfully updated server with verdict: transcodeError",
+    ]
+)
+
+
+async def test_the_error_of_a_job_that_a_plugin_failed_says_why() -> None:
+    answers_ = failed_answers(**{report_path("job-new"): report("job-new", text=PLUGIN_FAILED)})
+    output, _ = await call(TDARR, "tdarr_failed", answers_, {"check": "transcode", "limit": 1})
+    assert isinstance(output, td.Failed)
+    error = output.files[0].error or ""
+    assert "Plugin error! Error: New file size not within limits." in error
+    assert "lowerBound is 40%" in error
+    jobs, _ = await call(TDARR, "tdarr_job", answers_, {"footprint_id": "fp-show-2", "jobs": 1})
+    assert isinstance(jobs, td.Jobs)
+    assert jobs.jobs[0].error == error
+
+
+@pytest.mark.parametrize(
+    ("line", "says"),
+    [
+        (f"{_BY}Worker config [-error-]:", False),
+        (f"{_BY}Worker config [-ERROR-]  ", False),
+        ('"error": true', False),
+        (f'{_AT}   "error": false,', False),
+        (f"{_BY}Worker config [-error-]: no such encoder", True),
+        ('"error": "no such encoder"', True),
+        ('{"error": true, "message": "no such encoder"}', True),
+        ("Conversion failed!", True),
+        ("[-error-]: x", True),
+    ],
+)
+async def test_a_line_that_says_only_that_there_was_an_error_is_not_the_error(
+    line: str, says: bool
+) -> None:
+    text = f"the first error is here\n{line}\ndone"
+    answers_ = failed_answers(**{report_path("job-new"): report("job-new", text=text)})
+    output, _ = await call(TDARR, "tdarr_failed", answers_, {"check": "transcode", "limit": 1})
+    assert isinstance(output, td.Failed)
+    assert ("the first error" not in (output.files[0].error or "")) is says
+
+
+async def test_a_heading_with_a_hidden_name_before_it_is_not_the_error_either() -> None:
+    text = "the first error is here\n/My fake/key-0000/x [-error-]:"
+    answers_ = failed_answers(**{report_path("job-new"): report("job-new", text=text)})
+    with holding(HeldSecrets(["fake/key-0000"])):
+        output, _ = await call(TDARR, "tdarr_failed", answers_, {"check": "transcode", "limit": 1})
+    assert isinstance(output, td.Failed)
+    assert output.files[0].error == fenced("report.error", "the first error is here")
+
+
 async def test_only_the_end_of_a_long_report_is_searched(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(td, "MAX_SCANNED_LINES", 2)
     text = "the error is here\nfine\nfine"
