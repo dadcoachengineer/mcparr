@@ -4,6 +4,7 @@ key, password or path out of a job's name or a message (R4)."""
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Mapping
 from typing import Any
 
@@ -29,6 +30,7 @@ from mcparr.kinds import sabnzbd as sab
 from mcparr.kinds.sabnzbd import REQUESTS, SABNZBD, probe, split_name
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed, build_request
+from mcparr.safety import masker
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -1621,3 +1623,53 @@ async def test_a_one_word_host_shows_in_the_history_even_with_a_host_and_port_ke
     fake = FakeSab(history=[item], servers=_servers_keyed("newsbox:563"))
     output, _ = await run("sabnzbd_history", fake)
     assert "newsbox" in (output.items[0].error or "")
+
+
+# --- a history of failed jobs costs time in proportion to its length (#519) --------------------
+
+
+def _history_of_failed_jobs(count: int) -> list[dict[str, Any]]:
+    from sabnzbd_fixtures import failed
+
+    return [failed(n) for n in range(1, count + 1)]
+
+
+async def test_the_maskers_built_for_a_page_do_not_grow_with_its_jobs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    built = [0]
+    real = masker.Masker.__init__
+
+    def counting(self: masker.Masker, *args: Any, **kwargs: Any) -> None:
+        built[0] += 1
+        real(self, *args, **kwargs)
+
+    monkeypatch.setattr(masker.Masker, "__init__", counting)
+    counts = []
+    for jobs in (50, 500):
+        built[0] = 0
+        output, _ = await run(
+            "sabnzbd_history",
+            FakeSab(history=_history_of_failed_jobs(jobs)),
+            {"limit": jobs},
+        )
+        assert output.returned == jobs
+        counts.append(built[0])
+    # A masker is built for the page's values and one for the held ones, not one for each job's
+    # link: 500 jobs build no more than 50 do.
+    assert counts[1] <= counts[0] < 20
+
+
+@pytest.mark.timing
+async def test_the_time_for_500_failed_jobs_is_in_proportion_to_that_for_50() -> None:
+    async def cost(jobs: int) -> float:
+        fake = FakeSab(history=_history_of_failed_jobs(jobs))
+        start = time.perf_counter()
+        await run("sabnzbd_history", fake, {"limit": jobs})
+        return time.perf_counter() - start
+
+    await cost(50)
+    small = min([await cost(50) for _ in range(3)])
+    large = min([await cost(500) for _ in range(3)])
+    # Ten times the jobs, and the time is far from a hundred times (a linear cost is 10).
+    assert large < small * 30
