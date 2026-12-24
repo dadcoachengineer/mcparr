@@ -5,6 +5,11 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A Tracearr API key is hidden by its prefix.** A key that starts `trr_pub_` and has 20 or more
+  letters, digits, `_` or `-` after it is hidden, as is the front of one a cut text ends in. Of
+  20,000 made-up keys of 43 characters, 233 showed in part before and none now. Only that prefix
+  is read this way: other apps' keys are hidden only by the shapes above.
+
 - **A tracker's passkey in the path of a download link is hidden**
   ([#444](https://github.com/dadcoachengineer/mcparr/issues/444)). In autobrr's errors, the path of
   every link is now `[REDACTED]`, so a key in it can't show. The link's host was hidden already.

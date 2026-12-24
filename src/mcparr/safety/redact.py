@@ -707,6 +707,18 @@ def _is_ipv6(candidate: str) -> bool:
     return True
 
 
+# A Tracearr API key: ``trr_pub_`` and 43 characters of letters, digits, ``_`` and ``-``. Found by
+# that prefix, with 20 or more characters after it, and what follows as far as the run goes; or
+# with any number where the text was cut (#444).
+_TRR_KEY: Final = re.compile(
+    r"(?<![A-Za-z0-9])trr_pub_(?:[A-Za-z0-9_-]{20,}|[A-Za-z0-9_-]*(?=" + re.escape(TRUNCATED) + "))"
+)
+
+
+def _prefixed_keys(text: str) -> str:
+    return _TRR_KEY.sub(REDACTED, text) if "trr_pub_" in text else text
+
+
 def _download_links(text: str) -> str:
     """A key in the path of a download, RSS or torrent link, hidden (#444)."""
     return hide_download_links(text, REDACTED, TRUNCATED)
@@ -2219,6 +2231,7 @@ def _redact_marked(text: str, *, keep_marks: bool) -> str:
     text = _AFTER_EMAIL.sub("", text)
     text = _IPV6.sub(_ipv6, text)
     text = _IPV4.sub(_ipv4, text)
+    text = _prefixed_keys(text)
     text = _LONG_HEX.sub(REDACTED, text)
     text = _token_pass_marked(text)
     text = _download_links(text)
@@ -2286,6 +2299,7 @@ _TAIL: Final[tuple[_Pass, ...]] = (
     _sub(_USERINFO_HELD_HOST, _userinfo_held_host),
     _sub(_IPV6, _ipv6),
     _sub(_IPV4, _ipv4),
+    _prefixed_keys,
     _sub(_LONG_HEX, REDACTED),
     _token_pass,
     _download_links,

@@ -190,7 +190,8 @@ Each must be proven by a test.
   log holds Audible decryption keys and the account name, only records of known kinds). All free text
   (log lines, error bodies) then passes a value-shape redactor as a backstop: query parameters such as `apikey`, `token`
   and `passkey`, announce URLs, `X-Plex-Token`, `Authorization` and `Cookie` values, long hex and base64
-  runs, email addresses, and IPv4 and IPv6 addresses. A passkey in the path of a download, RSS or
+  runs, email addresses, and IPv4 and IPv6 addresses, and a Tracearr API key by its `trr_pub_`
+  prefix. A passkey in the path of a download, RSS or
   torrent link is hidden by its length and what it reads like, and in autobrr's errors every link's
   path is; keys that this does not recognize are listed in `docs/web-interface.md` ("A passkey in
   a download link"). So "no passkey" holds for a key MCParr holds, one in an announce URL and one
