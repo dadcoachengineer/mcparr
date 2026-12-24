@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from mcparr.kinds import openaudible, plex
+from mcparr.kinds import openaudible, plex, tautulli
 from mcparr.kinds.common import plain_word, word
 from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.safety.shown import fixed
@@ -83,6 +83,23 @@ def test_what_an_item_is_does_not_change_where_a_held_value_is_the_same_word(hel
         item = plex._item(meta)
     assert item.type == "[REDACTED]"
     assert (item.show, item.season, item.episode) == (plain.show, plain.season, plain.episode)
+
+
+@pytest.mark.parametrize("held", ["episode", "track"])
+def test_what_tautulli_plays_does_not_change_where_a_held_value_is_the_same_word(held: str) -> None:
+    item = {
+        "media_type": held,
+        "title": "Pilot",
+        "grandparent_title": "Example Show",
+        "parent_media_index": 1,
+        "media_index": 2,
+    }
+    with holding(HeldSecrets([held])):
+        session, play = tautulli._session(item), tautulli._play(item)
+    assert (session.media_type, play.media_type) == ("[REDACTED]", "[REDACTED]")
+    assert session.show is not None
+    assert "Example Show" in session.show
+    assert (play.season, play.episode) == (1, 2)
 
 
 def test_a_state_that_is_a_held_value_is_hidden_and_not_left_out() -> None:

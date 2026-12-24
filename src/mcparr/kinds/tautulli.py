@@ -54,6 +54,7 @@ from mcparr.kinds.common import (
     get_json,
     marked,
     number,
+    plain_word,
     read,
     text,
     whole,
@@ -159,7 +160,8 @@ def _profile(value: object) -> str | None:
 
 
 def _media_type(value: object) -> str | None:
-    return word(value, max_length=20)
+    """As Tautulli wrote it, to compare: what is shown is ``word()`` of it."""
+    return plain_word(value, max_length=20)
 
 
 # --- tautulli_activity ---------------------------------------------------------------------------
@@ -232,7 +234,7 @@ def _session(item: Mapping[str, Any]) -> Session:
         user=text(KIND, "session.user", item.get("friendly_name"), max_length=100),
         title=text(KIND, "session.title", item.get("title")),
         show=text(KIND, "session.show", show),
-        media_type=media_type,
+        media_type=word(media_type, max_length=20),
         state=word(item.get("state"), max_length=20),
         # A live stream has no place in a file: its progress says nothing.
         progress_percent=None if live else _fraction(item.get("progress_percent")),
@@ -343,7 +345,7 @@ def _play(item: Mapping[str, Any]) -> Play:
         paused_seconds=_int(item.get("paused_counter")),
         user=text(KIND, "play.user", item.get("friendly_name"), max_length=100),
         title=text(KIND, "play.title", item.get("full_title")),
-        media_type=media_type,
+        media_type=word(media_type, max_length=20),
         year=_int(item.get("year")),
         season=_int(item.get("parent_media_index")) if numbered else None,
         episode=_int(item.get("media_index")) if numbered else None,
