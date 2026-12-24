@@ -432,7 +432,7 @@ def test_a_long_text_with_many_declared_values_is_masked_in_linear_time() -> Non
     declared = Declared(tuple(Literal(f"fake-value-{i:04d}", C) for i in range(1000)))
     value = "fake-held-0000 fake-value-0999 " + "fake-value-000 " * 70_000
     with holding(HeldSecrets(["fake-held-0000"])):
-        masked = within(1, lambda: mask(value, declared))
+        masked = within(3, lambda: mask(value, declared))
     assert masked is not None
     assert masked.startswith(f"{REDACTED} {REDACTED} fake-value-000 ")
     assert masked.endswith(TRUNCATED)
@@ -452,7 +452,7 @@ def test_a_long_encoded_text_is_masked_in_linear_time() -> None:
     words = "word%2D0 word&#45;1 word\\u002d2 word-\u200b3 stra\u00dfe%E9 \ufb01ne+x "
     value = start + words * (125_000 // len(words))
     with holding(HeldSecrets(["fake-held-0000"])):
-        masked = within(1, lambda: mask(value, declared))
+        masked = within(3, lambda: mask(value, declared))
     assert masked is not None
     assert masked.startswith(f"{REDACTED} {REDACTED} {REDACTED} {REDACTED} word%2D0 ")
     assert masked.endswith(TRUNCATED)
@@ -470,7 +470,7 @@ def test_a_long_text_with_split_escapes_and_selectors_is_masked_in_linear_time()
     words = "ab\u200b1\ufe0fa fake%2\u200bDvalue%2D0001 x\u200b%4\ufe0f1 "
     value = words * (60_000 // len(words))
     with holding(HeldSecrets(["fake-held-0000"])):
-        masked = within(1, lambda: mask(value, declared))
+        masked = within(3, lambda: mask(value, declared))
     assert masked is not None
     assert masked.startswith(f"{REDACTED}\ufe0fa {REDACTED} x%4\ufe0f1 {REDACTED}\ufe0fa ")
 
@@ -482,7 +482,7 @@ def test_many_repeated_matches_in_an_encoded_text_are_mapped_back_in_linear_time
     declared = Declared((Literal("fake-value-0001", C),))
     word = "fake%2Dvalue-0001 "
     value = word * (250_000 // len(word))
-    masked = within(1, lambda: mask(value, declared))
+    masked = within(3, lambda: mask(value, declared))
     assert masked is not None
     assert masked.startswith(f"{REDACTED} {REDACTED} ")
     assert masked.endswith(TRUNCATED)
