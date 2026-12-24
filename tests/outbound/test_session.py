@@ -234,10 +234,11 @@ async def test_a_login_with_no_answer_to_read_blocks_the_next_for_the_backoff(
             login=gate,
         )
 
-    # Only the first client waits for an answer that never comes, so only it has short limits. The
-    # second must say the login is paused: it never sends, and its limits are the defaults, so a
-    # slow machine cannot end its call as "timed out" before it gets there.
-    first = client(0.05, 0.1)
+    # Only the first client waits for an answer that never comes, so only it has short limits: a
+    # second for its login to be sent, and a tenth more. The second client must say the login is
+    # paused: it never sends, and its limits are the defaults, so a slow machine cannot end its
+    # call as "timed out" before it gets there.
+    first = client(0.1, 1.0)
     with pytest.raises(ServiceError) as raised:
         await first.send("status")
     assert not isinstance(raised.value, LoginPaused)

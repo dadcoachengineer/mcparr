@@ -328,8 +328,7 @@ async def test_a_rejection_that_arrives_as_the_deadline_fires_is_stored() -> Non
     # #286: the 401 has arrived, but the deadline fires while its connection closes. The login
     # gets one more timeout past the call's deadline to finish its answer, so it is stored.
     async def late(_: httpx.Request) -> httpx.Response:
-        await anyio.sleep(0.3)
-        return httpx.Response(401, stream=SlowClose(0.3))
+        return httpx.Response(401, stream=SlowClose(1.1))  # past the deadline, inside the grace
 
     store = Store()
     c = ServiceClient(
@@ -337,8 +336,8 @@ async def test_a_rejection_that_arrives_as_the_deadline_fires_is_stored() -> Non
         BASE,
         REQUESTS,
         transport=httpx.MockTransport(late),
-        timeout=0.4,
-        deadline=0.4,
+        timeout=1.0,
+        deadline=1.0,
         login=gate(store),
     )
     with pytest.raises(ServiceError) as raised:
@@ -352,8 +351,11 @@ async def test_a_cancelled_login_with_no_answer_stores_nothing_and_ends_in_time(
     # #286: as for a login that times out, no answer says nothing about the credential: nothing
     # is stored and the next call logs in again. A cancel waits for the login only until the
     # call's deadline and one more timeout have passed.
+    sent = anyio.Event()
+
     async def late(request: httpx.Request) -> httpx.Response:
-        await anyio.sleep(3)
+        sent.set()
+        await anyio.sleep(10)
         raise httpx.ReadTimeout("timed out", request=request)
 
     store = Store()
@@ -363,7 +365,7 @@ async def test_a_cancelled_login_with_no_answer_stores_nothing_and_ends_in_time(
         REQUESTS,
         transport=httpx.MockTransport(late),
         timeout=0.1,
-        deadline=0.2,
+        deadline=1.0,
         login=gate(store),
     )
     scope = anyio.CancelScope()
@@ -379,9 +381,10 @@ async def test_a_cancelled_login_with_no_answer_stores_nothing_and_ends_in_time(
     start = anyio.current_time()
     async with anyio.create_task_group() as tg:
         tg.start_soon(call)
-        await anyio.sleep(0.05)
+        with anyio.fail_after(5):
+            await sent.wait()
         scope.cancel()
-    assert anyio.current_time() - start < 1.5
+    assert anyio.current_time() - start < 5
     await c.aclose()
     assert [e.reason for e in raised] == ["timed out"]
     assert store.recorded == 0

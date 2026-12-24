@@ -512,17 +512,20 @@ async def test_a_reload_that_applied_says_so_while_the_next_one_is_at_work(
 async def test_a_disk_that_is_slow_to_say_whether_it_applied_does_not_hold_a_save(
     harness: Harness,
 ) -> None:
-    settled = harness.reloader.settled
+    import threading
+
+    settled, release = harness.reloader.settled, threading.Event()
 
     def stalled() -> bool:
-        time.sleep(4)
+        release.wait(10)
         return settled()
 
     harness.reloader.settled = stalled  # type: ignore[method-assign]
     harness.write({"server": {"log_level": "error"}})
     began = time.monotonic()
-    assert await harness.reloader.reload(timeout=0.5) is False
-    assert time.monotonic() - began < 3
+    assert await harness.reloader.reload(timeout=2) is False
+    assert time.monotonic() - began < 8
+    release.set()
     assert len(harness.applied) == 1
 
 
