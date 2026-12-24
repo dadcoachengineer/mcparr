@@ -326,27 +326,29 @@ it as it is.
 other text, a run of 16 or more letters and digits in the path, query or fragment of a link is
 hidden when a part of its path has `download`, `torrent` or `rss` in its name (`rssdownload.php`,
 `getrss.php`), or is `dl` or `d`, unless the run is digits alone or reads as words, as a release's
-name or a file's name does. The link may have no scheme, may sit in the query of another, and may be
-percent-encoded (any number of times) or JSON-escaped, also in JSON in JSON, and nested in other
-links: a cut is safe at 1 to 5 levels of nesting, each encoded 0 to 4 times, and past 6 levels the
-query is read as key runs only. Some keys are not recognized: one of fewer than 16 characters; one
-written in pieces joined by dots (a part with dots is a name, as a release's is); one that a `-`,
-`_`, `&` or `%` splits into pieces under 16 (`fake-api-key-0000` reads as a slug); one that reads as
-words (share still shown, in percent, at 16, 20, 24, 32 and 40 characters, of 5,000 made-up keys
-each: small letters alone 3.68, 1.44, 0.66, 0.16, 0; small letters and digits 1.10, 0.36, 0.14, 0,
-0; hex 0.58, 0.06, 0.02, 0, 0; mixed letters and digits 0.02, 0, 0, 0, 0; mixed letters alone 0.38,
-0.10, 0.02, 0.02, 0; capitals and digits, Base32 and capitals alone 0 at every length); one made of
-short capitalized chunks, which cannot be told from a title (more than half show); one in a path
-with none of those words, in a link's host, or in a link inside a link's path; one in a link broken
-over two lines; and the front of a key in a line that another program cut. A title written as words,
-each with one capital and two small letters or more and at most 15 letters, is read as a name (5 of
-20,000 random mixed-letter keys read as one). A run of 16 or more capitals is never read as a word.
-A lower-case word with few vowels may be hidden. Of 3,997 names of 3 to 5 random dictionary words,
-14 (0.35%) were hidden, and a lower-case word of 4 or more consonants in a row does not read as a
-word. A last part ending in `.torrent` or `.nzb` names a download whatever comes before it. 540
-realistic lines (names of films, series, books and music below `/downloads/`, `/data/torrents/`,
-`/media/`, `/rss/`, release assets and docs links) did not change. Measured times: 3,000 nested
-links 0.06 s, a text of 20,000 links 0.09 s.
+name or a file's name does. The link may have no scheme, and its host may be an address or a name
+that another rule hid first (a marker is read as a host, with its port, in brackets or numbered, and
+so is a held host with no dot), may sit in the query of another, and may be percent-encoded (any
+number of times) or JSON-escaped, also in JSON in JSON, and nested in other links: a cut is safe at
+1 to 5 levels of nesting, each encoded 0 to 4 times, and past 6 levels the query is read as key runs
+only. Some keys are not recognized: one of fewer than 16 characters; one written in pieces joined by
+dots (a part with dots is a name, as a release's is); one that a `-`, `_`, `&` or `%` splits into
+pieces under 16 (`fake-api-key-0000` reads as a slug); one that reads as words (share still shown,
+in percent, at 16, 20, 24, 32 and 40 characters, of 5,000 made-up keys each: small letters alone
+3.68, 1.44, 0.66, 0.16, 0; small letters and digits 1.10, 0.36, 0.14, 0, 0; hex 0.58, 0.06, 0.02, 0,
+0; mixed letters and digits 0.02, 0, 0, 0, 0; mixed letters alone 0.38, 0.10, 0.02, 0.02, 0;
+capitals and digits, Base32 and capitals alone 0 at every length); one made of short capitalized
+chunks, which cannot be told from a title (more than half show); one in a path with none of those
+words, in a link's host, or in a link inside a link's path; one in a link broken over two lines; and
+the front of a key in a line that another program cut. A title written as words, each with one
+capital and two small letters or more and at most 15 letters, is read as a name (5 of 20,000 random
+mixed-letter keys read as one). A run of 16 or more capitals is never read as a word. A lower-case
+word with few vowels may be hidden. Of 3,997 names of 3 to 5 random dictionary words, 14 (0.35%)
+were hidden, and a lower-case word of 4 or more consonants in a row does not read as a word. A last
+part ending in `.torrent` or `.nzb` names a download whatever comes before it. 540 realistic lines
+(names of films, series, books and music below `/downloads/`, `/data/torrents/`, `/media/`, `/rss/`,
+release assets and docs links) did not change. Measured times: 3,000 nested links 0.06 s, a text of
+20,000 links 0.09 s.
 
 **A release's name in autobrr's errors.** An error of a failed push repeats the release's name, and
 `autobrr_releases` returns that name in its `name` field. The name is shown in the error as the
