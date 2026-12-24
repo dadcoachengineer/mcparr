@@ -29,6 +29,21 @@ heading to the next, as the notes of that version's GitHub Release.
   problem or stopped reporting, and Uptime Kuma's metrics can't tell which. The tool's description
   says so, and so does the answer once when a push monitor is down, with a pointer to the apps' own
   tools, which hold the cause. A group is down because a monitor in it is.
+- **Activity says why a call failed (#421):** a failed call is recorded with one word beside its
+  outcome, from a fixed list of MCParr's own (`unreachable`, `timed out`, `refused`, `not found`,
+  `unknown instance`, `not confirmed`, `bad arguments`, `too large`, `switched off`,
+  `unexpected answer`, `app error`, `unreadable`, `internal`), chosen from the kind of failure and
+  never from an app's text. It is on the Activity page and its filters, in `GET /api/v1/activity`
+  (`reason`) and in the log export (`reason`, only for a failed call). A Test from the Instances
+  page logs the same word. Release 0.6.0 adds a column to the activity table when it opens the
+  database, as 0.5.0 did, so 0.5.0 still starts on it, and rows made before have none.
+- **`docker_containers` and `docker_container` show an image's version
+  ([#410](https://github.com/dadcoachengineer/mcparr/issues/410)):** a tag of four numbers, as in
+  `emby/embyserver:4.10.3.0`, read `[REDACTED-IP]`, so the answer no longer said which version runs.
+  The tag, after the last `:` of the image's name, is no longer read as an address. A registry named
+  by its address (`192.0.2.10:5000/app:1.2`) is still hidden, also with a four-number tag behind
+  it, and so are a value MCParr holds and an address in any other field. An address written as a
+  tag (`x:192.0.2.10`) can't be told from a version and is shown.
 
 ## 0.5.0
 

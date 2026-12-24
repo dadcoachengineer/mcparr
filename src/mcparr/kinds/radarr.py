@@ -59,8 +59,8 @@ from mcparr.safety.shown import declare
 from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_STRING_LENGTH,
+    BadArguments,
     ToolContext,
-    ToolError,
     ToolItem,
     ToolOutput,
     ToolSpec,
@@ -470,7 +470,7 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
     else:
         wanted = fold(arguments.title or "")
         if not wanted.strip():
-            raise ToolError(
+            raise BadArguments(
                 "title: give at least one letter, digit or other mark that is not a space"
             )
         # The whole library is read, one entry at a time: only the first matches are kept.

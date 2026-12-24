@@ -36,7 +36,7 @@ from mcparr.kinds.base import ServiceKind
 from mcparr.kinds.common import InstanceInput, choose_instance, text
 from mcparr.kinds.logtext import RUN_TIME, TIME, Record, iso, lines, text_record
 from mcparr.masking_policy import ValueKind
-from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
+from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput, ToolSpec, Unreadable
 
 KIND: Final = "qbitmanage"
 TAIL_BYTES: Final = 2 * 1024 * 1024
@@ -167,7 +167,7 @@ async def last_run(context: ToolContext, arguments: InstanceInput) -> LastRun:
         content, cut = await read_in_thread(read_tail, path, TAIL_BYTES)
     except OSError as error:
         name = type(error).__name__
-        raise ToolError(f"{KIND} instance {instance!r}: its log cannot be read ({name})") from None
+        raise Unreadable(f"{KIND} instance {instance!r}: its log cannot be read ({name})") from None
     finished, run_time, counts, started = parse(content, cut)
     return LastRun(
         instance=instance,

@@ -402,6 +402,7 @@ async def test_test_sends_only_the_status_request_and_records_no_binding(site: S
         "state": "ok",
         "version": "4.0.1.0",
         "detail": None,
+        "reason": None,
         "login_withheld": False,
     }
     assert [(r.method, r.url.path) for r in site.net.requests] == [("GET", "/api/v3/system/status")]
@@ -442,8 +443,21 @@ async def test_a_failed_test_is_logged_with_its_reason(
         async with site.client() as c:
             result = await c.post("/api/v1/instances/test", json={"instance": arr()})
     assert result.json()["detail"] == "request failed (HTTP 401)"
+    # #421: the word Activity records for the same failure, in the answer and the log.
+    assert result.json()["reason"] == "refused"
     logged = [r.getMessage() for r in caplog.records if "tested:" in r.getMessage()]
-    assert logged == ["instance main tested: error (request failed (HTTP 401))"]
+    assert logged == ["instance main tested: error [refused] (request failed (HTTP 401))"]
+
+
+async def test_a_test_answers_with_the_reason_of_a_failure_and_none_for_a_success(
+    site: Site,
+) -> None:
+    async with site.client() as c:
+        worked = (await c.post("/api/v1/instances/test", json={"instance": arr()})).json()
+        site.state.transport = httpx.MockTransport(lambda request: httpx.Response(404))
+        failed = (await c.post("/api/v1/instances/test", json={"instance": arr()})).json()
+    assert (worked["state"], worked["reason"]) == ("ok", None)
+    assert (failed["state"], failed["reason"]) == ("error", "not found")
 
 
 async def test_test_of_a_file_kind_checks_its_paths(site: Site, tmp_path: Path) -> None:
@@ -1114,7 +1128,7 @@ async def test_a_failed_path_test_is_logged_with_the_path_the_page_shows(
     detail = response.json()["detail"]
     assert "/srv/missing" in detail
     logged = [r.getMessage() for r in caplog.records if "tested:" in r.getMessage()]
-    assert logged == [f"instance files tested: error ({detail})"]
+    assert logged == [f"instance files tested: error [not found] ({detail})"]
 
 
 async def test_a_symlinked_config_is_written_through(site: Site, tmp_path: Path) -> None:

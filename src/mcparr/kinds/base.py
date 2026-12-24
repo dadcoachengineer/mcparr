@@ -41,6 +41,8 @@ class Probe:
     # an error. ``note`` is a remark on an instance that is fine.
     problem: str | None = None
     note: str | None = None
+    # The word for ``problem`` from mcparr.reasons.REASONS, set where the kind judges it (#421).
+    reason: str | None = None
 
 
 @dataclass(frozen=True)

@@ -128,7 +128,7 @@ from mcparr.kinds.base import Folder, ServiceKind
 from mcparr.kinds.common import InstanceInput, choose_instance, text, word
 from mcparr.kinds.logtext import lines
 from mcparr.masking_policy import ValueKind
-from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
+from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec, Unreadable
 
 KIND: Final = "recyclarr"
 TAIL_BYTES: Final = 2 * 1024 * 1024
@@ -725,7 +725,7 @@ def _began(matched: re.Match[str]) -> dt.datetime | None:
 def _unreadable(instance: str, error: OSError) -> ToolError:
     """The error names the error's type only: never the path, which is the administrator's."""
     name = type(error).__name__
-    return ToolError(f"{KIND} instance {instance!r}: its logs cannot be read ({name})")
+    return Unreadable(f"{KIND} instance {instance!r}: its logs cannot be read ({name})")
 
 
 def _newest(instance: str, folder: Path, pattern: re.Pattern[str]) -> list[tuple[str, dt.datetime]]:
