@@ -10,6 +10,75 @@ heading to the next, as the notes of that version's GitHub Release.
   read `[REDACTED-USER-1]` in Tracearr but plain `[REDACTED]` in Jellyfin, Emby and any other app
   whose tool declared nothing for the call. Now every app gives it the same number, so two apps can
   be joined by person; a value that is also held as a password stays plain, and stdio is unchanged.
+- **A Home page (#460):** the page after signing in says whether it is working (figures, what
+  needs attention, each app with its version, answer time and state), how to connect an assistant
+  (the address of `/mcp`, the bearer token and the commands to copy), the last day's calls and
+  failures, what the assistant may see, and the version. The bearer token is made there, and
+  General links to it. Making one opens a dialog that takes you to a connected assistant: the token
+  once, a choice of client (Claude Code, Codex, Open WebUI and others) with its setup and the token,
+  recommended instructions for the assistant's prompt, and a line when the first call comes in.
+  Status is part of Home, and its old address opens Home. The token dialog asks before Back, a
+  link, a reload or closing the tab ends it while the token is neither copied nor marked as saved,
+  and says so if another session makes a newer token. The setup texts quote the address for a
+  shell and for TOML, and Codex's has two blocks (the `export` line, the config file). Open WebUI's
+  steps follow its current documentation.
+  Home never says "fine" for what it does not know: an app that has not answered this run is
+  shown as checking (with its old result marked as old), and after the last try as not having
+  answered in time; the Warnings figure says "Checking" until every app and MCParr's own status
+  are in.
+- **Instances shows each app's state (#462):** cards are sorted by name (`radarr2` before
+  `radarr10`), lower, with a neutral icon, the app's proper name, its state in words and its
+  version, and a search box from 12 instances on. Home and Instances read one kept answer
+  (`GET /api/v1/states`, 60 seconds, sent only when someone asks), and a login an app rejected is
+  not sent again. What the apps say about themselves (#467) is in the same answer, read by the
+  function `stack_health` uses, and listed on Home under Needs attention, three for each app and
+  then one line for the rest. The Warnings figure counts what the apps report, errors and warnings apart, and an app that works but reports problems says how many beside Working.
+- **Polish (#463):** every page names an app as the picker does, from one list; running text is
+  limited to 80 characters; times say how long ago with the exact time on hover; empty pages say
+  what to do first; a page with unsaved changes asks before it is left; a name MCParr refuses is
+  explained in words, with the nearest allowed name offered.
+- **`stack_health` no longer calls an answer that isn't the app's `ok`
+  ([#506](https://github.com/dadcoachengineer/mcparr/issues/506)):** Sonarr, Radarr, Prowlarr and
+  Lidarr said `ok` for any JSON, such as a list, and qBittorrent for any text, so a page of another
+  service at the address passed. The status check of every kind now needs a key the app always
+  sends (its version, or the one its tools read), or, for qBittorrent and Maintainerr, a version
+  that starts with a digit. Anything else is `error`, "the answer is not in the expected shape"
+  as the app's own tools say, and asks whether the address is right or a login page or proxy is in
+  front of the app. An entry of the health list that is not one of the app's checks is no warning
+  any more. Before, `{}` also passed for autobrr, Bazarr, Calibre-Web, Docker, Emby, FlareSolverr,
+  Jellyfin, MouseHole, ReadMeABook, SABnzbd, Seerr, Shelfmark and Tdarr.
+- **A name from one answer works in the next tool
+  ([#505](https://github.com/dadcoachengineer/mcparr/issues/505)):** `Tom & Jerry` came back as
+  `Tom &amp; Jerry`, and `stack_find`, `radarr_item` and the other tools found nothing when it was
+  handed to them. For every tool, in each argument that is free text, whole fence marks are now
+  removed and `&amp;`, `&lt;` and `&gt;` undone once, where the arguments are validated. An argument
+  with a fixed set of values is left as it came, one with a pattern only if the pattern takes both
+  forms, and lengths are checked on the result. Activity still shows the argument as the client
+  sent it. Not undone: a text cut to length keeps its `…[truncated]` marker, removed characters and
+  line breaks stay as the fence made them, and a masked word such as `[REDACTED-HOST-1]` stays. If
+  you type `&amp;` and mean those five characters, a search now looks for `&`; type `&amp;amp;`.
+  A fence is read only up to the first `<`, which the fence escapes, so a text of unclosed marks costs
+  time in proportion to its length; a value over 16,384 characters is left as it came. A whole fence is
+  removed even where the argument's pattern refuses its marks, such as a container's name, and the
+  result is then checked as if typed.
+- **A code for each download, the same in every app
+  ([#498](https://github.com/dadcoachengineer/mcparr/issues/498), part 1):** the queue and the
+  history of Sonarr, Radarr and Lidarr, the torrents of qBittorrent, Transmission and Deluge, and
+  the queue and history of SABnzbd and NZBGet have a `download` field: `dl-` and nine letters and
+  digits, made from the download's id (a torrent's hash in either case, SABnzbd's job id, NZBGet's
+  `drone` parameter) with a key derived from the installation's secret. The same download has the
+  same code in every app, so an assistant that sees a stuck episode in `sonarr_queue` finds it in
+  the client by an equal field, and the clients, SABnzbd and NZBGet take `download` as an argument.
+  A torrent's hash is never returned, and a title that holds an id shows the code in its place. An
+  id under 16 characters (an NZBGet job no arr added, which has only its NZB id, or an NzbVortex job
+  with only its number) gets `null` and is not hidden in a title, since a short id could match
+  another download. Without the secret, nobody can check a hash against a code, and another
+  installation gives other codes. The queue and the history also give `series_id` and `episode_id`
+  (Sonarr) and `movie_id` (Radarr). Transmission is asked for one more field, `hashString`. NZBGet
+  reads only the `drone` parameter. A search of a client's list by `download` reads the whole list
+  as a stream, so qBittorrent's `total` is the number of torrents that have the code; SABnzbd's
+  search reads 500 jobs at a time, newest first, ends with the page that holds the job, and refuses
+  one not among the first 10,000. Answers have the new fields and no other change.
 - **`stack_find` follows a title from app to app (#498):** each match gives `tmdb_id`, `tvdb_id` and
   `imdb_id`, null where the app stores none (an Emby item may have none), and a book gives `asin`.
   They come from Sonarr's and Radarr's libraries, Plex's `Guid` list, which its title and album
@@ -192,8 +261,10 @@ heading to the next, as the notes of that version's GitHub Release.
     an option is filled in: Calibre-Web's `ingest_folder` for `calibreweb_ingest`, Docker's
     `log_containers` for `docker_logs`. The state and the app's own warnings do not change, and a
     tool that is switched off is not listed. `setup_gaps` gives the same list from the
-    configuration alone, with no request; no web page shows it yet, and the first line of
-    `stack_health` does not count it.
+    configuration alone, with no request. Home lists each such tool last in "Needs attention", with
+    the label "Setup" and a link to the instance, and the Instances page shows it on the app's card;
+    it is no error and no warning of the app, so the Warnings figure does not count it, the app
+    stays "Working", and the first line of `stack_health` does not count it either.
   - The install and web interface docs say that Claude Desktop took up a newly switched-on tool
     only after a restart.
 - **MCParr stops within Docker's 10 seconds

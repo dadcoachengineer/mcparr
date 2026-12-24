@@ -32,6 +32,7 @@ from typing import Annotated, Any, Final, Self
 
 from pydantic import Field, model_validator
 
+from mcparr import download_code
 from mcparr.kinds.base import ServiceKind
 from mcparr.kinds.common import (
     InstanceInput,
@@ -198,6 +199,7 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
 class QueueItem(ToolItem):
     release: str | None
     unknown: bool
+    download: str | None = Field(description=download_code.DESCRIPTION)
     item: AlbumRef
     status: str | None
     tracked_status: str | None
@@ -256,8 +258,11 @@ async def queue(context: ToolContext, arguments: PagedInput) -> Queue:
     declare(ValueKind.TRACKER_NAME, (item.get("indexer") for item in items))
     projected = [
         QueueItem(
-            release=text(KIND, "queue.title", item.get("title")),
+            release=text(
+                KIND, "queue.title", download_code.hide(item.get("title"), item.get("downloadId"))
+            ),
             unknown=_is_unknown(item),
+            download=download_code.code(item.get("downloadId")),
             item=_album_ref(item, _object(item.get("album"))),
             status=word(item.get("status")),
             tracked_status=word(item.get("trackedDownloadStatus")),
@@ -336,6 +341,7 @@ class HistoryItem(ToolItem):
     date: str | None
     event: str | None
     release: str | None
+    download: str | None = Field(description=download_code.DESCRIPTION)
     item: AlbumRef
     track: str | None
     quality: str | None
@@ -375,7 +381,12 @@ def _history_item(item: Mapping[str, Any]) -> HistoryItem:
     return HistoryItem(
         date=when(item.get("date")),
         event=word(item.get("eventType")),
-        release=text(KIND, "history.source_title", item.get("sourceTitle")),
+        release=text(
+            KIND,
+            "history.source_title",
+            download_code.hide(item.get("sourceTitle"), item.get("downloadId")),
+        ),
+        download=download_code.code(item.get("downloadId")),
         item=_album_ref(item, _object(item.get("album"))),
         track=text(KIND, "track.title", track.get("title")) if track else None,
         quality=quality(item.get("quality")),
@@ -833,7 +844,9 @@ TOOLS: Final = (
             "as Lidarr last saw them. Downloads it does not recognize (added to the client by "
             "hand, or a release it could not match to an artist) are listed too, with `unknown` "
             "true and Lidarr's messages. `known_total` and `unknown_total` say how many rows "
-            "are which (null when more than 500 are queued)."
+            "are which (null when more than 500 are queued). `download` is a code for the "
+            "download: the same code means the same download in every app that lists it, such as "
+            "the torrent in a client's list. The artist and album ids are in `item`."
         ),
         service=KIND,
         input_model=PagedInput,
@@ -849,7 +862,8 @@ TOOLS: Final = (
             "`since` (an ISO date or time) and `artist_id` narrow it, and `offset` reads the "
             "next page (at most 250 events a page). With `since`, `total` is null while the page "
             "ends before any older row, since more may follow. Events of a deleted artist or "
-            "album are not listed, and are not in `total`."
+            "album are not listed, and are not in `total`. Each event has `download` (a code for "
+            "the download, the same in every app that lists it)."
         ),
         service=KIND,
         input_model=HistoryInput,

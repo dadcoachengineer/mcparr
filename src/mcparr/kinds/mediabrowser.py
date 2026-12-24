@@ -53,6 +53,7 @@ from mcparr.kinds.common import (
     Paged,
     PagedInput,
     TitleIds,
+    as_app_dict,
     as_dict,
     as_list,
     choose_instance,
@@ -129,6 +130,10 @@ class Dialect:
     user_path: str | None = None
     # How many days the server keeps its activity log by default; None where that is not known.
     log_days: int | None = None
+    # Whether every read of ``/Items`` sends ``collapseBoxSetItems=false``. Without it, Jellyfin
+    # folds the movies of a collection into one ``BoxSet`` row, for a request with no user (an API
+    # key's) that asks for movies or names no type; an id or a search term already stops that.
+    keep_collection_members: bool = False
     # Fields of an item that the server leaves out of an answer unless ``Fields`` names them
     # (Emby's ``ItemFields`` lists them, and a development Emby 4.10.3 sent no ``ProductionYear``
     # without it); "" where the server sends them all, as Jellyfin does.
@@ -149,7 +154,11 @@ def request_rules(d: Dialect) -> tuple[RequestRule, ...]:
     name (PRD R1); ``/Items`` is sent as five rules, each with its own fixed query, so a tool
     that needs one cannot send another."""
     q = d.param
-    slim = {q("enableImages"): "false", q("enableUserData"): "false"}
+    slim = {
+        q("enableImages"): "false",
+        q("enableUserData"): "false",
+        **({q("collapseBoxSetItems"): "false"} if d.keep_collection_members else {}),
+    }
 
     def named(*base: str) -> dict[str, str]:
         """The ``fields`` query of a read that projects items: its own fields, then the ones this
@@ -397,8 +406,10 @@ class MediaPage(Paged):
 def probe_for(d: Dialect) -> ProbeFunction:
     async def probe(client: ServiceClient) -> Probe:
         """The version from ``/System/Info/Public``, then ``/System/Info``, which needs the key."""
-        public = as_dict(await get_json(client, "public"), d.kind, client.instance)
-        info = as_dict(await get_json(client, "info"), d.kind, client.instance)
+        public = as_app_dict(
+            await get_json(client, "public"), d.kind, client.instance, "Version", "Id"
+        )
+        info = as_app_dict(await get_json(client, "info"), d.kind, client.instance, "Version", "Id")
         pending = flag(info.get("HasPendingRestart"))
         return Probe(
             version=clean_version(public.get("Version")),
@@ -475,18 +486,33 @@ async def libraries(d: Dialect, context: ToolContext, arguments: InstanceInput) 
 
 
 def _checked_types(
-    d: Dialect, items: Sequence[Mapping[str, Any]], allowed: Sequence[str], instance: str
-) -> None:
-    """Refuse an answer holding an item of a type that was not asked for: the server then ignored
+    d: Dialect,
+    items: Sequence[Mapping[str, Any]],
+    allowed: Sequence[str],
+    instance: str,
+    *,
+    folded: bool = False,
+) -> list[Mapping[str, Any]]:
+    """The items, or an error if one is of a type that was not asked for: the server then ignored
     the type filter (Jellyfin ignores a query name it does not know), and what came is not what the
-    question was."""
+    question was.
+
+    With ``folded``, a ``BoxSet`` row that was not asked for is left out and not refused: it is the
+    one thing a server that applied the filter may still put in, standing for movies of a
+    collection (Jellyfin before 10.7 does not know ``collapseBoxSetItems``). Any other type still
+    refuses the answer, and the caller says how many rows were left out."""
     wanted = {t.lower() for t in allowed}
+    kept = []
     for meta in items:
-        if _kind_of(meta.get("Type")) not in wanted:
+        kind = _kind_of(meta.get("Type"))
+        if kind in wanted:
+            kept.append(meta)
+        elif not (folded and kind == "boxset"):
             raise UnexpectedAnswer(
                 f"{d.kind} instance {instance!r}: the answer holds an item of a type that was "
                 "not asked for, so the server did not apply the filter"
             )
+    return kept
 
 
 class RecentInput(PagedInput):
@@ -498,10 +524,16 @@ class Recent(MediaPage):
 
     library_id: str | None
     items: list[Item]
+    note: str | None = Field(
+        description="Set when entries were left out, as '1 entry of another kind left out': a "
+        "collection the server put in place of movies it holds, which are then not listed"
+    )
 
     def text(self) -> str:
         lines = [f"{self._service} {self.instance}: {self.returned} of {self.total} recently added"]
         lines.extend(f"{i.added or '?'}: {_item_text(i)} ({i.type or '?'})" for i in self.items)
+        if self.note:
+            lines.append(self.note)
         return "\n".join(lines)
 
 
@@ -524,16 +556,26 @@ async def recent(d: Dialect, context: ToolContext, arguments: RecentInput) -> Re
     finally:
         await client.aclose()
     rows = _rows(answer, d.kind, instance)
-    _checked_types(d, rows, RECENT_TYPES, instance)
-    items = [_item(d, m) for m in rows[: arguments.limit]]
-    total = _total(answer, len(rows))
+    kept = _checked_types(d, rows, RECENT_TYPES, instance, folded=True)
+    left_out = len(rows) - len(kept)
+    items = [_item(d, m) for m in kept[: arguments.limit]]
+    # The server's total counts the rows left out; of those past this page it says nothing, so
+    # with more pages the total is an upper bound and the note says so.
+    total = max(_total(answer, len(rows)) - left_out, len(items))
+    truncated = total > len(items)
+    note = None
+    if left_out:
+        note = f"{left_out} {'entry' if left_out == 1 else 'entries'} of another kind left out"
+        if truncated:
+            note += "; the total may still count more of them past this page"
     return Recent(
         instance=instance,
         library_id=arguments.library_id,
         total=total,
         returned=len(items),
-        truncated=total > len(items),
+        truncated=truncated,
         items=items,
+        note=note,
     ).made_by(d)
 
 
@@ -818,6 +860,13 @@ class Session(ToolItem):
     progress_percent: float | None
     transcoding: bool = Field(description="True if the server is transcoding it")
     play_method: str | None = Field(description="DirectPlay, DirectStream or Transcode")
+    transcode_reasons: list[str] | None = Field(
+        description="Why the server transcodes, as its TranscodingInfo names them (such as "
+        "VideoCodecNotSupported or ContainerBitrateExceedsLimit). [] means the server lists "
+        "none: a transcode with [] has no reason given (a bitrate cap gave none on a development "
+        "Jellyfin 12.4 and Emby 4.10.3.0). null means MCParr read none: no TranscodingInfo, "
+        "reasons that are not a list, or names of a form it does not read"
+    )
     product: str | None = Field(description="The app playing it")
     live: bool | None = Field(
         description="True for live TV, False for a type that is not, None if the type is unknown"
@@ -841,7 +890,13 @@ class Sessions(MediaOutput):
                 progress = "live"
             lines.append(
                 f"{s.user or '?'}: {_item_text(s.item)} ({s.state or '?'}, {progress}"
-                + (", transcoding)" if s.transcoding else ")")
+                + (", transcoding" if s.transcoding else "")
+                + (
+                    ": " + (", ".join(s.transcode_reasons) or "no reason given")
+                    if s.transcoding and s.transcode_reasons is not None
+                    else ""
+                )
+                + ")"
             )
         return "\n".join(lines)
 
@@ -858,6 +913,25 @@ def _progress(position: object, duration: object) -> float | None:
     if at is None or at < 0 or not total or total < 0 or at > total:
         return None
     return round(100 * at / total, 1)
+
+
+MAX_REASONS: Final = 30
+
+
+def _reasons(info: object) -> list[str] | None:
+    """The names in ``TranscodingInfo.TranscodeReasons``: a list of the server's own enum names
+    (Jellyfin writes its flags enum as a list from 10.8, an array of names before; Emby's is an
+    array of its enum). A number, a text or a name of another form is left out."""
+    listed = info.get("TranscodeReasons") if isinstance(info, dict) else None
+    if not isinstance(listed, list):
+        return None
+    named = (word(r, max_length=60) for r in listed if isinstance(r, str) and _REASON.fullmatch(r))
+    found = list(dict.fromkeys(w for w in named if w))[:MAX_REASONS]
+    # A list that holds entries and no name MCParr reads is not a list of none.
+    return found if found or not listed else None
+
+
+_REASON: Final = re.compile(r"[A-Z][A-Za-z]{2,59}")
 
 
 def _session(d: Dialect, entry: Mapping[str, Any], playing: Mapping[str, Any]) -> Session:
@@ -880,6 +954,7 @@ def _session(d: Dialect, entry: Mapping[str, Any], playing: Mapping[str, Any]) -
         ),
         transcoding=transcoding,
         play_method=method,
+        transcode_reasons=_reasons(entry.get("TranscodingInfo")),
         product=text(d.kind, "session.product", entry.get("Client"), max_length=100),
         live=live,
     )

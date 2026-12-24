@@ -89,6 +89,7 @@ from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
     MESSAGE_LENGTH,
     InstanceInput,
+    as_app_dict,
     as_dict,
     as_list,
     choose_instance,
@@ -346,7 +347,7 @@ def headers(credentials: Mapping[str, str]) -> Mapping[str, str]:
 
 
 async def probe(client: ServiceClient) -> Probe:
-    status = as_dict(await get_json(client, "status"), KIND, client.instance)
+    status = as_app_dict(await get_json(client, "status"), KIND, client.instance, "version")
     as_dict(await get_json(client, "nodes"), KIND, client.instance)
     return Probe(version=clean_version(status.get("version")))
 

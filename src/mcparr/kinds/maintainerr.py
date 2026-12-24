@@ -34,11 +34,12 @@ from typing import Any, Final
 from pydantic import Field
 
 from mcparr.config import KindSchema
-from mcparr.kinds.base import Probe, ServiceKind, clean_version
+from mcparr.kinds.base import Probe, ServiceKind
 from mcparr.kinds.common import (
     InstanceInput,
     Paged,
     PagedInput,
+    app_version,
     as_dict,
     as_list,
     choose_instance,
@@ -53,7 +54,7 @@ from mcparr.kinds.servarr import NoOptions
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
-from mcparr.tools.registry import ToolContext, ToolOutput, ToolSpec, UnexpectedAnswer
+from mcparr.tools.registry import ToolContext, ToolOutput, ToolSpec
 
 KIND: Final = "maintainerr"
 
@@ -93,9 +94,7 @@ async def probe(client: ServiceClient) -> Probe:
         found = response.content.decode("ascii").strip()
     except UnicodeDecodeError:
         found = None
-    version = clean_version(found)
-    if version is None:
-        raise UnexpectedAnswer(f"{KIND} instance {client.instance!r}: the answer is not a version")
+    version = app_version(found, KIND, client.instance)
     return Probe(version=None if version == "0.0.0" else version)
 
 
