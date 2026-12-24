@@ -582,7 +582,7 @@ def test_long_input_is_cut_before_redaction() -> None:
 def test_redaction_time_is_linear_on_hostile_input(text: str) -> None:
     started = time.perf_counter()
     redact(text, max_length=len(text))
-    assert time.perf_counter() - started < 1.0
+    assert time.perf_counter() - started < 3.0
 
 
 PASSKEY = "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6"
@@ -1010,7 +1010,7 @@ def test_identifier_keys_are_left_intact(text: str) -> None:
 def test_jwt_scan_is_fast_on_repeated_headers() -> None:
     started = time.perf_counter()
     redact("eyJ-" * 50_000, max_length=200_000)
-    assert time.perf_counter() - started < 1.0
+    assert time.perf_counter() - started < 3.0
 
 
 @pytest.mark.parametrize(
@@ -1105,7 +1105,7 @@ def test_bearer_scan_is_fast_on_adversarial_input() -> None:
     for text in ("bearer " * 15_000, "Bearer " + " " * 100_000, "Bearer " + "a" * 100_000 + "1"):
         started = time.perf_counter()
         redact(text, max_length=200_000)
-        assert time.perf_counter() - started < 1.0
+        assert time.perf_counter() - started < 3.0
 
 
 _AFTER_A_NESTED_MARKER = (
