@@ -279,6 +279,9 @@ STARTUP_SECONDS = 180  # real seconds a cold start may take on a machine that is
 ANSWER_SECONDS = 5.0  # how long what holds the port has to answer a plain request: MCParr does
 
 
+TRIES = 3
+
+
 def _start_server(
     tmp_path: Path, instances: list[dict[str, str]] | None = None
 ) -> tuple[subprocess.Popen[bytes], int, str]:
@@ -286,19 +289,18 @@ def _start_server(
 
     It waits as long as the process lives, up to ``STARTUP_SECONDS``, and not a fixed few seconds:
     a cold start of a process on a busy machine takes as long as it takes. The port is chosen
-    before the process binds it, so another process may take it in between: if what holds it does
-    not answer a plain request, the server (which could not bind) ends, and is started again on a
-    new port. Its output goes to ``server.log``, which a
-    failure shows."""
-    log = tmp_path / "server.log"
-    for _ in range(3):
+    before the process binds it, so another process may take it in between: then the server ends
+    and says in its own output that the address is in use, and only then is it started again, on a
+    new port. Any other end of the server fails at once, with its output: a crash at the start must
+    not hide behind a second try. Each try writes ``server-<n>.log``."""
+    for attempt in range(1, TRIES + 1):
         port = _free_port()
         token = _write_server(tmp_path, port)
         if instances:
             config = yaml.safe_load((tmp_path / "config.yaml").read_text(encoding="utf-8"))
             config["instances"] = instances
             (tmp_path / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
-        with log.open("wb") as out:
+        with (tmp_path / f"server-{attempt}.log").open("wb") as out:
             process = subprocess.Popen(
                 [sys.executable, "-m", "mcparr"],
                 env={**os.environ, "MCPARR_DATA_DIR": str(tmp_path)},
@@ -317,14 +319,22 @@ def _start_server(
         if process.poll() is None:
             process.kill()
             process.wait()
-            pytest.fail(f"the server did not answer in {STARTUP_SECONDS} s:\n{_log_tail(tmp_path)}")
-    pytest.fail(f"the server ended before it answered, three times:\n{_log_tail(tmp_path)}")
+            pytest.fail(
+                f"try {attempt} of {TRIES}: the server did not answer in {STARTUP_SECONDS} s:\n"
+                f"{_log_tail(tmp_path)}"
+            )
+        if "already in use" not in _log_tail(tmp_path).lower():
+            pytest.fail(
+                f"try {attempt} of {TRIES}: the server ended with code {process.returncode} "
+                f"before it answered, and not because its port was taken:\n{_log_tail(tmp_path)}"
+            )
+    pytest.fail(f"the port was taken on each of {TRIES} tries:\n{_log_tail(tmp_path)}")
 
 
 def _log_tail(tmp_path: Path) -> str:
-    """What the server process wrote last, for the message of a failed assertion."""
-    log = tmp_path / "server.log"
-    return log.read_text(encoding="utf-8", errors="replace")[-2000:] if log.exists() else ""
+    """What the server process wrote last (the latest try's log), for a failed assertion."""
+    logs = sorted(tmp_path.glob("server-*.log"))
+    return logs[-1].read_text(encoding="utf-8", errors="replace")[-2000:] if logs else ""
 
 
 def test_a_port_that_another_process_took_is_not_the_servers(
@@ -347,6 +357,32 @@ def test_a_port_that_another_process_took_is_not_the_servers(
             process.wait()
     finally:
         taken.close()
+
+
+def test_a_server_that_ends_at_its_first_start_for_another_reason_fails_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Not a taken port: a crash at the start is reported with the try and the server's own words,
+    # and is not hidden by a second start that would work.
+    real = subprocess.Popen
+    starts: list[int] = []
+
+    def crash_first(command: list[str], **kwargs: Any) -> subprocess.Popen[bytes]:
+        starts.append(1)
+        if len(starts) == 1:
+            command = [
+                sys.executable,
+                "-c",
+                "import sys; print('boom: no bind involved'); sys.exit(3)",
+            ]
+        return real(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", crash_first)
+    with pytest.raises(
+        pytest.fail.Exception, match=r"(?s)try 1 of 3.*code 3.*boom: no bind involved"
+    ):
+        _start_server(tmp_path)
+    assert len(starts) == 1
 
 
 def _half_a_body(port: int, token: str, *, expect: bool = False) -> socket.socket:
