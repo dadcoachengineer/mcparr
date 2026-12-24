@@ -62,11 +62,11 @@ tools, and MCParr is still read-only.
   which streams are live, and Tautulli names the channel. A live stream no longer shows how far it
   is, or counts as 100% watched.
 - **Fewer password prompts** ([#369](https://github.com/dadcoachengineer/mcparr/issues/369)): in the
-  web interface, a save applies at once. Before a stored credential goes to an address, a line above
-  the buttons names it, and an address changed by hand in `config.yaml` waits for its own
-  **Confirm address** button. The other side of it: whoever uses your signed-in browser can change
-  any setting but the login, and can send a stored credential to an address of their choice. A
-  session ends after a day without use, or after seven days.
+  web interface, a save no longer asks for your password. Before a stored credential goes to an
+  address, a line above the buttons names it, and an address changed by hand in `config.yaml` waits
+  for its own **Confirm address** button. The other side of it: whoever uses your signed-in browser
+  can change any setting but the login, and can send a stored credential to an address of their
+  choice. A session ends after a day without use, or after seven days.
 
 **Hidden more reliably:** every app's text, every error, Activity and MCParr's own log now go
 through one shared filter.
