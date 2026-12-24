@@ -382,7 +382,10 @@ class Server(ToolItem):
     status: str | None = Field(description="up, down or unknown, from Tracearr's own checks")
     reason: str | None = Field(description="Why Tracearr thinks it is down, if it does")
     historical: bool | None = Field(description="True for a server kept only for its history")
-    active_streams: int | None
+    active_streams: int | None = Field(
+        description="Streams Tracearr counts on it now. Empty unless the status is up: a server "
+        "that is down keeps its last count in Tracearr, which is stale"
+    )
     version: str | None = Field(description="The media server's version")
 
 
@@ -412,7 +415,7 @@ def _server(item: Mapping[str, Any], declared: masker.Declared) -> Server:
         status=word(item.get("status"), max_length=20),
         reason=text(KIND, "server.reason", item.get("reason"), max_length=200, declared=declared),
         historical=_flag(item.get("historical")),
-        active_streams=_count(item.get("active_streams")),
+        active_streams=_count(item.get("active_streams")) if item.get("status") == "up" else None,
         version=clean_version(item.get("version")),
     )
 
@@ -464,7 +467,8 @@ class Session(ToolItem):
     video_decision: str | None
     audio_decision: str | None
     transcode_reasons: list[str] = Field(
-        description="Why the media server transcodes, in its own words"
+        description="Why the media server transcodes, in its own words. Empty for a transcode "
+        "whose media server gave none (the text then says no reason given)"
     )
     source_resolution: str | None = Field(description="The file's resolution, such as 1080p")
     product: str | None = Field(description="The app playing it")
@@ -506,7 +510,10 @@ class Streams(ToolOutput):
                 if s.live
                 else f"{s.progress_percent if s.progress_percent is not None else '?'}%"
             )
-            why = f"; {', '.join(s.transcode_reasons)}" if s.transcode_reasons else ""
+            if s.transcode_reasons:
+                why = f"; {', '.join(s.transcode_reasons)}"
+            else:
+                why = "; no reason given" if s.transcode_decision == "transcode" else ""
             lines.append(
                 f"{s.user or '?'}: {what} ({s.state or '?'}, {progress}, "
                 f"{s.transcode_decision or '?'}{why})"

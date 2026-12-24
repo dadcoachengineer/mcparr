@@ -62,7 +62,7 @@ SERVERS: dict[str, Any] = {
             "reason": "connection refused by 192.0.2.44",
             "server_type": "jellyfin",
             "historical": False,
-            "active_streams": 0,
+            "active_streams": 3,
             "version": "10.10.3",
         },
         {
@@ -699,7 +699,10 @@ async def test_status_names_the_servers_and_the_version() -> None:
         2,
         "1.42.1.10060",
     )
-    assert cellar.status == "down"
+    # A server that is down keeps its last count in Tracearr: it is stale, so it is not given.
+    assert (cellar.status, cellar.active_streams) == ("down", None)
+    assert "3 streams" not in output.text()
+    assert "up" in tr.Server.model_fields["active_streams"].description  # type: ignore[operator]
     assert (emby.historical, emby.version) == (True, None)
     text = dumped(output)
     for secret in ("example.com", "192.0.2.77", "192.0.2.44", "203.0.113.5", "fake-api-key-6666"):
@@ -810,6 +813,32 @@ async def test_no_streams_and_an_old_tracearr() -> None:
     )
     assert only.transcode_reasons == []
     assert output.total_bandwidth_kbps is None
+
+
+async def test_a_transcode_with_no_reason_says_so_and_a_direct_play_says_nothing() -> None:
+    bare = {**STREAM, "transcode_info": {"streamContainer": "TS"}}
+    direct = {
+        **STREAM,
+        "is_transcode": False,
+        "video_decision": "directplay",
+        "audio_decision": "directplay",
+        "transcode_info": None,
+    }
+    output, _ = await call(TRACEARR, "tracearr_streams", at("/streams", {"data": [bare, direct]}))
+    assert isinstance(output, tr.Streams)
+    assert output.sessions[0].transcode_reasons == []
+    lines = output.text().splitlines()
+    assert lines[1].endswith("transcode; no reason given)")
+    assert "no reason" not in lines[2]
+
+
+async def test_the_summarys_text_total_bitrate_is_not_read() -> None:
+    summary = {"total": 1, "total_bitrate": "277 kbps", "transcodes": 1}
+    output, _ = await call(
+        TRACEARR, "tracearr_streams", at("/streams", {"data": [STREAM], "summary": summary})
+    )
+    assert isinstance(output, tr.Streams)
+    assert output.total_bandwidth_kbps == 4500
 
 
 async def test_a_live_stream_has_no_progress() -> None:
