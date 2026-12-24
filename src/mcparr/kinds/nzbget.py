@@ -77,7 +77,7 @@ from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety import masker
 from mcparr.safety.masker import mask_held
 from mcparr.safety.urls import host_literals
-from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
+from mcparr.tools.registry import AppError, Refused, ToolContext, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "nzbget"
 PATH: Final = "/jsonrpc"
@@ -141,7 +141,8 @@ def _result(data: object, instance: str) -> Any:
         error = answer["error"]
         code = whole(error.get("code")) if isinstance(error, dict) else None
         suffix = f" (code {code})" if code is not None else ""
-        raise ToolError(f"{KIND} instance {instance!r}: NZBGet answered with an error{suffix}")
+        message = f"{KIND} instance {instance!r}: NZBGet answered with an error{suffix}"
+        raise Refused(message) if code == 401 else AppError(message)
     if "result" not in answer:
         raise unexpected(KIND, instance)
     return answer["result"]
