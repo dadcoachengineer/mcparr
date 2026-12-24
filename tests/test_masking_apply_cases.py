@@ -14,6 +14,7 @@ pytestmark = pytest.mark.anyio
 SERVICES = {
     "sonarr",
     "radarr",
+    "lidarr",
     "prowlarr",
     "bazarr",
     "recyclarr",

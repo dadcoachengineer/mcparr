@@ -3,6 +3,13 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **Lidarr** (read-only): `lidarr_status`, `lidarr_queue` (downloads Lidarr cannot match to an
+  artist are listed, marked `unknown`), `lidarr_history` (from a date, or for one artist),
+  `lidarr_missing` (read on with `offset`), `lidarr_calendar` and `lidarr_item`, and artists in
+  `stack_find`. That makes 25 apps and 73 tools.
+
 ## 0.5.0
 
 You decide what your assistant may see. Until now MCParr hid every address, email address and user

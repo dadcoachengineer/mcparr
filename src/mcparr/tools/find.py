@@ -4,6 +4,8 @@ Each enabled instance of these kinds is read at once, through requests on its ow
 
 - Sonarr and Radarr: their own library (``GET /api/v3/series``, ``/api/v3/movie``), matched here
   as ``sonarr_item`` and ``radarr_item`` match it, never their lookup, which asks TVDB or TMDB.
+- Lidarr: its own library (``GET /api/v1/artist``), matched here as ``lidarr_item`` matches it
+  (an artist's name and sort name), never its lookup, which asks a metadata provider.
 - Plex: each movie, show and music section, filtered by title (a music section's albums).
 - Calibre-Web: its OPDS search of Calibre's own database, as ``calibreweb_find`` reads it.
 - ReadMeABook: the newest requests it returns (at most 100), matched here by book title.
@@ -23,7 +25,7 @@ from typing import Annotated, Any, Final, Literal
 import anyio
 from pydantic import Field
 
-from mcparr.kinds import calibreweb, openaudible, plex, radarr, readmeabook, sonarr
+from mcparr.kinds import calibreweb, lidarr, openaudible, plex, radarr, readmeabook, sonarr
 from mcparr.kinds.common import fold
 from mcparr.outbound.client import ServiceError
 from mcparr.safety.masker import mask_text
@@ -47,6 +49,7 @@ MAX_PER_INSTANCE: Final = 10
 READS: Final = (
     ("sonarr", ("library",)),
     ("radarr", ("library",)),
+    ("lidarr", ("library",)),
     ("plex", ("sections", "titles", "albums")),
     ("calibreweb", ("search",)),
     ("readmeabook", ("requests",)),
@@ -77,13 +80,17 @@ class FindInput(ToolInput):
 
 # The kinds stack_find reads: fixed values, so a held value equal to one is not cleaned out of
 # them, as an instance's name is not.
-type Service = Literal["sonarr", "radarr", "plex", "calibreweb", "readmeabook", "openaudible"]
+type Service = Literal[
+    "sonarr", "radarr", "lidarr", "plex", "calibreweb", "readmeabook", "openaudible"
+]
 
 
 class Match(ToolItem):
     service: Service
     instance: str
-    type: str | None = Field(description="series, movie, show, album, book, audiobook or request")
+    type: str | None = Field(
+        description="series, movie, artist, show, album, book, audiobook or request"
+    )
     id: str | None = Field(description="The service's own id, as its item tool takes it")
     title: str | None
     year: int | None
@@ -182,6 +189,29 @@ async def _radarr(context: ToolContext, instance: str, wanted: str, limit: int) 
     return matches, found.total > len(matches)
 
 
+async def _lidarr(context: ToolContext, instance: str, wanted: str, limit: int) -> Found:
+    found = await lidarr.item(context, lidarr.ItemInput(instance=instance, name=wanted))
+    matches = []
+    for a in found.items[:limit]:
+        counted = (
+            f", {a.tracks_with_files} of {a.tracks} tracks with files"
+            if a.tracks is not None and a.tracks_with_files is not None
+            else ""
+        )
+        matches.append(
+            Match(
+                service="lidarr",
+                instance=instance,
+                type="artist",
+                id=_id(a.id),
+                title=a.name,
+                year=None,
+                detail=f"{a.status or 'status unknown'}{counted}",
+            )
+        )
+    return matches, found.total > len(matches)
+
+
 async def _plex(context: ToolContext, instance: str, wanted: str, limit: int) -> Found:
     items, more = await plex.find_titles(context, instance, wanted, limit)
     matches = [
@@ -267,6 +297,7 @@ async def _openaudible(context: ToolContext, instance: str, wanted: str, limit: 
 FINDERS: Final[Sequence[tuple[Service, Finder]]] = (
     ("sonarr", _sonarr),
     ("radarr", _radarr),
+    ("lidarr", _lidarr),
     ("plex", _plex),
     ("calibreweb", _calibreweb),
     ("readmeabook", _readmeabook),
@@ -344,7 +375,8 @@ STACK_FIND: Final = ToolSpec(
     name="stack_find",
     title="Find a title",
     description=(
-        "A title across the stack's stored data: Sonarr's and Radarr's libraries, Plex's movie, "
+        "A title across the stack's stored data: Sonarr's, Radarr's and Lidarr's libraries (an "
+        "artist by name), Plex's movie, "
         "show and music libraries (a music library's albums), Calibre-Web's own catalogue "
         "(whose search also matches authors, tags and series), ReadMeABook's newest 100 "
         "requests, and OpenAudible's library file where one is named (only each book's "
