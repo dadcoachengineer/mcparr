@@ -1850,13 +1850,14 @@ async def test_the_news_servers_are_asked_only_when_jobs_wait_with_no_speed() ->
     ("servers", "why"),
     [
         ([], ["no_news_server_on"]),
-        ([{"servername": "P", "serveractive": False}], ["no_server_answers"]),
+        ([{"servername": "P", "serveractive": False}], ["news_servers_blocked"]),
         (
+            # An old error is not cleared by SABnzbd: a server that is active is not blocked.
             [
                 {"servername": "P", "serveractive": True, "servererror": "Login failed"},
                 {"servername": "Q", "serveractive": True, "servererror": "Timed out"},
             ],
-            ["no_server_answers"],
+            [],
         ),
         (
             [
@@ -1910,7 +1911,7 @@ async def test_the_reason_is_read_when_one_job_is_asked_for_by_its_code() -> Non
         ("Downloading", "downloading"),
         ("Paused", "paused"),
         ("Queued", "queued"),
-        ("Fetching", "waiting"),
+        ("Fetching", "downloading"),
         ("Grabbing", "waiting"),
         ("Propagating", "waiting"),
         ("Checking", "checking"),
@@ -1929,3 +1930,53 @@ async def test_a_job_stands_in_the_words_every_download_client_shares(
     output, _ = await run("sabnzbd_queue", FakeSab(queue=[slot(1, status=status)]))
     assert output.items[0].standing == word
     assert output.items[0].state == status
+
+
+# --- what the reasons never say (#531, the review) ----------------------------------------------
+
+
+async def test_a_disk_of_size_zero_is_one_that_could_not_be_read_and_has_no_space_to_speak_of() -> (
+    None
+):
+    options: dict[str, Any] = {"free": "0.00"}
+    output, _ = await run("sabnzbd_queue", FakeSab(**options))
+    assert output.not_moving_because == ["no_space_left"]
+    unread = sab._not_moving({"noofslots": 2, "noofslots_total": 2, "diskspace1": "0.00"}, None)
+    assert unread[0] == []
+    zero_total = sab._not_moving(
+        {"noofslots": 2, "noofslots_total": 2, "diskspace1": "0.00", "diskspacetotal1": "0.00"},
+        None,
+    )
+    assert zero_total[0] == []
+
+
+async def test_an_empty_queue_says_no_reason_whatever_the_state() -> None:
+    output, fake = await run(
+        "sabnzbd_queue", FakeSab(queue=[], paused=True, kb_per_sec="0.00", have_quota=True)
+    )
+    assert output.not_moving_because == []
+    assert output.resumes_in_seconds is None
+    assert "Not moving" not in output.text()
+    assert "fullstatus" not in _modes(fake)
+
+
+async def test_a_failing_read_of_the_servers_leaves_the_queue_and_says_what_is_not_known() -> None:
+    class Failing(FakeSab):
+        def _fullstatus(self, fields: Mapping[str, str]) -> dict[str, Any]:
+            raise RuntimeError("never reached")
+
+        def __call__(self, request: httpx.Request) -> httpx.Response:
+            if b"mode=fullstatus" in request.content:
+                return httpx.Response(500, text="boom")
+            return super().__call__(request)
+
+    output, _ = await run("sabnzbd_queue", Failing(kb_per_sec="0.00"))
+    assert output.returned == output.total == 6
+    assert output.not_moving_because == []
+    assert output.not_moving_unchecked == ["no_news_server_on", "news_servers_blocked"]
+    assert "Not known" in output.text()
+
+
+async def test_a_queue_whose_reads_all_answer_has_nothing_unchecked() -> None:
+    output, _ = await run("sabnzbd_queue", FakeSab(kb_per_sec="0.00"))
+    assert output.not_moving_unchecked == []

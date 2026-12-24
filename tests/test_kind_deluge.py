@@ -1354,7 +1354,7 @@ async def test_an_error_over_the_length_limit_hides_every_name_and_error_in_the_
         ("Allocating", {}, "waiting"),
         ("Checking", {}, "checking"),
         ("Downloading", {"num_peers": 5, "download_payload_rate": 100}, "downloading"),
-        ("Downloading", {"num_peers": 0, "download_payload_rate": 0}, "stalled"),
+        ("Downloading", {"num_peers": 0, "download_payload_rate": 0}, "downloading"),
         ("Downloading", {"num_peers": 0, "download_payload_rate": 50}, "downloading"),
         ("Downloading", {"num_peers": 3, "download_payload_rate": 0}, "downloading"),
         ("Seeding", {"num_peers": 0, "download_payload_rate": 0}, "seeding"),

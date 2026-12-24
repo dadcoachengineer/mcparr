@@ -40,7 +40,8 @@ STANDING_MEANS: Final[Mapping[str, str]] = {
     "seeding": "downloaded, and being shared (a torrent) or ready to share",
     "queued": "waiting its turn behind the client's own limit or another download",
     "waiting": "not started: fetching a file, waiting for a delay, or making room",
-    "stalled": "wanted, and nobody has the data: no peer for a torrent",
+    "stalled": "wanted, and no data is coming in, by the client's own flag or state "
+    "(a client that gives none for a download never says it)",
     "paused": "stopped on purpose, and not moving until it is resumed",
     "checking": "its files are being checked",
     "repairing": "damaged parts are being repaired",
@@ -52,10 +53,9 @@ STANDING_MEANS: Final[Mapping[str, str]] = {
 type Why = Literal[
     "paused",
     "paused_for_a_time",
-    "paused_by_schedule",
     "quota_used_up",
     "no_news_server_on",
-    "no_server_answers",
+    "news_servers_blocked",
     "no_space_left",
     "speed_limit_near_zero",
 ]
@@ -63,10 +63,10 @@ type Why = Literal[
 WHY_MEANS: Final[Mapping[str, str]] = {
     "paused": "the client is paused (by a person, or the client does not say by what)",
     "paused_for_a_time": "paused with a timer: it resumes by itself (see the resume field)",
-    "paused_by_schedule": "paused by the client's schedule",
     "quota_used_up": "the client's download quota is used up",
     "no_news_server_on": "no news server is switched on, so there is nowhere to download from",
-    "no_server_answers": "news servers are switched on, and none of them accepts a connection",
+    "news_servers_blocked": "news servers are switched on, and the client has blocked every one "
+    "of them after failures, until a timer ends",
     "no_space_left": "the download folder's disk has no free space",
     "speed_limit_near_zero": "a speed limit under 10 KiB/s is set",
 }
@@ -85,8 +85,13 @@ STANDING_DESCRIPTION: Final = (
 )
 WHY_DESCRIPTION: Final = (
     "Why the whole queue does not move, in words shared by every download client, each a fact "
-    "the client states; empty where it states none (it does not mean the queue moves): "
-    + means(WHY_MEANS)
+    "the client states; empty where it states none (it does not mean the queue moves), and "
+    "always empty for a queue with no job in it: " + means(WHY_MEANS)
+)
+UNCHECKED_DESCRIPTION: Final = (
+    "Reasons that could not be checked because a further read of the client failed: they are not "
+    "known, which is not the same as not being so. Empty when every read answered. Words as in "
+    "not_moving_because"
 )
 
 
@@ -98,8 +103,11 @@ def from_state(state: object, table: Mapping[str, Standing]) -> Standing | None:
     return table.get(state.strip().casefold())
 
 
-def sentence(reasons: list[Why]) -> str | None:
-    """The reasons as one line for a tool's text, or None for none."""
-    if not reasons:
-        return None
-    return "Not moving: " + "; ".join(WHY_MEANS[r] for r in reasons)
+def sentence(reasons: list[Why], unchecked: list[Why] | None = None) -> str | None:
+    """The reasons as one line for a tool's text, and the ones not known, or None for neither."""
+    lines = []
+    if reasons:
+        lines.append("Not moving: " + "; ".join(WHY_MEANS[r] for r in reasons))
+    if unchecked:
+        lines.append("Not known (a read failed): " + ", ".join(unchecked))
+    return "\n".join(lines) or None

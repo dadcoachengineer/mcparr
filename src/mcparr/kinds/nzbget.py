@@ -84,7 +84,15 @@ from mcparr.safety.links import KEY_LENGTH, is_plain
 from mcparr.safety.masker import mask_held
 from mcparr.safety.redact import REDACTED
 from mcparr.safety.urls import host_literals
-from mcparr.tools.registry import AppError, Refused, ToolContext, ToolItem, ToolOutput, ToolSpec
+from mcparr.tools.registry import (
+    AppError,
+    Refused,
+    ToolContext,
+    ToolError,
+    ToolItem,
+    ToolOutput,
+    ToolSpec,
+)
 
 KIND: Final = "nzbget"
 PATH: Final = "/jsonrpc"
@@ -644,12 +652,13 @@ class Queue(ToolOutput):
     truncated: bool
     items: list[Job]
     not_moving_because: list[words.Why] = Field(description=words.WHY_DESCRIPTION)
+    not_moving_unchecked: list[words.Why] = Field(description=words.UNCHECKED_DESCRIPTION)
     resume_at: str | None = Field(description="When a scheduled resume will start downloading")
     note: str | None = None
 
     def text(self) -> str:
         lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} queued"]
-        if (why := words.sentence(self.not_moving_because)) is not None:
+        if (why := words.sentence(self.not_moving_because, self.not_moving_unchecked)) is not None:
             lines.append(why)
         if self.note is not None:
             lines.append(self.note)
@@ -698,12 +707,24 @@ def _project_queue(state: _Read) -> tuple[list[Job], str | None]:
     return [_job(item, declared) for item in page], _note(declared)
 
 
-def _not_moving(status: Mapping[str, Any], waiting: bool) -> tuple[list[words.Why], str | None]:
+# Every reason NZBGet can give comes from ``status``; ``news_servers_blocked`` is never said.
+_NEEDS_STATUS: Final[tuple[words.Why, ...]] = (
+    "paused",
+    "paused_for_a_time",
+    "quota_used_up",
+    "no_space_left",
+    "speed_limit_near_zero",
+    "no_news_server_on",
+)
+
+
+def _not_moving(status: Mapping[str, Any]) -> tuple[list[words.Why], str | None]:
     """Why the whole queue does not move, from ``status``, each a fact NZBGet states, and when a
     scheduled resume will start it. The news servers are those NZBGet lists with ``Active``
     (switched on in its settings): none on is said, but whether a server accepts a connection
-    is not in ``status``, so ``no_server_answers`` is never said here. Free space and the news
-    servers are looked at only where jobs wait."""
+    is not in ``status``, so ``news_servers_blocked`` is never said here. Called only for a queue
+    with a job in it. A disk of size 0 is one NZBGet could not read, and has no free space to
+    speak of (see :func:`_disk`)."""
     reasons: list[words.Why] = []
     resume = _time(status.get("ResumeTime"))
     if flag(status.get("DownloadPaused")):
@@ -711,13 +732,13 @@ def _not_moving(status: Mapping[str, Any], waiting: bool) -> tuple[list[words.Wh
     if flag(status.get("QuotaReached")):
         reasons.append("quota_used_up")
     free, total = _disk(status)
-    if waiting and total and free == 0:
+    if total and free == 0:
         reasons.append("no_space_left")
     limit = _count(status.get("DownloadLimit"))
     if limit is not None and 0 < limit < words.NEAR_ZERO:
         reasons.append("speed_limit_near_zero")
     listed = status.get("NewsServers")
-    if waiting and isinstance(listed, list):
+    if isinstance(listed, list):
         rows = [r for r in listed if isinstance(r, dict)]
         if not any(flag(r.get("Active")) for r in rows):
             reasons.append("no_news_server_on")
@@ -736,12 +757,19 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
         download=arguments.download,
     )
     items, note = await masking(POOL, _project_queue, state)
-    client = context.client(instance)
-    try:
-        status = as_dict(_result(await get_json(client, "status"), instance), KIND, instance)
-    finally:
-        await client.aclose()
-    reasons, resume = _not_moving(status, waiting=state.total > 0)
+    reasons: list[words.Why] = []
+    unchecked: list[words.Why] = []
+    resume = None
+    if state.total > 0:
+        client = context.client(instance)
+        try:
+            status = as_dict(_result(await get_json(client, "status"), instance), KIND, instance)
+            reasons, resume = _not_moving(status)
+        except (ToolError, ServiceError):
+            # The queue is the answer: with no status, no reason can be said, and none is known.
+            unchecked = list(_NEEDS_STATUS)
+        finally:
+            await client.aclose()
     return Queue(
         instance=instance,
         total=state.total,
@@ -749,6 +777,7 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
         truncated=state.total > arguments.offset + len(items),
         items=items,
         not_moving_because=reasons,
+        not_moving_unchecked=unchecked,
         resume_at=resume,
         note=note,
     )

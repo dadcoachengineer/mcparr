@@ -663,13 +663,15 @@ class QueueInput(OffsetInput):
 
 
 # SABnzbd's own word for a job (``status``, in English whatever the interface's language) and the
-# shared word for where it stands (:mod:`mcparr.kinds.standing`). A job with a delay left
-# (``Propagating``) is waiting, and a word not here has no shared one.
+# shared word for where it stands (:mod:`mcparr.kinds.standing`). ``Fetching`` is a job downloading
+# extra par2 files (``constants.py``, 3.7.2 and 5.2.0), which is data coming in; ``Grabbing`` is
+# getting the NZB from a site, and a job with a delay left (``Propagating``) is waiting. A word not
+# here has no shared one.
 STANDING: Final[dict[str, words.Standing]] = {
     "downloading": "downloading",
     "paused": "paused",
     "queued": "queued",
-    "fetching": "waiting",
+    "fetching": "downloading",
     "grabbing": "waiting",
     "propagating": "waiting",
     "checking": "checking",
@@ -709,13 +711,14 @@ class Queue(ToolOutput):
     truncated: bool
     items: list[QueueJob]
     not_moving_because: list[words.Why] = Field(description=words.WHY_DESCRIPTION)
+    not_moving_unchecked: list[words.Why] = Field(description=words.UNCHECKED_DESCRIPTION)
     resumes_in_seconds: int | None = Field(description="Left of a timed pause, where there is one")
     note: str | None = None
 
     def text(self) -> str:
         of = f" of {self.total}" if self.total is not None else ""
         lines = [f"{KIND} {self.instance}: {self.returned}{of} queued jobs"]
-        if (why := words.sentence(self.not_moving_because)) is not None:
+        if (why := words.sentence(self.not_moving_because, self.not_moving_unchecked)) is not None:
             lines.append(why)
         if self.note is not None:
             lines.append(self.note)
@@ -851,14 +854,20 @@ async def _with_download(
 
 
 def _not_moving(
-    head: dict[str, Any], servers: list[dict[str, Any]] | None
-) -> tuple[list[words.Why], int | None]:
+    head: dict[str, Any], servers: list[dict[str, Any]] | None, servers_failed: bool = False
+) -> tuple[list[words.Why], int | None, list[words.Why]]:
     """Why the whole queue does not move, from the queue's head (and ``servers``, ``fullstatus``'s
     list, read only where nothing else explains a queue that has jobs and no speed), each a fact
-    SABnzbd states; and the seconds left of a timed pause. SABnzbd does not say whether a pause
-    is the schedule's or a person's, so that is ``paused`` and no more. Nothing is said for what
-    is not stated."""
+    SABnzbd states; the seconds left of a timed pause; and the reasons that could not be checked
+    because the read of the servers failed. SABnzbd does not say whether a pause is the schedule's
+    or a person's, so that is ``paused`` and no more. A queue with no job in it has no reason.
+    ``serveractive`` is False only for a server SABnzbd has blocked (``Server.deactivate``, after
+    a failure, until a timer ends), and is True for one with nothing to do; ``servererror`` is
+    set at a failure and not cleared, so it says nothing about now and is never read."""
     reasons: list[words.Why] = []
+    unchecked: list[words.Why] = ["no_news_server_on", "news_servers_blocked"]
+    if (_count(head.get("noofslots")) or 0) == 0:
+        return [], None, []
     paused = marked(head.get("paused"))
     timer = _timer(head.get("pause_int"))
     have_quota = marked(head.get("have_quota"))
@@ -868,7 +877,9 @@ def _not_moving(
     if quota_spent:
         reasons.append("quota_used_up")
     working = _count(head.get("noofslots_total"))
-    if working and _scaled(head.get("diskspace1"), _GIB) == 0:
+    # Free 0 of a disk of size 0 is what SABnzbd gives where it could not read the disk.
+    disk = _scaled(head.get("diskspacetotal1"), _GIB)
+    if working and disk and _scaled(head.get("diskspace1"), _GIB) == 0:
         reasons.append("no_space_left")
     limit = _count(head.get("speedlimit_abs"))
     if limit is not None and 0 < limit < words.NEAR_ZERO:
@@ -876,11 +887,9 @@ def _not_moving(
     if servers is not None:
         if not servers:
             reasons.append("no_news_server_on")
-        elif not any(marked(s.get("serveractive")) for s in servers) or all(
-            isinstance(s.get("servererror"), str) and s["servererror"].strip() for s in servers
-        ):
-            reasons.append("no_server_answers")
-    return reasons, timer if paused else None
+        elif not any(marked(s.get("serveractive")) for s in servers):
+            reasons.append("news_servers_blocked")
+    return reasons, timer if paused else None, unchecked if servers_failed else []
 
 
 def _servers_needed(head: dict[str, Any]) -> bool:
@@ -903,6 +912,7 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
     client = context.client(instance)
     matched: list[dict[str, Any]] | None = None
     servers: list[dict[str, Any]] | None = None
+    servers_failed = False
     try:
         if arguments.download is None:
             section = await _section(client, "queue", instance, "queue", body)
@@ -911,7 +921,12 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
                 client, "queue", instance, "queue", body, arguments.download
             )
         if _servers_needed(section):
-            servers = _status_servers(await _section(client, "fullstatus", instance, "status"))
+            # The queue is the answer: a failure of this one read leaves out the reasons that need
+            # it, and says so.
+            try:
+                servers = _status_servers(await _section(client, "fullstatus", instance, "status"))
+            except (ToolError, ServiceError):
+                servers_failed = True
     finally:
         await client.aclose()
     if matched is None:
@@ -922,7 +937,7 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
         total = len(matched)
     _category_asked(items, "cat", arguments.category, instance)
     projected, note = await masking(POOL, _queue_project, items, arguments.limit)
-    reasons, resumes = _not_moving(section, servers)
+    reasons, resumes, unchecked = _not_moving(section, servers, servers_failed)
     return Queue(
         instance=instance,
         total=total,
@@ -930,6 +945,7 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
         truncated=len(items) > arguments.limit,
         items=projected,
         not_moving_because=reasons,
+        not_moving_unchecked=unchecked,
         resumes_in_seconds=resumes,
         note=note,
     )

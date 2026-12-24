@@ -1641,3 +1641,41 @@ async def test_a_job_stands_in_the_words_every_download_client_shares(
     output = await run("nzbget_queue", results={"listgroups": [group(1, "Job", state)]})
     assert output.items[0].standing == word
     assert output.items[0].state == state
+
+
+# --- what the reasons never say (#531, the review) ----------------------------------------------
+
+
+async def test_a_disk_of_size_zero_is_one_nzbget_could_not_read() -> None:
+    unread = {**STATUS, **sized("FreeDiskSpace", 0), **sized("TotalDiskSpace", 0)}
+    output = await run("nzbget_queue", results={"status": unread})
+    assert "no_space_left" not in output.not_moving_because
+
+
+async def test_an_empty_queue_says_no_reason_whatever_the_state() -> None:
+    results = {"listgroups": [], "status": {**STATUS, "DownloadPaused": True, "QuotaReached": True}}
+    output = await run("nzbget_queue", results=results)
+    assert output.not_moving_because == []
+    assert output.not_moving_unchecked == []
+    assert output.resume_at is None
+
+
+async def test_a_failing_status_leaves_the_queue_and_says_what_is_not_known() -> None:
+    inner = server({**RESULTS})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content)["method"] == "status":
+            return httpx.Response(500, text="boom")
+        return inner(request)  # type: ignore[no-any-return]
+
+    output = await run("nzbget_queue", handler=handler)
+    assert output.returned == output.total == 4
+    assert output.not_moving_because == []
+    assert "paused" in output.not_moving_unchecked
+    assert "news_servers_blocked" not in output.not_moving_unchecked  # it is never said
+    assert "Not known" in output.text()
+
+
+async def test_nzbget_never_says_that_news_servers_are_blocked() -> None:
+    output = await run("nzbget_queue", results={"status": {**STATUS, "NewsServers": []}})
+    assert "news_servers_blocked" not in output.not_moving_because

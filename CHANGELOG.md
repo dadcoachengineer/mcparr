@@ -18,7 +18,7 @@ heading to the next, as the notes of that version's GitHub Release.
   moves. `deluge_torrents` returns Deluge's own text for a torrent in Error, or for a tracker that
   says an error, as `error`, masked (a link with a key in it is hidden), and a path in it follows
   the owner's setting for Deluge, as Transmission's does. Transmission is asked for `isStalled`,
-  Deluge for `message`, `tracker_status`, `num_peers` and `download_payload_rate`.
+  Deluge for `message` and `tracker_status`.
   `sabnzbd_transfer` and `sabnzbd_queue` now say why they can count differently: `queued_jobs`
   does not count paused jobs or jobs being checked, and the queue's `total` counts every job.
 - **Instances with the same login no longer hold each other up

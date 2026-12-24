@@ -141,8 +141,6 @@ TORRENT_KEYS: Final = (
     "label",
     "message",
     "tracker_status",
-    "num_peers",
-    "download_payload_rate",
     "trackers",
 )
 SESSION_KEYS: Final = (
@@ -527,13 +525,12 @@ STANDING: Final[dict[str, words.Standing]] = {
 
 
 def _standing(item: Mapping[str, Any]) -> words.Standing | None:
-    """Where a torrent stands, in the shared words. A download with no peer connected and no data
-    coming in is stalled: both are Deluge's own numbers."""
-    found = words.from_state(item.get("state"), STANDING)
-    no_peers = whole(item.get("num_peers")) == 0
-    if found == "downloading" and no_peers and number(item.get("download_payload_rate")) == 0:
-        return "stalled"
-    return found
+    """Where a torrent stands, in the shared words. Deluge never gives ``stalled``: its numbers
+    (``num_peers``, ``download_payload_rate``) are a snapshot, so a torrent just added or
+    resumed has no peer yet and would read stalled, and nothing read says how long a torrent has
+    had none (``time_since_transfer`` is the time since data last moved, and how it behaves across
+    a pause was not read). So a download is ``downloading`` and no more."""
+    return words.from_state(item.get("state"), STANDING)
 
 
 def _error(item: Mapping[str, Any]) -> object:
