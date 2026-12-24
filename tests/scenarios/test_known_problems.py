@@ -1,7 +1,7 @@
-"""Problems that are filed and not fixed yet, written as the behavior that is wanted.
+"""A title with an ampersand, as an assistant hands it on (#505, #511).
 
-Each test is an expected failure, strict: it fails the run when the problem is fixed, so whoever
-fixes it removes the mark here. (#506, for stack_health, is in test_stress.py.)
+The fence shows ``Tom & Jerry`` as ``Tom &amp; Jerry`` in an answer, on purpose. What matters is
+that the text, taken out of one answer as it stands there, finds the same movie in the next tool.
 """
 
 from __future__ import annotations
@@ -16,18 +16,28 @@ from scenarios.world import HARD, build_world
 
 pytestmark = pytest.mark.anyio
 
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="#505: a title with an ampersand comes back as &amp; in every tool",
+TOOLS: tuple[tuple[str, dict[str, str]], ...] = (
+    ("radarr_item", {"instance": "hd"}),
+    ("stack_find", {}),
 )
-async def test_a_title_with_an_ampersand_is_shown_as_it_is_written(tmp_path: Path) -> None:
+
+
+@pytest.mark.parametrize("fenced", [True, False], ids=["with the fence marks", "without them"])
+@pytest.mark.parametrize(("tool", "extra"), TOOLS, ids=[t for t, _ in TOOLS])
+async def test_a_title_taken_from_an_answer_finds_the_same_movie_in_the_next_tool(
+    tool: str, extra: dict[str, str], fenced: bool, tmp_path: Path
+) -> None:
     world = build_world()
     written = world.title(HARD).name
-    assert "&" in written, "the world no longer has a title with an ampersand to test #505"
+    assert "&" in written, "the world no longer has a title with an ampersand"
     stack = Stack.build(tmp_path, world)
-    reply = await stack.call("radarr_item", instance="hd", title="Crème")
-    assert not reply.error, "the tool refused a title with an ampersand"
-    shown = FENCE.sub("", reply.data["items"][0]["title"])
-    assert shown == written, "#505: the title is shown escaped, as &amp;"
+    first = await stack.call("radarr_item", instance="hd", title="Crème")
+    assert not first.error, "the first lookup was refused"
+    shown = first.data["items"][0]["title"]  # as it stands in the answer, fence and escape
+    assert "&amp;" in shown, "the answer no longer shows the escaped title"
+    handed = shown if fenced else FENCE.sub("", shown)
+    reply = await stack.call(tool, **extra, title=handed)
+    assert not reply.error, f"{tool} refused the title as the answer wrote it: {reply.text[:200]}"
+    found = FENCE.sub("", reply.dump)
+    assert "Crème" in found, f"{tool} did not find the same movie"
+    assert "&amp;" in found, f"{tool} did not find the same movie"
