@@ -25,7 +25,7 @@ from mcparr.tools.registry import ToolSpec
 from scenarios.apps import ALL_APPS
 from scenarios.apps_base import FAKE_KEY
 from scenarios.harness import Reply, Stack
-from scenarios.world import build_world
+from scenarios.world import build_world, crowded
 
 pytestmark = pytest.mark.anyio
 
@@ -51,7 +51,7 @@ def inside_session(test: Callable[[Stack], Awaitable[None]]) -> Callable[[Stack]
 @pytest.fixture(scope="module")
 def stack(tmp_path_factory: pytest.TempPathFactory) -> Stack:
     """One stack for the reading tests: they only read, so they can share it."""
-    return Stack.build(tmp_path_factory.mktemp("stress"), build_world())
+    return Stack.build(tmp_path_factory.mktemp("stress"), crowded(build_world()))
 
 
 def offered(stack: Stack) -> list[ToolSpec]:
@@ -275,6 +275,9 @@ async def test_a_small_limit_gives_the_first_rows_of_the_full_answer_and_says_it
         if whole.error or small.error:
             continue
         everything, first = rows_of(whole.data), rows_of(small.data)
+        for answer in (whole, small):
+            if isinstance(answer.data.get("total"), int) and not whole.data.get("truncated"):
+                assert answer.data["total"] == len(everything), f"{spec.name}: total is wrong"
         assert len(first) <= 1, f"{spec.name}: limit 1 returned {len(first)} rows"
         assert first == everything[: len(first)], f"{spec.name}: limit 1 is not the first row"
         if len(everything) > 1:

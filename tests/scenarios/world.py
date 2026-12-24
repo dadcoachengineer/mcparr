@@ -678,3 +678,26 @@ def stalled_downloads(world: World) -> World:
             ),
         ),
     )
+
+
+def crowded(world: World) -> World:
+    """Every list the world has is longer than one entry, so a page size of one cuts it.
+
+    The stress tests read this world: a limit, a total or a ``truncated`` that is wrong only shows
+    on a list with more than one row.
+    """
+    paper = world.title(PAPER)
+    extra = tuple(
+        QueueItem(
+            PAPER,
+            TV,
+            f"{paper.release}.PROPER.{n}",
+            "downloading",
+            "",
+            "qBittorrent",
+            f"{n:x}" * 40,
+            (2, n),
+        )
+        for n in (1, 2, 3)
+    )
+    return replace(world, queue=(*world.queue, *extra))
