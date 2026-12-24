@@ -96,6 +96,19 @@ async def test_a_stop_that_ends_in_time_is_not_forced() -> None:
     assert ended.codes == []
 
 
+async def test_an_armed_guard_that_was_never_begun_leaves_the_process_alone() -> None:
+    ended = _Ended()
+    guard = StopGuard(0.001, enforce=True, end=ended, poll=0.002)
+    guard.arm()
+    # Absence cannot be waited for: this is some 100 looks of the watchdog at a budget that a
+    # begun stop would have used up 1000 times over. The end is a recorder, so a failure is an
+    # assertion and not the end of the test run.
+    await anyio.sleep(0.2)
+    guard.disarm()
+    assert not guard.begun
+    assert ended.codes == []
+
+
 async def test_a_guard_that_does_not_enforce_ends_nothing() -> None:
     ended = _Ended()
     guard = StopGuard(0.01, end=ended)
@@ -246,12 +259,13 @@ def _write_server(tmp_path: Path, port: int) -> str:
     return token
 
 
-def _half_a_body(port: int, token: str) -> socket.socket:
+def _half_a_body(port: int, token: str, *, expect: bool = False) -> socket.socket:
     sock = socket.create_connection(("127.0.0.1", port), timeout=30)
     head = (
         f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
         "Accept: application/json, text/event-stream\r\nContent-Type: application/json\r\n"
-        f"Authorization: Bearer {token}\r\nContent-Length: 500\r\n\r\n"
+        f"Authorization: Bearer {token}\r\nContent-Length: 500\r\n"
+        f"{'Expect: 100-continue\r\n' if expect else ''}\r\n"
     )
     sock.sendall(head.encode() + SECRET_BODY)
     return sock
@@ -373,11 +387,13 @@ def test_sigterm_with_a_stalled_client_ends_the_process_by_itself(tmp_path: Path
                 break
             except OSError:
                 threading.Event().wait(0.05)
-        sock = _half_a_body(port, token)
         # A body that never arrives, a request open: before #449 the process was still running a
-        # minute later. The wait is long so that a slow machine does not fail it; it is not the
+        # minute later. With "Expect: 100-continue" the server answers "100 Continue" when the
+        # request starts to read its body, so that is the moment the request is open, however slow
+        # the machine. The waits are long so that a slow machine does not fail them; none is the
         # measure of how fast MCParr ends.
-        threading.Event().wait(0.5)
+        sock = _half_a_body(port, token, expect=True)
+        assert b"100 Continue" in sock.recv(4096)
         process.send_signal(signal.SIGTERM)
         assert process.wait(timeout=120) == 0
         sock.close()

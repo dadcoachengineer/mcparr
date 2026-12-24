@@ -184,7 +184,8 @@ MCParr ends by itself within about 7 seconds of SIGTERM, which is before the 10 
 `docker stop` waits. A request still open after 3 seconds is cut off, and a stop that is not done
 after 7 seconds ends the process. When something had to be cut off, the log has one line that
 starts `stop cut something off` and says what kind of thing it was. It never holds what a client
-sent (#449).
+sent. When the process is ended after 7 seconds, the line is written on a best-effort basis and
+may be missing, if the log itself is what was stuck (#449).
 
 A POST to `/mcp` has 30 seconds, counted from when it began, to send its whole body, however
 slowly the client sends it; after that it gets a 408. An MCP request is one small JSON message, so a
