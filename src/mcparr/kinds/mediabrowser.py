@@ -57,7 +57,7 @@ from mcparr.kinds.common import (
     word,
 )
 from mcparr.masking_policy import ValueKind
-from mcparr.outbound.client import ServiceClient
+from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestRule
 from mcparr.safety.shown import declare
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
@@ -93,7 +93,9 @@ class Dialect:
     prefix: str
     pascal: bool
     libraries_path: str
-    users_path: str
+    # The list of users, which turns the activity log's user ids into names; None where the
+    # server does not give that list.
+    users_path: str | None
     item_id: re.Pattern[str]
     item_id_text: str
     # An id as the server writes it may be a GUID with dashes: read it without them.
@@ -103,6 +105,9 @@ class Dialect:
     activity_fixed: Mapping[str, str]
     stop_types: Mapping[str, str | None]
     headers: HeaderFunction
+    # One user by the whole number the activity log names them with (Emby's log does not use the
+    # user's id), as a path with a ``{user:int}`` placeholder; None where the log names the id.
+    user_path: str | None = None
 
     def param(self, name: str) -> str:
         return name[:1].upper() + name[1:] if self.pascal else name
@@ -191,13 +196,14 @@ def request_rules(d: Dialect) -> tuple[RequestRule, ...]:
             fixed_query=dict(d.activity_fixed),
             free_query=frozenset({q("startIndex"), q("limit")}),
         ),
-        RequestRule("users", "GET", d.path(d.users_path)),
         RequestRule(
             "tasks",
             "GET",
             d.path("/ScheduledTasks"),
             fixed_query={q("isHidden"): "false"},
         ),
+        *([RequestRule("users", "GET", d.path(d.users_path))] if d.users_path is not None else []),
+        *([RequestRule("user", "GET", d.path(d.user_path))] if d.user_path is not None else []),
     )
 
 
@@ -505,7 +511,8 @@ async def find_titles(
     rows = _rows(answer, d.kind, instance)
     _checked_types(d, rows, FIND_TYPES, instance)
     found = [_item(d, m) for m in rows[:limit] if _holds(m, folded)]
-    return found, _total(answer, len(rows)) > len(found)
+    # Titles dropped by the second check are not "more": the server sent them.
+    return found, _total(answer, len(rows)) > min(len(rows), limit)
 
 
 # --- one item ------------------------------------------------------------------------------------
@@ -863,6 +870,8 @@ def _stop(d: Dialect, entry: Mapping[str, Any]) -> _Stop | None:
     if not isinstance(kind, str) or kind not in d.stop_types:
         return None
     user = entry.get("UserId")
+    if isinstance(user, int) and not isinstance(user, bool) and user > 0:
+        user = str(user)
     if not isinstance(user, str) or not user.replace("-", "").strip("0"):
         return None
     return _Stop(
@@ -873,13 +882,39 @@ def _stop(d: Dialect, entry: Mapping[str, Any]) -> _Stop | None:
     )
 
 
-async def _names(d: Dialect, client: ServiceClient, instance: str) -> dict[str, str]:
-    """The user names by id, from the one list of users, never the user's other fields."""
+MAX_USERS: Final = 25
+
+
+def _is_number(user: str) -> bool:
+    return user.isascii() and user.isdigit() and len(user) <= 12
+
+
+async def _names(
+    d: Dialect, client: ServiceClient, instance: str, users: Sequence[str]
+) -> dict[str, str]:
+    """The names of the users the log names, never a user's other fields. A user the log names
+    with a whole number is read by that number (at most :data:`MAX_USERS` of them, and one the
+    server no longer has has no name); any other id is looked up in the one list of users."""
     names: dict[str, str] = {}
-    for user in _rows(await get_json(client, "users"), d.kind, instance):
-        key, name = user.get("Id"), user.get("Name")
-        if isinstance(key, str) and isinstance(name, str):
-            names[key.replace("-", "").lower()] = name
+    distinct = list(dict.fromkeys(users))
+    if d.user_path is not None:
+        for user in [u for u in distinct if _is_number(u)][:MAX_USERS]:
+            try:
+                answer = as_dict(
+                    await get_json(client, "user", path={"user": int(user)}), d.kind, instance
+                )
+            except ServiceError as error:
+                if error.status == 404:
+                    continue
+                raise
+            if isinstance(answer.get("Name"), str):
+                names[user] = answer["Name"]
+    others = [u for u in distinct if not (d.user_path is not None and _is_number(u))]
+    if others and d.users_path is not None:
+        for entry in _rows(await get_json(client, "users"), d.kind, instance):
+            key, name = entry.get("Id"), entry.get("Name")
+            if isinstance(key, str) and isinstance(name, str):
+                names[key.replace("-", "").lower()] = name
     return names
 
 
@@ -922,7 +957,9 @@ async def history(d: Dialect, context: ToolContext, arguments: HistoryInput) -> 
                 break
         stops.sort(key=lambda s: s.date or "", reverse=True)
         shown = stops[: arguments.limit]
-        names = await _names(d, client, instance) if shown else {}
+        names = (
+            await _names(d, client, instance, [s.user for s in shown if s.user]) if shown else {}
+        )
         ids = list(dict.fromkeys(s.item for s in shown if s.item is not None))
         items = await _played(d, client, instance, ids) if ids else {}
     finally:
@@ -1142,7 +1179,12 @@ def tools(d: Dialect, *, extra: Mapping[str, str] | None = None) -> tuple[ToolSp
             input_model=HistoryInput,
             output_model=History,
             run=partial(history, d),
-            requests=("activity", "users", "by_ids"),
+            requests=(
+                "activity",
+                *(("users",) if d.users_path is not None else ()),
+                *(("user",) if d.user_path is not None else ()),
+                "by_ids",
+            ),
         ),
         ToolSpec(
             name=f"{kind}_tasks",
