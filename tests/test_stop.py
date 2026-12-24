@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import signal
@@ -67,7 +68,8 @@ async def test_a_stop_that_takes_too_long_is_ended_and_says_what_it_cut(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     ended = _Ended()
-    guard = StopGuard(0.01, enforce=True, end=ended)
+    guard = StopGuard(0.01, enforce=True, end=ended, poll=0.005)
+    guard.arm()
     caplog.set_level(logging.WARNING)
     async with anyio.create_task_group() as group:
         group.start_soon(_never_ending_work)
@@ -86,6 +88,7 @@ async def test_a_stop_that_takes_too_long_is_ended_and_says_what_it_cut(
 async def test_a_stop_that_ends_in_time_is_not_forced() -> None:
     ended = _Ended()
     guard = StopGuard(3600, enforce=True, end=ended)
+    guard.arm()
     guard.begin()
     guard.finish()
     guard.disarm()
@@ -96,11 +99,12 @@ async def test_a_stop_that_ends_in_time_is_not_forced() -> None:
 async def test_a_guard_that_does_not_enforce_ends_nothing() -> None:
     ended = _Ended()
     guard = StopGuard(0.01, end=ended)
-    timers = [t for t in threading.enumerate() if isinstance(t, threading.Timer)]
+    watchdogs = [t for t in threading.enumerate() if t.name == "stop guard"]
+    guard.arm()
     guard.begin()
     assert guard.begun
-    # Nothing was started that could end the process: the timer is the only thing that does.
-    assert [t for t in threading.enumerate() if isinstance(t, threading.Timer)] == timers
+    # Nothing was started that could end the process: the watchdog is the only thing that does.
+    assert [t for t in threading.enumerate() if t.name == "stop guard"] == watchdogs
     assert ended.codes == []
 
 
@@ -161,6 +165,62 @@ async def test_main_gives_the_server_a_guard_that_ends_the_process(
     assert len(seen) == 1
     assert seen[0] is not None
     assert seen[0]._enforce
+    assert seen[0]._watchdog is not None
+    seen[0].disarm()
+
+
+class _Silent(logging.Handler):
+    def emit(self, record: logging.LogRecord) -> None:
+        pass
+
+
+async def test_a_second_signal_inside_the_first_handler_does_not_stop_the_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ended = _Ended()
+    guard = StopGuard(0.01, enforce=True, end=ended, poll=0.005, say_seconds=0.05)
+    inside: list[bool] = []
+    real = asyncio.get_running_loop
+
+    def loop_and_a_signal() -> asyncio.AbstractEventLoop:
+        # What the first handler does first: a second signal arrives right there.
+        if not inside:
+            inside.append(True)
+            signal.raise_signal(signal.SIGINT)
+        return real()
+
+    monkeypatch.setattr("mcparr.stop.asyncio.get_running_loop", loop_and_a_signal)
+    guard.arm()
+    server = Server(uvicorn.Config(lambda *args: None), guard)
+    before = {
+        sig: signal.signal(sig, server.handle_exit) for sig in (signal.SIGTERM, signal.SIGINT)
+    }
+    try:
+        signal.raise_signal(signal.SIGTERM)
+    finally:
+        for sig, handler in before.items():
+            signal.signal(sig, handler)
+    monkeypatch.undo()
+    assert inside
+    assert await anyio.to_thread.run_sync(ended.event.wait, 60)
+    assert ended.codes == [EXIT_CUT]
+
+
+async def test_a_signal_while_the_main_thread_holds_the_log_still_ends_the_process() -> None:
+    ended = _Ended()
+    guard = StopGuard(0.01, enforce=True, end=ended, poll=0.005, say_seconds=0.05)
+    guard.arm()
+    held = _Silent()
+    logger = logging.getLogger("mcparr.stop")
+    logger.addHandler(held)
+    held.acquire()  # a log line being written by this thread, as a signal interrupts it
+    try:
+        guard.begin()
+        assert await anyio.to_thread.run_sync(ended.event.wait, 60)
+    finally:
+        held.release()
+        logger.removeHandler(held)
+    assert ended.codes == [EXIT_CUT]
 
 
 # --- a request to /mcp whose body does not arrive ----------------------------------------------

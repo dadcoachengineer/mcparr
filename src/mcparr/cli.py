@@ -655,6 +655,7 @@ def main(
         else:
             # The guard ends the process if its stop takes longer than Docker waits (#449).
             guard = StopGuard(enforce=True)
+            guard.arm()
             anyio.run(
                 functools.partial(serve_http, data_dir, kinds=kinds, env=environment, guard=guard)
             )

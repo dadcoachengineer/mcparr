@@ -7,9 +7,9 @@ before that, whatever a client does, in two parts:
   finishes a request holds nothing;
 - :class:`StopGuard` limits the whole stop, not only uvicorn's part: a worker thread that asyncio or
   anyio waits for (masking, a file read), a name lookup in the loop's default executor, a task that
-  does not end. After :data:`BUDGET_SECONDS` from the signal it says in one line what was still
-  running and ends the process. What MCParr records is committed when it is recorded, so nothing is
-  waiting to be written at that moment.
+  does not end. After :data:`BUDGET_SECONDS` from the signal it ends the process, and tries to say
+  in one line what was still running. What MCParr records is committed when it is recorded, so
+  nothing is waiting to be written at that moment.
 
 A stdio process does not use any of this: it ends when its client closes the pipe, as before.
 """
@@ -18,10 +18,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 import logging
 import os
 import sys
 import threading
+import time
 from collections import Counter
 from collections.abc import Callable
 from types import FrameType
@@ -34,16 +36,21 @@ BUDGET_SECONDS: Final = 7.0
 EXIT_CUT: Final = 1
 # How long the line that says what was cut may take to be written before the process ends anyway.
 _SAY_SECONDS: Final = 1.0
+# How often the watchdog looks at the clock.
+_POLL_SECONDS: Final = 0.1
 # The threads whose names say they belong to a pool that a stop waits for.
 _POOLS: Final = ("AnyIO worker thread", "asyncio_")
 
 _log = logging.getLogger("mcparr.stop")
 
 
-def _end_process(code: int) -> None:
+def _flush() -> None:
     for stream in (sys.stdout, sys.stderr):
         with contextlib.suppress(OSError, ValueError):
             stream.flush()
+
+
+def _end_process(code: int) -> None:
     os._exit(code)
 
 
@@ -74,10 +81,17 @@ def _pool_threads() -> int:
 
 
 class StopGuard:
-    """The limit on a whole stop. :meth:`begin` starts the clock at the first signal (or at a
-    stop the program itself asks for); if the process has not ended by itself after ``budget``
-    seconds, a timer thread says what was cut and ends it. A guard that is not ``enforce`` only
-    says what was cut, and never ends anything (tests, and a server run in a program)."""
+    """The limit on a whole stop. :meth:`begin` notes the time of the first signal (or of a stop
+    the program itself asks for). A watchdog thread, started before any signal by :meth:`arm`,
+    ends the process if it has not ended by itself ``budget`` seconds after that.
+
+    :meth:`begin` runs in a signal handler, on whatever the main thread was doing, so it only sets
+    plain attributes: it takes no lock, starts no thread and writes no log. A second signal that
+    arrives inside the first handler runs the same code again, which is harmless. Nor does the
+    watchdog wait for anything the main thread may hold: the process ends first, and the log line
+    (and the flush of the output) is written by a helper thread that is given ``say_seconds``,
+    since the log's own locks may be held by the main thread. A guard that is not ``enforce``
+    never ends anything (tests, and a server run in a program)."""
 
     def __init__(
         self,
@@ -85,41 +99,43 @@ class StopGuard:
         *,
         enforce: bool = False,
         end: Callable[[int], None] = _end_process,
+        poll: float = _POLL_SECONDS,
+        say_seconds: float = _SAY_SECONDS,
     ) -> None:
         self._budget = budget
         self._enforce = enforce
         self._end = end
-        self._lock = threading.Lock()
-        self._started = False
-        self._said = False
+        self._poll = poll
+        self._say_seconds = say_seconds
+        self._begun_at: float | None = None
+        self._disarmed = False
+        self._claim = itertools.count()
         self._requests_cut = 0
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._timer: threading.Timer | None = None
+        self._watchdog: threading.Thread | None = None
 
     @property
     def begun(self) -> bool:
-        return self._started
+        return self._begun_at is not None
+
+    def arm(self) -> None:
+        """Start the watchdog. Not from a signal handler. Without ``enforce`` it does nothing."""
+        if self._enforce and self._watchdog is None:
+            self._watchdog = threading.Thread(target=self._watch, name="stop guard", daemon=True)
+            self._watchdog.start()
 
     def begin(self) -> None:
-        """Start the clock, once. Safe to call from a signal handler."""
-        with self._lock:
-            if self._started:
-                return
-            self._started = True
+        """Note that the stop began. Safe in a signal handler, also inside another one."""
+        if self._begun_at is None:
             try:
                 self._loop = asyncio.get_running_loop()
             except RuntimeError:
                 self._loop = None
-            if self._enforce:
-                self._timer = threading.Timer(self._budget, self._expired)
-                self._timer.daemon = True
-                self._timer.start()
+            self._begun_at = time.monotonic()
 
     def disarm(self) -> None:
-        """Stop the clock, for a process that is going on after all (tests)."""
-        with self._lock:
-            if self._timer is not None:
-                self._timer.cancel()
+        """Stop the watchdog, for a process that is going on after all (tests)."""
+        self._disarmed = True
 
     def requests_cut(self, count: int) -> None:
         """uvicorn cancelled ``count`` requests that were still open when its time was up."""
@@ -127,8 +143,8 @@ class StopGuard:
 
     def finish(self) -> None:
         """The stop got as far as the end of the server: say what it cut, if it cut anything."""
-        if self._requests_cut:
-            self._say(self._line(forced=False))
+        if self._requests_cut and next(self._claim) == 0:
+            _log.warning("%s", self._line(forced=False))
 
     def _line(self, *, forced: bool) -> str:
         parts: list[str] = []
@@ -146,23 +162,24 @@ class StopGuard:
             parts.append(f"the process ended {self._budget:g} seconds after the signal")
         return "stop cut something off: " + "; ".join(parts)
 
-    def _say(self, line: str) -> None:
-        with self._lock:
-            if self._said:
+    def _watch(self) -> None:
+        while not self._disarmed:
+            time.sleep(self._poll)
+            begun = self._begun_at
+            if begun is not None and time.monotonic() - begun >= self._budget:
+                self._expired()
                 return
-            self._said = True
-        _log.warning("%s", line)
+
+    def _say(self) -> None:
+        if next(self._claim) == 0:
+            _log.warning("%s", self._line(forced=True))
+        _flush()
 
     def _expired(self) -> None:
-        line = self._line(forced=True)
-        with self._lock:
-            first = not self._said
-            self._said = True
-        if first:
-            # The log may itself be what is stuck (a database that is locked): give it a second.
-            writer = threading.Thread(target=_log.warning, args=("%s", line), daemon=True)
-            writer.start()
-            writer.join(_SAY_SECONDS)
+        # Best effort and short: the log, and the output's lock, may be held by the main thread.
+        writer = threading.Thread(target=self._say, name="stop line", daemon=True)
+        writer.start()
+        writer.join(self._say_seconds)
         self._end(EXIT_CUT)
 
 

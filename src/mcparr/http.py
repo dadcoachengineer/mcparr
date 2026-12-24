@@ -37,8 +37,10 @@ from mcparr.runtime import Runtime
 from mcparr.web.api import SECURITY_HEADERS
 
 MCP_PATH: Final = "/mcp"
-# A POST to /mcp must be complete this long after it began: a client that sends a head and not the
-# body would otherwise hold its request, and a stop, without limit (#449).
+# A POST to /mcp must be complete this long after it began, counted for the whole body, not from
+# the last byte: an MCP request is one small JSON message, so a working client needs far less. A
+# client that sends a head and not the body would otherwise hold its request, and a stop, without
+# limit (#449).
 MCP_BODY_SECONDS: Final = 30
 
 _log = logging.getLogger("mcparr.http")

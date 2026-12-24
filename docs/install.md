@@ -183,6 +183,11 @@ after 7 seconds ends the process. When something had to be cut off, the log has 
 starts `stop cut something off` and says what kind of thing it was. It never holds what a client
 sent (#449).
 
+A POST to `/mcp` has 30 seconds, counted from when it began, to send its whole body, however
+slowly the client sends it; after that it gets a 408. An MCP request is one small JSON message, so a
+client that works needs a fraction of a second, and one that takes 30 seconds is stalled. The limit
+is also what lets a stop end when a client has stopped sending.
+
 ## Default port
 
 MCParr listens on **9797** by default. No Servarr app uses that port by default, for HTTP or HTTPS.
