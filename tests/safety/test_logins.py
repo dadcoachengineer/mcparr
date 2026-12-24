@@ -190,12 +190,16 @@ def test_a_cut_link_has_its_login_hidden_at_every_length() -> None:
                 assert part[:size] not in found.replace("[REDACTED]", ""), (length, found)
 
 
+@pytest.mark.timing
 def test_the_time_grows_with_the_text() -> None:
     def run(units: int) -> float:
         text = "x tv.example.net/live/a/b/ " * units
-        start = time.perf_counter()
-        redact(text)
-        return time.perf_counter() - start
+        best = float("inf")
+        for _ in range(5):  # the best of several runs: a busy machine slows some, never all
+            start = time.perf_counter()
+            redact(text)
+            best = min(best, time.perf_counter() - start)
+        return best
 
     run(100)
     small, large = run(2_000), run(20_000)
@@ -271,12 +275,16 @@ def test_the_passes_for_text_with_a_held_value_s_mark_hide_a_login_too() -> None
     assert not shows(found, USER, PASSWORD), found
 
 
+@pytest.mark.timing
 def test_a_path_of_many_words_is_read_in_time_that_grows_with_its_length() -> None:
     def run(units: int) -> float:
         text = "http://tv.example.net/" + "live/" * units
-        start = time.perf_counter()
-        redact(text)
-        return time.perf_counter() - start
+        best = float("inf")
+        for _ in range(5):  # the best of several runs: a busy machine slows some, never all
+            start = time.perf_counter()
+            redact(text)
+            best = min(best, time.perf_counter() - start)
+        return best
 
     run(1000)
     small, large = run(4_000), run(32_000)
