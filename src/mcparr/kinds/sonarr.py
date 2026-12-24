@@ -33,6 +33,7 @@ from typing import Annotated, Any, Final, Self
 
 from pydantic import Field, model_validator
 
+from mcparr import download_code
 from mcparr.kinds.base import ServiceKind
 from mcparr.kinds.common import (
     InstanceInput,
@@ -212,6 +213,9 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
 class QueueItem(ToolItem):
     release: str | None
     unknown: bool
+    series_id: int | None
+    episode_id: int | None
+    download: str | None = Field(description=download_code.DESCRIPTION)
     item: EpisodeRef
     status: str | None
     tracked_status: str | None
@@ -268,8 +272,13 @@ async def queue(context: ToolContext, arguments: PagedInput) -> Queue:
     declare(ValueKind.TRACKER_NAME, (item.get("indexer") for item in items))
     projected = [
         QueueItem(
-            release=text(KIND, "queue.title", item.get("title")),
+            release=text(
+                KIND, "queue.title", download_code.hide(item.get("title"), item.get("downloadId"))
+            ),
             unknown=_unknown(item),
+            series_id=whole(item.get("seriesId")),
+            episode_id=whole(item.get("episodeId")),
+            download=download_code.code(item.get("downloadId")),
             item=_episode(item),
             status=word(item.get("status")),
             tracked_status=word(item.get("trackedDownloadStatus")),
@@ -328,6 +337,9 @@ class HistoryItem(ToolItem):
     date: str | None
     event: str | None
     release: str | None
+    series_id: int | None
+    episode_id: int | None
+    download: str | None = Field(description=download_code.DESCRIPTION)
     item: EpisodeRef
     quality: str | None
 
@@ -392,7 +404,14 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         HistoryItem(
             date=when(item.get("date")),
             event=word(item.get("eventType")),
-            release=text(KIND, "history.source_title", item.get("sourceTitle")),
+            release=text(
+                KIND,
+                "history.source_title",
+                download_code.hide(item.get("sourceTitle"), item.get("downloadId")),
+            ),
+            series_id=whole(item.get("seriesId")),
+            episode_id=whole(item.get("episodeId")),
+            download=download_code.code(item.get("downloadId")),
             item=_episode(item),
             quality=quality(item.get("quality")),
         )
@@ -930,7 +949,10 @@ TOOLS: Final = (
             "or a release it could not match to a series) are listed too, with `unknown` true "
             "and Sonarr's messages. `known_total` and `unknown_total` say how many rows "
             "are which (null when more than 500 are queued). A row is one episode: a "
-            "season pack gives a row for each episode."
+            "season pack gives a row for each episode. "
+            "`series_id` and `episode_id` are Sonarr's ids. "
+            "`download` is a code for the download: the same code means the same download in every"
+            " app that lists it, such as the torrent in a client's list."
         ),
         service=KIND,
         input_model=PagedInput,
@@ -944,6 +966,8 @@ TOOLS: Final = (
         description=(
             "Sonarr's history, newest first: grabs, imports, failures, deletions. `since` (an "
             "ISO date or time) and `series_id` narrow it, and `offset` reads the next page. "
+            "Each event has `series_id`, `episode_id` and `download` (a code for the download, "
+            "the same in every app that lists it). "
             "With `since`, `total` is null while the page ends before any older row, "
             "since more may follow."
         ),
