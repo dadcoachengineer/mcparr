@@ -381,6 +381,15 @@ _WHOLE: Final = MARKERS
 _NAME_LENGTH: Final = 300
 
 
+# What a run may stand behind when it begins a value (``token=abc/def``) and is no folder's name:
+# white space, ``=``, a colon, a quote. It is a folder's name only where a path goes on to it.
+_BEGINS_A_VALUE: Final = "=:\"'"
+
+
+def _may_be_a_value(before: str) -> bool:
+    return before.isspace() or before in _BEGINS_A_VALUE
+
+
 def _in_a_path(raw: str, place: int) -> bool:
     """Whether the words before ``place`` can be a folder's name with spaces in it: a separator is
     before them, and no colon or double quote after it, which end a path (``X-Api-Key: ``)."""
@@ -393,7 +402,9 @@ def _cuts_a_path(raw: str, shown: str) -> bool:
     a part, not at its start: a last part read from ``shown`` would run back into the part before
     the separator, a folder (#134). A folder's name can hold a space, so a run after one counts
     where a path goes on to it (see :func:`_in_a_path`); the value of a header does not, though it
-    goes on to the line's end and takes a path with it. Where the runs of ``raw`` cannot be told,
+    goes on to the line's end and takes a path with it. A run glued behind ``=``, a colon or a
+    quote is read the same way: it begins a value, no folder's name, unless a path goes on to it
+    (``token=abc/def for /mnt/a.mkv`` keeps its text). Where the runs of ``raw`` cannot be told,
     it does."""
     if "[REDACTED" not in shown or _SEPARATOR.search(raw) is None:
         return False
@@ -404,7 +415,7 @@ def _cuts_a_path(raw: str, shown: str) -> bool:
         start > 0
         and _NOT_SEPARATOR.match(raw[start - 1])
         and _SEPARATOR.search(raw, start, end)
-        and (not raw[start - 1].isspace() or _in_a_path(raw, start))
+        and (not _may_be_a_value(raw[start - 1]) or _in_a_path(raw, start))
         for start, end, _ in laid
     )
 

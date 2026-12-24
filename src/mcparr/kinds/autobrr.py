@@ -192,6 +192,9 @@ def _tail(label: str, before: str, subtitle: bool, extension: str) -> bool:
     # (after ``DTS-HD``).
     if label in _EXACT or (label == "MA" and before.lower().startswith("dts")):
         return True
+    # ``Blu-ray`` is a tag as written in any case: its first part, ``blu``, is no tag of its own.
+    if label.lower() == "blu-ray":
+        return True
     if (
         shown in _TAG_WORDS
         or shown.isdigit()

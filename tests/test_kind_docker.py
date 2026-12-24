@@ -1053,6 +1053,21 @@ async def test_sixty_mounts_show_the_same_fifty_whatever_the_order() -> None:
     assert len(seen) == 1
 
 
+async def test_a_mount_with_no_answer_for_writable_has_its_place_before_a_read_only_one() -> None:
+    silent = {"Type": "bind", "Destination": "/data"}
+    mounts = [{"Type": "bind", "Destination": "/data", "RW": False} for _ in range(50)]
+    seen = set()
+    for ordered in ([*mounts, silent], [silent, *mounts], [*mounts[:20], silent, *mounts[20:]]):
+        found = inspection() | {"Mounts": ordered}
+        output, _ = await call(
+            DOCKER, "docker_container", {"/containers/web/json": found}, {"container": "web"}
+        )
+        assert isinstance(output, dk.Detail)
+        seen.add(dumped(output))
+        assert [m.read_write for m in output.mounts].count(None) == 1
+    assert len(seen) == 1
+
+
 async def test_mounts_come_by_destination_whatever_the_order() -> None:
     mounts = [
         {"Type": "bind", "Destination": "/data", "RW": False},

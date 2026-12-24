@@ -2,6 +2,7 @@
 ones."""
 
 import json
+import re
 import time
 
 import pytest
@@ -1008,9 +1009,27 @@ def test_identifier_keys_are_left_intact(text: str) -> None:
 
 @pytest.mark.timing
 def test_jwt_scan_is_fast_on_repeated_headers() -> None:
+    # This is the whole of ``redact``: another pass masks the run of ``eyJ-`` first, so the test
+    # holds with no lookbehind in the two JWT patterns. The two tests below hold them to account.
     started = time.perf_counter()
     redact("eyJ-" * 50_000, max_length=200_000)
     assert time.perf_counter() - started < 3.0
+
+
+@pytest.mark.timing
+@pytest.mark.parametrize(
+    ("pattern", "repeats"),
+    [(redact_module._JWT, 200_000), (redact_module._JWT_AT_MARK, 25_000)],
+)
+def test_a_jwt_pattern_does_not_start_inside_a_run_of_name_characters(
+    pattern: re.Pattern[str], repeats: int
+) -> None:
+    # Each ``eyJ`` inside the run would be tried, to read up to 4,096 characters and fail. Without
+    # its lookbehind, a measured 1.0 s for ``_JWT`` and 2.5 s for ``_JWT_AT_MARK`` on these texts
+    # against 0.007 s and 0.001 s with it.
+    started = time.perf_counter()
+    pattern.sub("x", "eyJ-" * repeats)
+    assert time.perf_counter() - started < 0.5
 
 
 @pytest.mark.parametrize(

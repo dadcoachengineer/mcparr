@@ -34,12 +34,13 @@ at most :data:`TABLE_CAP` values of a kind and drops the one seen longest ago, s
 put many distinct addresses into results (text from outside, 16 new ones a call) can push an older
 value out; it then gets a new number when it comes back, never an old one.
 
-A number is never given to a second value, also after a restart: the server stores the highest
-number of each kind (a count, never a value, a tag or a key, see
-:meth:`mcparr.db.Database.marker_highs`) in the transaction that records the call, so a client has
-no number the database does not hold, and a new table goes on from there. After a restart a number
-from before it stands for nothing the table knows. Where the database cannot be written or read,
-the numbers go on in memory and may begin again after the next start (:attr:`Table.kept`).
+A number is never given to a second value by the one server that uses the data folder, also
+after a restart: the server stores the highest number of each kind (a count, never a value, a tag
+or a key, see :meth:`mcparr.db.Database.marker_highs`) in the transaction that records the call,
+so a client has no number the database does not hold, and a new table goes on from there. After
+a restart a number from before it stands for nothing the table knows. Where the database cannot
+be written or read, the numbers go on in memory and may begin again after the next start
+(:attr:`Table.kept`).
 """
 
 from __future__ import annotations
@@ -322,12 +323,13 @@ class Counters:
 class Table:
     """The numbers of one process: ``(kind, normalized value) -> number``, in memory only.
 
-    A kind's counter only goes up, so a number is never given to a second value, also after the
-    table was full. Past ``cap`` entries of a kind the one seen longest ago leaves; its value gets
-    a new number if it comes back. The values are lost at a restart and no value is stored. A
-    table made with ``first`` goes on from those counters, which are the highest numbers given
-    before it (the server keeps them, see :meth:`mcparr.db.Database.marker_highs`): every number
-    up to ``base`` is from before this table and stands for nothing it knows.
+    A kind's counter only goes up, so a number is never given to a second value by the server
+    that uses the data folder, also after the table was full. Past ``cap`` entries of a kind the
+    one seen longest ago leaves; its value gets a new number if it comes back. The values are
+    lost at a restart and no value is stored. A table made with ``first`` goes on from those
+    counters, which are the highest numbers given before it (the server keeps them, see
+    :meth:`mcparr.db.Database.marker_highs`): every number up to ``base`` is from before this
+    table and stands for nothing it knows.
     """
 
     def __init__(

@@ -244,6 +244,50 @@ test.describe("masking", () => {
     expect(asked).toEqual(["291", "191"]);
   });
 
+  test("the button for older changes is off while Refresh waits for the list of changes", async ({
+    page,
+  }) => {
+    const row = (id: number) => ({
+      time: 1_700_000_000 + id,
+      service_title: "qBittorrent",
+      kind_title: "Addresses",
+      from: "masked",
+      to: "shown",
+      by: "admin",
+      notes: [],
+    });
+    let release: () => void = () => undefined;
+    let hold: Promise<void> | null = null;
+    await page.route(/masking\/changes\?/, async (route) => {
+      if (hold !== null) {
+        await hold;
+      }
+      await route.fulfill({
+        json: {
+          changes: Array.from({ length: 10 }, (_, at) => row(300 - at)),
+          total: 300,
+          next_before: 291,
+        },
+      });
+    });
+    await masking(page);
+    const more = page.getByRole("button", { name: /^Show older changes/ });
+    await expect(more).toHaveText("Show older changes (290)");
+    await expect(more).toHaveAttribute("aria-disabled", "false");
+    // Refresh asks for the list again, and the answer is held back.
+    hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await expect(page.getByRole("button", { name: "Refresh" })).toBeDisabled();
+    await expect(more).toHaveAttribute("aria-disabled", "true");
+    await page.waitForTimeout(300);
+    await expect(more).toHaveAttribute("aria-disabled", "true");
+    release();
+    await expect(more).toHaveAttribute("aria-disabled", "false");
+    await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
+  });
+
   test("the page can be used from the keyboard alone", async ({ page }) => {
     await masking(page);
     await page.getByRole("button", { name: "Save" }).focus();

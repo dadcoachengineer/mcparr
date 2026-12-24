@@ -230,10 +230,9 @@ MAX_PORTS: Final = 50
 MAX_MOUNTS: Final = 50
 
 
-def _port_key(item: object) -> tuple[int, str, int, str] | None:
+def _port_key(item: object) -> tuple[int, str, int] | None:
     """What orders a port, or None for one that is not shown: its container port, protocol and
-    published port (none first), then its host address, which is not returned but orders two
-    ports that are otherwise alike."""
+    published port (none first). Two ports that are alike in these are alike in the answer."""
     if not isinstance(item, dict):
         return None
     private = whole(item.get("PrivatePort"))
@@ -241,13 +240,7 @@ def _port_key(item: object) -> tuple[int, str, int, str] | None:
         return None
     public = whole(item.get("PublicPort"))
     shown = public if public is not None and 0 < public < 65536 else 0
-    address = item.get("IP")
-    return (
-        private,
-        word(item.get("Type")) or "",
-        shown,
-        address if isinstance(address, str) else "",
-    )
+    return (private, word(item.get("Type")) or "", shown)
 
 
 def _ports(value: object) -> list[Port]:
@@ -257,7 +250,7 @@ def _ports(value: object) -> list[Port]:
     keys = (key for key in map(_port_key, _items(value)) if key is not None)
     return [
         Port(private=private, public=public or None, protocol=protocol or None)
-        for private, protocol, public, _ in heapq.nsmallest(MAX_PORTS, keys)
+        for private, protocol, public in heapq.nsmallest(MAX_PORTS, keys)
     ]
 
 
@@ -438,13 +431,15 @@ def _health(value: object) -> tuple[str | None, int | None, list[HealthCheck]]:
     return known, whole(value.get("FailingStreak")), checks
 
 
-def _mount_key(item: dict[str, Any]) -> tuple[str, str, bool]:
-    """What orders a mount: where it is mounted, its type, and whether it is writable."""
+def _mount_key(item: dict[str, Any]) -> tuple[str, str, int]:
+    """What orders a mount: where it is mounted, its type, and whether it is writable, as the
+    answer has it (no answer, read-only, writable)."""
     where, kind = item.get("Destination"), item.get("Type")
+    writable = flag(item.get("RW"))
     return (
         where if isinstance(where, str) else "",
         kind if isinstance(kind, str) else "",
-        item.get("RW") is True,
+        -1 if writable is None else int(writable),
     )
 
 

@@ -306,7 +306,7 @@ def masking_view(ws: Workspace, caps: Mapping[str, KindMasking]) -> dict[str, An
 
 def _desired(data: object, caps: Mapping[str, KindMasking]) -> dict[str, dict[ValueKind, str]]:
     """Check ``data`` (service to kind to ``show`` or ``mask``) and return it as a mapping of
-    service to the set of kinds it shows."""
+    service to kind (a :class:`ValueKind`) to the state wanted."""
     if not isinstance(data, dict):
         raise InstanceError(400, "services must be an object")
     if len(data) > MAX_SERVICES:
