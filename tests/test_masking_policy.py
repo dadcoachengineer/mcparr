@@ -409,13 +409,14 @@ def test_the_kinds_only_some_services_have() -> None:
         "recyclarr", "openaudible",
     }  # fmt: skip
     assert having[V.TRACKER_NAME] == {
-        "sonarr", "radarr", "prowlarr", "qbittorrent", "autobrr",
+        "sonarr", "radarr", "prowlarr", "qbittorrent", "deluge", "autobrr",
     }  # fmt: skip
 
 
 DOC_NAMES = {
     "Sonarr": "sonarr", "Radarr": "radarr", "Prowlarr": "prowlarr", "Bazarr": "bazarr",
     "Plex": "plex", "Tautulli": "tautulli", "Seerr": "seerr", "qBittorrent": "qbittorrent",
+    "Deluge": "deluge",
     "autobrr": "autobrr", "Tdarr": "tdarr", "Calibre-Web": "calibreweb", "Docker": "docker",
     "Kometa": "kometa", "Recyclarr": "recyclarr", "OpenAudible": "openaudible",
     "qBit Manage": "qbitmanage", "Maintainerr": "maintainerr", "Uptime Kuma": "kuma",
