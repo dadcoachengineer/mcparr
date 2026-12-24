@@ -1456,6 +1456,15 @@ async def test_a_rate_of_one_or_a_check_under_a_second_is_judged(
     assert found.suspects[0].rate_ratio is not None
 
 
+async def test_a_check_is_judged_where_a_held_value_is_a_word_of_its_status() -> None:
+    tdarr, memory = FakeTdarr(), DictMemory()
+    tdarr.file("fp-a", 1766000000000, ok(24, 4.0), streams=[video("24/1")])
+    with holding(HeldSecrets(["success"])):
+        found, _ = await scan(tdarr, memory)
+    assert found.judged == 1
+    assert found.not_judged[td.Unjudged.NO_SUCCESS] == 0
+
+
 async def test_the_rate_threshold_is_a_percentage_of_a_hundred() -> None:
     # 49.7% of the stream's rate: a suspect below 50%, not below 49%.
     tdarr, memory = FakeTdarr(), DictMemory()

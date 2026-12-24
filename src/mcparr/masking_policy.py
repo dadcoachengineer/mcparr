@@ -142,7 +142,7 @@ def _offers(kinds: Mapping[str, KindMasking]) -> dict[str, frozenset[ValueKind]]
 
 
 def defaults(kinds: Mapping[str, KindMasking]) -> dict[str, frozenset[ValueKind]]:
-    """What each service on the shared masker shows with no entry at all."""
+    """What each service shows with no entry at all."""
     return {name: DEFAULT_SHOWN & k.values for name, k in kinds.items()}
 
 
