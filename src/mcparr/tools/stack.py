@@ -156,17 +156,27 @@ async def run_probe(kind: ServiceKind, client: ServiceClient, name: str) -> Prob
     return ProbeResult(state, version, detail, reason)
 
 
-async def _probe(context: ToolContext, instance: Instance, kind: ServiceKind) -> InstanceHealth:
-    base = {"instance": instance.name, "kind": instance.kind}
+async def probe_instance(
+    context: ToolContext, instance: Instance, kind: ServiceKind
+) -> ProbeResult:
+    """One instance's state, as ``stack_health`` reports it, with the reason a probe failed.
+
+    A switched-off instance and one read from files send nothing, and an instance whose address is
+    not confirmed, or whose login was rejected before, sends no credential (R1)."""
     if not instance.enabled:
-        return InstanceHealth(**base, state="disabled")
+        return ProbeResult("disabled")
     if kind.probe is None:
-        return InstanceHealth(**base, state="file_source")
+        return ProbeResult("file_source")
     try:
         client = context.client(instance.name)
     except ToolError as error:
-        return InstanceHealth(**base, state="not_confirmed", detail=str(error))
-    result = await run_probe(kind, client, instance.name)
+        return ProbeResult("not_confirmed", detail=str(error), reason=reasons.NOT_CONFIRMED)
+    return await run_probe(kind, client, instance.name)
+
+
+async def _probe(context: ToolContext, instance: Instance, kind: ServiceKind) -> InstanceHealth:
+    base = {"instance": instance.name, "kind": instance.kind}
+    result = await probe_instance(context, instance, kind)
     return InstanceHealth(**base, state=result.state, version=result.version, detail=result.detail)
 
 

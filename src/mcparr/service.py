@@ -72,6 +72,7 @@ from mcparr.tools.registry import (
     BadArguments,
     NotConfirmed,
     Registry,
+    ToolContext,
     ToolError,
     ToolMemory,
     ToolOutput,
@@ -1026,6 +1027,18 @@ class McpService:
 
     def initialization_options(self) -> InitializationOptions:
         return self.server.create_initialization_options()
+
+    def state_context(self) -> ToolContext:
+        """What the interface's probes of each instance run with: ``stack_health``'s own rules, the
+        same clients, login gate and confirmed addresses as a tool call (R1)."""
+        return _Context(
+            self.runtime,
+            self._db,
+            self._kinds,
+            self._transport,
+            self._allowed(self.registry.tools["stack_health"]),
+            self.login_locks,
+        )
 
     def offered(self) -> list[ToolSpec]:
         enabled_kinds = {i.kind for i in self.runtime.config.instances if i.enabled}

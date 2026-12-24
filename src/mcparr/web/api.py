@@ -69,6 +69,7 @@ from mcparr.web import lookup as lookup_page
 from mcparr.web import masking as masking_page
 from mcparr.web import settings as settings_page
 from mcparr.web import tools as tools_page
+from mcparr.web.states import StateBoard
 
 API_PREFIX: Final = "/api/v1"
 SESSION_COOKIE: Final = "mcparr_session"
@@ -165,6 +166,9 @@ class WebState:
     # A refused login, setup or password check, once a minute each (#12): the throttle is
     # per client, and a client with many addresses could otherwise write a row per attempt.
     refusals: CoalescedLog = field(default_factory=lambda: CoalescedLog(_log, REFUSAL_LOG_SECONDS))
+    # The kept state of each instance, shared by Home and Instances (#460, #462). None where this
+    # process has no MCP service to probe through: the route then says so.
+    states: StateBoard | None = field(default=None, repr=False)
 
 
 APPLY_SECONDS: Final = 8.0
@@ -968,6 +972,13 @@ async def _lookup(request: Request, state: WebState) -> Response:
     return JSONResponse(lookup_page.lookup_view(text, table, held))
 
 
+async def _states(request: Request, state: WebState) -> Response:
+    if state.states is None:
+        raise _Refused(503, "the states are unavailable in this process")
+    refresh = request.query_params.get("refresh") == "1"
+    return JSONResponse(await state.states.read(refresh=refresh))
+
+
 async def _kinds(request: Request, state: WebState) -> Response:
     return JSONResponse({"kinds": inst.kind_views(state.kinds)})
 
@@ -1153,6 +1164,7 @@ def build_api(state: WebState, static_dir: Path = STATIC_DIR) -> ASGIApp:
             route("/lookup", _lookup_page, ["GET"]),
             route("/lookup", _lookup, ["POST"]),
             route("/kinds", _kinds, ["GET"]),
+            route("/states", _states, ["GET"]),
             route("/instances", _instances, ["GET"]),
             route("/instances", _create_instance, ["POST"]),
             route("/instances/test", _test_instance, ["POST"]),
