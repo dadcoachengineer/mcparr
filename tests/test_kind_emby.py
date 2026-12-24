@@ -10,11 +10,12 @@ reference is silent, ``docs/services.md`` says what could not be confirmed.
 from __future__ import annotations
 
 import itertools
+from collections.abc import Callable
 from typing import Any
 
 import httpx
 import pytest
-from kind_harness import FAKE_KEY, call, dumped
+from kind_harness import FAKE_KEY, call, dumped, tool
 from pydantic import ValidationError
 
 from mcparr.kinds import mediabrowser as mb
@@ -115,7 +116,7 @@ def answers(**overrides: Any) -> dict[str, Any]:
         "/emby/System/Info/Public": PUBLIC,
         "/emby/System/Info": INFO,
         "/emby/Library/VirtualFolders/Query": FOLDERS,
-        "/emby/Items": page([EPISODE, MOVIE]),
+        "/emby/Items": _items(),
         "/emby/Sessions": [SESSION],
         "/emby/System/ActivityLog/Entries": page(
             [
@@ -329,12 +330,25 @@ async def test_every_tool_sends_only_requests_on_the_list_with_the_prefix() -> N
             assert name[:1].isupper(), name
 
 
-def _items(box: dict[str, Any]) -> Any:
+BOX = {"Name": "C", "Id": "7", "Type": "BoxSet", "ChildCount": 2}
+
+
+def _items(box: dict[str, Any] = BOX) -> Callable[[httpx.Request], httpx.Response]:
+    """``/emby/Items`` as Emby 4.10.3 answered on a development server: a collection's members
+    with or without ``Recursive``, a library's items, and, for a ``ParentId`` that is no folder,
+    a 404 with plain text."""
+
     def answer(request: httpx.Request) -> httpx.Response:
         params = request.url.params
         if "Ids" in params:
             rows = [r for r in (box, MOVIE, EPISODE) if r["Id"] in params["Ids"].split(",")]
             return httpx.Response(200, json=page(rows))
+        if "ParentId" in params:
+            if params["ParentId"] == box["Id"]:
+                return httpx.Response(200, json=page([MOVIE, EPISODE]))
+            if params["ParentId"] == "101":
+                return httpx.Response(200, json=page([EPISODE, MOVIE]))
+            return httpx.Response(404, text="The requested item could not be found.")
         if params.get("IncludeItemTypes") == "BoxSet":
             return httpx.Response(200, json=page([box]))
         return httpx.Response(200, json=page([EPISODE, MOVIE]))
@@ -591,6 +605,96 @@ async def test_at_most_twenty_five_users_are_read() -> None:
     assert isinstance(output, mb.History)
     assert len(seen) == mb.MAX_USERS
     assert sum(p.user is not None for p in output.items) == mb.MAX_USERS
+    assert output.names_unread == 15
+    assert "15 plays have no user name" in output.text()
+
+
+async def test_the_answer_counts_the_plays_whose_user_the_cap_left_unread() -> None:
+    # 26 users: 25 are read, one is not. A user Emby no longer has (a 404) is not counted.
+    entries = [stop(f"2025-12-16T10:{n:02d}:00Z", user=100 + n) for n in range(26)]
+    found: dict[str, Any] = {f"/emby/Users/{100 + n}": {"Name": "Someone"} for n in range(26)}
+    found["/emby/Users/125"] = lambda _: httpx.Response(404)  # the newest play
+    output, _ = await call(
+        EMBY,
+        "emby_history",
+        answers(**{"/emby/System/ActivityLog/Entries": page(entries), **found}),
+        {"limit": 40},
+    )
+    assert isinstance(output, mb.History)
+    assert output.names_unread == 1
+    assert sum(p.user is None for p in output.items) == 2  # one gone, one past the cap
+
+
+async def test_emby_does_not_claim_how_long_it_keeps_its_log() -> None:
+    output, _ = await call(EMBY, "emby_history", answers())
+    assert isinstance(output, mb.History)
+    assert output.log_days is None
+    assert output.names_unread == 0
+    text = output.text()
+    assert "not known" in text
+    assert "days" not in text
+    assert "stopped" in text
+    assert "days" not in tool(EMBY, "emby_history").description
+    assert output.oldest_entry == "2025-12-16T16:00:00Z"
+
+
+@pytest.mark.parametrize("library_id", ["5001", "999", "7"])
+async def test_a_library_id_emby_does_not_list_is_never_sent_as_a_parent(library_id: str) -> None:
+    seen: list[str] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return _items()(request)
+
+    with pytest.raises(ToolError, match="no library with that id"):
+        await call(
+            EMBY,
+            "emby_recent",
+            answers(**{"/emby/Items": record}),
+            {"library_id": library_id},
+        )
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    ("collection_id", "message"),
+    [("5001", "not a collection"), ("999", "no collection with that id")],
+)
+async def test_a_collection_id_is_a_parent_only_if_emby_says_it_is_a_box_set(
+    collection_id: str, message: str
+) -> None:
+    seen: list[httpx.Request] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return _items()(request)
+
+    with pytest.raises(ToolError, match=message):
+        await call(
+            EMBY,
+            "emby_collection",
+            answers(**{"/emby/Items": record}),
+            {"collection_id": collection_id},
+        )
+    assert len(seen) == 1
+    assert "ParentId" not in seen[0].url.params
+
+
+async def test_a_collection_lists_its_members_and_says_when_none_came() -> None:
+    output, context = await call(EMBY, "emby_collection", answers(), {"collection_id": "7"})
+    assert isinstance(output, mb.CollectionItems)
+    assert context.sent[1].url.params["Recursive"] == "true"
+    assert [i.item_id for i in output.items] == ["5001", "5002"]
+
+    def none(request: httpx.Request) -> httpx.Response:
+        if "ParentId" in request.url.params:
+            return httpx.Response(200, json=page([]))
+        return _items()(request)
+
+    with pytest.raises(ToolError, match="holds 2 items and the server listed none"):
+        await call(
+            EMBY, "emby_collection", answers(**{"/emby/Items": none}), {"collection_id": "7"}
+        )
 
 
 # --- stack_find ---------------------------------------------------------------------------------
