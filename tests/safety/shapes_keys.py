@@ -40,6 +40,13 @@ PREFIXES = [
     ("a shell flag --token=", "--token="),
     ("a shell flag -p", "-p"),
     ("a tracker URL passkey", "tr=https://tracker.example.com/announce?passkey="),
+    ("a download link's path (#444)", "https://tracker.example.com/download/12345/"),
+    ("an RSS link's path (#444)", "https://tracker.example.com/rss/"),
+    (
+        "a download link, percent-encoded (#444)",
+        "https%3A%2F%2Ftracker.example.com%2Fdownload%2F1%2F",
+    ),
+    ("a download link, JSON-escaped (#444)", r"https:\/\/tracker.example.com\/download\/1\/"),
 ]
 # The headers the redactor knows by name, written with and without a space after the colon and as
 # a quoted key.

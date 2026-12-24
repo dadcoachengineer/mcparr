@@ -99,25 +99,67 @@ memory of the server process only and never written down, so a restart ends its 
 `mcparr --stdio` process on the same data directory doesn't hold it. MCParr holds the last 32 values
 tested this way.
 
-## Tools and Activity
+## Tools and Masking
 
-The **Tools** page lists every tool with the exact requests it may send: method, path, query and
-body. It's built from the same list MCParr enforces, so it can't show more or less than MCParr
-actually sends (#23). Each tool has a switch. The switches are the `tools` section of
-`config.yaml` (`default`, and `overrides` per tool). A tool that's switched on is offered only while
-an enabled instance of its service exists.
+The **Tools and Masking** page has one drawer for each app, closed at first. A closed drawer is one
+row: the app's name, whether it has an instance, how many of its tools are on ("3 of 4 tools on"),
+and, in orange, what it shows beyond the defaults ("shows addresses"). A drawer that has a change
+you haven't saved says how many. Open, a drawer has two parts:
 
-A switch, like a change on the Masking page, has applied in the server when its save returns. If
-it can't be applied then (the log of changes can't be written, it can't be read, or it takes over
-8 seconds), the page says it is saved and not yet applied, and the System page says why. MCParr
-keeps the old setting meanwhile, and applies the saved one by itself within a few seconds unless the
-file itself is the cause: a file that is refused stays so until it is changed. The answer to a save
-does not wait for MCP clients to be told. A `--stdio` process finds a change within its poll of 2
-seconds.
+- **Tools.** Each tool has a switch, a description and the exact requests it may send: method, path,
+  query and body. A tool that reads files instead of calling an app says "reads a file". The list is
+  built from the same list MCParr enforces, so it can't show more or less than MCParr actually
+  sends (#23). **All tools of this app** switches every tool of the app and changes nothing in
+  Masking. A tool that is switched on is offered only while an enabled instance of its app exists.
+- **What the assistant sees.** One setting for each kind of value that the app's answers can hold,
+  **Masked** or **Shown**, with the default beside it.
+
+The tools that read several apps at once, `stack_find` and `stack_health`, belong to no app. They
+have their own drawer, **Across apps**. They never show more than the defaults, whatever an app
+shows in its own tools. The warnings of an app in `stack_health` are also hidden where that app's
+setting hides them.
+
+**New tools** (on or off) is what a tool does when you haven't set it yourself, and so what a tool
+added by a later release does. A tool you have set yourself keeps its setting when New tools
+changes. The page marks a tool "kept as set" only when its own setting equals New tools, since that
+is the one case where it won't follow a change.
+
+The explanations at the top are folded under **How this works**, open the first time you see the
+page and closed after that. Apps are listed alphabetically by their shown name, without regard to
+case, with **Across apps** last, and an app with no instance is muted, since it offers nothing.
+
+**Finding your way.** The search finds an app or a tool by name or description, and opens what it
+finds. The filter keeps all apps, the apps with an instance, or the apps that differ from the
+defaults. **Open all** and **Close all** do what they say, and the page remembers which drawers are
+open until you reload it. A drawer's content is in the page when it is closed, so the browser's own
+search finds text in it.
+
+**Saving.** The tool switches are the `tools` section of `config.yaml` (`default`, and `overrides`
+per tool), and the masking choices are its `masking` section. One **Save** writes both. It is one
+request (`PUT /api/v1/apps`) that checks each part as its own route always has, and then writes
+`config.yaml` once and logs the masking changes with that write, so the file and the log of changes
+hold both parts or neither. If a part is refused, or `config.yaml` changed since the page loaded
+(by hand, or in another tab), nothing is saved, the page says so, and your changes stay on it until
+you Refresh. The count of unsaved changes is in the toolbar, and leaving the page, or closing the
+tab, asks first. The older routes (`PUT /api/v1/tools` and `PUT /api/v1/settings/masking`) still
+work and save one part each. The old addresses, `#/tools` and `#/settings/masking`, lead to this
+page, and the second scrolls to the masking notes and the log of changes at its foot.
+
+A save has applied in the server when it returns. If it can't be applied then (the log of changes
+can't be written, it can't be read, or it takes over 8 seconds), the page says it is saved and not
+yet applied, for both parts, and the System page says why. MCParr keeps the old setting meanwhile,
+and applies the saved one by itself within a few seconds unless the file itself is the cause: a file
+that is refused stays so until it is changed. The answer to a save does not wait for MCP clients to
+be told. A `--stdio` process finds a change within its poll of 2 seconds. MCParr tells its clients
+that the tool list changed, over stdio too, but a client decides whether to ask for it again: Claude
+Desktop took a newly switched-on tool up only after a restart (observed on 2026-12-24), so restart
+the client if a tool you switched on is not offered.
 
 A switch for a tool this MCParr doesn't have (one an upgrade renamed or removed) stops startup
-(R6). When that's `config.yaml`'s only problem, the Tools page names those tools and offers to
-remove their switches.
+(R6). When that's `config.yaml`'s only problem, the Tools and Masking page names those tools and
+offers to remove their switches.
+
+## Activity
 
 The **Activity** page lists every tool call, with its arguments redacted, and filters by tool,
 instance, outcome and reason. Results aren't kept. A Test from the Instances page is logged too,
@@ -142,7 +184,7 @@ succeeded or was cancelled, show none. The same word is in the web API (`reason`
 | `not confirmed` | The instance's credential is not yet confirmed for its address, so nothing was sent. |
 | `bad arguments` | The arguments didn't fit the tool (no instance named where there are several, say), or named something the instance doesn't allow. |
 | `too large` | The answer, or the result, was bigger than MCParr returns. |
-| `switched off` | The tool is on MCParr's list but switched off on the Tools page, or its service has no enabled instance. |
+| `switched off` | The tool is on MCParr's list but switched off on the Tools and Masking page, or its service has no enabled instance. |
 | `unexpected answer` | The app answered, but not in a form MCParr reads: a redirect, text that isn't JSON, a login answer it doesn't know. |
 | `app error` | The app answered with another HTTP error (a 400 or a 500, say), or MCParr is not logging in for a while after a login that failed (with an error, a timeout, a 403 or an answer it doesn't know). |
 | `unreadable` | A file or folder MCParr reads for the instance could not be read. |
@@ -168,11 +210,38 @@ says in words which addresses the server listens on. Over-redacting never leaks 
 hides, and an allowance for one format would loosen a safety pass for a cosmetic gain, so I keep
 it as it is.
 
+**A passkey in a download link.** A tracker's download link often has the passkey in its path
+(`https://tracker.example/download/123/<key>`). In autobrr's errors, no link's path is shown. In
+other text, a run of 16 or more letters and digits in the path, query or fragment of a link is
+hidden when a part of its path has `download`, `torrent` or `rss` in its name (`rssdownload.php`,
+`getrss.php`), or is `dl` or `d`, unless the run is digits alone or reads as words, as a release's
+name or a file's name does. The link may have no scheme, may sit in the query of another, and may be
+percent-encoded (any number of times) or JSON-escaped, also in JSON in JSON, and nested in other
+links: a cut is safe at 1 to 5 levels of nesting, each encoded 0 to 4 times, and past 6 levels the
+query is read as key runs only. Some keys are not recognized: one of fewer than 16 characters; one
+written in pieces joined by dots (a part with dots is a name, as a release's is); one that a `-`,
+`_`, `&` or `%` splits into pieces under 16 (`fake-api-key-0000` reads as a slug); one that reads as
+words (at 16 characters: small letters alone 3.7 in 100, small letters and digits 1.1, hex 0.6,
+mixed letters 0.4, capitals and digits, Base32 and capitals alone none); one made of short
+capitalized chunks, which cannot be told from a title (more than half show); one in a path with none
+of those words, in a link's host, or in a link inside a link's path; one in a link broken over two
+lines; and the front of a key in a line that another program cut. A title written as words, each
+with one capital and two small letters or more and at most 15 letters, is read as a name (5 of
+20,000 random mixed-letter keys read as one). A run of 16 or more capitals is never read as a word.
+A lower-case word with few vowels may be hidden.
+
+**A release's name in autobrr's errors.** An error of a failed push repeats the release's name, and
+`autobrr_releases` returns that name in its `name` field. The name is shown in the error as the
+field shows it, where it stands as written. A value that MCParr stores (a key, an IRC nick, a user
+name) in the name is hidden, and so is a host or key that stands beside it. A host name written
+inside a longer name that MCParr does not store is shown, as the field shows it. A name that is a
+host name from end to end (`Some.Show.WEB`, letters and dots alone) reads `[REDACTED-HOST]`.
+
 ## What your assistant sees
 
-**Settings, Masking** has one setting for each app and each kind of value that its answers can hold.
-*Masked* means that your assistant reads `[REDACTED]` in its place, and *Shown* that it reads the
-value itself.
+The **Tools and Masking** page has one setting for each app and each kind of value that its answers
+can hold. *Masked* means that your assistant reads `[REDACTED]` in its place, and *Shown* that it
+reads the value itself.
 
 | Kind of value | At first |
 | --- | --- |
@@ -180,9 +249,10 @@ value itself.
 | Addresses and some host names, email addresses, user names, IRC nicks | masked |
 | Folder and file paths, tracker and indexer names, display names | shown |
 
-A change applies when you save it. The page keeps a log of the changes, which can't be edited. The
-settings are the `masking` section of `config.yaml`, and only what differs from the default is
-written there. A save on the page drops comments from the file:
+Credentials are said once, at the top of the page, since no app has a setting for them. A change
+applies when you save it. The page keeps a log of the changes, which can't be edited, with how long
+ago each was made and the exact time on hover. The settings are the `masking` section of
+`config.yaml`, and only what differs from the default is written there. A save on the page drops comments from the file:
 
 ```yaml
 masking:
@@ -193,7 +263,10 @@ masking:
       file_path: mask      # its folder paths may not
 ```
 
-An answer from an app that shows more than its defaults begins with a line that says so. Activity,
+An answer from an app that shows more than its defaults begins with a line that says so. The tools
+that read several apps, `stack_find` and `stack_health`, mask as the defaults do and show nothing
+more, whatever an app shows in its own tools; in `stack_health` the warnings an app reports about
+itself are also hidden where that app's setting hides them. Activity,
 MCParr's log and the log export always hide passwords, addresses, email addresses and user names,
 whatever you choose here. [What each app can hold](services.md) is listed for each of them. MCParr
 also hides credentials that it doesn't store, where it knows them by their form, but it can miss
