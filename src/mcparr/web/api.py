@@ -42,7 +42,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mcparr import __version__
 from mcparr.applog import REFUSAL_LOG_SECONDS, CoalescedLog
-from mcparr.config import Config, ConfigError
+from mcparr.config import NAME_RULE, Config, ConfigError
 from mcparr.credentials import (
     CredentialError,
     new_mcp_token,
@@ -64,12 +64,14 @@ from mcparr.safety.masker import mask_for_log
 from mcparr.safety.redact import holding_also, without_held
 from mcparr.web import apps as apps_page
 from mcparr.web import auth
+from mcparr.web import home as home_page
 from mcparr.web import instances as inst
 from mcparr.web import logging_settings as logging_page
 from mcparr.web import lookup as lookup_page
 from mcparr.web import masking as masking_page
 from mcparr.web import settings as settings_page
 from mcparr.web import tools as tools_page
+from mcparr.web.states import StateBoard
 
 API_PREFIX: Final = "/api/v1"
 SESSION_COOKIE: Final = "mcparr_session"
@@ -166,6 +168,9 @@ class WebState:
     # A refused login, setup or password check, once a minute each (#12): the throttle is
     # per client, and a client with many addresses could otherwise write a row per attempt.
     refusals: CoalescedLog = field(default_factory=lambda: CoalescedLog(_log, REFUSAL_LOG_SECONDS))
+    # The kept state of each instance, shared by Home and Instances (#460, #462). None where this
+    # process has no MCP service to probe through: the route then says so.
+    states: StateBoard | None = field(default=None, repr=False)
 
 
 APPLY_SECONDS: Final = 8.0
@@ -540,7 +545,11 @@ def _workspace(state: WebState) -> inst.Workspace:
 
 
 def _instance_error(error: inst.InstanceError) -> Response:
-    return JSONResponse({"error": error.message}, status_code=error.status)
+    body: dict[str, Any] = {"error": error.message}
+    if error.field is not None:
+        body["field"] = error.field
+        body["suggestion"] = error.suggestion
+    return JSONResponse(body, status_code=error.status)
 
 
 def _check_password(request: Request, state: WebState, password: str) -> None:
@@ -777,7 +786,10 @@ async def _new_token(request: Request, state: WebState) -> Response:
         return _instance_error(error)
     _log.info("a new bearer token was created for the HTTP transport")
     # Shown this once; only its hash is kept.
-    return JSONResponse({"token": token}, headers={"Cache-Control": "no-store"})
+    return JSONResponse(
+        {"token": token, "tag": (updated.mcp_token_sha256 or "")[:8]},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 async def _change_login(request: Request, state: WebState) -> Response:
@@ -1033,8 +1045,25 @@ async def _lookup(request: Request, state: WebState) -> Response:
     return JSONResponse(lookup_page.lookup_view(text, table, held))
 
 
+async def _home(request: Request, state: WebState) -> Response:
+    try:
+        ws = _workspace(state)
+    except inst.InstanceError as error:
+        return JSONResponse(
+            {"error": error.message, "activity": home_page.activity_view(state.db, time.time())}
+        )
+    return JSONResponse(home_page.home_view(ws, state.db, _masking_kinds(state)))
+
+
+async def _states(request: Request, state: WebState) -> Response:
+    if state.states is None:
+        raise _Refused(503, "the states are unavailable in this process")
+    refresh = request.query_params.get("refresh") == "1"
+    return JSONResponse(await state.states.read(refresh=refresh))
+
+
 async def _kinds(request: Request, state: WebState) -> Response:
-    return JSONResponse({"kinds": inst.kind_views(state.kinds)})
+    return JSONResponse({"kinds": inst.kind_views(state.kinds), "name_rule": NAME_RULE})
 
 
 async def _instances(request: Request, state: WebState) -> Response:
@@ -1227,6 +1256,8 @@ def build_api(state: WebState, static_dir: Path = STATIC_DIR) -> ASGIApp:
             route("/lookup", _lookup_page, ["GET"]),
             route("/lookup", _lookup, ["POST"]),
             route("/kinds", _kinds, ["GET"]),
+            route("/states", _states, ["GET"]),
+            route("/home", _home, ["GET"]),
             route("/instances", _instances, ["GET"]),
             route("/instances", _create_instance, ["POST"]),
             route("/instances/test", _test_instance, ["POST"]),

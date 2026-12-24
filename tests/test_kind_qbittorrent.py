@@ -697,9 +697,7 @@ async def test_the_probe_logs_in_and_reads_the_version() -> None:
     assert sent[1].headers["cookie"] == "SID=abc"
 
 
-@pytest.mark.parametrize(
-    ("body", "version"), [(b"v4.6.7\n", "v4.6.7"), (b"<html>", None), (b"", None)]
-)
+@pytest.mark.parametrize(("body", "version"), [(b"v4.6.7\n", "v4.6.7"), (b"5.0.2", "5.0.2")])
 async def test_the_probe_reports_only_a_version_shaped_answer(
     body: bytes, version: str | None
 ) -> None:
@@ -714,6 +712,19 @@ async def test_the_probe_reports_only_a_version_shaped_answer(
     assert result.version == version
 
 
+@pytest.mark.parametrize("body", [b"<html>", b"", b"OK", b'"text"', b"[1]"])
+async def test_the_probe_refuses_an_answer_that_is_not_a_version(body: bytes) -> None:
+    client, _ = probe_client(
+        {
+            LOGIN: httpx.Response(200, text="Ok."),
+            "/api/v2/app/version": httpx.Response(200, content=body),
+        }
+    )
+    with pytest.raises(ToolError, match="not in the expected shape"):
+        await probe(client)
+    await client.aclose()
+
+
 async def test_the_probe_refuses_a_version_that_is_not_ascii() -> None:
     client, _ = probe_client(
         {
@@ -721,7 +732,7 @@ async def test_the_probe_refuses_a_version_that_is_not_ascii() -> None:
             "/api/v2/app/version": httpx.Response(200, content=b"v5.\xff"),
         }
     )
-    with pytest.raises(ValueError, match="not a version"):
+    with pytest.raises(ToolError, match="not in the expected shape"):
         await probe(client)
     await client.aclose()
 

@@ -48,6 +48,7 @@ from mcparr.kinds.common import (
     MESSAGE_LENGTH,
     Paged,
     PagedInput,
+    as_app_dict,
     as_dict,
     as_list,
     choose_instance,
@@ -180,7 +181,7 @@ def headers(credentials: Mapping[str, str]) -> Mapping[str, str]:
 
 
 async def probe(client: ServiceClient) -> Probe:
-    config = as_dict(await get_json(client, "config"), KIND, client.instance)
+    config = as_app_dict(await get_json(client, "config"), KIND, client.instance, "version")
     return Probe(version=clean_version(config.get("version")))
 
 

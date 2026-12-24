@@ -101,9 +101,9 @@
             </li>
             <li class="slide" id="shot-status">
               <figure>
-                <figcaption>Status: MCParr's own health checks.</figcaption>
+                <figcaption>MCParr's own health checks, now listed on Home under Needs attention.</figcaption>
                 <a href="assets/screenshots/status-dark.png"><img src="assets/screenshots/status-dark.png" width="1440" height="900" loading="lazy"
-                  alt="The Status page: two health messages, a warning that an instance's credential is not confirmed for its URL and an error that a log export fails, then the version, platform and data directory."></a>
+                  alt="MCParr's health messages, which Home now lists under Needs attention, as an earlier version's Status page showed them: two health messages, a warning that an instance's credential is not confirmed for its URL and an error that a log export fails, then the version, platform and data directory."></a>
               </figure>
               <a class="arrow arrow-prev" href="#shot-activity" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
               <a class="arrow arrow-next" href="#shot-logging" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
@@ -131,7 +131,7 @@
             <li><a href="#shot-instances" aria-label="Screenshot 1: Instances: every app you've connected"></a></li>
             <li><a href="#shot-tools" aria-label="Screenshot 2: Tools: what each one is allowed to request"></a></li>
             <li><a href="#shot-activity" aria-label="Screenshot 3: Activity: every call your assistant made"></a></li>
-            <li><a href="#shot-status" aria-label="Screenshot 4: Status: MCParr's own health checks"></a></li>
+            <li><a href="#shot-status" aria-label="Screenshot 4: MCParr's own health checks"></a></li>
             <li><a href="#shot-logging" aria-label="Screenshot 5: Log export: send logs to your syslog collector"></a></li>
             <li><a href="#shot-light" aria-label="Screenshot 6: A light theme, too"></a></li>
             </ol>
@@ -466,8 +466,8 @@
             <section aria-labelledby="qs-client">
               <h3 id="qs-client">4. Connect your assistant</h3>
               <p>
-                <strong>Claude Code, over HTTP.</strong> In Settings, General, switch on the HTTP
-                transport and make a bearer token (it is shown once). Then:
+                <strong>Claude Code, over HTTP.</strong> Switch on the HTTP transport in Settings,
+                General, then make a bearer token on Home (it is shown once). Then:
               </p>
 <pre><code>claude mcp add --transport http mcparr http://localhost:9797/mcp \
   --header "Authorization: Bearer &lt;token&gt;"</code></pre>

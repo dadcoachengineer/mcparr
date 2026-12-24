@@ -25,6 +25,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import stat
 import tempfile
 import time
@@ -42,6 +43,7 @@ from mcparr import reasons, yamlstrict
 from mcparr.config import (
     CONFIG_FILE,
     MAX_CONFIG_BYTES,
+    NAME_RULE,
     Config,
     ConfigError,
     CredentialSource,
@@ -49,10 +51,12 @@ from mcparr.config import (
     FileReference,
     Instance,
     StoredCredential,
+    is_name,
     parse_config,
     part_is_secret,
     part_label,
     part_order,
+    suggest_name,
 )
 from mcparr.credentials import (
     OWN_DATA_REFUSAL,
@@ -87,10 +91,49 @@ _FILE_FORMATS: Final = ("raw", "dotenv", "yaml")
 class InstanceError(Exception):
     """A change or a Test the interface refuses. The message never holds a credential value."""
 
-    def __init__(self, status: int, message: str) -> None:
+    def __init__(
+        self,
+        status: int,
+        message: str,
+        *,
+        field: str | None = None,
+        suggestion: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.status = status
         self.message = message
+        # The form field the message is about, and a value to offer in its place (#463).
+        self.field = field
+        self.suggestion = suggestion
+
+
+_LOCATED = re.compile(r"config\.yaml: ([A-Za-z0-9_.]+): (.*)", re.DOTALL)
+_BOUNDS = (
+    (re.compile(r"Input should be less than or equal to (\S+)"), r"must be at most \1"),
+    (re.compile(r"Input should be greater than or equal to (\S+)"), r"must be at least \1"),
+    (re.compile(r"Input should be a valid integer.*"), "must be a whole number"),
+)
+
+
+def plain(error: ConfigError) -> str:
+    """A validation error of ``config.yaml`` as a sentence for the page: the field in words and
+    not as a path, and no library wording (``Value error,``, ``Input should be``). The rule itself
+    is the server's, here as in ``config.yaml``; the page repeats none of it (#463)."""
+    found = _LOCATED.fullmatch(str(error))
+    if found is None:
+        return str(error)
+    path, message = found.groups()
+    parts = path.split(".")
+    message = message.removeprefix("Value error, ")
+    for pattern, words in _BOUNDS:
+        message = pattern.sub(words, message)
+    last = parts[-1]
+    if message.startswith(last):
+        return message
+    label = last.replace("_", " ")
+    if parts[0] == "log_export" and len(parts) > 2 and parts[1].isdigit():
+        return f"Destination {int(parts[1]) + 1}, {label}: {message}"
+    return f"{label[0].upper() + label[1:]}: {message}"
 
 
 # --- reading and writing config.yaml --------------------------------------------------------------
@@ -230,44 +273,54 @@ class KindLabel:
     also: tuple[str, ...] = ()
     # A line of advice the form shows under the URL.
     url_note: str | None = None
+    # A neutral Lucide icon that says what the app does, by its kebab-case name; never a brand's
+    # logo. The interface knows a fixed set and draws a plain box for any other (#460).
+    icon: str = "box"
 
 
 # The picker's groups, in the order it shows them; a kind with no label goes in "Other", last.
 KIND_GROUPS: Final = ("Arr apps", "Downloads", "Media", "Books", "System", "Other")
 KIND_LABELS: Final[Mapping[str, KindLabel]] = {
-    "sonarr": KindLabel("Sonarr", "Arr apps"),
-    "radarr": KindLabel("Radarr", "Arr apps"),
-    "lidarr": KindLabel("Lidarr", "Arr apps"),
-    "bazarr": KindLabel("Bazarr", "Arr apps"),
-    "prowlarr": KindLabel("Prowlarr", "Arr apps"),
-    "recyclarr": KindLabel("Recyclarr", "Arr apps"),
-    "qbittorrent": KindLabel("qBittorrent", "Downloads"),
-    "deluge": KindLabel("Deluge", "Downloads"),
-    "qbitmanage": KindLabel("qbit_manage", "Downloads"),
-    "sabnzbd": KindLabel("SABnzbd", "Downloads"),
-    "transmission": KindLabel("Transmission", "Downloads"),
-    "autobrr": KindLabel("autobrr", "Downloads"),
-    "flaresolverr": KindLabel("FlareSolverr", "Downloads"),
-    "mousehole": KindLabel("MouseHole", "Downloads"),
-    "nzbget": KindLabel("NZBGet", "Downloads"),
-    "threadfin": KindLabel("Threadfin", "Media", url_note=THREADFIN_URL_NOTE),
-    "plex": KindLabel("Plex", "Media"),
-    "jellyfin": KindLabel("Jellyfin", "Media"),
-    "emby": KindLabel("Emby", "Media", url_note=EMBY_URL_NOTE),
-    "tautulli": KindLabel("Tautulli", "Media"),
-    "tracearr": KindLabel("Tracearr", "Media"),
-    "seerr": KindLabel("Seerr", "Media", ("Overseerr", "Jellyseerr")),
-    "maintainerr": KindLabel("Maintainerr", "Media"),
-    "kometa": KindLabel("Kometa", "Media"),
-    "tdarr": KindLabel("Tdarr", "Media"),
-    "calibreweb": KindLabel("Calibre-Web", "Books", ("Calibre-Web Automated",)),
-    "readmeabook": KindLabel("ReadMeABook", "Books"),
-    "shelfmark": KindLabel("Shelfmark", "Books"),
-    "openaudible": KindLabel("OpenAudible", "Books"),
-    "docker": KindLabel("Docker", "System"),
-    "kuma": KindLabel("Uptime Kuma", "System"),
-    "npm": KindLabel("Nginx Proxy Manager", "System", ("NPM",)),
+    "sonarr": KindLabel("Sonarr", "Arr apps", icon="tv"),
+    "radarr": KindLabel("Radarr", "Arr apps", icon="film"),
+    "lidarr": KindLabel("Lidarr", "Arr apps", icon="music"),
+    "bazarr": KindLabel("Bazarr", "Arr apps", icon="captions"),
+    "prowlarr": KindLabel("Prowlarr", "Arr apps", icon="rss"),
+    "recyclarr": KindLabel("Recyclarr", "Arr apps", icon="recycle"),
+    "qbittorrent": KindLabel("qBittorrent", "Downloads", icon="arrow-down-to-line"),
+    "sabnzbd": KindLabel("SABnzbd", "Downloads", icon="newspaper"),
+    "nzbget": KindLabel("NZBGet", "Downloads", icon="newspaper"),
+    "transmission": KindLabel("Transmission", "Downloads", icon="arrow-down-to-line"),
+    "deluge": KindLabel("Deluge", "Downloads", icon="arrow-down-to-line"),
+    "qbitmanage": KindLabel("qbit_manage", "Downloads", icon="list-checks"),
+    "autobrr": KindLabel("autobrr", "Downloads", icon="zap"),
+    "flaresolverr": KindLabel("FlareSolverr", "Downloads", icon="shield-check"),
+    "mousehole": KindLabel("MouseHole", "Downloads", icon="waypoints"),
+    "threadfin": KindLabel("Threadfin", "Media", url_note=THREADFIN_URL_NOTE, icon="radio-tower"),
+    "plex": KindLabel("Plex", "Media", icon="circle-play"),
+    "jellyfin": KindLabel("Jellyfin", "Media", icon="clapperboard"),
+    "emby": KindLabel("Emby", "Media", url_note=EMBY_URL_NOTE, icon="monitor-play"),
+    "tautulli": KindLabel("Tautulli", "Media", icon="chart-no-axes-combined"),
+    "tracearr": KindLabel("Tracearr", "Media", icon="radar"),
+    "seerr": KindLabel("Seerr", "Media", ("Overseerr", "Jellyseerr"), icon="ticket"),
+    "maintainerr": KindLabel("Maintainerr", "Media", icon="brush-cleaning"),
+    "kometa": KindLabel("Kometa", "Media", icon="layout-grid"),
+    "tdarr": KindLabel("Tdarr", "Media", icon="repeat"),
+    "calibreweb": KindLabel("Calibre-Web", "Books", ("Calibre-Web Automated",), icon="book-open"),
+    "readmeabook": KindLabel("ReadMeABook", "Books", icon="library"),
+    "shelfmark": KindLabel("Shelfmark", "Books", icon="bookmark"),
+    "openaudible": KindLabel("OpenAudible", "Books", icon="headphones"),
+    "docker": KindLabel("Docker", "System", icon="container"),
+    "kuma": KindLabel("Uptime Kuma", "System", icon="activity"),
+    "npm": KindLabel("Nginx Proxy Manager", "System", ("NPM",), icon="network"),
 }
+
+
+def app_name(kind: str) -> str:
+    """The app's proper name ("Calibre-Web", "Uptime Kuma") for a kind, or the kind's own word where
+    MCParr has no label for it. Every page that names an app takes it from here (#463)."""
+    label = KIND_LABELS.get(kind)
+    return label.title if label is not None else kind
 
 
 def kind_views(kinds: Mapping[str, ServiceKind]) -> list[dict[str, Any]]:
@@ -279,7 +332,8 @@ def kind_views(kinds: Mapping[str, ServiceKind]) -> list[dict[str, Any]]:
         views.append(
             {
                 "name": name,
-                "title": label.title,
+                "title": app_name(name),
+                "icon": label.icon,
                 "group": label.group,
                 "group_rank": KIND_GROUPS.index(label.group),
                 "also": list(label.also),
@@ -332,6 +386,7 @@ def instance_view(instance: Instance, credentials: CredentialFile, db: Database)
     stored = credentials.stored.get(instance.name, {})
     return {
         "kind": instance.kind,
+        "app": app_name(instance.kind),
         "name": instance.name,
         "url": instance.url,
         "enabled": instance.enabled,
@@ -380,6 +435,8 @@ def parse_draft(data: object) -> Draft:
         "kind": _text(data.get("kind"), "kind", limit=64),
         "name": _text(data.get("name"), "name", limit=64),
     }
+    if not is_name(entry["name"]):
+        raise InstanceError(400, NAME_RULE, field="name", suggestion=suggest_name(entry["name"]))
     url = data.get("url")
     if url is not None and url != "":
         entry["url"] = _text(url, "url", limit=2048).strip()

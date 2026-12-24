@@ -23,7 +23,7 @@ from mcparr.config import (
     normalized_origin,
     parse_config,
 )
-from mcparr.web.instances import InstanceError, Workspace, config_document, kind_schemas
+from mcparr.web.instances import InstanceError, Workspace, config_document, kind_schemas, plain
 
 # These are read once, when the server starts listening.
 RESTART_FIELDS: Final = ("bind", "port", "url_base")
@@ -60,7 +60,7 @@ def plan_general(ws: Workspace, data: object) -> Config:
     try:
         return parse_config(document, kinds=kind_schemas(ws.kinds), tools=ws.tools)
     except ConfigError as error:
-        raise InstanceError(400, str(error)) from None
+        raise InstanceError(400, plain(error)) from None
 
 
 def check_reachable(
@@ -70,7 +70,7 @@ def check_reachable(
     try:
         hosts, origins = effective_allowlists(config, env)
     except ConfigError as error:
-        raise InstanceError(400, str(error)) from None
+        raise InstanceError(400, plain(error)) from None
     bare = host_without_port(host) if host is not None else None
     if bare is None or bare not in hosts.values:
         raise InstanceError(

@@ -55,6 +55,7 @@ from mcparr.kinds.common import (
     InstanceInput,
     Paged,
     PagedInput,
+    as_app_dict,
     as_dict,
     as_list,
     choose_instance,
@@ -156,7 +157,9 @@ REQUESTS: Final = RequestList(
 
 
 async def probe(client: ServiceClient) -> Probe:
-    answer = as_dict(await get_json(client, "version"), KIND, client.instance)
+    answer = as_app_dict(
+        await get_json(client, "version"), KIND, client.instance, "Version", "ApiVersion"
+    )
     return Probe(version=clean_version(answer.get("Version")))
 
 

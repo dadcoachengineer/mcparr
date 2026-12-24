@@ -246,6 +246,15 @@ class ActivityRecord:
     entry: ActivityEntry
 
 
+@dataclass(frozen=True)
+class ActivitySummary:
+    calls: int
+    failed: int
+    # The latest clients with the time each last called, newest first.
+    clients: list[tuple[str, float]]
+    failures: list[ActivityRecord]
+
+
 ACTIVITY_FILTERS: Final = ("tool", "instance", "outcome", "reason")
 _DISTINCT_ACTIVITY: Final = {
     "tool": "SELECT DISTINCT tool FROM activity ORDER BY tool LIMIT ?",
@@ -453,6 +462,35 @@ class Database:
                 },
             ).fetchall()
         return [ActivityRecord(row[0], ActivityEntry(*row[1:])) for row in rows]
+
+    def activity_summary(
+        self, since: float, *, clients: int = 5, failures: int = 5
+    ) -> ActivitySummary:
+        """Home's figures: the calls made since ``since`` and how many failed (any outcome but
+        ``ok`` and ``cancelled``), the latest clients seen (any time) and the latest failures."""
+        with self._connect() as conn:
+            calls, failed = conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(outcome NOT IN ('ok', 'cancelled')), 0)"
+                " FROM activity WHERE time >= ?",
+                (since,),
+            ).fetchone()
+            seen = conn.execute(
+                "SELECT client, MAX(time) AS last FROM activity GROUP BY client"
+                " ORDER BY last DESC LIMIT ?",
+                (clients,),
+            ).fetchall()
+            bad = conn.execute(
+                "SELECT id, time, client, tool, instance, arguments, outcome, duration_ms,"
+                " result_bytes, transport, address, masking_shown, reason FROM activity"
+                " WHERE outcome NOT IN ('ok', 'cancelled') ORDER BY time DESC, id DESC LIMIT ?",
+                (failures,),
+            ).fetchall()
+        return ActivitySummary(
+            calls=int(calls),
+            failed=int(failed),
+            clients=[(str(row[0]), float(row[1])) for row in seen],
+            failures=[ActivityRecord(row[0], ActivityEntry(*row[1:])) for row in bad],
+        )
 
     def activity_values(self, limit: int = 500) -> dict[str, list[str]]:
         """The distinct values of each filter column, for the page's filter lists."""
