@@ -1206,6 +1206,7 @@ def test_the_shared_torrent_and_page_are_what_they_were_for_a_client_with_no_goa
         "download",
         "category",
         "state",
+        "standing",
         "progress",
         "ratio",
         "size",

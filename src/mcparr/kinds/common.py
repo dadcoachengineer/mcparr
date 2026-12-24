@@ -23,6 +23,7 @@ from pydantic import Field, field_validator
 
 from mcparr import download_code
 from mcparr.kinds.base import clean_version
+from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.rules import ArgValue, Scalar
 from mcparr.safety import marker_guard
@@ -31,8 +32,10 @@ from mcparr.safety.markers import mark_runs_within
 from mcparr.safety.masker import (
     EDGE_LEAST,
     MARKERS,
+    Category,
     Declared,
     Edge,
+    Literal,
     held_masker,
     mask,
     mask_held,
@@ -46,7 +49,7 @@ from mcparr.safety.redact import (
     shows_other,
     unstepped,
 )
-from mcparr.safety.shown import declared_names, read_over
+from mcparr.safety.shown import declared_names, hides, read_over
 from mcparr.tools.registry import (
     BadArguments,
     ToolContext,
@@ -399,6 +402,27 @@ def text(
 # What stands for a dot in a kept run while the shape passes read the text: an ASCII character that
 # no shape reads, and that a kept value (digits and dots) and a Docker tag can not hold.
 _STAND_IN: Final = "~"
+
+
+def device_text(
+    service: str,
+    field: str,
+    value: object,
+    *,
+    max_length: int = 100,
+    declared: Declared | None = None,
+) -> str | None:
+    """A device's name, as :func:`text` gives it, hidden in this field alone where the call's
+    setting hides device names (#535). It is not declared for the whole call as a person's name
+    is: a player reports "Chrome", "TV" or "Roku" as its name, and the same word in the platform,
+    the app or a title must stay readable. Hidden, the name reads ``[REDACTED]``, or
+    ``[REDACTED-DEVICE-1]`` where the call is numbered, with one number for each name."""
+    if not isinstance(value, str) or value.strip() == "" or not hides(ValueKind.DEVICE_NAME):
+        return text(service, field, value, max_length=max_length, declared=declared)
+    base = declared if declared is not None else declared_names()
+    found = {*(base.literals if base is not None else ()), Literal(value, Category.DEVICE_NAME)}
+    here = Declared(tuple(sorted(found, key=lambda lit: (lit.value, lit.category))))
+    return text(service, field, value, max_length=max_length, declared=here)
 
 
 def text_keeping(

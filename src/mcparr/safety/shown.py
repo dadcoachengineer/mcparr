@@ -97,6 +97,7 @@ _DECLARED: Final = {
     ValueKind.IRC_NICK: Category.IRC_NICK,
     ValueKind.TRACKER_NAME: Category.TRACKER_NAME,
     ValueKind.DISPLAY_NAME: Category.DISPLAY_NAME,
+    ValueKind.DEVICE_NAME: Category.DEVICE_NAME,
 }
 
 

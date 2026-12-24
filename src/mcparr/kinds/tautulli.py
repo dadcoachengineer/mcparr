@@ -28,9 +28,9 @@ which Tautulli reads from its item's media and may leave empty. A live play's ``
 is set to 100 and its watched status to 1, so MCParr returns neither for it. History rows carry
 ``live`` but no channel, and the ``media_type`` filter takes ``live``.
 
-Never returned: addresses (``ip_address``, ``ip_address_public``), machine ids, player (device)
-names, user ids, user names, emails, avatars, file paths, Plex's server id, and Tautulli's host
-name.
+Never returned: addresses (``ip_address``, ``ip_address_public``), machine ids, user ids, user
+names, emails, avatars, file paths, Plex's server id, and Tautulli's host name. A device's name
+(``player``) is returned, and hidden unless the Device names setting shows it.
 """
 
 from __future__ import annotations
@@ -52,6 +52,7 @@ from mcparr.kinds.common import (
     as_dict,
     as_list,
     choose_instance,
+    device_text,
     get_json,
     marked,
     number,
@@ -179,6 +180,7 @@ class Session(ToolItem):
     quality_profile: str | None
     video_resolution: str | None
     product: str | None = Field(description="The Plex app playing it")
+    device: str | None = Field(description="The device's name, hidden unless Masking shows it")
     location: str | None = Field(description="lan or wan")
     bandwidth_kbps: int | None
     live: bool | None = Field(
@@ -243,6 +245,7 @@ def _session(item: Mapping[str, Any]) -> Session:
         quality_profile=_profile(item.get("quality_profile")),
         video_resolution=word(item.get("stream_video_resolution"), max_length=20),
         product=text(KIND, "session.product", item.get("product"), max_length=100),
+        device=device_text(KIND, "session.device", item.get("player"), max_length=100),
         location=word(item.get("location"), max_length=10),
         bandwidth_kbps=_int(item.get("bandwidth")),
         live=live,
@@ -307,6 +310,7 @@ class Play(ToolItem):
     watched: bool | None = Field(description="True if it was played to Tautulli's watched mark")
     transcode_decision: str | None
     product: str | None
+    device: str | None = Field(description="The device's name, hidden unless Masking shows it")
     location: str | None
     live: bool | None = Field(
         description="True if the play was live TV. False if Tautulli says 0, which it also does "
@@ -356,6 +360,7 @@ def _play(item: Mapping[str, Any]) -> Play:
         watched=None if live or watched is None else watched >= 1,
         transcode_decision=word(item.get("transcode_decision"), max_length=20),
         product=text(KIND, "play.product", item.get("product"), max_length=100),
+        device=device_text(KIND, "play.device", item.get("player"), max_length=100),
         location=word(item.get("location"), max_length=10),
         live=live,
     )
@@ -463,8 +468,8 @@ TOOLS: Final = (
             "stream, the user's display name, the title, its state and progress, whether it is "
             "direct played or transcoded, and whether it is live TV (false also when Plex "
             "did not say) with the channel's name and call sign when it has them, and a count of "
-            "live streams. No addresses, device names or emails. For the live TV side, pair it "
-            "with threadfin_status."
+            "live streams. No addresses or emails; a device's name is hidden unless Masking shows "
+            "it. For the live TV side, pair it with threadfin_status."
         ),
         service=KIND,
         input_model=InstanceInput,
@@ -503,7 +508,13 @@ TOOLS: Final = (
 
 TAUTULLI: Final = ServiceKind(
     values=frozenset(
-        {ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME, ValueKind.DISPLAY_NAME}
+        {
+            ValueKind.ADDRESS,
+            ValueKind.EMAIL,
+            ValueKind.USER_NAME,
+            ValueKind.DISPLAY_NAME,
+            ValueKind.DEVICE_NAME,
+        }
     ),
     schema=SCHEMA,
     request_list=REQUESTS,

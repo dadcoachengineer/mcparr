@@ -116,7 +116,7 @@ def cut_note(original: ToolOutput, shorter: ToolOutput, arguments: ToolInput, fi
     if arguments_type.narrows:
         names = ", ".join(f"`{name}`" for name in arguments_type.narrows)
         return f"{said} To get at them, narrow the question with {names}."
-    return f"{said} The rest cannot be shown here."
+    return f"{said} {original.way_to_the_rest() or 'The rest cannot be shown here.'}"
 
 
 def fit(

@@ -4,6 +4,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { type ActivityEntry, type ActivityFilter, activity, describeError } from "../api";
 import { Ago } from "../components/Ago";
 import { ErrorNote, PageToolbar } from "../components/Layout";
+import { MARKER } from "../markers";
 
 // The Activity page (PRD section 7): every tool call, newest first. Results are not kept; the
 // arguments are redacted by the server and shown as text.
@@ -203,7 +204,7 @@ export function ActivityPage(): ReactNode {
 
 // A numbered marker in a text links to the Lookup page (#333, 4h). Activity masks every kind
 // without a number, so this is a marker the assistant itself wrote into an argument.
-const MARKER = /\[REDACTED-(?:IP|HOST|EMAIL|USER|TRACKER|NAME)-[1-9][0-9]*\]/g;
+// The kinds are in markers.ts.
 
 function Linked({ text }: { text: string }): ReactNode {
   const parts: ReactNode[] = [];

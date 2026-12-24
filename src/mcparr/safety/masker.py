@@ -149,6 +149,7 @@ class Category(StrEnum):
     FILE_PATH = "file_path"
     TRACKER_NAME = "tracker_name"
     DISPLAY_NAME = "display_name"
+    DEVICE_NAME = "device_name"
 
 
 # The categories no policy can show (R4).

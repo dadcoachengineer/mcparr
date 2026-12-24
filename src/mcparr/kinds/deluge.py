@@ -45,11 +45,14 @@ The reads, each from a ``POST /json``:
   off, so the enabled plugins decide).
 
 Never returned: a torrent's hash (the key of Deluge's answer, read to make its download code,
-:mod:`mcparr.download_code`), tracker URLs (which carry passkeys:
-``trackers`` is read only to declare them, and ``tracker_host`` is shown as a tracker name),
-``message`` and ``tracker_status`` (free text that can quote a URL), paths, ``files``, ``peers`` and
-the external address. Text in a torrent list goes through the shared masker by the code the torrent
-clients share (:mod:`mcparr.kinds.torrents`, where its limits are described).
+:mod:`mcparr.download_code`), tracker URLs (which carry passkeys: ``trackers`` is read only to
+declare them, and ``tracker_host`` is shown as a tracker name), paths, ``files``, ``peers`` and the
+external address. ``message`` and ``tracker_status`` are free text that can quote a URL with a key:
+they are read, and returned as a torrent's ``error`` (for a torrent in Error, or one whose tracker
+says an error) only through the shared masker, which hides the keys of the torrent's own tracker
+links and every link's key, host and path (#531, #444, #476). Text in a torrent list goes through
+the shared masker by the code the torrent clients share (:mod:`mcparr.kinds.torrents`, where its
+limits are described).
 """
 
 from __future__ import annotations
@@ -69,6 +72,7 @@ from pydantic import Field
 
 from mcparr import download_code, reasons
 from mcparr.config import KindSchema
+from mcparr.kinds import standing as words
 from mcparr.kinds import torrents as tq
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
@@ -86,7 +90,6 @@ from mcparr.kinds.common import (
     word,
 )
 from mcparr.kinds.servarr import NoOptions
-from mcparr.kinds.torrents import Torrent
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import Response, ServiceClient, ServiceError
 from mcparr.outbound.login import (
@@ -136,6 +139,8 @@ TORRENT_KEYS: Final = (
     "tracker_host",
     "private",
     "label",
+    "message",
+    "tracker_status",
     "trackers",
 )
 SESSION_KEYS: Final = (
@@ -495,6 +500,52 @@ class TorrentsInput(DownloadInput):
     )
 
 
+class Torrent(tq.Torrent):
+    """A torrent. ``error`` is Deluge's own text for it (``message`` for a torrent in Error, or
+    ``tracker_status`` where it says an error), null when it has none."""
+
+    error: str | None = Field(
+        description="Deluge's own text for a torrent in Error, or for a tracker that says an "
+        "error, with every secret hidden (a tracker link in it is masked, and a path or host "
+        "follows the owner's masking setting); null when the torrent has none"
+    )
+
+
+# Deluge's own state words (``deluge.common.TORRENT_STATE``) and the shared word for where a
+# torrent stands (:mod:`mcparr.kinds.standing`).
+STANDING: Final[dict[str, words.Standing]] = {
+    "allocating": "waiting",
+    "checking": "checking",
+    "downloading": "downloading",
+    "seeding": "seeding",
+    "paused": "paused",
+    "error": "failed",
+    "queued": "queued",
+    "moving": "moving",
+}
+
+
+def _standing(item: Mapping[str, Any]) -> words.Standing | None:
+    """Where a torrent stands, in the shared words. Deluge never gives ``stalled``: its numbers
+    (``num_peers``, ``download_payload_rate``) are a snapshot, so a torrent just added or
+    resumed has no peer yet and would read stalled, and nothing read says how long a torrent has
+    had none (``time_since_transfer`` is the time since data last moved, and how it behaves across
+    a pause was not read). So a download is ``downloading`` and no more."""
+    return words.from_state(item.get("state"), STANDING)
+
+
+def _error(item: Mapping[str, Any]) -> object:
+    """Deluge's text for a torrent's error: ``message`` for one in Error, and a tracker's status
+    where it says an error. Never the free text of another torrent's or an OK."""
+    if item.get("state") == "Error":
+        message = item.get("message")
+        return message if isinstance(message, str) and message.strip() else None
+    status = item.get("tracker_status")
+    if isinstance(status, str) and status.strip().casefold().startswith("error"):
+        return status
+    return None
+
+
 class Torrents(tq.Torrents):
     """A page of torrents, newest first, of every torrent Deluge holds: Deluge cannot cut its
     list, so ``total`` is exact. ``state`` is Deluge's word, and with the whole session paused
@@ -504,6 +555,9 @@ class Torrents(tq.Torrents):
     plugin is off."""
 
     kind = KIND
+    # The shared page's items are its own ``Torrent``: this one adds ``error``. The registry wants
+    # a ``list`` here, which mypy takes as invariant, so the narrowing is allowed.
+    items: list[Torrent]  # type: ignore[assignment]
     session_paused: bool | None
 
 
@@ -561,6 +615,7 @@ def _torrent(item: Mapping[str, Any], declared: masker.Declared | None, now: flo
         download=item.get("download"),
         category=_text("torrent.category", item.get("label"), declared),
         state=word(item.get("state")),
+        standing=_standing(item),
         progress=_progress(item),
         ratio=None if ratio is None or ratio < 0 else ratio,  # -1 is Deluge's "no data yet"
         size=None if not size or size < 0 else size,  # 0 until Deluge has the torrent's metadata
@@ -570,6 +625,7 @@ def _torrent(item: Mapping[str, Any], declared: masker.Declared | None, now: flo
         last_activity=None if quiet is None or quiet < 0 else _time(now - quiet),
         tracker=_host(item.get("tracker_host"), declared),
         private=flag(item.get("private")),
+        error=_text("torrent.error", _error(item), declared),
     )
 
 
@@ -581,7 +637,7 @@ def _project(listed: list[Any], limit: int, now: float) -> tuple[list[Torrent], 
         limit,
         urls=_tracker_urls,
         build=lambda item, declared: _torrent(item, declared, now),
-        texts=lambda item: (item.get("name"), item.get("label")),
+        texts=lambda item: (item.get("name"), item.get("label"), _error(item)),
     )
 
 
@@ -717,14 +773,20 @@ TOOLS: Final = (
         name="deluge_torrents",
         title="Deluge torrents",
         description=(
-            "Torrents, newest first: name, label, state, progress, ratio, size, seeding time, "
-            "times and the tracker's host. The total is exact. `download` is a code for the "
+            "Torrents, newest first: name, label, state (Deluge's own word) and standing (the same "
+            "words as the other download clients: queued, paused, checking, failed), progress, "
+            "ratio, size, seeding time, "
+            "times, the tracker's host and the error Deluge reports (its own text for a torrent "
+            "in Error, or a tracker's error, masked: a link with a key in it is hidden, and a "
+            "path follows the owner's setting). The total is exact. `download` is a code for the "
             "torrent (not its hash): the same code in a queue or history of Sonarr or Radarr means"
             " the same download, and the `download` argument lists that one. Never a tracker URL, "
-            "hash, path or "
-            "message. An answer that is more than one call can mask (many or long tracker values, "
-            "a name or URL that is too long, or over 10 seconds of work) hides every name, label "
-            "and host, and says so in `note`."
+            "hash or peer. An answer that is more than one call can mask (many or long tracker "
+            "values, a name, error or URL that is too long, or over 10 seconds of work) hides "
+            "every name, label, error and host, and says so in `note`. Deluge does not tell a "
+            "torrent that is stalled from one that is downloading (`standing` is never "
+            "`stalled`), and this tool gives no speed or peers for a torrent: `last_activity` "
+            "and the overall rate in deluge_transfer are the hints."
         ),
         service=KIND,
         input_model=TorrentsInput,
@@ -746,7 +808,13 @@ TOOLS: Final = (
 
 DELUGE: Final = ServiceKind(
     values=frozenset(
-        {ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME, ValueKind.TRACKER_NAME}
+        {
+            ValueKind.ADDRESS,
+            ValueKind.EMAIL,
+            ValueKind.FILE_PATH,
+            ValueKind.USER_NAME,
+            ValueKind.TRACKER_NAME,
+        }
     ),
     schema=SCHEMA,
     request_list=REQUESTS,

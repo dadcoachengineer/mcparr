@@ -30,6 +30,7 @@ from mcparr.service import MAX_RESULT_BYTES, McpService, _answer_size, build_reg
 from mcparr.tools.fit import _first, cut_note, fit
 from mcparr.tools.registry import ToolItem, ToolOutput, result_text
 from mcparr.tools.stack import (
+    Incomplete,
     InstanceHealth,
     NoArguments,
     Reported,
@@ -173,6 +174,8 @@ def follow_the_sentence(spec: Any, note: str, kept: int) -> None:
         for name in inputs.narrows:
             assert name in asked, (spec.name, name)
             assert f"`{name}`" in note, (spec.name, name)
+    elif spec.output_model.way_to_the_rest is not ToolOutput.way_to_the_rest:
+        assert "status tool of its own kind" in note, (spec.name, note)
     else:
         assert note.endswith("The rest cannot be shown here."), (spec.name, note)
         assert inputs.pages_by is None, spec.name
@@ -362,7 +365,8 @@ def test_stack_health_shortens_what_is_inside_before_it_leaves_an_instance_out()
     assert got is not None
     assert isinstance(got.output, StackHealth)
     assert len(got.output.instances) == 30
-    assert got.output.left_out == []
+    assert got.output.left_out_with_problem == []
+    assert got.output.left_out_well == []
     assert "shortened to at most 3 each" in got.note
     shown = got.output.instances[0].reported
     assert shown is not None
@@ -378,21 +382,109 @@ def test_an_instance_with_a_problem_is_never_the_one_left_out() -> None:
     assert isinstance(got.output, StackHealth)
     shown = {i.instance for i in got.output.instances}
     assert {i.instance for i in sick} <= shown
-    assert got.output.left_out
-    assert set(got.output.left_out) == {
+    assert got.output.left_out_with_problem == []
+    assert set(got.output.left_out_well) == {
         f"sonarr {i.instance}" for i in well if i.instance not in shown
     }
-    assert "not shown (well): sonarr s" in got.output.text()
+    assert got.output.left_out_well
+    assert "not shown, well: sonarr s" in got.output.text()
     assert got.output.text().splitlines()[0].startswith("40 of 44 instances healthy")
 
 
+def test_more_instances_with_a_problem_than_fit_are_named_apart_and_lead_to_their_tools() -> None:
+    down = [instance(n, 0, "unreachable") for n in range(200)]
+    well = [instance(300 + n, 0) for n in range(5)]
+    health = stack([*well, *down])
+    got = fit(health, NoArguments(), _answer_size, 40_000)
+    assert got is not None
+    out = got.output
+    assert isinstance(out, StackHealth)
+    shown = {i.instance for i in out.instances}
+    assert shown.isdisjoint({i.instance for i in well})  # the well ones went first
+    assert sorted(out.left_out_well) == sorted(f"sonarr {i.instance}" for i in well)
+    assert len(out.left_out_with_problem) == 200 - len(out.instances)
+    assert out.left_out_with_problem
+    assert set(out.left_out_with_problem) == {
+        f"sonarr {i.instance}" for i in down if i.instance not in shown
+    }
+    text = out.text()
+    assert "not shown, with a problem: sonarr s" in text
+    assert text.index("not shown, with a problem") < text.index("not shown, well")
+    assert got.note.endswith("status tool of its own kind, such as `sonarr_status`.")
+    assert "cannot be shown here" not in got.note
+    assert text.splitlines()[0].startswith("5 of 205 instances healthy")
+
+
+def test_an_instance_that_is_not_set_up_is_kept_before_one_that_is_well() -> None:
+    gap = instance(1, 0)
+    gap = gap.model_copy(
+        update={
+            "incomplete": [Incomplete(tool="docker_logs", option="log_containers", message="m")]
+        }
+    )
+    well = [instance(10 + n, 0) for n in range(60)]
+    got = fit(stack([*well[:30], gap, *well[30:]]), NoArguments(), _answer_size, 7_000)
+    assert got is not None
+    assert isinstance(got.output, StackHealth)
+    assert "s01" in {i.instance for i in got.output.instances}
+    assert got.output.left_out_well
+
+
+def test_the_warnings_are_shortened_one_step_at_a_time_to_none() -> None:
+    health = stack([instance(n, 5) for n in range(30)])
+    sizes = {}
+    for step in (1, 2, 3):
+        smaller, said = health.squeeze(step)  # type: ignore[misc]
+        sizes[step] = _answer_size(smaller, smaller.model_dump(mode="json"), said)
+        shown = smaller.instances[0].reported
+        assert shown is not None
+        assert (len(shown.items), shown.more) == (
+            {1: 3, 2: 1, 3: 0}[step],
+            5 - {1: 3, 2: 1, 3: 0}[step],
+        )
+    assert sizes[1] > sizes[2] > sizes[3]
+    assert health.squeeze(4) is None
+    # Just room for the last step: nothing is left out, and each app's warnings are gone.
+    got = fit(health, NoArguments(), _answer_size, sizes[3])
+    assert got is not None
+    assert isinstance(got.output, StackHealth)
+    assert len(got.output.instances) == 30
+    assert "shortened to none each" in got.note
+    assert got.output.instances[0].reported is not None
+    assert got.output.instances[0].reported.items == []
+    assert got.output.instances[0].reported.warnings == 5
+
+
 def test_the_counts_of_other_lists_are_of_the_whole_list() -> None:
+    from mcparr.kinds.prowlarr import Indexer, Indexers
+
+    def indexer(n: int) -> Indexer:
+        failure = "2026-12-16T10:00:00Z" if n % 2 == 0 else None
+        return Indexer(
+            id=n,
+            name=f"idx{n:03d}" + "x" * 150,
+            protocol="torrent",
+            privacy="public",
+            enabled=True,
+            priority=25,
+            disabled_until=None,
+            most_recent_failure=failure,
+            initial_failure=failure,
+        )
+
+    full = Indexers(
+        instance="main",
+        total=400,
+        returned=400,
+        truncated=False,
+        items=[indexer(n) for n in range(400)],
+    )
     spec = specs()["prowlarr_indexers"]
-    full = too_big(spec.output_model, "items")
     got = fit(full, spec.input_model.model_construct(), _answer_size, MAX_RESULT_BYTES)
     assert got is not None
+    assert got.count < 400
     assert got.output.whole() is full
-    assert got.output.text() != ""
+    assert got.output.text().splitlines()[0] == "prowlarr main: 400 indexers, 200 with failures"
 
 
 # --- the three numbers that make the limit hold -------------------------------------------------

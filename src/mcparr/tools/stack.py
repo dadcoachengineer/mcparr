@@ -150,26 +150,46 @@ class StackHealth(ToolOutput):
     installed_version: str | None = None
     instances: list[InstanceHealth]
     messages: list[Message]
-    left_out: list[str] = Field(
+    left_out_with_problem: list[str] = Field(
         default_factory=list,
-        description="The instances left out to keep the answer short enough for a client, by kind "
-        "and name: only ones that are well. Every instance with a problem is shown",
+        description="The instances with a problem that were left out to keep the answer short "
+        "enough for a client, by kind and name; only where there are more of them than fit. "
+        "The instance's own status tool shows each",
+    )
+    left_out_well: list[str] = Field(
+        default_factory=list,
+        description="The instances that are well and were left out to keep the answer short "
+        "enough for a client, by kind and name. Those with a problem are left out last",
     )
 
     def first(self, count: int) -> Self:
         """Only ``count`` instances, those with a problem first: one that is well is left out
-        before one that is not, and each one left out is named."""
+        before one that is not, and each one left out is named, those with a problem apart."""
         order = sorted(
             range(len(self.instances)), key=lambda n: (not _has_problem(self.instances[n]), n)
         )
         keep = set(order[:count])
         kept = [item for n, item in enumerate(self.instances) if n in keep]
-        left = [
-            f"{item.kind} {item.instance}" for n, item in enumerate(self.instances) if n not in keep
-        ]
-        shorter = self.model_copy(update={"instances": kept, "left_out": [*self.left_out, *left]})
+        sick: list[str] = []
+        well: list[str] = []
+        for n, item in enumerate(self.instances):
+            if n not in keep:
+                (sick if _has_problem(item) else well).append(f"{item.kind} {item.instance}")
+        shorter = self.model_copy(
+            update={
+                "instances": kept,
+                "left_out_with_problem": [*self.left_out_with_problem, *sick],
+                "left_out_well": [*self.left_out_well, *well],
+            }
+        )
         shorter._uncut = self.whole()
         return shorter
+
+    def way_to_the_rest(self) -> str:
+        return (
+            "Each instance left out is shown by the status tool of its own kind, such as "
+            "`sonarr_status`."
+        )
 
     def squeeze(self, step: int) -> tuple[Self, str] | None:
         """Fewer of each app's own warnings (3, then 1, then none), counted in ``more``, before an
@@ -245,8 +265,10 @@ class StackHealth(ToolOutput):
             )
             if reported.more:
                 lines.append(f"  and {reported.more} more")
-        if self.left_out:
-            lines.append(f"not shown (well): {', '.join(self.left_out)}")
+        if self.left_out_with_problem:
+            lines.append(f"not shown, with a problem: {', '.join(self.left_out_with_problem)}")
+        if self.left_out_well:
+            lines.append(f"not shown, well: {', '.join(self.left_out_well)}")
         lines.extend(f"{m.severity}: {m.message}" for m in self.messages)
         return "\n".join(lines)
 
