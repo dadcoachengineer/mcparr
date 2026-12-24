@@ -18,3 +18,5 @@ ui/test-results/
 ui/playwright-report/
 # Built by `npm run build` in ui/; shipped in the wheel, not committed.
 src/mcparr/web/static/
+# Output of scripts/gate.sh.
+gate-logs/
