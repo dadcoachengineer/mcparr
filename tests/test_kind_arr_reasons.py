@@ -391,3 +391,19 @@ async def test_an_episode_nobody_queued_has_no_queue_fields() -> None:
     [only] = output.model_dump()["season_episodes"]["items"]
     assert not {"download", "queue_state", "queue_status", "queue_error"} & set(only)
     assert json.loads(dumped(output))
+
+
+async def test_a_filter_the_app_lacks_is_partial_even_when_every_row_read_matches() -> None:
+    # Every row read is episode 2, but 400 rows were not read, and the app did not filter by
+    # episode: some of them may be episode 2 too.
+    rows = [sonarr_row(7, 2) for _ in range(3)]
+    answers = {"/api/v3/queue": queue(rows, total=900)}
+    sonarr, _ = await call(SONARR, "sonarr_queue", answers, {"series_id": 7, "episode_id": 2})
+    assert (sonarr.model_dump()["total"], sonarr.model_dump()["truncated"]) == (3, True)
+    assert "there may be more for this title" in sonarr.model_dump()["note"]
+    same = [lidarr_row(1, 10) for _ in range(3)]
+    lidarr, _ = await call(
+        LIDARR, "lidarr_queue", {"/api/v1/queue": queue(same, total=900)}, {"album_id": 10}
+    )
+    assert (lidarr.model_dump()["total"], lidarr.model_dump()["truncated"]) == (3, True)
+    assert "note" in lidarr.model_dump()
