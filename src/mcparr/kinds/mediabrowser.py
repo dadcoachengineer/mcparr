@@ -129,6 +129,10 @@ class Dialect:
     user_path: str | None = None
     # How many days the server keeps its activity log by default; None where that is not known.
     log_days: int | None = None
+    # Whether every read of ``/Items`` sends ``collapseBoxSetItems=false``. Without it, Jellyfin
+    # folds the movies of a collection into one ``BoxSet`` row, for a request with no user (an API
+    # key's) that asks for movies or names no type; an id or a search term already stops that.
+    keep_collection_members: bool = False
     # Fields of an item that the server leaves out of an answer unless ``Fields`` names them
     # (Emby's ``ItemFields`` lists them, and a development Emby 4.10.3 sent no ``ProductionYear``
     # without it); "" where the server sends them all, as Jellyfin does.
@@ -149,7 +153,11 @@ def request_rules(d: Dialect) -> tuple[RequestRule, ...]:
     name (PRD R1); ``/Items`` is sent as five rules, each with its own fixed query, so a tool
     that needs one cannot send another."""
     q = d.param
-    slim = {q("enableImages"): "false", q("enableUserData"): "false"}
+    slim = {
+        q("enableImages"): "false",
+        q("enableUserData"): "false",
+        **({q("collapseBoxSetItems"): "false"} if d.keep_collection_members else {}),
+    }
 
     def named(*base: str) -> dict[str, str]:
         """The ``fields`` query of a read that projects items: its own fields, then the ones this
@@ -475,18 +483,33 @@ async def libraries(d: Dialect, context: ToolContext, arguments: InstanceInput) 
 
 
 def _checked_types(
-    d: Dialect, items: Sequence[Mapping[str, Any]], allowed: Sequence[str], instance: str
-) -> None:
-    """Refuse an answer holding an item of a type that was not asked for: the server then ignored
+    d: Dialect,
+    items: Sequence[Mapping[str, Any]],
+    allowed: Sequence[str],
+    instance: str,
+    *,
+    folded: bool = False,
+) -> list[Mapping[str, Any]]:
+    """The items, or an error if one is of a type that was not asked for: the server then ignored
     the type filter (Jellyfin ignores a query name it does not know), and what came is not what the
-    question was."""
+    question was.
+
+    With ``folded``, a ``BoxSet`` row that was not asked for is left out and not refused: it is the
+    one thing a server that applied the filter may still put in, standing for movies of a
+    collection (Jellyfin before 10.7 does not know ``collapseBoxSetItems``). Any other type still
+    refuses the answer, and the caller says how many rows were left out."""
     wanted = {t.lower() for t in allowed}
+    kept = []
     for meta in items:
-        if _kind_of(meta.get("Type")) not in wanted:
+        kind = _kind_of(meta.get("Type"))
+        if kind in wanted:
+            kept.append(meta)
+        elif not (folded and kind == "boxset"):
             raise UnexpectedAnswer(
                 f"{d.kind} instance {instance!r}: the answer holds an item of a type that was "
                 "not asked for, so the server did not apply the filter"
             )
+    return kept
 
 
 class RecentInput(PagedInput):
@@ -498,10 +521,16 @@ class Recent(MediaPage):
 
     library_id: str | None
     items: list[Item]
+    note: str | None = Field(
+        description="Set when entries were left out, as '1 entry of another kind left out': a "
+        "collection the server put in place of movies it holds, which are then not listed"
+    )
 
     def text(self) -> str:
         lines = [f"{self._service} {self.instance}: {self.returned} of {self.total} recently added"]
         lines.extend(f"{i.added or '?'}: {_item_text(i)} ({i.type or '?'})" for i in self.items)
+        if self.note:
+            lines.append(self.note)
         return "\n".join(lines)
 
 
@@ -524,8 +553,9 @@ async def recent(d: Dialect, context: ToolContext, arguments: RecentInput) -> Re
     finally:
         await client.aclose()
     rows = _rows(answer, d.kind, instance)
-    _checked_types(d, rows, RECENT_TYPES, instance)
-    items = [_item(d, m) for m in rows[: arguments.limit]]
+    kept = _checked_types(d, rows, RECENT_TYPES, instance, folded=True)
+    left_out = len(rows) - len(kept)
+    items = [_item(d, m) for m in kept[: arguments.limit]]
     total = _total(answer, len(rows))
     return Recent(
         instance=instance,
@@ -534,6 +564,11 @@ async def recent(d: Dialect, context: ToolContext, arguments: RecentInput) -> Re
         returned=len(items),
         truncated=total > len(items),
         items=items,
+        note=(
+            None
+            if not left_out
+            else f"{left_out} {'entry' if left_out == 1 else 'entries'} of another kind left out"
+        ),
     ).made_by(d)
 
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import itertools
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import httpx
@@ -308,13 +308,18 @@ def items_router(
     total: int | None = None,
     ignores_types: bool = False,
     children: int | None = None,
+    in_collection: Sequence[str] = (),
 ) -> Callable[[httpx.Request], httpx.Response]:
     """``/Items``, answering as Jellyfin 12.4 does for what the request names (read from a running
     server): ``ids`` by id; ``parentId`` of a collection lists its members only with
     ``recursive=true``, of a library its items, and of any other id (an item's, a channel's, an
     unknown one) every item with a 200; ``searchTerm`` also finds folders and collections unless
     ``includeItemTypes`` says what is wanted; ``fields=ChildCount`` adds a collection's count.
-    ``ignores_types`` makes it ignore ``includeItemTypes``, as a misspelt name would be."""
+    ``ignores_types`` makes it ignore ``includeItemTypes``, as a misspelt name would be.
+    ``in_collection`` names movies that belong to the collection: as Jellyfin 12.4 does for a
+    request with no user, a list that asks for movies (or names no type) shows them as one
+    ``BoxSet`` row unless ``collapseBoxSetItems=false`` is sent; an id or a search term, or a
+    collection as the parent, does not fold."""
     held = rows or {}
     everyone = [movie(), episode(), album(), video()]
     boxset_row = {"Name": "Example Collection", "Id": BOXSET_ID, "Type": "BoxSet"}
@@ -349,6 +354,17 @@ def items_router(
             found = held.get("recent", [episode(), movie(), album()])
         if wanted and not ignores_types and "searchTerm" not in params:
             found = [m for m in found if m["Type"] in wanted]
+        folds = (
+            params.get("collapseBoxSetItems") != "false"
+            and "ids" not in params
+            and "searchTerm" not in params
+            and params.get("parentId") != BOXSET_ID
+            and (not wanted or "Movie" in wanted)
+        )
+        if folds and any(m["Id"] in in_collection for m in found):
+            first = next(i for i, m in enumerate(found) if m["Id"] in in_collection)
+            rest = [m for m in found if m["Id"] not in in_collection]
+            found = [*rest[:first], boxset_row, *rest[first:]]
         found = [dict(m) for m in found]
         if "ChildCount" in fields:
             for m in found:
@@ -394,7 +410,11 @@ def answers(**overrides: Any) -> dict[str, Any]:
 
 # --- the request list (R1) ----------------------------------------------------------------------
 
-_SLIM = (("enableImages", "false"), ("enableUserData", "false"))
+_SLIM = (
+    ("collapseBoxSetItems", "false"),
+    ("enableImages", "false"),
+    ("enableUserData", "false"),
+)
 
 
 def _shape(rule_name: str) -> tuple[str, str, tuple[tuple[str, str], ...], tuple[str, ...]]:
@@ -519,10 +539,11 @@ def test_the_request_list_is_exactly_these_reads() -> None:
 # Every query name the request list sends, with where Jellyfin's source lists it: a name that is
 # not one of these is a misspelling Jellyfin would ignore with a 200. Read at v10.8.13 and v12.4
 # (``ItemsController.GetItems``, ``ActivityLogController.GetLogEntries``,
-# ``ScheduledTasksController.GetTasks``); ASP.NET reads a query name without regard to case.
+# ``ScheduledTasksController.GetTasks``; ``collapseBoxSetItems`` is in it from v10.7.0); ASP.NET
+# reads a query name without regard to case.
 _ITEMS_PARAMETERS = {
     "recursive", "sortBy", "sortOrder", "includeItemTypes", "fields", "enableImages",
-    "enableUserData", "limit", "parentId", "ids", "searchTerm",
+    "enableUserData", "limit", "parentId", "ids", "searchTerm", "collapseBoxSetItems",
 }  # fmt: skip
 _ENDPOINT_PARAMETERS = {
     "/Items": _ITEMS_PARAMETERS,
@@ -1959,3 +1980,69 @@ async def test_a_short_page_is_not_the_end_of_the_log() -> None:
     assert [r.url.params["startIndex"] for r in context.sent] == ["0", "150", "300"]
     assert output.truncated is True
     assert output.scanned == 450
+
+
+# --- a collection's movies are listed as movies (#510) -------------------------------------------
+
+
+def _four_movies() -> tuple[list[dict[str, Any]], list[str]]:
+    rows = [movie(Id=hexid(0x500 + n), Name=f"Movie {n}") for n in range(4)]
+    return rows, [rows[1]["Id"], rows[2]["Id"]]
+
+
+async def test_recent_lists_the_movies_of_a_collection_as_movies() -> None:
+    """Without ``collapseBoxSetItems=false`` Jellyfin 12.4 gave two movies and one ``BoxSet`` row
+    for four movies, two of them in a collection, and the type check refused the answer."""
+    rows, members = _four_movies()
+    router = items_router(rows={"recent": rows}, in_collection=members)
+    output, context = await call(
+        JELLYFIN, "jellyfin_recent", answers(**{"/Items": router}), {"limit": 50}
+    )
+    assert isinstance(output, mb.Recent)
+    assert [i.title for i in output.items] == [fenced("item.title", f"Movie {n}") for n in range(4)]
+    assert output.note is None
+    assert all(r.url.params["collapseBoxSetItems"] == "false" for r in context.sent)
+
+
+def _older_jellyfin(
+    router: Callable[[httpx.Request], httpx.Response],
+) -> Callable[[httpx.Request], httpx.Response]:
+    """A server that does not know ``collapseBoxSetItems``: it ignores the name."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        url = request.url.copy_remove_param("collapseBoxSetItems")
+        return router(httpx.Request(request.method, url, headers=request.headers))
+
+    return answer
+
+
+async def test_a_folded_collection_is_left_out_and_said_so() -> None:
+    rows, members = _four_movies()
+    router = _older_jellyfin(items_router(rows={"recent": rows}, in_collection=members))
+    output, _ = await call(JELLYFIN, "jellyfin_recent", answers(**{"/Items": router}), {})
+    assert isinstance(output, mb.Recent)
+    assert [i.item_id for i in output.items] == [rows[0]["Id"], rows[3]["Id"]]
+    assert output.note == "1 entry of another kind left out"
+    assert "1 entry of another kind left out" in output.text()
+
+
+async def test_a_collection_row_beside_a_row_of_another_type_still_refuses_the_answer() -> None:
+    """Only a collection stands for movies: a series where films were asked for means the filter
+    was not applied, and what came is not the question."""
+    rows, members = _four_movies()
+    rows.append({"Name": "Show", "Id": SERIES_ID, "Type": "Series"})
+    router = _older_jellyfin(
+        items_router(rows={"recent": rows}, in_collection=members, ignores_types=True)
+    )
+    with pytest.raises(ToolError, match="did not apply the filter"):
+        await call(JELLYFIN, "jellyfin_recent", answers(**{"/Items": router}))
+
+
+async def test_the_fake_folds_only_where_jellyfin_does() -> None:
+    """A search term, an id and a collection as the parent give movies as movies without it."""
+    rows, members = _four_movies()
+    router = items_router(rows={"recent": rows, "members": rows[1:3]}, in_collection=members)
+    plain = httpx.Request("GET", "http://x/Items?includeItemTypes=Movie&recursive=true")
+    assert "BoxSet" in [m["Type"] for m in json.loads(router(plain).content)["Items"]]
+    searched = httpx.Request("GET", "http://x/Items?includeItemTypes=Movie&searchTerm=movie")
+    assert "BoxSet" not in [m["Type"] for m in json.loads(router(searched).content)["Items"]]
