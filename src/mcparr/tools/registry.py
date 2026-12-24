@@ -375,6 +375,12 @@ def check_input_schema(tool: str, schema: Mapping[str, Any]) -> None:
         if "anyOf" in resolved:
             options = [_resolve(o, schema) for o in resolved["anyOf"]]
             non_null = [o for o in options if o.get("type") != "null"]
+            if sorted(str(o.get("type")) for o in non_null) == ["integer", "string"]:
+                # A whole number that one app writes as text and another as a number (a Plex
+                # rating key): each form must pass the rules of its own type.
+                for option in non_null:
+                    _check_property(tool, name, option)
+                continue
             if len(non_null) != 1:
                 raise RegistryError(f"{tool}.{name}: an argument has one type")
             resolved = {**non_null[0], **{k: v for k, v in resolved.items() if k != "anyOf"}}

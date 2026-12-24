@@ -61,6 +61,8 @@ MAX_LIMIT: Final = 500
 InstanceName = Annotated[
     str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,31}$", max_length=32, description="Instance name")
 ]
+RatingKeyNumber = Annotated[int, Field(ge=1, le=999_999_999)]
+"""The number form of a media server's item id, shared by ``plex_item`` and ``tracearr_history``."""
 Limit = Annotated[
     int, Field(ge=1, le=MAX_LIMIT, description=f"Most items to return (1 to {MAX_LIMIT})")
 ]
@@ -443,6 +445,20 @@ def word(value: object, *, max_length: int = 40, identifier: bool = False) -> st
     ``identifier`` it is an id that a client passes back, and is kept as it is."""
     plain = plain_word(value, max_length=max_length)
     return plain if plain is None or identifier else mask_held(plain)
+
+
+_ITEM_KEY: Final = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def library_item_key(value: object) -> str | None:
+    """A media server's id for an item (a Plex rating key, a Jellyfin or Emby item id) as another
+    app wrote it: text of letters, digits, ``-`` and ``_``, or a whole number, given as the text
+    an item tool takes. An id is not secret, and a client passes it back as it is."""
+    if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 2**53:
+        return str(value)
+    if isinstance(value, str) and _ITEM_KEY.fullmatch(value):
+        return value
+    return None
 
 
 def whole(value: object) -> int | None:
