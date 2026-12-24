@@ -21,6 +21,12 @@ async function masking(page: Page): Promise<void> {
   await page.getByRole("link", { name: "Masking" }).click();
   await expect(page.getByRole("heading", { name: "Masking" })).toBeVisible();
   await expect(page.getByLabel("qBittorrent addresses")).toBeVisible();
+  await loaded(page);
+}
+
+// The page does one thing at a time: Save and Refresh are off until its list of changes is there.
+async function loaded(page: Page): Promise<void> {
+  await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
 }
 
 function changesSent(page: Page): Request[] {
@@ -81,6 +87,7 @@ test.describe("masking", () => {
     expect(sent).toHaveLength(0);
     expect(configText()).toBe(original);
 
+    await expect(save).toBeEnabled();
     await save.focus();
     await page.keyboard.press("Enter");
     await expect.poll(configText).toMatch(/masking:\s+services:\s+qbittorrent:\s+address: show/);
@@ -93,6 +100,7 @@ test.describe("masking", () => {
     );
     await expect(reminder).toBeVisible();
     await page.getByRole("button", { name: "Refresh" }).click();
+    await loaded(page);
     await expect(reminder).toBeVisible();
     await expect(page.getByText("More than the default")).toHaveCount(1);
     expect(sent).toHaveLength(1);
@@ -108,6 +116,7 @@ test.describe("masking", () => {
     await select.focus();
     await page.keyboard.press("m");
     await expect(page.getByText("Once saved, the assistant will see")).toHaveCount(0);
+    await expect(save).toBeEnabled();
     await save.focus();
     await page.keyboard.press("Enter");
     await expect.poll(configText).not.toMatch(/masking/);
@@ -133,6 +142,85 @@ test.describe("masking", () => {
     await more.click();
     await expect(more).toHaveCount(0);
     expect(await log.getByRole("row").count()).toBeGreaterThanOrEqual(13);
+  });
+
+  test("older changes asked for right after a save stay, with the newest one", async ({ page }) => {
+    await masking(page);
+    const select = page.getByLabel("qBittorrent addresses");
+    const save = page.getByRole("button", { name: "Save" });
+    for (let turn = 0; turn < 11; turn += 1) {
+      await select.selectOption(turn % 2 === 0 ? "show" : "mask");
+      await save.click();
+      await expect(save).toBeDisabled();
+    }
+    const log = page.getByRole("region", { name: "Changes" });
+    const more = log.getByRole("button", { name: /^Show older changes/ });
+    await expect(more).toBeEnabled();
+    // The list that follows the next save comes late.
+    let held = 0;
+    await page.route(/masking\/changes\?limit=10$/, async (route) => {
+      held += 1;
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      await route.continue();
+    });
+    await select.selectOption("mask");
+    await save.click();
+    await expect(page.getByText("Once saved, the assistant will see")).toHaveCount(0);
+    await more.click();
+    await expect(more).toHaveCount(0);
+    await page.waitForTimeout(900);
+    expect(held).toBe(1);
+    await expect(more).toHaveCount(0);
+    expect(await log.getByRole("row").count()).toBeGreaterThanOrEqual(13);
+    await expect(log.getByRole("row").nth(1).getByRole("cell").nth(4)).toContainText(/hidden|mask/i);
+  });
+
+  test("the button for older changes keeps the focus, and is off while they load", async ({
+    page,
+  }) => {
+    const row = (id: number) => ({
+      time: 1_700_000_000 + id,
+      service_title: "qBittorrent",
+      kind_title: "Addresses",
+      from: "masked",
+      to: "shown",
+      by: "admin",
+      notes: [],
+    });
+    const asked: string[] = [];
+    await page.route(/masking\/changes\?/, async (route) => {
+      const url = new URL(route.request().url());
+      const before = url.searchParams.get("before");
+      const top = before === null ? 300 : Number(before) - 1;
+      const count = before === null ? 10 : 100;
+      if (before !== null) {
+        asked.push(before);
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      }
+      await route.fulfill({
+        json: {
+          changes: Array.from({ length: count }, (_, at) => row(top - at)),
+          total: 300,
+          next_before: top - count + 1,
+        },
+      });
+    });
+    await masking(page);
+    const more = page.getByRole("button", { name: /^Show older changes/ });
+    await expect(more).toHaveText("Show older changes (290)");
+    await more.focus();
+    await page.keyboard.press("Enter");
+    await expect(more).toBeDisabled();
+    // Neither the button again nor Refresh does anything until the rows are there.
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: "Refresh" })).toBeDisabled();
+    await expect(more).toHaveText("Show older changes (190)");
+    await expect(more).toBeEnabled();
+    await expect(more).toBeFocused();
+    expect(asked).toEqual(["291"]);
+    await page.keyboard.press("Enter");
+    await expect(more).toHaveText("Show older changes (90)");
+    expect(asked).toEqual(["291", "191"]);
   });
 
   test("the page can be used from the keyboard alone", async ({ page }) => {
