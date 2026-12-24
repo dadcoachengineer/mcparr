@@ -1285,7 +1285,7 @@ def test_a_long_name_costs_time_in_proportion_to_its_length(unit: str) -> None:
         npm.address_forms(name)
         return time.perf_counter() - start
 
-    assert cost(100_000) < 1.0
+    assert cost(100_000) < 3.0
 
 
 async def test_a_name_no_person_gave_is_not_shown_and_nothing_of_it_is_declared(

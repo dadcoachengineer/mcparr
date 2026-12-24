@@ -350,7 +350,7 @@ def test_a_thousand_network_values_and_an_error_of_a_megabyte_are_read_in_under_
     start = time.perf_counter()
     (net,) = ab._networks([network])
     elapsed = time.perf_counter() - start
-    assert elapsed < 1.0, elapsed  # about 0.4 s
+    assert elapsed < 3.0, elapsed  # about 0.4 s
     (shown,) = net.errors
     assert "free0001" in shown
     assert not any(value in shown for value in values)

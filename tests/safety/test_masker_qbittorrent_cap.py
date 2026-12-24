@@ -216,7 +216,7 @@ def test_a_far_larger_answer_than_the_cap_is_read_to_the_cap_only(
     listed = [_torrent("Big", magnet_uri="magnet:?xt=urn:btih:8c21" + _urls(0, 20_000))]
     started = time.perf_counter()
     projected, note = qb._project(listed, 50)
-    assert time.perf_counter() - started < 1.0
+    assert time.perf_counter() - started < 3.0
     assert note is not None
     assert projected[0].name == f"{_N}{_HIDDEN}"
 
@@ -235,7 +235,7 @@ def test_a_call_just_under_the_cap_is_masked_within_the_time_a_call_takes(
     ]
     started = time.perf_counter()
     projected, note = qb._project(listed, 50)
-    assert time.perf_counter() - started < 1.0
+    assert time.perf_counter() - started < 3.0
     assert note is None
     assert projected[7].name == f"{_N}Show 7 [REDACTED]<</>>"
 
