@@ -14,9 +14,11 @@ heading to the next, as the notes of that version's GitHub Release.
   last line of the report that names the reason: `Unknown encoder 'no_such_encoder'`, or `error
   while decoding MB 17 16`. A line that only points elsewhere, names the file, or is one of
   ffmpeg's or HandBrake's closing statistics (`0 frames decoded; 0 decode errors`) counts only
-  when no better line stands above it, and a count of nothing (`0 errors`, `errors=0`, `no
-  errors`) is no error. A row's reason that only points elsewhere gives way to a better line of
-  the report. The reason is masked, and its paths cut to a file's name, like any report line.
+  when no better line stands above it, and a clause that is a count of nothing (`0 errors`,
+  `errors=0`, `no errors`) is no error. A line gives way only when it is recognized whole, so
+  `Process exited with code 0 but failed to write output` stays a cause. A row's reason that only
+  points elsewhere gives way to a better line of the report. The reason is masked, and its paths
+  cut to a file's name, like any report line.
   ffmpeg's `Unknown encoder`, `Unknown decoder`, `Unknown filter` and `Unrecognized option` now
   count as naming a reason; a line that says only `failure` yields to a line above it that says
   `error` or `failed`. `tdarr_job` also gives a `detail`: the codec's own line above the error,

@@ -45,14 +45,15 @@ can call every endpoint, so only the request list keeps MCParr to reads (R1, R2)
   read them, ``Tdarr_Plugins``). ``GET /api/v2/job-reports/{jobId}`` (in the ``3.12.00``
   document): one report's text, and its job record (outcome, start and end).
 
-Tdarr's release notes say 3.10.00 added an "Error Reason" column to the two tables, and a 3.11
-install's rows keep it as ``transcodeErrorReason`` (``table3``) and ``healthCheckErrorReason``
-(``table6``): a failure's error is that reason when the row has one. Else it is the last line of
-its latest report of the check that failed (or its latest report, when no report's name gives a
-check) that names the reason: Tdarr's lines that only point elsewhere or name the file do not count
-when a line that names the reason stands above them (#442). None when that job succeeded or its
-outcome is ``Not required``, or the file has no report of that check. Flow names are not read: they
-are in ``FlowsJSONDB``, beside each flow plugin's inputs, which can hold another app's API key.
+Tdarr's release log (https://tdarr.io/download) says 3.10.00 added an "Error Reason" column to
+the two tables, and a 3.11 install's rows keep it as ``transcodeErrorReason`` (``table3``) and
+``healthCheckErrorReason`` (``table6``): a failure's error is that reason when the row has one.
+Else it is the last line of its latest report of the check that failed (or its latest report, when
+no report's name gives a check) that names the reason: Tdarr's lines that only point elsewhere or
+name the file do not count when a line that names the reason stands above them (#442). None when
+that job succeeded or its outcome is ``Not required``, or the file has no report of that check.
+Flow names are not read: they are in ``FlowsJSONDB``, beside each flow plugin's inputs, which
+can hold another app's API key.
 
 A file being transcoded or health-checked keeps its ``Queued`` status, and no answer says which
 library a worker's file is in, so the queue reports processing per instance, from the workers.
@@ -1365,43 +1366,73 @@ _NAMES_A_REASON: Final = re.compile(
     r"|\bunknown (?:encoder|decoder|filter)\b|\bunrecognized option\b",
     re.IGNORECASE,
 )
-# A count of nothing is not an error: ``0 decode errors``, ``0 errors``, ``errors=0``,
-# ``no errors``, ``without errors``, with up to two words between (``0 fatal decode errors``). A
-# line is read with these taken out, so ``0 frames decoded; 3 decode errors`` still names errors,
-# as ``10 errors`` and ``errors=10`` do (#442). Every repeat is bounded, so a line costs time
-# linear in its length.
-_NO_COUNT: Final = re.compile(
-    r"(?<![\w.,])0+(?![\w.,]*[0-9])\s+(?:[A-Za-z-]{1,20}\s+){0,2}(?:errors?|failures?|failed)\b"
-    r"|\b(?:errors?|failures?|failed|fails?)\s{0,4}[=:]\s{0,4}0+(?![\w%&#/\\-]|[.,]?[0-9])"
-    r"|\b(?:no|without|zero)\s+(?:[A-Za-z-]{1,20}\s+){0,2}(?:errors?|failures?)\b",
+# A line gives way only if it is recognized as a whole, never because a piece of it looks like a
+# count or a statistic: in doubt it stays a cause, as a closing line shown by mistake is a smaller
+# harm than a cause lost (#442).
+#
+# A count of nothing is a complete clause, from the start of the line or after ``;``, ``,`` or
+# ``(`` to the next of them, ``)`` or the end: ``0 decode errors``, ``0 errors``, ``errors=0``,
+# ``Errors: 0``, ``no errors``, ``finished without any errors``. The rest of the line is judged as
+# written, so ``Process exited with code 0 but failed to write output`` and ``0 frames decoded; 3
+# decode errors`` are what they say. Every repeat is bounded, so a line costs time linear in its
+# length.
+_CLAUSE_END: Final = re.compile(r"([;,()])")
+_WORD: Final = r"(?:(?!error|fail)[A-Za-z-]{1,20}\s+)"
+_NOTHING: Final = re.compile(
+    r"\s*(?:"
+    r"0+\s+(?:[A-Za-z-]{1,20}\s+){0,2}errors?"
+    r"|errors?\s*[=:]\s*0+"
+    rf"|{_WORD}{{0,3}}(?:no|without(?:\s+any)?|zero)\s+{_WORD}{{0,2}}errors?"
+    r")\s*\.?\s*",
     re.IGNORECASE,
 )
 # ffmpeg's and HandBrake's closing statistics, which name no reason when a line above says what
-# failed, whatever number they hold (#442). From the sources, read for facts only: ffmpeg 4.4 to
-# 8.0 (``fftools``: ``Input file #0 (x):``, ``Input stream #0:0 (video): N packets read (B bytes);
-# N frames decoded; N decode errors``, ``Total: N packets (B bytes) demuxed``, ``Output stream
-# ...: N frames encoded ...; N packets muxed``, ``video:NkB audio:NkB ... muxing overhead: N%``,
-# ``Exiting normally, received signal N.``, the ``frame= ... size= ... time=`` progress line) and
-# HandBrake (``Encode done!``, ``HandBrake has exited.``, ``libhb: work result = N``,
-# ``Finished work at:``).
+# failed, whatever number they hold (#442): a line that is one of these forms from end to end.
+# From the sources, read for facts only: ffmpeg 4.4 to 8.0 (``fftools``: ``Input file #0 (x):``,
+# ``Input stream #0:0 (video): N packets read (B bytes); N frames decoded; N decode errors``,
+# ``Total: N packets (B bytes) demuxed``, ``Output stream ...: N frames encoded ...; N packets
+# muxed (B bytes)``, ``video:NkB audio:NkB ... muxing overhead: N%``, ``Exiting normally,
+# received signal N.``, the ``frame= ... size= ... time=`` progress line) and HandBrake
+# (``Encode done!``, ``HandBrake has exited.``, ``libhb: work result = N``, ``Finished work at:``).
+_N: Final = r"[0-9]{1,20}"
+_COUNT: Final = (
+    rf"(?:{_N} frames decoded(?: \({_N} samples\))?|{_N} packets read \({_N} bytes\)"
+    rf"|{_N} decode errors|{_N} frames encoded(?: \(from {_N} frames decoded\))?"
+    rf"|{_N} packets muxed(?: \({_N} bytes\))?|{_N} packets \({_N} bytes\) (?:de)?muxed)"
+)
 _STATISTICS: Final = re.compile(
-    r"\b[0-9]+ frames (?:decoded|encoded)\b|\bpackets (?:read|muxed|demuxed)\b"
-    r"|\A\s{0,8}(?:Input|Output) (?:file|stream) #|\bTotal: [0-9]+ packets\b"
-    r"|\bmuxing overhead\b|\bvideo:[0-9]\S{0,20} audio:|\bExiting normally, received signal\b"
-    r"|\A\s{0,8}frame=\s{0,16}[0-9]|\bEncode done!|\bRip done!|\bHandBrake has exited\b"
-    r"|\blibhb: work result = |\bFinished work at\b",
+    r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{1,16}Z\s+)?\s*(?:"
+    rf"(?:(?:Input|Output) (?:file|stream) #{_N}(?::{_N})?(?: \([^\n]{{0,300}}\))?:|Total:)"
+    rf"(?:\s*{_COUNT}(?:\s*;\s*{_COUNT})*\s*;?)?"
+    rf"|{_COUNT}(?:\s*;\s*{_COUNT})*\s*;?"
+    r"|video:\S{1,20} audio:\S{1,20}(?: subtitle:\S{1,20})?(?: other streams:\S{1,20})?"
+    r"(?: global headers:\S{1,20})? muxing overhead: \S{1,20}"
+    rf"|Exiting normally, received signal {_N}\."
+    r"|frame=\s{0,16}[0-9]{1,20}(?:\s+[A-Za-z_]{1,20}=\s{0,16}\S{1,40}){1,20}"
+    rf"|Encode done!|Rip done!|HandBrake has exited\.|libhb: work result = {_N}"
+    r"|Finished work at: [^\n]{0,80}"
+    r")\s*",
     re.IGNORECASE,
 )
+
+
+def _without_counts(text: str) -> str:
+    """``text`` with each clause that is a count of nothing taken out (see :data:`_NOTHING`)."""
+    parts = _CLAUSE_END.split(text)
+    return "".join(
+        " " if i % 2 == 0 and _NOTHING.fullmatch(part) is not None else part
+        for i, part in enumerate(parts)
+    )
 
 
 def _says(pattern: re.Pattern[str], text: str) -> bool:
     """Whether ``text`` holds ``pattern``'s words, a count of nothing taken out first."""
-    return pattern.search(_NO_COUNT.sub(" ", text)) is not None
+    return pattern.search(_without_counts(text)) is not None
 
 
 def _weak(text: str) -> bool:
     """Whether a line only points elsewhere, names the file, or is a closing statistic."""
-    return _POINTS_ELSEWHERE.search(text) is not None or _STATISTICS.search(text) is not None
+    return _POINTS_ELSEWHERE.search(text) is not None or _STATISTICS.fullmatch(text) is not None
 
 
 # A codec's own line in ffmpeg's log, ``[eac3 @ 0x55d0c4a8e000] error decoding the audio block``,

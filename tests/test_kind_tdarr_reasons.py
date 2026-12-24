@@ -725,3 +725,108 @@ async def test_files_late_for_the_deadline_count_as_unread_only_without_a_row_re
     )
     assert without.error is None
     assert output.reports_unavailable == 1
+
+
+# --- a line gives way only if it is recognized as a whole (#442)
+
+# Tdarr's usual tail after a failure: lines that point elsewhere.
+TAIL = "\n".join(
+    [
+        f"{_BY}[-error-]",
+        f"{_BY}[Step W07] [C1] Worker [-error-]",
+        f'{_BY}Error encountered when processing "/media/x/Example Movie (2026).mkv"',
+        f"{_BY}[Step W09] [-error-] Job end",
+        f"{_BY}Transcoding error encountered. Check sections above.",
+    ]
+)
+# Lines that name a cause and hold a zero, a stream number or a statistic's words as a piece.
+CAUSES_WITH_ZEROS = [
+    "Process exited with code 0 but failed to write output",
+    "Validation failed: 0 video streams found",
+    "Check failed: 0 audio streams found",
+    "Plugin exit code 0 but transcode failed: no output",
+    "Dimension 0 Error: width must not be zero",
+    "Output file #0 failed to open: permission denied",
+    "Input stream #0:1 error: unsupported codec",
+]
+
+
+async def error_of(text: str) -> str | None:
+    answers = failed_answers(**{report_path("job-new"): report("job-new", text=text)})
+    output, _ = await call(TDARR, "tdarr_failed", answers, {"check": "transcode", "limit": 1})
+    assert isinstance(output, td.Failed)
+    return output.files[0].error
+
+
+@pytest.mark.parametrize("cause", CAUSES_WITH_ZEROS)
+async def test_a_cause_with_a_zero_or_a_statistics_piece_beats_tdarrs_tail(cause: str) -> None:
+    assert await error_of(f"{cause}\n{TAIL}") == fenced("report.error", cause)
+
+
+@pytest.mark.parametrize("cause", [*FAILURES, *CAUSES_WITH_ZEROS])
+@pytest.mark.parametrize(
+    "put",
+    [
+        "{} (code 0)",
+        "exit code 0: {}",
+        "stream #0:0: {}",
+        "0 frames: {}",
+        "{} 0 frames",
+        "0 errors; {}",
+        "{}; 0 decode errors",
+        "Input file #0 (x.mkv): {}",
+        "{} (0 errors)",
+    ],
+)
+async def test_a_cause_still_wins_with_a_zero_or_a_stream_number_put_into_it(
+    cause: str, put: str
+) -> None:
+    line = put.format(cause)
+    found = await error_of(f"{line}\n{TAIL}")
+    assert found is not None
+    assert cause in unfenced_text(found)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Input file #0 (Example Movie (2026).mkv):",
+        "  Input stream #0:0 (video): 9 packets read (5 bytes); 9 frames decoded; 0 decode errors",
+        "  Input stream #0:1 (audio): 3 packets read (2 bytes); 3 frames decoded (9 samples);",
+        "  Total: 13 packets (7 bytes) demuxed",
+        "Output file #0 (pipe:):",
+        "  Output stream #0:0 (video): 9 frames encoded (from 9 frames decoded); 9 packets muxed",
+        "  Total: 10 packets (5 bytes) muxed",
+        "2026-12-24T10:00:00.000Z Exiting normally, received signal 2.",
+        "frame=86907 fps=1039 q=-0.0 Lsize=N/A time=01:00:50.72 bitrate=N/A speed=43.7x",
+    ],
+)
+async def test_a_statistic_recognized_whole_gives_way_to_a_cause_above_it(line: str) -> None:
+    assert await error_of(f"Conversion failed!\n{line}") == fenced(
+        "report.error", "Conversion failed!"
+    )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Input file #0 failed to open: permission denied",
+        "Input stream #0:1 error: unsupported codec",
+        "Total: 3 packets read, then error",
+    ],
+)
+def test_a_line_that_only_starts_like_a_statistic_is_not_one(line: str) -> None:
+    assert not td._weak(line)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Process exited with code 0 but failed to write output",
+        "Dimension 0 Error: width must not be zero",
+        "0 frames decoded; 3 decode errors; Error: boom",
+        "errors=0 but failed",
+    ],
+)
+def test_a_count_of_nothing_is_taken_out_only_as_a_whole_clause(line: str) -> None:
+    assert td._says(td._ERROR_WORDS, line)
