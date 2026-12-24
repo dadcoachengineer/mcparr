@@ -141,11 +141,36 @@ def test_a_secret_that_takes_a_path_with_it_does_not_hide_the_whole_line(
     assert _line(line) == now
 
 
-def test_a_value_that_takes_a_separator_inside_a_path_hides_the_whole_line() -> None:
-    # What is before the value would read as the file's name, and is a part of a folder's: glued
-    # to it, and also after a space in the folder's name.
-    for line in ("error in /data/Myfake/key-0000/a.mkv", "error in /data/My fake/key-0000/a.mkv"):
-        assert _line(line, "fake/key-0000") == "[REDACTED]"
+@pytest.mark.parametrize(
+    ("line", "held"),
+    [
+        # What is before the value would read as the file's name, and is a part of a folder's:
+        # glued to it, and also after a space in the folder's name.
+        ("error in /data/Myfake/key-0000/a.mkv", "fake/key-0000"),
+        ("error in /data/My fake/key-0000/a.mkv", "fake/key-0000"),
+        # The path begins the line.
+        ("/data/My fake/key-0000/a.mkv failed", "fake/key-0000"),
+        # A drive's colon is before the path's separators, and ends no path.
+        ("error in C:\\data\\My fake\\key-0000\\a.mkv", "fake\\key-0000"),
+    ],
+)
+def test_a_value_that_takes_a_separator_inside_a_path_hides_the_whole_line(
+    line: str, held: str
+) -> None:
+    assert _line(line, held) == "[REDACTED]"
+
+
+@pytest.mark.parametrize(
+    ("line", "now"),
+    [
+        # The value begins the line: nothing is before it.
+        ("fake/key-0000 was refused", "[REDACTED] was refused"),
+        # A double quote ended the path before it.
+        ('copied "/mnt/tv/b.mkv" with fake/key-0000', 'copied "b.mkv" with [REDACTED]'),
+    ],
+)
+def test_a_value_with_a_separator_outside_a_path_goes_alone(line: str, now: str) -> None:
+    assert _line(line, "fake/key-0000") == now
 
 
 @pytest.mark.parametrize("name", ["192.0.2.20", "ops@example.com", "fake-key-0000"])

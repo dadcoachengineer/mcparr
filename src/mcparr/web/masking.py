@@ -11,8 +11,8 @@ What the page writes and what it keeps:
 * Only a deviation from a kind's default is written, so a setting back at its default leaves no
   line.
 * An entry the page does not manage is kept as written: a service or kind of value this release
-  does not know, a service that is not on the shared masker yet, a kind of value the service does
-  not have. The page lists each, and says that it does nothing.
+  does not know, a kind of value the service does not have (also a service with none).
+  The page lists each, and says that it does nothing.
 * An entry the page does manage but could not read (neither ``show`` nor ``mask``, or one for the
   credential) is replaced with what the page showed. The page lists each of them first, so
   nothing is overwritten unseen. A section that cannot be read at all is shown as masking

@@ -8,9 +8,11 @@ heading to the next, as the notes of that version's GitHub Release.
 - **A password in quotes that JSON wrote with escapes, or that never closes, is hidden in Activity and in errors (#386):** a call's arguments are written as JSON, where `password="x y"` becomes `password=\"x y\"`, and the passes read the backslash as the value and showed the rest. A new reading of the quote (`src/mcparr/safety/quoted_values.py`) counts the backslashes before it, so it follows a quote at any depth of JSON in JSON, a single quote, a value that ends in a backslash (`password="ab\", "token": ...` no longer takes the next key's quote), and a quote that never closes, which ends where its JSON string ends (an apostrophe in a JSON string, as in `the show's token: 'x`, no longer takes the other arguments). An apostrophe before a word of small letters (`'tis`) is no quote. Measured on 5,000 made-up calls of 2 to 5 arguments, one with a quoted secret at depth 0 to 3: the secret shows in 0 Activity texts (3,515 before), 4,543 are valid JSON (2,862 before), none that were valid are not now, and no harmless argument that was kept is lost. A text with no quote is unchanged.
 - **The shared masker is the default for every text (#333, step 8):** `stack_health`'s messages,
   `stack_find`'s error details and a Test's logged reason no longer go through the redactor alone.
-  A held credential in a field filled from a fixed list (`plex_libraries`' `agent`, `scanner`) is
-  hidden in any case, as in any text; before, only an exact match was. What MCParr itself names (a
-  kind, a tool, a schema's fixed values) and numbers stay. A common word held as a password hides
+  A held credential in a value an app reports from a fixed list (`plex_libraries`' `agent` and
+  `scanner`, a state, a codec) is hidden in any case, as in any text; before, only an exact match
+  was, and only by the result's last check, which is unchanged. What MCParr itself names (an
+  instance's name, a kind, a tool) and the ids a client passes back (`imdb_id`, Maintainerr's
+  library and media server ids) stay. A common word held as a password hides
   that word there too: `state` `playing` with `play` held shows `[REDACTED]ing`. A kind no longer
   has to be switched onto the masker, and the Masking page lists services by whether their results
   hold any kind of value. OpenAudible's two checks and autobrr's passes still call the redactor:
@@ -46,7 +48,7 @@ heading to the next, as the notes of that version's GitHub Release.
   torrent file, has a sign as a label of its own after the first (a resolution such as `1080p`, an
   episode such as `S01E02`, a known source or codec, or a year), every label before the sign is a
   word as a title has them (no mix of cases or of letters and digits, as a key has), and every label
-  after it is one a release has (an episode's title may stand after the episode). A site's address
+  after it is one a release has: a tag from a fixed list such as `AMZN`, `DTS-HD.MA`, `German.DL`, `REPACK`, `10bit`, an episode as `1x03` (an episode's title may stand after the episode). A two-letter tag that is also a country's domain (`NF`, `iT`) reads only as written. A site's address
   before a name (`www.example.org.Some.Movie.2023.mkv`) is hidden with the front of the name, up to
   the last label that is `www` or the end of an address (`com`, `net`, `org`, `to`, `me`, `cc` and
   a few more), so `Come.to.Me.2015.1080p.WEB.mkv` reads from `.2015` on. Anything else stays hidden
@@ -124,7 +126,7 @@ heading to the next, as the notes of that version's GitHub Release.
   the shared masker, `[REDACTED-IP-1]` in one result and in another is the same address, and
   `[REDACTED-IP-2]` another, so an assistant can tell that two services name one machine without
   seeing it. It can also tell in which order values were first seen, and how many there were. The
-  numbers go on where they were after a restart, so a number is never given to a second value: the
+  numbers go on where they were after a restart, so a number is not given to a second value by one server: the
   database keeps the highest number of each kind, never a value. A reload, even while a slow call is running, never gives a number twice. Stdio, the log, Activity and the
   log export keep `[REDACTED-IP]`. At most 16 values of a kind are numbered in one call. If the
   numbering fails, the call answers without numbers and logs one warning. Text from a service

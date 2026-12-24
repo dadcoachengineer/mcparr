@@ -15,6 +15,7 @@ from mcparr.kinds import plex as px
 from mcparr.kinds.plex import PLEX, REQUESTS
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -383,6 +384,29 @@ async def test_libraries_are_projected_without_paths() -> None:
     for secret in ("/media/", "fake-uuid", "example.com", "192.0.2", "fakeplextoken"):
         assert secret not in text, secret
     assert output.more_libraries is False
+
+
+@pytest.mark.parametrize(
+    ("held", "scanner", "agent"),
+    [
+        # A value the app reports from a fixed list is text from outside: a held word in it is
+        # masked, in any case, as in any text (#333).
+        ("plex", "[REDACTED] Movie", "tv.[REDACTED].agents.movie"),
+        ("PLEX", "[REDACTED] Movie", "tv.[REDACTED].agents.movie"),
+        ("movie", "Plex [REDACTED]", "tv.plex.agents.[REDACTED]"),
+        ("zzzz", "Plex Movie", "tv.plex.agents.movie"),
+    ],
+)
+async def test_a_held_word_in_a_value_from_a_fixed_list_is_masked(
+    held: str, scanner: str, agent: str
+) -> None:
+    with holding(HeldSecrets([held])):
+        output, _ = await call(PLEX, "plex_libraries", answers(), instances=("Plex",))
+    assert isinstance(output, px.Libraries)
+    movies = output.libraries[0]
+    assert (movies.scanner, movies.agent) == (scanner, agent)
+    # The instance's name is MCParr's own, from its configuration: it is kept.
+    assert output.instance == "Plex"
 
 
 async def test_libraries_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:

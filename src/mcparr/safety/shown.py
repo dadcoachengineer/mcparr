@@ -62,6 +62,7 @@ from mcparr.safety.masker import (
     Span,
     _laid,
     held_masker,
+    mask_held,
 )
 from mcparr.safety.rare_forms import replaced
 from mcparr.safety.redact import (
@@ -273,9 +274,13 @@ def checked_for(held: HeldSecrets) -> HeldSecrets:
 def fixed(value: str | None, *, service: str | None = None) -> str | None:
     """``value``, a field an app fills from a fixed list (an agent, a guid, a quality profile, a
     time), or None where it has the shape of an address and the setting for the service does not
-    show addresses: such a field is not text, so no pass reads it, and it must not carry one."""
+    show addresses: such a field is not text, so no pass reads it, and it must not carry one.
+    It is text from outside all the same: a held credential in it is masked, in any case."""
     try:
-        if value is None or current_setting(service).address:
+        if value is None:
+            return value
+        value = mask_held(value)
+        if current_setting(service).address:
             return value
         if _IPV4.sub(_ipv4, value) != value or _IPV6.sub(_ipv6, value) != value:
             return None
@@ -697,8 +702,7 @@ def _grow(joined: str, start: int, end: int, hold: str, *, stops: bool = True) -
             through = named
         else:
             for first, last in rest:
-                begins = joined[first]
-                if not ((begins.isalnum() and not begins.islower()) or begins in "([{"):
+                if not (_begins_a_name(joined[first]) or joined[first] in "([{"):
                     break
                 through = last
     while through > start:
@@ -708,6 +712,13 @@ def _grow(joined: str, start: int, end: int, hold: str, *, stops: bool = True) -
         else:
             break
     return through
+
+
+def _begins_a_name(char: str) -> bool:
+    """Whether a word that begins with ``char`` may go on a path: a capital, a digit or a letter
+    without case. The Georgian letters (U+10D0 to U+10FF) are lower case for Python, but are the
+    letters of a script that has no capital in writing, so they count as the others do (#418)."""
+    return char.isalnum() and (not char.islower() or "\u10d0" <= char <= "\u10ff")
 
 
 _PAIRS: Final = {")": "(", "]": "[", "}": "{"}

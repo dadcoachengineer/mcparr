@@ -1273,12 +1273,21 @@ def _written_over(
     """``text`` with the runs of ``found`` written as markers (see :func:`_written`), or None
     where that can be laid over the text so as to show a character of a run of ``must`` (the
     runs of ``found``, unless given): it is the text with runs replaced, which can be laid over
-    it in more than one way too, and stands only if every way hides all that was to be hidden."""
-    written = _written(text, found, limit)
-    reach = len(text) if limit is None else limit
-    union = _union((s, min(e, reach)) for s, e, _ in (found if must is None else must) if s < reach)
-    certain = _laid(text, written, certain=True, padded=padded) or []
-    return written if not _not_in(union, _union((s, e) for s, e, _ in certain)) else None
+    it in more than one way too, and stands only if every way hides all that was to be hidden.
+    A text cut at ``limit`` that does not stand (what is left of a run at the cut can be laid in
+    two places) is cut where the last run before it starts instead, and shows less."""
+    ends = [len(text)]
+    if limit is not None:
+        ends = [limit, *sorted({s for s, _, _ in found if s < limit})[-1:]]
+    for reach in ends:
+        written = _written(text, found, None if limit is None else reach)
+        union = _union(
+            (s, min(e, reach)) for s, e, _ in (found if must is None else must) if s < reach
+        )
+        certain = _laid(text, written, certain=True, padded=padded) or []
+        if not _not_in(union, _union((s, e) for s, e, _ in certain)):
+            return written
+    return None
 
 
 _WORD: Final = re.compile(r"\S+")
@@ -1404,17 +1413,12 @@ def held_masker(held: HeldSecrets | None) -> Masker:
         return found
 
 
-def held_in(text: str, held: HeldSecrets | None) -> bool:
-    """Whether ``text`` holds a value of ``held``, found as the masker finds one: in any case and
-    in any form of the module's docstring."""
-    return bool(held_masker(held).spans(text))
-
-
-def mask_held(text: str, held: HeldSecrets | None) -> str:
-    """``text`` with each value of ``held`` replaced by the marker, found as the masker finds it,
-    and nothing else changed: for a string that no pass reads, a field that an app fills from a
-    fixed list, which the result's last check still hides a credential in (#333)."""
-    spans = held_masker(held).spans(text)
+def mask_held(text: str) -> str:
+    """During a tool call, ``text`` with each held value replaced by the marker, found as the
+    masker finds it (any case, any encoding) and nothing else changed: for a short word an app
+    reports from a fixed list, which no pass reads and which is text from outside all the same
+    (#333). With nothing held, ``text`` as it is."""
+    spans = held_masker(current_held()).spans(text)
     return marked(text, spans, REDACTED) if spans else text
 
 
