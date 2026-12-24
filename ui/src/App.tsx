@@ -14,12 +14,11 @@ import { Layout } from "./components/Layout";
 import { useRoute, useTheme } from "./hooks";
 import { LoginPage, SetupPage } from "./pages/Auth";
 import { ActivityPage } from "./pages/Activity";
+import { AppsPage } from "./pages/Apps";
 import { InstancesPage } from "./pages/Instances";
 import { LoggingSettingsPage } from "./pages/Logging";
 import { LookupPage } from "./pages/Lookup";
-import { MaskingSettingsPage } from "./pages/Masking";
 import { GeneralSettingsPage, UiSettingsPage } from "./pages/Settings";
-import { ToolsPage } from "./pages/Tools";
 import { LogsPage, StatusPage } from "./pages/System";
 
 type Gate =
@@ -150,13 +149,13 @@ export function App(): ReactNode {
           ) : route === "/settings/logging" ? (
             <LoggingSettingsPage />
           ) : route === "/settings/masking" ? (
-            <MaskingSettingsPage />
+            <AppsPage focus="masking" />
           ) : route === "/settings/ui" ? (
             <UiSettingsPage theme={theme} onTheme={setTheme} />
           ) : route === "/activity" ? (
             <ActivityPage />
           ) : route === "/tools" ? (
-            <ToolsPage />
+            <AppsPage />
           ) : route === "/lookup" ? (
             <LookupPage />
           ) : route === "/instances" ? (

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 // --- hash routing: the page itself never changes, so relative asset paths and the URL base hold.
 
@@ -191,4 +191,49 @@ export function useAdvanced(): [boolean, (next: boolean) => void] {
     setAdvanced(next);
   }, []);
   return [advanced, choose];
+}
+
+// --- leaving a page with unsaved changes (#463): the browser asks before the tab or window closes
+// or reloads, and a move to another page of the interface asks first too. A move is already done
+// when the hash changes, so a refusal puts the old address back before the page has drawn the new
+// route, and the unsaved changes stay where they are. The listener is added when this file loads,
+// ahead of the router's own, so it runs first (the router would otherwise draw the new page and
+// drop the old one with its changes before a refusal could be heard).
+interface Guard {
+  active: boolean;
+  // Which routes are the same page as the guarded one.
+  stays: (route: string) => boolean;
+}
+
+let guard: Guard = { active: false, stays: () => false };
+
+function routeOf(url: string): string {
+  return (url.split("#")[1] ?? "").split("?")[0] ?? "";
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("beforeunload", (event) => {
+    if (guard.active) {
+      event.preventDefault();
+    }
+  });
+  window.addEventListener("hashchange", (event) => {
+    if (!guard.active || guard.stays(routeOf(event.newURL))) {
+      return;
+    }
+    if (!window.confirm("You have unsaved changes. Leave this page and lose them?")) {
+      window.history.replaceState(window.history.state, "", event.oldURL);
+    }
+  });
+}
+
+export function useLeaveGuard(active: boolean, stays: (route: string) => boolean): void {
+  const staysRef = useRef(stays);
+  staysRef.current = stays;
+  useEffect(() => {
+    guard = { active, stays: (route) => staysRef.current(route) };
+    return () => {
+      guard = { active: false, stays: () => false };
+    };
+  }, [active]);
 }

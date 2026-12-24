@@ -77,7 +77,7 @@ API key, then click **Test**. Test sends only that app's read-only probe, listed
 are never shown again.
 
 MCParr hides every password, key and token that it stores from your assistant, and no setting shows
-one. At first it hides addresses, email addresses and user names as well. In Settings, Masking, you
+one. At first it hides addresses, email addresses and user names as well. On the Tools and Masking page, you
 choose what each app may show.
 
 **4. Connect your assistant.** Pick one:
@@ -154,7 +154,7 @@ and check every call your assistant made. These show example data.
 You can run more than one of an app, like a second Radarr for 4K. Exactly what each tool reads, the
 least-privileged key it needs, and what it never returns are in
 [`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md). The
-Tools page shows each tool's requests.
+Tools and Masking page shows each tool's requests.
 
 MCParr has 67 tools across these 24 apps, and your assistant only sees the tools that are switched
 on and have an enabled instance of their app. A fresh server with no apps connected offers just

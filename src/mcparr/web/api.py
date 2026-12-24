@@ -58,10 +58,11 @@ from mcparr.logexport.exporter import default_hostname, send_probe
 from mcparr.logexport.transport import EXPORT_ERRORS
 from mcparr.logins import LoginLocks
 from mcparr.masking_audit import MaskingLog
-from mcparr.masking_policy import KindMasking, capabilities, resolve
+from mcparr.masking_policy import KindMasking, Resolved, capabilities, resolve
 from mcparr.safety.markers import Table
 from mcparr.safety.masker import mask_for_log
 from mcparr.safety.redact import holding_also
+from mcparr.web import apps as apps_page
 from mcparr.web import auth
 from mcparr.web import instances as inst
 from mcparr.web import logging_settings as logging_page
@@ -882,46 +883,57 @@ async def _masking(request: Request, state: WebState) -> Response:
     return JSONResponse(masking_page.masking_view(ws, _masking_kinds(state)))
 
 
+def _write_masking(
+    state: WebState,
+    ws: inst.Workspace,
+    caps: Mapping[str, KindMasking],
+    config: Config,
+    resolved: Resolved,
+) -> bytes:
+    """Write ``config`` (the masking settings, and with them whatever else the caller changed) and
+    log the masking changes, together: the rows are inserted, then the file written, then both
+    committed, so a failure at any point leaves the file and the log both as they were (and a
+    process that dies between the write and the commit leaves the file changed, which the next
+    start logs as a file change). What the file held before, if no process has reloaded it yet, is
+    logged first as a file change, so the rows by the web name only what was changed here."""
+    admin = state.db.admin()
+    log = MaskingLog(state.db, caps)
+    written_raw: list[bytes] = []
+    held = resolve(ws.config.masking, caps)
+
+    def write() -> None:
+        written_raw.append(inst.write_config(state.data_dir, config, ws.raw))
+
+    def put_back() -> None:
+        if written_raw:
+            inst.restore_config(state.data_dir, ws.raw, written_raw[0])
+
+    try:
+        log.record(
+            resolved.policy,
+            source="web",
+            actor=admin.username if admin else None,
+            reports=resolved.reports,
+            file_held=(held.policy, held.reports),
+            apply=write,
+            undo=put_back,
+        )
+    except OSError as error:
+        _log.error("the masking settings could not be written: %s", type(error).__name__)
+        raise inst.InstanceError(
+            500, f"the change could not be written: {type(error).__name__}; see MCParr's log"
+        ) from None
+    return written_raw[0]
+
+
 async def _save_masking(request: Request, state: WebState) -> Response:
     body = await _json_object(request, required=frozenset({"revision", "services"}))
     caps = _masking_kinds(state)
-    admin = state.db.admin()
     try:
         ws = _workspace(state)
         _revision(body, ws)
         config, resolved = masking_page.plan_masking(ws, caps, body["services"])
-        log = MaskingLog(state.db, caps)
-        written_raw: list[bytes] = []
-        held = resolve(ws.config.masking, caps)
-
-        def write() -> None:
-            written_raw.append(inst.write_config(state.data_dir, config, ws.raw))
-
-        def put_back() -> None:
-            if written_raw:
-                inst.restore_config(state.data_dir, ws.raw, written_raw[0])
-
-        try:
-            # The rows are inserted, then the file written, then both committed: a failure at any
-            # point leaves the file and the log both as they were (and a process that dies between
-            # the write and the commit leaves the file changed, which the next start logs as a
-            # file change). What the file held before, if no process has reloaded it yet, is
-            # logged first as a file change, so the rows by the web name only what was changed here.
-            log.record(
-                resolved.policy,
-                source="web",
-                actor=admin.username if admin else None,
-                reports=resolved.reports,
-                file_held=(held.policy, held.reports),
-                apply=write,
-                undo=put_back,
-            )
-        except OSError as error:
-            _log.error("the masking settings could not be written: %s", type(error).__name__)
-            raise inst.InstanceError(
-                500, f"the change could not be written: {type(error).__name__}; see MCParr's log"
-            ) from None
-        raw = written_raw[0]
+        raw = _write_masking(state, ws, caps, config, resolved)
         written = dataclasses.replace(ws, raw=raw, config=config)
     except inst.InstanceError as error:
         return _instance_error(error)
@@ -935,6 +947,59 @@ async def _masking_changes(request: Request, state: WebState) -> Response:
     return JSONResponse(
         masking_page.changes_view(state.db, limit or masking_page.DEFAULT_CHANGES, before)
     )
+
+
+# --- Tools and Masking, one page (#461) ----------------------------------------------------------
+
+
+async def _apps(request: Request, state: WebState) -> Response:
+    try:
+        ws = _workspace(state)
+    except inst.InstanceError as error:
+        body: dict[str, Any] = {
+            "revision": None,
+            "error": error.message,
+            "apps": [],
+            "shared": [],
+            "problems": [],
+        }
+        found = _unknown_overrides(state)
+        if found is not None:
+            raw, names, _ = found
+            body["unknown_overrides"] = names
+            body["config_revision"] = inst.revision_of(raw)
+        return JSONResponse(body)
+    return JSONResponse(apps_page.apps_view(ws, state.kinds, _masking_kinds(state)))
+
+
+async def _save_apps(request: Request, state: WebState) -> Response:
+    """One save for the tool switches and the masking settings: both are checked, then one write
+    puts both in ``config.yaml`` (and the log of masking changes with it), or neither is written.
+    One answer says whether the saved file has applied, which is the same for both halves."""
+    body = await _json_object(
+        request, required=frozenset({"revision"}), optional=frozenset({"tools", "services"})
+    )
+    caps = _masking_kinds(state)
+    try:
+        ws = _workspace(state)
+        _revision(body, ws)
+        config, resolved = apps_page.plan_apps(ws, caps, body)
+        if resolved is not None:
+            raw = _write_masking(state, ws, caps, config, resolved)
+        else:
+            try:
+                raw = inst.write_config(state.data_dir, config, ws.raw)
+            except OSError as error:
+                _log.error("the tool switches could not be written: %s", type(error).__name__)
+                raise inst.InstanceError(
+                    500,
+                    f"the change could not be written: {type(error).__name__}; see MCParr's log",
+                ) from None
+        written = dataclasses.replace(ws, raw=raw, config=config)
+    except inst.InstanceError as error:
+        return _instance_error(error)
+    applied = await _applied(state)
+    return JSONResponse(_with_applied(apps_page.apps_view(written, state.kinds, caps), applied))
 
 
 # --- Lookup (#333, 4h) ---------------------------------------------------------------------------
@@ -1137,6 +1202,8 @@ def build_api(state: WebState, static_dir: Path = STATIC_DIR) -> ASGIApp:
             route("/system/status", _status, ["GET"]),
             route("/system/logs", _logs, ["GET"]),
             route("/activity", _activity, ["GET"]),
+            route("/apps", _apps, ["GET"]),
+            route("/apps", _save_apps, ["PUT"]),
             route("/tools", _tools, ["GET"]),
             route("/tools", _save_tools, ["PUT"]),
             route("/tools/drop-unknown", _drop_unknown_overrides, ["POST"]),
