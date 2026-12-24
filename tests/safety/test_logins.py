@@ -1,0 +1,197 @@
+"""A login in the path or query of a link (#476): hidden in the forms IPTV providers use, and
+ordinary links and paths left alone."""
+
+from __future__ import annotations
+
+import itertools
+import time
+
+import pytest
+
+from mcparr.safety.redact import redact
+
+USER, PASSWORD = "alice7", "Zx9pQw3rT5"
+HOST = "tv.example.net:8080"
+HIDDEN = {
+    "live": "http://" + HOST + "/live/{u}/{p}/12345.ts",
+    "live, no extension": "http://" + HOST + "/live/{u}/{p}/12345",
+    "live, list": "http://" + HOST + "/live/{u}/{p}/12345.m3u8",
+    "movie": "http://" + HOST + "/movie/{u}/{p}/777.mkv",
+    "series": "https://" + HOST + "/series/{u}/{p}/777.mp4",
+    "timeshift": "http://" + HOST + "/timeshift/{u}/{p}/60/2026-12-24:10-00/5.ts",
+    "no port": "http://tv.example.net/live/{u}/{p}/1.ts",
+    "no scheme": HOST + "/live/{u}/{p}/1.ts",
+    "double slash": "//" + HOST + "/live/{u}/{p}/1.ts",
+    "query after": "http://" + HOST + "/live/{u}/{p}/1.ts?x=1&y=2",
+    "upper case": "HTTP://TV.EXAMPLE.NET/LIVE/{u}/{p}/1.TS",
+    "request": "GET /live/{u}/{p}/1.ts HTTP/1.1",
+    "request, timeshift": '"GET /timeshift/{u}/{p}/60/2026-12-24:10-00/5.ts HTTP/1.1" 200',
+    "percent": "http%3A%2F%2Ftv.example.net%3A8080%2Flive%2F{u}%2F{p}%2F1.ts",
+    "double percent": "http%253A%252F%252Ftv.example.net%252Flive%252F{u}%252F{p}%252F1.ts",
+    "json": r"http:\/\/tv.example.net\/live\/{u}\/{p}\/1.ts",
+    "json in json": r"http:\\/\\/tv.example.net\\/live\\/{u}\\/{p}\\/1.ts",
+    "in a quote": '{{"url": "http://tv.example.net:8080/live/{u}/{p}/1.ts"}}',
+    "in a link": "https://r.example/go?u=http://tv.example.net/live/{u}/{p}/1.ts",
+    "in a link, encoded": "https://r.ex/go?u=http%3A%2F%2Ftv.example.net%2Flive%2F{u}%2F{p}%2F1",
+}
+QUERIES = {
+    "get.php": "http://tv.example.net/get.php?username={u}&password={p}&type=m3u_plus",
+    "password first": "http://tv.example.net/get.php?password={p}&username={u}",
+    "xmltv": "http://tv.example.net/xmltv.php?username={u}&password={p}",
+    "player_api": "http://tv.example.net/player_api.php?username={u}&password={p}&action=x",
+    "user": "http://tv.example.net/api?user={u}&pass={p}",
+    "login": "http://tv.example.net/api?login={u}&pwd={p}",
+    "html": "http://tv.example.net/get.php?username={u}&amp;password={p}",
+    "percent separator": "http://tv.example.net/get.php?username={u}%26password={p}",
+    "json separator": r"http://tv.example.net/get.php?username={u}\u0026password={p}",
+    "encoded names": "http://tv.example.net/get.php?user%6Eame={u}&pass%77ord={p}",
+    "upper names": "http://tv.example.net/get.php?USERNAME={u}&PASSWORD={p}",
+    "request": "GET /get.php?username={u}&password={p} HTTP/1.1",
+    "no scheme": "tv.example.net/get.php?username={u}&password={p}",
+    "in a link": "https://r.example/go?u=http://tv.example.net/get.php?username={u}&password={p}",
+}
+
+
+def shows(text: str, *values: str) -> bool:
+    return any(value.lower() in text.lower() for value in values)
+
+
+@pytest.mark.parametrize("form", {**HIDDEN, **QUERIES}.values(), ids={**HIDDEN, **QUERIES})
+def test_the_login_in_a_link_is_hidden(form: str) -> None:
+    found = redact(form.format(u=USER, p=PASSWORD))
+    assert not shows(found, USER, PASSWORD), found
+    assert not shows(found, USER[:3], PASSWORD[:3]), found
+
+
+@pytest.mark.parametrize("form", HIDDEN.values(), ids=HIDDEN)
+def test_only_the_two_parts_are_hidden(form: str) -> None:
+    found = redact(form.format(u=USER, p=PASSWORD))
+    assert found.lower().count("[redacted]") == 2, found
+    assert any(word in found.lower() for word in ("live", "movie", "series", "timeshift"))
+
+
+def test_a_user_name_with_no_password_in_the_query_is_left_alone() -> None:
+    line = "http://tv.example.net/player_api.php?username=alice7&action=get_live_categories"
+    assert redact(line) == line
+
+
+def test_the_user_name_of_another_link_is_not_hidden_by_this_ones_password() -> None:
+    line = "http://a.example/x?username=bob and http://b.example/y?password=hunter2x"
+    assert "bob" in redact(line)
+
+
+ORDINARY = [
+    "/media/movie/Some Film/Extras/1.mkv",
+    "/data/series/Show/Season 1/1.mkv",
+    "/data/torrents/movies/Some.Film.2020.1080p.BluRay.x264-GRP/1.mkv",
+    "/mnt/user/live/backups/2026/1.tar",
+    "/srv/series/Show Name/Season 2/12.mkv",
+    "/mnt/movie/Some Film (2020)/Extras/2.mkv",
+    "open /var/lib/series/a/b/3.ts: no such file",
+    "path=/library/movie/Some/Thing/9.mp4",
+    "/live/streams/1.ts",
+    "/live/12345.ts",
+    "/live/a/12345.ts",
+    "http://tv.example.net/live/a/b/c/1.ts",
+    "http://tv.example.net/live/a/b/notanumber",
+    "http://tv.example.net/live/a/b/",
+    "http://tv.example.net/timeshift/a/b/60/1.ts",
+    "http://tv.example.net/timeshift/a/b/x/2026-12-24/5.ts",
+    "http://tv.example.net/user/repo/123",
+    "https://git.example.com/org/project/issues/123",
+    "https://forum.example.com:8443/t/some-topic/123",
+    "https://img.example.com:8080/thumb/200/1.jpg",
+    "http://api.example.com:8080/api/v1/12345",
+    "http://sonarr.example.net:8989/api/v3/series/12",
+    "http://radarr.example.net:7878/api/v3/movie/12?page=2",
+    "https://tracker.example.org/movies/12/credits",
+    "http://tv.example.net/get.php?type=m3u&output=ts",
+    "http://tv.example.net/api?username=alice7 and then a password",
+    "http://x.example/live?username=bob",
+    "https://docs.example.com/guides/live-tv/setting-up/1",
+]
+LINKS = [
+    f"{scheme}://{host}{port}/{a}/{b}/{c}"
+    for scheme, host, port, (a, b, c) in itertools.product(
+        ("http", "https"),
+        ("api.example.com", "img.example.net", "forum.example.org", "tv.example.net"),
+        ("", ":8080", ":8443"),
+        [
+            ("api", "v1", "12345"),
+            ("api", "v2", "1"),
+            ("user", "repo", "123"),
+            ("org", "project", "42"),
+            ("images", "thumb", "300.jpg"),
+            ("images", "full", "9.png"),
+            ("forum", "topic", "777"),
+            ("t", "some-topic", "123"),
+            ("posts", "2020", "15"),
+            ("v3", "items", "88"),
+            ("blog", "2026", "12.html"),
+            ("files", "docs", "7.pdf"),
+            ("a", "b", "1"),
+            ("users", "bob", "settings"),
+            ("download", "release", "v1.2.3.tar.gz"),
+        ],
+    )
+]
+
+
+def test_the_ordinary_table_is_large() -> None:
+    assert len(LINKS) >= 300
+    assert len(ORDINARY) >= 25
+
+
+@pytest.mark.parametrize("line", ORDINARY)
+def test_an_ordinary_line_does_not_change(line: str) -> None:
+    assert redact(line) == line
+
+
+def test_300_links_with_three_short_parts_do_not_change() -> None:
+    changed = [link for link in LINKS if redact(link) != link]
+    assert changed == []
+
+
+def test_a_link_with_no_word_in_front_is_not_recognized() -> None:
+    # The docs say so: ``/user/repo/123`` looks the same as ``/USER/PASSWORD/12345``.
+    line = "http://tv.example.net:8080/alice7/Zx9pQw3rT5/12345"
+    assert redact(line) == line
+
+
+def test_a_cut_link_has_its_login_hidden_at_every_length() -> None:
+    link = f"see http://tv.example.net:8080/live/{USER}/{PASSWORD}/12345.ts and then more text"
+    for length in range(30, len(link)):
+        found = redact(link, max_length=length)
+        for part in (USER, PASSWORD):
+            for size in (2, 3, len(part)):
+                assert part[:size] not in found.replace("[REDACTED]", ""), (length, found)
+
+
+def test_the_time_grows_with_the_text() -> None:
+    def run(units: int) -> float:
+        text = "x tv.example.net/live/a/b/ " * units
+        start = time.perf_counter()
+        redact(text)
+        return time.perf_counter() - start
+
+    run(100)
+    small, large = run(2_000), run(20_000)
+    assert large < max(small, 0.005) * 40
+
+
+@pytest.mark.parametrize("depth", [10, 350, 3000])
+def test_a_deep_nest_of_links_is_read_without_a_deep_stack_in_linear_time(depth: int) -> None:
+    text = "https://r.example/go?u=" * depth + f"http://tv.example.net/live/{USER}/{PASSWORD}/1.ts"
+    start = time.perf_counter()
+    found = redact(text)
+    assert USER not in found
+    assert PASSWORD not in found
+    assert time.perf_counter() - start < 2
+
+
+def test_the_cut_slid_over_a_link_in_a_link_never_shows_the_login() -> None:
+    text = f"x https://r.example/go?u=http://tv.example.net/live/{USER}/{PASSWORD}/1.ts y"
+    for length in range(20, len(text)):
+        found = redact(text, max_length=length).replace("[REDACTED]", "")
+        assert USER[:2] not in found.split("live/")[-1], (length, found)
+        assert PASSWORD[:2] not in found.split("live/")[-1], (length, found)

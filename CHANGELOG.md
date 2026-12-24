@@ -10,6 +10,30 @@ heading to the next, as the notes of that version's GitHub Release.
   20,000 made-up keys of 43 characters, 233 showed in part before and none now. Only that prefix
   is read this way: other apps' keys are hidden only by the shapes above.
 
+- A login in the path of a link is hidden
+  ([#476](https://github.com/dadcoachengineer/mcparr/issues/476)). IPTV providers put the user name
+  and the password in the path of a stream link:
+  `http://tv.example.net:8080/live/USER/PASSWORD/12345.ts`, the same with `movie` and `series`, and
+  `/timeshift/USER/PASSWORD/60/START/12345.ts`. Both parts now read `[REDACTED]`. The shape is
+  strict: the word, two parts, then a number with or without an extension (`.ts`, `.m3u8`, `.mkv`),
+  and then the end of the path or a query. The link must have a host (with or without a scheme, with
+  a port or not) or be the path of a request after an HTTP method (`GET /live/USER/PASSWORD/1.ts
+  HTTP/1.1`). A path in a file system has neither, so `/media/movie/Some Film/Extras/1.mkv` and
+  `/data/series/Show/Season 1/1.mkv` do not change. The link may be percent-encoded (twice too),
+  JSON-escaped, in upper case, cut at a limit (the parts after its word are hidden at every length)
+  or inside another link's query. In a query (`get.php?username=...&password=...`, `xmltv.php`,
+  `player_api.php`), the value of a user name parameter (`username`, `user`, `login`, `uname`,
+  `usr`, `account`) is hidden when the same query has a password parameter, in either order, with
+  the separator written `&`, `&amp;`, `%26` or `\u0026` and the names written encoded. Measured: 28
+  ordinary lines and 360 links with a host and three short parts (APIs, images, forum posts,
+  `/user/repo/123`) did not change, and a text of 20,000 links took the time of its length. Still
+  not recognized: a link with no word in front (`/USER/PASSWORD/12345`, which looks like
+  `/user/repo/123`); a user name in a query with no password beside it
+  (`player_api.php?username=...` alone); a bare path with no method and no host
+  (`url=/live/USER/PASSWORD/1.ts`); a link written with other words than `live`, `movie`, `series`
+  and `timeshift`. A link with a host that has the shape is hidden whatever the parts are, so
+  `https://site.example/series/some-show/season-1/12` reads `[REDACTED]` in both parts.
+
 - **A tracker's passkey in the path of a download link is hidden**
   ([#444](https://github.com/dadcoachengineer/mcparr/issues/444)). In autobrr's errors, the path of every link is now `[REDACTED]`, so a key in it can't show. The
   link's host was hidden already. That also hides a path that holds no key, such as

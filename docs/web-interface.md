@@ -162,6 +162,18 @@ name) in the name is hidden, and so is a host or key that stands beside it. A ho
 inside a name that MCParr does not store is shown, as the field shows it. A word of the name, set apart by white space or the name's ends, that is a host name from end
 to end (`Some.Show.WEB`, letters and dots alone) reads `[REDACTED-HOST]`.
 
+**A login in a link's path.** IPTV providers put the user name and the password in the path of a
+stream link: `http://tv.example.net:8080/live/USER/PASSWORD/12345.ts`, with `live`, `movie` or
+`series`, and `/timeshift/USER/PASSWORD/60/START/12345.ts`. Both parts are hidden when the word is
+followed by two parts and then a number, with or without an extension, at the end of the path or
+before a query. The link must have a host (with or without a scheme) or be the path of a request
+after an HTTP method (`GET /live/USER/PASSWORD/1.ts`). A path in a file system has neither, so it is
+left alone. In a query, a user name parameter is hidden when the same query has a password
+parameter. Not recognized: a link with no word in front (`/USER/PASSWORD/12345` looks like
+`/user/repo/123`); a user name in a query with no password; a bare path with no method and no host;
+words other than the four. A link with a host that has the shape is hidden whatever its parts are
+(`https://site.example/series/some-show/season-1/12`).
+
 ## What your assistant sees
 
 **Settings, Masking** has one setting for each app and each kind of value that its answers can hold.
