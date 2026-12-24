@@ -45,7 +45,7 @@ export function useRoute(): Route {
 // --- this browser's storage: blocked (a privacy setting) or full storage throws, even on read.
 // A choice still applies to this page; it is only not kept (#17, #31).
 
-function readStored(key: string): string | null {
+export function readStored(key: string): string | null {
   try {
     return window.localStorage.getItem(key);
   } catch {
@@ -53,7 +53,7 @@ function readStored(key: string): string | null {
   }
 }
 
-function writeStored(key: string, value: string): void {
+export function writeStored(key: string, value: string): void {
   try {
     window.localStorage.setItem(key, value);
   } catch {

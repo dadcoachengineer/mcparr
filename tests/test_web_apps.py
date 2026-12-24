@@ -94,7 +94,9 @@ async def test_a_tool_that_reads_a_file_says_so_and_one_with_requests_does_not(
     assert tools["radarr_queue"]["requests"] != []
 
 
-async def test_apps_that_are_set_up_come_first(site: Site) -> None:
+async def test_apps_are_in_alphabetical_order_of_their_shown_names_whatever_the_case(
+    site: Site,
+) -> None:
     (site.data_dir / CONFIG_FILE).write_text(
         yaml.safe_dump(
             {"instances": [{"kind": "kuma", "name": "main", "url": "http://192.0.2.10:3001"}]}
@@ -103,8 +105,12 @@ async def test_apps_that_are_set_up_come_first(site: Site) -> None:
     )
     async with site.client() as c:
         body = await view(c)
-    assert body["apps"][0]["kind"] == "kuma"
-    assert body["apps"][0]["instances"] == 1
+    titles = [a["title"] for a in body["apps"]]
+    assert titles == sorted(titles, key=str.casefold)
+    assert "qBittorrent" in titles
+    assert titles.index("qBittorrent") < titles.index("Radarr")
+    assert titles.index("qbit_manage") < titles.index("qBittorrent")
+    assert app(body, "kuma")["instances"] == 1
 
 
 async def test_a_file_that_cannot_be_used_is_said_so_with_no_apps(site: Site) -> None:

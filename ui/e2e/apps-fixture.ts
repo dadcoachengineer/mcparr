@@ -138,6 +138,8 @@ export function makeFake(count: number): Fake {
       tools: names.map((name, index) => tool(kind, name, null, !(at === 15 && index === 0))),
     });
   }
+  // As the server lists them: by shown name, without regard to case.
+  apps.sort((a, b) => String(a["title"]).localeCompare(String(b["title"]), "en", { sensitivity: "base" }));
   return {
     tools: [],
     apps,

@@ -33,7 +33,7 @@ import {
   type ToolView,
 } from "../api";
 import { ErrorNote, NotAppliedNote, PageToolbar } from "../components/Layout";
-import { useLeaveGuard } from "../hooks";
+import { readStored, useLeaveGuard, writeStored } from "../hooks";
 import {
   ChangeLog,
   Choice,
@@ -56,7 +56,7 @@ import { effective, flipped, isOn, type Overrides, ToolsPart } from "./Tools";
 const FIRST_CHANGES = 10;
 const PAGE_OF_CHANGES = 100;
 
-// The tools that read several apps at once belong to no app. They mask as the defaults do.
+// The tools that read several apps at once belong to no app.
 const SHARED_KIND = "stack";
 const SHARED_TITLE = "Across apps";
 
@@ -482,11 +482,11 @@ export function AppsPage({ focus }: { focus?: "masking" }): ReactNode {
           </div>
         </section>
       )}
-      <p className="hint measure page-hint">
-        For each app, choose which tools the assistant may use and which kinds of value it sees. A
-        masked value is replaced by a marker such as <code>[REDACTED-IP]</code>. One Save writes
-        both, and a change applies when it is saved.
+      <p className="apps-intro">
+        For each app, choose which tools the assistant may use and which kinds of value it sees.
       </p>
+      <HowThisWorks />
+      <div className="basics">
       <CredentialNote />
       <div className="new-tools">
         <span className="new-tools-label">New tools</span>
@@ -508,6 +508,7 @@ export function AppsPage({ focus }: { focus?: "masking" }): ReactNode {
         <span id="new-tools-help" className="hint">
           What a tool does when you have not set it yourself, including tools a later release adds.
         </span>
+      </div>
       </div>
       <div className="controls" role="search">
         <label className="search">
@@ -599,6 +600,31 @@ export function AppsPage({ focus }: { focus?: "masking" }): ReactNode {
   );
 }
 
+// The explanations, folded: open the first time a person sees the page, closed after that.
+const HELP_SEEN_KEY = "mcparr.toolsAndMasking.helpSeen";
+
+function HowThisWorks(): ReactNode {
+  const [first] = useState(() => readStored(HELP_SEEN_KEY) === null);
+  useEffect(() => {
+    writeStored(HELP_SEEN_KEY, "1");
+  }, []);
+  return (
+    <details className="how" open={first}>
+      <summary>How this works</summary>
+      <ul className="measure">
+        <li>
+          A tool that is switched on is offered while an enabled instance of its app exists, and it
+          sends only the requests listed for it.
+        </li>
+        <li>
+          A masked value is replaced in the text by a marker such as <code>[REDACTED-IP]</code>.
+        </li>
+        <li>One Save writes the tools and the masking choices together, and a change applies when it is saved.</li>
+      </ul>
+    </details>
+  );
+}
+
 const NO_TOOLS: Overrides = {};
 const NO_MASKS: Draft = {};
 
@@ -639,7 +665,7 @@ function AppDrawerView(props: DrawerProps): ReactNode {
   const headingId = `drawer-${app.kind}`;
   return (
     <details
-      className="drawer"
+      className={app.kind !== SHARED_KIND && app.instances === 0 ? "drawer idle" : "drawer"}
       open={open}
       onToggle={(event) => props.onToggle(app.kind, event.currentTarget.open)}
     >
@@ -665,8 +691,9 @@ function AppDrawerView(props: DrawerProps): ReactNode {
       <div className="drawer-body" role="group" aria-labelledby={headingId}>
         {app.kind === SHARED_KIND && (
           <p className="hint measure">
-            These tools read several apps at once. They follow no app&apos;s masking choice: they
-            mask as the defaults do.
+            These tools read several apps at once. What they show of an app is hidden if either the
+            defaults or that app&apos;s setting hide it, so they never show more than the defaults,
+            and never more than that app&apos;s own setting.
           </p>
         )}
         {matches !== null && shown.length < app.tools.length && (

@@ -281,6 +281,49 @@ test.describe("the page with made-up apps", () => {
     await expect(page.getByText("Always masked", { exact: true })).toHaveCount(0);
   });
 
+  test("apps are in alphabetical order without regard to case, Across apps last", async ({
+    page,
+  }) => {
+    await fake(page, 23);
+    const names = await page.locator(".drawer .app-name").allTextContents();
+    expect(names.at(-1)).toBe("Across apps");
+    const apps = names.slice(0, -1);
+    expect(apps).toEqual(
+      [...apps].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" })),
+    );
+    expect(apps.indexOf("qbit_manage")).toBeLessThan(apps.indexOf("qBittorrent"));
+  });
+
+  test("an app with no instance is muted, and the toolbar has no gap before Save", async ({
+    page,
+  }) => {
+    await fake(page, 23);
+    const idle = drawer(page, "qBittorrent");
+    const busy = drawer(page, "Radarr");
+    await expect(idle).toHaveClass(/idle/);
+    const colour = (box: Locator): Promise<string> =>
+      box.locator(".app-name").evaluate((element) => getComputedStyle(element).color);
+    expect(await colour(idle)).not.toBe(await colour(busy));
+    const save = await page.getByRole("button", { name: "Save" }).boundingBox();
+    const refresh = await page.getByRole("button", { name: "Refresh" }).boundingBox();
+    const content = await page.locator("main.content").boundingBox();
+    // Save is the first thing in the toolbar, as on the other pages.
+    expect((save?.x ?? 999) - (content?.x ?? 0)).toBeLessThan(40);
+    expect((refresh?.x ?? 0) - ((save?.x ?? 0) + (save?.width ?? 0))).toBeLessThan(40);
+  });
+
+  test("the explanations are open the first time and folded after that", async ({ page }) => {
+    await fake(page, 3);
+    const how = page.locator("details.how");
+    await expect(how).toHaveAttribute("open", "");
+    await expect(how.getByText("One Save writes the tools and the masking choices")).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
+    await expect(how).not.toHaveAttribute("open", "");
+    await how.locator("summary").click();
+    await expect(how.getByText("[REDACTED-IP]")).toBeVisible();
+  });
+
   test("the credential is not a row of any drawer, and a drawer has both parts", async ({
     page,
   }) => {
@@ -411,7 +454,9 @@ test.describe("the page with made-up apps", () => {
     page,
   }) => {
     const model = makeFake(3);
-    const radarr = model.apps[1] as { tools: Record<string, unknown>[] };
+    const radarr = model.apps.find((a) => a["kind"] === "radarr") as {
+      tools: Record<string, unknown>[];
+    };
     radarr.tools[0]!["override"] = "disabled";
     radarr.tools[0]!["enabled"] = false;
     radarr.tools[1]!["override"] = "enabled";
@@ -419,7 +464,7 @@ test.describe("the page with made-up apps", () => {
     await logIn(page);
     await page.goto("./#/tools");
     await openDrawer(page, "Radarr");
-    await expect(page.getByText("own setting")).toHaveCount(0);
+    await expect(drawer(page, "Radarr").getByText("own setting")).toHaveCount(0);
     await expect(page.getByText("kept as set")).toHaveCount(1);
     await expect(page.getByRole("switch", { name: "Offer radarr_status" })).toHaveAttribute(
       "aria-checked",
@@ -439,12 +484,13 @@ test.describe("the page with made-up apps", () => {
     await expect(row).toContainText("page=…");
   });
 
-  test("stack_find and stack_health have a place, with the sentence that they mask as the defaults do", async ({
+  test("stack_find and stack_health have a place, with the sentence that they never show more than the defaults or the app", async ({
     page,
   }) => {
     await fake(page, 23);
     const shared = await openDrawer(page, "Across apps");
-    await expect(shared.getByText("mask as the defaults do")).toBeVisible();
+    await expect(shared.getByText("never show more than the defaults")).toBeVisible();
+    await expect(shared.getByText("never more than that app's own setting")).toBeVisible();
     await expect(shared.getByRole("switch", { name: "Offer stack_find" })).toBeVisible();
     await expect(shared.getByRole("switch", { name: "Offer stack_health" })).toBeVisible();
     await expect(shared.getByRole("heading", { name: "What the assistant sees" })).toHaveCount(0);

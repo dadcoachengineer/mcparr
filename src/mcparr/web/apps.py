@@ -59,6 +59,8 @@ def apps_view(
                 "tools": tools,
             }
         )
+    # By the app's shown name, without regard to case.
+    apps.sort(key=lambda app: str(app["title"]).casefold())
     return {
         "revision": ws.revision,
         "default": ws.config.tools.default.value,
