@@ -371,7 +371,9 @@ SENTENCES: Final[dict[Finding, str]] = {
 ADDRESS_SENTENCES: Final[dict[AddressCheck, str]] = {
     AddressCheck.differs: "The address Threadfin names for itself is not the one MCParr asked "
     "at: its own domain setting is set, or a proxy in front of it sends a Host of its own "
-    "(MCParr cannot tell which). Check that it is the address the media server uses.",
+    "(MCParr cannot tell which). If only a proxy caused it, a request straight to Threadfin can "
+    "still change the address. With Force HTTPS and its own HTTPS domain, stream addresses use "
+    "that domain. Check that it is the address the media server uses.",
     AddressCheck.same: "Threadfin names the address MCParr asked at, so MCParr cannot tell "
     "whether its own domain setting is set. Without it, Threadfin keeps the host of the last "
     "request and writes it into its stream, guide and image addresses at its next rebuild: set "

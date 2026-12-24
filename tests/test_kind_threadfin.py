@@ -1102,7 +1102,12 @@ async def test_test_still_fails_for_a_tuner_that_is_not_threadfin() -> None:
 
 
 def asked(url: str) -> tuple[str, str, int]:
-    return origin_of(httpx.URL(url))
+    # An international name is written as xn--, which the instance URL check does not take: the
+    # comparison still gets one, for a client that sends such a Host.
+    parsed = httpx.URL(url)
+    if "xn--" in url:
+        return parsed.scheme, parsed.host, parsed.port or 80
+    return origin_of(parsed)
 
 
 @pytest.mark.parametrize(
@@ -1133,6 +1138,13 @@ def asked(url: str) -> tuple[str, str, int]:
         ("http://tf.example.com:34400", "http://tf.example.com", "differs"),
         ("http://tf.example.com:80", "https://tf.example.com", "differs"),
         ("http://[2001:db8::2]:34400", "http://[2001:db8::1]:34400", "differs"),
+        # An international name: an instance URL is ASCII (its Host is the xn-- form), and a
+        # domain setting may be written in Unicode.
+        ("http://bücher.example:34400", "http://xn--bcher-kva.example:34400", "same"),
+        ("http://BÜCHER.example:34400", "http://xn--bcher-kva.example:34400", "same"),
+        ("http://xn--bcher-kva.example:34400", "http://xn--bcher-kva.example:34400", "same"),
+        ("http://bücher.example:34400", "http://xn--bcher-kva.example:34401", "differs"),
+        ("http://bücher.example:34400", "http://xn--bcherx-kva.example:34400", "differs"),
         ("http://192.0.2.11", "http://192.0.2.10", "differs"),
         # What a proxy that sends its upstream's address as Host gives: differs, not told apart.
         ("http://192.0.2.10:34400", "https://tf.example.com", "differs"),
@@ -1167,6 +1179,8 @@ async def test_an_address_other_than_the_one_asked_at_is_differs() -> None:
     assert output.model_dump()["address_check"] == "differs"
     assert ADDRESS_SENTENCES[AddressCheck.differs] in output.text()
     assert "cannot tell which" in output.text()
+    assert "straight to Threadfin can still change" in output.text()
+    assert "Force HTTPS" in output.text()
 
 
 async def test_the_address_asked_at_is_same_and_the_setting_is_recommended() -> None:

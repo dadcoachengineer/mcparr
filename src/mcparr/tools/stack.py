@@ -145,14 +145,11 @@ class StackHealth(ToolOutput):
                 or (i.reported.read and not i.reported.warnings + i.reported.errors)
             )
         )
-        incomplete = sum(1 for i in self.instances if i.incomplete)
         head = f"{healthy} of {len(self.instances)} instances healthy; "
         if reporting:
             head += f"{reporting} ok but reporting warnings or errors of their own; "
         if unread:
             head += f"{unread} not fully checked (their own warnings could not be read); "
-        if incomplete:
-            head += f"{incomplete} with a tool that needs an option set (the app is not affected); "
         lines = [head + f"{len(self.messages)} health messages"]
         for item in self.instances:
             version = f" {item.version}" if item.version else ""

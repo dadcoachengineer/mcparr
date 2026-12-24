@@ -34,7 +34,8 @@ class SetupGap:
     def message(self) -> str:
         return (
             f"{self.tool} cannot be used until the {self.option} option of this instance is "
-            "filled in; the instance itself is not affected"
+            "filled in (or switch the tool off to end this note); the instance itself is not "
+            "affected"
         )
 
 
