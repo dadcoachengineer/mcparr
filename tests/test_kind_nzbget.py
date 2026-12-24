@@ -108,7 +108,7 @@ def entry(nzbid: int, name: str, status: str, when: int, **extra: Any) -> dict[s
     item.update(
         {
             "ID": nzbid, "Name": name, "RemainingFileCount": 0, "RetryData": False,
-            "HistoryTime": when, "Status": status, "DownloadTimeSec": 95,
+            "HistoryTime": when, "Status": status, "DownloadTimeSec": 95, "PostTotalTimeSec": 120,
         }
     )  # fmt: skip
     item.update(extra)
@@ -552,7 +552,7 @@ async def test_the_history_newest_first_with_a_sentence_for_each_state() -> None
     assert (output.total, output.returned, output.truncated) == (5, 5, False)
     assert [h.id for h in output.items] == [23, 25, 22, 21, 24]  # by time, not by answer order
     fetch = output.items[0]
-    assert (fetch.state, fetch.kind, fetch.failure) == (
+    assert (fetch.state, fetch.kind, fetch.error) == (
         "FAILURE/FETCH", "URL", "Fetching the NZB from its URL failed.",
     )  # fmt: skip
     assert (fetch.completed, fetch.size_bytes, fetch.url_status) == (
@@ -560,13 +560,14 @@ async def test_the_history_newest_first_with_a_sentence_for_each_state() -> None
     )  # fmt: skip
     space = output.items[2]
     assert space.state_meaning == "Downloaded, but unpacking failed: not enough disk space."
-    assert space.failure == space.state_meaning
+    assert space.error == space.state_meaning
     ok, deleted = output.items[3], output.items[4]
-    assert (ok.failure, ok.par_status, ok.state_meaning) == (
+    assert (ok.error, ok.par_status, ok.state_meaning) == (
         None, "SUCCESS", "Downloaded, checked and unpacked, and every script succeeded.",
     )  # fmt: skip
-    assert (deleted.state, deleted.failure) == ("DELETED/MANUAL", None)
+    assert (deleted.state, deleted.error) == ("DELETED/MANUAL", None)
     assert (output.items[1].health_percent, ok.download_seconds) == (41.2, 95)
+    assert ok.postprocess_seconds == 120
     assert "FAILURE/FETCH" in output.text()
 
 
@@ -577,12 +578,12 @@ async def test_every_documented_history_status_has_a_sentence() -> None:
     output = await run("nzbget_history", {"limit": 500}, results={"history": documented})
     assert sorted(h.state or "" for h in output.items) == sorted(nz.HISTORY_MEANINGS)
     assert all(h.state_meaning for h in output.items)
-    assert {h.state for h in output.items if h.failure} == {
+    assert {h.state for h in output.items if h.error} == {
         s for s in nz.HISTORY_MEANINGS if s.startswith(("FAILURE", "WARNING"))
     }
     unknown = entry(1, "N", "FAILURE/NEW_STAGE", NOW)
     (item,) = (await run("nzbget_history", results={"history": [unknown]})).items
-    assert (item.state, item.state_meaning, item.failure) == ("FAILURE/NEW_STAGE", None, None)
+    assert (item.state, item.state_meaning, item.error) == ("FAILURE/NEW_STAGE", None, None)
 
 
 async def test_the_history_is_paged_filtered_and_its_total_exact() -> None:

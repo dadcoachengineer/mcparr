@@ -411,6 +411,7 @@ _KEEP: Final = (
     "TotalArticles",
     "HistoryTime",
     "DownloadTimeSec",
+    "PostTotalTimeSec",
     "PostInfoText",
     "ParStatus",
     "UnpackStatus",
@@ -632,10 +633,11 @@ class HistoryJob(ToolItem):
     category: str | None
     state: str | None = Field(description="NZBGet's own word: an outcome, a slash and a stage")
     state_meaning: str | None = Field(description="That word in a plain sentence, where known")
-    failure: str | None = Field(description="The sentence again, for a failure or a warning")
+    error: str | None = Field(description="The sentence again, for a failure or a warning")
     completed: str | None = Field(description="When it went to the history")
     size_bytes: int | None
     download_seconds: int | None
+    postprocess_seconds: int | None
     health_percent: float | None
     par_status: str | None
     unpack_status: str | None
@@ -678,10 +680,11 @@ def _history_job(item: Mapping[str, Any], declared: masker.Declared | None) -> H
         category=_field("history.category", item.get("Category"), declared),
         state=status,
         state_meaning=meaning,
-        failure=meaning if status and status.startswith(("FAILURE", "WARNING")) else None,
+        error=meaning if status and status.startswith(("FAILURE", "WARNING")) else None,
         completed=_time(item.get("HistoryTime")),
         size_bytes=_bytes(item, "FileSize"),
         download_seconds=_count(item.get("DownloadTimeSec")),
+        postprocess_seconds=_count(item.get("PostTotalTimeSec")),
         health_percent=round(health / 10, 1)
         if health is not None and 0 <= health <= 1000
         else None,
