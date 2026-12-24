@@ -329,19 +329,58 @@ def compare(
 _HOST_SHAPED = re.compile(r"[A-Za-z0-9\u0660-\u0669-]+(?:\.[A-Za-z0-9\u0660-\u0669-]+)+")
 
 
+_RELEASE_WORDS = [re.compile(rf"(?<![A-Za-z0-9]){re.escape(r)}(?![A-Za-z0-9])") for r in RELEASES]
+
+
+# What the cases write around a value, which a piece may hold without holding a value: their fixed
+# host names and labels, their release names, a login's names.
+_BENIGN = re.compile(
+    "|".join(
+        re.escape(word)
+        for word in sorted(
+            (*RELEASES, *HOSTS, "example", "irc", "ircd", "bnc", "edge", "relay", "net", "org"),
+            key=len,
+            reverse=True,
+        )
+    )
+    + "|com|user|ops|bob|jdoe",
+    re.IGNORECASE,
+)
+_CHUNK = 3
+
+
+def holds_a_value(piece: str) -> bool:
+    """Whether ``piece`` holds ``_CHUNK`` characters in a row of a key, a short word or a user name
+    that the cases hold, in any case, once the fixed words the cases write around a value are taken
+    out. The cases' random host labels hold 2 characters of a value by chance (19 of 133 pieces over
+    6,000 cases), so a chunk of 2 would flag them; 3 flags none of them and every key, word and
+    name written into a piece."""
+    rest = _BENIGN.sub(" ", piece).lower()
+    return any(
+        value.lower()[i : i + _CHUNK] in rest
+        for value in (*KEYS, *SHORT, *USERS)
+        for i in range(len(value) - _CHUNK + 1)
+    )
+
+
 def unexplained(shown: list[tuple[int, str, str, str, list[str]]]) -> list[tuple[int, str, str]]:
     """The differences of ``compare`` (its ``shown``) with a piece that the new answer shows and
     the old one hid, and that is neither a host-shaped run nor a release name that MCParr does not
-    store (#443): the only kind of piece a name that is the error's text may show more of."""
+    store (#443), or that holds 2 characters in a row of a key, a short word or a user name: the
+    only kind of piece a name that is the error's text may show more of."""
     left = []
     for index, _text, was, now, newly in shown:
         gaps = _WORD_GAP.sub(" ", was)
         own = set(gaps.split())
         pieces = [p for p in _WORD_GAP.sub(" ", now).split() if p not in own and p not in gaps]
         for piece in pieces:
-            if _HOST_SHAPED.search(piece) is None and not any(r in piece for r in RELEASES):
+            explained = _HOST_SHAPED.search(piece) is not None or any(
+                r.search(piece) for r in _RELEASE_WORDS
+            )
+            if not explained or holds_a_value(piece):
                 left.append((index, was, now))
                 break
-        if newly:
-            left.append((index, was, now))
+        else:
+            if newly:
+                left.append((index, was, now))
     return left

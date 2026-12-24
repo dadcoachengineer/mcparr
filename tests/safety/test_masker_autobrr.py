@@ -449,9 +449,21 @@ def test_the_kind_shows_no_letter_of_a_short_value_that_overlaps_another_on_rand
 Row = tuple[int, str, str, str, list[str]]
 
 
-def test_the_check_of_the_oracle_flags_a_piece_that_is_not_host_shaped() -> None:
-    fine: Row = (1, "t", "a [REDACTED-HOST] b", "a irc.example.net b", [])
-    leak: Row = (2, "t", "a [REDACTED] b", "a hunter2value b", [])
-    value: Row = (3, "t", "a [REDACTED] b", "a irc.example.net b", ["bob"])
-    assert oracle_autobrr.unexplained([fine]) == []
-    assert [x[0] for x in oracle_autobrr.unexplained([fine, leak, value])] == [2, 3]
+def test_the_check_of_the_oracle_flags_a_piece_that_is_not_explained() -> None:
+    def row(index: int, now: str, newly: list[str] | None = None) -> Row:
+        return (index, "t", "a [REDACTED] b", f"a {now} b", newly or [])
+
+    fine = [row(1, "irc.example.net"), row(2, "Show.Name"), row(3, "Show.Name.S01E02.720p")]
+    assert oracle_autobrr.unexplained(fine) == []
+    bad = [
+        row(10, "hunter2value"),
+        row(11, "irc.example.net", ["bob"]),
+        row(12, "x.fake-api-key-0000"),
+        row(13, "ab12cd34ef56.example.net"),
+        row(14, "fake-api-ke.y"),
+        row(16, "irc.plex.example.net"),
+        row(17, "ADMIN.example.net"),
+        row(18, "irc.example.net.mcparr"),
+        row(19, "Show"),
+    ]
+    assert [x[0] for x in oracle_autobrr.unexplained(bad)] == [10, 11, 12, 13, 14, 16, 17, 18, 19]
