@@ -1343,11 +1343,12 @@ _BLOCK_CHARS: Final = 60_000
 # A report line that can hold what a tool looks for in it, as written: the masker only takes text
 # out of a line, so a line without it is not looked at.
 _AN_ERROR: Final = re.compile("error|fail", re.IGNORECASE)
-# A line with the word that says nothing: a heading that ends after its mark (``Worker config
-# [-error-]:``, which Tdarr writes last for a job a plugin failed), and a plugin's setting
+# A line with the word that says nothing: the heading ``Worker config [-error-]:`` with nothing
+# after it, which Tdarr writes last for a job that a plugin failed, and a plugin's setting
 # (``"error": true``) (#439).
 _SAYS_NOTHING: Final = re.compile(
-    r"\[-error-\]:?\s*\Z|\A\s*(?:\S+Z\s+)?\"error\":\s*(?:true|false),?\s*\Z", re.IGNORECASE
+    r"\bWorker config \[-error-\]:?\s*\Z|\A\s*(?:\S+Z\s+)?\"error\":\s*(?:true|false),?\s*\Z",
+    re.IGNORECASE,
 )
 
 
