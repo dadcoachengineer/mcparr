@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -274,6 +275,80 @@ def _write_server(tmp_path: Path, port: int) -> str:
     return token
 
 
+STARTUP_SECONDS = 180  # real seconds a cold start may take on a machine that is busy
+ANSWER_SECONDS = 5.0  # how long what holds the port has to answer a plain request: MCParr does
+
+
+def _start_server(
+    tmp_path: Path, instances: list[dict[str, str]] | None = None
+) -> tuple[subprocess.Popen[bytes], int, str]:
+    """Start the server as its own process and return it once it answers on its port.
+
+    It waits as long as the process lives, up to ``STARTUP_SECONDS``, and not a fixed few seconds:
+    a cold start of a process on a busy machine takes as long as it takes. The port is chosen
+    before the process binds it, so another process may take it in between: if what holds it does
+    not answer a plain request, the server (which could not bind) ends, and is started again on a
+    new port. Its output goes to ``server.log``, which a
+    failure shows."""
+    log = tmp_path / "server.log"
+    for _ in range(3):
+        port = _free_port()
+        token = _write_server(tmp_path, port)
+        if instances:
+            config = yaml.safe_load((tmp_path / "config.yaml").read_text(encoding="utf-8"))
+            config["instances"] = instances
+            (tmp_path / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+        with log.open("wb") as out:
+            process = subprocess.Popen(
+                [sys.executable, "-m", "mcparr"],
+                env={**os.environ, "MCPARR_DATA_DIR": str(tmp_path)},
+                stdout=out,
+                stderr=out,
+            )
+        deadline = time.monotonic() + STARTUP_SECONDS
+        while process.poll() is None and time.monotonic() < deadline:
+            try:
+                # Something answers HTTP there: not a socket another test opened on the same port.
+                httpx.get(f"http://127.0.0.1:{port}/", timeout=ANSWER_SECONDS)
+            except httpx.TransportError:
+                threading.Event().wait(0.05)
+            else:
+                return process, port, token
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+            pytest.fail(f"the server did not answer in {STARTUP_SECONDS} s:\n{_log_tail(tmp_path)}")
+    pytest.fail(f"the server ended before it answered, three times:\n{_log_tail(tmp_path)}")
+
+
+def _log_tail(tmp_path: Path) -> str:
+    """What the server process wrote last, for the message of a failed assertion."""
+    log = tmp_path / "server.log"
+    return log.read_text(encoding="utf-8", errors="replace")[-2000:] if log.exists() else ""
+
+
+def test_a_port_that_another_process_took_is_not_the_servers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # What the helper of the two tests above does when the port it chose is taken before the server
+    # binds it: whatever listens there never answers, the server ends, and it starts on a new port.
+    taken = socket.create_server(("127.0.0.1", 0))
+    ports = iter([int(taken.getsockname()[1])])
+    real = _free_port
+    monkeypatch.setattr(sys.modules[__name__], "_free_port", lambda: next(ports, None) or real())
+    monkeypatch.setattr(sys.modules[__name__], "ANSWER_SECONDS", 1.0)
+    try:
+        process, port, _ = _start_server(tmp_path)
+        try:
+            assert port != taken.getsockname()[1]
+            assert process.poll() is None
+        finally:
+            process.kill()
+            process.wait()
+    finally:
+        taken.close()
+
+
 def _half_a_body(port: int, token: str, *, expect: bool = False) -> socket.socket:
     sock = socket.create_connection(("127.0.0.1", port), timeout=30)
     head = (
@@ -386,22 +461,8 @@ async def test_a_stop_with_a_request_that_never_finishes_ends_within_the_grace_t
 
 
 def test_sigterm_with_a_stalled_client_ends_the_process_by_itself(tmp_path: Path) -> None:
-    port = _free_port()
-    token = _write_server(tmp_path, port)
-    env = {**os.environ, "MCPARR_DATA_DIR": str(tmp_path)}
-    process = subprocess.Popen(
-        [sys.executable, "-m", "mcparr"],
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    process, port, token = _start_server(tmp_path)
     try:
-        for _ in range(600):
-            try:
-                socket.create_connection(("127.0.0.1", port), timeout=1).close()
-                break
-            except OSError:
-                threading.Event().wait(0.05)
         # A body that never arrives, a request open: before #449 the process was still running a
         # minute later. With "Expect: 100-continue" the server answers "100 Continue" when the
         # request starts to read its body, so that is the moment the request is open, however slow
@@ -503,30 +564,15 @@ def test_sigterm_during_a_tool_call_ends_it_with_an_error_the_client_reads(
 ) -> None:
     # The app never answers, so the call is in flight when the signal comes: it is known to be when
     # the app has accepted the connection.
-    port = _free_port()
-    token = _write_server(tmp_path, port)
     app = socket.create_server(("127.0.0.1", 0))
-    app.settimeout(120)
-    config = yaml.safe_load((tmp_path / "config.yaml").read_text(encoding="utf-8"))
-    config["instances"] = [
+    app.settimeout(STARTUP_SECONDS)
+    instances = [
         {"name": "flare", "kind": "flaresolverr", "url": f"http://127.0.0.1:{app.getsockname()[1]}"}
     ]
-    (tmp_path / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
-    env = {**os.environ, "MCPARR_DATA_DIR": str(tmp_path)}
-    process = subprocess.Popen(
-        [sys.executable, "-m", "mcparr"],
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    process: subprocess.Popen[bytes] | None = None
     answers: list[str] = []
     try:
-        for _ in range(600):
-            try:
-                socket.create_connection(("127.0.0.1", port), timeout=1).close()
-                break
-            except OSError:
-                threading.Event().wait(0.05)
+        process, port, token = _start_server(tmp_path, instances)
         url = f"http://127.0.0.1:{port}/mcp"
         headers = {
             "authorization": f"Bearer {token}",
@@ -560,16 +606,17 @@ def test_sigterm_during_a_tool_call_ends_it_with_an_error_the_client_reads(
         caller.start()
         connection, _ = app.accept()
         process.send_signal(signal.SIGTERM)
-        assert process.wait(timeout=120) == 0
+        assert process.wait(timeout=120) == 0, _log_tail(tmp_path)
         caller.join(120)
         connection.close()
     finally:
         app.close()
-        if process.poll() is None:
+        if process is not None and process.poll() is None:
             process.kill()
             process.wait()
-    assert len(answers) == 1
-    assert "interrupted: MCParr is stopping" in answers[0]
+    shown = _log_tail(tmp_path)
+    assert len(answers) == 1, shown
+    assert "interrupted: MCParr is stopping" in answers[0], answers[0] + shown
     assert '"isError":true' in answers[0].replace(" ", "")
     database = Database(tmp_path / "mcparr.db")
     [entry] = database.recent_activity()
