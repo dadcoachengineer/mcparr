@@ -18,6 +18,7 @@ from mcparr import download_code
 from mcparr.kinds.lidarr import LIDARR
 from mcparr.kinds.radarr import RADARR
 from mcparr.kinds.sonarr import SONARR
+from mcparr.outbound.rules import RequestNotAllowed
 
 pytestmark = pytest.mark.anyio
 
@@ -46,7 +47,7 @@ def history(records: list[dict[str, Any]]) -> dict[str, Any]:
     return {"totalRecords": len(records), "records": records}
 
 
-# --- the reason of a history event -------------------------------------------------------------
+# --- the reason of a history event --------------------------------------------------------------
 
 
 async def test_a_failed_download_gives_its_message_and_nothing_else_of_its_data() -> None:
@@ -142,7 +143,7 @@ async def test_the_reason_leads_the_description_of_each_history() -> None:
     assert "`reason`" in tool(LIDARR, "lidarr_history").description
 
 
-# --- one title's downloads -----------------------------------------------------------------------
+# --- one title's downloads ----------------------------------------------------------------------
 
 
 def sonarr_row(series: int, episode: int, season: int = 1, **fields: Any) -> dict[str, Any]:
@@ -169,13 +170,15 @@ async def test_sonarr_asks_for_one_series_and_counts_only_its_rows() -> None:
     output, context = await call(
         SONARR, "sonarr_queue", {"/api/v3/queue": queue(rows)}, {"series_id": 7}
     )
-    [sent] = context.sent
+    sent = context.sent[0]
     assert sent.url.params["seriesIds"] == "7"
+    assert [r.url.path for r in context.sent] == ["/api/v3/queue", "/api/v3/queue/status"]
     data = output.model_dump()
     # An app that ignored the parameter sent all three: the third is dropped here.
     assert [i["episode_id"] for i in data["items"]] == [1, 2]
     assert (data["total"], data["returned"], data["truncated"]) == (2, 2, False)
-    assert (data["known_total"], data["unknown_total"]) == (2, 0)
+    # Nothing is claimed of the downloads Sonarr cannot match: they are not in a filtered list.
+    assert (data["known_total"], data["unknown_total"]) == (None, None)
     assert "note" not in data
 
 
@@ -324,7 +327,7 @@ async def test_the_queue_descriptions_lead_to_one_title_and_to_the_client() -> N
     assert "sonarr_queue" in tool(SONARR, "sonarr_item").description
 
 
-# --- an episode with no file, and what is downloading for it ---
+# --- an episode with no file, and what is downloading for it ------------------------------------
 
 
 SERIES = {"id": 7, "title": "Example Show", "seasons": [{"seasonNumber": 1}]}
@@ -407,3 +410,191 @@ async def test_a_filter_the_app_lacks_is_partial_even_when_every_row_read_matche
     )
     assert (lidarr.model_dump()["total"], lidarr.model_dump()["truncated"]) == (3, True)
     assert "note" in lidarr.model_dump()
+
+
+# --- what a filtered queue leaves out -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("kind", "name", "base", "arguments", "rows", "app"),
+    [
+        (SONARR, "sonarr_queue", "/api/v3", {"series_id": 7}, [sonarr_row(7, 1)], "Sonarr"),
+        (RADARR, "radarr_queue", "/api/v3", {"movie_id": 3}, [radarr_row(3)], "Radarr"),
+        (LIDARR, "lidarr_queue", "/api/v1", {"artist_id": 1}, [lidarr_row(1, 10)], "Lidarr"),
+    ],
+)
+async def test_a_filtered_queue_says_how_many_downloads_the_app_cannot_match(
+    kind: Any, name: str, base: str, arguments: dict[str, Any], rows: list[Any], app: str
+) -> None:
+    answers = {f"{base}/queue": queue(rows), f"{base}/queue/status": {"unknownCount": 3}}
+    output, context = await call(kind, name, answers, arguments)
+    assert [r.url.path for r in context.sent] == [f"{base}/queue", f"{base}/queue/status"]
+    data = output.model_dump()
+    assert (data["known_total"], data["unknown_total"]) == (None, None)
+    assert data["unmatched"]["count"] == 3
+    assert data["unmatched"]["note"].startswith(f"3 downloads that {app} can't match to a")
+    assert "read the queue without a filter" in output.text()
+    # Told as the app told it: 0 only when it said 0.
+    zero, _ = await call(
+        kind, name, {**answers, f"{base}/queue/status": {"unknownCount": 0}}, arguments
+    )
+    assert zero.model_dump()["unmatched"]["count"] == 0
+    assert "has no downloads it can't match" in zero.text()
+    one, _ = await call(
+        kind, name, {**answers, f"{base}/queue/status": {"unknownCount": 1}}, arguments
+    )
+    assert "1 download that" in one.text()
+    assert "isn't in this list" in one.text()
+    for bad in ({}, {"unknownCount": "3"}, {"unknownCount": None}, [1], "x"):
+        unread, _ = await call(kind, name, {**answers, f"{base}/queue/status": bad}, arguments)
+        assert unread.model_dump()["unmatched"]["count"] is None
+        assert f"{app} may have downloads it can't match" in unread.text()
+    # The status route fails: the list is still given.
+    failed, _ = await call(kind, name, {f"{base}/queue": queue(rows)}, arguments)
+    assert failed.model_dump()["unmatched"]["count"] is None
+    assert failed.model_dump()["total"] == 1
+    # No filter, no extra read, and the counts as before.
+    plain, context = await call(kind, name, answers)
+    assert [r.url.path for r in context.sent] == [f"{base}/queue"]
+    assert "unmatched" not in plain.model_dump()
+    assert plain.model_dump()["unknown_total"] == 0
+
+
+def test_the_status_route_is_on_the_list_and_nothing_beyond_it_is() -> None:
+    import httpx
+
+    from mcparr.kinds import lidarr, radarr, sonarr
+
+    for module, base in ((sonarr, "/api/v3"), (radarr, "/api/v3"), (lidarr, "/api/v1")):
+        rule = next(r for r in module.REQUESTS.rules if r.name == "queue_status")
+        assert (rule.method, rule.path, rule.free_query) == ("GET", f"{base}/queue/status", set())
+        url = f"http://192.0.2.10:8989{base}/queue/status"
+        module.REQUESTS.match(httpx.Request("GET", url))
+        for refused in (httpx.Request("GET", url + "?x=1"), httpx.Request("POST", url)):
+            with pytest.raises(RequestNotAllowed):
+                module.REQUESTS.match(refused)
+
+
+# --- the queue read of an episode list ----------------------------------------------------------
+
+
+async def test_an_episode_list_survives_a_queue_that_cannot_be_read() -> None:
+    answers = {"/api/v3/series/7": SERIES, "/api/v3/episode": [episode(1, False)]}
+    output, context = await call(SONARR, "sonarr_item", answers, {"id": 7, "episodes": True})
+    assert context.sent[-1].url.path == "/api/v3/queue"
+    page = output.model_dump()["season_episodes"]
+    assert page["returned"] == 1
+    assert "download" not in page["items"][0]
+    assert "the queue could not be read" in page["queue_note"]
+    assert page["queue_note"] in output.text() or "queue" in page["queue_note"]
+    junk = {**answers, "/api/v3/queue": [1, 2]}
+    again, _ = await call(SONARR, "sonarr_item", junk, {"id": 7, "episodes": True})
+    assert "queue_note" in again.model_dump()["season_episodes"]
+
+
+async def test_a_queue_longer_than_one_read_says_some_downloads_may_be_missing() -> None:
+    answers = {
+        "/api/v3/series/7": SERIES,
+        "/api/v3/episode": [episode(1, False)],
+        "/api/v3/queue": queue([sonarr_row(7, 701)], total=900),
+    }
+    output, _ = await call(SONARR, "sonarr_item", answers, {"id": 7, "episodes": True})
+    page = output.model_dump()["season_episodes"]
+    assert "may be missing" in page["queue_note"]
+    assert page["items"][0]["download"] is not None
+
+
+async def test_several_rows_for_one_episode_give_their_number_and_the_worst_first() -> None:
+    fine = sonarr_row(7, 701, errorMessage=None, trackedDownloadStatus="ok")
+    fine["downloadId"] = "11" * 20
+    warned = sonarr_row(7, 701, errorMessage=None, trackedDownloadStatus="warning")
+    warned["downloadId"] = "22" * 20
+    broken = sonarr_row(7, 701, errorMessage="Unpack failed", trackedDownloadStatus="ok")
+    broken["downloadId"] = "33" * 20
+    answers = {
+        "/api/v3/series/7": SERIES,
+        "/api/v3/episode": [episode(1, False)],
+        "/api/v3/queue": queue([fine, warned, broken]),
+    }
+    output, _ = await call(SONARR, "sonarr_item", answers, {"id": 7, "episodes": True})
+    [item] = output.model_dump()["season_episodes"]["items"]
+    assert item["queue_rows"] == 3
+    assert item["download"] == download_code.code("33" * 20)
+    assert "Unpack failed" in item["queue_error"]
+    only, _ = await call(
+        SONARR,
+        "sonarr_item",
+        {**answers, "/api/v3/queue": queue([fine])},
+        {"id": 7, "episodes": True},
+    )
+    assert "queue_rows" not in only.model_dump()["season_episodes"]["items"][0]
+    # Of rows as bad as each other, the first the app listed.
+    twin = {**fine, "downloadId": "44" * 20}
+    first, _ = await call(
+        SONARR,
+        "sonarr_item",
+        {**answers, "/api/v3/queue": queue([fine, twin])},
+        {"id": 7, "episodes": True},
+    )
+    assert first.model_dump()["season_episodes"]["items"][0]["download"] == download_code.code(
+        "11" * 20
+    )
+
+
+async def test_the_items_with_a_size_say_where_plays_are() -> None:
+    for kind, name in ((SONARR, "sonarr_item"), (RADARR, "radarr_item")):
+        description = tool(kind, name).description
+        assert "no play data" in description
+        assert "tautulli_history" in description
+
+
+async def test_lidarr_history_leads_from_an_incomplete_import_to_the_queue() -> None:
+    description = tool(LIDARR, "lidarr_history").description
+    assert "albumImportIncomplete" in description
+    assert "lidarr_queue" in description
+
+
+# --- a tracker's name in a reason ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("kind", "name", "path"),
+    [
+        (SONARR, "sonarr_history", "/api/v3/history"),
+        (RADARR, "radarr_history", "/api/v3/history"),
+        (LIDARR, "lidarr_history", "/api/v1/history"),
+    ],
+)
+async def test_an_indexer_in_a_reason_is_hidden_when_tracker_names_are(
+    kind: Any, name: str, path: str
+) -> None:
+    from mcparr.masking_policy import MaskPolicy
+    from mcparr.masking_policy import ValueKind as V
+    from mcparr.safety import shown
+
+    app = name.split("_")[0]
+    offered = frozenset({V.ADDRESS, V.EMAIL, V.USER_NAME, V.FILE_PATH, V.TRACKER_NAME})
+    rows = [
+        record(
+            "downloadFailed",
+            {"message": "Quirkytracker said the torrent was removed", "indexer": "Quirkytracker"},
+        )
+    ]
+    answers = {path: history(rows)}
+    with shown.calling(MaskPolicy({app: offered - {V.TRACKER_NAME}}, {app: offered}), app):
+        hidden, _ = await call(kind, name, answers)
+    assert "Quirkytracker" not in dumped(hidden)
+    assert "removed" in dumped(hidden)
+    with shown.calling(MaskPolicy({app: offered}, {app: offered}), app):
+        visible, _ = await call(kind, name, answers)
+    assert "Quirkytracker" in dumped(visible)
+
+
+async def test_a_filter_the_app_ignored_marks_radarr_s_list_as_cut() -> None:
+    rows = [radarr_row(3), radarr_row(4)]
+    output, _ = await call(
+        RADARR, "radarr_queue", {"/api/v3/queue": queue(rows, total=900)}, {"movie_id": 3}
+    )
+    data = output.model_dump()
+    assert (data["total"], data["returned"], data["truncated"]) == (1, 1, True)
+    assert "note" in data

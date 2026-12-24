@@ -60,6 +60,7 @@ from mcparr.kinds.servarr import (
     SinceInput,
     Status,
     Storage,
+    Unmatched,
     filtered_window,
     headers,
     history_window,
@@ -76,6 +77,7 @@ from mcparr.kinds.servarr import (
     schema,
     shown_range,
     status_messages,
+    unmatched,
 )
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.rules import RequestList, RequestRule
@@ -115,6 +117,7 @@ REQUESTS: Final = RequestList(
             fixed_query={**_PAGE, **_WITH, "includeUnknownArtistItems": "true"},
             free_query=frozenset({"pageSize", "artistIds"}),
         ),
+        RequestRule("queue_status", "GET", "/api/v1/queue/status"),
         RequestRule(
             "history",
             "GET",
@@ -239,18 +242,26 @@ class Queue(Paged):
     unknown_total: int | None
     items: list[QueueItem]
     note: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    unmatched: Unmatched | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="With an artist or album given: the downloads Lidarr cannot match to an "
+        "artist, which such a list never holds (`known_total` and `unknown_total` are null)",
+    )
 
     def text(self) -> str:
         head = f"{KIND} {self.instance}: {self.returned} of {self.total} queued"
-        if self.unknown_total is None:
+        if self.unmatched is None and self.unknown_total is None:
             head += f" (not counted: more than {QUEUE_ROWS} rows are queued)"
-        elif self.unknown_total:
+        elif self.unmatched is None and self.unknown_total:
             head += (
                 f" ({self.known_total} known to Lidarr, {self.unknown_total} not recognized by it)"
             )
         lines = [head]
         if self.note:
             lines.append(self.note)
+        if self.unmatched is not None:
+            lines.append(self.unmatched.note)
         for q in self.items:
             state = q.tracked_state or q.status or "?"
             what = (
@@ -289,14 +300,14 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
     # One request for up to QUEUE_ROWS rows, so that every count below is of the rows read.
     query: dict[str, str | int] = {"pageSize": QUEUE_ROWS}
     if arguments.artist_id is not None:
-        # Lidarr filters by artist itself; the rows are checked below as well, in case an older
-        # one ignores the parameter.
+        # Lidarr filters its queue by artist from 3.1.0.4875 (`artistIds` is not in the queue of
+        # 2.0.7.3711, read at the tags). An older one ignores the parameter, so the rows are
+        # checked below as well.
         query["artistIds"] = arguments.artist_id
     data = await read(context, instance, "queue", query=query)
     items, total = records(data, KIND, instance)
-    items, total, partial = narrow_queue(
-        items, total, _wanted(arguments), app_filters=arguments.album_id is None
-    )
+    keep = _wanted(arguments)
+    items, total, partial = narrow_queue(items, total, keep, app_filters=arguments.album_id is None)
     declare(ValueKind.TRACKER_NAME, (item.get("indexer") for item in items))
     projected = [
         QueueItem(
@@ -324,7 +335,7 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
         )
         for item in items[: arguments.limit]
     ]
-    counted = total <= len(items) and not partial
+    counted = total <= len(items) and not partial and keep is None
     unknown_total = sum(1 for item in items if _is_unknown(item)) if counted else None
     return Queue(
         instance=instance,
@@ -335,6 +346,7 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
         unknown_total=unknown_total,
         items=projected,
         note=PARTIAL_NOTE.format(rows=QUEUE_ROWS, app="Lidarr") if partial else None,
+        unmatched=await unmatched(context, instance, "Lidarr", "artist") if keep else None,
     )
 
 
@@ -902,7 +914,7 @@ TOOLS: Final = (
         input_model=QueueInput,
         output_model=Queue,
         run=queue,
-        requests=("queue",),
+        requests=("queue", "queue_status"),
     ),
     ToolSpec(
         name="lidarr_history",
@@ -914,7 +926,9 @@ TOOLS: Final = (
             "ends before any older row, since more may follow. Events of a deleted artist or "
             "album are not listed, and are not in `total`. Each event has `download` (a code for "
             "the download, the same in every app that lists it). A failed or ignored download, "
-            "or a deleted file, gives `reason`: the app's own words for why, when it has them."
+            "or a deleted file, gives `reason`: the app's own words for why, when it has them. "
+            "The text of an incomplete import (`albumImportIncomplete`) is not returned: "
+            "lidarr_queue gives the messages of a download that is waiting to be imported."
         ),
         service=KIND,
         input_model=HistoryInput,

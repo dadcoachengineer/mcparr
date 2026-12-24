@@ -27,7 +27,6 @@ from pydantic import Field, model_validator
 from mcparr import download_code
 from mcparr.kinds.base import ServiceKind
 from mcparr.kinds.common import (
-    NO_PLAYS_CLAUSE,
     InstanceInput,
     Paged,
     PagedInput,
@@ -48,11 +47,14 @@ from mcparr.kinds.common import (
 )
 from mcparr.kinds.servarr import (
     PARTIAL_NOTE,
+    PLAYS_ELSEWHERE,
     REASON_DESCRIPTION,
     OffsetInput,
     SinceInput,
     Status,
     Storage,
+    Unmatched,
+    declare_indexers,
     file_name,
     filtered_window,
     headers,
@@ -70,6 +72,7 @@ from mcparr.kinds.servarr import (
     schema,
     shown_range,
     status_messages,
+    unmatched,
 )
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.rules import RequestList, RequestRule
@@ -105,6 +108,7 @@ REQUESTS: Final = RequestList(
             fixed_query={**_PAGE, "includeMovie": "true"},
             free_query=frozenset({"pageSize", "includeUnknownMovieItems", "movieIds"}),
         ),
+        RequestRule("queue_status", "GET", "/api/v3/queue/status"),
         RequestRule(
             "history",
             "GET",
@@ -204,18 +208,26 @@ class Queue(Paged):
     unknown_total: int | None
     items: list[QueueItem]
     note: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    unmatched: Unmatched | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="With a movie given: the downloads Radarr cannot match to a title, which "
+        "such a list never holds (`known_total` and `unknown_total` are null)",
+    )
 
     def text(self) -> str:
         head = f"{KIND} {self.instance}: {self.returned} of {self.total} queued"
-        if self.unknown_total is None:
+        if self.unmatched is None and self.unknown_total is None:
             head += f" (not counted: more than {QUEUE_ROWS} rows are queued)"
-        elif self.unknown_total:
+        elif self.unmatched is None and self.unknown_total:
             head += (
                 f" ({self.known_total} known to Radarr, {self.unknown_total} not recognized by it)"
             )
         lines = [head]
         if self.note:
             lines.append(self.note)
+        if self.unmatched is not None:
+            lines.append(self.unmatched.note)
         for q in self.items:
             state = q.tracked_state or q.status or "?"
             what = (
@@ -245,11 +257,13 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
     # One request for up to QUEUE_ROWS rows, so that every count below is of the rows read.
     query: dict[str, str | int] = {"pageSize": QUEUE_ROWS, "includeUnknownMovieItems": "true"}
     if arguments.movie_id is not None:
-        # Radarr 5 and later filter by movie themselves; an older one ignores the parameter, so
-        # the rows are checked below as well.
+        # Radarr filters its queue by movie from 5.2.0.8250 (`movieIds` is not in the queue of
+        # 5.1.0.8172, read at the tags). An older one ignores the parameter, so the rows are
+        # checked below as well.
         query["movieIds"] = arguments.movie_id
     items, total = records(await read(context, instance, "queue", query=query), KIND, instance)
-    items, total, partial = narrow_queue(items, total, _wanted(arguments), app_filters=True)
+    keep = _wanted(arguments)
+    items, total, partial = narrow_queue(items, total, keep, app_filters=True)
     declare(ValueKind.TRACKER_NAME, (item.get("indexer") for item in items))
     projected = [
         QueueItem(
@@ -276,7 +290,7 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
         )
         for item in items[: arguments.limit]
     ]
-    counted = total <= len(items) and not partial
+    counted = total <= len(items) and not partial and keep is None
     unknown_total = sum(1 for item in items if _unknown(item)) if counted else None
     return Queue(
         instance=instance,
@@ -287,6 +301,7 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
         unknown_total=unknown_total,
         items=projected,
         note=PARTIAL_NOTE.format(rows=QUEUE_ROWS, app="Radarr") if partial else None,
+        unmatched=await unmatched(context, instance, "Radarr", "title") if keep else None,
     )
 
 
@@ -393,6 +408,7 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         cannot_filter="Radarr 5.2 and later can filter its history by movie; this one answered "
         "for other movies too",
     )
+    declare_indexers(items)
     projected = [
         HistoryItem(
             date=when(item.get("date")),
@@ -760,7 +776,7 @@ TOOLS: Final = (
         input_model=QueueInput,
         output_model=Queue,
         run=queue,
-        requests=("queue",),
+        requests=("queue", "queue_status"),
     ),
     ToolSpec(
         name="radarr_history",
@@ -813,7 +829,7 @@ TOOLS: Final = (
             "Radarr's own library (never a TMDB search). A title search reads the whole "
             "library, so on a very large one (over 128 MiB of JSON) use the id instead. Also gives "
             "the movie's file name (never its folders), size and quality; pass that name to "
-            "tdarr_file to find the file in Tdarr. " + NO_PLAYS_CLAUSE
+            "tdarr_file to find the file in Tdarr. " + PLAYS_ELSEWHERE
         ),
         service=KIND,
         input_model=ItemInput,

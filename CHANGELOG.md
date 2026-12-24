@@ -17,6 +17,11 @@ heading to the next, as the notes of that version's GitHub Release.
   says it may have missed some. `sonarr_item` with `episodes` gives an episode with no file its
   queue state, error and `download` code, for one more read of that series' queue. The
   descriptions of `sonarr_missing`, `sonarr_item` and the queues lead from one to the next.
+  A queue narrowed to one title says how many downloads the app can't match to a title, which
+  such a list never holds, or that it could not read it. If the queue of an episode list can't be
+  read, the episodes are given with a note, and several downloads of one episode give their
+  number and the one with a problem. An indexer's name in a `reason` is hidden with the other
+  tracker names. `sonarr_item` and `radarr_item` say they have no play data.
   Old answers are as they were, plus these fields.
 ||||||| c6743370
 - **Why a download does not move, in one set of words

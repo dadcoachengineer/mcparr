@@ -21,6 +21,7 @@ from mcparr import download_code
 from mcparr.config import KindSchema
 from mcparr.kinds.base import AppWarning, Probe, clean_version
 from mcparr.kinds.common import (
+    NO_PLAY_DATA,
     InstanceInput,
     PagedInput,
     as_app_dict,
@@ -39,10 +40,13 @@ from mcparr.kinds.common import (
     whole,
     word,
 )
-from mcparr.outbound.client import ServiceClient
+from mcparr.masking_policy import ValueKind
+from mcparr.outbound.client import ServiceClient, ServiceError
+from mcparr.safety.shown import declare
 from mcparr.tools.registry import (
     TooLarge,
     ToolContext,
+    ToolError,
     ToolItem,
     ToolOutput,
     UnexpectedAnswer,
@@ -166,6 +170,12 @@ def status_messages(kind: str, value: object) -> list[str]:
     return out
 
 
+PLAYS_ELSEWHERE: Final = (
+    NO_PLAY_DATA + " tautulli_history, plex_item, jellyfin_item and emby_item say whether "
+    "anyone has played a title."
+)
+
+
 REASON_DESCRIPTION: Final = (
     "Why the app recorded this event, in its own words, when it says: the message of a failed or "
     "ignored download, or the reason a file was deleted. Absent when the event has none"
@@ -178,6 +188,20 @@ REASON_DESCRIPTION: Final = (
 # read: it holds the release's download link, which can carry an API key.
 _REASON_KEYS: Final = {"downloadfailed": "message", "downloadignored": "message"}
 _DELETED_SUFFIX: Final = "filedeleted"
+
+
+def declare_indexers(rows: list[dict[str, Any]]) -> None:
+    """The indexer names a history row's ``data`` holds, which are never returned as they are:
+    declared as tracker names, they are hidden wherever a text (a ``reason``) says them, when the
+    owner hides tracker names."""
+    names: list[object] = []
+    for row in rows:
+        data = row.get("data")
+        if isinstance(data, dict):
+            names.extend(
+                v for k, v in data.items() if isinstance(k, str) and k.casefold() == "indexer"
+            )
+    declare(ValueKind.TRACKER_NAME, names)
 
 
 def reason(kind: str, record: Mapping[str, Any]) -> str | None:
@@ -221,6 +245,44 @@ def narrow_queue(
     if app_filters and len(kept) == len(items):
         return kept, total, False
     return kept, len(kept), True
+
+
+class Unmatched(ToolItem):
+    """What a filtered queue leaves out: the downloads the app cannot match to a title."""
+
+    count: int | None = Field(
+        description="How many queued downloads the app cannot match to a title, none of them in "
+        "this list; null when that could not be read"
+    )
+    note: str
+
+
+async def unmatched(context: ToolContext, instance: str, app: str, what: str) -> Unmatched:
+    """The count of downloads ``app`` cannot match to a ``what``, which a queue narrowed to one
+    title never lists: ``unknownCount`` of ``queue/status`` (``QueueStatusController``: the entries
+    of the in-memory queue with no series, movie or artist, read at ``develop``, 2026-12-24). It
+    is never 0 unless the app said 0."""
+    count: int | None = None
+    try:
+        answer = as_dict(await read(context, instance, "queue_status"), app.lower(), instance)
+        count = whole(answer.get("unknownCount"))
+    except (ServiceError, ToolError):
+        count = None
+    if count is None:
+        note = (
+            f"{app} may have downloads it can't match to a {what}: they aren't in this list, and "
+            "how many could not be read. Read the queue without a filter to see them"
+        )
+    elif count == 0:
+        note = f"{app} has no downloads it can't match to a {what}"
+    else:
+        noun = "download" if count == 1 else "downloads"
+        verb = "isn't" if count == 1 else "aren't"
+        note = (
+            f"{count} {noun} that {app} can't match to a {what} {verb} in this list; read the "
+            "queue without a filter to see them"
+        )
+    return Unmatched(count=count, note=note)
 
 
 PARTIAL_NOTE: Final = (
