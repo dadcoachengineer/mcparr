@@ -36,6 +36,7 @@ from pydantic import Field, model_validator
 from mcparr import download_code
 from mcparr.kinds.base import ServiceKind
 from mcparr.kinds.common import (
+    NO_PLAYS_CLAUSE,
     InstanceInput,
     Paged,
     PagedInput,
@@ -1010,7 +1011,8 @@ TOOLS: Final = (
             "`episodes` true it also lists one season's episodes (the newest unless `season` is "
             "given), a page at a time (`offset`, `limit`): each episode's id, number, title, air "
             "date, monitored flag, whether the file is there, its file name (never folders), size "
-            "and quality, and TVDB id. Pass a file name to tdarr_file to find the file in Tdarr."
+            "and quality, and TVDB id. Pass a file name to tdarr_file to find the file in Tdarr. "
+            + NO_PLAYS_CLAUSE
         ),
         service=KIND,
         input_model=ItemInput,

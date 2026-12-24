@@ -14,6 +14,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import anyio
 import httpx
 import pytest
 from kind_harness import FAKE_KEY, call, dumped, tool
@@ -2200,7 +2201,7 @@ async def test_an_item_every_user_was_read_for_and_nobody_has_played_is_false() 
         marks={USER_ID: {MOVIE_ID: watched(False)}, OTHER_USER_ID: {MOVIE_ID: watched(False)}}
     )
     assert verdict(output) == (False, 0, 2, 2)
-    assert "no user" in output.text()
+    assert "No user has the mark on this item" in output.text()
 
 
 async def test_the_mark_counts_and_the_number_does_not() -> None:
@@ -2258,7 +2259,7 @@ async def test_a_failing_server_stops_the_reads_and_says_it_was_not_read() -> No
 async def test_a_server_that_fails_on_the_first_user_is_not_asked_again() -> None:
     output, context = await played_by(refuse={USER_ID: 500, OTHER_USER_ID: 500})
     assert verdict(output) == (None, None, 0, 2)
-    assert len(context.sent) == 3
+    assert len(context.sent) <= 4
 
 
 async def test_a_list_of_users_that_cannot_be_read_still_gives_the_item() -> None:
@@ -2381,3 +2382,119 @@ async def test_the_end_of_the_log_has_no_next_offset() -> None:
 async def test_an_offset_outside_what_the_log_could_hold_is_refused(offset: object) -> None:
     with pytest.raises(ValidationError):
         await call(JELLYFIN, "jellyfin_history", answers(), {"offset": offset})
+
+
+# --- a malformed answer, an empty one, and the reads at once (#520, review) ----------------------
+
+
+def _by_user(per_user: dict[str, Any]) -> Callable[[httpx.Request], httpx.Response]:
+    """``/Items`` for the item read (no user) and for each user's read: a user's answer is the body
+    given for that user, as it would come."""
+    base = items_router()
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        user = request.url.params.get("userId")
+        if user is None:
+            return base(request)
+        return httpx.Response(200, json=per_user[user])
+
+    return answer
+
+
+async def test_one_users_malformed_answer_is_that_user_not_read_and_the_rest_go_on() -> None:
+    output, _ = await call(
+        JELLYFIN,
+        "jellyfin_item",
+        answers(
+            **{
+                "/Items": _by_user(
+                    {
+                        USER_ID: {"Items": "x"},
+                        OTHER_USER_ID: page([movie(UserData=watched(True, 1))]),
+                    }
+                )
+            }
+        ),
+        {"item_id": MOVIE_ID},
+    )
+    assert isinstance(output, mb.ItemDetail)
+    assert output.item.item_id == MOVIE_ID
+    assert verdict(output) == (True, 1, 1, 2)
+
+
+async def test_an_empty_list_for_a_user_is_not_read_and_never_not_played() -> None:
+    # Measured on a development Emby 4.10.3.0: an item a user may not see gives 200 and an empty
+    # list, as does an unknown user id. The same shape here: no row is no mark.
+    output, _ = await call(
+        JELLYFIN,
+        "jellyfin_item",
+        answers(
+            **{
+                "/Items": _by_user(
+                    {USER_ID: page([movie(UserData=watched(False))]), OTHER_USER_ID: page([])}
+                )
+            }
+        ),
+        {"item_id": MOVIE_ID},
+    )
+    assert isinstance(output, mb.ItemDetail)
+    assert (output.played_by_anyone, output.users_read, output.users_total) == (None, 1, 2)
+
+
+async def test_false_says_it_is_about_this_copy_only() -> None:
+    output, _ = await played_by(
+        marks={USER_ID: {MOVIE_ID: watched(False)}, OTHER_USER_ID: {MOVIE_ID: watched(False)}}
+    )
+    assert output.played_by_anyone is False
+    assert "another copy" in output.played_note.lower()
+    assert "short or unfinished play leaves none" in output.text()
+    field = mb.ItemDetail.model_fields["played_by_anyone"].description
+    assert field is not None
+    assert "another copy" in field
+
+
+async def test_the_users_are_read_four_at_a_time() -> None:
+    many = [{"Name": f"User {n}", "Id": hexid(0x1000 + n)} for n in range(12)]
+    running = 0
+    peak = 0
+    base = items_router()
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        nonlocal running, peak
+        if request.url.params.get("userId") is None:
+            return base(request)
+        running += 1
+        peak = max(peak, running)
+        await anyio.sleep(0.01)
+        running -= 1
+        return base(request)
+
+    output, context = await call(
+        JELLYFIN,
+        "jellyfin_item",
+        answers(**{"/Items": slow, "/Users": many}),
+        {"item_id": MOVIE_ID},
+    )
+    assert isinstance(output, mb.ItemDetail)
+    assert len(context.sent) == 2 + 12
+    assert 1 < peak <= mb.PLAYER_READS_AT_ONCE
+
+
+async def test_a_failure_stops_the_reads_not_yet_started() -> None:
+    many = [{"Name": f"User {n}", "Id": hexid(0x1000 + n)} for n in range(20)]
+    base = items_router()
+
+    def failing(request: httpx.Request) -> httpx.Response:
+        if request.url.params.get("userId") is None:
+            return base(request)
+        return httpx.Response(500)
+
+    output, context = await call(
+        JELLYFIN,
+        "jellyfin_item",
+        answers(**{"/Items": failing, "/Users": many}),
+        {"item_id": MOVIE_ID},
+    )
+    assert isinstance(output, mb.ItemDetail)
+    assert output.played_by_anyone is None
+    assert len(context.sent) < 2 + 20

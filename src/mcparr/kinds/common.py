@@ -86,6 +86,19 @@ NOT_SHOWN_AS_PLAYED = (
 )
 
 
+# For a tool that carries no play data at all, and for one whose list a person may delete from.
+NO_PLAY_DATA = (
+    "This has no play data: it does not show whether anyone has played a title, so never call "
+    "something unwatched, or safe to delete, from it alone."
+)
+NO_PLAYS_CLAUSE = "It knows nothing about plays."
+SCHEDULED_NOT_UNWATCHED = (
+    "A title being scheduled here does not show that nobody has played it, and a title missing "
+    "does not show that it was played: this tool does not read Maintainerr's rules or any play "
+    "data, so never call something unwatched, or safe to delete, from it alone."
+)
+
+
 class PagedInput(InstanceInput):
     limit: Limit = DEFAULT_LIMIT
 

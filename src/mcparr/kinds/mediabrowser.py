@@ -49,6 +49,7 @@ from pydantic import Field, PrivateAttr, create_model
 
 from mcparr.kinds.base import HeaderFunction, Probe, ProbeFunction, clean_version
 from mcparr.kinds.common import (
+    NO_PLAY_DATA,
     NOT_SHOWN_AS_PLAYED,
     InstanceInput,
     Paged,
@@ -726,6 +727,7 @@ def _external_ids(meta: Mapping[str, Any]) -> list[str]:
 # (the server works its mark out from the parts), so a part of one of those is asked about instead.
 _PLAYABLE: Final = frozenset({"movie", "episode", "video", "track", "musicvideo", "trailer"})
 MAX_PLAYERS: Final = 25
+PLAYER_READS_AT_ONCE: Final = 4
 _USER_ID: Final = re.compile(r"[0-9a-f]{32}")
 _SKIPPED_USER: Final = frozenset({401, 403, 404})
 
@@ -771,27 +773,39 @@ async def _marks(d: Dialect, client: ServiceClient, instance: str, wanted: str) 
         )
     users = list(dict.fromkeys(u for u in (_user_id(r.get("Id")) for r in rows) if u))
     total = max(len(users), _total(listed, len(rows)))
-    marks: list[bool] = []
-    for user in users[:MAX_PLAYERS]:
-        try:
-            answer = await get_json(
-                client,
-                "played",
-                path={"user": user} if d.played_in_path else None,
-                query={
-                    d.param("ids"): wanted,
-                    **({} if d.played_in_path else {d.param("userId"): user}),
-                },
-            )
-        except ServiceError as error:
-            if error.status in _SKIPPED_USER:
-                continue
-            break
-        except UnexpectedAnswer:
-            continue
-        mark = _marked(d, answer, instance, wanted)
-        if mark is not None:
-            marks.append(mark)
+    results: dict[int, bool] = {}
+    stopped = False
+    limiter = anyio.CapacityLimiter(PLAYER_READS_AT_ONCE)
+
+    async def read(position: int, user: str) -> None:
+        nonlocal stopped
+        async with limiter:
+            if stopped:
+                return
+            try:
+                answer = await get_json(
+                    client,
+                    "played",
+                    path={"user": user} if d.played_in_path else None,
+                    query={
+                        d.param("ids"): wanted,
+                        **({} if d.played_in_path else {d.param("userId"): user}),
+                    },
+                )
+                mark = _marked(d, answer, instance, wanted)
+            except ServiceError as error:
+                # A refusal or a missing user is that user's; any other failure ends the reads.
+                stopped = stopped or error.status not in _SKIPPED_USER
+                return
+            except UnexpectedAnswer:
+                return
+            if mark is not None:
+                results[position] = mark
+
+    async with anyio.create_task_group() as group:
+        for position, user in enumerate(users[:MAX_PLAYERS]):
+            group.start_soon(read, position, user)
+    marks = list(results.values())
     played = sum(marks)
     unread = total - len(marks)
     if played:
@@ -803,7 +817,12 @@ async def _marks(d: Dialect, client: ServiceClient, instance: str, wanted: str) 
     if total == 0:
         note = "The server lists no users, so there is no mark to read."
     elif not unread:
-        note = f"Read for all {total} users."
+        note = (
+            f"Read for all {total} users. Another copy of the film in another folder is another "
+            "item with its own mark."
+            if not played
+            else f"Read for all {total} users."
+        )
     else:
         note = (
             f"Read for {len(marks)} of {total} users; the other {unread} were not read (more than "
@@ -822,7 +841,9 @@ class ItemDetail(MediaOutput):
     item: Item
     played_by_anyone: bool | None = Field(
         description="True if at least one user has the item marked as played on the server; "
-        "false only if every user the server lists was read and none has; null if that could not "
+        "false only if every user the server lists was read and none has the mark on this item "
+        "(a short or unfinished play leaves none, and another copy of the film in another folder "
+        "has its own mark: false says nothing of it); null if that could not "
         "be read for every user (see played_note) or the item is a show, season, collection or "
         "album, whose parts carry the mark. A mark set by hand counts, and so does a play of a "
         "few seconds that the activity log keeps no more. Never read null as not played"
@@ -854,7 +875,7 @@ def _played_text(detail: ItemDetail) -> str:
     elif detail.played_by_anyone:
         said = f"Marked as played by {detail.users_played} user(s)."
     else:
-        said = "Marked as played by no user."
+        said = "No user has the mark on this item (a short or unfinished play leaves none)."
     return f"{said} {detail.played_note}"
 
 
@@ -1157,7 +1178,8 @@ class HistoryInput(InstanceInput):
         ge=0,
         le=MAX_OFFSET,
         description="Log entries to skip, newest first: the next_offset of an earlier answer, "
-        "to read further back",
+        "to read further back. The log grows between two calls, so a newer entry shifts the "
+        "rest and a play can come twice: compare each play's date with the last one you have",
     )
 
 
@@ -1501,7 +1523,7 @@ def tools(d: Dialect, *, extra: Mapping[str, str] | None = None) -> tuple[ToolSp
                 f"What {label} added most recently (films, episodes, albums and home videos), "
                 f"newest first, from all libraries or one (an id {kind}_libraries lists): each "
                 f"item's id (for {kind}_item), title, show, season and episode, and when it "
-                "was added.",
+                f"was added. {NO_PLAY_DATA} {kind}_item says whether any user has played an item.",
             ),
             service=kind,
             input_model=recent_input,
