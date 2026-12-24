@@ -1,4 +1,4 @@
-"""A new app has to join the world, or say why it has not: this fails for a kind that does neither."""
+"""A new app joins the world or says why it has not: this fails for a kind that does neither."""
 
 from __future__ import annotations
 

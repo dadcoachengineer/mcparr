@@ -113,6 +113,12 @@ class Stack:
         server = self.servers.get(host)
         if server is None:
             return httpx.Response(404, text="no such app in the world")
+        app = next(a for a in self.apps.values() if a.host == host)
+        stopped = [
+            c for c in self.world.containers if c.name == app.container and c.state != "running"
+        ]
+        if stopped:
+            raise httpx.ConnectError("connection refused", request=request)
         return server(request)
 
     async def call(self, tool: str, **arguments: Any) -> Reply:

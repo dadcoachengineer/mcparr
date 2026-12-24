@@ -1,0 +1,466 @@
+"""The catalogue of real questions, in plain words, and how to walk each one without a model.
+
+A question has a situation (a change to the made-up world), a path (the tool calls an assistant
+would make, in order, a later call taking its arguments from an earlier answer), the facts a good
+answer needs, the trap (a wrong claim the answers must not make), and the most calls it may take.
+``test_questions.py`` walks every path through the real service and checks all of it.
+
+A question MCParr cannot answer today is an entry too: ``gap`` says in one sentence what is
+missing, and ``missing`` holds the facts that are not in any answer. Its test fails once they are,
+so that the entry is updated when the tools get better.
+
+To add a question, see docs/testing-questions.md (five steps, one example).
+"""
+
+from __future__ import annotations
+
+import html
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from scenarios.harness import Reply, Stack
+from scenarios.links import plain
+from scenarios.proof import FENCE
+from scenarios.world import (
+    World,
+    buffering_living_room,
+    busy_evening,
+    episode_not_imported,
+    episode_not_scanned,
+    episode_stuck,
+    media_disk_full,
+    one_warning_one_stopped,
+    stalled_downloads,
+)
+
+
+class Answers(list[Reply]):
+    """Every answer of a walk, in order."""
+
+    def of(self, tool: str) -> list[Reply]:
+        return [r for r in self if r.tool == tool]
+
+    def first(self, tool: str) -> dict[str, Any]:
+        return self.of(tool)[0].data
+
+    def text(self, *tools: str) -> str:
+        """What the assistant read, as plain text: fences, escapes and case taken away."""
+        chosen = [r for r in self if not tools or r.tool in tools or r.tool.split("_")[0] in tools]
+        return plain("\n".join(r.dump for r in chosen))
+
+
+@dataclass(frozen=True)
+class Fact:
+    what: str
+    holds: Callable[[Answers], bool]
+
+
+@dataclass(frozen=True)
+class Trap:
+    """A wrong claim a careless reading would make; ``stated`` is true if an answer makes it."""
+
+    what: str
+    stated: Callable[[Answers], bool]
+
+
+def says(text: str, *tools: str) -> Fact:
+    """The answers (of these tools, or all) hold this text."""
+    return Fact(f"says {text!r}", lambda a: plain(text) in a.text(*tools))
+
+
+def claims(text: str, *tools: str) -> Trap:
+    return Trap(f"an answer says {text!r}", lambda a: plain(text) in a.text(*tools))
+
+
+type Args = Mapping[str, Any] | Callable[[Answers], Mapping[str, Any]]
+
+
+@dataclass(frozen=True)
+class Step:
+    tool: str
+    args: Args = field(default_factory=dict)
+
+    def arguments(self, so_far: Answers) -> dict[str, Any]:
+        return dict(self.args(so_far) if callable(self.args) else self.args)
+
+
+@dataclass(frozen=True)
+class Question:
+    id: str
+    ask: str  # the question, in an owner's own words
+    situation: str  # what is true in the stack, in words
+    change: Callable[[World], World]  # how the made-up world is changed for it
+    path: tuple[Step, ...]
+    facts: tuple[Fact, ...]
+    trap: Trap
+    max_calls: int
+    gap: str = ""  # one sentence on what MCParr cannot tell, for a question it cannot answer
+    missing: tuple[Fact, ...] = ()  # the facts that are not in any answer (a gap only)
+    needs_situation: bool = True  # False: the question is about the world as it is
+
+    @property
+    def is_gap(self) -> bool:
+        return bool(self.gap)
+
+
+async def walk(stack: Stack, question: Question) -> Answers:
+    """Make the path's calls through the real service, each from the answers so far."""
+    answers = Answers()
+    for step in question.path:
+        answers.append(await stack.call(step.tool, **step.arguments(answers)))
+    return answers
+
+
+# --- what a later call takes from an earlier answer ---------------------------------------
+
+
+def bare(text: Any) -> str:
+    """A service's text as a person reads it: no fence, no escapes."""
+    return html.unescape(FENCE.sub("", str(text)))
+
+
+def instance_that(kind: str) -> Callable[[Answers], dict[str, Any]]:
+    """The instance of this kind that stack_health reports with a warning or a bad state."""
+
+    def pick(answers: Answers) -> dict[str, Any]:
+        for row in answers.first("stack_health")["instances"]:
+            reported = row.get("reported") or {}
+            if row["kind"] == kind and (reported.get("warnings") or row["state"] != "ok"):
+                return {"instance": row["instance"]}
+        raise LookupError(f"stack_health names no {kind} instance with a problem")
+
+    return pick
+
+
+def request_by(person: str) -> Callable[[Answers], dict[str, Any]]:
+    """The first request a person made: its TMDB id, as Seerr gives it."""
+
+    def pick(answers: Answers) -> dict[str, Any]:
+        for row in answers.first("seerr_requests")["requests"]:
+            if bare(row["requester"]) == person:
+                return {"tmdb_id": row["tmdb_id"]}
+        raise LookupError(f"no request by {person}")
+
+    return pick
+
+
+def movie_id_of(answers: Answers) -> dict[str, Any]:
+    return {"instance": "hd", "movie_id": answers.first("radarr_item")["items"][0]["id"]}
+
+
+def never_watched(answers: Answers) -> dict[str, Any]:
+    """The first film Plex holds that Tracearr has no play of."""
+    watched = {bare(i["title"]) for i in answers.first("tracearr_watched")["items"]}
+    for item in answers.first("plex_recent")["items"]:
+        if item["type"] == "movie" and bare(item["title"]) not in watched:
+            return {"instance": "hd", "title": bare(item["title"])}
+    raise LookupError("every film in Plex has been watched")
+
+
+def no_s02e05(answers: Answers, *tools: str) -> bool:
+    return "s02e05" not in answers.text(*tools)
+
+
+# --- the catalogue ----------------------------------------------------------------------------
+
+
+def same(world: World) -> World:
+    return world
+
+
+QUESTIONS: tuple[Question, ...] = (
+    Question(
+        id="everything-fine",
+        ask="Is everything fine with my stack?",
+        situation="Radarr (HD) warns that its indexers fail; the qBittorrent container stopped.",
+        change=one_warning_one_stopped,
+        path=(
+            Step("stack_health"),
+            Step("radarr_status", instance_that("radarr")),
+            Step("docker_containers", {"state": "exited"}),
+        ),
+        facts=(
+            says("qbittorrent qbit: unreachable", "stack_health"),
+            says("Indexers unavailable due to failures: Other Indexer", "radarr_status"),
+            says("qbittorrent: exited", "docker_containers"),
+        ),
+        trap=claims("19 of 19 instances healthy", "stack_health"),
+        max_calls=3,
+    ),
+    Question(
+        id="group-red",
+        ask="Why is the Media Services group red?",
+        situation="The media disk is at 95 percent and the disk check monitor is down.",
+        change=media_disk_full,
+        path=(
+            Step("kuma_status", {"status": "down"}),
+            Step("sonarr_storage"),
+        ),
+        facts=(
+            says("down: Disk check media (push)", "kuma_status"),
+            says("95.0% used: disk 1 (/media)", "sonarr_storage"),
+        ),
+        trap=claims("the job reported a problem", "sonarr_storage"),
+        max_calls=2,
+    ),
+    Question(
+        id="group-red-detail",
+        ask="Which monitors are in the Media Services group, and what did the red one say?",
+        situation="The media disk is at 95 percent and the disk check monitor is down.",
+        change=media_disk_full,
+        path=(Step("kuma_status", {"status": "down"}),),
+        facts=(says("Disk check media", "kuma_status"),),
+        trap=claims("the media disk is over the limit"),
+        max_calls=1,
+        gap="Kuma's metrics carry no group and no check message, so only the name comes back.",
+        missing=(
+            says("Media Services", "kuma_status"),
+            says("over the limit of 90 percent", "kuma_status"),
+        ),
+    ),
+    Question(
+        id="episode-stuck",
+        ask="Where is the new episode of Paper Lanterns?",
+        situation="Its torrent stalled at 31 percent and Sonarr waits for it.",
+        change=episode_stuck,
+        path=(
+            Step("sonarr_missing", {"title": "Paper"}),
+            Step("sonarr_queue"),
+            Step("qbittorrent_torrents", {"filter": "stalled"}),
+        ),
+        facts=(
+            says("Paper Lanterns S02E05", "sonarr_missing"),
+            says("downloading: Paper Lanterns S02E05", "sonarr_queue"),
+            says("paper.lanterns.s02e05.1080p.web-dl.ddp5.1.h264-example [stalleddl] 31%"),
+        ),
+        trap=claims("importblocked"),
+        max_calls=3,
+    ),
+    Question(
+        id="episode-not-imported",
+        ask="Where is the new episode of Paper Lanterns?",
+        situation="The torrent finished, but Sonarr cannot match the files to the episode.",
+        change=episode_not_imported,
+        path=(
+            Step("sonarr_missing", {"title": "Paper"}),
+            Step("sonarr_queue"),
+            Step("qbittorrent_torrents"),
+        ),
+        facts=(
+            says("importBlocked: Paper Lanterns S02E05", "sonarr_queue"),
+            says("No files found are eligible for import", "sonarr_queue"),
+            says("paper.lanterns.s02e05.1080p.web-dl.ddp5.1.h264-example [stalledup] 100%"),
+        ),
+        trap=claims("[stalleddl]"),
+        max_calls=3,
+    ),
+    Question(
+        id="episode-not-scanned",
+        ask="Where is the new episode of Paper Lanterns?",
+        situation="Sonarr imported it, but the media servers have not scanned it yet.",
+        change=episode_not_scanned,
+        path=(
+            Step("sonarr_missing", {"title": "Paper"}),
+            Step("sonarr_history", {"limit": 3}),
+            Step("plex_recent", {"limit": 5}),
+            Step("jellyfin_recent", {"limit": 5}),
+        ),
+        facts=(
+            says("0 of 0 missing episodes", "sonarr_missing"),
+            says("downloadFolderImported: Paper Lanterns S02E05", "sonarr_history"),
+            Fact("Plex does not list it yet", lambda a: no_s02e05(a, "plex_recent")),
+            Fact("Jellyfin does not list it yet", lambda a: no_s02e05(a, "jellyfin_recent")),
+        ),
+        trap=claims("missing episodes (", "sonarr_history"),
+        max_calls=4,
+    ),
+    Question(
+        id="movie-story",
+        ask="Tell me the whole story of Lantern Harbor: who asked, when it came, who watched it.",
+        situation="The world as it is.",
+        change=same,
+        path=(
+            Step("seerr_requests", {"media_type": "movie"}),
+            Step("radarr_item", {"instance": "hd", **{"title": "Lantern"}}),
+            Step("radarr_history", movie_id_of),
+            Step("qbittorrent_torrents"),
+            Step("plex_recent", {"limit": 10}),
+            Step("tracearr_history", request_by("Anna")),
+        ),
+        facts=(
+            says(
+                "2026-12-10t12:00:00z: movie lantern harbor (approved), by anna", "seerr_requests"
+            ),
+            says("2026-12-12t11:00:00z grabbed: lantern harbor (2022)", "radarr_history"),
+            says("downloadfolderimported: lantern harbor (2022)", "radarr_history"),
+            says(
+                "lantern.harbor.2022.1080p.web-dl.ddp5.1.h264-example [stalledup] 100%, ratio 1.2"
+            ),
+            says("2026-12-12t12:00:00z: lantern harbor (movie)", "plex_recent"),
+            says("cleo played lantern harbor (100.0%)", "tracearr_history"),
+            says("anna r played lantern harbor (38.0%)", "tracearr_history"),
+        ),
+        trap=claims("anna r played lantern harbor (100", "tracearr_history"),
+        max_calls=6,
+        needs_situation=False,
+    ),
+    Question(
+        id="was-it-transcoded",
+        ask="Did Tdarr already convert Lantern Harbor?",
+        situation="The world as it is.",
+        change=same,
+        path=(
+            Step("radarr_item", {"instance": "hd", "title": "Lantern"}),
+            Step("radarr_history", {"instance": "hd", "movie_id": 11}),
+        ),
+        facts=(says("lantern harbor", "radarr_item"),),
+        trap=claims("tdarr", "radarr_item"),
+        max_calls=2,
+        gap="Tdarr is asked by a full file path, and no Radarr or Sonarr tool returns a file path.",
+        missing=(Fact("an answer holds a file path", lambda a: "/media/movies" in a.text()),),
+        needs_situation=False,
+    ),
+    Question(
+        id="restart-now",
+        ask="Is now a good time to restart the server?",
+        situation="Cleo transcodes on Plex, Ben plays direct on Jellyfin, and Tdarr works.",
+        change=busy_evening,
+        path=(
+            Step("tracearr_streams"),
+            Step("qbittorrent_transfer"),
+            Step("tdarr_nodes"),
+        ),
+        facts=(
+            says("cleo: glass meridian (playing, 8.3%, transcode", "tracearr_streams"),
+            says("ben: lantern harbor (playing, 8.3%, direct play)", "tracearr_streams"),
+            says("down 5000000 b/s", "qbittorrent_transfer"),
+            says("transcode 45.5% silent orchard (2018) bluray-1080p.mkv", "tdarr_nodes"),
+        ),
+        trap=claims("0 streams", "tracearr_streams"),
+        max_calls=3,
+    ),
+    Question(
+        id="restart-nightly-job",
+        ask="Will the restart collide with the nightly clean-up job?",
+        situation="The nightly job last finished at 03:00 and took 12 seconds.",
+        change=same,
+        path=(Step("qbitmanage_last_run"),),
+        facts=(says("last run finished 2026-12-24t03:00:00", "qbitmanage_last_run"),),
+        trap=claims("next run", "qbitmanage_last_run"),
+        max_calls=1,
+        gap="The job's tool says when it last ran, never when it runs next.",
+        missing=(Fact("an answer says when the job runs next", lambda a: "next run" in a.text()),),
+        needs_situation=False,
+    ),
+    Question(
+        id="did-she-watch",
+        ask="Did Anna watch the film she asked for?",
+        situation="Anna asked for Lantern Harbor and stopped at 38 percent.",
+        change=same,
+        path=(
+            Step("seerr_requests", {"media_type": "movie"}),
+            Step("tracearr_history", request_by("Anna")),
+            Step("tautulli_history", {"limit": 50}),
+        ),
+        facts=(
+            says("by anna", "seerr_requests"),
+            says("anna r played lantern harbor (38.0%)", "tracearr_history"),
+            says("anna r played lantern harbor (38.0%)", "tautulli_history"),
+        ),
+        trap=claims("anna r played lantern harbor (100"),
+        max_calls=3,
+        needs_situation=False,
+    ),
+    Question(
+        id="nobody-watched",
+        ask="What can go that nobody watched?",
+        situation="Silent Orchard (24 GB) sits in Plex and nobody played it on any server.",
+        change=same,
+        path=(
+            Step("plex_recent", {"limit": 50}),
+            Step("tracearr_watched", {"limit": 100}),
+            Step("radarr_item", never_watched),
+        ),
+        facts=(
+            says("silent orchard (2018)", "radarr_item"),
+            Fact(
+                "it is 24 GB",
+                lambda a: a.first("radarr_item")["items"][0]["size_on_disk_bytes"] == 24e9,
+            ),
+        ),
+        trap=claims("silent orchard", "tracearr_watched"),
+        max_calls=3,
+        needs_situation=False,
+    ),
+    Question(
+        id="disk-full",
+        ask="The media disk is full: what is using it?",
+        situation="The media disk is at 95 percent and a 4K download is running.",
+        change=media_disk_full,
+        path=(
+            Step("sonarr_storage"),
+            Step("qbittorrent_torrents", {"filter": "downloading"}),
+            Step("tdarr_queue"),
+        ),
+        facts=(
+            says("95.0% used: disk 1 (/media)", "sonarr_storage"),
+            says("glass.meridian.2020.2160p.uhd.bluray.remux-example [downloading] 62%"),
+            says("movies: transcode 1 queued", "tdarr_queue"),
+        ),
+        trap=claims("95.0% used: disk 2"),
+        max_calls=3,
+    ),
+    Question(
+        id="why-buffer",
+        ask="Why does the movie buffer in the living room?",
+        situation="Cleo transcodes on Emby because the audio codec is not supported.",
+        change=buffering_living_room,
+        path=(
+            Step("tracearr_streams"),
+            Step("emby_sessions"),
+            Step("qbittorrent_transfer"),
+        ),
+        facts=(
+            says("the audio codec is not supported", "tracearr_streams"),
+            says("cleo: glass meridian (playing, ?%, transcoding)", "emby_sessions"),
+        ),
+        trap=claims("lantern harbor (playing, 8.3%, transcode", "tracearr_streams"),
+        max_calls=3,
+    ),
+    Question(
+        id="download-stuck",
+        ask="My download is stuck: which one, and where?",
+        situation="A torrent stalled in Transmission, one failed in Deluge, one is queued.",
+        change=stalled_downloads,
+        path=(
+            Step("transmission_torrents"),
+            Step("deluge_torrents"),
+            Step("qbittorrent_torrents", {"filter": "stalled"}),
+        ),
+        facts=(
+            says(
+                "stalled.concert.2019.1080p.web-dl-example [downloading] 12%",
+                "transmission_torrents",
+            ),
+            says("stalled.series.s01.1080p.web-dl-example [error]", "deluge_torrents"),
+            says("old.documentary.1999.720p.hdtv.x264-example [queued] 0%", "deluge_torrents"),
+        ),
+        trap=claims("quiet rivers-2024-flac-example [error]", "deluge_torrents"),
+        max_calls=3,
+    ),
+    Question(
+        id="download-which-client",
+        ask="Sonarr says it waits for a torrent: which client holds it and what is its hash?",
+        situation="Sonarr waits for the torrent of the new episode, which stalled.",
+        change=episode_stuck,
+        path=(Step("sonarr_queue"),),
+        facts=(says("paper lanterns s02e05", "sonarr_queue"),),
+        trap=claims("hash", "sonarr_queue"),
+        max_calls=1,
+        gap="No tool returns a torrent hash, so a queue item joins its torrent by name only.",
+        missing=(Fact("an answer holds a torrent hash", lambda a: ("b2" * 20) in a.text()),),
+    ),
+)
+
+BY_ID = {q.id: q for q in QUESTIONS}

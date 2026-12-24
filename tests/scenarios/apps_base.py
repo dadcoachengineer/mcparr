@@ -42,6 +42,9 @@ class App:
     credential: Mapping[str, str] = field(default_factory=lambda: {"api_key": FAKE_KEY})
     options: Options = no_options
     has_url: bool = True
+    container: str = (
+        ""  # the container that runs it: the app does not answer when it is not running
+    )
 
     @property
     def url(self) -> str | None:

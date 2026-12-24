@@ -37,9 +37,23 @@ ALL_APPS: dict[str, App] = {
     app.instance: app
     for app in (
         App("seerr", "requests", "192.0.2.10", 5055, stateless(seerr)),
-        App("sonarr", "tv", "192.0.2.11", 8989, stateless(sonarr)),
-        App("radarr", "hd", "192.0.2.12", 7878, stateless(radarr("hd", "5.14.0.9383"))),
-        App("radarr", "uhd", "192.0.2.13", 7878, stateless(radarr("uhd", "5.14.0.9383"))),
+        App("sonarr", "tv", "192.0.2.11", 8989, stateless(sonarr), container="sonarr"),
+        App(
+            "radarr",
+            "hd",
+            "192.0.2.12",
+            7878,
+            stateless(radarr("hd", "5.14.0.9383")),
+            container="radarr-hd",
+        ),
+        App(
+            "radarr",
+            "uhd",
+            "192.0.2.13",
+            7878,
+            stateless(radarr("uhd", "5.14.0.9383")),
+            container="radarr-uhd",
+        ),
         App("prowlarr", "indexers", "192.0.2.14", 9696, stateless(prowlarr)),
         App("autobrr", "announce", "192.0.2.15", 7474, stateless(autobrr)),
         App(
@@ -49,6 +63,7 @@ ALL_APPS: dict[str, App] = {
             8080,
             stateless(qbittorrent),
             credential={"api_key": "qbt_" + "fakefakefakefakefakefake0000"},
+            container="qbittorrent",
         ),
         App(
             "plex",
@@ -69,7 +84,7 @@ ALL_APPS: dict[str, App] = {
             stateless(tracearr),
             credential={"api_key": TRACEARR_KEY},
         ),
-        App("tdarr", "tdarr", "192.0.2.35", 8265, stateless(tdarr)),
+        App("tdarr", "tdarr", "192.0.2.35", 8265, stateless(tdarr), container="tdarr"),
         App("kuma", "kuma", "192.0.2.40", 3001, stateless(kuma), credential={"api_key": KUMA_KEY}),
         App(
             "docker",

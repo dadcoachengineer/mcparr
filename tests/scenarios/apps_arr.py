@@ -192,6 +192,7 @@ def _sonarr_history(world: World) -> list[dict[str, Any]]:
                     "quality": {"quality": {"name": "WEBDL-1080p"}},
                     "downloadId": _hash_of(world, grab.release),
                     "series": series[0],
+                    "seriesId": series[0]["id"],
                     "episode": _episode_of(world, grab.episode),
                 },
             )
@@ -209,6 +210,7 @@ def _sonarr_history(world: World) -> list[dict[str, Any]]:
                         "quality": {"quality": {"name": copy.quality}},
                         "downloadId": _hash_of(world, grabbed.release) if grabbed else "",
                         "series": series[0],
+                        "seriesId": series[0]["id"],
                         "episode": _episode_of(world, copy.episode),
                     },
                 )
@@ -322,6 +324,7 @@ def _radarr_history(world: World, instance: str) -> list[dict[str, Any]]:
                     "eventType": "grabbed",
                     "sourceTitle": grab.release,
                     "movie": movie,
+                    "movieId": movie["id"],
                     "quality": {"quality": {"name": _quality_of(world, grab.title, instance)}},
                     "downloadId": _hash_of(world, grab.release),
                 },
@@ -338,6 +341,7 @@ def _radarr_history(world: World, instance: str) -> list[dict[str, Any]]:
                         "eventType": "downloadFolderImported",
                         "sourceTitle": world.title(copy.title).release,
                         "movie": movie,
+                        "movieId": movie["id"],
                         "quality": {"quality": {"name": copy.quality}},
                     },
                 )

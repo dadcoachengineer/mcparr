@@ -146,7 +146,7 @@ def _deluge_row(d: Any) -> dict[str, Any]:
         total_size=int(d.size_gb * GB),
         time_added=epoch(d.added),
         completed_time=epoch(d.added) + 3600 if d.progress >= 1 else 0,
-        time_since_transfer=-1 if d.state in ("stalled", "queued") else 90,
+        time_since_transfer=-1,  # Deluge counts from the clock of the reader: keep answers fixed
         label=d.category,
         seeding_time=86400 if d.state == "seeding" else 0,
         ratio=1.2 if d.state == "seeding" else 0.0,

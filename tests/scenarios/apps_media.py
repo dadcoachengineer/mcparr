@@ -144,6 +144,14 @@ def _plex_meta(world: World, row: Row) -> dict[str, Any]:
     return meta
 
 
+def _scanned_at(world: World, section: int) -> int:
+    """When Plex last scanned a library: when its newest item that it knows was added."""
+    wanted = {1: "movie", 2: "episode", 3: "album"}[section]
+    kinds = [_plex_meta(world, r) for r in library_rows(world)]
+    times = [m["addedAt"] for m in kinds if m["type"] == wanted]
+    return max(times, default=epoch(ago(days=30)))
+
+
 def _container(**fields: Any) -> dict[str, Any]:
     return {"MediaContainer": {"size": 0, **fields}}
 
@@ -206,9 +214,18 @@ def plex(world: World, request: httpx.Request) -> httpx.Response:
                 _container(
                     size=3,
                     Directory=[
-                        {"key": "1", "title": "Movies", "type": "movie", "refreshing": False},
-                        {"key": "2", "title": "TV", "type": "show", "refreshing": False},
-                        {"key": "3", "title": "Music", "type": "artist", "refreshing": False},
+                        {
+                            "key": str(number),
+                            "title": name,
+                            "type": kind,
+                            "refreshing": False,
+                            "scannedAt": _scanned_at(world, number),
+                        }
+                        for number, name, kind in (
+                            (1, "Movies", "movie"),
+                            (2, "TV", "show"),
+                            (3, "Music", "artist"),
+                        )
                     ],
                 )
             ),
@@ -656,7 +673,7 @@ def tracearr(world: World, request: httpx.Request) -> httpx.Response:
         )
 
     def streams() -> httpx.Request | httpx.Response:
-        live = [s for s in world.streams if s.server in ("plex", "jellyfin")]
+        live = [s for s in world.streams if s.server in ("plex", "jellyfin", "emby")]
         data = []
         for number, stream in enumerate(live):
             title = world.title(stream.title)
