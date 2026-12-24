@@ -121,6 +121,14 @@
  },
  {
   "scenario": "none",
+  "row": 115,
+  "now": [
+   "<<untrusted:autobrr.network.error>>Get \"https://[REDACTED-HOST]/[REDACTED]\": context deadline exceeded<</>>"
+  ],
+  "why": "the path of a link is hidden whole"
+ },
+ {
+  "scenario": "none",
   "row": 127,
   "now": [
    "<<untrusted:autobrr.network.error>>dial tcp [REDACTED-HOST]:6697: connection refused<</>>"
@@ -129,11 +137,37 @@
  },
  {
   "scenario": "none",
+  "row": 132,
+  "now": [
+   "<<untrusted:autobrr.release.rejection>>push error: Post \"http://[REDACTED-IP]:8080/[REDACTED]\": connect: connection refused<</>>"
+  ],
+  "why": "the path of a link is hidden whole"
+ },
+ {
+  "scenario": "none",
+  "row": 133,
+  "now": [
+   "<<untrusted:autobrr.release.rejection>>push error: 403 Forbidden from http://[REDACTED-IP]:7878/[REDACTED]?apikey=[REDACTED]<</>>"
+  ],
+  "why": "the path of a link is hidden whole"
+ },
+ {
+  "scenario": "none",
+  "row": 165,
+  "now": [
+   "<<untrusted:autobrr.action.name>>Sonarr push<</>>",
+   "<<untrusted:autobrr.client.name>>Sonarr<</>>",
+   "<<untrusted:autobrr.push.rejection>>push error: 403 Forbidden from http://[REDACTED-IP]:7878/[REDACTED]?apikey=[REDACTED]<</>>"
+  ],
+  "why": "the path of a link is hidden whole"
+ },
+ {
+  "scenario": "none",
   "row": 167,
   "now": [
-   "<<untrusted:autobrr.network.error>>push rejected: https://[REDACTED-HOST]/download/12/Matrix.1999.1080p.BluRay.x264-GRP.mkv<</>>"
+   "<<untrusted:autobrr.network.error>>push rejected: https://[REDACTED-HOST]/[REDACTED]<</>>"
   ],
-  "why": "a file or release name is not read as a host name"
+  "why": "the path of a link is hidden whole"
  },
  {
   "scenario": "none",
@@ -163,7 +197,7 @@
   "scenario": "none",
   "row": 171,
   "now": [
-   "<<untrusted:autobrr.network.error>>Post \"https://[REDACTED-HOST]/api/add\": file Some.2023.1080p.torrent was refused<</>>"
+   "<<untrusted:autobrr.network.error>>Post \"https://[REDACTED-HOST]/[REDACTED]\": file Some.2023.1080p.torrent was refused<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -179,9 +213,9 @@
   "scenario": "none",
   "row": 173,
   "now": [
-   "<<untrusted:autobrr.network.error>>https://[REDACTED-HOST]/redirect/[REDACTED-HOST]/Matrix.1999.1080p.BluRay.x264-GRP.mkv<</>>"
+   "<<untrusted:autobrr.network.error>>https://[REDACTED-HOST]/[REDACTED]<</>>"
   ],
-  "why": "a file or release name is not read as a host name"
+  "why": "the path of a link is hidden whole"
  },
  {
   "scenario": "none",
@@ -353,6 +387,14 @@
  },
  {
   "scenario": "keys",
+  "row": 115,
+  "now": [
+   "<<untrusted:autobrr.network.error>>Get \"https://[REDACTED-HOST]/[REDACTED]\": context deadline exceeded<</>>"
+  ],
+  "why": "the path of a link is hidden whole"
+ },
+ {
+  "scenario": "keys",
   "row": 127,
   "now": [
    "<<untrusted:autobrr.network.error>>dial tcp [REDACTED-HOST]:6697: connection refused<</>>"
@@ -361,11 +403,37 @@
  },
  {
   "scenario": "keys",
+  "row": 132,
+  "now": [
+   "<<untrusted:autobrr.release.rejection>>push error: Post \"http://[REDACTED-IP]:8080/[REDACTED]\": connect: connection refused<</>>"
+  ],
+  "why": "the path of a link is hidden whole"
+ },
+ {
+  "scenario": "keys",
+  "row": 133,
+  "now": [
+   "<<untrusted:autobrr.release.rejection>>push error: 403 Forbidden from http://[REDACTED-IP]:7878/[REDACTED]?apikey=[REDACTED]<</>>"
+  ],
+  "why": "the path of a link is hidden whole"
+ },
+ {
+  "scenario": "keys",
+  "row": 165,
+  "now": [
+   "<<untrusted:autobrr.action.name>>Sonarr push<</>>",
+   "<<untrusted:autobrr.client.name>>Sonarr<</>>",
+   "<<untrusted:autobrr.push.rejection>>push error: 403 Forbidden from http://[REDACTED-IP]:7878/[REDACTED]?apikey=[REDACTED]<</>>"
+  ],
+  "why": "the path of a link is hidden whole"
+ },
+ {
+  "scenario": "keys",
   "row": 167,
   "now": [
-   "<<untrusted:autobrr.network.error>>push rejected: https://[REDACTED-HOST]/download/12/Matrix.1999.1080p.BluRay.x264-GRP.mkv<</>>"
+   "<<untrusted:autobrr.network.error>>push rejected: https://[REDACTED-HOST]/[REDACTED]<</>>"
   ],
-  "why": "a file or release name is not read as a host name"
+  "why": "the path of a link is hidden whole"
  },
  {
   "scenario": "keys",
@@ -395,7 +463,7 @@
   "scenario": "keys",
   "row": 171,
   "now": [
-   "<<untrusted:autobrr.network.error>>Post \"https://[REDACTED-HOST]/api/add\": file Some.2023.1080p.torrent was refused<</>>"
+   "<<untrusted:autobrr.network.error>>Post \"https://[REDACTED-HOST]/[REDACTED]\": file Some.2023.1080p.torrent was refused<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -411,9 +479,9 @@
   "scenario": "keys",
   "row": 173,
   "now": [
-   "<<untrusted:autobrr.network.error>>https://[REDACTED-HOST]/redirect/[REDACTED-HOST]/Matrix.1999.1080p.BluRay.x264-GRP.mkv<</>>"
+   "<<untrusted:autobrr.network.error>>https://[REDACTED-HOST]/[REDACTED]<</>>"
   ],
-  "why": "a file or release name is not read as a host name"
+  "why": "the path of a link is hidden whole"
  },
  {
   "scenario": "keys",
@@ -593,11 +661,35 @@
  },
  {
   "scenario": "short",
+  "row": 115,
+  "now": [
+   "<<untrusted:autobrr.network.error>>Get \"https://[REDACTED-HOST]/[REDACTED]\": context deadline exceeded<</>>"
+  ],
+  "why": "the path of a link is hidden whole"
+ },
+ {
+  "scenario": "short",
   "row": 127,
   "now": [
    "<<untrusted:autobrr.network.error>>dial tcp [REDACTED-HOST]:6697: connection refused<</>>"
   ],
   "why": "a host name that holds a network value is masked whole"
+ },
+ {
+  "scenario": "short",
+  "row": 132,
+  "now": [
+   "<<untrusted:autobrr.release.rejection>>push error: Post \"http://[REDACTED-IP]:8080/[REDACTED]\": connect: connection refused<</>>"
+  ],
+  "why": "the path of a link is hidden whole"
+ },
+ {
+  "scenario": "short",
+  "row": 133,
+  "now": [
+   "<<untrusted:autobrr.release.rejection>>push error: 403 Forbidden from http://[REDACTED-IP]:7878/[REDACTED]?apikey=[REDACTED]<</>>"
+  ],
+  "why": "the path of a link is hidden whole"
  },
  {
   "scenario": "short",
@@ -639,6 +731,16 @@
  },
  {
   "scenario": "short",
+  "row": 165,
+  "now": [
+   "<<untrusted:autobrr.action.name>>Sonarr push<</>>",
+   "<<untrusted:autobrr.client.name>>Sonarr<</>>",
+   "<<untrusted:autobrr.push.rejection>>push error: 403 Forbidden from http://[REDACTED-IP]:7878/[REDACTED]?apikey=[REDACTED]<</>>"
+  ],
+  "why": "the path of a link is hidden whole"
+ },
+ {
+  "scenario": "short",
   "row": 166,
   "now": [
    "<<untrusted:autobrr.action.name>>[REDACTED] scan<</>>",
@@ -651,9 +753,9 @@
   "scenario": "short",
   "row": 167,
   "now": [
-   "<<untrusted:autobrr.network.error>>push rejected: https://[REDACTED-HOST]/download/12/Matrix.1999.1080p.BluRay.x264-GRP.mkv<</>>"
+   "<<untrusted:autobrr.network.error>>push rejected: https://[REDACTED-HOST]/[REDACTED]<</>>"
   ],
-  "why": "a file or release name is not read as a host name"
+  "why": "the path of a link is hidden whole"
  },
  {
   "scenario": "short",
@@ -683,7 +785,7 @@
   "scenario": "short",
   "row": 171,
   "now": [
-   "<<untrusted:autobrr.network.error>>Post \"https://[REDACTED-HOST]/api/add\": file Some.2023.1080p.torrent was refused<</>>"
+   "<<untrusted:autobrr.network.error>>Post \"https://[REDACTED-HOST]/[REDACTED]\": file Some.2023.1080p.torrent was refused<</>>"
   ],
   "why": "a file or release name is not read as a host name"
  },
@@ -699,9 +801,9 @@
   "scenario": "short",
   "row": 173,
   "now": [
-   "<<untrusted:autobrr.network.error>>https://[REDACTED-HOST]/redirect/[REDACTED-HOST]/Matrix.1999.1080p.BluRay.x264-GRP.mkv<</>>"
+   "<<untrusted:autobrr.network.error>>https://[REDACTED-HOST]/[REDACTED]<</>>"
   ],
-  "why": "a file or release name is not read as a host name"
+  "why": "the path of a link is hidden whole"
  },
  {
   "scenario": "short",

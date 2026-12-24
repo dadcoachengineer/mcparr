@@ -157,6 +157,7 @@ def test_it_reads_only_named_rules_of_these_kinds() -> None:
     assert dict(STACK_FIND.reads) == {
         "sonarr": ("library",),
         "radarr": ("library",),
+        "lidarr": ("library",),
         "plex": ("sections", "titles", "albums"),
         "jellyfin": ("titles",),
         "emby": ("titles",),
@@ -518,6 +519,7 @@ def test_the_tools_page_lists_exactly_what_the_server_allows() -> None:
     assert listed == {
         ("sonarr", "GET", "/api/v3/series"),
         ("radarr", "GET", "/api/v3/movie"),
+        ("lidarr", "GET", "/api/v1/artist"),
         ("plex", "GET", "/library/sections"),
         ("plex", "GET", "/library/sections/{section:int}/all"),
         ("jellyfin", "GET", "/Items"),
@@ -525,7 +527,7 @@ def test_the_tools_page_lists_exactly_what_the_server_allows() -> None:
         ("calibreweb", "GET", "/opds/search"),
         ("readmeabook", "GET", "/api/requests"),
     }
-    assert len(requests_of(STACK_FIND, KINDS)) == 9  # titles and albums share a path
+    assert len(requests_of(STACK_FIND, KINDS)) == 10  # titles and albums share a path
     registry = build_registry(KINDS, StackSources(instances=tuple, kinds=KINDS, messages=list))
     for spec in registry.tools.values():
         allowed = allowed_for(spec, KINDS)
