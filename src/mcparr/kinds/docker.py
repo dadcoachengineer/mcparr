@@ -73,6 +73,7 @@ from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.fence import FENCE_CLOSE, TRUNCATION_MARKER
+from mcparr.safety.markers import SENTINEL
 from mcparr.safety.masker import Edge
 from mcparr.safety.redact import REDACTED, held_values
 from mcparr.tools.registry import (
@@ -202,10 +203,11 @@ class Port(ToolItem):
     private: int
     public: int | None = Field(description="The port published on the host, if any")
     protocol: str | None
-    bindings: int = Field(
-        description="On how many host addresses the port is published: 0 if it is not. The "
-        "address for IPv4 and the one for IPv6 that mean every address count as one. The "
-        "addresses themselves are never returned"
+    scope: Literal["all", "specific", "loopback"] | None = Field(
+        description="Who can reach the published port: all (every address of the host), loopback "
+        "(this machine only) or specific (an address of one network); the widest where it is "
+        "published in more than one way. Null if the port is not published. The address itself "
+        "is never returned"
     )
 
 
@@ -301,41 +303,44 @@ def _port_key(item: object) -> tuple[int, str, int] | None:
     return (private, word(item.get("Type")) or "", shown)
 
 
-def _host(value: object) -> str:
-    """Which host address a port is published on, as a key and never shown: every address, in
-    IPv4 (``0.0.0.0``) or IPv6 (``::``), is one; another is itself, in one spelling."""
-    if not isinstance(value, str):
-        return "?"
+_SCOPES: Final = ("all", "specific", "loopback")
+
+
+def _scope(value: object) -> Literal["all", "specific", "loopback"]:
+    """How far a host address reaches, and never which: ``0.0.0.0`` and ``::`` reach all, a
+    loopback address this machine only, and any other, or one that is not read, one network."""
     try:
-        address = ipaddress.ip_address(value.strip())
+        address = ipaddress.ip_address(value.strip()) if isinstance(value, str) else None
     except ValueError:
-        return value.strip().casefold() or "?"
+        address = None
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
         address = address.ipv4_mapped
-    return "*" if address.is_unspecified else str(address)
+    if address is not None and address.is_unspecified:
+        return "all"
+    return "loopback" if address is not None and address.is_loopback else "specific"
 
 
 def _ports(value: object) -> list[Port]:
     """A container's ports, by container port, protocol and published port, each once: Docker lists
-    a port published on every address twice, for IPv4 and for IPv6. Ports on different host
-    addresses are one entry with ``bindings`` for how many, and no address. Docker doesn't keep the
-    order of its list from one call to the next, so the ports are sorted before the first
-    ``MAX_PORTS`` are taken, and the same ones are shown each time."""
-    hosts: dict[tuple[int, str, int], set[str]] = {}
+    a port published on every address twice, for IPv4 and for IPv6, and on this machine twice, as
+    ``127.0.0.1`` and ``::1``. A port published in more than one way is one entry with the widest
+    ``scope`` and no address. Docker doesn't keep the order of its list from one call to the next,
+    so the ports are sorted before the first ``MAX_PORTS`` are taken, and the same ones are shown
+    each time."""
+    scopes: dict[tuple[int, str, int], int] = {}
     for item in _items(value):
         key = _port_key(item)
         if key is not None:
-            found = hosts.setdefault(key, set())
-            if key[2]:
-                found.add(_host(item.get("IP")))
+            wide = _SCOPES.index(_scope(item.get("IP"))) if key[2] else len(_SCOPES)
+            scopes[key] = min(scopes.get(key, wide), wide)
     return [
         Port(
             private=private,
             public=public or None,
             protocol=protocol or None,
-            bindings=len(hosts[(private, protocol, public)]),
+            scope=_SCOPES[scopes[(private, protocol, public)]] if public else None,
         )
-        for private, protocol, public in heapq.nsmallest(MAX_PORTS, hosts)
+        for private, protocol, public in heapq.nsmallest(MAX_PORTS, scopes)
     ]
 
 
@@ -723,13 +728,27 @@ class Logs(ToolOutput):
         f"{TAIL_LIMIT} lines had to be read to find them"
     )
     older_lines_unread: bool = Field(
-        description="True if Docker may hold older lines that were not read: it gave every line "
-        "it was asked for"
+        description="True if Docker may hold older lines that were not read: it gave every "
+        "message it was asked for (a line it split, over 16 KiB, counts as several)"
     )
+    lines_asked: int = Field(description="How many lines the last request asked Docker for")
     since: str | None = Field(description="The time since was read as, in UTC, to the second")
     lines_searched: int | None = Field(
         description="With contains, how many lines were searched: the lines read, blank ones "
         "not counted. Null without it"
+    )
+    older_lines_cut: int = Field(
+        description="Lines that were read, not blank, and older than the newest `lines`: with "
+        "since, Docker is asked for up to "
+        f"{TAIL_LIMIT} lines at once, and they are cut to `lines` afterwards. Not returned, "
+        "not searched"
+    )
+    looked_back_to: str | None = Field(
+        description="The time of the oldest line returned, or searched with contains"
+    )
+    reach_limited: bool = Field(
+        description="True if since or contains was asked for, and older lines were not read or "
+        "were cut: the answer does not reach back to the time asked for, or does not search it"
     )
 
     def text(self) -> str:
@@ -744,6 +763,8 @@ class Logs(ToolOutput):
                 head += f", since {self.since}"
         if self.truncated:
             head += " (older lines left out)"
+        if self.reach_limited:
+            head += f" ({self._reach()})"
         notes = []
         if self.blank_lines_left_out:
             notes.append(f"{self.blank_lines_left_out} blank lines left out")
@@ -754,6 +775,19 @@ class Logs(ToolOutput):
             )
         body = [f"{ln.time or '?'} {ln.stream or '-'}: {ln.text or ''}" for ln in self.lines]
         return "\n".join([head, *([f"({'; '.join(notes)})"] if notes else []), *body])
+
+    def _reach(self) -> str:
+        """How far back the answer looked, for a call with since or contains that did not read
+        or search all the way."""
+        back = self.looked_back_to or ""
+        said = (
+            f"looked back to {back[:10]} {back[11:16]} only" if back else "looked back no further"
+        )
+        if self.older_lines_cut:
+            return f"{said}, {self.older_lines_cut} older lines cut, raise lines (max {MAX_LINES})"
+        if self.lines_asked >= TAIL_LIMIT:
+            return f"{said}, Docker's last {TAIL_LIMIT} lines were read"
+        return f"{said}, raise lines (max {MAX_LINES}) for more"
 
 
 _STREAMS: Final[Mapping[int, Literal["stdout", "stderr"]]] = {0: "stdout", 1: "stdout", 2: "stderr"}
@@ -918,20 +952,18 @@ def _blank(line: LogLine) -> bool:
     """Whether a line shows nothing: no text, or only spaces after the fence has removed its
     control and invisible characters. A line that was hidden is ``[REDACTED]``, which is not
     blank; a line of control characters alone is, since it shows nothing either."""
-    return line.text is None or _shown(line).strip() == ""
-
-
-# A sentinel is what a numbered marker is written as until the call's last step (see
-# :mod:`mcparr.safety.markers`): searched as the marker without a number, which it has in a
-# call that has none.
-_SENTINEL: Final = re.compile(r"\[REDACTED(?:-([A-Z]+)~|\^)[0-9a-f]{8}\]")
+    return _shown(line).strip() == ""
 
 
 def _searchable(line: LogLine) -> str:
     """The text of ``line`` as an assistant reads it, for a search: the masked text, escapes
     undone, the cut notice and a marker's number left out, in one letter case. Never raw text."""
     shown = _shown(line).removesuffix(TRUNCATION_MARKER)
-    shown = _SENTINEL.sub(lambda m: f"[REDACTED-{m.group(1)}]" if m.group(1) else REDACTED, shown)
+    # A sentinel is what a numbered marker is written as until the call's last step (see
+    # :mod:`mcparr.safety.markers`): searched as the marker the call has without numbers.
+    shown = SENTINEL.sub(
+        lambda m: REDACTED if m.group(2) == "^" else f"[REDACTED-{m.group(1)}]", shown
+    )
     return shown.casefold()
 
 
@@ -943,14 +975,35 @@ def _wanted(read: int, kept: int, lines: int) -> int:
     return min(TAIL_LIMIT, math.ceil(lines * ratio * 1.25))
 
 
+# What Docker writes as one message at most (moby daemon/logger/copier.go, ``bufSize``): a longer
+# line is several, and Docker's ``tail`` counts each.
+PARTIAL_BYTES: Final = 16 * 1024
+
+
+def _messages(content: bytes, tty: bool) -> int:
+    """How many log messages an answer holds, which is what Docker's ``tail`` counts: a frame
+    each in the multiplexed form; with a TTY, the lines, or as many 16 KiB parts as the answer
+    can hold if that is more."""
+    if not tty:
+        return sum(1 for _ in frames(content))
+    lines = content.count(b"\n") + (0 if not content or content.endswith(b"\n") else 1)
+    return max(lines, -(-len(content) // PARTIAL_BYTES))
+
+
+def _parsed(content: bytes, tty: bool, tail: int) -> tuple[list[LogLine], int]:
+    return parse_logs(content, tty, tail), _messages(content, tty)
+
+
 async def _read_lines(
     client: ServiceClient, name: str, tty: bool, tail: int, since: int | None
-) -> list[LogLine]:
+) -> tuple[list[LogLine], int]:
+    """The last ``tail`` lines of the log (those since ``since``, if given) and how many messages
+    Docker gave for them."""
     query: dict[str, int] = {"tail": tail}
     if since is not None:
         query["since"] = since
     response = await client.send("logs", path={"name": name}, query=query)
-    return await anyio.to_thread.run_sync(parse_logs, response.content, tty, tail)
+    return await anyio.to_thread.run_sync(_parsed, response.content, tty, tail)
 
 
 async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
@@ -980,14 +1033,17 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
             raise UnexpectedAnswer(
                 f"{KIND} instance {instance!r}: the inspection has no TTY setting"
             )
-        asked = wanted
-        parsed = await _read_lines(client, arguments.container, tty, asked, since)
+        # With a time, Docker is asked for as many lines as it may be at once, and they are cut to
+        # ``lines`` afterwards: its ``tail`` comes before its ``since``, so a short ``tail`` would
+        # stop short of the time, and the cut is counted.
+        asked = wanted if since is None else TAIL_LIMIT
+        parsed, messages = await _read_lines(client, arguments.container, tty, asked, since)
         kept = sum(not _blank(line) for line in parsed)
-        if kept < wanted == len(parsed):
+        if kept < wanted and messages >= asked:
             again = _wanted(len(parsed), kept, wanted)
             if again > asked:
                 asked = again
-                parsed = await _read_lines(client, arguments.container, tty, asked, since)
+                parsed, messages = await _read_lines(client, arguments.container, tty, asked, since)
     finally:
         await client.aclose()
     # The newest ``wanted`` lines that are not blank; the blank ones among them, and the ones
@@ -1002,12 +1058,17 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
             shown_lines.append(parsed[at])
     shown_lines.reverse()
     blanks = sum(_blank(line) for line in parsed[start:])
-    searched: int | None = None
+    older_cut = (
+        sum(not _blank(line) for line in parsed[:start]) if len(shown_lines) == wanted else 0
+    )
+    read = len(shown_lines)
+    looked_back = shown_lines[0].time if shown_lines else None
+    searching = arguments.contains is not None
     if arguments.contains is not None:
         needle = arguments.contains.casefold()
-        searched = len(shown_lines)
         shown_lines = [line for line in shown_lines if needle in _searchable(line)]
     fitted, cut = _fit(shown_lines)
+    unread = messages >= asked
     return Logs(
         instance=instance,
         container=arguments.container,
@@ -1015,12 +1076,16 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
         truncated=cut,
         blank_lines_left_out=blanks,
         lines_read=len(parsed),
-        count_reached=len(shown_lines) >= wanted if searched is None else searched >= wanted,
-        older_lines_unread=len(parsed) == asked,
+        count_reached=read >= wanted,
+        older_lines_unread=unread,
+        lines_asked=asked,
         since=None
         if since is None
         else datetime.fromtimestamp(since, tz=UTC).isoformat().replace("+00:00", "Z"),
-        lines_searched=searched,
+        lines_searched=read if searching else None,
+        older_lines_cut=older_cut,
+        looked_back_to=looked_back,
+        reach_limited=(since is not None or searching) and (unread or older_cut > 0),
     )
 
 

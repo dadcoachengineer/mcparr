@@ -52,8 +52,9 @@ class Engine:
         if "since" in query:
             floor = int(query["since"])
             rows = [r for r in rows if datetime.fromisoformat(r[0]).timestamp() >= floor]
-        body = "".join(f"{when} {text}\n" for when, text in rows)
-        return httpx.Response(200, content=frame(1, body.encode()))
+        # One frame for each message, as Docker writes them.
+        body = b"".join(frame(1, f"{when} {text}\n".encode()) for when, text in rows)
+        return httpx.Response(200, content=body)
 
 
 async def logs(
@@ -173,44 +174,51 @@ async def ports_of(*entries: dict[str, Any]) -> tuple[list[dict[str, Any]], str]
 
 async def test_the_ipv4_and_ipv6_binding_of_one_port_are_one_entry() -> None:
     ports, _ = await ports_of(port(ANY_V4), port("::"))
-    assert ports == [{"private": 80, "public": 8080, "protocol": "tcp", "bindings": 1}]
+    assert ports == [{"private": 80, "public": 8080, "protocol": "tcp", "scope": "all"}]
 
 
 @pytest.mark.parametrize(
-    "entries",
+    ("entries", "scope"),
     [
-        [port(ANY_V4), port(ANY_V4)],
-        [port("::ffff:0.0.0.0"), port("::")],
-        [port("::ffff:192.0.2.10"), port("192.0.2.10")],
-        [port(None), port("")],
-        [port("192.0.2.10"), port("192.0.2.10")],
-        [port("2001:db8::1"), port("2001:0db8:0:0:0:0:0:1")],
+        ([port(ANY_V4), port(ANY_V4)], "all"),
+        ([port("::ffff:0.0.0.0"), port("::")], "all"),
+        ([port("127.0.0.1"), port("::1")], "loopback"),
+        ([port("::ffff:127.0.0.1"), port("127.0.0.2")], "loopback"),
+        ([port("192.0.2.10"), port("192.0.2.10")], "specific"),
+        ([port("::ffff:192.0.2.10"), port("192.0.2.10")], "specific"),
+        ([port("2001:db8::1"), port("2001:0db8:0:0:0:0:0:1")], "specific"),
+        ([port(None)], "specific"),
+        ([port("not an address")], "specific"),
+        # Several kinds in one entry: the widest.
+        ([port("127.0.0.1"), port("192.0.2.10")], "specific"),
+        ([port("127.0.0.1"), port(ANY_V4)], "all"),
+        ([port("192.0.2.10"), port("::"), port("127.0.0.1")], "all"),
     ],
 )
-async def test_one_host_address_in_any_spelling_is_one_binding(entries: list[Any]) -> None:
+async def test_a_port_has_the_scope_of_its_widest_binding(entries: list[Any], scope: str) -> None:
     ports, _ = await ports_of(*entries)
-    assert [(p["public"], p["bindings"]) for p in ports] == [(8080, 1)]
+    assert [(p["public"], p["scope"]) for p in ports] == [(8080, scope)]
 
 
-async def test_two_host_addresses_for_one_port_are_counted_and_named_nowhere() -> None:
+async def test_a_port_on_several_host_addresses_is_one_entry_and_names_none() -> None:
     ports, out = await ports_of(
-        port("192.0.2.10"), port("127.0.0.1"), port("2001:db8::1"), port(ANY_V4)
+        port("192.0.2.10"), port("127.0.0.1"), port("2001:db8::1"), port("198.51.100.7")
     )
-    assert [(p["private"], p["public"], p["bindings"]) for p in ports] == [(80, 8080, 4)]
-    for hidden in ("192.0.2.10", "127.0.0.1", "2001:db8::1", ANY_V4):
+    assert [(p["private"], p["public"], p["scope"]) for p in ports] == [(80, 8080, "specific")]
+    for hidden in ("192.0.2.10", "127.0.0.1", "2001:db8::1", "198.51.100.7"):
         assert hidden not in out
 
 
 async def test_ports_that_differ_in_the_published_port_or_the_protocol_stay_apart() -> None:
-    udp = port(ANY_V4) | {"Type": "udp"}
+    udp = port("127.0.0.1") | {"Type": "udp"}
     ports, _ = await ports_of(
         port(ANY_V4), port("::"), port(ANY_V4, public=8081), udp, port(None, public=None)
     )
-    assert [(p["private"], p["public"], p["protocol"], p["bindings"]) for p in ports] == [
-        (80, None, "tcp", 0),
-        (80, 8080, "tcp", 1),
-        (80, 8081, "tcp", 1),
-        (80, 8080, "udp", 1),
+    assert [(p["private"], p["public"], p["protocol"], p["scope"]) for p in ports] == [
+        (80, None, "tcp", None),
+        (80, 8080, "tcp", "all"),
+        (80, 8081, "tcp", "all"),
+        (80, 8080, "udp", "loopback"),
     ]
 
 
@@ -360,7 +368,7 @@ async def test_since_goes_into_the_request_as_whole_seconds_beside_tail() -> Non
     output, engine = await logs([f"line {i}" for i in range(10)], {"since": "1h", "lines": 7})
     [query] = engine.queries
     assert set(query) == {"stdout", "stderr", "timestamps", "tail", "since"}
-    assert query["tail"] == "7"
+    assert query["tail"] == str(dk.TAIL_LIMIT)  # cut to `lines` afterwards, and said
     assert query["since"].isdigit()
     assert abs(int(query["since"]) - (now - 3600)) <= 5
     assert output.since is not None
@@ -382,19 +390,127 @@ async def test_since_filters_the_last_lines_as_docker_does() -> None:
     assert output.since == "2026-12-24T06:08:00Z"
     assert not output.count_reached  # fewer than 4 since that time
     assert not output.older_lines_unread
+    assert not output.reach_limited
     assert "since 2026-12-24T06:08:00Z" in output.text()
     assert "the log has no more" in output.text()
-    assert engine.tails == ["4"]
+    assert "looked back" not in output.text()
+    assert engine.tails == [str(dk.TAIL_LIMIT)]
 
 
-async def test_since_with_blank_lines_asks_again_with_since_too() -> None:
+async def test_since_asks_for_the_most_at_once_and_cuts_to_lines_and_says_so() -> None:
     texts = [f"line {i}" if i % 2 else "" for i in range(200)]
     output, engine = await logs(texts, {"since": "2026-12-24T06:00:00Z", "lines": 50})
-    assert engine.tails == ["50", "125"]
+    assert engine.tails == [str(dk.TAIL_LIMIT)]  # asked for at once: no second request
     assert [q["since"] for q in engine.queries] == [
         str(int(datetime(2026, 12, 24, 6, tzinfo=UTC).timestamp()))
-    ] * 2
+    ]
     assert len(output.lines) == 50
+    assert output.older_lines_cut == 50  # 100 lines with text were read, 50 of them cut
+    assert output.reach_limited
+    assert output.looked_back_to == output.lines[0].time
+    assert (
+        output.text()
+        .split("\n")[0]
+        .endswith(
+            f"(looked back to 2026-12-24 {output.looked_back_to[11:16]} only, "  # type: ignore[index]
+            f"50 older lines cut, raise lines (max {dk.MAX_LINES}))"
+        )
+    )
+
+
+async def test_a_since_that_is_reached_says_nothing_of_how_far_back_it_looked() -> None:
+    texts = [f"line {i}" for i in range(400)]  # one a minute from 06:00
+    since = stamp(350)
+    output, _ = await logs(texts, {"since": since, "lines": 100})
+    assert len(output.lines) == 50
+    assert (output.older_lines_cut, output.reach_limited) == (0, False)
+    assert output.looked_back_to == since
+    assert "looked back" not in output.text()
+
+
+async def test_hourly_lines_since_seven_days_say_how_far_back_the_lines_reach() -> None:
+    now = datetime.now(UTC)
+    texts = [f"hourly {i}" for i in range(24 * 10)]
+    engine = Engine(texts)
+    for i, row in enumerate(engine.rows):  # the last line is an hour old, the rest hourly
+        engine.rows[i] = ((now - timedelta(hours=len(texts) - i)).isoformat(), row[1])
+    engine.rows[3] = (engine.rows[3][0], "daily job ran")
+    output, _ = await logs(
+        texts, {"since": "7d", "contains": "daily job", "lines": 100}, engine=engine
+    )
+    assert output.lines == []  # the job is 9 days old, and the answer says how far it looked
+    assert output.reach_limited
+    assert output.lines_searched == 100
+    first = output.text().split("\n")[0]
+    assert "looked back to " in first
+    assert "raise lines (max 500)" in first or "older lines cut" in first
+
+
+async def test_contains_with_lines_all_read_says_nothing_of_reach() -> None:
+    output, _ = await logs(["a", "b needle", "c"], {"contains": "needle", "lines": 100})
+    assert (output.reach_limited, output.older_lines_unread) == (False, False)
+    assert "looked back" not in output.text()
+
+
+async def test_contains_with_older_lines_unread_says_how_far_back_it_looked() -> None:
+    output, engine = await logs([f"line {i}" for i in range(300)], {"contains": "x", "lines": 50})
+    assert engine.tails == ["50"]
+    assert output.reach_limited
+    assert output.looked_back_to == stamp(250)
+    assert "looked back to 2026-12-24 10:10 only, raise lines (max 500) for more" in output.text()
+
+
+async def test_without_since_or_contains_the_reach_is_not_said() -> None:
+    output, _ = await logs([f"line {i}" for i in range(300)], {"lines": 50})
+    assert output.older_lines_unread
+    assert not output.reach_limited
+    assert "looked back" not in output.text()
+
+
+async def test_the_read_limit_is_said_where_raising_lines_cannot_help() -> None:
+    texts = [""] * 4000 + ["only line"]
+    output, engine = await logs(texts, {"contains": "only", "lines": 500})
+    assert engine.tails == ["500", str(dk.TAIL_LIMIT)]
+    assert output.reach_limited
+    assert output.lines_asked == dk.TAIL_LIMIT
+    assert f"Docker's last {dk.TAIL_LIMIT} lines were read" in output.text().split("\n")[0]
+
+
+async def test_a_line_docker_split_counts_as_the_messages_it_was() -> None:
+    # Two messages for one line (a part with no newline, then its end), and a third: Docker gave
+    # the 3 it was asked for in the second request, and may hold older ones, though only 2 lines
+    # were built, and the count of lines alone would say it had no more.
+    parts = [
+        frame(1, f"{stamp(0)} first part ".encode()),
+        frame(1, b"and the end\n"),
+        frame(1, f"{stamp(1)} next\n".encode()),
+    ]
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"".join(parts[: int(request.url.params["tail"])]))
+
+    output, _ = await call(
+        DOCKER,
+        "docker_logs",
+        {"/containers/web/json": inspection(), LOGS: answer},
+        {"container": "web", "lines": 2},
+        options=ALLOWED,
+    )
+    assert isinstance(output, dk.Logs)
+    assert (len(output.lines), output.lines_read, output.lines_asked) == (2, 2, 3)
+    assert output.older_lines_unread
+
+
+@pytest.mark.parametrize("tty", [True, False])
+def test_messages_are_frames_or_lines_or_16_kib_parts(tty: bool) -> None:
+    if tty:
+        assert dk._messages(b"a\nb\n", True) == 2
+        assert dk._messages(b"a\nb", True) == 2
+        assert dk._messages(b"", True) == 0
+        assert dk._messages(b"x" * (3 * dk.PARTIAL_BYTES), True) == 3
+    else:
+        assert dk._messages(frame(1, b"a\nb\n") + frame(2, b"c"), False) == 2
+        assert dk._messages(b"", False) == 0
 
 
 @pytest.mark.parametrize(
@@ -592,3 +708,25 @@ def test_the_schema_gives_since_a_pattern_and_contains_the_free_text_mark() -> N
     assert "pattern" in str(schema["since"])
     assert schema["contains"]["x-mcparr-free-text"] is True
     assert schema["contains"]["anyOf"][0]["maxLength"] == 100
+
+
+def line_of(text: str) -> dk.LogLine:
+    return dk.LogLine(time=None, stream=None, text=f"{FENCE}{text}{CLOSE}")
+
+
+def test_a_sentinel_is_searched_as_the_marker_it_is_written_for() -> None:
+    # The forms the numbering writes (mcparr.safety.markers.SENTINEL): ``~`` for a kind's own
+    # marker, ``^`` where the marker is ``[REDACTED]``, as ``USER`` is.
+    text = "a [REDACTED-USER^0123abcd] b [REDACTED-IP~89abcdef] c [REDACTED-EMAIL~00ffee11]"
+    assert dk._searchable(line_of(text)) == "a [redacted] b [redacted-ip] c [redacted-email]"
+    assert "0123abcd" not in dk._searchable(line_of(text))
+
+
+async def test_a_numbered_user_marker_is_found_as_redacted_and_never_by_its_hex() -> None:
+    texts = ["from 192.0.2.50 and 198.51.100.7"]
+    with markers.numbering(markers.Table()):
+        found, _ = await logs(texts, {"contains": "[redacted-ip]"})
+        assert len(found.lines) == 1
+        for needle in ("0123abcd", "^", "~"):
+            none, _ = await logs(texts, {"contains": needle})
+            assert none.lines == []
