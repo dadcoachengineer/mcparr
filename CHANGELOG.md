@@ -27,6 +27,30 @@ heading to the next, as the notes of that version's GitHub Release.
   `tdarr_missing_video`'s summary said `0 files judged (1 now)` when the one file it looked at
   could not be judged: it now says `0 suspects of 0 files judged in all, 1 not judged; this call
   looked at 1 file`.
+- **`stack_health` says what an app reports about itself
+  ([#450](https://github.com/dadcoachengineer/mcparr/issues/450)):** it said `ok` for an app that
+  answered, also when Radarr, say, had a health warning. For Sonarr, Radarr, Prowlarr and Bazarr it
+  now adds how many warnings and errors the app reports, the first five shortened, and the tool
+  that shows all of them, and its first line no longer reads as if all were well. `state` still
+  means whether MCParr can read the app. Each such app gets one more request, for the results of
+  its last health checks, at the same time as its status request; the Test button sends no more
+  than before. An app whose list can't be read keeps its state, and the answer says its warnings
+  were not read and counts it as not fully checked, not as healthy. The warnings' text is masked as
+  the defaults mask it and also where the app's own setting hides more, and never shows more than
+  either. The list has 3 seconds once the status request has answered.
+- **What MCParr tells an assistant when it connects now points to the right tool:** for "is
+  everything fine?" or "why is this red?" it says to start with `stack_health` (when listed) and use
+  the tools it names, says what `stack_find` is for, what `[REDACTED]` and its numbered forms mean
+  and where a number is looked up, and that a tool that isn't listed is switched off or its app
+  isn't set up. The first 512 characters hold the read-only rule, the fence and `stack_health`.
+- **The status tools of Sonarr, Radarr, Prowlarr and Bazarr, and the last-run tools of qbit_manage,
+  Kometa and Recyclarr, are worded for the questions an assistant gets** ("is it healthy?", "why is
+  it red?", "did the nightly job run?"): descriptions only.
+- **`kuma_status` says what a down push monitor means
+  ([#452](https://github.com/dadcoachengineer/mcparr/issues/452)):** its job either reported a
+  problem or stopped reporting, and Uptime Kuma's metrics can't tell which. The tool's description
+  says so, and so does the answer once when a push monitor is down, with a pointer to the apps' own
+  tools, which hold the cause. A group is down because a monitor in it is.
 - **Activity says why a call failed (#421):** a failed call is recorded with one word beside its
   outcome, from a fixed list of MCParr's own (`unreachable`, `timed out`, `refused`, `not found`,
   `unknown instance`, `not confirmed`, `bad arguments`, `too large`, `switched off`,
@@ -38,10 +62,16 @@ heading to the next, as the notes of that version's GitHub Release.
 - **`docker_containers` and `docker_container` show an image's version
   ([#410](https://github.com/dadcoachengineer/mcparr/issues/410)):** a tag of four numbers, as in
   `emby/embyserver:4.10.3.0`, read `[REDACTED-IP]`, so the answer no longer said which version runs.
-  The tag, after the last `:` of the image's name, is no longer read as an address. A registry named
-  by its address (`192.0.2.10:5000/app:1.2`) is still hidden, also with a four-number tag behind
-  it, and so are a value MCParr holds and an address in any other field. An address written as a
+  The tag, after the last `:` of the image's name and after its last `/`, is no longer read as an
+  address. A registry named by its address (`192.0.2.10:5000/app:1.2`) is still hidden, also with
+  a four-number tag behind it, and so are a value MCParr holds and an address in any other field. An address written as a
   tag (`x:192.0.2.10`) can't be told from a version and is shown.
+- **Tracearr** ([#391](https://github.com/dadcoachengineer/mcparr/issues/391)): a read-only app with
+  five tools (status, streams, history, watched and violations). MCParr sends it GET requests under
+  `/api/v2/public/` only, never its v1 API, whose key can also stop a stream. A violation gives each
+  condition as the test it was (what was measured, how it was compared, the limit) and never shows
+  the address, the error text of an action or the evidence. The watched and history tools say what
+  Tracearr leaves out of their lists.
 
 ## 0.5.0
 

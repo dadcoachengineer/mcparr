@@ -16,6 +16,7 @@ from mcparr.kinds import common
 from mcparr.kinds import docker as dk
 from mcparr.kinds.docker import DOCKER
 from mcparr.masking_policy import MaskPolicy, ValueKind
+from mcparr.safety import markers
 from mcparr.safety import shown as shown_module
 from mcparr.safety.redact import HeldSecrets, holding
 
@@ -82,6 +83,8 @@ HIDDEN = [
     ("app:4.10.3.0:5.6.7.8", "app:[REDACTED-IP]:[REDACTED-IP]"),
     ("app:4.10.3.0 192.0.2.10", "app:[REDACTED-IP] [REDACTED-IP]"),
     ("app:4~10~3~0", "app:4~10~3~0"),
+    ("x/:192.0.2.10", "x/:[REDACTED-IP]"),
+    ("a/1:2:3:4:5:6:192.0.2.10", "a/[REDACTED-IP]"),
     # An address in the name part, beside a tag that is a version.
     ("192.0.2.10/app:4.10.3.0", "[REDACTED-IP]/app:4.10.3.0"),
     ("host-198.51.100.7/app:4.10.3.0", "host-[REDACTED-IP]/app:4.10.3.0"),
@@ -161,6 +164,12 @@ async def test_an_address_in_another_field_stays_hidden() -> None:
         ("app:" + "1" * 200, []),
         ("app:1.2.3.4.5", []),
         ("app:1.2.3.4_1.2.3.4", [(4, 11), (12, 19)]),
+        # Not references: no name before the tag, or another ":" in the path part (#456 review).
+        ("x/:192.0.2.10", []),
+        ("a/1:2:3:4:5:6:192.0.2.10", []),
+        ("a::1.2.3.4", []),
+        (":1.2.3.4", []),
+        ("reg:5000/a/b:1.2.3.4", [(13, 20)]),
     ],
 )
 def test_where_a_tag_holds_four_numbers(reference: str, kept: list[tuple[int, int]]) -> None:
@@ -222,3 +231,68 @@ def test_text_keeping_gives_a_declared_value_in_a_kept_run_no_chance_to_show() -
     assert kept == plain
     assert "10.3" not in str(kept)
     assert "[REDACTED" in str(kept)
+
+
+def test_text_keeping_keeps_nothing_where_runs_overlap() -> None:
+    value = "app:4.10.3.0"
+    kept = common.text_keeping("docker", "container.image", value, [(4, 8), (6, 12)])
+    assert kept == common.text("docker", "container.image", value)
+
+
+def test_text_keeping_keeps_nothing_where_the_cut_takes_a_kept_run() -> None:
+    value = "registry.example.org/team/app:4.10.3.0"
+    for limit in range(1, len(value)):
+        kept = common.text_keeping("docker", "container.image", value, [(30, 38)], max_length=limit)
+        assert kept == common.text("docker", "container.image", value, max_length=limit), limit
+        assert "~" not in str(kept)
+
+
+def test_text_keeping_keeps_nothing_where_a_value_is_found_only_over_the_stand_in() -> None:
+    value = "app:4.10.3.0"
+    with holding(HeldSecrets(["4~10~3~0"])):
+        kept = common.text_keeping("docker", "container.image", value, [(4, 12)])
+        plain = common.text("docker", "container.image", value)
+    assert kept == plain
+    assert "~" not in str(kept)
+
+
+ADDRESSES = [
+    ("192.0.2.10:5000/app:4.10.3.0", "192.0.2.10:5000/app:4.10.3.0"),
+    ("[2001:db8::1]:5000/app:4.10.3.0", "[2001:db8::1]:5000/app:4.10.3.0"),
+    ("192.0.2.10/app:1.2", "192.0.2.10/app:1.2"),
+    ("emby/embyserver:4.10.3.0", "emby/embyserver:4.10.3.0"),
+    ("x:192.0.2.10", "x:192.0.2.10"),
+]
+
+
+@pytest.mark.parametrize(("image", "expected"), ADDRESSES)
+async def test_addresses_shown_by_the_setting_are_shown_beside_the_tag(
+    image: str, expected: str
+) -> None:
+    policy = MaskPolicy({"docker": frozenset({ValueKind.ADDRESS})}, {"docker": DOCKER.values})
+    with shown_module.calling(policy, "docker"):
+        assert await listed(image) == f"{FENCE}{expected}{CLOSE}"
+        assert await detailed(image) == f"{FENCE}{expected}{CLOSE}"
+
+
+NUMBERED = [
+    ("192.0.2.10:5000/app:4.10.3.0", "[REDACTED-IP-1]:5000/app:4.10.3.0"),
+    ("[2001:db8::1]:5000/app:4.10.3.0", "[[REDACTED-IP-1]]:5000/app:4.10.3.0"),
+    (
+        "192.0.2.10/198.51.100.7/192.0.2.10:1.2.3.4",
+        "[REDACTED-IP-1]/[REDACTED-IP-2]/[REDACTED-IP-1]:1.2.3.4",
+    ),
+    ("host-192.0.2.10/app:4.10.3.0", "host-[REDACTED-IP-1]/app:4.10.3.0"),
+    ("emby/embyserver:4.10.3.0", "emby/embyserver:4.10.3.0"),
+]
+
+
+@pytest.mark.parametrize(("image", "expected"), NUMBERED)
+def test_a_numbered_marker_beside_the_tag_is_numbered_and_the_tag_is_not(
+    image: str, expected: str
+) -> None:
+    with markers.numbering(markers.Table()) as call:
+        made = dk._reference(image)
+        assert made is not None
+        done = markers.Finisher(call).rewrite(made)
+    assert done == f"{FENCE}{expected}{CLOSE}"
