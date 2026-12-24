@@ -548,11 +548,7 @@ class ServiceClient:
                 # stored rejection (in _send_login) and one login at a time across processes,
                 # for this app. Only the wait for another app's login is gone.
                 await self._check_pause(gate)
-                await self._lease_and_send(
-                    gate,
-                    lambda seconds: gate.take_app_lease(seconds, address),
-                    lambda: gate.release_app_lease(address),
-                )
+                await self._lease_and_send(gate, address, with_credential=False)
             return
         digest = gate.session_key
         waiting = _Waiting(gate.standing.holder(digest) if digest else None, digest)
@@ -569,7 +565,7 @@ class ServiceClient:
             if self._from_memory(gate):
                 return
             await self._check_pause(gate)
-            await self._lease_and_send(gate, gate.take_lease, gate.release_lease)
+            await self._lease_and_send(gate, address, with_credential=True)
         finally:
             if digest:
                 gate.standing.release(digest, self.instance)
@@ -583,28 +579,52 @@ class ServiceClient:
             raise LoginPaused(self.kind, self.instance, paused)
 
     async def _lease_and_send(
-        self,
-        gate: LoginGate,
-        take: Callable[[float], bool],
-        release: Callable[[], None],
+        self, gate: LoginGate, address: SessionKey | None, *, with_credential: bool
     ) -> None:
-        """Take the lease in the database (another process may hold it), send the login, give the
-        lease back once its outcome is stored."""
+        """Take the leases in the database (another process may hold one), send the login, give
+        them back once its outcome is stored.
+
+        A login to an app that has not accepted the credential takes the credential's lease, then
+        the app's; one to an app that has takes the app's alone. The order is always the
+        credential's first, and a holder of the app's never waits for the credential's, so two
+        processes cannot wait for each other. Both are let go of whichever way this ends."""
         # The login can outlast this call's deadline by one timeout (see _send_login).
         seconds = self._deadline + self._timeout + LOGIN_LEASE_MARGIN_SECONDS
+        taken: list[Callable[[], None]] = []
         try:
-            while not await anyio.to_thread.run_sync(take, seconds):
-                if await anyio.to_thread.run_sync(gate.rejected_meanwhile):
-                    raise LoginWithheld(self.kind, self.instance)
-                # Another process holds the lease: it is waited for, and said so if the deadline
-                # passes meanwhile.
-                self._waiting = _Waiting("another MCParr process")
-                await anyio.sleep(LOGIN_LEASE_POLL_SECONDS)
+            if with_credential:
+                await self._take_lease(gate, gate.take_lease, seconds, address)
+                taken.append(gate.release_lease)
+            if address is not None:
+                await self._take_lease(
+                    gate, lambda s: gate.take_app_lease(s, address), seconds, address
+                )
+                taken.append(lambda: gate.release_app_lease(address))
             self._waiting = None
             await self._send_login(gate)
         finally:
             with anyio.CancelScope(shield=True):
-                await anyio.to_thread.run_sync(release)
+                for release in reversed(taken):
+                    await anyio.to_thread.run_sync(release)
+
+    async def _take_lease(
+        self,
+        gate: LoginGate,
+        take: Callable[[float], bool],
+        seconds: float,
+        address: SessionKey | None,
+    ) -> None:
+        while not await anyio.to_thread.run_sync(take, seconds):
+            if await anyio.to_thread.run_sync(gate.rejected_meanwhile):
+                # Another process stored a rejection while this waited: no acceptance of the
+                # credential stands here either.
+                gate.standing.forget(gate.session_key)
+                raise LoginWithheld(self.kind, self.instance)
+            # Another process holds the lease: it is waited for, and said so if the deadline
+            # passes meanwhile.
+            self._waiting = _Waiting("another MCParr process")
+            await anyio.sleep(LOGIN_LEASE_POLL_SECONDS)
+        self._waiting = None
 
     def _from_memory(self, gate: LoginGate) -> bool:
         """Take the session this process holds for the credential at this address, if one is

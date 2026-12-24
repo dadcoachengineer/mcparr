@@ -36,6 +36,12 @@ class LoginLocks:
         return self._locks.setdefault(digest, anyio.Lock())
 
 
+def app_lease_key(digest: str, address: SessionKey) -> str:
+    """The lease row of one app's logins with a credential: a hash, so that no address is written
+    in the database (#515)."""
+    return hashlib.sha256(f"{digest}\x00{address[1:]!r}".encode()).hexdigest()
+
+
 def credential_hmac(credential_file: CredentialFile, credentials: Mapping[str, str]) -> str:
     """The HMAC of an instance's whole credential, under the install secret: a rejection's key."""
     return credential_file.fingerprint(json.dumps(sorted(credentials.items())))
@@ -94,16 +100,14 @@ def login_gate(
     def take_lease(seconds: float) -> bool:
         return db.take_login_lease(digest, holder, now=time.time(), seconds=seconds)
 
-    def app_key(address: SessionKey) -> str:
-        # The lease row of one app's logins: a hash, so no address is written in the database.
-        return hashlib.sha256(f"{digest}\x00{address[1:]!r}".encode()).hexdigest()
-
     def take_app_lease(seconds: float, address: SessionKey) -> bool:
-        return db.take_login_lease(app_key(address), holder, now=time.time(), seconds=seconds)
+        return db.take_login_lease(
+            app_lease_key(digest, address), holder, now=time.time(), seconds=seconds
+        )
 
     def release_app_lease(address: SessionKey) -> None:
         try:
-            db.release_login_lease(app_key(address), holder)
+            db.release_login_lease(app_lease_key(digest, address), holder)
         except DatabaseError:
             _log.warning(
                 "instance %s: the login lease could not be released; it ends on its own", instance

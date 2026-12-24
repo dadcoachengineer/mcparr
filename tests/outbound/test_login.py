@@ -794,10 +794,11 @@ async def test_a_lease_that_cannot_be_released_keeps_the_login_outcome(
         await c.send("status")
     await c.aclose()
     assert raised.value.reason == "login rejected"
+    # The credential's lease and the app's: each is told, and each ends on its own.
     assert [r.getMessage() for r in caplog.records if r.name == "mcparr.logins"] == [
         "instance main: the login lease could not be released; it ends on its own"
-    ]
-    assert leases(tmp_path) == 1
+    ] * 2
+    assert leases(tmp_path) == 2
 
 
 async def test_a_retry_waits_for_another_process_login_rather_than_be_withheld(
