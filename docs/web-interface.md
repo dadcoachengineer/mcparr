@@ -150,6 +150,13 @@ letters alone that reads as words (5 of 200 made-up keys at 16 characters, 1 of 
 in a path with none of those four parts, in a link's host or query, or in a link inside a link;
 and the front of a key in a line that another program cut.
 
+**A release's name in autobrr's errors.** An error of a failed push repeats the release's name, and
+`autobrr_releases` returns that name in its `name` field. The name is read whole in the error as
+well, where it stands as written. A host name, a key or one of your own values beside it or in it
+is hidden. Not recognized: a name that is one host name from end to end (`Some.Show.WEB`, with only
+letters after the dots) reads `[REDACTED-HOST]`, and a host that a name carries on from with more
+labels is read as part of the name.
+
 ## What your assistant sees
 
 **Settings, Masking** has one setting for each app and each kind of value that its answers can hold.

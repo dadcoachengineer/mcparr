@@ -28,6 +28,17 @@ heading to the next, as the notes of that version's GitHub Release.
   reads as a slug); a path with none of those four parts, a key in the host or the query, and a
   link inside a link; the front of a key in a line another program cut.
 
+- **autobrr's push errors show the release's name**
+  ([#443](https://github.com/dadcoachengineer/mcparr/issues/443)). The error of a failed push
+  repeats the release's name, and the first part of a name with no file extension read
+  `[REDACTED-HOST]` (`The.General.1926.2160p.AMZN.WEB-DL.DDP2.0.H.265-TESTGRP` read
+  `[REDACTED-HOST].WEB-DL.DDP2.0.H.265-TESTGRP`). The name that the same answer shows in its `name`
+  field is now readable in its errors, wherever it stands as written, in both error forms of the
+  issue. A host name, a key or one of your own values beside it or in it stays hidden. A name of
+  words and dots that ends in letters alone (`Some.Show.WEB`) still reads as a host name. Over
+  HTTP, the host of a link in these errors reads `[REDACTED-HOST-1]` with a number, as the PRD says,
+  and a host elsewhere in them reads `[REDACTED-HOST]`.
+
 ## 0.5.0
 
 You decide what your assistant may see. Until now MCParr hid every address, email address and user

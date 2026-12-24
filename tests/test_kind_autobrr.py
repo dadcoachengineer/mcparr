@@ -1230,9 +1230,11 @@ async def test_errors_are_read_off_the_event_loop(
     seen: list[int] = []
     real = ab._errors
 
-    def errors(field: str, value: object, declared: Declared | None = None) -> list[str]:
+    def errors(
+        field: str, value: object, declared: Declared | None = None, release: object = None
+    ) -> list[str]:
         seen.append(threading.get_ident())
-        return real(field, value, declared)
+        return real(field, value, declared, release)
 
     monkeypatch.setattr(ab, "_errors", errors)
     await call(AUTOBRR, name, responses)

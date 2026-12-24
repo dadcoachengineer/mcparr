@@ -68,6 +68,7 @@ from mcparr.safety.masker import _MARKER, Category, Declared, Span, _lay
 from mcparr.safety.redact import (
     REDACTED,
     REDACTED_EMAIL,
+    REDACTED_HOST,
     REDACTED_IP,
     HeldSecrets,
     current_held,
@@ -649,6 +650,25 @@ def _own_marker_run(
     return None
 
 
+# What may stand right before and after the host of a link a kind hid as a host name (autobrr
+# writes ``[REDACTED-HOST]`` for what looks like one): the scheme and its two slashes, and the end
+# of the host.
+_LINK_START: Final = re.compile(r"(?i)\bhttps?://\Z")
+_LINK_END: Final = frozenset("/:?#)]}>\"',;")
+
+
+def _link_host(line: str, start: int, end: int) -> str | None:
+    """The key of the host of a link, where ``line[start:end]``, which a kind marked as a host
+    name, is exactly that: right after ``http://`` or ``https://`` and before the end of the
+    authority, with no user information. A run elsewhere (a file name, a part of a release's
+    name, a host in a sentence) is not known to be one host, and keeps its plain marker."""
+    if _LINK_START.search(line, max(0, start - 8), start) is None:
+        return None
+    if end < len(line) and line[end] not in _LINK_END and not line[end].isspace():
+        return None
+    return normalize_host(line[start:end])
+
+
 def mark_runs(
     value: str, masked: str, declared: Declared | None, service: str, *, lines: bool = False
 ) -> str:
@@ -695,13 +715,20 @@ def mark_runs_within(
     spans: _Spans | None = None
     known: Mapping[str, frozenset[tuple[str, str]]] | None = None
     sure_runs = set(sure)
+    narrowest = {run[0]: run for run in sure}
     planned: list[tuple[str, str | None]] = []
     room = None if limit is None else limit - end_at
     position = 0
     for run in wide:
         start, end, found = run
         kind_key: tuple[str, str] | None = None
-        if len(found) == 1 and run in sure_runs:
+        if len(found) == 1 and found[0] == REDACTED_HOST:
+            # The narrowest layout is the host itself where text a kind hid after it (a link's
+            # path) leaves the wide one ambiguous, so the run is read from where it surely ends.
+            if (narrow := narrowest.get(start)) is not None and narrow[2] == found:
+                key = _link_host(line, start, narrow[1])
+                kind_key = ("HOST", key) if key is not None else None
+        elif len(found) == 1 and run in sure_runs:
             if found[0] == REDACTED_IP:
                 key = normalize_ip(line[start:end])
                 kind_key = ("IP", key) if key is not None else None

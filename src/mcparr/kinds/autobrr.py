@@ -441,7 +441,7 @@ def _inside(starts: list[int], edges: list[tuple[int, int]], start: int, end: in
     return (at >= 0 and edges[at][1] > start) or (at + 1 < len(edges) and edges[at + 1][0] < end)
 
 
-def _hosts(masked: str) -> str:
+def _hosts(masked: str, names: tuple[str, ...] = ()) -> str:
     """The local part of an address at a value taken out, and what still looks like a host name,
     masked, and then the redactor over it once more, as the error went through ``message()``
     when each value was taken out in turn: a run after ``=``, beside a marker, is a value to it.
@@ -456,23 +456,65 @@ def _hosts(masked: str) -> str:
     marked_text = _LOCAL_PART_ENCODED.sub(_LOCAL_PART_ENCODED_MASK, marked_text)
     marked_text = marked_text.replace(REDACTED, HELD_MARK)
     if HELD_MARK not in marked_text:
-        return redact(_host_names(_HOST, marked_text))
+        return redact(_host_names(_HOST, marked_text, names))
     with marked_passes():
-        return redact(_host_names(_HOST_MARKED, marked_text))
+        return redact(_host_names(_HOST_MARKED, marked_text, names))
 
 
-def _host_names(pattern: re.Pattern[str], text_: str) -> str:
-    """``text_`` with each host name masked, but a release's name as ``release`` gives it.
+def _name_spans(text_: str, names: tuple[str, ...]) -> list[tuple[int, int]]:
+    """Where each of ``names`` stands in ``text_``, as written, one after the other."""
+    spans: list[tuple[int, int]] = []
+    for name in names:
+        at = text_.find(name)
+        while at != -1:
+            spans.append((at, at + len(name)))
+            at = text_.find(name, at + len(name))
+    return sorted(spans)
+
+
+def _in_a_name(spans: list[tuple[int, int]], starts: list[int], start: int, end: int) -> bool:
+    """Whether ``start:end`` lies inside one of the ``spans``, which are sorted by ``starts``."""
+    at = bisect.bisect_right(starts, start) - 1
+    return at >= 0 and spans[at][1] >= end
+
+
+def _known_name(pattern: re.Pattern[str], run: str) -> str | None:
+    """What of ``run``, a dotted run inside the release's own name, shows, or None to read it as
+    any other run: all of it, but where it is a host name from end to end (``bnc.example.net``
+    in a name of words) or starts with ``www.``, which are hidden as they are elsewhere. A run
+    that goes on after what looks like a host (``Some.Movie.2023.1080p.x264-GRP``, where the
+    pass matched ``Some.Movie``) is the name's own."""
+    if pattern.fullmatch(run) is not None:
+        return None
+    shown = release(run)
+    if shown is not None:
+        return shown
+    return REDACTED_HOST if run.lower().startswith("www.") else run
+
+
+def _host_names(pattern: re.Pattern[str], text_: str, names: tuple[str, ...] = ()) -> str:
+    """``text_`` with each host name masked, but a release's name as ``release`` gives it, and
+    the whole of ``names``, each of them the name of the release the text is about, which the same
+    answer shows in its ``name`` field (#443): a dotted run that lies inside one, as it stands in
+    the text with nothing taken out of it, is shown (a host name, a held value or a key beside or
+    inside one has made the run longer or is a marker, so the run is not inside the name).
     Where the setting shows addresses, a name is left as it is unless it is a run with a value taken
     out in it or beside it: that one is part of the value, and stays hidden."""
     shows = bool(current_setting().address)
     pieces: list[str] = []
     done = 0
+    spans = _name_spans(text_, names)
+    starts = [span[0] for span in spans]
     for found in pattern.finditer(text_):
         if found.start() < done:
             continue
         run = _RUN.match(text_, found.start())
-        shown = release(run.group()) if run is not None else None
+        shown: str | None = None
+        if run is not None:
+            if spans and _in_a_name(spans, starts, run.start(), run.end()):
+                shown = _known_name(pattern, run.group())
+            if shown is None:
+                shown = release(run.group())
         if run is not None and shown is not None:
             pieces += (text_[done : found.start()], shown)
             done = run.end()
@@ -514,17 +556,21 @@ def _short(pattern: re.Pattern[str] | None, masked: str) -> str:
     return "".join(pieces)
 
 
-def _own_passes(masker: Masker, short: re.Pattern[str] | None, masked: str) -> str:
+def _own_passes(
+    masker: Masker, short: re.Pattern[str] | None, masked: str, names: tuple[str, ...] = ()
+) -> str:
     """The kind's own passes over ``masked``: a value a marker makes a word, a short value as it
     has always been found, then the local part, host names and the redactor once more."""
     masked = _short(short, _beside_markers(masker, masked))
     # The path of a link, where a tracker's passkey stands, never shows (#444).
     masked = hide_link_paths(masked, REDACTED)
     # A host name taken out can leave a short value standing beside its marker: a word again.
-    return _short(short, _hosts(masked))
+    return _short(short, _hosts(masked, names))
 
 
-def _after(declared: Declared | None) -> Callable[[str], Callable[[str], str]]:
+def _after(
+    declared: Declared | None, known: tuple[str, ...] = ()
+) -> Callable[[str], Callable[[str], str]]:
     """For an error read with ``declared`` (or, with none, the call's declared names), the pass
     of the kind's own for each text: it runs on what the masker gave (see
     :func:`mcparr.kinds.common.text`) and is given the text as it was read.
@@ -550,11 +596,11 @@ def _after(declared: Declared | None) -> Callable[[str], Callable[[str], str]]:
                 at = len(body)
                 if at > READ_AGAIN:
                     at = body.rfind(" ", READ_AGAIN // 2, READ_AGAIN) + 1 or READ_AGAIN
-                return _own_passes(masker, short, body[:at]) + masked[at:]
-            answer = _own_passes(masker, short, masked)
+                return _own_passes(masker, short, body[:at], known) + masked[at:]
+            answer = _own_passes(masker, short, masked, known)
             if "[REDACTED" in line:
                 return answer
-            plain = _own_passes(masker, short, marked(line, masker.spans(line), REDACTED))
+            plain = _own_passes(masker, short, marked(line, masker.spans(line), REDACTED), known)
             written = _as_much_as_redact(line, answer, (plain,))
             return REDACTED if written is None else written
 
@@ -608,9 +654,17 @@ def _ascii_alnum(char: str) -> bool:
     return char.isascii() and char.isalnum()
 
 
-def _errors(field: str, value: object, declared: Declared | None = None) -> list[str]:
+def _errors(
+    field: str, value: object, declared: Declared | None = None, release_name: object = None
+) -> list[str]:
     texts = (v for v in (value if isinstance(value, list) else []) if isinstance(v, str))
     names = declared if declared is not None else declared_names()
+    # The name of the release the lines are about, as the text sees it (see ``_host_names``).
+    own_name = (
+        (strip_invisible(one_line(release_name)),)
+        if isinstance(release_name, str) and release_name.strip()
+        else ()
+    )
 
     def read(line: str) -> str | None:
         own = _straddling(names, line)
@@ -620,7 +674,7 @@ def _errors(field: str, value: object, declared: Declared | None = None) -> list
             line,
             max_length=MESSAGE_LENGTH,
             declared=own if declared is not None else None,
-            then=_after(own)(line),
+            then=_after(own, own_name)(line),
         )
 
     # Only as many as are returned are read, so a user name is noted only from those (#300).
@@ -961,13 +1015,13 @@ class Releases(Paged):
         return "\n".join(lines)
 
 
-def _push(item: Mapping[str, Any]) -> Push:
+def _push(item: Mapping[str, Any], release_name: object = None) -> Push:
     return Push(
         action=text(KIND, "action.name", item.get("action")),
         type=word(item.get("type")),
         client=text(KIND, "client.name", item.get("client")),
         status=word(item.get("status")),
-        rejections=_errors("push.rejection", item.get("rejections")),
+        rejections=_errors("push.rejection", item.get("rejections"), None, release_name),
         time=_time(item.get("timestamp")),
     )
 
@@ -1015,11 +1069,13 @@ def _releases(items: list[dict[str, Any]]) -> list[Release]:
                 ),
                 filter=text(KIND, "filter.name", item.get("filter")),
                 filter_status=word(item.get("filter_status")),
-                rejections=_errors("release.rejection", item.get("rejections")),
+                rejections=_errors(
+                    "release.rejection", item.get("rejections"), None, item.get("name")
+                ),
                 protocol=word(item.get("protocol")),
                 size=whole(item.get("size")),
                 pushes=[
-                    _push(p)
+                    _push(p, item.get("name"))
                     for p in (pushes if isinstance(pushes, list) else [])
                     if isinstance(p, dict)
                 ],
