@@ -170,6 +170,9 @@ def plex(world: World, request: httpx.Request) -> httpx.Response:
 
     def recent() -> httpx.Response:
         metas = [_plex_meta(world, r) for r in rows]
+        if path.startswith("/library/sections/"):  # one library: 1 is the films, 2 the shows
+            kind = {"1": "movie", "2": "episode"}.get(path.split("/")[3])
+            metas = [m for m in metas if m["type"] == kind]
         return ok(_container(totalSize=len(metas), Metadata=metas[start : start + size]))
 
     def sessions() -> httpx.Response:
@@ -201,6 +204,8 @@ def plex(world: World, request: httpx.Request) -> httpx.Response:
 
     if path.startswith("/library/sections/") and path.endswith("/collections"):
         return ok(_container(size=0, Metadata=[]))  # the world has no collection
+    if path.startswith("/library/sections/") and path.endswith("/recentlyAdded"):
+        return recent()
     if section:
         return titled()
     return route(
@@ -717,6 +722,13 @@ def tracearr(world: World, request: httpx.Request) -> httpx.Response:
         who = params.get("user_id")
         if who:
             rows = [r for r in rows if r["user"]["id"] == who]
+        for argument, key in (
+            ("media_type", "media_type"),
+            ("rating_key", "rating_key"),
+            ("server_id", "server_id"),
+        ):
+            if params.get(argument) is not None:
+                rows = [r for r in rows if str(r[key]) == params[argument]]
         size = int(params.get("pageSize", "25"))
         start = int((params.get("cursor") or "c0")[1:])
         nxt = f"c{start + size}" if start + size < len(rows) else None

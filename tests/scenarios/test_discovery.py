@@ -20,9 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from scenarios.discover import NOT_CALLED, SNAPSHOTS, survey, uncalled
-
-HOW = "PYTHONPATH=tests uv run python -m scenarios.discover --write"
+from scenarios.discover import NOT_CALLED, SNAPSHOTS, describe, survey, uncalled
 
 
 @pytest.fixture(scope="module")
@@ -37,28 +35,36 @@ def _change(name: str, now: list[str]) -> str:
 
 def test_the_shared_fields_are_the_kept_ones(surveyed: tuple[list[str], list[str]]) -> None:
     change = _change("shared_fields.txt", surveyed[0])
-    assert not change, f"a join appeared or went away. Read it, then run {HOW}\n{change}"
+    assert not change, f"\nThe shared fields changed.\n{describe('shared_fields.txt', surveyed[0])}"
 
 
 def test_the_fields_nobody_fills_are_the_kept_ones(surveyed: tuple[list[str], list[str]]) -> None:
     change = _change("never_filled.txt", surveyed[1])
-    assert not change, f"a field is now filled or no longer sent. Then run {HOW}\n{change}"
+    assert not change, (
+        f"\nThe fields nobody fills changed.\n{describe('never_filled.txt', surveyed[1])}"
+    )
 
 
 def test_the_survey_sees_the_library_keys_of_a_play(surveyed: tuple[list[str], list[str]]) -> None:
     """The measurement finds the key of #501 by itself: Plex, Jellyfin, Tracearr and Seerr."""
     group = next(line for line in surveyed[0] if "tracearr_history.rating_key" in line)
     for field in ("plex_item.rating_key", "seerr_requests.rating_key", "jellyfin_item.item_id"):
-        assert field in group
-    assert Path(SNAPSHOTS / "shared_fields.txt").is_file()
+        assert field in group, "the survey does not see this field hold the same key as the others"
+    assert Path(SNAPSHOTS / "shared_fields.txt").is_file(), (
+        "the kept list of shared fields is missing"
+    )
 
 
 def test_emby_gives_its_year_like_the_others(surveyed: tuple[list[str], list[str]]) -> None:
     """#499: Emby sends no year unless asked, and the made-up Emby does the same. The year of an
     Emby item is in the group of years, so MCParr asked for it."""
     years = next(line for line in surveyed[0] if "plex_item.year" in line)
-    assert "emby_item.year" in years
-    assert "emby_recent.year" in years
+    assert "emby_item.year" in years, (
+        "Emby's year is not shared with the other servers: MCParr did not ask Emby for it"
+    )
+    assert "emby_recent.year" in years, (
+        "Emby's recent list has no year: MCParr did not ask Emby for it"
+    )
 
 
 def test_no_tool_is_left_out_without_a_reason() -> None:
@@ -66,4 +72,4 @@ def test_no_tool_is_left_out_without_a_reason() -> None:
     (its required arguments from earlier answers), unless NOT_CALLED says why it cannot."""
     left_out, offered = uncalled()
     assert left_out == sorted(NOT_CALLED), "a tool is not asked, or is asked and needs no reason"
-    assert set(NOT_CALLED) <= set(offered)
+    assert set(NOT_CALLED) <= set(offered), "NOT_CALLED names a tool the service does not offer"

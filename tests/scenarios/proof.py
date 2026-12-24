@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
-ID_KEY = re.compile(r"(^|_)(ids?|hash|key|guid)$")
+ID_KEY = re.compile(r"(^|_)(ids?|hash|key|guid|download)$")
 NAME_KEYS = frozenset(
     {
         "title",

@@ -47,7 +47,7 @@ async def test_the_path_costs_no_more_calls_than_the_question_allows(
     question: Question, tmp_path: Path
 ) -> None:
     answers = await asked(tmp_path, question)
-    assert len(answers) == len(question.path)
+    assert len(answers) == len(question.path), "a step of the path did not make its call"
     assert len(answers) <= question.max_calls, f"{question.id}: {len(answers)} calls"
 
 
@@ -84,10 +84,10 @@ def test_a_gap_says_in_a_sentence_what_is_missing() -> None:
         assert 6 <= len(question.gap.split()) <= 40, question.id
 
 
-def test_the_catalogue_has_the_ten_first_questions_and_each_id_once() -> None:
-    assert len(BY_ID) == len(QUESTIONS)
-    assert len(ANSWERABLE) >= 10
-    assert len({q.id for q in QUESTIONS}) == len(QUESTIONS)
+def test_the_catalog_has_the_ten_first_questions_and_each_id_once() -> None:
+    assert len(BY_ID) == len(QUESTIONS), "two questions have the same id"
+    assert len(ANSWERABLE) >= 10, "fewer than ten questions can be answered"
+    assert len({q.id for q in QUESTIONS}) == len(QUESTIONS), "two questions have the same id"
 
 
 def test_a_path_names_only_tools_the_registry_has() -> None:

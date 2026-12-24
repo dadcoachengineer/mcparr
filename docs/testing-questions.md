@@ -16,9 +16,19 @@ What is in it:
   mock transport that tells the apps apart by host. `NOT_IN_THE_WORLD` lists the kinds that are not
   in the world yet, each with a reason. A test fails for a kind that is in neither place.
 - `links.py` and `test_links.py`: the table below, proved on the world in both directions.
-- `questions.py` and `test_questions.py`: the catalogue of real questions.
+- `questions.py` and `test_questions.py`: the catalog of real questions.
 - `test_stress.py`: every tool the service offers, at the limits of its own schema, in pages, at
-  once, and against apps that misbehave. No tool is listed by hand.
+  once, and against apps that misbehave. No tool is listed by hand. A tool of an app that fails
+  (500, 401, 404, a refusal, a timeout, HTML, half a body) must refuse by name.
+- `filters.py` and `test_filters.py`: the rule for every argument that filters. The filtered answer
+  is a true part of the whole answer and holds only entries that fit. An argument the rule cannot
+  judge is in `UNJUDGED` with the reason, and a test fails for an argument in neither table.
+- `test_states.py`: each torrent client shows each state the world gives it, in its own words.
+- `test_ids.py`: an id from one answer is taken back by another tool in every form (text, number,
+  case), or refused with the argument named.
+- `test_clock.py`: one frozen clock for the whole world (`harness.world_clock`). The survey gives
+  the same answers a year later and in another time zone. A new kind that reads the real clock
+  fails there.
 - `scripts/ask_questions.py`: ask the same questions by hand, with any MCP client.
 
 Run it with `uv run pytest tests/scenarios`.
@@ -52,16 +62,16 @@ an id. The table is written by `links.py`, and a test fails if this copy is not 
 | search to grab | `prowlarr_history: release` | `radarr_history: release` | **name** | release name | return the download id (the torrent hash) in both histories: each app holds it |
 | search to grab | `autobrr_releases: name` | `sonarr_history: release` | **name** | release name | autobrr's release has the torrent id of its tracker; Sonarr's history holds the same: return both |
 | search to grab | `autobrr_releases: name` | `prowlarr_history: release` | **name** | release name | return the indexer's torrent id in both |
-| grab to download | `sonarr_queue: release` | `qbittorrent_torrents: name` | **name** | release name against the torrent's name; MCParr returns no torrent hash | return the download id of the queue item and the torrent's hash (a hash is not a secret) |
-| grab to download | `radarr_queue: release` | `qbittorrent_torrents: name` | **name** | release name against the torrent's name; MCParr returns no torrent hash | return the download id of the queue item and the torrent's hash |
-| grab to download | `sonarr_queue: release` | `transmission_torrents: name` | **name** | release name | return the download id and the torrent's hash |
-| grab to download | `sonarr_queue: release` | `deluge_torrents: name` | **name** | release name | return the download id and the torrent's hash |
-| grab to download | `radarr_queue: release` | `transmission_torrents: name` | **name** | release name | return the download id and the torrent's hash |
-| grab to download | `sonarr_history: release` | `qbittorrent_torrents: name` | **name** | release name | return the history event's download id and the torrent's hash |
-| grab to download | `sonarr_queue: release` | `sabnzbd_queue: name` | **name** | release name against the job's name; Sonarr's queue returns no download id | return the queue item's download id: it is SABnzbd's job id, which sabnzbd_queue returns |
-| grab to download | `sonarr_queue: release` | `nzbget_queue: name` | **name** | release name against the job's name; Sonarr's queue returns no download id | return the job's drone parameter, which holds the arr's download id, in nzbget_queue |
-| grab to download | `radarr_queue: release` | `nzbget_queue: name` | **name** | release name against the job's name; Radarr's queue returns no download id | return the job's drone parameter, which holds the arr's download id, in nzbget_queue |
-| grab to download | `lidarr_queue: release` | `sabnzbd_queue: name` | **name** | release name against the job's name; Lidarr's queue returns no download id | return the queue item's download id: it is SABnzbd's job id, which sabnzbd_queue returns |
+| grab to download | `sonarr_queue: release` | `qbittorrent_torrents: name` | **id** | download: the same code in the arr's queue and in the client's answer | none needed |
+| grab to download | `radarr_queue: release` | `qbittorrent_torrents: name` | **id** | download: the same code in the arr's queue and in the client's answer | none needed |
+| grab to download | `sonarr_queue: release` | `transmission_torrents: name` | **id** | download: the same code in the arr's queue and in the client's answer | none needed |
+| grab to download | `sonarr_queue: release` | `deluge_torrents: name` | **id** | download: the same code in the arr's queue and in the client's answer | none needed |
+| grab to download | `radarr_queue: release` | `transmission_torrents: name` | **id** | download: the same code in the arr's queue and in the client's answer | none needed |
+| grab to download | `sonarr_history: release` | `qbittorrent_torrents: name` | **id** | download: the same code in the arr's queue and in the client's answer | none needed |
+| grab to download | `sonarr_queue: release` | `sabnzbd_queue: name` | **id** | download: the same code in the arr's queue and in the client's answer | none needed |
+| grab to download | `sonarr_queue: release` | `nzbget_queue: name` | **id** | download: the same code in the arr's queue and in the client's answer | none needed |
+| grab to download | `radarr_queue: release` | `nzbget_queue: name` | **id** | download: the same code in the arr's queue and in the client's answer | none needed |
+| grab to download | `lidarr_queue: release` | `sabnzbd_queue: name` | **id** | download: the same code in the arr's queue and in the client's answer | none needed |
 | import to transcode | `radarr_item (hd): tmdb_id, imdb_id, title` | `tdarr_file (file_name): file` | **name** | radarr_item's file_name is tdarr_file's file_name; it finds the file also when a transcode changed the ending | none that makes an id: two folders can hold a file of one name, and tdarr_file then lists the matches and picks none |
 | import to transcode | `sonarr_item: tvdb_id, imdb_id, title, file_name` | `tdarr_file (file_name): file` | **name** | sonarr_item's file_name of an episode (asked with episodes) is tdarr_file's file_name | none that makes an id: two folders can hold a file of one name, and tdarr_file then lists the matches and picks none |
 | import to library | `radarr_item (hd): tmdb_id, imdb_id, title` | `plex_item: external_ids, title, show` | **id** | tmdb and imdb ids | none needed |
@@ -83,6 +93,7 @@ an id. The table is written by `links.py`, and a test fails if this copy is not 
 | monitor to MCParr instance | `kuma_status: name` | `stack_health: instance, kind` | **name**: plex, qbittorrent, sonarr; **none**: radarr-hd, radarr-uhd | the monitor's name against the instance's kind or name | no addition: a monitor's name is free text |
 | proxy host to app | `npm_proxy_hosts: domain_names` | `stack_health: instance, kind` | **name**: seerr; **none**: plex | the host name, only when it holds the instance's name (8 characters or more) | no addition: MCParr holds no address of an app, and the host's forward address is masked |
 
+<!-- links:end -->
 <!-- links:end -->
 
 When a tool improves a join, the test fails until the table says so. That is the point: a better
@@ -114,6 +125,9 @@ When one of these lists changes, do it in this order:
 2. Decide whether it belongs in the table of links. A join gets a `Link` in `links.py`, and the
    table above is rewritten from it. A field no made-up app sends gets that app fixed.
 3. Only then write the new list with `PYTHONPATH=tests uv run python -m scenarios.discover --write`.
+
+`--write` prints the difference it writes. The failing test says the same in order: the new
+fields, the made-up app (and its file) that should send them, the table of links, then `--write`.
 
 Do not do step 3 without step 1 and 2. Writing the list first hides the change that the test
 exists to show.

@@ -35,7 +35,7 @@ GRADES: Final = ("right", "slow", "gap", "misled", "wrong")
 
 
 def _scenarios() -> Any:
-    """The question catalogue, imported late so ``--help`` works without the test folder."""
+    """The question catalog, imported late so ``--help`` works without the test folder."""
     sys.path.insert(0, str(ROOT / "tests"))
     import scenarios.questions as questions
 
@@ -107,7 +107,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0] if __doc__ else None)
     parser.add_argument("--serve", metavar="QUESTION", help="serve a question's world over stdio")
     parser.add_argument("--record", metavar="FILE", help="write a record to grade by hand")
-    parser.add_argument("--url", help="the test installation asked, written into the record only")
+    parser.add_argument(
+        "--url",
+        help="the address of the installation you ask by hand: written into the record as "
+        "asked_at, never called by this script",
+    )
     parser.add_argument("--summary", metavar="FILE", help="count the grades in a record")
     args = parser.parse_args(argv)
     if args.serve:

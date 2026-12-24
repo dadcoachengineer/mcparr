@@ -49,19 +49,19 @@ async def test_each_link_is_what_the_table_says(link: Link, tmp_path: Path) -> N
 
 def test_the_table_has_each_link_once_and_says_how_to_improve_a_weak_one() -> None:
     keys = [link.key for link in LINKS]
-    assert len(keys) == len(set(keys))
+    assert len(keys) == len(set(keys)), "two links have the same key"
     for link in LINKS:
         weak = link.join != "id" and link.join != "?"
         if weak:
             assert link.smallest, f"{link.key}: say the smallest addition that would make an id"
         else:
-            assert not link.smallest
+            assert not link.smallest, "a link that is already an id says what would improve it"
 
 
 def test_the_document_shows_the_table_as_links_py_writes_it() -> None:
     text = DOC.read_text(encoding="utf-8")
-    assert BEGIN in text
-    assert END in text
+    assert BEGIN in text, "the document has no start marker for the table of links"
+    assert END in text, "the document has no end marker for the table of links"
     shown = text[text.index(BEGIN) : text.index(END) + len(END)]
     assert shown == render(), (
         "run PYTHONPATH=tests uv run python -m scenarios.links and paste it in the doc"

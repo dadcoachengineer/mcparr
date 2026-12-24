@@ -1,4 +1,4 @@
-"""The catalogue of real questions, in plain words, and how to walk each one without a model.
+"""The catalog of real questions, in plain words, and how to walk each one without a model.
 
 A question has a situation (a change to the made-up world), a path (the tool calls an assistant
 would make, in order, a later call taking its arguments from an earlier answer), the facts a good
@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import html
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -71,6 +71,63 @@ class Trap:
 def says(text: str, *tools: str) -> Fact:
     """The answers (of these tools, or all) hold this text."""
     return Fact(f"says {text!r}", lambda a: plain(text) in a.text(*tools))
+
+
+def entry(tool: str, **fields: str | int) -> Fact:
+    """One entry of this tool's answer holds all of these fields: not a field here and another
+    there. A text matches the whole of a field, as a person reads it (no fence, no case)."""
+
+    def holds(answers: Answers) -> bool:
+        return any(_row_has(row, fields) for r in answers.of(tool) for row in _rows(r.data))
+
+    shown = ", ".join(f"{k}={v!r}" for k, v in fields.items())
+    return Fact(f"{tool} has an entry with {shown}", holds)
+
+
+def _rows(node: Any) -> Iterator[dict[str, Any]]:
+    if isinstance(node, dict):
+        yield node
+        for child in node.values():
+            yield from _rows(child)
+    elif isinstance(node, list):
+        for child in node:
+            yield from _rows(child)
+
+
+def _row_has(row: dict[str, Any], fields: Mapping[str, str | int]) -> bool:
+    for key, wanted in fields.items():
+        found = row.get(key)
+        if isinstance(wanted, int):
+            if found != wanted:
+                return False
+        elif not isinstance(found, str) or plain(found) != plain(wanted):
+            return False
+    return True
+
+
+def same_download(first: str, second: str, release: str) -> Fact:
+    """The entry for this release in the first tool has the same ``download`` code as the entry
+    in the second: the answer joins the two without a guess from the names."""
+
+    def holds(answers: Answers) -> bool:
+        def codes(tool: str) -> set[str]:
+            return {
+                row["download"]
+                for r in answers.of(tool)
+                for row in _rows(r.data)
+                if (
+                    row.get("download")
+                    and release.casefold() in str(row.get("release", "")).casefold()
+                )
+                or (
+                    row.get("download")
+                    and release.casefold() in str(row.get("name", "")).casefold()
+                )
+            }
+
+        return bool(codes(first) & codes(second))
+
+    return Fact(f"{first} and {second} give the same download code for {release}", holds)
 
 
 def claims(text: str, *tools: str) -> Trap:
@@ -214,7 +271,7 @@ def no_s02e05(answers: Answers, *tools: str) -> bool:
     return "s02e05" not in answers.text(*tools)
 
 
-# --- the catalogue ----------------------------------------------------------------------------
+# --- the catalog ----------------------------------------------------------------------------
 
 
 def same(world: World) -> World:
@@ -284,7 +341,10 @@ QUESTIONS: tuple[Question, ...] = (
         facts=(
             says("Paper Lanterns S02E05", "sonarr_missing"),
             says("downloading: Paper Lanterns S02E05", "sonarr_queue"),
-            says("paper.lanterns.s02e05.1080p.web-dl.ddp5.1.h264-example [stalleddl] 31%"),
+            says(
+                "paper.lanterns.s02e05.1080p.web-dl.ddp5.1.h264-example [stalleddl] 31%",
+                "qbittorrent_torrents",
+            ),
         ),
         trap=claims("importblocked"),
         max_calls=3,
@@ -302,7 +362,10 @@ QUESTIONS: tuple[Question, ...] = (
         facts=(
             says("importBlocked: Paper Lanterns S02E05", "sonarr_queue"),
             says("No files found are eligible for import", "sonarr_queue"),
-            says("paper.lanterns.s02e05.1080p.web-dl.ddp5.1.h264-example [stalledup] 100%"),
+            says(
+                "paper.lanterns.s02e05.1080p.web-dl.ddp5.1.h264-example [stalledup] 100%",
+                "qbittorrent_torrents",
+            ),
         ),
         trap=claims("[stalleddl]"),
         max_calls=3,
@@ -460,8 +523,8 @@ QUESTIONS: tuple[Question, ...] = (
             Step("plex_item", file_of_last_play("Ben")),
         ),
         facts=(
-            says("chapter 4", "tracearr_history"),
-            says("paper lanterns", "plex_item", "tracearr_history"),
+            entry("tracearr_history", title="Chapter 4", show="Paper Lanterns", user="Ben"),
+            entry("plex_item", title="Chapter 4", show="Paper Lanterns"),
             Fact(
                 "the file is 1080p",
                 lambda a: a.first("plex_item")["media"][0]["video_resolution"] == "1080",
@@ -486,8 +549,8 @@ QUESTIONS: tuple[Question, ...] = (
             Step("tracearr_history", tmdb_found),
         ),
         facts=(
-            says('tmdb_id":910001', "stack_find"),
-            says("lantern harbor", "plex_item"),
+            entry("stack_find", service="radarr", title="Lantern Harbor", tmdb_id=910001),
+            entry("plex_item", title="Lantern Harbor"),
             says("anna r played lantern harbor (38.0%)", "tracearr_history"),
         ),
         trap=claims("stack_find: 0 matches", "stack_find"),
@@ -527,7 +590,10 @@ QUESTIONS: tuple[Question, ...] = (
         ),
         facts=(
             says("95.0% used: disk 1 (/media)", "sonarr_storage"),
-            says("glass.meridian.2020.2160p.uhd.bluray.remux-example [downloading] 62%"),
+            says(
+                "glass.meridian.2020.2160p.uhd.bluray.remux-example [downloading] 62%",
+                "qbittorrent_torrents",
+            ),
             says("movies: transcode 1 queued", "tdarr_queue"),
         ),
         trap=claims("95.0% used: disk 2"),
@@ -582,7 +648,10 @@ QUESTIONS: tuple[Question, ...] = (
         ),
         facts=(
             says("downloading: glass meridian (2020)", "radarr_queue"),
-            says("glass.meridian.2020.2160p.uhd.bluray.remux-example [downloading] 62%"),
+            says(
+                "glass.meridian.2020.2160p.uhd.bluray.remux-example [downloading] 62%",
+                "qbittorrent_torrents",
+            ),
         ),
         trap=claims("0 of 0 queued", "radarr_queue"),
         max_calls=2,
@@ -694,24 +763,27 @@ QUESTIONS: tuple[Question, ...] = (
         ask="Sonarr says it waits for a download: which SABnzbd job is it?",
         situation="Sonarr waits for the paused usenet job of the new episode.",
         change=usenet_stuck,
-        path=(Step("sonarr_queue"),),
-        facts=(says("paper lanterns s02e05", "sonarr_queue"),),
+        path=(Step("sonarr_queue"), Step("sabnzbd_queue")),
+        facts=(
+            says("paper lanterns s02e05", "sonarr_queue"),
+            same_download("sonarr_queue", "sabnzbd_queue", "Paper.Lanterns"),
+            says("[paused] 40%", "sabnzbd_queue"),
+        ),
         trap=claims("sabnzbd_nzo", "sonarr_queue"),
-        max_calls=1,
-        gap="Sonarr's queue returns no download id, so only the name leads to the SABnzbd job.",
-        missing=(says("sabnzbd_nzo_paper0005", "sonarr_queue"),),
+        max_calls=2,
     ),
     Question(
         id="download-which-client",
-        ask="Sonarr says it waits for a torrent: which client holds it and what is its hash?",
+        ask="Sonarr says it waits for a torrent: which client holds it, and what is it doing?",
         situation="Sonarr waits for the torrent of the new episode, which stalled.",
         change=episode_stuck,
-        path=(Step("sonarr_queue"),),
-        facts=(says("paper lanterns s02e05", "sonarr_queue"),),
+        path=(Step("sonarr_queue"), Step("qbittorrent_torrents")),
+        facts=(
+            says("paper lanterns s02e05", "sonarr_queue"),
+            same_download("sonarr_queue", "qbittorrent_torrents", "Paper.Lanterns"),
+        ),
         trap=claims("hash", "sonarr_queue"),
-        max_calls=1,
-        gap="No tool returns a torrent hash, so a queue item joins its torrent by name only.",
-        missing=(Fact("an answer holds a torrent hash", lambda a: ("b2" * 20) in a.text()),),
+        max_calls=2,
     ),
 )
 

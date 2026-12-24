@@ -86,6 +86,14 @@ def _paged(request: httpx.Request, records: list[Any]) -> httpx.Response:
     )
 
 
+def _estimate(item: QueueItem, download: Any) -> dict[str, Any]:
+    """Only a download that is moving has a time left: the arrs send none for the others."""
+    if item.state != "downloading" or download is None:
+        return {}
+    hours_left = max(download.size_gb * (1 - download.progress), 0.1)
+    return {"estimatedCompletionTime": iso(NOW + timedelta(hours=hours_left))}
+
+
 def _queue_record(world: World, item: QueueItem, shape: dict[str, Any]) -> dict[str, Any]:
     download = _download_for(world, item.release)
     size = int((download.size_gb if download else 1.0) * GB)
@@ -103,6 +111,7 @@ def _queue_record(world: World, item: QueueItem, shape: dict[str, Any]) -> dict[
         "downloadClient": item.client,
         "indexer": "Example Indexer",
         "downloadId": item.download_hash.upper(),
+        **_estimate(item, download),
         "statusMessages": [{"title": item.release, "messages": [item.message]}]
         if item.message
         else [],
@@ -645,6 +654,18 @@ def seerr(world: World, request: httpx.Request) -> httpx.Response:
         kind = request.url.params.get("mediaType")
         if kind in ("movie", "tv"):
             rows = [r for r in rows if r["type"] == kind]
+        wanted = request.url.params.get("filter")
+        here = _MEDIA_STATUS["available"]
+        if wanted == "pending":
+            rows = [r for r in rows if r["status"] == _REQUEST_STATUS["pending"]]
+        elif wanted in ("approved", "processing"):
+            rows = [
+                r
+                for r in rows
+                if r["status"] == _REQUEST_STATUS["approved"] and r["media"]["status"] != here
+            ]
+        elif wanted == "available":
+            rows = [r for r in rows if r["media"]["status"] == here]
         skip = int(request.url.params.get("skip", "0"))
         take = int(request.url.params.get("take", "10"))
         return ok(

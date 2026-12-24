@@ -139,7 +139,7 @@ ALL_APPS: dict[str, App] = {
 # A kind that is not in the world yet, and why. Adding one: write its app in an ``apps_*.py`` file,
 # add it above, move it off this list, and add the links and questions it makes possible.
 NOT_IN_THE_WORLD: dict[str, str] = {
-    "bazarr": "subtitles only: no question or link in the catalogue needs them yet",
+    "bazarr": "subtitles only: no question or link in the catalog needs them yet",
     "flaresolverr": "a health check of a proxy: it names no title, person or download",
     "mousehole": "a health check and metrics of a helper: it names no title, person or download",
     "kometa": "reads a log file of a collections job: the world has one nightly job, qbit_manage",

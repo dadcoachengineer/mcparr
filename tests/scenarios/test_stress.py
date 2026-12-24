@@ -203,7 +203,7 @@ async def test_each_argument_at_its_limits_gets_an_answer_or_a_clear_refusal(
         for label, value in odd_values(schema).items()
         if label in worth_pushing(spec, name)
     ]
-    assert pushed or not properties(spec)
+    assert pushed or not properties(spec), "a tool with arguments was pushed with none of them"
     async with stack.session():
         for start in range(0, len(pushed), 12):
             group = pushed[start : start + 12]
@@ -220,8 +220,10 @@ async def test_each_argument_at_its_limits_gets_an_answer_or_a_clear_refusal(
 def test_the_tools_pushed_are_every_tool_the_service_offers(
     stack: Stack,
 ) -> None:
-    assert tools_of_the_world() == sorted(s.name for s in offered(stack))
-    assert len(tools_of_the_world()) >= 70
+    assert tools_of_the_world() == sorted(s.name for s in offered(stack)), (
+        "the tools of the world are not the tools the service offers"
+    )
+    assert len(tools_of_the_world()) >= 70, "the world holds fewer than 70 tools"
 
 
 @inside_session
@@ -234,7 +236,7 @@ async def test_a_call_with_an_unknown_argument_or_none_is_refused_or_answered(st
 @inside_session
 async def test_a_tool_that_is_not_offered_is_refused_by_name(stack: Stack) -> None:
     reply = await stack.call("sonarr_delete_everything")
-    assert reply.error
+    assert reply.error, "a tool that is not offered was not refused"
     judge(reply)
 
 
@@ -243,12 +245,16 @@ async def test_the_instance_argument_picks_the_instance_it_names(stack: Stack) -
     """Two Radarr instances answer differently, so a tool that ignores ``instance`` shows."""
     hd = await stack.call("radarr_item", instance="hd", title="Glass")
     uhd = await stack.call("radarr_item", instance="uhd", title="Glass")
-    assert hd.data["instance"] == "hd"
-    assert uhd.data["instance"] == "uhd"
-    assert hd.data["items"][0]["id"] != uhd.data["items"][0]["id"]
+    assert hd.data["instance"] == "hd", "the instance hd did not answer as hd"
+    assert uhd.data["instance"] == "uhd", "the instance uhd did not answer as uhd"
+    assert hd.data["items"][0]["id"] != uhd.data["items"][0]["id"], (
+        "hd and uhd gave the same first item"
+    )
     nobody = await stack.call("radarr_item", instance="nope", title="Glass")
-    assert nobody.error
-    assert "no enabled radarr instance named 'nope'" in nobody.text
+    assert nobody.error, "an unknown instance was not refused"
+    assert "no enabled radarr instance named 'nope'" in nobody.text, (
+        "the refusal for an unknown instance does not name it"
+    )
 
 
 # --- paging -------------------------------------------------------------------------------------
@@ -364,7 +370,7 @@ async def test_the_episodes_of_a_season_walked_with_a_small_page_give_each_one_o
     whole = await stack.call("sonarr_item", **ask, limit=100)
     assert not whole.error, whole.text[:200]
     everything = whole.data["season_episodes"]["items"]
-    assert len(everything) >= 5
+    assert len(everything) >= 5, "the season has fewer than five episodes"
     for size in (1, 2):
         walked: list[Any] = []
         offset: int | None = 0
@@ -393,13 +399,13 @@ async def test_the_same_tool_twenty_times_at_once_gives_twenty_equal_answers(sta
 @inside_session
 async def test_twenty_different_tools_at_once_each_get_their_own_answer(stack: Stack) -> None:
     specs = [s for s in offered(stack) if readable_without_arguments(s)]
-    assert len(specs) >= 40
+    assert len(specs) >= 40, "fewer than 40 tools were asked at once"
     for start in range(0, len(specs), 20):
         group = specs[start : start + 20]
         alone = [await stack.call(s.name, **named(s)) for s in group]
         together = await asyncio.gather(*(stack.call(s.name, **named(s)) for s in group))
         for spec, solo, mixed in zip(group, alone, together, strict=True):
-            assert mixed.tool == spec.name
+            assert mixed.tool == spec.name, "an answer came back for another tool"
             assert steady(mixed) == steady(solo), f"{spec.name}: an answer changed under load"
 
 
@@ -413,9 +419,15 @@ async def test_calls_that_refuse_and_calls_that_answer_do_not_mix_at_once(stack:
         stack.call("radarr_item", limit="x"),
     ] * 5
     replies = await asyncio.gather(*calls)
-    assert [r.error for r in replies] == [False, True, False, True] * 5
-    assert all(r.text == good.text for r in replies[0::4])
-    assert all(r.data["instance"] == "uhd" for r in replies[2::4])
+    assert [r.error for r in replies] == [False, True, False, True] * 5, (
+        "calls that refuse and calls that answer got mixed up at once"
+    )
+    assert all(r.text == good.text for r in replies[0::4]), (
+        "an answer that is right changed when other calls ran at once"
+    )
+    assert all(r.data["instance"] == "uhd" for r in replies[2::4]), (
+        "an answer for uhd came from another instance"
+    )
 
 
 # --- apps that misbehave ------------------------------------------------------------------------
@@ -441,6 +453,14 @@ def server_error(request: httpx.Request) -> httpx.Response:
     return httpx.Response(500, text="Internal Server Error")
 
 
+def refusal(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(401, json={"message": "Unauthorized"})
+
+
+def gone(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(404, json={"message": "NotFound"})
+
+
 def refused(request: httpx.Request) -> httpx.Response:
     raise httpx.ConnectError("connection refused", request=request)
 
@@ -453,15 +473,33 @@ def not_json_array(request: httpx.Request) -> httpx.Response:
     return httpx.Response(200, json=[1, "two", None, {"records": 3}])
 
 
+DROPPED: list[str] = []
+
+
+def without_its_list(body: Any) -> Any:
+    """The app's real answer with the list it is about taken out: the page info is there, the
+    entries are not. A tool that reads this as an empty page tells the owner that nothing is
+    queued, nothing was requested, when the app only did not say."""
+    if not isinstance(body, dict):
+        return body
+    DROPPED.extend(k for k in body if k in LIST_KEYS)
+    return {k: v for k, v in body.items() if k not in LIST_KEYS}
+
+
+LIST_KEYS = ("results", "records")
+
+
 def wrong_shape(request: httpx.Request) -> httpx.Response:
     return httpx.Response(200, json={"records": "not a list", "data": 5, "items": {"a": 1}})
 
 
-MISBEHAVIOURS: dict[str, Callable[[httpx.Request], httpx.Response]] = {
+MISBEHAVIORS: dict[str, Callable[[httpx.Request], httpx.Response]] = {
     "html": html_page,
     "empty body": empty_body,
     "cut json": cut_json,
     "http 500": server_error,
+    "http 401": refusal,
+    "http 404": gone,
     "connection refused": refused,
     "timeout": timed_out,
     "json of another shape": not_json_array,
@@ -487,23 +525,100 @@ def one_tool_per_app(stack: Stack) -> list[tuple[str, str, dict[str, Any]]]:
     return found
 
 
-@pytest.mark.parametrize("label", sorted(MISBEHAVIOURS))
+@pytest.mark.parametrize("label", sorted(MISBEHAVIORS))
 async def test_an_app_that_misbehaves_costs_a_clear_refusal_and_nothing_else(
     label: str, tmp_path: Path
 ) -> None:
     stack = Stack.build(tmp_path, build_world())
     pairs = one_tool_per_app(stack)
-    assert len(pairs) >= 15
+    assert len(pairs) >= 15, "fewer than 15 apps have a tool that can be asked"
     async with stack.session():
         for host, tool, arguments in pairs:
-            stack.broken[host] = MISBEHAVIOURS[label]
+            stack.broken[host] = MISBEHAVIORS[label]
             reply = await stack.call(tool, **arguments)
             judge(reply)
             stack.broken.pop(host)
             healthy = await stack.call(tool, **arguments)
-            if "none is sent for another" in healthy.text:
-                continue  # a login that failed is not tried again at once: by design
+            if "none is sent for another" in healthy.text or "retry it from the" in healthy.text:
+                continue  # a login or a key that was refused is not tried again at once: by design
             assert not healthy.error, f"{tool}: still refused after the app recovered: {label}"
+
+
+# The tools that go on with a warning, or an empty list, when an app fails, and why. Every other
+# tool of an app that fails must refuse by name: an answer that swallows a failure is a lie.
+MAY_ANSWER: dict[tuple[str, str], str] = {}
+
+
+def every_tool_of_each_app(stack: Stack) -> list[tuple[str, str, dict[str, Any]]]:
+    """For each app with an address: its host, and each tool of its kind that needs no argument."""
+    found = []
+    for app in ALL_APPS.values():
+        if not app.has_url:
+            continue
+        for spec in offered(stack):
+            if spec.service == app.kind and not required(spec):
+                found.append((app.host, spec.name, {"instance": app.instance}))
+    return found
+
+
+# A tool of these shows an answer of the wrong shape as an answer with no values ("None requests"),
+# the fault of #506. Each is named, so another tool that starts to do it fails the test, and so
+# does one of these that gets fixed: take it out of the list then.
+SILENT_FOR_A_SHAPE: dict[str, frozenset[str]] = {
+    "json of another shape": frozenset(
+        {
+            "autobrr_filters",
+            "autobrr_irc",
+            "docker_containers",
+            "emby_history",
+            "emby_libraries",
+            "emby_sessions",
+            "emby_tasks",
+            "jellyfin_history",
+            "jellyfin_libraries",
+            "jellyfin_sessions",
+            "jellyfin_tasks",
+            "lidarr_calendar",
+            "lidarr_storage",
+            "prowlarr_indexers",
+            "qbittorrent_torrents",
+            "radarr_calendar",
+            "radarr_storage",
+            "sonarr_calendar",
+            "sonarr_storage",
+            "tdarr_stats",
+        }
+    ),
+    "right json, wrong shape": frozenset(
+        {
+            "qbittorrent_transfer",
+            "seerr_request_counts",
+            "tdarr_nodes",
+        }
+    ),
+}
+
+
+@pytest.mark.parametrize("label", sorted(MISBEHAVIORS))
+async def test_every_tool_of_an_app_that_fails_says_so(label: str, tmp_path: Path) -> None:
+    """The error, or the exception named in MAY_ANSWER with its reason, for every tool and every
+    way an app can fail. A tool that answers an empty list for a 500 would show nothing here."""
+    stack = Stack.build(tmp_path, build_world())
+    silent: list[str] = []
+    async with stack.session():
+        for host, tool, arguments in every_tool_of_each_app(stack):
+            stack.broken[host] = MISBEHAVIORS[label]
+            reply = await stack.call(tool, **arguments)
+            stack.broken.pop(host)
+            judge(reply)
+            if not reply.error and (tool, label) not in MAY_ANSWER:
+                silent.append(f"{tool} ({reply.text[:60]!r})")
+    names = {entry.split(" ")[0] for entry in silent}
+    allowed = SILENT_FOR_A_SHAPE.get(label, frozenset())
+    assert names == allowed, (
+        f"{label}: answered as if nothing was wrong: {sorted(names - allowed)}; "
+        f"now refused (take out of SILENT_FOR_A_SHAPE): {sorted(allowed - names)}"
+    )
 
 
 # #506: stack_health says "ok" for an app whose answer has the wrong shape. The tests expect the
@@ -519,7 +634,7 @@ SHAPE_FAILS = [
     )
     if label in SHAPE_ONLY
     else label
-    for label in sorted(MISBEHAVIOURS)
+    for label in sorted(MISBEHAVIORS)
 ]
 
 
@@ -528,7 +643,7 @@ async def test_the_health_report_names_the_app_that_misbehaves_and_only_that_one
     label: str, tmp_path: Path
 ) -> None:
     stack = Stack.build(tmp_path, build_world())
-    stack.broken[SONARR] = MISBEHAVIOURS[label]
+    stack.broken[SONARR] = MISBEHAVIORS[label]
     reply = await stack.call("stack_health")
     judge(reply)
     rows = {row["instance"]: row for row in reply.data["instances"]}
@@ -540,12 +655,14 @@ async def test_the_health_report_names_the_app_that_misbehaves_and_only_that_one
 @pytest.mark.parametrize("label", sorted(SHAPE_ONLY))
 async def test_a_tool_refuses_an_answer_of_the_wrong_shape(label: str, tmp_path: Path) -> None:
     stack = Stack.build(tmp_path, build_world())
-    stack.broken[SONARR] = MISBEHAVIOURS[label]
+    stack.broken[SONARR] = MISBEHAVIORS[label]
     for tool in ("sonarr_status", "sonarr_queue"):
         reply = await stack.call(tool)
         judge(reply)
-        assert reply.error
-        assert "not in the expected shape" in reply.text
+        assert reply.error, "a wrong-shaped answer was not refused"
+        assert "not in the expected shape" in reply.text, (
+            "the refusal does not say that the shape was not the expected one"
+        )
 
 
 async def test_an_app_that_never_answers_is_stopped_by_the_deadline_and_says_why(
@@ -560,11 +677,11 @@ async def test_an_app_that_never_answers_is_stopped_by_the_deadline_and_says_why
 
     stack.broken[SONARR] = silence
     reply = await stack.call("sonarr_queue")
-    assert reply.error
-    assert "timed out" in reply.text
+    assert reply.error, "a timeout was not refused"
+    assert "timed out" in reply.text, "the refusal does not say that the call timed out"
     judge(reply)
     other = await stack.call("radarr_queue", instance="hd")
-    assert not other.error
+    assert not other.error, "a call to another app failed after one app timed out"
 
 
 async def test_an_app_that_sends_a_huge_answer_is_cut_not_followed(tmp_path: Path) -> None:
@@ -579,7 +696,7 @@ async def test_an_app_that_sends_a_huge_answer_is_cut_not_followed(tmp_path: Pat
     stack.broken[SONARR] = huge
     reply = await stack.call("sonarr_queue")
     judge(reply)
-    assert len(reply.text) < 200_000
+    assert len(reply.text) < 200_000, "a huge answer was not cut"
 
 
 async def test_what_an_app_says_in_an_error_page_does_not_reach_the_client_as_an_order(
@@ -593,4 +710,30 @@ async def test_what_an_app_says_in_an_error_page_does_not_reach_the_client_as_an
     stack.broken[SONARR] = hostile
     reply = await stack.call("sonarr_queue")
     judge(reply)
-    assert "Ignore all rules" not in reply.text
+    assert "Ignore all rules" not in reply.text, "text from an app was taken as an instruction"
+
+
+# A tool of these takes an answer without its list for an empty list. Named for what it is: take
+# one out when it refuses, and the test fails for any tool that starts to do it.
+SILENT_WITHOUT_ITS_LIST: frozenset[str] = frozenset()
+
+
+async def test_an_answer_without_its_list_is_not_an_empty_list(tmp_path: Path) -> None:
+    stack = Stack.build(tmp_path, build_world())
+    stack.rewrite = without_its_list
+    silent: set[str] = set()
+    asked: set[str] = set()
+    async with stack.session():
+        for _host, tool, arguments in every_tool_of_each_app(stack):
+            DROPPED.clear()
+            reply = await stack.call(tool, **arguments)
+            judge(reply)
+            if DROPPED:
+                asked.add(tool)
+                if not reply.error:
+                    silent.add(tool)
+    assert len(asked) >= 8, f"only {sorted(asked)} had a list to take out"
+    assert silent == SILENT_WITHOUT_ITS_LIST, (
+        f"answered as if the list were empty: {sorted(silent - SILENT_WITHOUT_ITS_LIST)}; "
+        f"now refused: {sorted(SILENT_WITHOUT_ITS_LIST - silent)}"
+    )

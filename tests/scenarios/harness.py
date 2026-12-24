@@ -9,11 +9,16 @@ list, the masking and the text are the real ones.
 from __future__ import annotations
 
 import json
+import re
+import sys
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
+from datetime import datetime, tzinfo
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
+from unittest import mock
 
 import httpx
 import mcp_types as types
@@ -32,7 +37,7 @@ from scenarios.apps_base import App
 from scenarios.world import NOW, World
 
 # What an app does instead of answering, for the stress tests.
-type Misbehaviour = Callable[[httpx.Request], Awaitable[httpx.Response] | httpx.Response]
+type Misbehavior = Callable[[httpx.Request], Awaitable[httpx.Response] | httpx.Response]
 
 
 @dataclass
@@ -51,23 +56,75 @@ class Reply:
         return self.text + "\n" + json.dumps(self.data, ensure_ascii=False)
 
 
-_CLOCKS = [0]
 _REAL_NOW = qbittorrent_kind._now
+_CLOCKS = [0]
+_SAVED: list[tuple[Any, str, Any]] = []
+
+
+class _FrozenDatetime(datetime):
+    """``datetime`` that says it is NOW, so a kind's "today" is the world's today."""
+
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> Self:
+        moment = NOW.astimezone(tz) if tz is not None else NOW.astimezone().replace(tzinfo=None)
+        return cls.fromtimestamp(moment.timestamp(), tz) if tz else cls(*moment.timetuple()[:6])
+
+
+class _FrozenTime:
+    """The ``time`` module, but ``time()`` is NOW. Every other clock (``monotonic``) is real."""
+
+    def time(self) -> float:
+        return NOW.timestamp()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(time, name)
+
+
+def _kind_modules() -> Iterator[Any]:
+    for name, module in sorted(sys.modules.items()):
+        if name.startswith("mcparr.kinds.") and module is not None:
+            yield module
+
+
+def _freeze() -> None:
+    """Every kind reads one clock, the world's. A name a kind binds to the real clock is swapped
+    for one that says NOW, found by looking at each kind, so a new kind needs no line here."""
+    for module in _kind_modules():
+        kept = getattr(module, "datetime", None)
+        if isinstance(kept, type) and issubclass(kept, datetime):
+            _SAVED.append((module, "datetime", kept))
+            module.datetime = _FrozenDatetime
+        kept_time = getattr(module, "time", None)
+        if kept_time is time or isinstance(kept_time, _FrozenTime):
+            _SAVED.append((module, "time", kept_time))
+            module.time = _FrozenTime()
+        if getattr(module, "_now", None) is time.time:  # ``_now = time.time``, as Deluge's
+            _SAVED.append((module, "_now", time.time))
+            module._now = _FrozenTime().time
+    _SAVED.append((qbittorrent_kind, "_now", _REAL_NOW))
+    qbittorrent_kind._now = lambda: NOW.timestamp()
+
+
+def _thaw() -> None:
+    while _SAVED:
+        module, name, value = _SAVED.pop()
+        setattr(module, name, value)
 
 
 @contextmanager
 def world_clock() -> Iterator[None]:
-    """MCParr's qBittorrent checks the app's ``Date`` against its own clock: set it to NOW.
+    """Every kind's clock says NOW while a call runs, whatever the date or zone of the machine.
 
     Calls may overlap, so the clock goes back only when the last of them ends."""
+    if not _CLOCKS[0]:
+        _freeze()
     _CLOCKS[0] += 1
-    qbittorrent_kind._now = lambda: NOW.timestamp()
     try:
         yield
     finally:
         _CLOCKS[0] -= 1
         if not _CLOCKS[0]:
-            qbittorrent_kind._now = _REAL_NOW
+            _thaw()
 
 
 @dataclass
@@ -79,7 +136,9 @@ class Stack:
     servers: dict[str, Callable[[httpx.Request], httpx.Response]] = field(default_factory=dict)
     sent: list[httpx.Request] = field(default_factory=list)
     # By host: what to do instead of answering from the world.
-    broken: dict[str, Misbehaviour] = field(default_factory=dict)
+    broken: dict[str, Misbehavior] = field(default_factory=dict)
+    # Rewrites every JSON answer of every app before MCParr reads it (see ``numbers_for_ids``).
+    rewrite: Callable[[Any], Any] | None = None
     _open: Client | None = field(default=None, repr=False)
 
     @classmethod
@@ -108,13 +167,15 @@ class Stack:
         (tmp_path / "config.yaml").write_text(
             yaml.safe_dump(json.loads(json.dumps({"instances": instances}))), encoding="utf-8"
         )
-        runtime = load_runtime(
-            tmp_path,
-            kinds={k: v.schema for k, v in KINDS.items()},
-            tools=tool_names(KINDS),
-            env=env,
-            create_credentials=True,
-        )
+        # The installation's secret is the same in every stack, so a download code is too.
+        with mock.patch("mcparr.credentials.secrets.token_bytes", lambda n: b"\x2a" * n):
+            runtime = load_runtime(
+                tmp_path,
+                kinds={k: v.schema for k, v in KINDS.items()},
+                tools=tool_names(KINDS),
+                env=env,
+                create_credentials=True,
+            )
         stack = cls(world, None, db, chosen)  # type: ignore[arg-type]
         stack.servers = {app.host: app.serve(world) for app in chosen.values()}
         stack.service = McpService(
@@ -141,7 +202,16 @@ class Stack:
         ]
         if stopped:
             raise httpx.ConnectError("connection refused", request=request)
-        return server(request)
+        answer = server(request)
+        if self.rewrite is None or "json" not in answer.headers.get("content-type", ""):
+            return answer
+        return httpx.Response(
+            answer.status_code,
+            json=self.rewrite(answer.json()),
+            headers=[
+                (k, v) for k, v in answer.headers.multi_items() if k.lower() != "content-length"
+            ],
+        )
 
     def _client(self) -> Client:
         return Client(
@@ -175,3 +245,29 @@ class Stack:
 
     def tools(self) -> list[str]:
         return sorted(spec.name for spec in self.service.offered())
+
+
+def steady_text(reply: Reply) -> str:
+    """The text of an answer without ``installed_version``, which MCParr leaves null for a call
+    that finds another call already reading it (it reads once at a time, on purpose)."""
+    return re.sub(r'"installed_version":(null|"[^"]*")', "", reply.text)
+
+
+def numbers_for_ids(node: Any) -> Any:
+    """The same JSON with each id that is written as digits sent as a number, as some apps do:
+    Plex, Tracearr and Seerr write a library key as text or as a number depending on the version."""
+    if isinstance(node, dict) and {"result", "error"} <= node.keys():
+        return node  # a JSON-RPC envelope (Deluge): its id is the protocol's, not an item's
+    if isinstance(node, dict):
+        return {
+            k: int(v)
+            if isinstance(v, str)
+            and v.isdigit()
+            and len(v) < 16
+            and re.search(r"(id|key)s?$", k, re.I)
+            else numbers_for_ids(v)
+            for k, v in node.items()
+        }
+    if isinstance(node, list):
+        return [numbers_for_ids(v) for v in node]
+    return node

@@ -18,6 +18,7 @@ among the answers. Run ``PYTHONPATH=tests uv run python -m scenarios.discover`` 
 from __future__ import annotations
 
 import asyncio
+import difflib
 import re
 import tempfile
 from collections import defaultdict
@@ -29,9 +30,17 @@ from mcparr.tools.registry import ToolSpec
 from scenarios import links
 from scenarios.apps import ALL_APPS
 from scenarios.harness import Stack
+from scenarios.links import usenet_for_both
 from scenarios.proof import ID_KEY, NAME_KEYS, normal
 from scenarios.questions import bare
-from scenarios.world import World, build_world, busy_evening, crowded, nzbget_for_both
+from scenarios.world import (
+    World,
+    build_world,
+    busy_evening,
+    crowded,
+    nzbget_for_both,
+    stalled_downloads,
+)
 
 SNAPSHOTS = Path(__file__).parent / "snapshots"
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")
@@ -45,8 +54,8 @@ def leaves(node: Any, field: str = "") -> Iterator[tuple[str, Any]]:
         for key, child in node.items():
             yield from leaves(child, key)
     elif isinstance(node, list):
-        if not node:
-            yield field, node
+        # A list is a field of its own: empty, or full (``True``, which no comparison reads).
+        yield field, node if not node else True
         for child in node:
             yield from leaves(child, field)
     else:
@@ -260,21 +269,98 @@ def never_filled(answers: dict[str, list[dict[str, Any]]]) -> list[str]:
     return sorted(f"{tool}.{field}" for (tool, field), full in filled.items() if not full)
 
 
+def survey_worlds() -> list[World]:
+    """Worlds that together hold one of everything: live streams and a job in NZBGet, jobs in
+    SABnzbd and Lidarr, torrents that stall. Each has long lists."""
+    return [
+        busy_evening(nzbget_for_both(crowded(build_world()))),
+        usenet_for_both(crowded(build_world())),
+        stalled_downloads(crowded(build_world())),
+    ]
+
+
+def merged(worlds: list[World]) -> tuple[dict[str, list[dict[str, Any]]], set[str], list[str]]:
+    """The answers of every world, side by side, the tools that got one, and all tools offered."""
+    answers: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    answered: set[str] = set()
+    offered: list[str] = []
+    for world in worlds:
+        with tempfile.TemporaryDirectory() as folder:
+            stack = Stack.build(Path(folder), world)
+            got, tools = asyncio.run(read_everything(stack))
+            offered = sorted(s.name for s in stack.service.offered())
+        for tool, replies in got.items():
+            answers[tool].extend(replies)
+        answered |= tools
+    return answers, answered, offered
+
+
 def survey() -> tuple[list[str], list[str]]:
-    """The shared groups and the never-filled fields of a world with long lists and live streams."""
-    with tempfile.TemporaryDirectory() as folder:
-        stack = Stack.build(Path(folder), busy_evening(nzbget_for_both(crowded(build_world()))))
-        answers, _ = asyncio.run(read_everything(stack))
+    """The shared groups and the never-filled fields of the worlds."""
+    answers, _, _ = merged(survey_worlds())
     return shared_groups(answers), never_filled(answers)
 
 
 def uncalled() -> tuple[list[str], list[str]]:
     """The tools the service offers that no call got an answer from, and the offered tools."""
-    with tempfile.TemporaryDirectory() as folder:
-        stack = Stack.build(Path(folder), busy_evening(nzbget_for_both(crowded(build_world()))))
-        _, answered = asyncio.run(read_everything(stack))
-        offered = sorted(s.name for s in stack.service.offered())
+    _, answered, offered = merged(survey_worlds())
     return sorted(set(offered) - answered), offered
+
+
+def fake_file(tool: str) -> str:
+    """The file of the made-up app that answers for a tool, as a path from the repository."""
+    kind = tool.split("_")[0]
+    for app in ALL_APPS.values():
+        if app.kind == kind:
+            made = app.serve(build_world())
+            module = getattr(getattr(made, "func", None), "__module__", None)
+            module = module or app.serve.__module__
+            return f"tests/scenarios/{module.rsplit('.', 1)[-1]}.py"
+    return "tests/scenarios/apps.py"
+
+
+def _fields_of(lines: list[str]) -> set[str]:
+    return {name for line in lines for name in line.split(" == ")}
+
+
+def describe(name: str, now: list[str]) -> str:
+    """What changed in a list since it was kept, in words that say what to do, in order."""
+    kept = (SNAPSHOTS / name).read_text().splitlines()
+    new_lines = [x for x in now if x not in kept]
+    old_lines = [x for x in kept if x not in now]
+    steps: list[str] = []
+    if name == "shared_fields.txt":
+        added = sorted(_fields_of(new_lines) - _fields_of(old_lines))
+        gone = sorted(_fields_of(old_lines) - _fields_of(new_lines))
+        for line in new_lines:
+            steps.append(f"  new or changed group: {line}")
+        if added:
+            steps.insert(0, f"New fields that hold a value another tool holds: {', '.join(added)}.")
+        if gone:
+            steps.insert(0, f"Fields that no longer share a value: {', '.join(gone)}.")
+        steps.append(
+            "1. Is it a join an assistant could use? Then add a Link in tests/scenarios/links.py "
+            "(its table is docs/testing-questions.md: rewrite it with `python -m scenarios.links`)."
+            " If it is a coincidence, change the world so that the ids differ."
+        )
+    else:
+        fresh = sorted(_fields_of(new_lines) - _fields_of(old_lines))
+        filled = sorted(_fields_of(old_lines) - _fields_of(new_lines))
+        if fresh:
+            steps.append(f"New fields that no made-up app sends: {', '.join(fresh)}.")
+            files = sorted({fake_file(f.split(".")[0]) for f in fresh})
+            steps.append(
+                f"1. Make the made-up app send them ({', '.join(files)}), unless the world has no "
+                "value for them. A field no question needs may stay listed."
+            )
+        if filled:
+            steps.append(f"Fields that are filled now, so that links can measure them: {filled}.")
+            steps.append("1. Check that a Link or a question uses them where they should join.")
+    steps.append(f"2. Only then write the new list: {HOW}")
+    return "\n".join(steps)
+
+
+HOW = "PYTHONPATH=tests uv run python -m scenarios.discover --write"
 
 
 if __name__ == "__main__":  # pragma: no cover - prints the lists, or rewrites the snapshots
@@ -283,7 +369,16 @@ if __name__ == "__main__":  # pragma: no cover - prints the lists, or rewrites t
     shared, holes = survey()
     if "--write" in sys.argv:
         SNAPSHOTS.mkdir(exist_ok=True)
-        (SNAPSHOTS / "shared_fields.txt").write_text("\n".join(shared) + "\n")
-        (SNAPSHOTS / "never_filled.txt").write_text("\n".join(holes) + "\n")
+        for file, now in (("shared_fields.txt", shared), ("never_filled.txt", holes)):
+            before = (
+                (SNAPSHOTS / file).read_text().splitlines() if (SNAPSHOTS / file).is_file() else []
+            )
+            if before != now:
+                sys.stdout.write(f"{file} changed:\n")
+                sys.stdout.write(
+                    "\n".join(difflib.unified_diff(before, now, "kept", "now", lineterm="", n=0))
+                )
+                sys.stdout.write("\n")
+            (SNAPSHOTS / file).write_text("\n".join(now) + "\n")
     else:
         sys.stdout.write("\n".join(shared) + "\n\n" + "\n".join(holes) + "\n")

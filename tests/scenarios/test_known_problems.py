@@ -25,9 +25,9 @@ pytestmark = pytest.mark.anyio
 async def test_a_title_with_an_ampersand_is_shown_as_it_is_written(tmp_path: Path) -> None:
     world = build_world()
     written = world.title(HARD).name
-    assert "&" in written
+    assert "&" in written, "the world no longer has a title with an ampersand to test #505"
     stack = Stack.build(tmp_path, world)
     reply = await stack.call("radarr_item", instance="hd", title="Crème")
-    assert not reply.error
+    assert not reply.error, "the tool refused a title with an ampersand"
     shown = FENCE.sub("", reply.data["items"][0]["title"])
-    assert shown == written
+    assert shown == written, "#505: the title is shown escaped, as &amp;"

@@ -695,6 +695,30 @@ def stalled_downloads(world: World) -> World:
     )
 
 
+def every_state(world: World) -> World:
+    """In each torrent client, one torrent in each state the world knows."""
+    jobs = tuple(
+        Download(
+            f"State.Test.{client}.{state}-EXAMPLE",
+            "",
+            client,
+            state,
+            1.0 if state == "seeding" else 0.3,
+            2.0,
+            "tv",
+            ago(days=2),
+            f"{n:02x}" * 20,
+            error="Tracker gave an error" if state == "error" else "",
+        )
+        for n, (client, state) in enumerate(
+            (c, st)
+            for c in ("qbittorrent", "transmission", "deluge")
+            for st in ("seeding", "downloading", "stalled", "queued", "paused", "error")
+        )
+    )
+    return replace(world, downloads=(*world.downloads, *jobs))
+
+
 def crowded(world: World) -> World:
     """Every list the world has is longer than one entry, so a page size of one cuts it.
 
