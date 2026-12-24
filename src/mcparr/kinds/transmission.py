@@ -83,7 +83,15 @@ from mcparr.outbound.login import LoginForm, SessionHandshake
 from mcparr.outbound.rules import BodyKind, FreeStr, JsonPin, RequestList, RequestRule
 from mcparr.safety import masker
 from mcparr.safety.urls import Budget
-from mcparr.tools.registry import ToolContext, ToolError, ToolOutput, ToolSpec
+from mcparr.tools.registry import (
+    AppError,
+    Refused,
+    TooLarge,
+    ToolContext,
+    ToolError,
+    ToolOutput,
+    ToolSpec,
+)
 
 KIND: Final = "transmission"
 PATH: Final = "/transmission/rpc"
@@ -228,7 +236,7 @@ async def _ask(
         answer = as_dict(await get_json(client, rule, body=body), KIND, client.instance)
     except ServiceError as error:
         if error.status == 401 and not client.can_sign_in:
-            raise ToolError(
+            raise Refused(
                 f"{KIND} instance {client.instance!r}: Transmission asks for a user name and "
                 "password, and this instance has none"
             ) from None
@@ -237,7 +245,7 @@ async def _ask(
     if result != "success":
         if not isinstance(result, str):
             raise unexpected(KIND, client.instance)
-        raise ToolError(
+        raise AppError(
             f"{KIND} instance {client.instance!r}: Transmission refused the request: "
             f"{message(KIND, 'result', result)}"
         )
@@ -402,7 +410,10 @@ class Torrent(tq.Torrent):
     """A torrent. ``error`` is Transmission's own text for a tracker warning or error or a local
     one (disk full, no data found), null when it has none."""
 
-    error: str | None
+    error: str | None = Field(
+        description="Transmission's own text for a tracker warning, a tracker error or a local "
+        "error, as it wrote it with every secret hidden; null when the torrent has none."
+    )
 
 
 class Torrents(tq.Torrents):
@@ -575,7 +586,7 @@ async def categories(context: ToolContext, arguments: InstanceInput) -> Categori
         await client.aclose()
     names = _label_names(as_list(answer.get("torrents"), KIND, instance))
     if len(names) > MAX_LABELS:
-        raise ToolError(
+        raise TooLarge(
             f"{KIND} instance {instance!r}: it has more than {MAX_LABELS} distinct labels"
         )
     return Categories(instance=instance, categories=tq.category_names(KIND, names))

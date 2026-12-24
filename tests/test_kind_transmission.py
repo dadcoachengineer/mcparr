@@ -30,6 +30,7 @@ from fake_transmission import (
 from kind_harness import FakeContext, call, dumped, tool
 from pydantic import ValidationError
 
+from mcparr import reasons
 from mcparr.kinds import torrents as tq
 from mcparr.kinds import transmission as tr
 from mcparr.kinds.transmission import (
@@ -1092,3 +1093,57 @@ def test_transmission_is_registered_with_its_three_tools() -> None:
 
     assert KINDS["transmission"] is TRANSMISSION
     assert [t.name for t in TRANSMISSION.tools] == [TRANSFER, TORRENTS, CATEGORIES]
+
+
+# --- the word Activity records for a failure (#454) --------------------------------------------
+
+
+async def test_each_main_failure_has_its_own_word_for_activity() -> None:
+    async def reason(name: str, server: Any, **more: Any) -> str:
+        with pytest.raises((ToolError, ServiceError, LoginWithheld)) as raised:
+            await call(TRANSMISSION, name, {RPC: server}, **more)
+        return reasons.of(raised.value)
+
+    # No login given, and the server wants one: refused.
+    assert await reason(TORRENTS, FakeTransmission(users=(USER, PASSWORD)), credentials={}) == (
+        reasons.REFUSED
+    )
+    # A wrong login: refused, whichever class the client raises.
+    assert await reason(TRANSFER, FakeTransmission(users=("x-user", "x-password-0000"))) == (
+        reasons.REFUSED
+    )
+    # The server locks everybody out, HTTP 403: refused.
+    locked = FakeTransmission(users=(USER, PASSWORD), brute_force_limit=0)
+    assert await reason(TORRENTS, locked) == reasons.REFUSED
+    # HTTP 200 with a result that is not "success": the app's error.
+    failed = {"result": "no way", "arguments": {}}
+    assert await reason(TRANSFER, _answer_after_handshake(failed)) == reasons.APP_ERROR
+    # An answer in another form, or not JSON: unexpected.
+    assert await reason(TRANSFER, _answer_after_handshake([])) == reasons.UNEXPECTED_ANSWER
+    assert await reason(TORRENTS, _answer_after_handshake(b"<html>")) == (reasons.UNEXPECTED_ANSWER)
+    # More labels than a call returns: too large.
+    many = FakeTransmission([torrent(i, labels=[f"l-{i}"]) for i in range(tr.MAX_LABELS + 1)])
+    assert await reason(CATEGORIES, many) == reasons.TOO_LARGE
+    # HTTP errors keep the word of their status.
+    assert await reason(TRANSFER, _answer_after_handshake({}, 404)) == reasons.NOT_FOUND
+    assert await reason(TRANSFER, _answer_after_handshake({}, 500)) == reasons.APP_ERROR
+
+
+# --- torrents with no tracker, and answers with an HTML body ----------------------------------
+
+
+async def test_a_torrent_with_no_tracker_has_a_null_tracker_and_is_listed() -> None:
+    rows = [torrent(0, trackers=[]), torrent(1, trackers=[tracker()])]
+    page = await listed(FakeTransmission(rows))
+    first, second = page["items"]
+    assert HOST in first["tracker"]
+    assert second["tracker"] is None
+    assert page["total"] == 2
+
+
+async def test_a_login_answered_with_html_bodies_is_no_error_and_shows_nothing_of_them() -> None:
+    net = FakeTransmission(users=(USER, PASSWORD))
+    output, _ = await call(TRANSMISSION, TORRENTS, {RPC: net})
+    assert net.statuses == [409, 200]
+    assert "invalid session_id" not in dumped(output)
+    assert SESSION_ID not in dumped(output)

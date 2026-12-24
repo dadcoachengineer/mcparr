@@ -179,7 +179,11 @@ class FakeTransmission:
             return httpx.Response(403)
         if not self._authorized(request):
             self.failures += 1
-            return httpx.Response(401, headers={"WWW-Authenticate": 'Basic realm="Transmission"'})
+            return httpx.Response(
+                401,
+                headers={"WWW-Authenticate": 'Basic realm="Transmission"'},
+                text="<h1>401: Unauthorized</h1>",
+            )
         self.failures = 0
         if request.url.path != "/transmission/rpc":
             return httpx.Response(404)
