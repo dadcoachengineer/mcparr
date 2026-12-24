@@ -296,7 +296,23 @@ SHORT_WORDS = frozenset(
 # A name that ends in a file extension is not read as a host name (#384).
 FILE_NAME_ROWS = frozenset(FILE_NAMES)
 FILE_NAME_REASON = "a file or release name is not read as a host name"
+# The path of a link is hidden whole in autobrr's errors, a key in it or not (#444). A row that is
+# also a file name's, and shows that name outside the path, is listed under the file name's.
+LINK_PATH_REASON = "the path of a link is hidden whole"
+LINK_PATH_ROWS = frozenset(
+    {
+        'Get "https://relay.example.net/status": context deadline exceeded',
+        "push error: Post "
+        '"http://192.0.2.10:8080/api/v2/torrents/add": connect: connection refused',
+        "push error: 403 Forbidden from http://203.0.113.5:7878/api/v3/release/push"
+        "?apikey=fake-api-key-0000",
+        "push error: 403 Forbidden from http://203.0.113.5:7878/x?apikey=fake-api-key-0000",
+        "push rejected: https://example.org/download/12/Matrix.1999.1080p.BluRay.x264-GRP.mkv",
+        "https://tracker.example.test/redirect/irc.example.net/Matrix.1999.1080p.BluRay.x264-GRP.mkv",
+    }
+)
 REASONS = {
+    LINK_PATH_REASON: LINK_PATH_ROWS,
     "an address at a network value is masked whole": ADDRESS_AT_VALUE,
     "a host name that holds a network value is masked whole": HOST_WITH_VALUE,
     "a held key in a form main does not read": KEY_FORMS,

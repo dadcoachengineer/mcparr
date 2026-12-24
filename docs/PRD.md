@@ -203,7 +203,12 @@ Each must be proven by a test.
   log holds Audible decryption keys and the account name, only records of known kinds). All free text
   (log lines, error bodies) then passes a value-shape redactor as a backstop: query parameters such as `apikey`, `token`
   and `passkey`, announce URLs, `X-Plex-Token`, `Authorization` and `Cookie` values, long hex and base64
-  runs, email addresses, and IPv4 and IPv6 addresses. The IPv4 pattern matches four parts, each a whole number from 0 to 255,
+  runs, email addresses, and IPv4 and IPv6 addresses, and a Tracearr API key by its `trr_pub_`
+  prefix. A passkey in the path of a download, RSS or
+  torrent link is hidden by its length and what it reads like, and in autobrr's errors every link's
+  path is; keys that this does not recognize are listed in `docs/web-interface.md` ("A passkey in
+  a download link"). So "no passkey" holds for a key MCParr holds, one in an announce URL and one
+  the shapes find, and not for every key an app writes. The IPv4 pattern matches four parts, each a whole number from 0 to 255,
   with no further `.digit` part on either side, so a version such as Sonarr's `4.0.20.3014` is left intact;
   structured version fields are projected by allowlist and never pass the redactor.
   Before that redactor, and again over each whole result, the value of every credential part MCParr
@@ -282,7 +287,9 @@ Each must be proven by a test.
   an address, host name, email, user name, tracker name or person's name reads `[REDACTED-IP-1]`,
   `[REDACTED-HOST-1]`, `[REDACTED-EMAIL-1]`, `[REDACTED-USER-1]`, `[REDACTED-TRACKER-1]` or
   `[REDACTED-NAME-1]`: one number for each value, the same in the structured
-  data, the text and every call until MCParr restarts. A client cannot read the value from its
+  data, the text and every call until MCParr restarts. In autobrr's errors, only the host of a
+  link (right after `http://` or `https://`) has a number: any other run that autobrr hides as a
+  host name reads `[REDACTED-HOST]`. A client cannot read the value from its
   marker. It can learn that two markers are one value, in which order values were first seen in the
   process, and how many distinct values the process has met. It can also test a guess: a value it
   puts in a tool argument that comes back in a masked text (a container's name for
