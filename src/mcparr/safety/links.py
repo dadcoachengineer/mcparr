@@ -46,9 +46,9 @@ _NAMES: Final = re.compile(
 )
 
 # The slash of a path, as it is written plain, JSON-escaped (once or in JSON in JSON, any number of
-# backslashes), percent-encoded (once or twice) or as a JSON ``\u``.
-_SEP: Final = r"(?:/|\\+/|%2[Ff]|%252[Ff]|\\+u002[Ff])"
-_COLON: Final = r"(?::|%3[Aa]|%253[Aa]|\\+u003[Aa])"
+# backslashes), percent-encoded (any number of times) or as a JSON ``\u``.
+_SEP: Final = r"(?:/|\\+/|%(?:25)*+2[Ff]|\\+u002[Ff])"
+_COLON: Final = r"(?::|%(?:25)*+3[Aa]|\\+u003[Aa])"
 _SEPARATOR: Final = re.compile(rf"({_SEP})")
 # A marker a pass left in a path stays in it whole, whatever it holds.
 _MARKER: Final = r"\[REDACTED[A-Za-z0-9-]*\]"
@@ -105,15 +105,26 @@ _TITLE: Final = re.compile(rf"{_TITLE_WORD}+")
 _TITLE_WORDS: Final = re.compile(r"[A-Z][a-z]+")
 
 
+# The longest word of a title: a run of one capital and small letters alone, longer than this, is
+# read as a word only by its vowels.
+_MOST_TITLE_WORD: Final = 15
+
+
 def _is_a_title(run: str) -> bool:
     return _TITLE.fullmatch(run) is not None and all(
-        len(word) != 2 or word.lower() in _SMALL_WORDS for word in _TITLE_WORDS.findall(run)
+        (len(word) != 2 or word.lower() in _SMALL_WORDS) and len(word) <= _MOST_TITLE_WORD
+        for word in _TITLE_WORDS.findall(run)
     )
 
 
 def is_plain(run: str) -> bool:
     """Whether ``run``, letters and digits alone, is a number or words (see the module)."""
-    if run.isdigit() or _is_a_title(run):
+    if run.isdigit():
+        return True
+    if len(run) >= KEY_LENGTH and run == run.upper():
+        # Capitals alone, with or without digits: no title or file name has so long a word.
+        return False
+    if _is_a_title(run):
         return True
     for part in _PARTS.findall(run):
         if part.isdigit():
