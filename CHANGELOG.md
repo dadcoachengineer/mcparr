@@ -5,6 +5,15 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **New app: Jellyfin.** Eight read-only tools: `jellyfin_libraries`, `jellyfin_recent`,
+  `jellyfin_item`, `jellyfin_collections`, `jellyfin_collection`, `jellyfin_sessions`,
+  `jellyfin_history` and `jellyfin_tasks`, and Jellyfin joins `stack_find`. Jellyfin's API key has
+  no scope, so it acts as an administrator; MCParr's request list is what keeps every call a read.
+  `docs/services.md` says which Jellyfin versions were read (10.8 to 10.11 and 12) and what differs
+  between them.
+- **New app: Emby.** The same eight tools, named `emby_*`, and Emby joins `stack_find`. Emby's source
+  is closed, so `docs/services.md` lists what was read in its public documentation and what could
+  not be confirmed. With Jellyfin that makes 27 apps and 88 tools.
 - **`tdarr_failed` and `tdarr_job` say why a job failed (#442, #362 item 3):** a transcode with an
   encoder that ffmpeg doesn't have gave `Transcoding error encountered. Check sections above.`,
   and a health check of a damaged file gave `Error encountered when processing "<file>"`. Now
