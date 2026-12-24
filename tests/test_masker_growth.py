@@ -225,3 +225,77 @@ def test_two_maskers_of_one_held_set_share_its_searches_and_find_each_others_val
     text = "alpha-value-1 beta-value-22 held-credential-0001-aZ9 and bob"
     assert [(s.start, s.end) for s in first.spans(text)] == [(0, 13), (28, 52), (57, 60)]
     assert [(s.start, s.end) for s in second.spans(text)] == [(14, 27), (28, 52), (57, 60)]
+
+
+@pytest.mark.parametrize("hidden_first", [True, False])
+def test_the_searches_kept_for_a_held_set_follow_the_setting_that_shows_a_category(
+    hidden_first: bool,
+) -> None:
+    held = HeldSecrets(["bobuser", "held-credential-0001-aZ9"], user_names=["bobuser"])
+    text = "bobuser and held-credential-0001-aZ9"
+    nothing = masker.Declared()
+    order = [frozenset(), frozenset({masker.Category.USER_NAME})]
+    results = {}
+    for shown in order if hidden_first else reversed(order):
+        results[shown] = [(s.start, s.end) for s in nothing.masker(shown, held).spans(text)]
+        # asked again, another Declared: the kept searches answer by what is shown
+        results[shown] = [
+            (s.start, s.end) for s in masker.Declared().masker(shown, held).spans(text)
+        ]
+    assert results[frozenset()] == [(0, 7), (12, 36)]
+    assert results[frozenset({masker.Category.USER_NAME})] == [(12, 36)]
+
+
+# A kind with no case above is named here, with why. A new kind is in neither, and the test below
+# fails until it is added to one: give it a case, or say why it has none.
+NOT_COVERED: dict[str, str] = {
+    **{
+        name: "its fake in the tests gives no page of any length yet: add a case"
+        for name in (
+            "deluge",
+            "docker",
+            "kuma",
+            "npm",
+            "openaudible",
+            "tdarr",
+            "tracearr",
+            "transmission",
+        )
+    },
+    **{
+        name: "reads text from the app only through the call's held-values masker, with no value "
+        "declared for each entry (not read in this test: add a case if that changes)"
+        for name in (
+            "bazarr",
+            "calibreweb",
+            "emby",
+            "flaresolverr",
+            "jellyfin",
+            "kometa",
+            "lidarr",
+            "maintainerr",
+            "mousehole",
+            "plex",
+            "prowlarr",
+            "qbitmanage",
+            "readmeabook",
+            "recyclarr",
+            "seerr",
+            "shelfmark",
+            "tautulli",
+            "threadfin",
+        )
+    },
+}
+
+
+def test_every_kind_has_a_case_or_a_reason_for_none() -> None:
+    from mcparr.kinds import KINDS
+
+    covered = {case.split("_", 1)[0] for case in CASES}
+    assert covered.isdisjoint(NOT_COVERED), "a kind with a case is not also left out"
+    assert set(KINDS) == covered | set(NOT_COVERED), (
+        f"add a case or a reason in test_masker_growth.py for: "
+        f"{sorted(set(KINDS) - covered - set(NOT_COVERED))}; "
+        f"and drop: {sorted((covered | set(NOT_COVERED)) - set(KINDS))}"
+    )

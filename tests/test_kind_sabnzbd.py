@@ -1711,14 +1711,51 @@ async def test_a_warning_with_an_id_shows_its_code() -> None:
 
 def test_an_id_that_is_too_short_for_a_code_reads_id_in_its_place() -> None:
     assert sab.without_ids("Job SABnzbd_nzo_x ended") == "Job [id] ended"
-    assert sab.without_ids("Job SABnzbd_nzo_x1 ended", "SABnzbd_nzo_x1") == "Job [id] ended"
+    assert sab.without_ids("Job SABnzbd_nzo_x1 ended") == "Job [id] ended"
 
 
 def test_the_jobs_own_id_is_found_first_in_any_case_and_the_shape_after_it() -> None:
     code = download_code.code(OWN_ID)
     other = download_code.code(OTHER_ID)
-    assert sab.without_ids(f"a {OWN_ID.upper()} b {OTHER_ID}", OWN_ID) == f"a {code} b {other}"
+    assert (
+        sab.without_ids(f"a {OWN_ID.upper()} b {OTHER_ID}", sab.JobIds([{"nzo_id": OWN_ID}]))
+        == f"a {code} b {other}"
+    )
     # What stands behind an id is no part of it.
     assert sab.without_ids(f"a {OTHER_ID}_word") == f"a {other}_word"
-    assert sab.without_ids(f"a {OWN_ID}_word", OWN_ID) == f"a {code}_word"
-    assert sab.without_ids(5, OWN_ID) == 5
+    assert sab.without_ids(f"a {OWN_ID}_word", sab.JobIds([{"nzo_id": OWN_ID}])) == f"a {code}_word"
+    assert sab.without_ids(5, sab.JobIds([])) == 5
+
+
+GUID_A = "3f2b8c1e-9a47-4d6b-8e15-0c7a52d4f9b1"
+GUID_B = "a1b2c3d4-0000-4fff-8aaa-123456789abc"
+GUID_C = "0e9d8c7b-6a5f-4e3d-9c2b-1a0f9e8d7c6b"
+
+
+async def test_a_dashed_id_of_any_job_read_is_hidden_in_every_name_and_message() -> None:
+    queue = [
+        slot(1, nzo_id=GUID_A, filename=f"One {GUID_B.upper()}"),
+        slot(2, nzo_id=GUID_B, filename=f"Two {GUID_A}"),
+    ]
+    queue_out, _ = await run("sabnzbd_queue", FakeSab(queue=queue))
+    history = [
+        hist(
+            1, nzo_id=GUID_A, name=f"Done {GUID_B}", status="Failed", fail_message=f"{GUID_B} bad"
+        ),
+        hist(2, nzo_id=GUID_B, name="Other", status="Failed", fail_message=f"{GUID_A.upper()} bad"),
+    ]
+    history_out, _ = await run("sabnzbd_history", FakeSab(history=history))
+    for out in (queue_out, history_out):
+        shown = dumped(out).lower()
+        assert GUID_A not in shown
+        assert GUID_B not in shown
+        assert str(download_code.code(GUID_B)) in dumped(out)
+
+
+async def test_a_guid_in_a_warning_shows_its_code_and_a_uuid_look_alike_in_a_name_is_left() -> None:
+    out, _ = await run(
+        "sabnzbd_warnings", FakeSab(warnings=[recent(f"Job {GUID_C} failed in {GUID_C[:13]}")])
+    )
+    assert GUID_C not in dumped(out)
+    assert str(download_code.code(GUID_C)) in dumped(out)
+    assert GUID_C[:13] in dumped(out)  # a part of one is no id
