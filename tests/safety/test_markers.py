@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import random
 import re
-import sys
 import threading
 from collections.abc import Sequence
 from contextlib import nullcontext
@@ -594,6 +593,7 @@ def test_no_text_from_outside_reads_as_a_marker_where_nothing_is_masked() -> Non
         assert markers.MARKER.search(strip_invisible(out)) is None, (value, out)
 
 
+@pytest.mark.timing
 def test_the_marker_pass_costs_at_most_35_percent_of_the_mask_on_1500_texts() -> None:
     import time
 
@@ -622,14 +622,7 @@ def test_the_marker_pass_costs_at_most_35_percent_of_the_mask_on_1500_texts() ->
                 markers.mark_runs(t, m, declared, "svc")
             marking = time.process_time() - start
         ratios.append(marking / masking)
-    # Under coverage the tracer taxes each line, and the two passes unevenly: the bar is for a
-    # plain run (measured 0.18 to 0.26), and a traced one only has to be in the same order.
-    limit = (
-        0.35
-        if sys.gettrace() is None and not sys.monitoring.get_tool(sys.monitoring.COVERAGE_ID)
-        else 1.0
-    )
-    assert min(ratios) <= limit, ratios
+    assert min(ratios) <= 0.35, ratios  # measured 0.18 to 0.26
 
 
 def test_a_key_of_structured_data_that_is_written_like_a_marker_reads_as_text() -> None:
