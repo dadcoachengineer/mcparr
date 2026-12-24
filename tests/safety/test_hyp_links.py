@@ -228,3 +228,13 @@ def test_a_name_encoded_a_few_times_is_read_and_a_name_that_is_no_secret_stays()
     # the value is hidden (see the test above).
     line = "http://tv.example/get.php?username=5&%252570age=2&sort=asc"
     assert redact(line) == line
+
+
+def test_an_encoded_ipv6_host_after_a_hidden_user_name_is_a_host() -> None:
+    key = "bbbbq3z9z3j3g9z3"
+    found = redact(f"[REDACTED-USER-1]@%5B2001%3Adb8%3A%3A1%5D%3A9091%2Fdownload%2F1%2F{key}")
+    assert key not in found, found
+    found = redact(
+        "[REDACTED-USER-1]@%5B2001%3Adb8%3A%3A1%5D%2Fget.php%3Fusername%3Dbgbgq%26password%3Dx"
+    )
+    assert "bgbgq" not in found, found

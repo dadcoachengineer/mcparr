@@ -82,7 +82,7 @@ _BARE_HOST: Final = (
     rf"(?:(?<![A-Za-z0-9.@_/\\%-])(?:{_LABEL}(?:\.{_LABEL})++|{_PLAIN}*+(?:(?:{_HIDDEN}|{HELD_MARK})"
     rf"{_PLAIN}*+)++(?:[.@]{_LABEL})*+)(?:{_COLON}[0-9]{{1,5}})?+(?={_SEP})"
     # An IPv6 address in brackets that is percent-encoded (``%5B2001%3Adb8%3A%3A1%5D``).
-    rf"|(?<![A-Za-z0-9.@_/\\%-])%(?:25)*+5B(?:[A-Za-z0-9.-]|%(?:25)*+[0-9A-Fa-f]{{2}})*?"
+    rf"|(?<![A-Za-z0-9._/\\%-])(?<!(?<!\])@)%(?:25)*+5B(?:[A-Za-z0-9.-]|%(?:25)*+[0-9A-Fa-f]{{2}})*?"
     rf"%(?:25)*+5D(?:{_COLON}[0-9]{{1,5}})?+(?={_SEP}))"
 )
 # A link as a log writes it: with a scheme, with a host and no scheme (``//host/...`` is a path

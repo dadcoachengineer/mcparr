@@ -244,7 +244,8 @@ def explained(answer: str) -> str:
     escape, each whole word of the vocabulary, and the start of a word that a cut left at the end
     of the text) and a ``\\x00`` in its place, so that two pieces never join into a new one."""
     escapes, names, words = _vocabulary()
-    low = answer.casefold()
+    # The escapes go first: a cut word may start with the letters that end one (``%253B`` + ``l``).
+    low = escapes.sub("\x00", answer.casefold())
     # A word the text was cut in: its start, before the notice of the cut or at the end.
     tail = re.search(r"([a-z0-9]+)(?=…\[truncated|<</>>|\Z)", low)
     if tail:
@@ -253,7 +254,7 @@ def explained(answer: str) -> str:
             if any(word.startswith(low[start : tail.end(1)]) for word in words):
                 low = low[:start] + "\x00" + low[tail.end(1) :]
                 break
-    return names.sub("\x00", escapes.sub("\x00", low))
+    return names.sub("\x00", low)
 
 
 def leaked(secrets: list[str], answer: str, *, least: int = 2) -> str | None:
