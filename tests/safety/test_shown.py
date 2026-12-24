@@ -370,6 +370,55 @@ def test_an_error_and_a_result_hold_no_credential_whatever_is_shown() -> None:
 PATHS = (
     ("Missing root folder: /tv", "Missing root folder: [REDACTED]"),
     ("Missing root folder: /tv/Show (2020)/S01", "Missing root folder: [REDACTED]"),
+    # A letter without case begins a word of the path, as a capital does (#418).
+    (
+        "Missing root folder: /movies/\u65e5\u672c \u6620\u753b [Archiv]",
+        "Missing root folder: [REDACTED]",
+    ),
+    ("Missing root folder: /movies/\ud55c\uad6d \uc601\ud654", "Missing root folder: [REDACTED]"),
+    (
+        "Missing root folder: /tv/\u0645\u0633\u0644\u0633\u0644 \u0642\u062f\u064a\u0645",
+        "Missing root folder: [REDACTED]",
+    ),
+    (
+        "Missing root folder: /tv/\u05e1\u05d3\u05e8\u05d4 \u05d9\u05e9\u05e0\u05d4",
+        "Missing root folder: [REDACTED]",
+    ),
+    (
+        "Missing root folder: /tv/\u041a\u0438\u043d\u043e \u0421\u0442\u0430\u0440",
+        "Missing root folder: [REDACTED]",
+    ),
+    # Georgian is lower case for Python, but its letters have no capital in writing.
+    (
+        "Missing root folder: /media/\u10eb\u10d5\u10d4\u10da\u10d8 "
+        "\u10e4\u10d8\u10da\u10db\u10d4\u10d1\u10d8 [\u10d0\u10e0\u10e5\u10d8\u10d5\u10d8]",
+        "Missing root folder: [REDACTED]",
+    ),
+    # Thai has no capitals either.
+    (
+        "Missing root folder: /tv/\u0e0b\u0e35\u0e23\u0e35\u0e2a\u0e4c \u0e40\u0e01\u0e48\u0e32",
+        "Missing root folder: [REDACTED]",
+    ),
+    # A bracket of any script begins one: lenticular, corner and full-width.
+    (
+        "Missing root folder: /tv/\u65e5\u672c \u3010\u6620\u753b\u3011",
+        "Missing root folder: [REDACTED]",
+    ),
+    (
+        "Missing root folder: /tv/\u65e5\u672c \u300c\u6620\u753b\u300d \uff08\u65e7\uff09",
+        "Missing root folder: [REDACTED]",
+    ),
+    ("Missing root folder: /tv/Show (2020) {tvdb-1} [x]", "Missing root folder: [REDACTED]"),
+    # A digit begins a word of a name, a mark that is no letter or digit does not.
+    ("/tv/Show 2020 is gone", "[REDACTED] is gone"),
+    ("/tv/Show - more ok", "[REDACTED] - more ok"),
+    ("/tv/Show \u2014 more ok", "[REDACTED] \u2014 more ok"),
+    # A word in small letters still ends it, in any script that has them.
+    ("/movies/\u65e5\u672c not found", "[REDACTED] not found"),
+    (
+        "/tv/\u041a\u0438\u043d\u043e \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d\u043e",
+        "[REDACTED] \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d\u043e",
+    ),
     ("in C:\\media\\tv, then D:/x/y.", "in [REDACTED], then [REDACTED]."),
     ("share \\\\nas\\media\\tv ok", "share [REDACTED] ok"),
     ("home ~/media/x and ~/y", "home [REDACTED] and [REDACTED]"),

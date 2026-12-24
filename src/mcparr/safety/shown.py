@@ -45,6 +45,7 @@ import html
 import itertools
 import logging
 import re
+import unicodedata
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Final
@@ -666,8 +667,9 @@ def _grow(joined: str, start: int, end: int, hold: str, *, stops: bool = True) -
     A word with a slash or a backslash in it that does not begin another path or a URL belongs to
     it (the last such word, within :data:`_REACH` words, ends its directories). Its file name goes
     on through the words up to the one with an extension, within :data:`_FILE_REACH`; where none
-    has one, through the words that begin with a capital, a digit or a bracket (a directory has
-    no extension, and a word in lower case could begin the text after the path). A word with a
+    has one, through the words that begin with a capital, a digit, a letter without case (as
+    Japanese or Arabic have them) or a bracket (a directory has no extension, and a word in lower
+    case could begin the text after the path). A word with a
     quote, an angle bracket or a pipe in it ends the path, and so does one of MCParr's markers
     (``hold`` stands for each) unless ``stops`` is False: a text that has no markers, or where
     what each marker stands for is not known, is read with them as words."""
@@ -696,9 +698,7 @@ def _grow(joined: str, start: int, end: int, hold: str, *, stops: bool = True) -
             through = named
         else:
             for first, last in rest:
-                if not (
-                    joined[first].isupper() or joined[first].isdigit() or joined[first] in "([{"
-                ):
+                if not _begins_a_name(joined[first]):
                     break
                 through = last
     while through > start:
@@ -708,6 +708,16 @@ def _grow(joined: str, start: int, end: int, hold: str, *, stops: bool = True) -
         else:
             break
     return through
+
+
+def _begins_a_name(char: str) -> bool:
+    """Whether a word that begins with ``char`` may go on a path: an opening bracket of any script
+    (``(``, or the corner and lenticular ones of Japanese), a capital, a digit or a letter without
+    case. The Georgian letters (U+10D0 to U+10FF) are lower case for Python, but are the letters
+    of a script that has no capital in writing, so they count as the others do (#418)."""
+    if unicodedata.category(char) == "Ps":
+        return True
+    return char.isalnum() and (not char.islower() or "\u10d0" <= char <= "\u10ff")
 
 
 _PAIRS: Final = {")": "(", "]": "[", "}": "{"}
