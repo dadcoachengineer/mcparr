@@ -151,6 +151,44 @@ def test_no_form_across_the_limit_loses_the_record_or_shows(form: str, pad: int)
     assert out.endswith(NOTICE) or len(text) <= LOG_MAX_LENGTH or out.endswith("[REDACTED]")
 
 
+TOKEN = "HpFr7FGG1YwQ4D55DwKU6JUD"
+LINES = (
+    "GET /api/v3/series 200 in 12 ms\n",
+    "worker 3 finished job 8841: ok; ",
+    "a b c d e f ",
+)
+
+
+@pytest.mark.parametrize("line", LINES)
+@pytest.mark.parametrize("over", range(-2, 8))
+def test_a_secret_that_ends_at_the_limit_costs_the_record_its_end_only(
+    line: str, over: int
+) -> None:
+    # What is left of the secret at the cut can be laid over the record in two places, so the
+    # record is cut before it. With a held value too, as only then the outputs are laid over it.
+    last = f'{{"token":"{TOKEN}"}}'
+    text = (line * (67000 // len(line)))[: 65536 + over - len(last)] + last + line * 40
+    text = text[:30000] + f"?k={KEY} " + text[30000 + len(f"?k={KEY} ") :]
+    out = mask_for_log(text)
+    assert 65300 < len(out) <= 65536 + len(NOTICE)
+    assert out.endswith(NOTICE)
+    assert out.count(NOTICE) == 1
+    assert "?k=[REDACTED] " in out
+    assert KEY[:4] not in out
+    assert not any(TOKEN[at : at + 3] in out for at in range(len(TOKEN) - 2))
+
+
+def test_a_cut_text_that_can_be_read_as_showing_the_secret_is_cut_before_it() -> None:
+    # A marker at the cut could stand for fewer characters than were hidden there.
+    mark = ("[REDACTED]",)
+    cut = "…[truncated before redaction]"
+    assert masker_module._written_over("ab " + "x" * 12, [(5, 9, mark)], 9) == f"ab xx{cut}"
+    # One with text after it stands for all of them.
+    assert masker_module._written_over("ab secret cd ef", [(3, 9, mark)], 12) == (
+        f"ab [REDACTED] cd{cut}"
+    )
+
+
 def test_a_notice_that_a_marker_took_the_first_words_of_is_read_as_a_cut() -> None:
     from mcparr.safety.masker import _laid
 
