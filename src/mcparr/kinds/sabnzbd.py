@@ -559,7 +559,12 @@ def unlink(value: object) -> tuple[object, list[str]]:
     return _LINK.sub("[link]", value), _LINK.findall(value)
 
 
-_JOB_ID: Final = re.compile(r"SABnzbd_nzo_[A-Za-z0-9_]{1,40}", re.IGNORECASE)
+# An id SABnzbd made is "SABnzbd_nzo_" and eight characters of a-z, 0-9 and "_" (``mkstemp`` in
+# ``get_new_id``, read in 3.7.2, 4.5.3 and 5.2.0). Eight and no more: an "_word" right behind an id
+# is not a part of it. A shorter run that nothing of the alphabet follows is read too.
+_JOB_ID: Final = re.compile(
+    r"SABnzbd_nzo_(?:[a-z0-9_]{8}|[a-z0-9_]{1,7}(?![a-z0-9_]))", re.IGNORECASE
+)
 
 
 def without_ids(value: object, job_id: object = None) -> object:

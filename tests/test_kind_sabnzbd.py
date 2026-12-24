@@ -1673,3 +1673,52 @@ async def test_the_time_for_500_failed_jobs_is_in_proportion_to_that_for_50() ->
     large = min([await cost(500) for _ in range(3)])
     # Ten times the jobs, and the time is far from a hundred times (a linear cost is 10).
     assert large < small * 30
+
+
+# --- a job's id is nowhere in an answer (#516) ------------------------------------------------
+
+OWN_ID = "SABnzbd_nzo_k3m9x2pq"
+OTHER_ID = "SABnzbd_nzo_zz99yy88"
+
+
+async def test_an_id_in_a_queue_name_shows_the_code_and_never_the_id() -> None:
+    fake = FakeSab(queue=[slot(1, nzo_id=OWN_ID, filename=f"Pack.{OWN_ID.lower()}.x")])
+    output, _ = await run("sabnzbd_queue", fake)
+    name = output.items[0].name
+    assert download_code.code(OWN_ID) in name
+    assert OWN_ID.lower() not in dumped(output).lower()
+    assert "nzo_k3m9x2pq" not in dumped(output).lower()
+
+
+async def test_an_id_in_a_history_name_and_a_failure_message_shows_the_code() -> None:
+    row = hist(
+        1, nzo_id=OWN_ID, name=f"Done {OWN_ID}", status="Failed", fail_message=f"{OTHER_ID} gone"
+    )
+    output, _ = await run("sabnzbd_history", FakeSab(history=[row]))
+    shown = dumped(output).lower()
+    assert OWN_ID.lower() not in shown
+    assert OTHER_ID.lower() not in shown
+    assert download_code.code(OWN_ID) in output.items[0].name
+    assert download_code.code(OTHER_ID) in (output.items[0].error or "")
+
+
+async def test_a_warning_with_an_id_shows_its_code() -> None:
+    fake = FakeSab(warnings=[recent(f"Job {OTHER_ID} was paused")])
+    output, _ = await run("sabnzbd_warnings", fake)
+    assert OTHER_ID.lower() not in dumped(output).lower()
+    assert str(download_code.code(OTHER_ID)) in dumped(output)
+
+
+def test_an_id_that_is_too_short_for_a_code_reads_id_in_its_place() -> None:
+    assert sab.without_ids("Job SABnzbd_nzo_x ended") == "Job [id] ended"
+    assert sab.without_ids("Job SABnzbd_nzo_x1 ended", "SABnzbd_nzo_x1") == "Job [id] ended"
+
+
+def test_the_jobs_own_id_is_found_first_in_any_case_and_the_shape_after_it() -> None:
+    code = download_code.code(OWN_ID)
+    other = download_code.code(OTHER_ID)
+    assert sab.without_ids(f"a {OWN_ID.upper()} b {OTHER_ID}", OWN_ID) == f"a {code} b {other}"
+    # What stands behind an id is no part of it.
+    assert sab.without_ids(f"a {OTHER_ID}_word") == f"a {other}_word"
+    assert sab.without_ids(f"a {OWN_ID}_word", OWN_ID) == f"a {code}_word"
+    assert sab.without_ids(5, OWN_ID) == 5
