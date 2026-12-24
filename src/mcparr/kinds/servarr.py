@@ -1,4 +1,5 @@
-"""What Sonarr and Radarr share (and Prowlarr's status): the v3 API's credential, status and health.
+"""What the Servarr kinds share: the credential, status and health of Sonarr's and Radarr's v3 API,
+Lidarr's and Prowlarr's v1.
 
 Each app takes its API key in the ``X-Api-Key`` header; none has a read-only key, so the key MCParr
 holds could write, and only the request list keeps it to reads (PRD R1, R2). ``/system/status``
