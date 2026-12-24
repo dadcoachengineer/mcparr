@@ -27,7 +27,7 @@ import {
   type Theme,
   type TimeFormat,
   useFormats,
-  useUnsavedGuard,
+  useLeaveGuard,
 } from "../hooks";
 
 // Settings (PRD section 7). General edits config.yaml's server section, makes the HTTP transport's
@@ -287,7 +287,7 @@ function ServerForm({
   const dirty = (Object.keys(draft) as (keyof Draft)[]).some((key) =>
     fieldChanged(key, initial, draft),
   );
-  useUnsavedGuard(dirty);
+  useLeaveGuard(dirty, (route) => route === "/settings/general");
 
   const set = <K extends keyof Draft>(field: K, value: Draft[K]): void => {
     setDraft((current) => ({ ...current, [field]: value }));

@@ -72,6 +72,7 @@ from mcparr.credentials import (
 from mcparr.db import Database
 from mcparr.files import FileReadsStuckError, FileTooLargeError, read_in_thread, read_regular
 from mcparr.kinds.base import Folder, ServiceKind
+from mcparr.kinds.emby import URL_NOTE as EMBY_URL_NOTE
 from mcparr.kinds.threadfin import URL_NOTE as THREADFIN_URL_NOTE
 from mcparr.logins import LoginLocks, is_login_withheld, login_gate
 from mcparr.outbound.client import ServiceClient
@@ -292,7 +293,10 @@ KIND_LABELS: Final[Mapping[str, KindLabel]] = {
     "mousehole": KindLabel("MouseHole", "Downloads", icon="waypoints"),
     "threadfin": KindLabel("Threadfin", "Media", url_note=THREADFIN_URL_NOTE, icon="radio-tower"),
     "plex": KindLabel("Plex", "Media", icon="circle-play"),
+    "jellyfin": KindLabel("Jellyfin", "Media", icon="clapperboard"),
+    "emby": KindLabel("Emby", "Media", url_note=EMBY_URL_NOTE, icon="monitor-play"),
     "tautulli": KindLabel("Tautulli", "Media", icon="chart-no-axes-combined"),
+    "tracearr": KindLabel("Tracearr", "Media", icon="radar"),
     "seerr": KindLabel("Seerr", "Media", ("Overseerr", "Jellyseerr"), icon="ticket"),
     "maintainerr": KindLabel("Maintainerr", "Media", icon="brush-cleaning"),
     "kometa": KindLabel("Kometa", "Media", icon="layout-grid"),

@@ -104,3 +104,15 @@ def test_a_settings_error_is_a_sentence_and_not_a_path_or_a_library_message() ->
     assert inst.plain(ConfigError("config.yaml is not valid YAML (line 3)")) == (
         "config.yaml is not valid YAML (line 3)"
     )
+
+
+def test_every_kind_has_a_label_a_group_and_a_neutral_icon() -> None:
+    """A new app gets its name, group and icon in the one list, or this fails."""
+    from mcparr.kinds import KINDS
+
+    missing = sorted(kind for kind in KINDS if kind not in inst.KIND_LABELS)
+    assert missing == [], f"no entry in KIND_LABELS: {missing}"
+    plain = sorted(k for k, label in inst.KIND_LABELS.items() if label.icon == "box")
+    assert plain == [], f"no icon of their own: {plain}"
+    assert {label.group for label in inst.KIND_LABELS.values()} <= set(inst.KIND_GROUPS)
+    assert set(inst.KIND_LABELS) <= set(KINDS)

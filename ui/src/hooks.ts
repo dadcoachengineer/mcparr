@@ -49,7 +49,7 @@ export function useRoute(): Route {
 // --- this browser's storage: blocked (a privacy setting) or full storage throws, even on read.
 // A choice still applies to this page; it is only not kept (#17, #31).
 
-function readStored(key: string): string | null {
+export function readStored(key: string): string | null {
   try {
     return window.localStorage.getItem(key);
   } catch {
@@ -57,7 +57,7 @@ function readStored(key: string): string | null {
   }
 }
 
-function writeStored(key: string, value: string): void {
+export function writeStored(key: string, value: string): void {
   try {
     window.localStorage.setItem(key, value);
   } catch {
@@ -197,48 +197,101 @@ export function useAdvanced(): [boolean, (next: boolean) => void] {
   return [advanced, choose];
 }
 
-// --- leaving a page with unsaved changes (#463). The route is the URL's fragment, so a link, the
-// back button or a typed address all end in a hashchange. This listener is added when the module
-// loads, before the router's own, and stops the event for the router when the person decides to
-// stay: the page is never unmounted, so what was typed is kept.
+// --- leaving a page with unsaved changes (#463): the browser asks before the tab or window closes
+// or reloads, and a move to another page of the interface asks first too. A move is already done
+// when the hash changes, so a refusal puts the old address back before the page has drawn the new
+// route, and the unsaved changes stay where they are. The listener is added when this file loads,
+// ahead of the router's own, so it runs first (the router would otherwise draw the new page and
+// drop the old one with its changes before a refusal could be heard).
+interface Guard {
+  active: boolean;
+  // Which routes are the same page as the guarded one.
+  stays: (route: string) => boolean;
+}
 
-export const UNSAVED = "You have unsaved changes on this page. Leave without saving?";
-let unsaved = 0;
-let settledHash = window.location.hash;
-let reverting = false;
+let guard: Guard = { active: false, stays: () => false };
+const LEAVE_QUESTION = "You have unsaved changes. Leave this page and lose them?";
+// A link click that was answered "leave" is let through; its hash change is not asked again.
+let leaveAllowedUntil = 0;
+let knownLength = typeof window === "undefined" ? 0 : window.history.length;
 
-window.addEventListener("hashchange", (event) => {
-  if (reverting) {
-    reverting = false;
-    event.stopImmediatePropagation();
-    return;
-  }
-  if (unsaved > 0 && !window.confirm(UNSAVED)) {
-    event.stopImmediatePropagation();
-    reverting = true;
-    window.location.hash = settledHash;
-    return;
-  }
-  settledHash = window.location.hash;
-});
+function routeOf(url: string): string {
+  return (url.split("#")[1] ?? "").split("?")[0] ?? "";
+}
 
-// Ask before the page is left while ``dirty``: on a link inside the interface, and on a reload or
-// a closed tab.
-export function useUnsavedGuard(dirty: boolean): void {
-  useEffect(() => {
-    if (!dirty) {
-      return undefined;
-    }
-    unsaved += 1;
-    const ask = (event: BeforeUnloadEvent): void => {
+export function hasUnsavedChanges(): boolean {
+  return guard.active;
+}
+
+// For a move that is not a link to another page of the interface, such as logging out.
+export function confirmLeave(): boolean {
+  return !guard.active || window.confirm(LEAVE_QUESTION);
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("beforeunload", (event) => {
+    if (guard.active) {
       event.preventDefault();
-    };
-    window.addEventListener("beforeunload", ask);
+    }
+  });
+  // A click on a link to another page is asked before the address changes, so that a refusal
+  // leaves the history as it was and Back goes where it went before.
+  document.addEventListener(
+    "click",
+    (event) => {
+      const plain = event.button === 0 && !(event.ctrlKey || event.metaKey || event.shiftKey);
+      const link = (event.target as Element | null)?.closest?.('a[href^="#/"]');
+      if (!guard.active || !plain || !link) {
+        return;
+      }
+      if (guard.stays(routeOf(link.getAttribute("href") ?? ""))) {
+        return;
+      }
+      if (window.confirm(LEAVE_QUESTION)) {
+        leaveAllowedUntil = Date.now() + 1000;
+      } else {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    },
+    true,
+  );
+  window.addEventListener("hashchange", (event) => {
+    const pushed = window.history.length > knownLength;
+    knownLength = window.history.length;
+    if (!guard.active || guard.stays(routeOf(event.newURL))) {
+      return;
+    }
+    if (Date.now() < leaveAllowedUntil) {
+      leaveAllowedUntil = 0;
+      return;
+    }
+    if (window.confirm(LEAVE_QUESTION)) {
+      return;
+    }
+    if (pushed) {
+      // A new entry came in (an address typed or set): put the old address in it, and step back
+      // over it, so the history reads as it did.
+      window.history.replaceState(window.history.state, "", event.oldURL);
+      window.history.back();
+    } else {
+      // Back or Forward moved to an entry the page cannot stay away from: a new entry for the
+      // page it was on, so that the entry moved to is not overwritten.
+      window.history.pushState(window.history.state, "", event.oldURL);
+      knownLength = window.history.length;
+    }
+  });
+}
+
+export function useLeaveGuard(active: boolean, stays: (route: string) => boolean): void {
+  const staysRef = useRef(stays);
+  staysRef.current = stays;
+  useEffect(() => {
+    guard = { active, stays: (route) => staysRef.current(route) };
     return () => {
-      unsaved -= 1;
-      window.removeEventListener("beforeunload", ask);
+      guard = { active: false, stays: () => false };
     };
-  }, [dirty]);
+  }, [active]);
 }
 
 // --- the state of each instance (#460, #462): one kept answer on the server, so a page asks once
@@ -321,6 +374,8 @@ export function ago(epochSeconds: number, now: number = Date.now() / 1000): stri
     return "just now";
   }
   const units: [number, string][] = [
+    [365 * 86400, "year"],
+    [30 * 86400, "month"],
     [86400, "day"],
     [3600, "hour"],
     [60, "minute"],

@@ -15,13 +15,15 @@ Works included
 
 Lucide icons (lucide-react), in the web interface's bundle
   https://github.com/lucide-icons/lucide
-  Icons used: heart-pulse, laptop, log-out, moon, refresh-cw, scroll-text,
-  server, sun, activity, arrow-down-to-line, arrow-right, book-open, bookmark, box,
-  brush-cleaning, captions, chart-no-axes-combined, circle-check, circle-play,
-  circle-question-mark, circle-x, container, copy, external-link, file-text, film,
-  headphones, hourglass, house, key-round, layout-grid, library, list-checks, network, plug,
-  plus, power-off, radio-tower, recycle, repeat, rss, shield-alert, shield-check, ticket, tv,
-  triangle-exclamation-point, waypoints, zap.
+  Icons used: activity, arrow-down-to-line, arrow-right, book-open, bookmark,
+  box, brush-cleaning, captions, chart-no-axes-combined, chevron-down,
+  chevron-right, chevrons-down-up, chevrons-up-down, circle-check,
+  circle-play, clapperboard, circle-question-mark, circle-x, container, copy,
+  external-link, file-text, film, headphones, heart-pulse, hourglass, house,
+  key-round, laptop, layout-grid, library, list-checks, lock, log-out, moon, monitor-play,
+  network, plug, plus, power-off, radar, radio-tower, recycle, refresh-cw, repeat,
+  rss, save, scroll-text, search, server, shield-alert, shield-check, sun,
+  ticket, triangle-exclamation-point, tv, waypoints, x, zap.
   The website (site/index.html) also inlines these, as SVG symbols: chevron-left,
   chevron-right, code, house, life-buoy, map, server, shield-check, star,
   terminal.

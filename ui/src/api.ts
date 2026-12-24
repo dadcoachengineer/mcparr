@@ -448,34 +448,12 @@ export interface ToolView {
   override: Switch | null;
   has_instance: boolean;
   requests: RequestView[];
+  // A tool with no request to send reads files (#463).
+  reads_file: boolean;
 }
 
-export interface ToolList {
-  revision: string | null;
-  // Only in the answer to a save: false when the change is saved and not yet applied (#408).
-  applied?: boolean;
-  error?: string;
-  // When config.yaml's only problem is switches for tools this MCParr does not have: their names,
-  // and the revision of config.yaml they were read from.
-  unknown_overrides?: string[];
-  config_revision?: string;
-  default?: Switch;
-  tools: ToolView[];
-}
-
-export function tools(): Promise<ToolList> {
-  return request<ToolList>("GET", "tools");
-}
-
-export function saveTools(
-  revision: string,
-  switches: { default: Switch; overrides: Record<string, Switch> },
-): Promise<ToolList> {
-  return request<ToolList>("PUT", "tools", { revision, tools: switches });
-}
-
-export function dropUnknownOverrides(revision: string, names: string[]): Promise<ToolList> {
-  return request<ToolList>("POST", "tools/drop-unknown", { revision, names });
+export function dropUnknownOverrides(revision: string, names: string[]): Promise<unknown> {
+  return request<unknown>("POST", "tools/drop-unknown", { revision, names });
 }
 
 // --- activity: every tool call, its arguments already redacted by the server.
@@ -683,15 +661,6 @@ export interface MaskingProblem {
   fate: "kept" | "replaced" | "removed";
 }
 
-export interface MaskingSettings {
-  revision: string | null;
-  // Only in the answer to a save: false when the change is saved and not yet applied (#408).
-  applied?: boolean;
-  error?: string;
-  services: MaskingService[];
-  problems?: MaskingProblem[];
-}
-
 export interface MaskingChange {
   time: number;
   service: string;
@@ -712,15 +681,40 @@ export interface MaskingChanges {
   changes: MaskingChange[];
 }
 
-export function maskingSettings(): Promise<MaskingSettings> {
-  return request<MaskingSettings>("GET", "settings/masking");
+// --- tools and masking, one page (#461): every app with its tools and kinds of value, one save.
+
+export interface AppView extends MaskingService {
+  tools: ToolView[];
 }
 
-export function saveMaskingSettings(
-  revision: string,
-  services: Record<string, Record<string, MaskState>>,
-): Promise<MaskingSettings> {
-  return request<MaskingSettings>("PUT", "settings/masking", { revision, services });
+export interface AppsView {
+  revision: string | null;
+  // Only in the answer to a save: false when the change is saved and not yet applied (#408).
+  applied?: boolean;
+  error?: string;
+  // When config.yaml's only problem is switches for tools this MCParr does not have: their names,
+  // and the revision of config.yaml they were read from.
+  unknown_overrides?: string[];
+  config_revision?: string;
+  default?: Switch;
+  apps: AppView[];
+  // The tools that read several apps at once and belong to none.
+  shared: ToolView[];
+  problems: MaskingProblem[];
+}
+
+// What a save sends: the part that changed, or both. The server writes both or neither.
+export interface AppsSave {
+  tools?: { default: Switch; overrides: Record<string, Switch> };
+  services?: Record<string, Record<string, MaskState>>;
+}
+
+export function apps(): Promise<AppsView> {
+  return request<AppsView>("GET", "apps");
+}
+
+export function saveApps(revision: string, parts: AppsSave): Promise<AppsView> {
+  return request<AppsView>("PUT", "apps", { revision, ...parts });
 }
 
 export function maskingChanges(limit: number, before?: number): Promise<MaskingChanges> {

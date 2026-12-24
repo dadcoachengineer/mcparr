@@ -1,6 +1,5 @@
 import {
   Boxes,
-  EyeOff,
   ExternalLink,
   History,
   House,
@@ -32,7 +31,7 @@ const TOP: readonly NavItem[] = [
   { route: "/home", label: "Home", icon: <House size={16} aria-hidden /> },
   { route: "/activity", label: "Activity", icon: <History size={16} aria-hidden /> },
   { route: "/instances", label: "Instances", icon: <Boxes size={16} aria-hidden /> },
-  { route: "/tools", label: "Tools", icon: <Wrench size={16} aria-hidden /> },
+  { route: "/tools", label: "Tools and Masking", icon: <Wrench size={16} aria-hidden /> },
   { route: "/lookup", label: "Lookup", icon: <Search size={16} aria-hidden /> },
 ];
 
@@ -43,7 +42,6 @@ const SETTINGS: readonly NavItem[] = [
     icon: <SlidersHorizontal size={16} aria-hidden />,
   },
   { route: "/settings/logging", label: "Logging", icon: <Send size={16} aria-hidden /> },
-  { route: "/settings/masking", label: "Masking", icon: <EyeOff size={16} aria-hidden /> },
   { route: "/settings/ui", label: "UI", icon: <Palette size={16} aria-hidden /> },
 ];
 
@@ -53,6 +51,11 @@ const SYSTEM: readonly NavItem[] = [
 
 // Plain links that open in a new tab: nothing is loaded from there.
 const PROJECT_URL = "https://github.com/dadcoachengineer/mcparr";
+
+// The old address of the Masking page leads to the same page as /tools.
+function here(item: NavItem, route: Route): boolean {
+  return item.route === route || (item.route === "/tools" && route === "/settings/masking");
+}
 
 const NEXT_THEME: Record<Theme, Theme> = { dark: "light", light: "system", system: "dark" };
 const THEME_ICON: Record<Theme, ReactNode> = {
@@ -109,8 +112,8 @@ export function Layout(props: LayoutProps): ReactNode {
             <a
               key={item.route}
               href={`#${item.route}`}
-              className={item.route === route ? "nav-link nav-top active" : "nav-link nav-top"}
-              aria-current={item.route === route ? "page" : undefined}
+              className={here(item, route) ? "nav-link nav-top active" : "nav-link nav-top"}
+              aria-current={here(item, route) ? "page" : undefined}
             >
               {item.icon}
               {item.label}

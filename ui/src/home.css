@@ -579,14 +579,14 @@ button.copy {
   border: 0;
 }
 
-.client-picker .choices {
+.client-picker .client-choices {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 8px;
 }
 
-.client-picker .choice {
+.client-picker .client-choice {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -596,12 +596,12 @@ button.copy {
   cursor: pointer;
 }
 
-.client-picker .choice:has(input:checked) {
+.client-picker .client-choice:has(input:checked) {
   border-color: var(--accent);
   color: var(--text-strong);
 }
 
-.client-picker .choice:has(input:focus-visible) {
+.client-picker .client-choice:has(input:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -618,7 +618,7 @@ button.copy {
   margin: 0;
 }
 
-.client-picker .choice.inline {
+.client-picker .client-choice.inline {
   gap: 6px;
   color: var(--text);
 }

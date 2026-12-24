@@ -25,9 +25,9 @@ export function ClientPicker({
   return (
     <fieldset className="client-picker">
       <legend>Which client do you use?</legend>
-      <div className="choices">
+      <div className="client-choices">
         {CLIENTS.map((c) => (
-          <label key={c.id} className="choice inline">
+          <label key={c.id} className="client-choice inline">
             <input
               type="radio"
               name={name}

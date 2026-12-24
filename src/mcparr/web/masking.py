@@ -113,8 +113,11 @@ def default_state(kind: ValueKind) -> str:
     return SHOW if kind in DEFAULT_SHOWN else MASK
 
 
-def _title(service: str) -> str:
+def title_of(service: str) -> str:
     return app_name(service)
+
+
+_title = title_of
 
 
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")

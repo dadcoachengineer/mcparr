@@ -52,7 +52,7 @@ function fixFor(key: string): { href: string; label: string } {
     case "short-unsaved-credential":
       return INSTANCES;
     case "tool":
-      return { href: "#/tools", label: "Tools" };
+      return { href: "#/tools", label: "Tools and Masking" };
     case "http":
       return { href: "#/settings/general", label: "General" };
     case "export":
@@ -60,7 +60,7 @@ function fixFor(key: string): { href: string; label: string } {
     case "user-name-found":
     case "numbered-markers":
     case "numbers-kept":
-      return { href: "#/settings/masking", label: "Masking" };
+      return { href: "#/settings/masking", label: "Tools and Masking" };
     default:
       return { href: "#/system/logs", label: "Logs" };
   }
@@ -667,18 +667,19 @@ function Sees({ data }: { data: HomeData | null }): ReactNode {
           </p>
           {data.masking === undefined || data.masking.length === 0 ? (
             <p>
-              Every app shows what it shows by default. <a href="#/settings/masking">Masking</a>
+              Every app shows what it shows by default.{" "}
+              <a href="#/settings/masking">Tools and Masking</a>
             </p>
           ) : (
             <>
               <p>
                 {data.masking.length === 1 ? "One app shows" : `${data.masking.length} apps show`}{" "}
-                more than the defaults (<a href="#/settings/masking">Masking</a>):
+                more than the defaults (<a href="#/settings/masking">Tools and Masking</a>):
               </p>
               <ul className="plain">
                 {data.masking.map((app) => (
                   <li key={app.kind}>
-                    {app.title}: {app.shown.join(", ").toLowerCase()}
+                    {app.title} shows {app.shown.join(", ").toLowerCase()}
                   </li>
                 ))}
               </ul>

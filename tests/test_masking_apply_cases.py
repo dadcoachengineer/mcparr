@@ -18,6 +18,8 @@ SERVICES = {
     "bazarr",
     "recyclarr",
     "plex",
+    "jellyfin",
+    "emby",
     "tautulli",
     "seerr",
     "maintainerr",

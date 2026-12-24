@@ -8,13 +8,16 @@ import {
   Captions,
   ChartNoAxesCombined,
   CirclePlay,
+  Clapperboard,
   Container,
   Film,
   Headphones,
   LayoutGrid,
   Library,
   ListChecks,
+  MonitorPlay,
   Network,
+  Radar,
   RadioTower,
   Recycle,
   Repeat,
@@ -55,6 +58,9 @@ const ICONS: Readonly<Record<string, typeof Box>> = {
   container: Container,
   activity: Activity,
   network: Network,
+  clapperboard: Clapperboard,
+  "monitor-play": MonitorPlay,
+  radar: Radar,
 };
 
 export function AppIcon({
