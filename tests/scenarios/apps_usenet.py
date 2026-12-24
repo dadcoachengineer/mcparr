@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import base64
+import json
 from typing import Any
 
+import httpx
 from sabnzbd_fixtures import FakeSab, hist, slot
 
-from scenarios.world import World, epoch
+from scenarios.world import NOW, World, epoch
 
 MB = 10**6
 # SABnzbd's status for each state of the world.
@@ -53,3 +56,107 @@ def sabnzbd(world: World) -> FakeSab:
         queue=[_slot(n, d) for n, d in enumerate(live, 1)],
         history=[_hist(n, d) for n, d in enumerate(done, 1)],
     )
+
+
+# --- NZBGet ---------------------------------------------------------------------------------------
+
+NZBGET_USER = "restricted-user"
+NZBGET_PASSWORD = "fake-nzbget-pw-0000"
+NZBGET_STATUS = {"downloading": "DOWNLOADING", "paused": "PAUSED", "queued": "QUEUED"}
+
+
+def _halves(name: str, size: int) -> dict[str, int]:
+    """A size as NZBGet writes it: two unsigned 32-bit halves and MiB."""
+    return {
+        f"{name}Lo": size & 0xFFFFFFFF,
+        f"{name}Hi": size >> 32,
+        f"{name}MB": size >> 20,
+    }
+
+
+def _group(number: int, d: Any) -> dict[str, Any]:
+    size = int(d.size_gb * 10**9)
+    entry: dict[str, Any] = {
+        "NZBID": number,
+        "NZBName": d.release,
+        "NZBNicename": d.release,
+        "Kind": "NZB",
+        "Category": d.category,
+        "Status": NZBGET_STATUS[d.state],
+        "MaxPriority": 0,
+        "FileCount": 40,
+        "RemainingFileCount": int(40 * (1 - d.progress)),
+        "MinPostTime": epoch(d.added),
+        "Health": 1000,
+        "CriticalHealth": 900,
+        # What the arr put there to find its own download again: the tool does not show it.
+        "Parameters": [{"Name": "drone", "Value": d.hash}],
+    }
+    entry.update(_halves("FileSize", size))
+    entry.update(_halves("RemainingSize", int(size * (1 - d.progress))))
+    entry.update(_halves("PausedSize", int(size * (1 - d.progress)) if d.state == "paused" else 0))
+    return entry
+
+
+def _entry(number: int, d: Any) -> dict[str, Any]:
+    failed = d.state == "error"
+    entry = _group(number, d)
+    entry.update(
+        {
+            "ID": number,
+            "Name": d.release,
+            "Status": "FAILURE/HEALTH" if failed else "SUCCESS/ALL",
+            "HistoryTime": epoch(d.added) + 600,
+        }
+    )
+    return entry
+
+
+def nzbget(world: World, request: httpx.Request) -> httpx.Response:
+    wanted = "Basic " + base64.b64encode(f"{NZBGET_USER}:{NZBGET_PASSWORD}".encode()).decode()
+    if request.headers.get("authorization") != wanted:
+        return httpx.Response(401, text="Unauthorized")
+    mine = [d for d in world.downloads if d.client == "nzbget"]
+    live = [d for d in mine if d.state in NZBGET_STATUS]
+    done = sorted((d for d in mine if d.state not in NZBGET_STATUS), key=lambda d: d.added)
+    status = {
+        **_halves("RemainingSize", sum(int(d.size_gb * 10**9 * (1 - d.progress)) for d in live)),
+        **_halves("DownloadedSize", 0),
+        **_halves("MonthSize", 90 * 10**9),
+        **_halves("DaySize", 4 * 10**9),
+        **_halves("FreeDiskSpace", 3 * 10**12),
+        **_halves("TotalDiskSpace", 8 * 10**12),
+        "DownloadRate": 5_000_000,
+        "DownloadRateLo": 5_000_000,
+        "DownloadRateHi": 0,
+        "AverageDownloadRate": 3_000_000,
+        "AverageDownloadRateLo": 3_000_000,
+        "AverageDownloadRateHi": 0,
+        "DownloadLimit": 0,
+        "ThreadCount": 20,
+        "PostJobCount": 0,
+        "UrlCount": 0,
+        "UpTimeSec": 86400,
+        "DownloadTimeSec": 40000,
+        "DownloadPaused": False,
+        "ServerStandBy": False,
+        "PostPaused": False,
+        "ScanPaused": False,
+        "QuotaReached": False,
+        "ServerTime": epoch(NOW),
+        "ResumeTime": 0,
+        "NewsServers": [{"ID": 1, "Active": True}],
+    }
+    results: dict[str, Any] = {
+        "version": "26.3",
+        "listgroups": [_group(n, d) for n, d in enumerate(live, 1)],
+        "history": [_entry(n, d) for n, d in enumerate(done, 100)],
+        "status": status,
+        "servervolumes": [{"ServerID": 0, **_halves("TotalSize", 10**9), "ArticlesPerDays": []}],
+        "log": [],
+    }
+    method = json.loads(request.content).get("method")
+    if method not in results:
+        return httpx.Response(200, content=b'{"version":"1.1","error":{"code":1}}')
+    body = '{\n"version" : "1.1",\n"result" : ' + json.dumps(results[method]) + "\n}"
+    return httpx.Response(200, content=body.encode())

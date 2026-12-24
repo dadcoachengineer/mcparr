@@ -30,7 +30,7 @@ from scenarios import links
 from scenarios.apps import ALL_APPS
 from scenarios.harness import Stack
 from scenarios.proof import normal
-from scenarios.world import World, build_world, busy_evening, crowded
+from scenarios.world import World, build_world, busy_evening, crowded, nzbget_for_both
 
 SNAPSHOTS = Path(__file__).parent / "snapshots"
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")
@@ -99,6 +99,7 @@ def item_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
         links.RADARR_UHD,
         links.SONARR,
         links.SEERR_LOOKUP,
+        links.TDARR_BY_NAME,
     )
     return [call for end in ends for call in end.calls(world)]
 
@@ -166,7 +167,7 @@ def never_filled(answers: dict[str, list[dict[str, Any]]]) -> list[str]:
 def survey() -> tuple[list[str], list[str]]:
     """The shared groups and the never-filled fields of a world with long lists and live streams."""
     with tempfile.TemporaryDirectory() as folder:
-        stack = Stack.build(Path(folder), busy_evening(crowded(build_world())))
+        stack = Stack.build(Path(folder), busy_evening(nzbget_for_both(crowded(build_world()))))
         answers = asyncio.run(read_everything(stack))
     return shared_groups(answers), never_filled(answers)
 

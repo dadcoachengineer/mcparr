@@ -37,7 +37,7 @@ an id. The table is written by `links.py`, and a test fails if this copy is not 
 | Step | From | To | Join | What joins them | The smallest addition |
 | --- | --- | --- | --- | --- | --- |
 | request to library | `seerr_requests: tmdb_id, tvdb_id, rating_key, jellyfin_media_id, title` | `radarr_item (hd): tmdb_id, imdb_id, title` | **id** | tmdb_id | none needed |
-| request to library | `seerr_requests: tmdb_id, tvdb_id, rating_key, jellyfin_media_id, title` | `sonarr_item: tvdb_id, imdb_id, title` | **id** | tvdb_id | none needed |
+| request to library | `seerr_requests: tmdb_id, tvdb_id, rating_key, jellyfin_media_id, title` | `sonarr_item: tvdb_id, imdb_id, title, file_name` | **id** | tvdb_id | none needed |
 | library to request | `radarr_item (hd): tmdb_id, imdb_id, title` | `seerr_requests (tmdb_id asked): tmdb_id, title` | **id** | tmdb_id: seerr_requests takes it as an argument and finds the title's requests | none needed |
 | request to library item | `seerr_requests: tmdb_id, tvdb_id, rating_key, jellyfin_media_id, title` | `plex_item: external_ids, title, show` | **id**: glass, lantern; **name**: paper | rating_key for a film; for a show Seerr holds the show's key, and plex_item is asked for an episode, which has a key of its own | return the show's key (grandparent_rating_key) in plex_item for an episode |
 | request to library item | `seerr_requests: tmdb_id, tvdb_id, rating_key, jellyfin_media_id, title` | `jellyfin_item: external_ids, title` | **id** | jellyfin_media_id | none needed |
@@ -56,21 +56,23 @@ an id. The table is written by `links.py`, and a test fails if this copy is not 
 | grab to download | `radarr_queue: release` | `transmission_torrents: name` | **name** | release name | return the download id and the torrent's hash |
 | grab to download | `sonarr_history: release` | `qbittorrent_torrents: name` | **name** | release name | return the history event's download id and the torrent's hash |
 | grab to download | `sonarr_queue: release` | `sabnzbd_queue: name` | **name** | release name against the job's name; Sonarr's queue returns no download id | return the queue item's download id: it is SABnzbd's job id, which sabnzbd_queue returns |
+| grab to download | `sonarr_queue: release` | `nzbget_queue: name` | **name** | release name against the job's name; Sonarr's queue returns no download id | return the job's drone parameter, which holds the arr's download id, in nzbget_queue |
+| grab to download | `radarr_queue: release` | `nzbget_queue: name` | **name** | release name against the job's name; Radarr's queue returns no download id | return the job's drone parameter, which holds the arr's download id, in nzbget_queue |
 | grab to download | `lidarr_queue: release` | `sabnzbd_queue: name` | **name** | release name against the job's name; Lidarr's queue returns no download id | return the queue item's download id: it is SABnzbd's job id, which sabnzbd_queue returns |
-| import to transcode | `radarr_item (hd): tmdb_id, imdb_id, title` | `tdarr_file: file` | **name** | the title inside the file name; tdarr_file needs the whole path, which Radarr does not return | return the file name in Radarr and let tdarr_file take a file name |
-| import to transcode | `sonarr_item: tvdb_id, imdb_id, title` | `tdarr_file: file` | **name** | the show's name inside the file name; tdarr_file needs the whole path, which Sonarr does not return | return the file name in Sonarr and let tdarr_file take a file name |
+| import to transcode | `radarr_item (hd): tmdb_id, imdb_id, title` | `tdarr_file (file_name): file` | **name** | radarr_item's file_name is tdarr_file's file_name; it finds the file also when a transcode changed the ending | none that makes an id: two folders can hold a file of one name, and tdarr_file then lists the matches and picks none |
+| import to transcode | `sonarr_item: tvdb_id, imdb_id, title, file_name` | `tdarr_file (file_name): file` | **name** | sonarr_item's file_name of an episode (asked with episodes) is tdarr_file's file_name | none that makes an id: two folders can hold a file of one name, and tdarr_file then lists the matches and picks none |
 | import to library | `radarr_item (hd): tmdb_id, imdb_id, title` | `plex_item: external_ids, title, show` | **id** | tmdb and imdb ids | none needed |
-| import to library | `sonarr_item: tvdb_id, imdb_id, title` | `plex_item: external_ids, title, show` | **name** | the show's name: an episode's Plex ids are its own, not the show's | return the show's ids in plex_item for an episode (its grandparent's guids) |
+| import to library | `sonarr_item: tvdb_id, imdb_id, title, file_name` | `plex_item: external_ids, title, show` | **name** | the show's name: an episode's Plex ids are its own, not the show's | return the show's ids in plex_item for an episode (its grandparent's guids) |
 | import to library | `radarr_item (hd): tmdb_id, imdb_id, title` | `jellyfin_item: external_ids, title` | **id** | tmdb and imdb ids | none needed |
 | import to library | `radarr_item (hd): tmdb_id, imdb_id, title` | `emby_item: external_ids, title` | **id** | tmdb and imdb ids | none needed |
 | two versions | `radarr_item (hd): tmdb_id, imdb_id, title` | `radarr_item (uhd): tmdb_id, imdb_id, title` | **id** | tmdb and imdb ids: the same film, not which copy | none needed |
 | two versions | `radarr_item (hd and uhd): tmdb_id, imdb_id` | `plex_item: media[] (two versions)` | **none** | nothing says which of Plex's versions is which Radarr copy | return the arr instance's file id or quality name next to each of Plex's versions |
 | library to viewer | `radarr_item (hd): tmdb_id, imdb_id, title` | `tracearr_history: tmdb_id, imdb_id, tvdb_id, title` | **id**: glass, lantern; **name**: hard | tmdb and imdb ids; Tracearr gave none for the film it could not match, so only its name | follow the play's rating_key to plex_item or jellyfin_item, whose ids join Radarr |
-| library to viewer | `sonarr_item: tvdb_id, imdb_id, title` | `tracearr_history: tmdb_id, imdb_id, tvdb_id, title` | **id** | tvdb and imdb ids | none needed |
+| library to viewer | `sonarr_item: tvdb_id, imdb_id, title, file_name` | `tracearr_history: tmdb_id, imdb_id, tvdb_id, title` | **id** | tvdb and imdb ids | none needed |
 | library to viewer | `plex_item: external_ids, title, show` | `tracearr_history: tmdb_id, imdb_id, tvdb_id, title` | **id**: glass, lantern, paper; **name**: hard | tmdb and imdb ids for a film, and rating_key for an episode (the show's key is grandparent_rating_key); the film Hard was played on Jellyfin, so Plex joins it by name | none for a play on another server: follow its rating_key to that server's item tool |
 | library to viewer | `jellyfin_item: external_ids, title` | `tracearr_history: tmdb_id, imdb_id, tvdb_id, title` | **id** | tmdb and imdb ids | none needed |
 | library to viewer | `radarr_item (hd): tmdb_id, imdb_id, title` | `tautulli_history: title` | **name** | title; tautulli_history returns no id of the media | return Plex's rating key (and the guids) in tautulli_history |
-| library to viewer | `sonarr_item: tvdb_id, imdb_id, title` | `tautulli_history: title` | **name** | the show's name inside the play's title | return Plex's rating key (and the guids) in tautulli_history |
+| library to viewer | `sonarr_item: tvdb_id, imdb_id, title, file_name` | `tautulli_history: title` | **name** | the show's name inside the play's title | return Plex's rating key (and the guids) in tautulli_history |
 | library to viewer | `plex_item: external_ids, title, show` | `tautulli_history: title` | **name** | title; the rating key is in Tautulli's answer but not in MCParr's | return rating_key in tautulli_history |
 | library to viewer | `tautulli_history: title` | `tracearr_history: tmdb_id, imdb_id, tvdb_id, title` | **name** | title | return rating_key in tautulli_history and in tracearr_history |
 | monitor to container | `kuma_status: name` | `docker_containers: name` | **name**: plex, qbittorrent, sonarr; **none**: radarr-hd, radarr-uhd | the name, when a person gave the monitor the container's name | no addition: a monitor's name is free text; Kuma's metrics carry no group, address or container |
@@ -95,8 +97,15 @@ made-up stack and finds the rest by itself. `tests/scenarios/test_discovery.py` 
 * `never_filled.txt`: fields that no made-up app fills. A field a tool returns but the made-up app
   does not send cannot be measured, so it is listed here until the app sends it.
 
-When a line changes and the change is right, rewrite both files with
-`PYTHONPATH=tests uv run python -m scenarios.discover --write` and read the diff.
+When one of these lists changes, do it in this order:
+
+1. Read the changed line. Say what the new or lost field is and whether it is a join.
+2. Decide whether it belongs in the table of links. A join gets a `Link` in `links.py`, and the
+   table above is rewritten from it. A field no made-up app sends gets that app fixed.
+3. Only then write the new list with `PYTHONPATH=tests uv run python -m scenarios.discover --write`.
+
+Do not do step 3 without step 1 and 2. Writing the list first hides the change that the test
+exists to show.
 
 ## Add a question in five steps
 

@@ -16,6 +16,7 @@ from scenarios.world import (
     SECOND,
     TV,
     UHD,
+    UNSEEN,
     Copy,
     Download,
     QueueItem,
@@ -94,7 +95,7 @@ def _queue_record(world: World, item: QueueItem, shape: dict[str, Any]) -> dict[
         "status": "downloading" if item.state == "downloading" else "completed",
         "trackedDownloadStatus": "warning" if item.state == "importBlocked" else "ok",
         "trackedDownloadState": item.state,
-        "protocol": "usenet" if item.client == "SABnzbd" else "torrent",
+        "protocol": "usenet" if item.client in ("SABnzbd", "NZBGet") else "torrent",
         "size": size,
         "sizeleft": int(size * (1 - done)),
         "added": iso(download.added) if download else iso(ago(hours=1)),
@@ -118,6 +119,31 @@ def _air(episode: int) -> datetime:
 
 def _show_copies(world: World) -> list[Copy]:
     return [c for c in world.copies if c.instance == TV]
+
+
+# A file that Tdarr transcoded ends differently in the arr, which stored the file it imported.
+IMPORTED_AS = {UNSEEN: "avi"}
+
+
+def _movie_file(world: World, copy: Any) -> dict[str, Any]:
+    title = world.title(copy.title)
+    ending = IMPORTED_AS.get(copy.title, "mkv")
+    return {
+        "relativePath": f"{title.name} ({title.year}) {copy.quality}.{ending}",
+        "size": int(copy.size_gb * GB),
+        "quality": {"quality": {"name": copy.quality}},
+    }
+
+
+def _episode_file(world: World, copy: Any) -> dict[str, Any]:
+    title = world.title(copy.title)
+    season, number = copy.episode
+    name = f"{title.name} - S{season:02d}E{number:02d} - Chapter {number} {copy.quality}.mkv"
+    return {
+        "relativePath": f"Season {season}/{name}",
+        "size": int(copy.size_gb * GB),
+        "quality": {"quality": {"name": copy.quality}},
+    }
 
 
 def _series(world: World) -> list[dict[str, Any]]:
@@ -167,6 +193,7 @@ def _episodes(world: World) -> list[dict[str, Any]]:
                 "title": f"Chapter {number}",
                 "airDateUtc": iso(_air(number)),
                 "hasFile": bool(copy and copy.imported is not None),
+                "episodeFile": _episode_file(world, copy) if copy and copy.imported else None,
                 "monitored": copy.monitored if copy else True,
                 "series": shown,
             }
@@ -237,6 +264,17 @@ def sonarr(world: World, request: httpx.Request) -> httpx.Response:
         return ok(found[0]) if found else missing()
     shape = {"series": (_series(world) or [{}])[0]}
 
+    def season() -> httpx.Response:
+        params = request.url.params
+        return ok(
+            [
+                e
+                for e in _episodes(world)
+                if str(e["seriesId"]) == params.get("seriesId")
+                and str(e["seasonNumber"]) == params.get("seasonNumber")
+            ]
+        )
+
     def queue() -> httpx.Response:
         records = [
             _queue_record(world, i, {**shape, "episode": _episode_of(world, i.episode)})
@@ -268,6 +306,7 @@ def sonarr(world: World, request: httpx.Request) -> httpx.Response:
             "/api/v3/history": lambda: _paged(request, _only(_sonarr_history(world), request)),
             "/api/v3/wanted/missing": missing_episodes,
             "/api/v3/calendar": calendar,
+            "/api/v3/episode": season,
             "/api/v3/diskspace": lambda: ok(_disks(world)),
             "/api/v3/rootfolder": lambda: ok(_roots(world, "tv")),
             "/api/v3/series": lambda: ok(_series(world)),
@@ -299,9 +338,7 @@ def _movies(world: World, instance: str) -> list[dict[str, Any]]:
                 "sizeOnDisk": int(copy.size_gb * GB) if copy.imported else 0,
                 "path": f"/media/movies/{title.name}",
                 "added": iso(ago(days=90)),
-                "movieFile": {"quality": {"quality": {"name": copy.quality}}}
-                if copy.imported
-                else None,
+                "movieFile": _movie_file(world, copy) if copy.imported else None,
             }
         )
     return out

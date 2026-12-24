@@ -30,6 +30,7 @@ NAME_KEYS = frozenset(
         "user",
         "requester",
         "file",
+        "file_name",
         "nice_name",
         "domain_names",
         "instance",

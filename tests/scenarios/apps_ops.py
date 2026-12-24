@@ -128,6 +128,12 @@ def tdarr(world: World, request: httpx.Request) -> httpx.Response:
         found = [t for t in world.transcodes if t.path == data["docID"]]
         return ok(_file_row(world, found[0])) if found else ok({})
 
+    def search() -> httpx.Response:
+        wanted = json.loads(request.content)["data"]["string"].lower()
+        rows = [_file_row(world, t) for t in world.transcodes]
+        # As Tdarr matches: the text, ignoring case, anywhere in the record's JSON.
+        return ok([r for r in rows if wanted in json.dumps(r, separators=(",", ":")).lower()])
+
     def pies() -> httpx.Response:
         wanted = json.loads(request.content)["data"]["libraryId"]
         return ok({"pieStats": _pies(world, wanted)})
@@ -146,6 +152,7 @@ def tdarr(world: World, request: httpx.Request) -> httpx.Response:
             ),
             "/api/v2/get-nodes": nodes,
             "/api/v2/cruddb": cruddb,
+            "/api/v2/search-db": search,
             "/api/v2/stats/get-pies": pies,
             "/api/v2/client/status-tables": tables,
             "/api/v2/list-footprintId-reports": lambda: ok([]),

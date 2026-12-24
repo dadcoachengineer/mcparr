@@ -325,11 +325,17 @@ async def walk_pages(stack: Stack, spec: ToolSpec, page: int) -> list[Any]:
     raise AssertionError(f"{spec.name}: the walk did not end")
 
 
+# Tools whose pages are of one thing the caller names, walked by their own test below.
+NEEDS_A_SERIES = {"sonarr_item"}
+
+
 def paged_tools(stack: Stack) -> list[ToolSpec]:
     return [
         spec
         for spec in offered(stack)
-        if {"offset", "cursor"} & set(properties(spec)) and readable_without_arguments(spec)
+        if {"offset", "cursor"} & set(properties(spec))
+        and readable_without_arguments(spec)
+        and spec.name not in NEEDS_A_SERIES
     ]
 
 
@@ -348,6 +354,29 @@ async def test_every_paged_tool_walked_with_a_small_page_gives_each_entry_once(
         assert walked == everything, f"{spec.name}: pages of 1 differ from the whole answer"
         twos = await walk_pages(stack, spec, 2)
         assert twos == everything, f"{spec.name}: pages of 2 differ from the whole answer"
+
+
+@inside_session
+async def test_the_episodes_of_a_season_walked_with_a_small_page_give_each_one_once(
+    stack: Stack,
+) -> None:
+    ask = {"instance": "tv", "title": "Paper Lanterns", "episodes": True, "season": 2}
+    whole = await stack.call("sonarr_item", **ask, limit=100)
+    assert not whole.error, whole.text[:200]
+    everything = whole.data["season_episodes"]["items"]
+    assert len(everything) >= 5
+    for size in (1, 2):
+        walked: list[Any] = []
+        offset: int | None = 0
+        for _ in range(len(everything) + 2):
+            reply = await stack.call("sonarr_item", **ask, limit=size, offset=offset)
+            assert not reply.error, reply.text[:200]
+            page = reply.data["season_episodes"]
+            walked.extend(page["items"])
+            offset = page["next_offset"]
+            if offset is None:
+                break
+        assert walked == everything, f"pages of {size} differ from the whole season"
 
 
 # --- at once ------------------------------------------------------------------------------------

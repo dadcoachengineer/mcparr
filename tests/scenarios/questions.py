@@ -32,6 +32,7 @@ from scenarios.world import (
     episode_not_scanned,
     episode_stuck,
     media_disk_full,
+    nzbget_for_both,
     one_warning_one_stopped,
     stalled_downloads,
     usenet_stuck,
@@ -158,6 +159,22 @@ def file_of_last_play(person: str) -> Callable[[Answers], dict[str, Any]]:
         raise LookupError(f"no play of {person} on Plex")
 
     return pick
+
+
+def episode_file_name(number: int) -> Callable[[Answers], dict[str, Any]]:
+    """The file name Sonarr gives an episode: tdarr_file takes it as it is (#504)."""
+
+    def pick(answers: Answers) -> dict[str, Any]:
+        for row in answers.first("sonarr_item")["season_episodes"]["items"]:
+            if row["number"] == number and row["file_name"]:
+                return {"file_name": bare(row["file_name"])}
+        raise LookupError(f"Sonarr gives no file name for episode {number}")
+
+    return pick
+
+
+def movie_file_name(answers: Answers) -> dict[str, Any]:
+    return {"file_name": bare(answers.first("radarr_item")["items"][0]["file_name"])}
 
 
 def artist_of_missing(answers: Answers) -> dict[str, Any]:
@@ -326,18 +343,44 @@ QUESTIONS: tuple[Question, ...] = (
     ),
     Question(
         id="was-it-transcoded",
-        ask="Did Tdarr already convert Lantern Harbor?",
-        situation="The world as it is.",
+        ask="Did Tdarr already convert episode 4 of the new season of Paper Lanterns?",
+        situation="Tdarr finished S02E04, a WEBDL-1080p file, three hours ago.",
         change=same,
         path=(
-            Step("radarr_item", {"instance": "hd", "title": "Lantern"}),
-            Step("radarr_history", {"instance": "hd", "movie_id": 11}),
+            Step("sonarr_item", {"title": "Paper", "episodes": True, "season": 2}),
+            Step("tdarr_file", episode_file_name(4)),
         ),
-        facts=(says("lantern harbor", "radarr_item"),),
-        trap=claims("tdarr", "radarr_item"),
+        facts=(
+            says("paper lanterns - s02e04 - chapter 4 webdl-1080p.mkv", "sonarr_item"),
+            says("transcode transcode success", "tdarr_file"),
+            Fact(
+                "Tdarr found it by its name",
+                lambda a: a.first("tdarr_file")["matched_by"] == "name",
+            ),
+        ),
+        trap=claims("tdarr has no file", "tdarr_file"),
         max_calls=2,
-        gap="Tdarr is asked by a full file path, and no Radarr or Sonarr tool returns a file path.",
-        missing=(Fact("an answer holds a file path", lambda a: "/media/movies" in a.text()),),
+        needs_situation=False,
+    ),
+    Question(
+        id="transcoded-with-another-ending",
+        ask="Is Silent Orchard converted yet?",
+        situation="Radarr imported an .avi, and Tdarr holds the same name as .mkv, still queued.",
+        change=same,
+        path=(
+            Step("radarr_item", {"instance": "hd", "title": "Silent"}),
+            Step("tdarr_file", movie_file_name),
+        ),
+        facts=(
+            says("silent orchard (2018) bluray-1080p.avi", "radarr_item"),
+            says("transcode queued", "tdarr_file"),
+            Fact(
+                "Tdarr matched it without the ending",
+                lambda a: a.first("tdarr_file")["matched_by"] == "name without its ending",
+            ),
+        ),
+        trap=claims("tdarr has no file", "tdarr_file"),
+        max_calls=2,
         needs_situation=False,
     ),
     Question(
@@ -596,6 +639,20 @@ QUESTIONS: tuple[Question, ...] = (
         ),
         max_calls=2,
         needs_situation=False,
+    ),
+    Question(
+        id="nzbget-paused",
+        ask="Sonarr says the new Paper Lanterns episode is downloading. Is it moving?",
+        situation="NZBGet holds the episode's job paused at 40 percent. Sonarr's queue says "
+        "downloading.",
+        change=nzbget_for_both,
+        path=(Step("sonarr_queue"), Step("nzbget_queue")),
+        facts=(
+            says("downloading: paper lanterns s02e05", "sonarr_queue"),
+            says("paused 40%: paper.lanterns.s02e05", "nzbget_queue"),
+        ),
+        trap=claims("downloading 40%", "nzbget_queue"),
+        max_calls=2,
     ),
     Question(
         id="usenet-which-job",

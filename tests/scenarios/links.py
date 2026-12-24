@@ -35,6 +35,7 @@ from scenarios.world import (
     World,
     album_stuck,
     episode_not_imported,
+    nzbget_for_both,
     usenet_stuck,
 )
 
@@ -181,7 +182,24 @@ RADARR_HD = End("radarr_item (hd): tmdb_id, imdb_id, title", arr_items("radarr_i
 RADARR_UHD = End(
     "radarr_item (uhd): tmdb_id, imdb_id, title", arr_items("radarr_item", UHD), by_copy
 )
-SONARR = End("sonarr_item: tvdb_id, imdb_id, title", arr_items("sonarr_item", TV), by_copy)
+
+
+def sonarr_calls(world: World) -> list[Call]:
+    """The series, with the episodes of its newest season and their file names."""
+    return [
+        (tool, {**args, "episodes": True, "season": 2})
+        for tool, args in arr_items("sonarr_item", TV)(world)
+    ]
+
+
+def with_episodes(world: World, args: dict[str, Any], data: dict[str, Any]) -> list[Row]:
+    return [
+        (subject, {**row, "season_episodes": data["season_episodes"]})
+        for subject, row in by_copy(world, args, data)
+    ]
+
+
+SONARR = End("sonarr_item: tvdb_id, imdb_id, title, file_name", sonarr_calls, with_episodes)
 
 
 def _plex_calls(world: World) -> list[Call]:
@@ -261,16 +279,33 @@ TRANSMISSION = End(
 DELUGE = End("deluge_torrents: name", one_call("deluge_torrents", limit=100), titled("items"))
 
 
-def _tdarr_calls(world: World) -> list[Call]:
-    return [("tdarr_file", {"file_path": t.path}) for t in world.transcodes]
+def arr_file_name(world: World, path: str) -> str:
+    """The file name the arr stored for the file that Tdarr holds at ``path``: the same name up to
+    its ending, as a transcode can change the ending."""
+    from scenarios.apps_arr import _episode_file, _movie_file
+
+    stem = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    for copy in world.copies:
+        if copy.imported is None:
+            continue
+        stored = (_movie_file if copy.episode is None else _episode_file)(world, copy)
+        name = str(stored["relativePath"]).rsplit("/", 1)[-1]
+        if name.rsplit(".", 1)[0] == stem:
+            return name
+    raise LookupError(f"no arr file for {path}")
 
 
-def _tdarr_rows(world: World, args: dict[str, Any], data: dict[str, Any]) -> list[Row]:
-    found = next(t for t in world.transcodes if t.path == args["file_path"])
+def _tdarr_by_name_calls(world: World) -> list[Call]:
+    return [("tdarr_file", {"file_name": arr_file_name(world, t.path)}) for t in world.transcodes]
+
+
+def _tdarr_by_name_rows(world: World, args: dict[str, Any], data: dict[str, Any]) -> list[Row]:
+    stem = args["file_name"].rsplit(".", 1)[0]
+    found = next(t for t in world.transcodes if t.path.rsplit("/", 1)[-1].startswith(stem))
     return [(found.title, data)]
 
 
-TDARR_FILE = End("tdarr_file: file", _tdarr_calls, _tdarr_rows)
+TDARR_BY_NAME = End("tdarr_file (file_name): file", _tdarr_by_name_calls, _tdarr_by_name_rows)
 
 # The things below are apps, named by the container that runs each.
 APP_OF_INSTANCE = {
@@ -364,6 +399,7 @@ PLEX_PEOPLE = End(
 LIDARR_QUEUE = End(
     "lidarr_queue: release", one_call("lidarr_queue", instance=MUSIC), titled("items")
 )
+NZBGET_QUEUE = End("nzbget_queue: name", one_call("nzbget_queue", limit=100), titled("items"))
 SAB_QUEUE = End("sabnzbd_queue: name", one_call("sabnzbd_queue", limit=100), titled("items"))
 
 
@@ -637,6 +673,28 @@ LINKS: list[Link] = [
         True,
     ),
     Link(
+        "sonarr-nzbget",
+        "grab to download",
+        SONARR_QUEUE,
+        NZBGET_QUEUE,
+        "name",
+        "release name against the job's name; Sonarr's queue returns no download id",
+        "return the job's drone parameter, which holds the arr's download id, in nzbget_queue",
+        nzbget_for_both,
+        True,
+    ),
+    Link(
+        "radarr-nzbget",
+        "grab to download",
+        RADARR_QUEUE_HD,
+        NZBGET_QUEUE,
+        "name",
+        "release name against the job's name; Radarr's queue returns no download id",
+        "return the job's drone parameter, which holds the arr's download id, in nzbget_queue",
+        nzbget_for_both,
+        True,
+    ),
+    Link(
         "lidarr-sabnzbd",
         "grab to download",
         LIDARR_QUEUE,
@@ -652,21 +710,22 @@ LINKS: list[Link] = [
         "radarr-tdarr",
         "import to transcode",
         RADARR_HD,
-        TDARR_FILE,
+        TDARR_BY_NAME,
         "name",
-        "the title inside the file name; tdarr_file needs the whole path, which Radarr does not "
-        "return",
-        "return the file name in Radarr and let tdarr_file take a file name",
+        "radarr_item's file_name is tdarr_file's file_name; it finds the file also when a "
+        "transcode changed the ending",
+        "none that makes an id: two folders can hold a file of one name, and tdarr_file then lists "
+        "the matches and picks none",
     ),
     Link(
         "sonarr-tdarr",
         "import to transcode",
         SONARR,
-        TDARR_FILE,
+        TDARR_BY_NAME,
         "name",
-        "the show's name inside the file name; tdarr_file needs the whole path, which Sonarr does "
-        "not return",
-        "return the file name in Sonarr and let tdarr_file take a file name",
+        "sonarr_item's file_name of an episode (asked with episodes) is tdarr_file's file_name",
+        "none that makes an id: two folders can hold a file of one name, and tdarr_file then lists "
+        "the matches and picks none",
     ),
     # --- library
     Link("radarr-plex", "import to library", RADARR_HD, PLEX_ITEM, "id", "tmdb and imdb ids", ""),

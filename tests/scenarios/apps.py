@@ -32,7 +32,7 @@ from scenarios.apps_ops import (
     qbitmanage_options,
     tdarr,
 )
-from scenarios.apps_usenet import sabnzbd
+from scenarios.apps_usenet import NZBGET_PASSWORD, NZBGET_USER, nzbget, sabnzbd
 
 ALL_APPS: dict[str, App] = {
     app.instance: app
@@ -57,6 +57,14 @@ ALL_APPS: dict[str, App] = {
         ),
         App("lidarr", "music", "192.0.2.16", 8686, stateless(lidarr)),
         App("sabnzbd", "usenet", "192.0.2.23", 8080, sabnzbd),
+        App(
+            "nzbget",
+            "news",
+            "192.0.2.24",
+            6789,
+            stateless(nzbget),
+            credential={"username": NZBGET_USER, "password": NZBGET_PASSWORD},
+        ),
         App("prowlarr", "indexers", "192.0.2.14", 9696, stateless(prowlarr)),
         App("autobrr", "announce", "192.0.2.15", 7474, stateless(autobrr)),
         App(

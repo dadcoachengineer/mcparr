@@ -766,6 +766,35 @@ def usenet_stuck(world: World) -> World:
     )
 
 
+def nzbget_for_both(world: World) -> World:
+    """NZBGet holds two jobs the arrs asked for: the new episode (40 percent, paused) and a new
+    copy of Hard Reset in HD (downloading). Each job's `drone` parameter holds the download id."""
+    world = episode_not_imported(world)
+    episode_release = world.title(PAPER).release
+    hard = world.title(HARD)
+    jobs = tuple(
+        replace(d, client="nzbget", state="paused", progress=0.4) if d.episode == EPISODE else d
+        for d in world.downloads
+    )
+    movie = Download(
+        hard.release, HARD, "nzbget", "downloading", 0.6, 28.0, "movies", ago(hours=2), "c7" * 20
+    )
+    return replace(
+        world,
+        downloads=(*jobs, movie),
+        queue=(
+            *(
+                replace(q, state="downloading", client="NZBGet") if q.episode == EPISODE else q
+                for q in world.queue
+            ),
+            QueueItem(HARD, HD, hard.release, "downloading", "", "NZBGet", movie.hash),
+        ),
+        grabs=tuple(
+            replace(g, client="nzbget") if g.release == episode_release else g for g in world.grabs
+        ),
+    )
+
+
 def album_stuck(world: World) -> World:
     """Lidarr grabbed the new album from usenet and SABnzbd holds it paused at 40 percent."""
     release = world.title(SECOND).release
