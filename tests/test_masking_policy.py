@@ -408,11 +408,12 @@ def test_the_kinds_only_some_services_have() -> None:
     assert having[V.IRC_NICK] == {"autobrr"}
     assert having[V.DISPLAY_NAME] == {"plex", "jellyfin", "emby", "tautulli", "tracearr", "seerr"}
     assert having[V.FILE_PATH] == {
-        "sonarr", "radarr", "lidarr", "prowlarr", "bazarr", "tdarr", "calibreweb", "docker", "kometa",
-        "recyclarr", "openaudible", "transmission",
+        "sonarr", "radarr", "lidarr", "prowlarr", "bazarr", "tdarr", "calibreweb", "docker",
+        "kometa", "recyclarr", "openaudible", "transmission",
     }  # fmt: skip
     assert having[V.TRACKER_NAME] == {
-        "sonarr", "radarr", "lidarr", "prowlarr", "qbittorrent", "deluge", "autobrr", "transmission",
+        "sonarr", "radarr", "lidarr", "prowlarr", "qbittorrent", "deluge", "autobrr",
+        "transmission",
     }  # fmt: skip
 
 
