@@ -57,13 +57,17 @@ _START: Final = re.compile(r"(?=[^0-9]*[0-9])[0-9A-Za-z:_-]{4,32}(?![0-9A-Za-z:_
 _MARKER_ONLY: Final = re.compile(r"\[REDACTED[A-Za-z0-9-]*\]")
 
 _QUERY_SEPARATOR: Final = re.compile(r"(&amp;|&|%26|\\+u0026|;)", re.IGNORECASE)
-# A secret's name, as the masker reads one: a password, a key, a token (``p=``, ``password[]=``).
+# A secret's name, as the masker reads one: a password, a key, a token (``password[]=``). A bare
+# ``p`` is one only beside a user name (see ``_hide_in_query``): ``?p=2`` is a page.
 _PASSWORD_NAME: Final = re.compile(
-    r"(?:^|[_.\-\[])(?:p|pass|password|passwd|pwd|secret|key|apikey|api_key|token|auth)(?:\[\])?\]?$"
+    r"(?:^|[_.\-\[])(?:pass|password|passwd|pwd|secret|key|apikey|api_key|token)(?:\[\])?\]?$"
 )
+_SHORT_NAME: Final = re.compile(r"p(?:\[\])?")
 _USER_NAME: Final = re.compile(
     r"(?:^|[_.\-\[])(?:user|username|user_?name|login|uname|usr|account)(?:\[\])?\]?$|^u$"
 )
+_ESCAPE_BEGUN: Final = re.compile(r"\\u[0-9A-Fa-f]{0,3}\Z")
+_DIGITS: Final = re.compile(r"[0-9]+")
 _EQUALS: Final = re.compile(r"=|%3D", re.IGNORECASE)
 
 
@@ -75,13 +79,24 @@ def hide_logins(text: str, mark: str, cut: str = "") -> str:
         return text
     body = text[: -len(cut)] if cut and text.endswith(cut) else text
     at_cut = body is not text
-    hidden = _scan(body, mark, at_cut, 0)
+    # A backslash that ends a cut text starts an escape the cut took away (``\``, ``\u00``): it
+    # belongs to the link.
+    stripped = _without_begun_escape(body) if at_cut else body
+    hidden = _scan(stripped, mark, at_cut, 0) + body[len(stripped) :]
     return hidden + cut if at_cut else hidden
 
 
 # A link in the query of a link in the query of a link: past this depth the query is hidden whole,
 # so the time stays linear.
 _MOST_NESTED: Final = 6
+
+
+def _without_begun_escape(body: str) -> str:
+    # Only the last 5 characters are looked at, so the time does not grow with a run of backslashes.
+    tail = body[-5:]
+    found = _ESCAPE_BEGUN.search(tail)
+    kept = body[: len(body) - len(tail) + found.start()] if found else body
+    return kept.rstrip("\\")
 
 
 def _scan(text: str, mark: str, at_cut: bool, depth: int) -> str:
@@ -104,17 +119,17 @@ def _login(link: re.Match[str], mark: str, at_cut: bool, end: int, depth: int) -
 
 def _hide_in_path(path: str, mark: str, *, cut: bool) -> str:
     pieces = _SEPARATOR.split(path)
-    # The parts are the even pieces; a path may end in separators (``1.ts/``), which are not parts.
+    # The parts are the even pieces. From a word on, only the parts up to the one that starts with
+    # the number count: what follows it, whatever it holds (``1.m3u8|Referer=http://a.example/``),
+    # does not matter.
     count = len(pieces) // 2 + 1
-    while count > 1 and pieces[2 * (count - 1)] == "":
-        count -= 1
     for at in range(1, count):
         word = pieces[2 * at].lower()
         if word not in _WORDS:
             continue
         after = count - at - 1
         whole = 5 if word == "timeshift" else 3
-        if (after == whole and _is_stream(word, pieces, at)) or cut:
+        if (after >= whole and _is_stream(word, pieces, at)) or cut:
             for offset in (1, 2):
                 if offset <= after:
                     pieces[2 * (at + offset)] = mark
@@ -138,13 +153,27 @@ def _hide_in_query(tail: str, mark: str, *, cut: bool) -> str:
         return tail
     items = _QUERY_SEPARATOR.split(tail[1:])
     names = [_name(item) for item in items[::2]]
+    secret = {at for at, name in enumerate(names) if _PASSWORD_NAME.search(name)}
+    # A ``p`` stands for a password only right beside a user name, and not when both are digits
+    # alone (``?user=5&p=2``).
+    for at, name in enumerate(names):
+        if _SHORT_NAME.fullmatch(name):
+            for near in (at - 1, at + 1):
+                beside = 0 <= near < len(names) and _USER_NAME.search(names[near])
+                if beside and not _both_numbers(items[2 * at], items[2 * near]):
+                    secret.update((at, near))
     # A query cut in this link may be cut before the password: the user name is hidden as it is.
-    if not cut and not any(_PASSWORD_NAME.search(name) for name in names):
+    if not cut and not secret:
         return tail
     for at, name in enumerate(names):
-        if _USER_NAME.search(name) or _PASSWORD_NAME.search(name):
+        if at in secret or _USER_NAME.search(name):
             items[2 * at] = _with_value(items[2 * at], mark)
     return "?" + "".join(items)
+
+
+def _both_numbers(first: str, second: str) -> bool:
+    values = [_EQUALS.split(item, maxsplit=1)[1:] for item in (first, second)]
+    return all(v and _DIGITS.fullmatch(v[0]) for v in values)
 
 
 def _name(item: str) -> str:

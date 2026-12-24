@@ -60,28 +60,28 @@ heading to the next, as the notes of that version's GitHub Release.
   20,000 made-up keys of 43 characters, 233 showed in part before and none now. Only that prefix
   is read this way: other apps' keys are hidden only by the shapes above.
 - **A tracker's passkey in the path of a download link is hidden**
-  ([#444](https://github.com/dadcoachengineer/mcparr/issues/444)). In autobrr's errors, the path of every link is now `[REDACTED]` (a push to qBittorrent no longer
-  shows `/api/v2/torrents/add`). In other text, such as an app's log, a run of 16 or more letters
-  and digits in the path, query or fragment of a link with `download`, `torrent`, `rss`, `dl` or
-  `nzb` in it is hidden unless it reads as words, a title or a number. The link may have no
-  scheme, may be percent-encoded, JSON-escaped or nested in another link, and may be cut. A key of
-  mixed capitals and digits shows in fewer than 1 in 2,000 cases, one of small letters alone in 4
-  in 100 at 16 characters. Not recognized: a key under 16 characters, one written in pieces joined
-  by a dot, `-`, `_`, `&` or `%`, one made of short capitalized chunks, and a link broken over two
-  lines. The rates for each kind of key
-  and the rest are in `docs/web-interface.md`.
-
+  ([#444](https://github.com/dadcoachengineer/mcparr/issues/444)). In autobrr's errors, the path of
+  every link is now `[REDACTED]` (a push to qBittorrent no longer shows `/api/v2/torrents/add`). In
+  other text, such as an app's log, a run of 16 or more letters and digits in the path, query or
+  fragment of a link with `download`, `torrent`, `rss`, `dl` or `nzb` in it is hidden unless it
+  reads as words, a title or a number. The link may have no scheme, may be percent-encoded,
+  JSON-escaped or nested in another link, and may be cut. A key of mixed capitals and digits shows
+  in fewer than 1 in 2,000 cases, one of small letters alone in 4 in 100 at 16 characters. Not
+  recognized: a key under 16 characters, one written in pieces joined by a dot, `-`, `_`, `&` or
+  `%`, one made of short capitalized chunks, and a link broken over two lines. The rates for each
+  kind of key and the rest are in `docs/web-interface.md`.
 - **A login in the path of a link is hidden**
-  ([#476](https://github.com/dadcoachengineer/mcparr/issues/476)). IPTV providers put the user name and password in the path of a stream link
-  (`/live/USER/PASSWORD/12345.ts`, also `movie`, `series` and
-  `/timeshift/USER/PASSWORD/60/START/1.ts`). Both now read `[REDACTED]` in a link with a host,
-  with or without a scheme, and in a request line (`GET /live/U/P/1.ts`). In a query, a user name
-  beside a password, key, token or secret is hidden too (`get.php?username=...&password=...`). Not
-  recognized: a path with no word in front (`/USER/PASSWORD/12345` looks like `/user/repo/123`)
-  and a user name with no secret beside it. Lines with no login also change when they have the
-  shape, such as a camera's `https://host/live/1/2/3.ts` and
-  `https://host/hls/live/123/segment/45.ts`. A container that works with such links, such as an
-  M3U proxy, should stay out of the list for `docker_logs`.
+  ([#476](https://github.com/dadcoachengineer/mcparr/issues/476)). IPTV providers put the user name
+  and password in the path of a stream link (`/live/USER/PASSWORD/12345.ts`, also `movie`, `series`
+  and `/timeshift/USER/PASSWORD/60/START/1.ts`). Both now read `[REDACTED]` in a link with a host,
+  with or without a scheme, and in a request line (`GET /live/U/P/1.ts`). What follows the number
+  never matters (`1.m3u8|Referer=http://a.example/`). In a query, a user name beside a password,
+  key, token or secret, or beside a `p` (`?u=U&p=P`), is hidden too
+  (`get.php?username=...&password=...`). Not recognized: a path with no word in front
+  (`/USER/PASSWORD/12345` looks like `/user/repo/123`) and a user name with no secret beside it.
+  Lines with no login also change when they have the shape, such as a camera's
+  `https://host/live/1/2/3.ts` and `https://host/hls/live/123/segment/45.ts`. A container that works
+  with such links, such as an M3U proxy, should stay out of the list for `docker_logs`.
 - **Deluge:** `deluge_transfer`, `deluge_torrents` and `deluge_categories`, read-only, through the Web UI's JSON-RPC (Deluge 2.0 to 2.2). The password gives an administrator's session, so only MCParr's request list keeps it to reads. MCParr asks first whether the Web UI has a daemon and never connects one.
 - **`sonarr_queue` and `radarr_queue` list downloads the app doesn't recognize
   ([#411](https://github.com/dadcoachengineer/mcparr/issues/411)):** a download added to the client
@@ -266,13 +266,15 @@ heading to the next, as the notes of that version's GitHub Release.
   which the Masking page's `file_path` setting hides. A wrong user name or password is sent once
   and never again until it changes.
 - **autobrr's errors show the release's name**
-  ([#443](https://github.com/dadcoachengineer/mcparr/issues/443)). The error of a failed push repeats the release's name, and the first part of a name with no file
-  extension read `[REDACTED-HOST]`. The name is now shown as the answer's `name` field shows it,
-  also with spaces or signs such as `+`, `&`, `'` or `[`. A value MCParr stores, a host or key
-  beside the name, and a name that is a host name from end to end (`Some.Show.WEB`) stay hidden. A
-  host written inside a longer name MCParr does not store (`Show.irc.example.net.1080p`) is shown.
-  Over HTTP the host of a link in autobrr's errors reads `[REDACTED-HOST-1]` with a number, and so
-  does the same host written bare in the same text.
+  ([#443](https://github.com/dadcoachengineer/mcparr/issues/443)). The error of a failed push
+  repeats the release's name, and the first part of a name with no file extension read
+  `[REDACTED-HOST]`. The name is now shown as the answer's `name` field shows it, also with spaces
+  or signs such as `+`, `&`, `'` or `[`. A value MCParr stores, a host or key beside the name, and a
+  name that is a host name from end to end (`Some.Show.WEB`) stay hidden. A host written inside a
+  longer name MCParr does not store (`Show.irc.example.net.1080p`) is shown. Over HTTP the host of a
+  link in autobrr's errors reads `[REDACTED-HOST-1]` with a number, and so does the same host
+  written bare in the same text.
+
 ## 0.5.0
 
 You decide what your assistant may see. Until now MCParr hid every address, email address and user

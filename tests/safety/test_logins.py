@@ -36,6 +36,9 @@ HIDDEN = {
     "trailing slash": "http://tv.example.net/live/{u}/{p}/1.ts/",
     "trailing slashes": "http://tv.example.net/live/{u}/{p}/1.ts//",
     "no extension, dot": "http://tv.example.net/live/{u}/{p}/12345.",
+    "kodi header": "http://tv.example.net/live/{u}/{p}/1.m3u8|User-Agent=Mozilla/5.0",
+    "kodi referer": "http://tv.example.net/live/{u}/{p}/1.m3u8|Referer=http://a.example/",
+    "kodi, deep": "http://tv.example.net/live/{u}/{p}/1.m3u8|Referer=http://a.example/x/y/z",
     "in a link, encoded": "https://r.ex/go?u=http%3A%2F%2Ftv.example.net%2Flive%2F{u}%2F{p}%2F1",
 }
 QUERIES = {
@@ -105,6 +108,14 @@ ORDINARY = [
     "/live/12345.ts",
     "/live/a/12345.ts",
     "http://tv.example.net/live/a/b/c/1.ts",
+    "/list?p=2",
+    "/forum/topic?id=5&p=3",
+    "http://tv.example.net/x?user=5&p=2",
+    "http://tv.example.net/x?p=3&user=5",
+    "http://tv.example.net/x?page=2&p=3",
+    "http://tv.example.net/x?p=3&order=asc",
+    "http://tv.example.net/timeshift/a/b/60min/2026-12-24:10-00/5.ts",
+    "http://tv.example.net/timeshift/a/b/60/" + "x1" * 20 + "/5.ts",
     "http://tv.example.net/live/a/b/notanumber",
     "http://tv.example.net/live/a/b/",
     "http://tv.example.net/timeshift/a/b/60/1.ts",
@@ -270,3 +281,40 @@ def test_a_path_of_many_words_is_read_in_time_that_grows_with_its_length() -> No
     run(1000)
     small, large = run(4_000), run(32_000)
     assert large < max(small, 0.005) * 30
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "http://tv.example.net/get.php?u={u}&p={p}",
+        "http://tv.example.net/get.php?username={u}&p={p}",
+        "http://tv.example.net/get.php?p={p}&username={u}",
+        "http://tv.example.net/get.php?user=7&p={p}",
+    ],
+)
+def test_a_p_beside_a_user_name_is_a_password(line: str) -> None:
+    found = redact(line.format(u=USER, p=PASSWORD))
+    assert not shows(found, USER, PASSWORD), found
+
+
+@pytest.mark.parametrize(
+    "plain",
+    [
+        rf"see http:\/\/tv.example.net\/live\/{USER}\/{PASSWORD}\/1.ts and more text after it",
+        f"see http://tv.example.net/get.php?username={USER}\\u0026password={PASSWORD} and more",
+        f"see http://tv.example.net/get.php?username={USER}&password={PASSWORD} and more",
+    ],
+)
+def test_a_cut_on_a_backslash_or_a_begun_escape_never_shows_the_user_name(plain: str) -> None:
+    for length in range(10, len(plain)):
+        found = redact(plain, max_length=length)
+        assert "alic" not in found, (length, found)
+
+
+def test_a_link_nested_past_the_limit_has_its_query_hidden_whole() -> None:
+    from mcparr.safety.logins import hide_logins
+
+    deep = "https://r.example/go?u=" * 9 + "http://tv.example.net/get.php?x=1"
+    found = hide_logins(deep, "[X]")
+    assert "tv.example.net" not in found
+    assert found.endswith("?[X]")
