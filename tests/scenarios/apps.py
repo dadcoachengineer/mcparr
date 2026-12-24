@@ -9,7 +9,7 @@ from __future__ import annotations
 import httpx
 from deluge_server import PASSWORD as DELUGE_PASSWORD
 
-from scenarios.apps_arr import autobrr, prowlarr, radarr, seerr, sonarr
+from scenarios.apps_arr import autobrr, lidarr, prowlarr, radarr, seerr, sonarr
 from scenarios.apps_base import App, stateless
 from scenarios.apps_clients import deluge, qbittorrent, transmission
 from scenarios.apps_media import (
@@ -32,6 +32,7 @@ from scenarios.apps_ops import (
     qbitmanage_options,
     tdarr,
 )
+from scenarios.apps_usenet import sabnzbd
 
 ALL_APPS: dict[str, App] = {
     app.instance: app
@@ -54,6 +55,8 @@ ALL_APPS: dict[str, App] = {
             stateless(radarr("uhd", "5.14.0.9383")),
             container="radarr-uhd",
         ),
+        App("lidarr", "music", "192.0.2.16", 8686, stateless(lidarr)),
+        App("sabnzbd", "usenet", "192.0.2.23", 8080, sabnzbd),
         App("prowlarr", "indexers", "192.0.2.14", 9696, stateless(prowlarr)),
         App("autobrr", "announce", "192.0.2.15", 7474, stateless(autobrr)),
         App(

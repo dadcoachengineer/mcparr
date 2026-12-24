@@ -10,7 +10,9 @@ import httpx
 from scenarios.apps_base import missing, ok, page_of, route
 from scenarios.world import (
     HD,
+    MUSIC,
     NOW,
+    SECOND,
     TV,
     UHD,
     Copy,
@@ -91,7 +93,7 @@ def _queue_record(world: World, item: QueueItem, shape: dict[str, Any]) -> dict[
         "status": "downloading" if item.state == "downloading" else "completed",
         "trackedDownloadStatus": "warning" if item.state == "importBlocked" else "ok",
         "trackedDownloadState": item.state,
-        "protocol": "torrent",
+        "protocol": "usenet" if item.client == "SABnzbd" else "torrent",
         "size": size,
         "sizeleft": int(size * (1 - done)),
         "added": iso(download.added) if download else iso(ago(hours=1)),
@@ -394,6 +396,149 @@ def radarr(instance: str, version: str):  # type: ignore[no-untyped-def]
     return handle
 
 
+# --- Lidarr ---------------------------------------------------------------------------------------
+
+ARTIST = {"id": 7, "name": "The Example Band", "mbid": "0b8d1b3e-6f0e-4a55-9c1d-3f0a1b2c3d4e"}
+
+
+def _albums(world: World) -> list[dict[str, Any]]:
+    out = []
+    for title in world.titles:
+        if title.kind != "album":
+            continue
+        copy = next((c for c in world.copies if c.title == title.key and c.instance == MUSIC), None)
+        have = copy is not None and copy.imported is not None
+        out.append(
+            {
+                "id": copy.arr_id if copy else 71,
+                "artistId": ARTIST["id"],
+                "title": title.name,
+                "albumType": "Album",
+                "releaseDate": iso(ago(days=9)) if title.key == SECOND else "2024-03-01T00:00:00Z",
+                "monitored": True,
+                "lastSearchTime": None if title.key == SECOND else iso(ago(days=9)),
+                "statistics": {
+                    "trackFileCount": 10 if have else 0,
+                    "trackCount": 10,
+                    "sizeOnDisk": int(copy.size_gb * GB) if have and copy else 0,
+                },
+            }
+        )
+    return out
+
+
+def _artist(world: World) -> dict[str, Any]:
+    albums = _albums(world)
+    return {
+        "id": ARTIST["id"],
+        "artistName": ARTIST["name"],
+        "status": "continuing",
+        "monitored": True,
+        "foreignArtistId": ARTIST["mbid"],
+        "added": iso(ago(days=90)),
+        "path": f"/media/music/{ARTIST['name']}",
+        "statistics": {
+            "albumCount": len(albums),
+            "trackFileCount": sum(a["statistics"]["trackFileCount"] for a in albums),
+            "trackCount": sum(a["statistics"]["trackCount"] for a in albums),
+            "totalTrackCount": sum(a["statistics"]["trackCount"] for a in albums),
+            "sizeOnDisk": sum(a["statistics"]["sizeOnDisk"] for a in albums),
+        },
+    }
+
+
+def _lidarr_history(world: World) -> list[dict[str, Any]]:
+    artist = _artist(world)
+    albums = {a["title"]: a for a in _albums(world)}
+    events: list[tuple[datetime, dict[str, Any]]] = []
+    for grab in world.grabs:
+        if grab.instance != MUSIC:
+            continue
+        album = albums[world.title(grab.title).name]
+        events.append(
+            (
+                grab.when,
+                {
+                    "date": iso(grab.when),
+                    "eventType": "grabbed",
+                    "sourceTitle": grab.release,
+                    "artistId": artist["id"],
+                    "albumId": album["id"],
+                    "artist": artist,
+                    "album": album,
+                    "quality": {"quality": {"name": "FLAC"}},
+                    "downloadId": _hash_of(world, grab.release),
+                },
+            )
+        )
+    for copy in world.copies:
+        if copy.instance == MUSIC and copy.imported is not None:
+            album = albums[world.title(copy.title).name]
+            events.append(
+                (
+                    copy.imported,
+                    {
+                        "date": iso(copy.imported),
+                        "eventType": "downloadFolderImported",
+                        "sourceTitle": world.title(copy.title).release,
+                        "artistId": artist["id"],
+                        "albumId": album["id"],
+                        "artist": artist,
+                        "album": album,
+                        "quality": {"quality": {"name": copy.quality}},
+                    },
+                )
+            )
+    return [e for _, e in sorted(events, key=lambda pair: pair[0], reverse=True)]
+
+
+def lidarr(world: World, request: httpx.Request) -> httpx.Response:
+    path = request.url.path
+    artist = _artist(world)
+    albums = _albums(world)
+    if path.startswith("/api/v1/artist/"):
+        return ok(artist) if path.rsplit("/", 1)[1] == str(artist["id"]) else missing()
+
+    def queue() -> httpx.Response:
+        records = []
+        for item in world.queue:
+            if item.instance != MUSIC:
+                continue
+            album = next(a for a in albums if a["title"] == world.title(item.title).name)
+            shape = {"artistId": artist["id"], "albumId": album["id"], "artist": artist}
+            flac = {"quality": {"quality": {"name": "FLAC"}}}
+            records.append(_queue_record(world, item, {**shape, "album": album, **flac}))
+        return _paged(request, records)
+
+    def wanted() -> httpx.Response:
+        rows = [
+            {**a, "artist": artist}
+            for a in albums
+            if a["monitored"] and not a["statistics"]["trackFileCount"]
+        ]
+        return _paged(request, rows)
+
+    history = _lidarr_history(world)
+    wanted_artist = request.url.params.get("artistIds")
+    if wanted_artist is not None:
+        history = [h for h in history if str(h["artistId"]) == wanted_artist]
+    return route(
+        request,
+        {
+            "/api/v1/system/status": lambda: ok(_status("Lidarr", "2.9.6.4552")),
+            "/api/v1/health": lambda: ok(_health(world, "music")),
+            "/api/v1/queue": queue,
+            "/api/v1/history": lambda: _paged(request, _only(history, request)),
+            "/api/v1/wanted/missing": wanted,
+            "/api/v1/calendar": lambda: ok([]),
+            "/api/v1/diskspace": lambda: ok(_disks(world)),
+            "/api/v1/rootfolder": lambda: ok(_roots(world, "music")),
+            "/api/v1/artist": lambda: ok([artist]),
+            "/api/v1/album": lambda: ok(albums),
+        },
+    )
+
+
 # --- Seerr ----------------------------------------------------------------------------------------
 
 _REQUEST_STATUS = {"pending": 1, "approved": 2, "declined": 3, "available": 2}
@@ -477,7 +622,7 @@ def seerr(world: World, request: httpx.Request) -> httpx.Response:
     )
 
 
-_SOURCE = {HD: "Radarr", UHD: "Radarr", TV: "Sonarr"}
+_SOURCE = {HD: "Radarr", UHD: "Radarr", TV: "Sonarr", MUSIC: "Lidarr"}
 
 
 # --- Prowlarr -------------------------------------------------------------------------------------

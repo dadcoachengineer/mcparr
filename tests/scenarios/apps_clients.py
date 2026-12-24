@@ -6,6 +6,7 @@ Transmission and Deluge are the test servers the kinds' own tests use (``fake_tr
 
 from __future__ import annotations
 
+from email.utils import formatdate
 from typing import Any
 
 import httpx
@@ -15,7 +16,7 @@ from fake_transmission import FakeTransmission
 from fake_transmission import torrent as transmission_torrent
 
 from scenarios.apps_base import ok, route
-from scenarios.world import World, epoch
+from scenarios.world import NOW, World, epoch
 
 GB = 10**9
 # qBittorrent's state for each state of the world, and the filter that finds it.
@@ -56,10 +57,23 @@ def _qbit_row(d: Any) -> dict[str, Any]:
         "last_activity": epoch(d.added) + 7200,
         "tracker": "https://tracker.example.org/announce",
         "private": True,
+        "completed": int(d.size_gb * GB * d.progress),
+        "content_path": f"/data/{d.category}/{d.release}",
+        # A global seeding goal of ratio 1.0, as an owner may set it in qBittorrent.
+        "max_ratio": 1.0,
+        "max_seeding_time": -1,
+        "max_inactive_seeding_time": -1,
     }
 
 
 def qbittorrent(world: World, request: httpx.Request) -> httpx.Response:
+    """Every answer carries the ``Date`` of the world's NOW, as qBittorrent's do."""
+    answer = _qbittorrent(world, request)
+    answer.headers["date"] = formatdate(epoch(NOW), usegmt=True)
+    return answer
+
+
+def _qbittorrent(world: World, request: httpx.Request) -> httpx.Response:
     mine = [d for d in world.downloads if d.client == "qbittorrent"]
     params = request.url.params
 

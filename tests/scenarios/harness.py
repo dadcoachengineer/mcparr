@@ -9,8 +9,8 @@ list, the masking and the text are the real ones.
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -24,11 +24,12 @@ from mcparr.cli import tool_names
 from mcparr.db import Database
 from mcparr.health import Health
 from mcparr.kinds import KINDS
+from mcparr.kinds import qbittorrent as qbittorrent_kind
 from mcparr.runtime import load_runtime
 from mcparr.service import McpService
 from scenarios.apps import ALL_APPS
 from scenarios.apps_base import App
-from scenarios.world import World
+from scenarios.world import NOW, World
 
 # What an app does instead of answering, for the stress tests.
 type Misbehaviour = Callable[[httpx.Request], Awaitable[httpx.Response] | httpx.Response]
@@ -48,6 +49,25 @@ class Reply:
     def dump(self) -> str:
         """Everything the client reads, as one text."""
         return self.text + "\n" + json.dumps(self.data, ensure_ascii=False)
+
+
+_CLOCKS = [0]
+_REAL_NOW = qbittorrent_kind._now
+
+
+@contextmanager
+def world_clock() -> Iterator[None]:
+    """MCParr's qBittorrent checks the app's ``Date`` against its own clock: set it to NOW.
+
+    Calls may overlap, so the clock goes back only when the last of them ends."""
+    _CLOCKS[0] += 1
+    qbittorrent_kind._now = lambda: NOW.timestamp()
+    try:
+        yield
+    finally:
+        _CLOCKS[0] -= 1
+        if not _CLOCKS[0]:
+            qbittorrent_kind._now = _REAL_NOW
 
 
 @dataclass
@@ -141,6 +161,10 @@ class Stack:
                 self._open = None
 
     async def call(self, tool: str, **arguments: Any) -> Reply:
+        with world_clock():
+            return await self._call(tool, **arguments)
+
+    async def _call(self, tool: str, **arguments: Any) -> Reply:
         if self._open is not None:
             result = await self._open.call_tool(tool, arguments)
         else:

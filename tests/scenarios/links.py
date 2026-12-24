@@ -26,13 +26,16 @@ from scenarios.world import (
     HARD,
     HD,
     LANTERN,
+    MUSIC,
     TV,
     UHD,
     UNSEEN,
     QueueItem,
     Stream,
     World,
+    album_stuck,
     episode_not_imported,
+    usenet_stuck,
 )
 
 type Call = tuple[str, dict[str, Any]]
@@ -344,6 +347,17 @@ PLEX_PEOPLE = End(
 )
 
 
+LIDARR_QUEUE = End(
+    "lidarr_queue: release", one_call("lidarr_queue", instance=MUSIC), titled("items")
+)
+SAB_QUEUE = End("sabnzbd_queue: name", one_call("sabnzbd_queue", limit=100), titled("items"))
+
+
+def usenet_for_both(world: World) -> World:
+    """The new episode and the new album are both usenet jobs, so each answer has two things."""
+    return usenet_stuck(album_stuck(world))
+
+
 def everyone_streams(world: World) -> World:
     """All four people stream on Plex at once."""
     titles = (LANTERN, GLASS, HARD, UNSEEN)
@@ -568,6 +582,28 @@ LINKS: list[Link] = [
         "name",
         "release name",
         "return the history event's download id and the torrent's hash",
+    ),
+    Link(
+        "sonarr-sabnzbd",
+        "grab to download",
+        SONARR_QUEUE,
+        SAB_QUEUE,
+        "name",
+        "release name against the job's name; Sonarr's queue returns no download id",
+        "return the queue item's download id: it is SABnzbd's job id, which sabnzbd_queue returns",
+        usenet_for_both,
+        True,
+    ),
+    Link(
+        "lidarr-sabnzbd",
+        "grab to download",
+        LIDARR_QUEUE,
+        SAB_QUEUE,
+        "name",
+        "release name against the job's name; Lidarr's queue returns no download id",
+        "return the queue item's download id: it is SABnzbd's job id, which sabnzbd_queue returns",
+        usenet_for_both,
+        True,
     ),
     # --- transcode
     Link(

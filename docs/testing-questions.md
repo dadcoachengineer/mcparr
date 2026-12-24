@@ -7,7 +7,7 @@ person notices (issue #490). It makes no network call and needs no running app.
 
 What is in it:
 
-- `world.py`: one made-up world as plain data (six titles, four people, downloads in different
+- `world.py`: one made-up world as plain data (seven titles, four people, downloads in different
   states, two disks, six containers, monitors, one nightly job) with times fixed to one `NOW`. A
   *situation* is a small function that changes the world, such as `episode_stuck` or
   `media_disk_full`.
@@ -52,6 +52,8 @@ an id. The table is written by `links.py`, and a test fails if this copy is not 
 | grab to download | `sonarr_queue: release` | `deluge_torrents: name` | **name** | release name | return the download id and the torrent's hash |
 | grab to download | `radarr_queue: release` | `transmission_torrents: name` | **name** | release name | return the download id and the torrent's hash |
 | grab to download | `sonarr_history: release` | `qbittorrent_torrents: name` | **name** | release name | return the history event's download id and the torrent's hash |
+| grab to download | `sonarr_queue: release` | `sabnzbd_queue: name` | **name** | release name against the job's name; Sonarr's queue returns no download id | return the queue item's download id: it is SABnzbd's job id, which sabnzbd_queue returns |
+| grab to download | `lidarr_queue: release` | `sabnzbd_queue: name` | **name** | release name against the job's name; Lidarr's queue returns no download id | return the queue item's download id: it is SABnzbd's job id, which sabnzbd_queue returns |
 | import to transcode | `radarr_item (hd): tmdb_id, imdb_id, title` | `tdarr_file: file` | **name** | the title inside the file name; tdarr_file needs the whole path, which Radarr does not return | return the file name in Radarr and let tdarr_file take a file name |
 | import to transcode | `sonarr_item: tvdb_id, imdb_id, title` | `tdarr_file: file` | **name** | the show's name inside the file name; tdarr_file needs the whole path, which Sonarr does not return | return the file name in Sonarr and let tdarr_file take a file name |
 | import to library | `radarr_item (hd): tmdb_id, imdb_id, title` | `plex_item: external_ids, title, show` | **id** | tmdb and imdb ids | none needed |
@@ -117,6 +119,15 @@ Question(
 If MCParr cannot answer the question, write it as a **gap**: add `gap=` with one sentence on what
 is missing, and `missing=` with the facts that are in no answer. The test proves they are absent
 and fails when one appears, so the entry is turned into a question when a tool gets better.
+
+## When a gap or a weak link closes
+
+A test fails by design when a tool starts to return what a gap says is missing, or when a `name` or
+`none` join becomes an `id`. Then: (1) change the entry to match what the test measured: a gap
+becomes a question (drop `gap=` and `missing=`, add the fact to `facts`), a link gets its new `join`;
+(2) run `PYTHONPATH=tests uv run python -m scenarios.links` and paste the table in this file;
+(3) remove `smallest` for a link that is an id now, and the expected-failure mark of a filed problem
+that is fixed (`test_known_problems.py`, `test_stress.py`).
 
 A new app or a new way to join two apps updates the world, the links and, where fitting, a question.
 

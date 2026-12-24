@@ -262,6 +262,9 @@ LANTERN, PAPER, QUIET, GLASS, HARD, UNSEEN = (
 )
 # The arr instances the world has: two of Radarr (HD and 4K), one of Sonarr.
 HD, UHD, TV = "hd", "uhd", "tv"
+# The Lidarr instance, and the album that is out but not on disk.
+MUSIC = "music"
+SECOND = "second"
 
 
 def build_world() -> World:
@@ -333,8 +336,18 @@ def build_world() -> World:
             release="Silent.Orchard.2018.1080p.BluRay.x264-EXAMPLE",
             size_gb=24.0,
         ),
+        # An album that is out and monitored in Lidarr, with no file yet.
+        Title(
+            SECOND,
+            "album",
+            "Second Record",
+            2026,
+            release="The.Example.Band-Second.Record-2026-FLAC-EXAMPLE",
+            size_gb=0.5,
+        ),
     )
     copies = (
+        Copy(QUIET, MUSIC, 70, "FLAC", 0.4, ago(days=9)),
         Copy(LANTERN, HD, 11, "WEBDL-1080p", 9.0, ago(days=12)),
         Copy(GLASS, HD, 21, "Bluray-1080p", 9.0, ago(days=60)),
         Copy(GLASS, UHD, 3, "Remux-2160p", 38.0, ago(days=2)),
@@ -366,6 +379,7 @@ def build_world() -> World:
             episode=(2, 5),
         ),
         Grab(HARD, HD, titles[4].release, ago(days=30, hours=1), "Other Indexer", "transmission"),
+        Grab(QUIET, MUSIC, titles[2].release, ago(days=9, hours=1), "Example Indexer", "deluge"),
     )
     downloads = (
         Download(
@@ -527,7 +541,8 @@ def build_world() -> World:
         transcodes=transcodes,
         hosts=hosts,
         scanned=frozenset(
-            [t.key for t in titles] + [episode_key(PAPER, (2, n)) for n in range(1, 6)]
+            [t.key for t in titles if t.key != SECOND]
+            + [episode_key(PAPER, (2, n)) for n in range(1, 6)]
         ),
     )
 
@@ -701,3 +716,79 @@ def crowded(world: World) -> World:
         for n in (1, 2, 3)
     )
     return replace(world, queue=(*world.queue, *extra))
+
+
+def _usenet(world: World, release: str) -> tuple[Download, ...]:
+    """The world's downloads without the torrent of ``release``."""
+    return tuple(d for d in world.downloads if d.release != release)
+
+
+def usenet_stuck(world: World) -> World:
+    """The new episode comes from usenet: the first try failed in SABnzbd, the second is paused."""
+    world = _without_episode_copy(world)
+    release = world.title(PAPER).release
+    first = Download(
+        release + ".try1",
+        PAPER,
+        "sabnzbd",
+        "error",
+        0.0,
+        2.4,
+        "tv",
+        ago(days=2),
+        "SABnzbd_nzo_paper0004",
+        error="Aborted, cannot be completed",
+        episode=EPISODE,
+    )
+    second = Download(
+        release,
+        PAPER,
+        "sabnzbd",
+        "paused",
+        0.4,
+        2.4,
+        "tv",
+        ago(hours=20),
+        "SABnzbd_nzo_paper0005",
+        episode=EPISODE,
+    )
+    return replace(
+        world,
+        downloads=(*_usenet(world, release), first, second),
+        grabs=tuple(
+            replace(g, client="sabnzbd") if g.episode == EPISODE else g for g in world.grabs
+        ),
+        queue=(
+            *world.queue,
+            QueueItem(PAPER, TV, release, "downloading", "", "SABnzbd", second.hash, EPISODE),
+        ),
+        scanned=world.scanned - {episode_key(PAPER, EPISODE)},
+    )
+
+
+def album_stuck(world: World) -> World:
+    """Lidarr grabbed the new album from usenet and SABnzbd holds it paused at 40 percent."""
+    release = world.title(SECOND).release
+    job = Download(
+        release,
+        SECOND,
+        "sabnzbd",
+        "paused",
+        0.4,
+        0.5,
+        "music",
+        ago(hours=20),
+        "SABnzbd_nzo_second1",
+    )
+    return replace(
+        world,
+        downloads=(*world.downloads, job),
+        queue=(
+            *world.queue,
+            QueueItem(SECOND, MUSIC, release, "downloading", "", "SABnzbd", job.hash),
+        ),
+        grabs=(
+            *world.grabs,
+            Grab(SECOND, MUSIC, release, ago(hours=20), "Example Indexer", "sabnzbd"),
+        ),
+    )

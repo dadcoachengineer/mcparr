@@ -15,7 +15,7 @@ pytestmark = pytest.mark.anyio
 
 def test_the_world_has_what_the_questions_need() -> None:
     world = build_world()
-    assert len(world.titles) == 6
+    assert len(world.titles) == 7
     assert len(world.people) == 4
     assert {t.kind for t in world.titles} == {"movie", "show", "album"}
     assert len(world.disks) == 2

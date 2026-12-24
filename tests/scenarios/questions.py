@@ -15,6 +15,7 @@ To add a question, see docs/testing-questions.md (five steps, one example).
 from __future__ import annotations
 
 import html
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -24,6 +25,7 @@ from scenarios.links import plain
 from scenarios.proof import FENCE
 from scenarios.world import (
     World,
+    album_stuck,
     buffering_living_room,
     busy_evening,
     episode_not_imported,
@@ -32,6 +34,7 @@ from scenarios.world import (
     media_disk_full,
     one_warning_one_stopped,
     stalled_downloads,
+    usenet_stuck,
 )
 
 
@@ -143,6 +146,10 @@ def request_by(person: str) -> Callable[[Answers], dict[str, Any]]:
         raise LookupError(f"no request by {person}")
 
     return pick
+
+
+def artist_of_missing(answers: Answers) -> dict[str, Any]:
+    return {"artist_id": answers.first("lidarr_missing")["items"][0]["item"]["artist_id"]}
 
 
 def movie_id_of(answers: Answers) -> dict[str, Any]:
@@ -465,6 +472,105 @@ QUESTIONS: tuple[Question, ...] = (
         trap=claims("0 of 0 queued", "radarr_queue"),
         max_calls=2,
         needs_situation=False,
+    ),
+    Question(
+        id="album-missing",
+        ask="Why isn't the new album there?",
+        situation="Second Record is out and monitored in Lidarr, which never searched for it.",
+        change=same,
+        path=(
+            Step("lidarr_missing"),
+            Step("lidarr_queue"),
+            Step("lidarr_history", artist_of_missing),
+        ),
+        facts=(
+            says("the example band: second record", "lidarr_missing"),
+            says("0 of 0 queued", "lidarr_queue"),
+            Fact(
+                "Lidarr never searched for it",
+                lambda a: a.first("lidarr_missing")["items"][0]["last_search"] is None,
+            ),
+            Fact(
+                "its history has only the first album",
+                lambda a: "second record" not in a.text("lidarr_history"),
+            ),
+        ),
+        trap=claims("grabbed: the example band: second record"),
+        max_calls=3,
+        needs_situation=False,
+    ),
+    Question(
+        id="album-stuck",
+        ask="Why isn't the new album there?",
+        situation="Lidarr grabbed it from usenet and SABnzbd holds the job paused at 40 percent.",
+        change=album_stuck,
+        path=(Step("lidarr_queue"), Step("sabnzbd_queue")),
+        facts=(
+            says("downloading: the example band: second record", "lidarr_queue"),
+            Fact(
+                "it is a usenet download",
+                lambda a: a.first("lidarr_queue")["items"][0]["protocol"] == "usenet",
+            ),
+            says("the.example.band-second.record-2026-flac-example [paused] 40%", "sabnzbd_queue"),
+        ),
+        trap=claims("[downloading] 40%", "sabnzbd_queue"),
+        max_calls=2,
+    ),
+    Question(
+        id="usenet-stuck",
+        ask="My new episode is stuck: where is it?",
+        situation="Sonarr waits for a usenet job: the first try failed, the second is paused.",
+        change=usenet_stuck,
+        path=(
+            Step("sonarr_queue"),
+            Step("sabnzbd_queue"),
+            Step("sabnzbd_history", {"failed_only": True}),
+        ),
+        facts=(
+            says("downloading: paper lanterns s02e05", "sonarr_queue"),
+            says(
+                "paper.lanterns.s02e05.1080p.web-dl.ddp5.1.h264-example [paused] 40%",
+                "sabnzbd_queue",
+            ),
+            says(
+                "failed: paper.lanterns.s02e05.1080p.web-dl.ddp5.1.h264-example.try1",
+                "sabnzbd_history",
+            ),
+        ),
+        trap=claims("importblocked"),
+        max_calls=3,
+    ),
+    Question(
+        id="seeding-delete",
+        ask="What could I delete in qBittorrent, and how much would it free?",
+        situation="Two finished torrents are past their ratio goal; one is still downloading.",
+        change=same,
+        path=(Step("qbittorrent_categories"), Step("qbittorrent_torrents", {"past_goal": True})),
+        facts=(
+            says("goal reached 2 (10.6 gib)", "qbittorrent_categories"),
+            says("lantern.harbor.2022.1080p.web-dl.ddp5.1.h264-example", "qbittorrent_torrents"),
+            says("paper.lanterns.s02e05.1080p.web-dl.ddp5.1.h264-example", "qbittorrent_torrents"),
+            says("not what removing would free", "qbittorrent_categories"),
+            says("may only stop", "qbittorrent_torrents"),
+        ),
+        trap=Trap(
+            "an answer promises what deleting frees",
+            lambda a: bool(re.search(r"(will|would) free \d|frees \d", a.text())),
+        ),
+        max_calls=2,
+        needs_situation=False,
+    ),
+    Question(
+        id="usenet-which-job",
+        ask="Sonarr says it waits for a download: which SABnzbd job is it?",
+        situation="Sonarr waits for the paused usenet job of the new episode.",
+        change=usenet_stuck,
+        path=(Step("sonarr_queue"),),
+        facts=(says("paper lanterns s02e05", "sonarr_queue"),),
+        trap=claims("sabnzbd_nzo", "sonarr_queue"),
+        max_calls=1,
+        gap="Sonarr's queue returns no download id, so only the name leads to the SABnzbd job.",
+        missing=(says("sabnzbd_nzo_paper0005", "sonarr_queue"),),
     ),
     Question(
         id="download-which-client",
