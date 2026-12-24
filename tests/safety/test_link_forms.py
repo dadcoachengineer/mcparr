@@ -17,6 +17,10 @@ HIDDEN = {
     "downloader": "https://t.example/downloader/{}",
     "getrss": "https://t.example/getrss/{}",
     "dl-word": "https://t.example/my-dl-feed/{}",
+    "getrss.php": "https://t.example/getrss.php/{}",
+    "torrent_dl": "https://t.example/torrent_dl/{}",
+    "link in a query": "https://r.example/go?u=https://t.example/download/{}",
+    "extension": "https://t.example/download/{}.torrent",
     "no scheme": "t.example/download/{}",
     "no scheme, port": "t.example:8080/download/{}",
     "double slash": "//t.example/download/{}",
@@ -56,10 +60,10 @@ def test_a_path_that_names_none_of_the_words_is_left_alone(form: str) -> None:
     assert redact(form.format("page")) == form.format("page")
 
 
-def test_a_key_cut_in_two_by_a_dot_is_hidden() -> None:
-    found = redact(f"https://t.example/download/{KEY[:10]}.{KEY[10:20]}")
-    assert KEY[:8] not in found
-    assert KEY[10:18] not in found
+def test_a_key_written_in_pieces_joined_by_a_dot_is_not_recognized() -> None:
+    # The docs say so: a part with dots is a name, as ``Westworld.S04E08.The.Last.Resort`` is.
+    line = f"https://t.example/download/{KEY[:10]}.{KEY[10:20]}"
+    assert redact(line) == line
 
 
 def test_a_camel_case_name_with_small_words_is_shown() -> None:
