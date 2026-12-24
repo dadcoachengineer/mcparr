@@ -49,7 +49,9 @@ parser. Known gaps, which structured projection (not this redactor) must cover:
 - an unkeyed ``Bearer`` value of letters only, under 24, with no padding;
 - values holding spaces or ``& ; , #`` when unquoted;
 - double-encoded URLs, short base64 and PEM bodies;
-- a passkey in a URL that is not an announce URL, unless it is hex or random-looking;
+- a passkey in a URL that is not an announce URL, unless it is hex or random-looking, or is a run
+  of 16 or more letters and digits in the path of a download, RSS or torrent link that does not
+  read as words (see :mod:`mcparr.safety.links` for what is left);
 - more than 2048 characters before a tracker URL's ``announce``: not found as one, though its
   parts are still redacted by shape; and a token cut by the bound 2048 characters after it, whose
   tail is left when too short for its shape;
@@ -88,6 +90,7 @@ from mcparr.safety.fence import (
     strip_invisible,
     strip_invisible_map,
 )
+from mcparr.safety.links import hide_download_links
 from mcparr.safety.quoted_values import quoted_spans
 from mcparr.safety.rare_forms import replaced as _replaced
 from mcparr.safety.release_tail import Tails
@@ -702,6 +705,23 @@ def _is_ipv6(candidate: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+# A Tracearr API key: ``trr_pub_`` and 43 characters of letters, digits, ``_`` and ``-``. Found by
+# that prefix, with 20 or more characters after it, and what follows as far as the run goes; or
+# with any number where the text was cut (#444).
+_TRR_KEY: Final = re.compile(
+    r"(?<![A-Za-z0-9])trr_pub_(?:[A-Za-z0-9_-]{20,}|[A-Za-z0-9_-]*(?=" + re.escape(TRUNCATED) + "))"
+)
+
+
+def _prefixed_keys(text: str) -> str:
+    return _TRR_KEY.sub(REDACTED, text) if "trr_pub_" in text else text
+
+
+def _download_links(text: str) -> str:
+    """A key in the path of a download, RSS or torrent link, hidden (#444)."""
+    return hide_download_links(text, REDACTED, TRUNCATED)
 
 
 def _ipv6_at_mark(match: re.Match[str]) -> str:
@@ -2231,8 +2251,10 @@ def _redact_marked(text: str, *, keep_marks: bool) -> str:
     text = _AFTER_EMAIL.sub("", text)
     text = _IPV6.sub(_ipv6, text)
     text = _IPV4.sub(_ipv4, text)
+    text = _prefixed_keys(text)
     text = _LONG_HEX.sub(REDACTED, text)
     text = _token_pass_marked(text)
+    text = _download_links(text)
     text = _IPV6_AT_MARK.sub(_ipv6_at_mark, text)
     if keep_marks:
         return _close_nested(text, mask=False)
@@ -2297,8 +2319,10 @@ _TAIL: Final[tuple[_Pass, ...]] = (
     _sub(_USERINFO_HELD_HOST, _userinfo_held_host),
     _sub(_IPV6, _ipv6),
     _sub(_IPV4, _ipv4),
+    _prefixed_keys,
     _sub(_LONG_HEX, REDACTED),
     _token_pass,
+    _download_links,
 )
 # Each pair also with the words without which its two passes give the same text, found in the
 # text folded as an IGNORECASE pattern reads it (see _folded): passes only ever take text out and

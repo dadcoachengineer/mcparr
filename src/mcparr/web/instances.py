@@ -237,10 +237,12 @@ KIND_GROUPS: Final = ("Arr apps", "Downloads", "Media", "Books", "System", "Othe
 KIND_LABELS: Final[Mapping[str, KindLabel]] = {
     "sonarr": KindLabel("Sonarr", "Arr apps"),
     "radarr": KindLabel("Radarr", "Arr apps"),
+    "lidarr": KindLabel("Lidarr", "Arr apps"),
     "bazarr": KindLabel("Bazarr", "Arr apps"),
     "prowlarr": KindLabel("Prowlarr", "Arr apps"),
     "recyclarr": KindLabel("Recyclarr", "Arr apps"),
     "qbittorrent": KindLabel("qBittorrent", "Downloads"),
+    "deluge": KindLabel("Deluge", "Downloads"),
     "qbitmanage": KindLabel("qbit_manage", "Downloads"),
     "transmission": KindLabel("Transmission", "Downloads"),
     "autobrr": KindLabel("autobrr", "Downloads"),

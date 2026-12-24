@@ -8,12 +8,14 @@ from mcparr.kinds.autobrr import AUTOBRR
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.bazarr import BAZARR
 from mcparr.kinds.calibreweb import CALIBREWEB
+from mcparr.kinds.deluge import DELUGE
 from mcparr.kinds.docker import DOCKER
 from mcparr.kinds.emby import EMBY
 from mcparr.kinds.flaresolverr import FLARESOLVERR
 from mcparr.kinds.jellyfin import JELLYFIN
 from mcparr.kinds.kometa import KOMETA
 from mcparr.kinds.kuma import KUMA
+from mcparr.kinds.lidarr import LIDARR
 from mcparr.kinds.maintainerr import MAINTAINERR
 from mcparr.kinds.mousehole import MOUSEHOLE
 from mcparr.kinds.npm import NPM
@@ -40,12 +42,14 @@ KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
         for kind in (
             SONARR,
             RADARR,
+            LIDARR,
             BAZARR,
             PROWLARR,
             AUTOBRR,
             FLARESOLVERR,
             MOUSEHOLE,
             QBITTORRENT,
+            DELUGE,
             QBITMANAGE,
             KOMETA,
             RECYCLARR,

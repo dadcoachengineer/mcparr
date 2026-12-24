@@ -345,8 +345,47 @@ class ServiceClient:
                     self._login, rule_name, path=path, query=query, body=body
                 )
             request.headers.update(self._headers)
-            return await self._read(request)
+            response = await self._read(request)
+            gate = self._login
+            if (
+                gate is None
+                or gate.form.ended_answer is None
+                or not gate.form.logs_in_before(rule_name)
+                or not gate.form.ended_answer(response)
+            ):
+                return response
+            # The service answered that the session is no longer good: one new login, and this
+            # read once more. A second such answer is the error, and a pause on logins.
+            await self._renew(gate)
+            request.headers.pop(gate.form.header, None)
+            request.headers.update(self._headers)
+            response = await self._read(request)
+            if gate.form.ended_answer(response):
+                self._forget(gate)
+                self._pause(gate, self._session_key(gate))
+                raise ServiceError(
+                    self.kind,
+                    self.instance,
+                    "the session was refused right after a login",
+                    code=reasons.REFUSED,
+                )
+            return response
         raise ServiceError(self.kind, self.instance, "timed out", code=reasons.TIMED_OUT)
+
+    def _forget(self, gate: LoginGate) -> None:
+        """End this client's session and the one the process holds for its credential."""
+        key = self._session_key(gate)
+        if key is not None and gate.sessions is not None:
+            gate.sessions.drop(key, only=self._session_value)
+        self._logged_in = False
+
+    async def _renew(self, gate: LoginGate) -> None:
+        """Forget the session and log in again (:meth:`_log_in` still withholds a credential that
+        was rejected and honors a pause)."""
+        self._forget(gate)
+        self._headers.pop(gate.form.header, None)
+        self._session_value = None
+        await self._log_in(gate)
 
     def _with_token(
         self,
@@ -647,7 +686,7 @@ class ServiceClient:
             if gate is not None and error.status in gate.form.ended_statuses:
                 key = self._session_key(gate)
                 if key is not None and gate.sessions is not None:
-                    gate.sessions.drop(key)
+                    gate.sessions.drop(key, only=self._session_value)
             raise
 
     def _take_session_id(self, value: str) -> None:
