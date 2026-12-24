@@ -41,6 +41,8 @@ class Probe:
     # an error. ``note`` is a remark on an instance that is fine.
     problem: str | None = None
     note: str | None = None
+    # The word for ``problem`` from mcparr.reasons.REASONS, set where the kind judges it (#421).
+    reason: str | None = None
 
 
 type ProbeFunction = Callable[[ServiceClient], Awaitable[Probe]]
@@ -107,6 +109,13 @@ class ServiceKind:
             self.handshake or self.body_credentials is not no_headers
         ):
             raise ValueError(f"{self.schema.name}: a kind read from files has no request to sign")
+        if (
+            self.handshake is not None
+            and self.handshake.header.lower() in self._credential_headers()
+        ):
+            raise ValueError(
+                f"{self.schema.name}: the handshake header is one of the credential headers"
+            )
         if ValueKind.CREDENTIAL in self.values:
             raise ValueError(
                 f"{self.schema.name}: a credential can never be shown, so it is no setting"
@@ -114,6 +123,16 @@ class ServiceKind:
         for tool in self.tools:
             if tool.service != self.schema.name:
                 raise ValueError(f"{tool.name}: belongs to {tool.service}, not {self.schema.name}")
+
+    def _credential_headers(self) -> set[str]:
+        """The names, in lower case, of the headers the kind sends for its credential when an
+        instance gives every part of it. A session id sent in one would replace the credential
+        or be replaced by it."""
+        parts = {part: "x" for part in self.schema.credential_parts}
+        try:
+            return {name.lower() for name in self.headers(parts)}
+        except (KeyError, ValueError, TypeError):
+            return set()
 
     @property
     def name(self) -> str:
