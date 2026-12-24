@@ -305,6 +305,13 @@ class ServiceClient:
         return self._session_value
 
     @property
+    def origin(self) -> tuple[str, str, int]:
+        """The scheme, lower-case host and port (the scheme's default when absent) this client's
+        instance is asked at. For a kind that compares it with an address an app reports; never
+        to be returned."""
+        return origin_of(httpx.URL(self._base_url))
+
+    @property
     def can_sign_in(self) -> bool:
         """Whether this client holds a login, which its first read of a rule that needs one runs."""
         return self._login is not None
@@ -387,16 +394,23 @@ class ServiceClient:
         *,
         path: Mapping[str, ArgValue] | None = None,
         query: Mapping[str, Scalar] | None = None,
+        max_element_chars: int | None = None,
     ) -> None:
         """Send ``rule_name``; call ``on_element`` with each element of the JSON array it answers.
 
         The array is read as it arrives, one element at a time, so an answer of up to
         :data:`MAX_STREAMED_BYTES` costs the memory of one element and of what ``on_element`` keeps
         (a whole library, read to match a title). An answer that is not one array is a
-        :class:`ServiceError`.
+        :class:`ServiceError`. ``max_element_chars`` raises the longest element read, for an answer
+        whose elements hold lists of their own (:class:`~mcparr.outbound.jsonarray.ArrayReader`
+        has the default).
         """
         request = self._build(rule_name, path=path, query=query)
-        reader = ArrayReader(on_element)
+        reader = (
+            ArrayReader(on_element)
+            if max_element_chars is None
+            else ArrayReader(on_element, max_element_chars=max_element_chars)
+        )
         with anyio.move_on_after(self._deadline):
             if (
                 self._login is not None

@@ -1022,6 +1022,7 @@ class McpService:
                 instances=lambda: self.runtime.config.instances,
                 kinds=kinds,
                 messages=health.messages,
+                tools=lambda: self.runtime.config.tools,
             ),
         )
         self._hold_for_log()
