@@ -689,7 +689,7 @@ TOOLS: Final = (
         description=(
             "Torrents, newest first: name, labels (as category), state (Transmission's own "
             "word) and standing (the same words as the other download clients: queued, stalled "
-            "without peers, paused, checking, failed), progress, ratio, size, "
+            "with no data coming in, paused, checking, failed), progress, ratio, size, "
             "seeding time, times, the tracker's host and the error Transmission reports. The total "
             "is exact. `download` is a code for the torrent (not its hash): the same code in a "
             "queue or history of Sonarr or Radarr means the same download, and the `download` "

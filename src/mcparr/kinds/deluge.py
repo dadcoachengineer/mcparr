@@ -773,8 +773,8 @@ TOOLS: Final = (
         title="Deluge torrents",
         description=(
             "Torrents, newest first: name, label, state (Deluge's own word) and standing (the same "
-            "words as the other download clients: queued, stalled without peers, paused, "
-            "checking, failed), progress, ratio, size, seeding time, "
+            "words as the other download clients: queued, paused, checking, failed), progress, "
+            "ratio, size, seeding time, "
             "times, the tracker's host and the error Deluge reports (its own text for a torrent "
             "in Error, or a tracker's error, masked: a link with a key in it is hidden, and a "
             "path follows the owner's setting). The total is exact. `download` is a code for the "
@@ -782,7 +782,10 @@ TOOLS: Final = (
             " the same download, and the `download` argument lists that one. Never a tracker URL, "
             "hash or peer. An answer that is more than one call can mask (many or long tracker "
             "values, a name, error or URL that is too long, or over 10 seconds of work) hides "
-            "every name, label, error and host, and says so in `note`."
+            "every name, label, error and host, and says so in `note`. Deluge does not tell a "
+            "torrent that is stalled from one that is downloading (`standing` is never "
+            "`stalled`), and this tool gives no speed or peers for a torrent: `last_activity` "
+            "and the overall rate in deluge_transfer are the hints."
         ),
         service=KIND,
         input_model=TorrentsInput,

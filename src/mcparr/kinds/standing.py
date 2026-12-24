@@ -36,7 +36,7 @@ type Standing = Literal[
 
 # What each word says, for a field's description and a tool's.
 STANDING_MEANS: Final[Mapping[str, str]] = {
-    "downloading": "data is being received",
+    "downloading": "the client is downloading it, and its speed says whether data is coming in",
     "seeding": "downloaded, and being shared (a torrent) or ready to share",
     "queued": "waiting its turn behind the client's own limit or another download",
     "waiting": "not started: fetching a file, waiting for a delay, or making room",
@@ -66,7 +66,8 @@ WHY_MEANS: Final[Mapping[str, str]] = {
     "quota_used_up": "the client's download quota is used up",
     "no_news_server_on": "no news server is switched on, so there is nowhere to download from",
     "news_servers_blocked": "news servers are switched on, and the client has blocked every one "
-    "of them after failures, until a timer ends",
+    "of them after failures, until a timer ends: check the account and the login at the news "
+    "provider",
     "no_space_left": "the download folder's disk has no free space",
     "speed_limit_near_zero": "a speed limit under 10 KiB/s is set",
 }
@@ -109,5 +110,5 @@ def sentence(reasons: list[Why], unchecked: list[Why] | None = None) -> str | No
     if reasons:
         lines.append("Not moving: " + "; ".join(WHY_MEANS[r] for r in reasons))
     if unchecked:
-        lines.append("Not known (a read failed): " + ", ".join(unchecked))
+        lines.append("Not known (a read failed): " + "; ".join(WHY_MEANS[r] for r in unchecked))
     return "\n".join(lines) or None

@@ -764,7 +764,7 @@ TOOLS: Final = (
         description=(
             "Torrents, newest first: name, category, state (qBittorrent's own word) and "
             "standing (the same words as the other download clients: queued behind a limit, "
-            "stalled without peers, paused, checking, failed), progress, ratio, size, "
+            "stalled with no data coming in, paused, checking, failed), progress, ratio, size, "
             "seeding time, "
             "times and the tracker's host, and each one's goal: its ratio, seeding time and "
             "inactive time limits (no limit told from not known), how much of the goal is reached "
