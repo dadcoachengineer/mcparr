@@ -266,8 +266,9 @@ Each must be proven by a test.
   returned.
   Errors carry the service, instance and HTTP status, never the URL.
   **Numbered markers (#333).** In a result or an error sent over HTTP by a kind on the shared masker,
-  an address, host name, email or user name reads `[REDACTED-IP-1]`, `[REDACTED-HOST-1]`,
-  `[REDACTED-EMAIL-1]` or `[REDACTED-USER-1]`: one number for each value, the same in the structured
+  an address, host name, email, user name, tracker name or person's name reads `[REDACTED-IP-1]`,
+  `[REDACTED-HOST-1]`, `[REDACTED-EMAIL-1]`, `[REDACTED-USER-1]`, `[REDACTED-TRACKER-1]` or
+  `[REDACTED-NAME-1]`: one number for each value, the same in the structured
   data, the text and every call until MCParr restarts. A client cannot read the value from its
   marker. It can learn that two markers are one value, in which order values were first seen in the
   process, and how many distinct values the process has met. It can also test a guess: a value it

@@ -139,7 +139,9 @@ export function ActivityPage(): ReactNode {
                     <Via entry={entry} />
                   </td>
                   <td className="message">
-                    <code>{entry.arguments}</code>
+                    <code>
+                      <Linked text={entry.arguments} />
+                    </code>
                   </td>
                   <td>
                     <span className={`outcome outcome-${entry.outcome === "ok" ? "ok" : "bad"}`}>
@@ -179,4 +181,24 @@ export function ActivityPage(): ReactNode {
       </section>
     </>
   );
+}
+
+// A numbered marker in a text links to the Lookup page (#333, 4h). Activity masks every kind
+// without a number, so this is a marker the assistant itself wrote into an argument.
+const MARKER = /\[REDACTED-(?:IP|HOST|EMAIL|USER|TRACKER|NAME)-[1-9][0-9]*\]/g;
+
+function Linked({ text }: { text: string }): ReactNode {
+  const parts: ReactNode[] = [];
+  let done = 0;
+  for (const match of text.matchAll(MARKER)) {
+    parts.push(text.slice(done, match.index));
+    parts.push(
+      <a key={match.index} href={`#/lookup?m=${encodeURIComponent(match[0])}`}>
+        {match[0]}
+      </a>,
+    );
+    done = match.index + match[0].length;
+  }
+  parts.push(text.slice(done));
+  return <>{parts}</>;
 }

@@ -602,3 +602,57 @@ export function maskingChanges(limit: number, before?: number): Promise<MaskingC
   const older = before === undefined ? "" : `&before=${before}`;
   return request<MaskingChanges>("GET", `settings/masking/changes?limit=${limit}${older}`);
 }
+
+// Lookup (#333, 4h): what a numbered marker stands for.
+export type LookupStatus = "found" | "gone" | "never";
+
+export interface LookupResult {
+  marker: string;
+  kind: string;
+  kind_label: string;
+  number: number;
+  status: LookupStatus;
+  // Only with status "found".
+  value?: string;
+  services?: string[];
+  given_at?: number;
+  given_by?: string;
+  last_seen?: number;
+  last_seen_by?: string;
+  // The value holds letters of another script that can look like Latin ones.
+  mixed_script?: boolean;
+}
+
+export interface LookupPage {
+  // False where this process has no numbers at all.
+  available: boolean;
+  // When the server's numbering began: every number it gave is from after this.
+  started_at: number | null;
+  // Values held now, and the highest number given so far, by kind.
+  counts: Record<string, number>;
+  given: Record<string, number>;
+  limits: { per_kind: number; length: number; markers: number; text: number };
+  kinds: Record<string, string>;
+}
+
+export interface LookupAnswer extends LookupPage {
+  results: LookupResult[];
+  // How many markers past the limit were not looked up.
+  more: number;
+  // The text held a plain marker, [REDACTED] or [REDACTED-IP], with no number.
+  plain: boolean;
+  // The text held a form that exists only inside MCParr during a call.
+  internal: boolean;
+  // A sentence held a form that is not MCParr's own marker: it was not looked up.
+  foreign: boolean;
+  asked: number;
+}
+
+export function lookupPage(): Promise<LookupPage> {
+  return request<LookupPage>("GET", "lookup");
+}
+
+// A POST, so that what is pasted is in no URL and no access log. It changes nothing.
+export function lookupMarkers(text: string): Promise<LookupAnswer> {
+  return request<LookupAnswer>("POST", "lookup", { text });
+}

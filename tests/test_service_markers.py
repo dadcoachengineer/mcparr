@@ -253,7 +253,7 @@ async def test_text_that_looks_like_a_marker_in_a_result_is_made_to_read_as_text
     everything = json.dumps(result.structured_content) + ms.text_of(result)
     assert markers.MARKER.search(everything) is None
     assert markers.SENTINEL.search(everything) is None
-    assert service.markers.sizes() == {"IP": 0, "EMAIL": 0, "HOST": 0, "USER": 0}
+    assert service.markers.sizes() == dict.fromkeys(markers.KINDS, 0)
     # And beside a real one, only the real one is a marker.
     real = await ms.call(service, ms.Case(texts=["[REDACTED-IP-1] 192.0.2.4"]))
     assert real.structured_content is not None

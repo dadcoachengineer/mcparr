@@ -67,10 +67,11 @@ from mcparr.safety.redact import (
 )
 
 # The kinds of value that are numbered, and the marker each has when it is not (today's).
-KINDS: Final = ("IP", "EMAIL", "HOST", "USER")
+KINDS: Final = ("IP", "EMAIL", "HOST", "USER", "TRACKER", "NAME")
 # The most distinct values of one kind that are numbered in one call, results and errors together.
 CALL_CAP: Final = 16
-# The most values of one kind the table keeps. 4,096 entries took 0.9 MB in the prototype.
+# The most values of one kind the table keeps. All six kinds full (24,576 entries) took 12.7 MB
+# in a test of 192.0.2.x-style values with one service each.
 TABLE_CAP: Final = 4096
 # The line a result's text gets where a value past the cap has no number.
 CAP_NOTE: Final = (
@@ -80,6 +81,8 @@ CAP_NOTE: Final = (
 )
 # A value longer than this is not numbered (the longest email address is 254 characters).
 MAX_KEY: Final = 320
+# A tool name kept with a number.
+MAX_TOOL: Final = 80
 
 _NUMBER: Final = "[1-9][0-9]*"
 _KINDS: Final = "|".join(KINDS)
@@ -212,7 +215,37 @@ def _decoded(raw: str) -> str:
     return text
 
 
+def normalize_name(raw: str) -> str | None:
+    """A tracker's name or host, or a person's display name: NFKC and lower case, as one value.
+    Not a run that holds a marker, a line break or another control character."""
+    key = _fold(raw)
+    if not key or len(key) > MAX_KEY or "[redacted" in key:
+        return None
+    return None if any(unicodedata.category(c).startswith("C") for c in key) else key
+
+
+def written_form(kind: str, key: str, run: str) -> str:
+    """The value as it was written in ``run``, decoded and cleaned, for the page to show: ``key``
+    itself where the written form is not one plain value of the same key (an address is always
+    in its short standard form). Never a form with markup, a control character or a marker."""
+    if kind == "IP":
+        return key
+    text = strip_invisible(_decoded(run)).strip()
+    if kind == "HOST" and text.endswith("."):
+        text = text[:-1]
+    if (
+        not text
+        or len(text) > MAX_KEY
+        or any(c in "<>&" or unicodedata.category(c).startswith("C") for c in text)
+        or normalize(kind, text) != key
+    ):
+        return key
+    return text
+
+
 def normalize(kind: str, raw: str) -> str | None:
+    if kind in ("TRACKER", "NAME"):
+        return normalize_name(raw)
     if kind == "IP":
         return normalize_ip(raw)
     if kind == "EMAIL":
@@ -234,6 +267,14 @@ class Entry:
     value: str
     services: set[str] = field(default_factory=set)
     seen: float = 0.0
+    # When and by which tool the number was first given, and last seen (the lookup page shows
+    # both, so a person can tell a number of this run from one of an older chat).
+    given: float = 0.0
+    given_by: str = ""
+    seen_by: str = ""
+    # The value as it was first written, decoded and cleaned (never markup): what the page shows.
+    # ``value`` is the normalized form that finds and compares.
+    written: str = ""
 
     def __repr__(self) -> str:
         return f"Entry(number={self.number})"
@@ -247,13 +288,20 @@ class Table:
     a new number if it comes back. Lost at a restart, which is why no number is stored anywhere.
     """
 
-    def __init__(self, cap: int = TABLE_CAP, clock: Callable[[], float] = time.time) -> None:
+    def __init__(
+        self,
+        cap: int = TABLE_CAP,
+        clock: Callable[[], float] = time.time,
+        started: float | None = None,
+    ) -> None:
         self._cap = cap
         self._clock = clock
         self._lock = threading.Lock()
         self._entries: dict[str, OrderedDict[str, Entry]] = {k: OrderedDict() for k in KINDS}
         self._next = dict.fromkeys(KINDS, 0)
         self.evicted = 0
+        # When this table, which is this process's numbers, began: every number is from after it.
+        self.started = time.time() if started is None else started
         # Keys the sentinels of this process; never stored or shown.
         self._tag_key = secrets.token_bytes(32)
 
@@ -265,20 +313,33 @@ class Table:
         digest = hmac.new(self._tag_key, data, hashlib.sha256)
         return digest.hexdigest()[:8]
 
-    def number(self, kind: str, key: str, services: Iterable[str] = ()) -> int:
+    def number(
+        self,
+        kind: str,
+        key: str,
+        services: Iterable[str] = (),
+        tool: str = "",
+        written: str = "",
+    ) -> int:
+        tool = tool[:MAX_TOOL]
+        now = self._clock()
         with self._lock:
             entries = self._entries[kind]
             entry = entries.get(key)
             if entry is None:
                 self._next[kind] += 1
                 entry = entries[key] = Entry(self._next[kind], key)
+                entry.given = now
+                entry.given_by = tool
+                entry.written = written or key
                 if len(entries) > self._cap:
                     entries.popitem(last=False)
                     self.evicted += 1
             else:
                 entries.move_to_end(key)
             entry.services.update(services)
-            entry.seen = self._clock()
+            entry.seen = now
+            entry.seen_by = tool
             return entry.number
 
     def peek(self, kind: str, key: str) -> int | None:
@@ -291,6 +352,34 @@ class Table:
         """How many numbers of ``kind`` have been given: the next one is this plus one."""
         with self._lock:
             return self._next[kind]
+
+    def forget(self, kind: str, number: int) -> bool:
+        """Drop the entry for ``number``: its value is a credential now."""
+        with self._lock:
+            entries: OrderedDict[str, Entry] = self._entries.get(kind, OrderedDict())
+            for key, entry in entries.items():
+                if entry.number == number:
+                    del entries[key]
+                    return True
+        return False
+
+    def find(self, kind: str, number: int) -> Entry | None:
+        """A copy of the entry for ``number``, for the lookup page (it is not the table's own, so
+        what the page reads cannot change it)."""
+        with self._lock:
+            for entry in self._entries.get(kind, {}).values():
+                if entry.number == number:
+                    return Entry(
+                        entry.number,
+                        entry.value,
+                        set(entry.services),
+                        entry.seen,
+                        entry.given,
+                        entry.given_by,
+                        entry.seen_by,
+                        entry.written,
+                    )
+        return None
 
     def lookup(self, kind: str, number: int) -> tuple[str, frozenset[str], float] | None:
         """The value, the services whose results held it and when it was last seen, for the
@@ -329,12 +418,14 @@ class Call:
     as the call; the numbers are the :class:`Table`'s. A sentinel in a result that the call did
     not write is text from outside, and is made to read as text."""
 
-    def __init__(self, table: Table) -> None:
+    def __init__(self, table: Table, tool: str = "") -> None:
         self.table = table
+        self.tool = tool
         self._lock = threading.Lock()
         self._by_value: dict[tuple[str, str, str], str] = {}
         self._by_token: dict[str, tuple[str, str, str]] = {}
         self._services: dict[tuple[str, str], set[str]] = {}
+        self._written: dict[tuple[str, str], str] = {}
         # The widest number, in digits, that a value of each kind can have at the end of this
         # call: the counter, and at most CALL_CAP new values. Room is kept for that many digits
         # in a text with a limit, and a number wider than that (another call took numbers while
@@ -345,7 +436,7 @@ class Call:
     def wrote(self) -> bool:
         return bool(self._by_token)
 
-    def token(self, kind: str, key: str, plain: str, service: str) -> str:
+    def token(self, kind: str, key: str, plain: str, service: str, written: str = "") -> str:
         found = self._by_value.get((kind, key, plain))
         if found is not None and service in self._services.get((kind, key), ()):
             return found  # the usual case: seen before, with this service
@@ -357,6 +448,7 @@ class Call:
                     found = secrets.token_hex(4)
                 self._by_value[(kind, key, plain)] = found
                 self._by_token[found] = (kind, key, plain)
+            self._written.setdefault((kind, key), written or key)
             if service:
                 self._services.setdefault((kind, key), set()).add(service)
             else:
@@ -365,6 +457,10 @@ class Call:
 
     def value_of(self, token: str) -> tuple[str, str, str] | None:
         return self._by_token.get(token)
+
+    def written(self, kind: str, key: str) -> str:
+        with self._lock:
+            return self._written.get((kind, key), key)
 
     def services(self, kind: str, key: str) -> frozenset[str]:
         with self._lock:
@@ -377,10 +473,11 @@ _CALL: contextvars.ContextVar[Call | None] = contextvars.ContextVar(
 
 
 @contextlib.contextmanager
-def numbering(table: Table) -> Iterator[Call]:
+def numbering(table: Table, tool: str = "") -> Iterator[Call]:
     """Within this block, what is masked is numbered from ``table``; the caller then gives
-    the result to a :class:`Finisher`."""
-    call = Call(table)
+    the result to a :class:`Finisher`. ``tool`` is the tool the call is for, kept with each
+    number the call gives."""
+    call = Call(table, tool)
     token = _CALL.set(call)
     try:
         yield call
@@ -401,10 +498,20 @@ def _known(
     """The declared and held values of the kinds that are numbered, as the normalized
     ``(kind, key)`` each would give, by category: what a run the masker marked with its own
     marker may stand for."""
-    found: dict[str, set[tuple[str, str]]] = {"USER": set(), "EMAIL": set(), "ADDRESS": set()}
+    found: dict[str, set[tuple[str, str]]] = {
+        "USER": set(),
+        "EMAIL": set(),
+        "ADDRESS": set(),
+        "TRACKER": set(),
+        "NAME": set(),
+    }
     for lit in declared.literals if declared is not None else ():
         if lit.category is Category.USER_NAME and (key := normalize_user(lit.value)):
             found["USER"].add(("USER", key))
+        elif lit.category is Category.TRACKER_NAME and (key := normalize_name(lit.value)):
+            found["TRACKER"].add(("TRACKER", key))
+        elif lit.category is Category.DISPLAY_NAME and (key := normalize_name(lit.value)):
+            found["NAME"].add(("NAME", key))
         elif lit.category is Category.EMAIL and (key := normalize_email(lit.value)):
             found["EMAIL"].add(("EMAIL", key))
         elif lit.category is Category.ADDRESS:
@@ -418,7 +525,13 @@ def _known(
     return {name: frozenset(keys) for name, keys in found.items()}
 
 
-_POOL: Final = {Category.USER_NAME: "USER", Category.EMAIL: "EMAIL", Category.ADDRESS: "ADDRESS"}
+_POOL: Final = {
+    Category.USER_NAME: "USER",
+    Category.EMAIL: "EMAIL",
+    Category.ADDRESS: "ADDRESS",
+    Category.TRACKER_NAME: "TRACKER",
+    Category.DISPLAY_NAME: "NAME",
+}
 
 
 class _Spans:
@@ -468,6 +581,10 @@ def _own_marker_run(
     text = _decoded(run)
     if category is Category.USER_NAME:
         candidates = [("USER", normalize_user(text))]
+    elif category is Category.TRACKER_NAME:
+        candidates = [("TRACKER", normalize_name(text))]
+    elif category is Category.DISPLAY_NAME:
+        candidates = [("NAME", normalize_name(text))]
     elif category is Category.EMAIL:
         candidates = [("EMAIL", normalize_email(text))]
     else:
@@ -553,7 +670,8 @@ def mark_runs_within(
             planned.extend((mark, None) for mark in found)
         else:
             kind, key = kind_key
-            token = call.token(kind, key, found[0], service)
+            written = written_form(kind, key, line[start:end])
+            token = call.token(kind, key, found[0], service, written)
             joint = "~" if found[0] == f"[REDACTED-{kind}]" else "^"
             planned.append((found[0], f"[REDACTED-{kind}{joint}{token}]"))
         position += len(found)
@@ -651,7 +769,13 @@ class Finisher:
     def _number(self, kind: str, key: str) -> int:
         table = self._call.table
         if not self._dry:
-            return table.number(kind, key, self._call.services(kind, key))
+            return table.number(
+                kind,
+                key,
+                self._call.services(kind, key),
+                self._call.tool,
+                self._call.written(kind, key),
+            )
         found = table.peek(kind, key)
         if found is not None:
             return found

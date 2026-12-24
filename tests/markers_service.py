@@ -30,11 +30,16 @@ from mcparr.kinds.common import Paged, PagedInput, masking, text
 from mcparr.masking_policy import ValueKind
 from mcparr.runtime import Runtime, load_runtime
 from mcparr.safety import markers
-from mcparr.safety.masker import Declared, Literal
+from mcparr.safety.masker import Category, Declared, Literal
+from mcparr.safety.shown import declare, declared_names
 from mcparr.service import McpService
 from mcparr.tools.registry import ToolContext, ToolError, ToolSpec
 
 KIND = "fakenum"
+NAME_KINDS = {
+    Category.TRACKER_NAME: ValueKind.TRACKER_NAME,
+    Category.DISPLAY_NAME: ValueKind.DISPLAY_NAME,
+}
 
 
 class NoOptions(BaseModel):
@@ -83,7 +88,17 @@ def _mask(index: int, value: str, declared: Declared, max_length: int, case: Cas
 
 async def read(context: ToolContext, arguments: PagedInput) -> Items:
     case = CASE
-    declared = Declared(tuple(case.declared))
+    # A tracker or a person's name is declared as a kind does, so a setting that shows it applies.
+    for lit in case.declared:
+        if lit.category in NAME_KINDS:
+            declare(NAME_KINDS[lit.category], [lit.value])
+    names = declared_names()
+    declared = Declared(
+        (
+            *(lit for lit in case.declared if lit.category not in NAME_KINDS),
+            *(names.literals if names is not None else ()),
+        )
+    )
     results: list[str | None] = [None] * len(case.texts)
 
     async def one(index: int, value: str) -> None:
@@ -117,7 +132,15 @@ FAKENUM = ServiceKind(
     ),
     request_list=None,
     probe=None,
-    values=frozenset({ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME}),
+    values=frozenset(
+        {
+            ValueKind.ADDRESS,
+            ValueKind.EMAIL,
+            ValueKind.USER_NAME,
+            ValueKind.TRACKER_NAME,
+            ValueKind.DISPLAY_NAME,
+        }
+    ),
     tools=(
         ToolSpec(
             name="fakenum_read",

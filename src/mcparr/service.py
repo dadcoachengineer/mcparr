@@ -22,7 +22,7 @@ import sqlite3
 import time
 import unicodedata
 import weakref
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
@@ -936,6 +936,11 @@ class McpService:
             self._numbering_off = False
             self._health.clear(NUMBERING_HEALTH_KEY)
 
+    def held_credentials(self) -> Collection[str]:
+        """The values the running configuration holds as a credential, for the lookup page's check
+        of what a number stands for (#333)."""
+        return markers.credentials_of(self._held)
+
     def _stop_numbering(self) -> None:
         self._numbering_off = True
         self._health.set(
@@ -1034,7 +1039,7 @@ class McpService:
             # Numbered markers are for a result a client reads over HTTP: a stdio process has
             # numbers of its own, which no page of the server could look up (#333).
             with marker_guard.contained(
-                (lambda: markers.numbering(self.markers))
+                (lambda: markers.numbering(self.markers, tool))
                 if isinstance(ctx.request, HTTPConnection) and not self._numbering_off
                 else None
             ) as numbered:

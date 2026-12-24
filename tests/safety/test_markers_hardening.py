@@ -158,7 +158,7 @@ def test_a_declared_run_is_numbered_only_as_the_value_that_was_declared() -> Non
         assert out is not None
         done = markers.Finisher(call).rewrite(out)
     assert done == "<<untrusted:svc.f>>see [REDACTED] now<</>>"
-    assert table.sizes() == {"IP": 0, "EMAIL": 0, "HOST": 0, "USER": 0}
+    assert set(table.sizes().values()) == {0}
 
 
 # --- numbers against none, on random texts -------------------------------------------------------
