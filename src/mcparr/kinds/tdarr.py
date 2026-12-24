@@ -101,11 +101,14 @@ from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_MEMORY_VALUE,
     MAX_STRING_LENGTH,
+    BadArguments,
+    NotFound,
     ToolContext,
     ToolError,
     ToolItem,
     ToolOutput,
     ToolSpec,
+    UnexpectedAnswer,
 )
 
 KIND: Final = "tdarr"
@@ -1013,11 +1016,11 @@ async def _libraries(client: ServiceClient, wanted: str | None) -> list[Library]
         if isinstance(raw, str) and raw.casefold() == wanted.casefold()
     ]
     if not chosen:
-        raise ToolError(f"{KIND} instance {client.instance!r} has no library with that id or name")
+        raise NotFound(f"{KIND} instance {client.instance!r} has no library with that id or name")
     if len(chosen) > 1:
         ids = ", ".join(library.library_id for library in chosen[:MAX_LIBRARIES])
         more = ", ..." if len(chosen) > MAX_LIBRARIES else ""
-        raise ToolError(
+        raise BadArguments(
             f"{KIND} instance {client.instance!r} has {len(chosen)} libraries with that name "
             f"(case ignored): give one of their ids instead: {ids}{more}"
         )
@@ -2725,7 +2728,7 @@ async def tdarr_file(context: ToolContext, arguments: FileInput) -> TdarrFile:
     try:
         row = _file_record(response.content, arguments.file_path)
     except _NotARecord:
-        raise ToolError(f"{instance}: Tdarr's answer is not that file's record") from None
+        raise UnexpectedAnswer(f"{instance}: Tdarr's answer is not that file's record") from None
     if row is None:
         return TdarrFile(
             instance=instance,

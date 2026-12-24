@@ -16,6 +16,7 @@ from deluge_server import ANNOUNCE, NOW, PASSKEY, PASSWORD, Deluge, session_cook
 from kind_harness import FakeContext, call, dumped, tool
 from pydantic import ValidationError
 
+from mcparr import reasons
 from mcparr.kinds import deluge as dl
 from mcparr.kinds import torrents as tq
 from mcparr.kinds.common import InstanceInput
@@ -70,11 +71,12 @@ ALLOWED_METHODS = {
     "core.is_session_paused",
     "core.get_config_values",
     "label.get_labels",
+    "core.get_enabled_plugins",
 }
 
 
-def test_the_request_list_is_nine_posts_to_json_with_the_allowlist_of_methods() -> None:
-    assert [(r.method, r.path) for r in REQUESTS.rules] == [("POST", JSON)] * 9
+def test_the_request_list_is_ten_posts_to_json_with_the_allowlist_of_methods() -> None:
+    assert [(r.method, r.path) for r in REQUESTS.rules] == [("POST", JSON)] * 10
     assert {r.json_body["method"] for r in REQUESTS.rules if r.json_body} == ALLOWED_METHODS
     assert {r.name: r.json_body["id"] for r in REQUESTS.rules if r.json_body} == IDS
 
@@ -211,7 +213,7 @@ ASKED = list(dl.TORRENT_KEYS)
         b"not json",
     ],
 )
-def test_a_body_that_is_not_one_of_the_nine_exactly_is_refused(content: bytes) -> None:
+def test_a_body_that_is_not_one_of_the_ten_exactly_is_refused(content: bytes) -> None:
     with pytest.raises(RequestNotAllowed):
         REQUESTS.match(post(content))
 
@@ -1037,12 +1039,18 @@ async def test_the_labels() -> None:
     out, _ = await run("deluge_categories", server)
     assert [inner(c) for c in out.categories] == ["movies", "tv"]
     assert out.note is None
-    assert server.methods == ["auth.login", "web.connected", "label.get_labels"]
+    assert server.methods == [
+        "auth.login",
+        "web.connected",
+        "core.get_enabled_plugins",
+        "label.get_labels",
+    ]
 
 
 async def test_with_no_label_plugin_the_answer_is_empty_and_says_why() -> None:
     server = Deluge()
     server.label_plugin = False
+    server.old_labels_answer = True  # a running 2.2.0 keeps answering with the old labels
     out, _ = await run("deluge_categories", server)
     assert out.categories == []
     assert out.note is not None
@@ -1116,3 +1124,45 @@ async def test_5000_torrents_are_read_cut_and_masked_in_seconds() -> None:
     assert (out.total, out.returned, out.truncated, out.note) == (5000, 500, True, None)
     assert PASSKEY not in dumped(out)
     assert len(dumped(out)) < 400_000
+
+
+def test_a_tracker_entry_is_cut_to_its_url() -> None:
+    item = torrent("A")
+    assert item["trackers"][0]["last_error"]
+    [kept] = dl._cut({"a" * 40: item}, "main")
+    assert kept["trackers"] == [{"url": ANNOUNCE}]
+    junk = dl._keep(
+        {"trackers": [{"message": "x"}, "text", {"url": 5}, {"url": "https://a.example/x"}]}
+    )
+    assert junk["trackers"] == [{"url": "https://a.example/x"}]
+
+
+async def test_an_errored_torrent_stays_error_under_a_paused_session() -> None:
+    server = seeded()
+    server.paused = True
+    for item in server.library.values():
+        item["state"] = "Error" if item["name"] == "Other.Thing" else "Paused"
+        if item["state"] == "Error":
+            item.update(progress=100.0, ratio=-1.0)
+    out, _ = await run("deluge_torrents", server)
+    bad = next(t for t in out.items if t.state == "Error")
+    assert (bad.progress, bad.ratio, out.session_paused) == (None, None, True)
+    assert sorted(t.state or "" for t in out.items) == ["Error", "Paused", "Paused"]
+
+
+async def test_a_daemon_gone_after_connected_is_one_timed_out_call_and_no_second_try() -> None:
+    server = Deluge(library(torrent("A")))
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content)["method"] == "core.is_session_paused":
+            raise httpx.ReadTimeout("hung")
+        return server(request)
+
+    spec = tool(DELUGE, "deluge_torrents")
+    context = FakeContext(DELUGE, spec, {JSON: handle})
+    with pytest.raises(ServiceError, match="daemon may have gone away") as raised:
+        await spec.run(context, spec.input_model())
+    assert raised.value.code == reasons.TIMED_OUT
+    assert "hung" not in str(raised.value)
+    assert server.methods == ["auth.login", "web.connected"]
+    assert len(context.sent) == 3  # the login, connected, and the one read that hung

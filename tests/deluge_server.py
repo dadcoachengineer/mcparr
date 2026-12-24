@@ -34,7 +34,16 @@ def torrent(name: str, **extra: Any) -> dict[str, Any]:
         "tracker_host": "example.org",
         "private": True,
         "label": "tv",
-        "trackers": [{"url": ANNOUNCE, "tier": 0, "fails": 0}],
+        "trackers": [
+            {
+                "url": ANNOUNCE,
+                "tier": 0,
+                "fails": 0,
+                "last_error": f"timeout contacting {ANNOUNCE}",
+                "message": f"Not registered {ANNOUNCE}",
+                "endpoints": [{"local_endpoint": "203.0.113.9:6881", "message": ANNOUNCE}],
+            }
+        ],
         # What Deluge holds and the request does not name:
         "message": f"OK {ANNOUNCE}",
         "tracker_status": f"Announce OK: {ANNOUNCE}",
@@ -65,6 +74,7 @@ class Deluge:
         self.connected = True
         self.label_plugin = True
         self.labels = ["tv", "movies"]
+        self.old_labels_answer = False  # keep answering label.get_labels with the plugin off
         self.password = PASSWORD
         self.timeout = 3600  # the Web UI's session_timeout
         self.leak = False  # answer with every key, whatever was asked
@@ -149,7 +159,8 @@ class Deluge:
             "core.get_free_space",
             "core.is_session_paused",
             "core.get_config_values",
-        } | ({"label.get_labels"} if self.label_plugin else set())
+            "core.get_enabled_plugins",
+        } | ({"label.get_labels"} if self.label_plugin or self.old_labels_answer else set())
         if not self.connected or method not in known:
             return self.reply(body, None, {"message": "Unknown method", "code": 2})
         if method == "daemon.get_version":
@@ -158,6 +169,8 @@ class Deluge:
             return self.reply(body, self.paused)
         if method == "core.get_free_space":
             return self.reply(body, self.free)
+        if method == "core.get_enabled_plugins":
+            return self.reply(body, ["Label"] if self.label_plugin else [])
         if method == "label.get_labels":
             return self.reply(body, sorted(self.labels))
         if method == "core.get_session_status":

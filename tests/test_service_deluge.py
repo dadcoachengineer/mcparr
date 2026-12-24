@@ -34,7 +34,7 @@ INSTANCE = {
 
 
 class Stack:
-    def __init__(self, data_dir: Path, server: Deluge, password: str = PASSWORD) -> None:
+    def __init__(self, data_dir: Path, server: Any, password: str = PASSWORD) -> None:
         (data_dir / "config.yaml").write_text(
             yaml.safe_dump(json.loads(json.dumps({"instances": [INSTANCE]}))), encoding="utf-8"
         )
@@ -124,3 +124,82 @@ async def test_a_web_ui_with_no_daemon_is_an_error_in_plain_words_and_stack_heal
     health = await stack.call("stack_health")
     assert "no daemon connected" in said(health)
     assert not any(m.startswith(("core.", "label.")) for m in server.methods)
+
+
+async def word_of(tmp_path: Path, handler: Any, tool: str) -> tuple[str, str]:
+    """The outcome and the word Activity records for one call of ``tool``."""
+    stack = Stack(tmp_path, handler)
+    result = await stack.call(tool)
+    assert result.is_error
+    [entry] = stack.db.recent_activity()
+    assert entry.reason is not None
+    return entry.outcome, entry.reason
+
+
+async def test_activity_says_app_error_for_a_web_ui_with_no_daemon(tmp_path: Path) -> None:
+    server = Deluge()
+    server.connected = False
+    assert await word_of(tmp_path, server, "deluge_torrents") == ("error", "app error")
+
+
+async def test_activity_says_app_error_for_an_error_deluge_answers(tmp_path: Path) -> None:
+    server = Deluge()
+    server.failing["core.get_session_status"] = {"message": "x", "code": 4}
+    assert await word_of(tmp_path, server, "deluge_transfer") == ("error", "app error")
+
+
+async def test_activity_says_timed_out_for_a_daemon_that_goes_away_after_connected(
+    tmp_path: Path,
+) -> None:
+    server = Deluge()
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content)["method"] == "core.get_session_status":
+            raise httpx.ReadTimeout("hung")
+        return server(request)
+
+    assert await word_of(tmp_path, handle, "deluge_transfer") == ("error", "timed out")
+    assert server.methods == ["auth.login", "web.connected"]
+
+
+async def test_activity_says_refused_for_a_wrong_password(tmp_path: Path) -> None:
+    server = Deluge()
+    server.password = "another-password-0000"
+    assert await word_of(tmp_path, server, "deluge_transfer") == ("error", "refused")
+
+
+async def test_activity_says_refused_for_a_session_refused_right_after_a_login(
+    tmp_path: Path,
+) -> None:
+    server = Deluge()
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        response = server(request)
+        server.forget()
+        return response
+
+    assert await word_of(tmp_path, handle, "deluge_transfer") == ("error", "refused")
+
+
+async def test_activity_says_unexpected_answer_for_an_answer_of_the_wrong_shape(
+    tmp_path: Path,
+) -> None:
+    server = Deluge()
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content)["method"] == "core.get_session_status":
+            return httpx.Response(200, json={"id": 5, "result": [1], "error": None})
+        return server(request)
+
+    assert await word_of(tmp_path, handle, "deluge_transfer") == ("error", "unexpected answer")
+
+
+async def test_activity_says_too_large_for_an_answer_over_the_limit(tmp_path: Path) -> None:
+    server = Deluge()
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content)["method"] == "core.get_session_status":
+            return httpx.Response(200, content=b"x" * (DELUGE.max_response_bytes + 1))
+        return server(request)
+
+    assert await word_of(tmp_path, handle, "deluge_transfer") == ("error", "too large")

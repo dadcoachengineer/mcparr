@@ -39,11 +39,14 @@ of their tools, all new in 0.5.0. So before going back, set the Masking page to 
 takes the section out, and remove those instances. Then take every line that begins with `npm_` or
 `threadfin_` out of `overrides` under `tools`: removing an instance leaves its tools' switches in
 the file, and 0.4.4 refuses one that is off as well. A copy of the data directory, made while MCParr
-is stopped, is the surest way back.
+is stopped, is the surest way back. Release 0.6.0 opens the data directory of 0.5.0 and adds a
+column, with an index, to the activity table for the reason a call failed, keeping the schema
+version. 0.5.0 can still use the database afterwards: it names the columns it reads and writes, so
+its new rows have no reason. Activity shows none for them, and for the rows made before 0.6.0.
 Upgrade every MCParr process that shares a data directory, the server and any `--stdio` process,
 together: an older one stores rejected logins that a newer one's retry can't tell apart from earlier
 ones, it takes no lease before a login, so it can log in at the same instant as a newer one, and it
-records no transport or address.
+records no transport, address or reason.
 
 **After upgrading.** Recreate the container (with Compose, `docker compose up -d` after changing
 the tag), or restart the server where you installed it from PyPI, and restart or reconnect every MCP

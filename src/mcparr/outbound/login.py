@@ -199,6 +199,11 @@ class SessionCache:
             v for v in {value, value.rpartition(" ")[2], cookie.group(1) if cookie else ""} if v
         ]
         if all(v in self._seen for v in fresh):
+            # Held already: it moves to the newest place, so the ones that fall off the end when
+            # more come are those that were given longest ago, not one still in use.
+            for value in fresh:
+                self._seen.pop(value)
+                self._seen[value] = None
             return
         for value in fresh:
             self._seen.pop(value, None)

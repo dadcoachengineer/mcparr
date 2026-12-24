@@ -27,7 +27,7 @@ the login's password is free. So no argument of any tool reaches ``core.remove_t
 ``core.set_config``, ``core.get_config``, ``core.get_proxy`` (it gives the proxy password),
 ``web.connect``, ``web.update_ui`` (it gives the external address), ``web.add_torrents``,
 ``daemon.shutdown`` or a plugin's method: the list names no other method, and a request that is not
-one of its nine bodies exactly is refused before it is sent. ``core.get_torrents_status`` names its
+one of its ten bodies exactly is refused before it is sent. ``core.get_torrents_status`` names its
 keys, since an empty list of them gives every field, files and peers included: what an answer holds
 beyond the keys asked for is cut away before anything reads it.
 
@@ -40,7 +40,9 @@ The reads, each from a ``POST /json``:
   ``core.get_free_space`` (no argument: the download folder), ``core.is_session_paused``: the
   transfer;
 - ``core.get_torrents_status`` with an empty filter and named keys: the torrents;
-- ``label.get_labels``: the Label plugin's names, which Deluge answers with code 2 if it is off.
+- ``core.get_enabled_plugins`` and ``label.get_labels``: whether the Label plugin is on, and its
+  names (Deluge keeps answering ``label.get_labels`` with the old names after the plugin is turned
+  off, so the enabled plugins decide).
 
 Never returned: a torrent's hash (the key of Deluge's answer), tracker URLs (which carry passkeys:
 ``trackers`` is read only to declare them, and ``tracker_host`` is shown as a tracker name),
@@ -64,6 +66,7 @@ from typing import Any, Final
 import anyio
 from pydantic import Field
 
+from mcparr import reasons
 from mcparr.config import KindSchema
 from mcparr.kinds import torrents as tq
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
@@ -84,7 +87,7 @@ from mcparr.kinds.common import (
 from mcparr.kinds.servarr import NoOptions
 from mcparr.kinds.torrents import Torrent
 from mcparr.masking_policy import ValueKind
-from mcparr.outbound.client import Response, ServiceClient
+from mcparr.outbound.client import Response, ServiceClient, ServiceError
 from mcparr.outbound.login import (
     LoginAnswerUnexpected,
     LoginForm,
@@ -94,7 +97,7 @@ from mcparr.outbound.login import (
 from mcparr.outbound.rules import BodyKind, FreeStr, RequestList, RequestRule
 from mcparr.safety import masker
 from mcparr.safety.urls import Budget
-from mcparr.tools.registry import ToolContext, ToolError, ToolOutput, ToolSpec
+from mcparr.tools.registry import AppError, ToolContext, ToolOutput, ToolSpec
 
 KIND: Final = "deluge"
 PATH: Final = "/json"
@@ -161,6 +164,7 @@ IDS: Final = {
     "paused": 7,
     "config": 8,
     "labels": 9,
+    "plugins": 10,
 }
 
 
@@ -193,6 +197,7 @@ REQUESTS: Final = RequestList(
         _rule("paused", "core.is_session_paused", []),
         _rule("config", "core.get_config_values", [list(CONFIG_KEYS)]),
         _rule("labels", "label.get_labels", []),
+        _rule("plugins", "core.get_enabled_plugins", []),
     ),
 )
 
@@ -203,6 +208,10 @@ _NO_DAEMON: Final = (
 _NO_LABELS: Final = (
     "Deluge's Label plugin is not enabled, so no torrent has a label. Enable it in the web UI's "
     "Plugins to see labels."
+)
+_HUNG: Final = (
+    "timed out; the web UI's daemon may have gone away since it said it was connected, and "
+    "nothing was sent again"
 )
 _NO_VERSION_ONE: Final = "Deluge 1.x is not supported: MCParr reads Deluge 2.0 to 2.2."
 
@@ -296,7 +305,16 @@ class _UnknownMethod(Exception):
 
 async def _call(client: ServiceClient, rule: str, *, allow_unknown: bool = False) -> Any:
     """The ``result`` of the call ``rule``, once it is an answer to that call and holds no error."""
-    body = await get_json(client, rule)
+    try:
+        body = await get_json(client, rule)
+    except ServiceError as failed:
+        if failed.code != reasons.TIMED_OUT or rule == "connected":
+            raise
+        # Deluge's web UI answered "connected" and then its daemon went away: the call that
+        # reaches for it hangs. It is not sent again; the client's time limit ended it.
+        raise ServiceError(
+            client.kind, client.instance, _HUNG, failed.status, code=failed.code
+        ) from None
     if not isinstance(body, dict) or body.get("id") != IDS[rule]:
         raise unexpected(client.kind, client.instance)
     error = body.get("error")
@@ -308,7 +326,7 @@ async def _call(client: ServiceClient, rule: str, *, allow_unknown: bool = False
     if not isinstance(error, dict) or isinstance(code, bool) or not isinstance(code, int):
         raise unexpected(client.kind, client.instance)
     # Deluge's own text may hold a path or an exception: only its code is said.
-    raise ToolError(
+    raise AppError(
         f"{client.kind} instance {client.instance!r}: Deluge answered an error (code {code})"
     )
 
@@ -319,7 +337,7 @@ async def _daemon(client: ServiceClient) -> None:
     if not isinstance(connected, bool):
         raise unexpected(client.kind, client.instance)
     if not connected:
-        raise ToolError(f"{client.kind} instance {client.instance!r}: {_NO_DAEMON}")
+        raise AppError(f"{client.kind} instance {client.instance!r}: {_NO_DAEMON}")
 
 
 async def probe(client: ServiceClient) -> Probe:
@@ -540,12 +558,26 @@ def _project(listed: list[Any], limit: int, now: float) -> tuple[list[Torrent], 
     )
 
 
+def _keep(item: Mapping[str, Any]) -> dict[str, Any]:
+    """One torrent cut to the keys asked for, and each tracker to its ``url``: an entry also holds
+    ``last_error``, ``message`` and ``endpoints``, free text that can repeat a URL."""
+    kept = {n: item[n] for n in TORRENT_KEYS if n in item}
+    trackers = kept.get("trackers")
+    if isinstance(trackers, list):
+        kept["trackers"] = [
+            {"url": t["url"]}
+            for t in trackers
+            if isinstance(t, dict) and isinstance(t.get("url"), str)
+        ]
+    return kept
+
+
 def _cut(listed: object, instance: str) -> list[dict[str, Any]]:
     """The torrents of Deluge's answer (its hash is the key and is dropped), newest first, each cut
     to the keys asked for."""
     found = as_dict(listed, KIND, instance)
     items = [
-        (number(v.get("time_added")) or 0.0, k, {n: v[n] for n in TORRENT_KEYS if n in v})
+        (number(v.get("time_added")) or 0.0, k, _keep(v))
         for k, v in found.items()
         if isinstance(v, dict)
     ]
@@ -604,6 +636,11 @@ async def categories(context: ToolContext, arguments: InstanceInput) -> Categori
     client = context.client(instance)
     try:
         await _daemon(client)
+        # Deluge keeps answering label.get_labels with the old labels after the plugin is turned
+        # off (a running 2.2.0 with made-up data), so the enabled plugins say whether it is on.
+        enabled = as_list(await _call(client, "plugins"), KIND, instance)
+        if "Label" not in enabled:
+            return Categories(instance=instance, categories=[], note=_NO_LABELS)
         try:
             names = as_list(await _call(client, "labels", allow_unknown=True), KIND, instance)
         except _UnknownMethod:
@@ -654,7 +691,7 @@ TOOLS: Final = (
         input_model=InstanceInput,
         output_model=Categories,
         run=categories,
-        requests=("connected", "labels"),
+        requests=("connected", "plugins", "labels"),
     ),
 )
 

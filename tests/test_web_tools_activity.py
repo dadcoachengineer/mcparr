@@ -338,6 +338,7 @@ async def test_activity_lists_calls_newest_first(site: Site) -> None:
         outcome="error",
         transport="http",
         address="192.0.2.40",
+        reason="timed out",
     )
     async with site.client() as c:
         body = (await c.get("/api/v1/activity")).json()
@@ -356,7 +357,10 @@ async def test_activity_lists_calls_newest_first(site: Site) -> None:
         "transport": "http",
         "address": "192.0.2.40",
         "masking_shown": None,
+        "reason": "timed out",
     }
+    # #421: a call that did not fail, and one from before, have none.
+    assert [e["reason"] for e in entries[1:]] == [None, None]
     # #324: a call recorded before the transport was kept reads as unknown.
     assert (entries[1]["transport"], entries[1]["address"]) == (None, None)
     assert body["next_before"] is None
@@ -364,6 +368,7 @@ async def test_activity_lists_calls_newest_first(site: Site) -> None:
         "tool": ["fakearr_status", "stack_health"],
         "instance": ["main"],
         "outcome": ["error", "ok"],
+        "reason": ["timed out"],
     }
 
 
@@ -372,17 +377,23 @@ async def test_activity_filters_by_tool_instance_and_outcome(site: Site) -> None
     record(site.db, 3, instance="second")
     record(site.db, 1, instance="second", outcome="refused")
     record(site.db, 1, tool="stack_health", instance=None)
+    record(site.db, 2, outcome="error", reason="timed out")
+    record(site.db, 1, outcome="error", reason="unreachable")
     async with site.client() as c:
 
         async def count(**params: str) -> int:
             return len((await c.get("/api/v1/activity", params=params)).json()["entries"])
 
-        assert await count() == 7
+        assert await count() == 10
         assert await count(tool="stack_health") == 1
         assert await count(instance="second") == 4
         assert await count(instance="second", outcome="refused") == 1
         assert await count(tool="fakearr_status", outcome="ok") == 5
         assert await count(tool="' OR 1=1 --") == 0
+        # #421: by the reason a call failed.
+        assert await count(reason="timed out") == 2
+        assert await count(reason="unreachable", outcome="error") == 1
+        assert await count(reason="unreachable", outcome="ok") == 0
 
 
 async def test_activity_pages_with_before(site: Site) -> None:

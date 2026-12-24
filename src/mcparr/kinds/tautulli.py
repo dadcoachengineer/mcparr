@@ -65,7 +65,7 @@ from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.shown import declare, fixed
-from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
+from mcparr.tools.registry import AppError, ToolContext, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "tautulli"
 MAX_SESSIONS: Final = 100
@@ -119,7 +119,7 @@ def _data(value: object, instance: str) -> object:
     """
     response = as_dict(as_dict(value, KIND, instance).get("response"), KIND, instance)
     if response.get("result") != "success":
-        raise ToolError(f"{KIND} instance {instance!r}: Tautulli answered with an error")
+        raise AppError(f"{KIND} instance {instance!r}: Tautulli answered with an error")
     return response.get("data")
 
 

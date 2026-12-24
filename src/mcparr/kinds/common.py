@@ -25,16 +25,34 @@ from mcparr.outbound.rules import ArgValue, Scalar
 from mcparr.safety import marker_guard
 from mcparr.safety.fence import FENCE_CLOSE, fence
 from mcparr.safety.markers import mark_runs_within
-from mcparr.safety.masker import EDGE_LEAST, MARKERS, Declared, Edge, mask, mask_held, mask_text
+from mcparr.safety.masker import (
+    EDGE_LEAST,
+    MARKERS,
+    Declared,
+    Edge,
+    held_masker,
+    mask,
+    mask_held,
+    mask_text,
+)
 from mcparr.safety.redact import (
     REDACTED,
+    current_held,
     held_bounded,
     last_step_at,
     shows_other,
     unstepped,
 )
 from mcparr.safety.shown import declared_names, read_over
-from mcparr.tools.registry import ToolContext, ToolError, ToolInput, ToolOutput
+from mcparr.tools.registry import (
+    BadArguments,
+    ToolContext,
+    ToolError,
+    ToolInput,
+    ToolOutput,
+    UnexpectedAnswer,
+    UnknownInstance,
+)
 
 DEFAULT_LIMIT: Final = 50
 MAX_LIMIT: Final = 500
@@ -82,13 +100,13 @@ def choose_instance(context: ToolContext, kind: str, wanted: str | None) -> str:
     names = context.instances(kind)
     if wanted is not None:
         if wanted not in names:
-            raise ToolError(f"no enabled {kind} instance named {wanted!r}")
+            raise UnknownInstance(f"no enabled {kind} instance named {wanted!r}")
         return wanted
     if len(names) == 1:
         return names[0]
     if not names:
-        raise ToolError(f"no enabled {kind} instance")
-    raise ToolError(f"name the {kind} instance to read: one of {', '.join(names)}")
+        raise UnknownInstance(f"no enabled {kind} instance")
+    raise BadArguments(f"name the {kind} instance to read: one of {', '.join(names)}")
 
 
 async def get_json(
@@ -104,7 +122,7 @@ async def get_json(
     try:
         return json.loads(response.content)
     except (UnicodeDecodeError, ValueError, RecursionError):  # too deep to parse is not JSON (#163)
-        raise ToolError(
+        raise UnexpectedAnswer(
             f"{client.kind} instance {client.instance!r}: the answer is not JSON"
         ) from None
 
@@ -143,7 +161,9 @@ async def read_each(
 
 
 def unexpected(kind: str, instance: str) -> ToolError:
-    return ToolError(f"{kind} instance {instance!r}: the answer is not in the expected shape")
+    return UnexpectedAnswer(
+        f"{kind} instance {instance!r}: the answer is not in the expected shape"
+    )
 
 
 def as_dict(value: object, kind: str, instance: str) -> dict[str, Any]:
@@ -278,6 +298,58 @@ def text(
         whole=MARKERS,
         cut=cut or at < len(shown),
     )
+
+
+# What stands for a dot in a kept run while the shape passes read the text: an ASCII character that
+# no shape reads, and that a kept value (digits and dots) and a Docker tag can not hold.
+_STAND_IN: Final = "~"
+
+
+def text_keeping(
+    service: str,
+    field: str,
+    value: object,
+    kept: list[tuple[int, int]],
+    *,
+    max_length: int = 300,
+) -> str | None:
+    """:func:`text`, except that each run of ``value`` at ``kept`` (start, end), which holds only
+    digits and dots, is not read by the shape passes as an address: a version (``4.10.3.0``) that
+    a field's own form tells from one. A value the call holds or declares is still masked, in
+    every form, as it is in :func:`text`, and so is a run that one touches. The text goes through
+    :func:`text` as it is, and nothing is kept, wherever the masker's values would not be found
+    just as before: in a text with a character that a fence changes (so that places differ), or
+    that holds the stand-in, or where a value found changes or overlaps a kept run."""
+    shown = text(service, field, value, max_length=max_length)
+    if not isinstance(value, str) or not kept or shown is None:
+        return shown
+    if not value.isascii() or not value.isprintable() or _STAND_IN in value:
+        return shown
+    if any(not 0 <= a < b <= len(value) or set(value[a:b]) - set("0123456789.") for a, b in kept):
+        return shown
+    runs = sorted(kept)
+    if any(runs[i][1] > runs[i + 1][0] for i in range(len(runs) - 1)):
+        return shown
+    stand = value
+    for a, b in runs:
+        stand = stand[:a] + stand[a:b].replace(".", _STAND_IN) + stand[b:]
+    declared = declared_names()
+    held = current_held()
+    masker = held_masker(held) if declared is None else declared.masker(frozenset(), held)
+    spans = masker.spans(value)
+    if spans != masker.spans(stand) or any(
+        s.start < b and a < s.end for s in spans for a, b in runs
+    ):
+        return shown
+    shapes = text(service, field, stand, max_length=max_length)
+    if shapes is None:
+        return shown
+    for a, b in runs:
+        kept_form = stand[a:b]
+        if kept_form not in shapes:
+            return shown
+        shapes = shapes.replace(kept_form, value[a:b], 1)
+    return shapes
 
 
 async def masking[**P, T](
