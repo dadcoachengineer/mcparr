@@ -103,7 +103,8 @@ _USER_NAME_PARTS: Final = USER_NAME_PARTS
 _MASKED_ON_ITS_OWN: Final = (
     "so it is masked in what MCParr returns, in any letter case or encoded: a value of 1 to 3 "
     "characters where it stands as a word of its own, one of 4 characters inside longer words "
-    "too. That goes for titles and the names of instances as well. A longer credential avoids it"
+    "too. That goes for titles and the names of instances as well. A longer credential "
+    "rarely hides anything else"
 )
 
 _log = logging.getLogger("mcparr.service")

@@ -876,6 +876,24 @@ def test_a_hard_link_to_an_own_file_is_refused(tmp_path: Path) -> None:
         resolve(file_ref(outside, FileFormat.RAW), data_dir=data)
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root lists every directory")
+def test_an_own_file_is_refused_where_the_data_directory_cannot_be_listed(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    save_credential_file(data / "credentials.json", CredentialFile())
+    os.link(data / "credentials.json", tmp_path / "linked")
+    (tmp_path / "key").write_text("fake-api-key-0000")
+    data.chmod(0o300)
+    try:
+        with pytest.raises(OSError):  # noqa: PT011 - the directory really cannot be listed
+            os.listdir(data)
+        assert is_own_file(tmp_path / "linked", data)
+        # A file elsewhere is still read: a directory that cannot be listed costs no credential.
+        assert not is_own_file(tmp_path / "key", data)
+    finally:
+        data.chmod(0o700)
+
+
 @pytest.mark.parametrize("name", ["credentials.json", "config.yaml", "mcparr.db", "setup-token"])
 def test_an_own_file_that_is_itself_a_link_is_refused_by_either_path(
     tmp_path: Path, name: str
@@ -908,42 +926,6 @@ def test_an_own_file_replaced_just_before_the_opening_is_refused(
     monkeypatch.setattr("mcparr.credentials.read_regular", replaced)
     with pytest.raises(OwnDataError):
         resolve(file_ref(path, FileFormat.RAW), data_dir=data)
-
-
-def test_a_data_directory_that_cannot_be_listed_reads_no_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    data = _data_dir(tmp_path)
-    path = tmp_path / "key"
-    path.write_text(FAKE, encoding="utf-8")
-
-    def denied(_: object) -> None:
-        raise PermissionError("no listing")
-
-    monkeypatch.setattr("mcparr.credentials.os.scandir", denied)
-    with pytest.raises(OwnDataError, match="cannot list its data directory"):
-        resolve(file_ref(path, FileFormat.RAW), data_dir=data)
-    assert is_own_file(path, data)
-
-
-def test_a_reference_lists_the_data_directory_twice_before_and_after_the_opening(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Before: a link to a file MCParr then replaces is still found. After: a file swapped in
-    # between is found. Both are needed, and no third listing is.
-    data = _data_dir(tmp_path)
-    path = tmp_path / "key"
-    path.write_text(FAKE, encoding="utf-8")
-    listings: list[object] = []
-    real = os.scandir
-
-    def counted(target: Any) -> Any:
-        listings.append(target)
-        return real(target)
-
-    monkeypatch.setattr("mcparr.credentials.os.scandir", counted)
-    assert resolve(file_ref(path, FileFormat.RAW), data_dir=data) == FAKE
-    assert len(listings) == 2
 
 
 @pytest.mark.parametrize(

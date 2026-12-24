@@ -25,7 +25,8 @@ NOW = 1_800_000_000.0
 MASKED = (
     "so it is masked in what MCParr returns, in any letter case or encoded: a value of 1 to 3 "
     "characters where it stands as a word of its own, one of 4 characters inside longer words "
-    "too. That goes for titles and the names of instances as well. A longer credential avoids it"
+    "too. That goes for titles and the names of instances as well. A longer credential "
+    "rarely hides anything else"
 )
 
 
