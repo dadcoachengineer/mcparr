@@ -150,12 +150,13 @@ async def read_each(
     on_element: Callable[[Any], None],
     *,
     path: Mapping[str, ArgValue] | None = None,
+    query: Mapping[str, Scalar] | None = None,
 ) -> None:
     """Send one request whose answer is a JSON array, and pass each element to ``on_element`` as
     it arrives, keeping none of them (:meth:`ServiceClient.send_each`)."""
     client = context.client(instance)
     try:
-        await client.send_each(rule, on_element, path=path)
+        await client.send_each(rule, on_element, path=path, query=query)
     finally:
         await client.aclose()
 

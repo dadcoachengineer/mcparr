@@ -5,6 +5,14 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Lidarr** (read-only): `lidarr_status`, `lidarr_storage`, `lidarr_queue` (downloads Lidarr
+  cannot match to an artist are listed, marked `unknown`, with `known_total` and `unknown_total`),
+  `lidarr_history` (`since`, an event and `artist_id` narrow it, read on with `offset`; at most
+  250 events a page, and none of a deleted artist or album),
+  `lidarr_missing` (read on with `offset`; `artist_id` or `name` keep one artist's albums),
+  `lidarr_calendar` and `lidarr_item`, Lidarr's own warnings in `stack_health`, and artists in
+  `stack_find`. They are named and work as Sonarr's and Radarr's do. With Lidarr that makes 30
+  apps and 103 tools.
 - **A Tracearr API key is hidden by its prefix.** A key that starts `trr_pub_` and has 20 or more
   letters, digits, `_` or `-` after it is hidden, as is the front of one a cut text ends in. Of
   20,000 made-up keys of 43 characters, 233 showed in part before and none now. Only that prefix
@@ -229,7 +237,6 @@ heading to the next, as the notes of that version's GitHub Release.
   No hash, magnet link or tracker URL is returned, and no folder but in a torrent's error text,
   which the Masking page's `file_path` setting hides. A wrong user name or password is sent once
   and never again until it changes.
-
 - **autobrr's errors show the release's name**
   ([#443](https://github.com/dadcoachengineer/mcparr/issues/443)). The error of a failed push repeats the release's name, and the first part of a name with no file
   extension read `[REDACTED-HOST]` (`The.General.1926.2160p.AMZN.WEB-DL.DDP2.0.H.265-TESTGRP` read

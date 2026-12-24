@@ -44,7 +44,7 @@ registers no tools. A kind can have several instances (for example a second Rada
 
 | Group | Services |
 |---|---|
-| Library managers | Sonarr, Radarr, Bazarr |
+| Library managers | Sonarr, Radarr, Lidarr, Bazarr |
 | Indexers and grabs | Prowlarr, autobrr |
 | Download | qBittorrent, Deluge, qbit_manage, Transmission, FlareSolverr, MouseHole |
 | Requests and cleanup | Seerr (also Overseerr and Jellyseerr), Maintainerr |
@@ -66,8 +66,9 @@ the server's size limit is cut from the end to fit, and marked truncated, rather
 
 | Service | Tools |
 |---|---|
-| Stack | `stack_health` (every instance: reachable, version, health messages; MCParr's installed version; for an instance that works but has a tool that needs an option set (Calibre-Web's ingest folder, Docker's `log_containers`) which tool and option, with its state unchanged (#479); for Sonarr, Radarr, Prowlarr and Bazarr, how many warnings and errors the app reports about itself, the first five shortened, and the tool that shows all: one more stored-results request for each, with the probe, #450); `stack_find` (a title across stored data only: the Sonarr, Radarr and Plex libraries, Calibre-Web's own catalogue through OPDS, ReadMeABook's requests and, where its library file is named, OpenAudible's library; never an app's search that reaches an external provider) |
+| Stack | `stack_health` (every instance: reachable, version, health messages; MCParr's installed version; for an instance that works but has a tool that needs an option set (Calibre-Web's ingest folder, Docker's `log_containers`) which tool and option, with its state unchanged (#479); for Sonarr, Radarr, Lidarr, Prowlarr and Bazarr, how many warnings and errors the app reports about itself, the first five shortened, and the tool that shows all: one more stored-results request for each, with the probe, #450); `stack_find` (a title across stored data only: the Sonarr, Radarr, Lidarr and Plex libraries, Calibre-Web's own catalogue through OPDS, ReadMeABook's requests and, where its library file is named, OpenAudible's library; never an app's search that reaches an external provider) |
 | Sonarr, Radarr | `<kind>_status`, `<kind>_storage` (size, free space and percent used of each disk the app sees, and its root folders, led by the free space of each root folder, lowest first; Sonarr lists fixed drives only, Radarr network drives too), `<kind>_queue` (the tracked downloads, those the app does not recognize included and marked `unknown`), `<kind>_history` (newest first; `since` and a series or movie id narrow it), `<kind>_missing` (the stored wanted list; by series or movie id or title), both paged with `offset`, `<kind>_calendar`, `<kind>_item` (one library item by id or local title) |
+| Lidarr | `lidarr_status`, `lidarr_storage` (as Sonarr's and Radarr's: each disk the app sees, fixed and network drives, and its root folders, led by their free space), `lidarr_queue` (the tracked downloads, those Lidarr does not recognize included and marked `unknown`), `lidarr_history` (newest first; `since`, an event and an artist id narrow it), `lidarr_missing` (the stored wanted list; by artist id or name), both paged with `offset`, `lidarr_calendar`, `lidarr_item` (one artist by id or local name, with its albums on request) |
 | Bazarr | `bazarr_status`, `bazarr_wanted`, `bazarr_history` |
 | Prowlarr | `prowlarr_status`, `prowlarr_indexers` (name, protocol, enabled, priority, stored failure state; never the indexer's fields), `prowlarr_history` |
 | autobrr | `autobrr_irc`, `autobrr_filters` (the set match fields and action names; no client credentials), `autobrr_releases` (push status and rejections) |
@@ -292,7 +293,7 @@ Each must be proven by a test.
   marker. It can learn that two markers are one value, in which order values were first seen in the
   process, and how many distinct values the process has met. It can also test a guess: a value it
   puts in a tool argument that comes back in a masked text (a container's name for
-  `docker_container`, a title for `sonarr_item`, `radarr_item`, `calibreweb_find` or `stack_find`)
+  `docker_container`, a title for `sonarr_item`, `radarr_item`, `lidarr_item`, `calibreweb_find` or `stack_find`)
   comes back as the number of that value, so it learns whether its guess is the value that was
   masked. If the numbering fails, the call answers without numbers and logs one warning. Such a call, and any call over HTTP while numbers are off, still makes text from outside that is written like a numbered marker read as text. If a reload cannot clear the table of numbers, numbers stop and Health says so; the next reload tries again with a new table, whose numbers begin again. Near the 256 KiB limit a result over HTTP can hold one item fewer than over stdio, as a number is longer than a plain marker. A credential
   keeps `[REDACTED]`, also a user name that is held as one. At most 16 values of a kind are
