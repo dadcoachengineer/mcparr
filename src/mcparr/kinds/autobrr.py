@@ -50,12 +50,12 @@ from mcparr.kinds.common import (
     PagedInput,
     as_app_dict,
     as_dict,
-    as_list,
     choose_instance,
     flag,
     get_json,
     number,
     read,
+    read_rows,
     text,
     when,
     whole,
@@ -483,7 +483,7 @@ class Irc(Paged):
     networks: list[Network]
 
     def text(self) -> str:
-        unhealthy = sum(1 for n in self.networks if n.enabled and not n.healthy)
+        unhealthy = sum(1 for n in self.whole().networks if n.enabled and not n.healthy)
         lines = [
             f"{KIND} {self.instance}: {self.returned} of {self.total} IRC networks, "
             f"{unhealthy} of these unhealthy"
@@ -514,11 +514,7 @@ def _channel(item: Mapping[str, Any], declared: Declared | None = None) -> Chann
 
 async def irc(context: ToolContext, arguments: PagedInput) -> Irc:
     instance = choose_instance(context, KIND, arguments.instance)
-    listed = [
-        item
-        for item in as_list(await read(context, instance, "irc"), KIND, instance)
-        if isinstance(item, dict)
-    ]
+    listed = read_rows(await read(context, instance, "irc"), KIND, instance, "id", "name")
     # A network's errors are read in a worker thread: a long one must not hold up the event loop
     # (#134).
     networks = await anyio.to_thread.run_sync(_networks, listed[: arguments.limit])
@@ -585,6 +581,7 @@ type MatchValue = bool | int | float | str | list[str]
 
 
 class FiltersInput(PagedInput):
+    narrows = ("id",)
     id: int | None = Field(
         default=None, ge=1, le=2_000_000_000, description="One filter's match fields and actions"
     )
@@ -703,11 +700,7 @@ async def filters(context: ToolContext, arguments: FiltersInput) -> Filters:
             truncated=False,
             items=[_filter(one, detail=True)],
         )
-    listed = [
-        i
-        for i in as_list(await read(context, instance, "filters"), KIND, instance)
-        if isinstance(i, dict)
-    ]
+    listed = read_rows(await read(context, instance, "filters"), KIND, instance, "id", "name")
     # The indexers' names first, so that every text of the call has them masked where a setting
     # hides them.
     declare(ValueKind.TRACKER_NAME, _indexer_names(listed[: arguments.limit]))
@@ -742,6 +735,7 @@ _PUSH_STATUS: Final = {
 
 
 class ReleasesInput(PagedInput):
+    narrows = ("push_status",)
     push_status: PushStatus | None = Field(
         default=None, description="Only releases with an action push of this status"
     )
@@ -799,7 +793,9 @@ async def releases(context: ToolContext, arguments: ReleasesInput) -> Releases:
     if arguments.push_status is not None:
         query["push_status"] = _PUSH_STATUS[arguments.push_status]
     page = as_dict(await read(context, instance, "releases", query=query), KIND, instance)
-    items = [i for i in as_list(page.get("data"), KIND, instance) if isinstance(i, dict)]
+    items = read_rows(
+        page.get("data"), KIND, instance, "id", "name", "filter_status", "timestamp", "indexer"
+    )
     count = whole(page.get("count"))
     total = max(count if count is not None else 0, len(items))
     # Read in a worker thread: a long rejection must not hold up the event loop (#134).

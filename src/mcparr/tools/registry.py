@@ -26,9 +26,9 @@ import re
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, ClassVar, Final, Protocol, Self, get_origin
+from typing import Any, ClassVar, Final, Literal, Protocol, Self, cast, get_origin
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from mcparr import reasons
 from mcparr.config import Tools
@@ -89,6 +89,15 @@ class ToolInput(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
+    narrows: ClassVar[tuple[str, ...]] = ()
+    """The arguments that make the list of the result shorter, so that an item an answer had to
+    leave out can be asked for (#532). Named by the tool: an argument that only says where to
+    start or how much (``limit``, ``since`` of a log) is not one."""
+
+    pages_by: ClassVar[Literal["offset", "cursor"] | None] = None
+    """How the tool reads on through its list, if it does: ``offset`` is the number of items of
+    the list already read, ``cursor`` is the ``next_cursor`` of an answer."""
+
 
 class ToolItem(BaseModel):
     """Base for the parts of a tool result."""
@@ -104,34 +113,75 @@ class ToolOutput(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    left_out: int | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Rows of the app's answer that MCParr could not read and left out, when it "
+        "left any out; absent otherwise. A total or returned count in this result counts only "
+        "the rows that could be read, so this result is not the whole answer.",
+    )
+
     items_field: ClassVar[str | None] = None
     """For a list result, the field that holds its items, in order of interest. Beside it, the
     result has ``returned`` and ``truncated``, so the server can cut it to fit its size limit."""
+
+    cut_field: ClassVar[str | None] = None
+    """For a result that is no list result but has a list that the server may cut (a log's lines,
+    the instances of a health report), its name. The same as ``items_field`` otherwise."""
+
+    newest_last: ClassVar[bool] = False
+    """True where the list is in time order with the newest, which matters most, at its end (a
+    log): a cut then leaves out the oldest, not the last."""
+
+    _uncut: ToolOutput | None = PrivateAttr(default=None)
+
+    def whole(self) -> Self:
+        """The result before it was cut to fit, or itself: for a number that describes the whole
+        list (a count of the healthy ones), which a cut must not change."""
+        return cast(Self, self._uncut) if self._uncut is not None else self
+
+    def squeeze(self, step: int) -> tuple[Self, str] | None:
+        """A smaller form of this result that keeps every item, for ``step`` 1, 2, ...: the same
+        items with less in each, and a sentence that says what was shortened. None when there is
+        no smaller form. Tried before any item is dropped."""
+        return None
 
     def text(self) -> str:
         raise NotImplementedError
 
     def first(self, count: int) -> Self:
         """This list result with only its first ``count`` items, marked truncated."""
-        if self.items_field is None:
+        field = self.items_field or self.cut_field
+        if field is None:
             raise TypeError(f"{type(self).__name__} is not a list result")
-        items = getattr(self, self.items_field)[:count]
-        return self.model_copy(
-            update={self.items_field: items, "returned": len(items), "truncated": True}
-        )
+        listed = getattr(self, field)
+        items = listed[-count:] if self.newest_last else listed[:count]
+        update: dict[str, Any] = {field: items}
+        fields = type(self).model_fields
+        if "returned" in fields:
+            update["returned"] = len(items)
+        if "truncated" in fields:
+            update["truncated"] = True
+        shorter = self.model_copy(update=update)
+        shorter._uncut = self.whole()
+        return shorter
 
 
-def result_text(output: ToolOutput, structured: Mapping[str, Any]) -> str:
+def result_text(output: ToolOutput, structured: Mapping[str, Any], note: str | None = None) -> str:
     """The text block of a tool's result: the short text form, then ``structured`` as JSON.
 
-    ``structured`` is ``output`` as the server sends it as structured content. MCP (2025-06-18 and
-    later) says a tool that returns structured content should also return it serialized in a text
-    block, for clients that give the model only the text: with the short form alone, such a client
-    loses every field the form leaves out. Every value in it is already projected, redacted and
-    fenced, so the text block shows nothing the structured content does not.
+    ``structured`` is ``output`` as the server sends it as structured content. ``note`` is a line
+    after the short form: what is not shown, to keep the answer short, and how to ask for it.
+
+    MCP (2025-06-18 and later) says a tool that returns structured content should also return it
+    serialized in a text block, for clients that give the model only the text: with the short form
+    alone, such a client loses every field the form leaves out. Every value in it is already
+    projected, redacted and fenced, so the text block shows nothing the structured content does
+    not.
     """
     serialized = json.dumps(structured, ensure_ascii=False, separators=(",", ":"))
-    return f"{output.text()}\n\n{STRUCTURED_HEADING}\n{serialized}"
+    shown = output.text() if note is None else f"{output.text()}\n{note}"
+    return f"{shown}\n\n{STRUCTURED_HEADING}\n{serialized}"
 
 
 class ToolError(Exception):

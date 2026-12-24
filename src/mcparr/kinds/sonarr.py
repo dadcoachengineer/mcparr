@@ -41,7 +41,6 @@ from mcparr.kinds.common import (
     Paged,
     PagedInput,
     as_dict,
-    as_list,
     choose_instance,
     flag,
     fold,
@@ -49,6 +48,7 @@ from mcparr.kinds.common import (
     number,
     read,
     read_each,
+    read_rows,
     records,
     text,
     when,
@@ -81,6 +81,7 @@ from mcparr.kinds.servarr import (
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.shown import declare
+from mcparr.tools import fit
 from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_STRING_LENGTH,
@@ -102,7 +103,7 @@ MAX_SEASON: Final = 10_000
 EPISODE_LIMIT: Final = 100
 DEFAULT_EPISODES: Final = 50
 # What one page of episodes may take of the result (the rest is left out, and said to be).
-EPISODE_BUDGET: Final = 160 * 1024
+EPISODE_BUDGET: Final = fit.LINES_BUDGET
 # The episodes of one season that are read and sorted; a season has no more in practice.
 MAX_SEASON_EPISODES: Final = 20_000
 
@@ -520,6 +521,7 @@ async def missing(context: ToolContext, arguments: MissingInput) -> Missing:
 
 
 class CalendarInput(PagedInput):
+    narrows = ("days_back", "days_ahead")
     days_back: Annotated[int, Field(ge=0, le=60, description="Days before today to include")] = 0
     days_ahead: Annotated[int, Field(ge=0, le=60, description="Days after today to include")] = 7
 
@@ -552,7 +554,7 @@ async def calendar(context: ToolContext, arguments: CalendarInput) -> Calendar:
     start = (today - timedelta(days=arguments.days_back)).strftime("%Y-%m-%dT%H:%M:%SZ")
     end = (today + timedelta(days=arguments.days_ahead + 1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     data = await read(context, instance, "calendar", query={"start": start, "end": end})
-    items = [item for item in as_list(data, KIND, instance) if isinstance(item, dict)]
+    items = read_rows(data, KIND, instance, "id", "title")
     projected = [
         CalendarItem(
             item=_episode(item),
@@ -577,6 +579,7 @@ async def calendar(context: ToolContext, arguments: CalendarInput) -> Calendar:
 
 
 class ItemInput(InstanceInput):
+    narrows = ("id", "title")
     id: Annotated[int, Field(ge=1, le=2_147_483_647, description="Sonarr's series id")] | None = (
         None
     )
@@ -751,7 +754,7 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
                 if len(found) < MAX_ITEMS:
                     found.append(entry)
 
-        await read_each(context, instance, "library", take)
+        await read_each(context, instance, "library", take, rows=("id", "title"))
     projected = [_series(s) for s in found]
     page: SeasonEpisodes | None = None
     note: str | None = None
@@ -859,7 +862,7 @@ async def _season_page(
     client = context.client(instance)
     try:
         await client.send_each(
-            "episodes", take, query={"seriesId": series_id, "seasonNumber": season}
+            "episodes", take, query={"seriesId": series_id, "seasonNumber": season}, rows=("id",)
         )
     finally:
         await client.aclose()
