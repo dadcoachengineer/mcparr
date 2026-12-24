@@ -19,9 +19,9 @@ from typing import Annotated, Any, Final
 import anyio.from_thread
 import anyio.to_thread
 import httpx
-from pydantic import Field, field_validator
+from pydantic import BeforeValidator, Field, field_validator
 
-from mcparr import download_code
+from mcparr import download_code, person_code
 from mcparr.kinds.base import clean_version
 from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.rules import ArgValue, Scalar
@@ -125,6 +125,28 @@ class DownloadInput(PagedInput):
                 f"{download_code.PREFIX} and {download_code.LENGTH} letters or digits"
             )
         return value
+
+
+def _is_a_person_code(value: object) -> object:
+    if value is not None and not person_code.is_code(value):
+        raise ValueError(
+            "person: not a person code. Give a `person` value an app returned: "
+            f"{person_code.PREFIX} and {person_code.LENGTH} letters or digits"
+        )
+    return value
+
+
+PersonCode = Annotated[
+    str,
+    Field(
+        min_length=1,
+        max_length=person_code.LENGTH + len(person_code.PREFIX),
+        pattern=person_code.PATTERN.pattern,
+    ),
+    BeforeValidator(_is_a_person_code),
+]
+"""A person's code, as an argument: only the form of one is accepted, never an account id, so a
+code cannot be tested against guessed ids through an argument (#534)."""
 
 
 class Paged(ToolOutput):

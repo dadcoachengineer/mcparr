@@ -43,6 +43,7 @@ from typing import Any, Final
 
 from pydantic import Field
 
+from mcparr import person_code
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
     NOT_SHOWN_AS_PLAYED,
@@ -170,6 +171,7 @@ def _media_type(value: object) -> str | None:
 
 class Session(ToolItem):
     user: str | None = Field(description="The user's display name in Tautulli")
+    person: str | None = Field(description=person_code.DESCRIPTION)
     title: str | None
     show: str | None = Field(description="The show for an episode, the artist for a track")
     media_type: str | None
@@ -233,6 +235,7 @@ def _session(item: Mapping[str, Any]) -> Session:
     live = marked(item.get("live"))
     return Session(
         user=text(KIND, "session.user", item.get("friendly_name"), max_length=100),
+        person=person_code.code("plex", item.get("user_id")),
         title=text(KIND, "session.title", item.get("title")),
         show=text(KIND, "session.show", show),
         media_type=word(media_type, max_length=20),
@@ -297,6 +300,7 @@ class Play(ToolItem):
     play_seconds: int | None = Field(description="Time played, pauses left out")
     paused_seconds: int | None
     user: str | None = Field(description="The user's display name in Tautulli")
+    person: str | None = Field(description=person_code.DESCRIPTION)
     title: str | None = Field(description="The full title: show, episode and so on")
     media_type: str | None
     year: int | None
@@ -345,6 +349,7 @@ def _play(item: Mapping[str, Any]) -> Play:
         play_seconds=_int(item.get("play_duration", item.get("duration"))),
         paused_seconds=_int(item.get("paused_counter")),
         user=text(KIND, "play.user", item.get("friendly_name"), max_length=100),
+        person=person_code.code("plex", item.get("user_id")),
         title=text(KIND, "play.title", item.get("full_title")),
         media_type=word(media_type, max_length=20),
         year=_int(item.get("year")),
@@ -463,7 +468,7 @@ TOOLS: Final = (
             "direct played or transcoded, and whether it is live TV (false also when Plex "
             "did not say) with the channel's name and call sign when it has them, and a count of "
             "live streams. No addresses, device names or emails. For the live TV side, pair it "
-            "with threadfin_status."
+            "with threadfin_status. " + person_code.SENTENCE
         ),
         service=KIND,
         input_model=InstanceInput,
@@ -477,7 +482,7 @@ TOOLS: Final = (
         description=(
             "Plex play history from Tautulli's database, newest first: when, who (display name), "
             "what, for how long and how far, and whether it was live TV, optionally of one media "
-            "type (live included). " + NOT_SHOWN_AS_PLAYED
+            "type (live included). " + NOT_SHOWN_AS_PLAYED + " " + person_code.SENTENCE
         ),
         service=KIND,
         input_model=HistoryInput,

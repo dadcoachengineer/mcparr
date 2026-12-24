@@ -5,6 +5,15 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **One code for a person in every app
+  ([#534](https://github.com/dadcoachengineer/mcparr/issues/534)):** `person` (`pn-` and nine
+  letters) in Seerr's requests, Tracearr's history and violations, Tautulli's activity and history,
+  and the sessions and histories of Plex, Jellyfin and Emby is the same for the same person, made from
+  their media server account id with the installation's secret, so "who asked for this, and did they
+  watch it?" can be matched. No name, email or id is added, and the code shows where names are
+  hidden. Plex's owner has none (Plex calls the owner 1), and Tracearr's streams have none (no user
+  id). `tracearr_history`, `tracearr_violations` and `tracearr_watched` take `person` as a filter,
+  and read Tracearr's `/users`.
 - **Instances with the same login no longer hold each other up
   ([#515](https://github.com/dadcoachengineer/mcparr/issues/515)):** once an app has accepted a
   login, a later call to that app does not wait for a login to another app that shares the
