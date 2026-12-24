@@ -282,5 +282,6 @@ def test_every_error_class_has_a_word_of_the_list() -> None:
     def subclasses(cls: type[ToolError]) -> list[type[ToolError]]:
         return [sub for child in cls.__subclasses__() for sub in (child, *subclasses(child))]
 
-    for cls in (ToolError, *subclasses(ToolError)):
+    every: list[type[ToolError]] = [ToolError, *subclasses(ToolError)]
+    for cls in every:
         assert cls.code in reasons.REASONS, cls
