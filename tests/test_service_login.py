@@ -788,15 +788,18 @@ async def test_a_retry_cancelled_after_its_claim_leaves_the_credential_withheld(
     stack = Stack(tmp_path, net)
     assert (await stack.call("qbittorrent_transfer")).is_error
 
+    scope = anyio.CancelScope()
+
     async def hung(_: httpx.Request) -> httpx.Response:
         # A cancel waits for a login in flight (#286): this one ends with no answer after it.
-        await anyio.sleep(0.6)
+        scope.cancel()
+        await anyio.sleep(0.3)
         raise httpx.ReadTimeout("timed out")
 
     net.slow_login = hung
     plan = inst.TestPlan(stack.runtime.config.instances[0], QBITTORRENT, {})
     values = {"username": ENV["QBT_USER"], "password": ENV["QBT_PASS"]}
-    with anyio.move_on_after(0.3):
+    with scope:
         await inst.run_test(
             plan,
             values,
