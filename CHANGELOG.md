@@ -16,6 +16,11 @@ heading to the next, as the notes of that version's GitHub Release.
   were not read and counts it as not fully checked, not as healthy. The warnings' text is masked as
   the defaults mask it and also where the app's own setting hides more, and never shows more than
   either. The list has 3 seconds once the status request has answered.
+- **What MCParr tells an assistant when it connects now points to the right tool:** for "is
+  everything fine?" or "why is this red?" it says to start with `stack_health` (when listed) and use
+  the tools it names, says what `stack_find` is for, what `[REDACTED]` and its numbered forms mean
+  and where a number is looked up, and that a tool that isn't listed is switched off or its app
+  isn't set up. The first 512 characters hold the read-only rule, the fence and `stack_health`.
 - **The status tools of Sonarr, Radarr, Prowlarr and Bazarr, and the last-run tools of qbit_manage,
   Kometa and Recyclarr, are worded for the questions an assistant gets** ("is it healthy?", "why is
   it red?", "did the nightly job run?"): descriptions only.
