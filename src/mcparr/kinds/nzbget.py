@@ -987,7 +987,6 @@ class Messages(ToolOutput):
 
 
 _CLOSING_WORDS: Final = _ATTEMPT_CLOSES
-_FORWARDED: Final = re.compile(r" \(forwarded for: (.*)\)(?=, but username \()", re.DOTALL)
 # The sentences of NZBGet that hold a link, or the name it makes of one (``MakeNiceUrlName``: the
 # host and the path with the query, or the link whole when it is not valid). Each regex has the
 # link in its group 1.
@@ -1012,6 +1011,53 @@ _SCHEME: Final = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 _PLAIN_HOST: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,252}(?::\d{1,5})?$")
 
 
+# A word that is a host followed by ``/`` or ``?``, in any sentence: with or without a scheme, a
+# port, a user name and password before the host, in quotes or brackets. It is cut to the host, and
+# what follows it up to the next white space, and past that while ``key=value`` words go on. A path
+# starts with ``/`` or a drive letter and is never one (the match is not preceded by a word
+# character, a dot, a slash or an ``@``), and without a scheme or a user name the host must be a
+# dotted name ending in letters, an address of four numbers, or carry a port, so that
+# ``2026/12/24``, ``1/2``, ``MB/s`` and a release name such as ``Show.S01E01.1080p/file.mkv`` stay.
+_WORD_LINK: Final = re.compile(
+    r"(?<![\w./\\@-])"
+    r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)?"
+    r"(?P<user>[^\s/@?#\"'<>()\[\]{}]+@)?"
+    r"(?P<host>[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)"
+    r"(?P<port>:\d{1,5})?"
+    r"(?=[/?])"
+    r"(?P<tail>\S*(?:\s+[A-Za-z0-9_.-]{1,64}=\S*)*)"
+)
+_DOTTED_HOST: Final = re.compile(r"^(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,24}$|^\d{1,3}(?:\.\d{1,3}){3}$")
+_CLOSERS: Final = re.compile(r"[\"')\]>}.,;:]+$")
+
+
+def _is_link_word(found: re.Match[str]) -> bool:
+    if found.group("scheme") or found.group("user"):
+        return True
+    if found.group("port"):  # ``22:00/06:00`` is two times, not a host and its port
+        return re.search(r"[A-Za-z]", found.group("host")) is not None
+    return _DOTTED_HOST.match(found.group("host")) is not None
+
+
+def _cut_link_word(found: re.Match[str]) -> str:
+    if not _is_link_word(found):
+        return found.group(0)
+    first = found.group("tail").split(None, 1)[0] if found.group("tail") else ""
+    closers = _CLOSERS.search(first)
+    return f"{found.group('host')}{found.group('port') or ''}{closers.group(0) if closers else ''}"
+
+
+def _link_words(value: str) -> list[str]:
+    """The links of ``value`` as words of :data:`_WORD_LINK`, whole, for declaring their keys."""
+    words = []
+    for found in _WORD_LINK.finditer(value):
+        if _is_link_word(found):
+            first = found.group("tail").split(None, 1)[0] if found.group("tail") else ""
+            body = f"{found.group('user') or ''}{found.group('host')}{found.group('port') or ''}"
+            words.append(f"{found.group('scheme') or 'https://'}{body}{first}")
+    return words
+
+
 def _host_only(link: str) -> str:
     """A link or the name made of one without its userinfo, path, query and fragment: the host
     (and port) at most, or the redaction marker when what is left is not a host."""
@@ -1023,13 +1069,104 @@ def _host_only(link: str) -> str:
 
 def _links(value: str) -> list[str]:
     """What the sentences of :data:`_LINK_SENTENCES` hold, whole."""
-    return [m.group(1) for rx in _LINK_SENTENCES for m in rx.finditer(value)]
+    return [
+        *(m.group(1) for rx in _LINK_SENTENCES for m in rx.finditer(value)),
+        *_link_words(value),
+    ]
 
 
-def _scrub(value: str) -> str:
-    """A log line without what a refused sign-in typed or forwarded, the host NZBGet says it runs
-    on (unless an address), the path of a request, and the path and query of a link."""
-    out = _FORWARDED.sub(_forwarded, value)
+_FORWARD_MARK: Final = " (forwarded for: "
+_FORWARD_GLUE: Final = "), but username ("
+_REQUEST_FROM: Final = re.compile(
+    r'(Received request ")(.*)(" from (?:add-user|restricted user))', re.DOTALL
+)
+# What NZBGet's own methods are called (the names ``XmlRpc.cpp`` compares): the name in a refused
+# request is written by whoever sent it, and stays only if it is one of these.
+_METHODS: Final = frozenset(
+    (
+        "append",
+        "appendurl",
+        "checkupdates",
+        "clearlog",
+        "config",
+        "configtemplates",
+        "deleteextension",
+        "downloadextension",
+        "dump",
+        "editqueue",
+        "editserver",
+        "fetchfeed",
+        "history",
+        "listfiles",
+        "listgroups",
+        "loadconfig",
+        "loadextensions",
+        "loadlog",
+        "log",
+        "logscript",
+        "logupdate",
+        "pause",
+        "pausedownload",
+        "pausedownload2",
+        "pausepost",
+        "pausescan",
+        "postqueue",
+        "previewfeed",
+        "rate",
+        "readurl",
+        "reload",
+        "resetservervolume",
+        "resume",
+        "resumedownload",
+        "resumedownload2",
+        "resumepost",
+        "resumescan",
+        "saveconfig",
+        "scan",
+        "scheduleresume",
+        "servervolumes",
+        "shutdown",
+        "startscript",
+        "startupdate",
+        "status",
+        "sysinfo",
+        "systemhealth",
+        "testdiskspeed",
+        "testextension",
+        "testnetworkspeed",
+        "testserver",
+        "testserverspeed",
+        "updateextension",
+        "urlqueue",
+        "version",
+        "viewfeed",
+        "writelog",
+    )
+)
+
+
+def _request_name(found: re.Match[str]) -> str:
+    name = found.group(2)
+    shown = name if name.lower() in _METHODS else REDACTED
+    return f"{found.group(1)}{shown}{found.group(3)}"
+
+
+def _login_line(out: str) -> str:
+    """A refused sign-in's line: what the forwarding header and the user name hold is written by
+    whoever reaches the login, so it is hidden, except a header that is addresses alone."""
+    mark = out.find(_FORWARD_MARK)
+    opens = out.find(_ATTEMPT_OPENS)
+    if mark != -1 and (opens == -1 or mark < opens):
+        begin = mark + len(_FORWARD_MARK)
+        rest = out[begin:]
+        closed = out.rstrip().endswith(_CLOSING_WORDS)
+        if rest.count(_FORWARD_GLUE) == 1 and rest.find(_FORWARD_GLUE) >= 0:
+            header, _, after = rest.partition(_FORWARD_GLUE)
+            out = f"{out[:begin]}{_addresses_or_hidden(header)}{_FORWARD_GLUE}{after}"
+        else:
+            # Without the one closing of the header before the user name (a line NZBGet cut, or
+            # one that holds it twice) nothing tells where the header ends: all of it is hidden.
+            return f"{out[:begin]}{REDACTED}{_CLOSING_WORDS if closed else ''}"
     start = out.find(_ATTEMPT_OPENS)
     while start != -1:
         begin = start + len(_ATTEMPT_OPENS)
@@ -1041,7 +1178,25 @@ def _scrub(value: str) -> str:
         end = len(out) if end == -1 else end
         out = f"{out[:begin]}{REDACTED}{out[end:]}"
         start = out.find(_ATTEMPT_OPENS, begin + len(REDACTED))
+    return out
+
+
+def _addresses_or_hidden(header: str) -> str:
+    for part in header.split(","):
+        try:
+            ipaddress.ip_address(part.strip())
+        except ValueError:
+            return REDACTED
+    return header
+
+
+def _scrub(value: str) -> str:
+    """A log line without what a refused sign-in typed or forwarded, the host NZBGet says it runs
+    on (unless an address), the path of a request, and the path and query of any link."""
+    out = _login_line(value)
+    out = _REQUEST_FROM.sub(_request_name, out)
     out = _WEB_RESOURCE.sub(lambda m: f"{m.group(1)}{REDACTED}", out)
+    out = _WORD_LINK.sub(_cut_link_word, out)
     for rx in _LINK_SENTENCES:
         out = rx.sub(lambda m: _replace_group(m, _host_only(m.group(1))), out)
     return _RUNS_ON.sub(_hide_host, out)
@@ -1050,17 +1205,6 @@ def _scrub(value: str) -> str:
 def _replace_group(found: re.Match[str], new: str) -> str:
     whole_match, start = found.group(0), found.start(0)
     return whole_match[: found.start(1) - start] + new + whole_match[found.end(1) - start :]
-
-
-def _forwarded(found: re.Match[str]) -> str:
-    """``X-Forwarded-For`` is written by whoever reaches the login: it stays only as addresses."""
-    parts = [part.strip() for part in found.group(1).split(",")]
-    for part in parts:
-        try:
-            ipaddress.ip_address(part)
-        except ValueError:
-            return f" (forwarded for: {REDACTED})"
-    return found.group(0)
 
 
 def _hide_host(found: re.Match[str]) -> str:

@@ -936,6 +936,134 @@ async def test_a_link_in_a_log_sentence_keeps_the_host_at_most_whatever_its_form
     assert "apikey=" not in dumped(output)
 
 
+K1, K2 = "KEYa1B2c3D4e5", "KEYz9Y8x7W6v5"
+LINK_FORMS = [
+    f"idx.example.com/rss/{K1}/get.nzb",
+    f"https://idx.example.com/rss/{K1}/get.nzb",
+    f"http://idx.example.com:8080/get?apikey={K1}",
+    f"https://user:{K1}@idx.example.com/get.nzb",
+    f"user:{K1}@idx.example.com/get",
+    f"idx.example.com?apikey={K1}",
+    f'"idx.example.com/get?r={K1}"',
+    f"(idx.example.com/rss/{K1}/get.nzb)",
+    f"[idx.example.com/rss/{K1}/get.nzb]",
+    f"'https://idx.example.com/get?r={K1}'",
+    f"idx.example.com:8080/rss/{K1}",
+    f"192.0.2.8/rss/{K1}/get.nzb",
+    f"localhost:6789/rss/{K1}",
+    f"ftp://idx.example.com/{K1}",
+    f"idx.example.com/get?t=get apikey={K1}",
+    f"idx.example.com/get?t=get&apikey={K1}&r={K2}",
+    f"<https://idx.example.com/rss/{K1}>",
+    f"idx.example.com/a/b/c/{K1}/d/e/f.nzb,",
+]
+
+
+@pytest.mark.parametrize("link", LINK_FORMS)
+async def test_a_link_in_any_sentence_is_cut_to_its_host_alone_in_the_answer(link: str) -> None:
+    sentence = f"Gizmo exploded while frobnicating {link} twice"
+    output = await run("nzbget_messages", results={"log": [line(1, "ERROR", sentence)]})
+    shown = dumped(output)
+    for secret in (K1, K2, "/rss", "/get", "apikey", "/a/b"):
+        assert secret not in shown, secret
+    (message,) = output.items
+    assert "Gizmo exploded while frobnicating" in (message.text or "")
+
+
+@pytest.mark.parametrize("link", LINK_FORMS)
+async def test_the_key_of_such_a_link_is_masked_in_the_other_lines_that_hold_it(link: str) -> None:
+    log = [
+        line(1, "ERROR", f"Gizmo exploded while frobnicating {link} twice"),
+        line(2, "INFO", f"Later {K1} again and {K2}"),
+    ]
+    output = await run("nzbget_messages", {"kind": "any"}, results={"log": log})
+    assert K1 not in dumped(output)
+
+
+ORDINARY = [
+    "Starting",
+    "Unpack failed in /downloads/dst/Private.Thing: no space left",
+    "Successfully downloaded Show.S01E01.1080p.WEB-DL.x264-GRP/show.s01e01.mkv",
+    "Article Show.Name.2024.1080p.WEB-DL/part01.rar [1/20] failed",
+    "Moving /downloads/inter/Show.S01E01 to /downloads/dst/Show.S01E01",
+    "Could not move file C:/Downloads/inter/a.rar to C:/Downloads/dst/a.rar",
+    "Could not create directory D:\\Media\\Show\\S01: access denied",
+    "Downloaded 2026/12/24 12:00:00 at 5.2 MB/s",
+    "Speed 5.2 MB/s, limit 10 MB/s, 3/4 done, 1/2 of the articles",
+    "Article 12/200 of 3 files, par2 repair 4/5",
+    "Parsing /config/nzbget.conf: option MainDir=/downloads",
+    "Executing post-process-script Cleanup.py for Show.S01E01",
+    "Cleanup: removed /downloads/inter/Show.S01E01/.cache/tmp.01",
+    "Unrar: Extracting from /downloads/inter/Show.S01E01/show.part01.rar",
+    "[NZB] DIRECTORY=/downloads/dst/Show.S01E01",
+    "[NZB] FINALDIR=/downloads/dst/Show.S01E01 status=success",
+    "Show.S01E01.1080p/Subs/en.srt written",
+    "version 26.3/stable build 1234",
+    "Par-check 98.5%/100%: repairing 3/7 blocks",
+    "ratio 1.5/2.0 limit",
+    "Queueing Show.S01E01.1080p.WEB-DL.x264-GRP for post-processing",
+    "Pausing Film.2024 due to health 41.2% below critical 90.0%",
+    "Scheduler: executing PauseDownload at 22:00/06:00",
+    "Disk space: 5.0 GB/8.0 TB free",
+    "x=1 y=2 z=3",
+    "pairs like a=b and c=d stay",
+    "Using 4/8 connections for Server1",
+    "Info: a/b and c/d are options",
+    "Reading /var/lib/app/state?.bak is skipped",
+    "Moved ~/Downloads/foo/bar.nzb to ./queue/bar.nzb",
+    "Opening ../data/a.b.c/file",
+    "Loaded 12 of 40 feeds (30%/h)",
+    "Cache 128 MB/256 MB used",
+    "Script output: done in 1.5s/2.0s",
+    "Directory /downloads/idx.example.com/rss/archive is full",
+    "Moved file idx.example.com.nzb to done",
+    "Filename a.b/c.d is odd but not a link",
+    "Retry 2/5 in 10 sec",
+    "Release Show.Name.S01E01-GRP/Show.Name.S01E01.mkv",
+    "Warning: low disk 1024 MiB/s",
+    "Finished at 12:30/13:00",
+]
+
+
+@pytest.mark.parametrize("sentence", ORDINARY)
+async def test_an_ordinary_log_line_is_not_changed_by_the_cut_of_links(sentence: str) -> None:
+    assert nz._scrub(sentence) == sentence
+    output = await run(
+        "nzbget_messages", {"kind": "any"}, results={"log": [line(1, "ERROR", sentence)]}
+    )
+    (message,) = output.items
+    assert sentence in (message.text or "")
+
+
+async def test_a_header_on_a_cut_line_is_hidden_to_the_end() -> None:
+    cut = "Request received on port 6789 from 192.0.2.77 (forwarded for: evil words here, but user"
+    output = await run("nzbget_messages", results={"log": [line(1, "WARNING", cut)]})
+    assert "evil" not in dumped(output)
+    assert "words" not in dumped(output)
+    twice = REFUSED_LOGIN.format(
+        name="n", forwarded=" (forwarded for: one), but username (x) or password invalid"
+    )
+    shown = await run("nzbget_messages", results={"log": [line(1, "WARNING", twice)]})
+    assert "one" not in dumped(shown)
+
+
+@pytest.mark.parametrize("name", ["config", "EditQueue", "pausedownload"])
+async def test_a_refused_request_keeps_a_method_nzbget_has(name: str) -> None:
+    sentence = f'Received request "{name}" from restricted user, access denied'
+    output = await run("nzbget_messages", results={"log": [line(1, "WARNING", sentence)]})
+    assert name in dumped(output)
+
+
+@pytest.mark.parametrize("name", ["whatever the sender wrote", 'x" from add-user', "deploy_key_9"])
+async def test_a_refused_request_with_a_name_nzbget_does_not_have_hides_it(name: str) -> None:
+    for who in ("restricted user", "add-user"):
+        sentence = f'Received request "{name}" from {who}, access denied'
+        output = await run("nzbget_messages", results={"log": [line(1, "WARNING", sentence)]})
+        assert "sender" not in dumped(output)
+        assert "deploy_key" not in dumped(output)
+        assert "[REDACTED]" in dumped(output)
+
+
 async def test_a_key_that_a_sentence_gives_is_masked_in_the_other_lines_that_hold_it() -> None:
     log = [
         line(1, "ERROR", "URL idx.example/rss/swordfish77/get.nzb failed: HTTP/1.1 404"),
