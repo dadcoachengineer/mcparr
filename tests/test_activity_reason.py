@@ -382,6 +382,55 @@ async def test_a_call_past_the_servers_deadline_is_timed_out(
     assert (entry.outcome, entry.reason) == ("error", "timed out")
 
 
+async def test_a_call_in_flight_at_a_stop_is_ended_and_recorded_as_stopped(
+    tmp_path: Path,
+) -> None:
+    # #491: the app never answers; the stop ends the call, which says so and names the word.
+    requests: list[str] = []
+
+    async def never(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.path)
+        await anyio.sleep_forever()
+        raise AssertionError
+
+    service = serve(tmp_path, never)  # type: ignore[arg-type]
+    results: list[types.CallToolResult] = []
+
+    async def run() -> None:
+        results.append(await call(service, "sonarr_status", {"instance": "tv"}))
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(run)
+        with anyio.fail_after(30):
+            while not service.calls_in_flight():
+                await anyio.sleep(0.001)
+        assert service.interrupt_calls() == ["sonarr_status"]
+    [result] = results
+    assert result.is_error
+    assert "interrupted: MCParr is stopping" in str(result.content)
+    [entry] = service._db.recent_activity()
+    assert (entry.outcome, entry.reason) == ("error", "stopped")
+    assert service.calls_in_flight() == 0
+
+
+async def test_a_call_after_the_stop_began_is_refused_without_reaching_the_app(
+    tmp_path: Path,
+) -> None:
+    requests: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.path)
+        return httpx.Response(200, content=b"{}")
+
+    service = serve(tmp_path, answer)
+    assert service.interrupt_calls() == []
+    result = await call(service, "sonarr_status", {"instance": "tv"})
+    assert result.is_error
+    assert requests == []
+    [entry] = service._db.recent_activity()
+    assert (entry.outcome, entry.reason) == ("error", "stopped")
+
+
 async def test_a_credential_not_yet_confirmed_is_not_confirmed(tmp_path: Path) -> None:
     service = serve(tmp_path, answering(200), confirmed=False)
     result = await call(service, "sonarr_status", {"instance": "tv"})

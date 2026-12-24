@@ -67,6 +67,7 @@ from mcparr.config import KindSchema
 from mcparr.kinds import torrents as tq
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
+    DownloadInput,
     InstanceInput,
     as_dict,
     as_list,
@@ -403,7 +404,7 @@ class TorrentFilter(StrEnum):
     ERRORED = "errored"
 
 
-class TorrentsInput(tq.DownloadInput):
+class TorrentsInput(DownloadInput):
     filter: TorrentFilter = Field(default=TorrentFilter.ALL, description="Which torrents")
     category: str | None = Field(
         default=None,

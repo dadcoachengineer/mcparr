@@ -18,8 +18,10 @@ from typing import Annotated, Any, Final
 
 import anyio.from_thread
 import anyio.to_thread
-from pydantic import Field
+import httpx
+from pydantic import Field, field_validator
 
+from mcparr import download_code
 from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.rules import ArgValue, Scalar
 from mcparr.safety import marker_guard
@@ -75,6 +77,30 @@ class PagedInput(InstanceInput):
     limit: Limit = DEFAULT_LIMIT
 
 
+class DownloadInput(PagedInput):
+    """A list that can be narrowed to one download by its code."""
+
+    download: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=download_code.LENGTH + len(download_code.PREFIX),
+        pattern=download_code.PATTERN.pattern,
+        description="Only this download, by its code (the `download` field of a queue or history "
+        "of Sonarr or Radarr, or of a list of another client). The same code is the same download "
+        "in every app.",
+    )
+
+    @field_validator("download", mode="before")
+    @classmethod
+    def _is_a_code(cls, value: object) -> object:
+        if value is not None and not download_code.is_code(value):
+            raise ValueError(
+                "download: not a download code. Give a `download` value an app returned: "
+                f"{download_code.PREFIX} and {download_code.LENGTH} letters or digits"
+            )
+        return value
+
+
 class Paged(ToolOutput):
     """A page of a list: how many there are, how many came back, and whether some were left."""
 
@@ -109,6 +135,24 @@ def choose_instance(context: ToolContext, kind: str, wanted: str | None) -> str:
     raise BadArguments(f"name the {kind} instance to read: one of {', '.join(names)}")
 
 
+async def get_response_json(
+    client: ServiceClient,
+    rule: str,
+    *,
+    path: Mapping[str, ArgValue] | None = None,
+    query: Mapping[str, Scalar] | None = None,
+    body: Mapping[str, Scalar] | None = None,
+) -> tuple[Any, httpx.Headers]:
+    """Send ``rule``; the answer parsed as JSON, and its headers."""
+    response: Response = await client.send(rule, path=path, query=query, body=body)
+    try:
+        return json.loads(response.content), response.headers
+    except (UnicodeDecodeError, ValueError, RecursionError):  # too deep to parse is not JSON (#163)
+        raise UnexpectedAnswer(
+            f"{client.kind} instance {client.instance!r}: the answer is not JSON"
+        ) from None
+
+
 async def get_json(
     client: ServiceClient,
     rule: str,
@@ -118,13 +162,7 @@ async def get_json(
     body: Mapping[str, Scalar] | None = None,
 ) -> Any:
     """Send ``rule`` and parse the answer as JSON."""
-    response: Response = await client.send(rule, path=path, query=query, body=body)
-    try:
-        return json.loads(response.content)
-    except (UnicodeDecodeError, ValueError, RecursionError):  # too deep to parse is not JSON (#163)
-        raise UnexpectedAnswer(
-            f"{client.kind} instance {client.instance!r}: the answer is not JSON"
-        ) from None
+    return (await get_response_json(client, rule, path=path, query=query, body=body))[0]
 
 
 async def read(
@@ -150,12 +188,13 @@ async def read_each(
     on_element: Callable[[Any], None],
     *,
     path: Mapping[str, ArgValue] | None = None,
+    query: Mapping[str, Scalar] | None = None,
 ) -> None:
     """Send one request whose answer is a JSON array, and pass each element to ``on_element`` as
     it arrives, keeping none of them (:meth:`ServiceClient.send_each`)."""
     client = context.client(instance)
     try:
-        await client.send_each(rule, on_element, path=path)
+        await client.send_each(rule, on_element, path=path, query=query)
     finally:
         await client.aclose()
 

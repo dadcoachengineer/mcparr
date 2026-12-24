@@ -28,9 +28,12 @@ from mcparr import download_code
 from mcparr.cli import tool_names
 from mcparr.db import Database
 from mcparr.health import Health
+from mcparr.kinds import KINDS as ALL_KINDS
 from mcparr.kinds.deluge import DELUGE
+from mcparr.kinds.lidarr import LIDARR
 from mcparr.kinds.qbittorrent import QBITTORRENT
 from mcparr.kinds.radarr import RADARR
+from mcparr.kinds.sabnzbd import SABNZBD
 from mcparr.kinds.sonarr import SONARR
 from mcparr.kinds.transmission import TRANSMISSION
 from mcparr.runtime import load_runtime
@@ -250,7 +253,8 @@ async def test_qbittorrent_finds_one_download_by_its_code_among_many() -> None:
     # The whole list was read, with no limit, since a code can't be turned back into a hash.
     info = next(r for r in context.sent if r.url.path.endswith("/torrents/info"))
     assert "limit" not in info.url.params
-    assert (out.returned, out.truncated, out.total) == (1, False, None)
+    # The torrents were read as a stream, so the number that has the code is exact.
+    assert (out.returned, out.truncated, out.total) == (1, False, 1)
     none, _ = await _qb_list(rows, {"download": "dl-" + "a" * 9})
     assert none.model_dump()["items"] == []
 
@@ -511,3 +515,157 @@ async def test_text_from_an_app_that_looks_like_a_code_is_fenced_and_is_no_code(
     assert item["download"] != forged
     assert item["release"].startswith("<<untrusted:sonarr.queue.title>>")
     assert forged in item["release"]
+
+
+# --- one table: every kind that lists a download --------------------------------------------------
+#
+# A kind that lists downloads must give each one a `download` code made by `download_code.code`
+# from the app's own id, so the same download has the same code in every app. A new kind that lists
+# downloads is added here, and the check at the end fails until it is.
+
+NZO = "SABnzbd_nzo_k3m9x2pq"
+RECORDS = "records"
+
+
+def _page_of(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"page": 1, "pageSize": 500, "totalRecords": len(rows), RECORDS: rows}
+
+
+def _arr_answers(path: str, row_for: Any) -> Any:
+    def make(identifier: str) -> dict[str, Any]:
+        return {path: _page_of([row_for(identifier.upper())])}
+
+    return make
+
+
+def _radarr_row(identifier: str | None) -> dict[str, Any]:
+    return {"title": "M", "movieId": 3, "downloadId": identifier, "movie": {"title": "M"}}
+
+
+def _lidarr_row(identifier: str | None) -> dict[str, Any]:
+    return {
+        "title": "Band-Record-2026-FLAC",
+        "artistId": 7,
+        "albumId": 70,
+        "artist": {"artistName": "Band"},
+        "album": {"id": 70, "title": "Record"},
+        "downloadId": identifier,
+        "eventType": "grabbed",
+        "date": "2026-12-16T07:00:00Z",
+        "sourceTitle": "Band-Record-2026-FLAC",
+    }
+
+
+def _qb_answers(identifier: str) -> dict[str, Any]:
+    return {
+        "/api/v2/torrents/info": [_qb("Other", OTHER), _qb("Show", identifier)],
+        "/api/v2/torrents/count": b"2",
+    }
+
+
+def _tr_answers(identifier: str) -> dict[str, Any]:
+    rows = [
+        transmission_torrent(0, hashString=OTHER, name="Other"),
+        transmission_torrent(1, hashString=identifier.upper(), name="Show"),
+    ]
+    return {RPC: FakeTransmission(rows)}
+
+
+def _deluge_answers(identifier: str) -> dict[str, Any]:
+    return {"/json": Deluge({OTHER: deluge_torrent("Other"), identifier: deluge_torrent("Show")})}
+
+
+def _sab_queue(identifier: str) -> dict[str, Any]:
+    from sabnzbd_fixtures import FakeSab, slot
+
+    return {"/api": FakeSab(queue=[slot(1), slot(2, nzo_id=identifier)])}
+
+
+def _sab_history(identifier: str) -> dict[str, Any]:
+    from sabnzbd_fixtures import FakeSab, hist
+
+    return {"/api": FakeSab(history=[hist(1), hist(2, nzo_id=identifier)])}
+
+
+# (kind, tool, answers for an id, ids it is given, narrowed by `download`)
+TABLE: list[tuple[Any, str, Any, tuple[str, ...], bool]] = [
+    (SONARR, "sonarr_queue", _arr_answers("/api/v3/queue", _sonarr_row), (HASH, NZO), False),
+    (SONARR, "sonarr_history", _arr_answers("/api/v3/history", _sonarr_row), (HASH, NZO), False),
+    (RADARR, "radarr_queue", _arr_answers("/api/v3/queue", _radarr_row), (HASH, NZO), False),
+    (RADARR, "radarr_history", _arr_answers("/api/v3/history", _radarr_row), (HASH, NZO), False),
+    (LIDARR, "lidarr_queue", _arr_answers("/api/v1/queue", _lidarr_row), (HASH, NZO), False),
+    (LIDARR, "lidarr_history", _arr_answers("/api/v1/history", _lidarr_row), (HASH, NZO), False),
+    (QBITTORRENT, "qbittorrent_torrents", _qb_answers, (HASH,), True),
+    (TRANSMISSION, "transmission_torrents", _tr_answers, (HASH,), True),
+    (DELUGE, "deluge_torrents", _deluge_answers, (HASH,), True),
+    (SABNZBD, "sabnzbd_queue", _sab_queue, (NZO,), True),
+    (SABNZBD, "sabnzbd_history", _sab_history, (NZO,), True),
+]
+CASES = [
+    pytest.param(kind, tool, answers, identifier, narrowed, id=f"{tool}-{identifier[:6]}")
+    for kind, tool, answers, ids, narrowed in TABLE
+    for identifier in ids
+]
+
+
+def _rows(out: Any) -> list[dict[str, Any]]:
+    items = out.model_dump()["items"]
+    assert isinstance(items, list)
+    return items
+
+
+@pytest.mark.parametrize(("kind", "tool", "answers", "identifier", "narrowed"), CASES)
+async def test_every_kind_gives_the_same_code_for_the_same_id(
+    kind: Any, tool: str, answers: Any, identifier: str, narrowed: bool
+) -> None:
+    out, _ = await call(kind, tool, answers(identifier))
+    wanted = download_code.code(identifier)
+    assert wanted in {row["download"] for row in _rows(out)}
+    blob = json.dumps(out.model_dump()) + out.text()
+    # A hash is never shown; SABnzbd's job id is shown as `id`, as before, and is no hash.
+    if identifier == HASH:
+        assert identifier.lower() not in blob.lower()
+    if narrowed:
+        found, _ = await call(kind, tool, answers(identifier), {"download": wanted})
+        [only] = _rows(found)
+        assert only["download"] == wanted
+        assert found.model_dump()["total"] == 1
+
+
+def _item_fields(spec: Any) -> set[str]:
+    items = spec.output_model.model_fields["items"].annotation
+    return set(items.__args__[0].model_fields)
+
+
+# Kinds that list downloads: each of these tools must name its download, and be in TABLE.
+DOWNLOAD_LISTS = {
+    "sonarr": ("queue", "history"),
+    "radarr": ("queue", "history"),
+    "lidarr": ("queue", "history"),
+    "qbittorrent": ("torrents",),
+    "transmission": ("torrents",),
+    "deluge": ("torrents",),
+    "sabnzbd": ("queue", "history"),
+    "nzbget": ("queue", "history"),
+}
+
+
+def test_no_kind_that_lists_downloads_is_missing_from_the_table() -> None:
+    covered = {tool for _, tool, *_ in TABLE}
+    listed = set()
+    for kind in ALL_KINDS.values():
+        for spec in kind.tools:
+            lists = DOWNLOAD_LISTS.get(kind.name, ())
+            if spec.name.removeprefix(f"{kind.name}_") in lists:
+                listed.add(spec.name)
+                assert "download" in _item_fields(spec), f"{spec.name} gives no download code"
+    assert listed <= covered, f"add to TABLE: {sorted(listed - covered)}"
+    assert covered <= listed
+    # Any other tool whose rows have a `download` field is a kind to add to DOWNLOAD_LISTS.
+    named = {
+        spec.name
+        for kind in ALL_KINDS.values()
+        for spec in kind.tools
+        if "items" in spec.output_model.model_fields and "download" in _item_fields(spec)
+    }
+    assert named == covered, f"add to DOWNLOAD_LISTS and TABLE: {sorted(named - covered)}"

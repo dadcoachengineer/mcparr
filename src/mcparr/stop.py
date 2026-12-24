@@ -21,6 +21,7 @@ import contextlib
 import itertools
 import logging
 import os
+import signal
 import sys
 import threading
 import time
@@ -33,6 +34,10 @@ import uvicorn
 
 GRACE_SECONDS: Final = 3
 BUDGET_SECONDS: Final = 7.0
+# After a stop begins, the calls in flight get this long to end, and their results this long to be
+# written, before the server stops taking more of its streams down.
+CALLS_ENDED_SECONDS: Final = 0.5
+WRITTEN_SECONDS: Final = 0.1
 EXIT_CUT: Final = 1
 # How long the line that says what was cut may take to be written before the process ends anyway.
 _SAY_SECONDS: Final = 1.0
@@ -111,6 +116,7 @@ class StopGuard:
         self._disarmed = False
         self._claim = itertools.count()
         self._requests_cut = 0
+        self._calls_cut: list[str] = []
         self._loop: asyncio.AbstractEventLoop | None = None
         self._watchdog: threading.Thread | None = None
 
@@ -141,9 +147,13 @@ class StopGuard:
         """uvicorn cancelled ``count`` requests that were still open when its time was up."""
         self._requests_cut += count
 
+    def calls_cut(self, names: list[str]) -> None:
+        """Tool calls in flight were ended by the stop: ``names`` are the tools' names."""
+        self._calls_cut = names
+
     def finish(self) -> None:
         """The stop got as far as the end of the server: say what it cut, if it cut anything."""
-        if self._requests_cut and next(self._claim) == 0:
+        if (self._requests_cut or self._calls_cut) and next(self._claim) == 0:
             _log.warning("%s", self._line(forced=False))
 
     def _line(self, *, forced: bool) -> str:
@@ -152,6 +162,8 @@ class StopGuard:
             parts.append(
                 f"{self._requests_cut} open requests cancelled after {GRACE_SECONDS:g} seconds"
             )
+        if self._calls_cut:
+            parts.append(f"{len(self._calls_cut)} tool calls ended: {', '.join(self._calls_cut)}")
         if forced:
             tasks = _running_tasks(self._loop)
             if tasks:
@@ -217,14 +229,30 @@ class Server(uvicorn.Server):
     """uvicorn's server, which tells ``guard`` when a signal asks it to stop, and ends normally
     after one: uvicorn itself sends the signal to the process again once it has served, which ends
     a process that is not PID 1 on the spot, before anything after the server (the log export's
-    place, its lease) is done, and does nothing in a container, where MCParr is PID 1."""
+    place, its lease) is done, and does nothing in a container, where MCParr is PID 1.
+
+    ``should_exit``, which uvicorn's loop and the MCP library's event streams both watch, is true
+    only once ``calls_ended`` is too. A caller that sets ``calls_ended`` to False before serving
+    ends the tool calls in flight first, and sets it True again: their error results then reach
+    streams that are still open (#491). The default lets a signal act at once."""
+
+    calls_ended = True
+    _requested = False
 
     def __init__(self, config: uvicorn.Config, guard: StopGuard) -> None:
         super().__init__(config)
         self.guard = guard
 
+    @property
+    def should_exit(self) -> bool:
+        return self._requested and self.calls_ended
+
+    @should_exit.setter
+    def should_exit(self, value: bool) -> None:
+        self._requested = value
+
     def handle_exit(self, sig: int, frame: FrameType | None) -> None:
         self.guard.begin()
-        if self.should_exit and sig == 2:  # a second Ctrl-C
+        if self._requested and sig == signal.SIGINT:  # a second Ctrl-C
             self.force_exit = True
-        self.should_exit = True
+        self._requested = True

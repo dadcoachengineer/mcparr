@@ -66,7 +66,15 @@ from mcparr.runtime import (
 )
 from mcparr.safety.redact import HeldSecrets, hold_for_process
 from mcparr.service import McpService, build_registry
-from mcparr.stop import GRACE_SECONDS, Server, StopGuard, watch_uvicorn
+from mcparr.stdio_drain import serve_until_answered
+from mcparr.stop import (
+    CALLS_ENDED_SECONDS,
+    GRACE_SECONDS,
+    WRITTEN_SECONDS,
+    Server,
+    StopGuard,
+    watch_uvicorn,
+)
 from mcparr.tools.stack import StackSources, check_install
 from mcparr.web import auth
 from mcparr.web.api import WebState, build_api
@@ -360,7 +368,14 @@ async def serve_stdio(
     async with anyio.create_task_group() as group:
         group.start_soon(reloader.run)
         async with stdio_server() as (read_stream, write_stream):
-            await service.server.run(read_stream, write_stream, service.initialization_options())
+            # Requests read before the end of input are answered first (#493).
+            await serve_until_answered(
+                read_stream,
+                write_stream,
+                lambda read, write: service.server.run(
+                    read, write, service.initialization_options()
+                ),
+            )
         group.cancel_scope.cancel()
 
 
@@ -558,6 +573,25 @@ async def serve_http(
             guard.begin()
             server.should_exit = True
 
+        async def end_calls_in_time() -> None:
+            # A call in flight when the stop begins is ended at once, with an error result, and
+            # the server is let go on only when those results are written: the MCP library's
+            # event streams end at the signal too, and an answer after that has nowhere to go
+            # (#491).
+            server.calls_ended = False
+            try:
+                while not guard.begun:
+                    await anyio.sleep(0.02)
+                names = service.interrupt_calls()
+                guard.calls_cut(names)
+                if names:
+                    with anyio.move_on_after(CALLS_ENDED_SECONDS):
+                        while service.calls_in_flight():
+                            await anyio.sleep(0.01)
+                        await anyio.sleep(WRITTEN_SECONDS)
+            finally:
+                server.calls_ended = True
+
         log.info(
             "mcparr %s serving on port %d (%s)",
             __version__,
@@ -566,6 +600,7 @@ async def serve_http(
         )
         async with anyio.create_task_group() as group:
             group.start_soon(reloader.run)
+            group.start_soon(end_calls_in_time)
             group.start_soon(_prune_forever, db, data_dir, lambda: service.runtime)
             group.start_soon(_check_install_forever, health)
             group.start_soon(Exporter(db, lambda: service.runtime.config.log_export, health).run)

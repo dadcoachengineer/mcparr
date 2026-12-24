@@ -72,6 +72,7 @@ from mcparr.config import KindSchema
 from mcparr.kinds import torrents as tq
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
+    DownloadInput,
     InstanceInput,
     as_dict,
     as_list,
@@ -481,7 +482,7 @@ class TorrentState(StrEnum):
     MOVING = "Moving"
 
 
-class TorrentsInput(tq.DownloadInput):
+class TorrentsInput(DownloadInput):
     offset: int = Field(default=0, ge=0, le=1_000_000, description="How many torrents to skip")
     state: TorrentState = Field(default=TorrentState.ALL, description="Which torrents")
     category: str | None = Field(

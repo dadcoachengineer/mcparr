@@ -28,6 +28,16 @@ is the only way to a code. A kind that lists downloads gives its own id to :func
   job, and not its ``NZBID``;
 - Lidarr's ``downloadId``, as the other arrs'.
 
+What an NZBGet kind needs, in three lines (its list answer has each group's ``Parameters``):
+
+1. Read the ``drone`` entry of the job's ``Parameters`` (``{"Name": "drone", "Value": ...}``).
+2. Give its value to :func:`code`, and :func:`hide` it in the name if the name holds it.
+3. With no ``drone`` (a job added by hand) show no code, never one made of the ``NZBID``.
+
+It is ``drone``: in a test installation the arrs' ``downloadId`` was NZBGet's ``drone`` value for
+35 of 35 jobs. Made of the ``NZBID`` (a small number such as ``412``) a code would never equal the one an
+arr shows for the same job, and the two would look like two downloads.
+
 The id itself is never returned, logged or recorded: a kind passes it to :func:`code` and keeps
 nothing of it.
 """
