@@ -246,8 +246,12 @@ def explained(answer: str) -> str:
     low = answer.casefold()
     # A word the text was cut in: its start, before the notice of the cut or at the end.
     tail = re.search(r"([a-z0-9]+)(?=…\[truncated|<</>>|\Z)", low)
-    if tail and any(word.startswith(tail.group(1)) for word in words):
-        low = low[: tail.start(1)] + "\x00" + low[tail.end(1) :]
+    if tail:
+        # The longest end of the run that starts a word (``252ftor`` ends in ``tor``).
+        for start in range(tail.start(1), tail.end(1)):
+            if any(word.startswith(low[start : tail.end(1)]) for word in words):
+                low = low[:start] + "\x00" + low[tail.end(1) :]
+                break
     return names.sub("\x00", escapes.sub("\x00", low))
 
 
@@ -293,6 +297,7 @@ ENCODINGS: dict[str, Callable[[str], str]] = {
     "html": html.escape,
     "upper": str.upper,
     "lower": str.lower,
+    "invisible dropped": strip_invisible,
 }
 
 PLACERS: dict[str, Placer] = {
