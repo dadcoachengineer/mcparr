@@ -112,7 +112,7 @@ from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety import masker
 from mcparr.safety.fence import one_line, strip_invisible
 from mcparr.safety.urls import url_literals
-from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
+from mcparr.tools.registry import Refused, ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "npm"
 # The threads that declare and mask a call's names (#352): two, apart from every other service's.
@@ -298,12 +298,12 @@ def _refused(instance: str, error: ServiceError) -> ServiceError | ToolError:
     """A refused read, said as what it means: NPM answers an account that may not see a list with
     403, and a token it no longer takes with 400 or 401."""
     if error.status == 403:
-        return ToolError(
+        return Refused(
             f"{KIND} instance {instance!r}: this account may not read the list (HTTP 403); give "
             "it View permission on proxy hosts, certificates and access lists, and visibility All"
         )
     if error.status in LOGIN.ended_statuses:
-        return ToolError(
+        return Refused(
             f"{KIND} instance {instance!r}: NPM refused the session (HTTP {error.status}); it is "
             "dropped, and the next call logs in again"
         )

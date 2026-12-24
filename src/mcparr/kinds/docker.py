@@ -70,7 +70,15 @@ from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.fence import FENCE_CLOSE, TRUNCATION_MARKER
 from mcparr.safety.masker import Edge
 from mcparr.safety.redact import REDACTED, held_values
-from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
+from mcparr.tools.registry import (
+    BadArguments,
+    NotFound,
+    ToolContext,
+    ToolItem,
+    ToolOutput,
+    ToolSpec,
+    UnexpectedAnswer,
+)
 
 KIND: Final = "docker"
 # A container name as Docker accepts it (``[a-zA-Z0-9][a-zA-Z0-9_.-]+``), or a hexadecimal id.
@@ -581,11 +589,11 @@ def frames(content: bytes) -> Iterator[tuple[Stream, bytes]]:
     while at < len(content):
         header = content[at : at + 8]
         if len(header) < 8 or header[0] not in _STREAMS or header[1:4] != b"\0\0\0":
-            raise ToolError("the answer is not a Docker log stream")
+            raise UnexpectedAnswer("the answer is not a Docker log stream")
         (size,) = struct.unpack(">I", header[4:8])
         payload = content[at + 8 : at + 8 + size]
         if len(payload) < size:
-            raise ToolError("the answer is not a Docker log stream")
+            raise UnexpectedAnswer("the answer is not a Docker log stream")
         yield _STREAMS[header[0]], payload
         at += 8 + size
 
@@ -722,7 +730,7 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
     instance = choose_instance(context, KIND, arguments.instance)
     options = context.options(instance)
     if not isinstance(options, Options) or arguments.container not in options.log_containers:
-        raise ToolError(
+        raise BadArguments(
             f"{KIND} instance {instance!r}: the logs of {arguments.container!r} may not be read; "
             "its administrator can add it to the instance's log_containers"
         )
@@ -731,11 +739,13 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
         found = await _inspect(client, arguments.container)
         # The allowlist names a container; an id that resolves to it is not the same request.
         if found.get("Name") != f"/{arguments.container}":
-            raise ToolError(f"{KIND} instance {instance!r}: no container named it")
+            raise NotFound(f"{KIND} instance {instance!r}: no container named it")
         config = found.get("Config")
         tty = flag(config.get("Tty")) if isinstance(config, dict) else None
         if tty is None:
-            raise ToolError(f"{KIND} instance {instance!r}: the inspection has no TTY setting")
+            raise UnexpectedAnswer(
+                f"{KIND} instance {instance!r}: the inspection has no TTY setting"
+            )
         response = await client.send(
             "logs", path={"name": arguments.container}, query={"tail": arguments.lines}
         )

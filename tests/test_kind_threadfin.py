@@ -1036,6 +1036,10 @@ async def test_test_says_why_a_sign_in_did_not_work(login: Any, status: Any, wor
     assert words in result.detail
     for held in (USER, SECRET, TOKEN, "User authentication failed"):
         assert held not in result.detail
+    # #421: the word Activity would record, set by what was found and not by the sentence.
+    assert result.reason in {"refused", "unexpected answer", "app error"}
+    assert (result.reason == "app error") == ("failed with an error" in result.detail)
+    assert (result.reason == "unexpected answer") == ("not one it gives" in result.detail)
 
 
 async def test_test_signs_in_and_reads_the_status_for_an_instance_with_a_user_name() -> None:
