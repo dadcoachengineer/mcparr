@@ -165,9 +165,11 @@ LOG = [
     line(2, "WARNING", "Request received on port 6789 from 192.0.2.77, but username (mallory) "
          "or password invalid"),
     line(3, "DETAIL", "Downloading article"),
-    line(4, "ERROR", "Could not connect to news.fastusenet.com (203.0.113.9): connection refused; "
-        "login bob@fastusenet.com failed; see https://news.fastusenet.com/acct?token=abc123def456ghi789"),
-    line(6, "WARNING", "Blocking Server1 (news.fastusenet.com) for 10 sec"),
+    line(4, "ERROR", "Could not connect to news.fastusenet.example.com (203.0.113.9): "
+        "connection refused; "
+        "login bob@fastusenet.example.com failed; "
+        "see https://news.fastusenet.example.com/acct?token=abc123def456ghi789"),
+    line(6, "WARNING", "Blocking Server1 (news.fastusenet.example.com) for 10 sec"),
     line(5, "WARNING", "Unpack failed in /downloads/dst/Private.Thing: no space left"),
 ]  # fmt: skip
 VERSION = "26.3"
@@ -702,7 +704,7 @@ async def test_an_old_status_has_the_rate_and_mib_only_and_a_server_needs_no_vol
 
 
 async def test_a_server_has_a_number_and_counts_and_never_a_name() -> None:
-    volume = {"ServerID": 4, "Host": "news.fastusenet.com", "Name": "My Provider",
+    volume = {"ServerID": 4, "Host": "news.fastusenet.example.com", "Name": "My Provider",
               **sized("TotalSize", 5), "ArticlesPerDays": [{"Failed": 1, "Success": 2}],
     }  # fmt: skip
     output = await run("nzbget_transfer", results={"servervolumes": [volume]})
@@ -756,11 +758,13 @@ async def test_a_log_line_gives_away_no_login_name_address_host_email_or_link() 
         "mallory",
         "192.0.2.77",
         "203.0.113.9",
-        "bob@fastusenet.com",
+        "bob@fastusenet.example.com",
         "abc123def456ghi789",
     ):
         assert secret not in shown
-    assert "news.fastusenet.com" not in next(m.text or "" for m in output.items if m.id == 6)
+    assert "news.fastusenet.example.com" not in next(
+        m.text or "" for m in output.items if m.id == 6
+    )
     held_text = next(m.text or "" for m in output.items if m.id == 8)
     assert USER not in held_text
     assert PASSWORD not in held_text
