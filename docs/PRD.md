@@ -75,7 +75,7 @@ the server's size limit is cut from the end to fit, and marked truncated, rather
 | qBittorrent | `qbittorrent_transfer`, `qbittorrent_torrents` (name, category, state, progress, ratio, seeding time, times, tracker host only, a download code made from the hash (never the hash; one download can be asked for by its code), and each torrent's seeding goal: its limits, how far it is, and which limit is nearest), `qbittorrent_categories` (the names, and for each category the number of torrents and their size by goal; sizes are an upper bound, never what removing would free) |
 | NZBGet | `nzbget_queue`, `nzbget_history` (each job with a `download` code made from its `drone` parameter, the one an arr sets, and null for a job no arr added; `download` as an argument lists that one; not paged by NZBGet, read as it arrives and paged by MCParr; never a URL, folder or parameter), `nzbget_transfer` (downloading, post-processing and scan paused apart, speed, quota, disk, per news server counts and no name), `nzbget_messages` (warnings and errors of its log), `nzbget_categories` (those in use) |
 | Deluge | `deluge_transfer`, `deluge_torrents` (name, label, state, progress, ratio, seeding time, times, tracker host only, and a download code made from the hash, never the hash; the whole library is read), `deluge_categories` (the Label plugin's names) |
-| SABnzbd | `sabnzbd_queue` (job id, a `download` code made from it, the same one the arrs and the torrent clients give for the same download, and as an argument that lists one job; name, category, state, priority, size, bytes left, progress, time left, added, labels), `sabnzbd_history` (the same for finished jobs, with when it completed, download and post-processing time and the failure message; no link, password or path field, and a path inside a message follows the owner's masking setting), `sabnzbd_transfer` (paused and why, speed and limit, queue size, free space, quota, each news server's traffic), `sabnzbd_status` (each news server's connections), `sabnzbd_warnings`, `sabnzbd_categories`. News server names are hidden and the numbers of two tools are not the same list; a host in a message is hidden by its form in any language, a release's name with no known tag can be hidden as one, and a one-word host in a translated sentence shows where the server's keyword is not `host:port` |
+| SABnzbd | `sabnzbd_queue` (a `download` code made from the job's id, which is not returned, the same one the arrs and the torrent clients give for the same download, and as an argument that lists one job; name, category, state, priority, size, bytes left, progress, time left, added, labels), `sabnzbd_history` (the same for finished jobs, with when it completed, download and post-processing time and the failure message; no link, password or path field, and a path inside a message follows the owner's masking setting), `sabnzbd_transfer` (paused and why, speed and limit, queue size, free space, quota, each news server's traffic), `sabnzbd_status` (each news server's connections), `sabnzbd_warnings`, `sabnzbd_categories`. News server names are hidden and the numbers of two tools are not the same list; a host in a message is hidden by its form in any language, a release's name with no known tag can be hidden as one, and a one-word host in a translated sentence shows where the server's keyword is not `host:port` |
 | qbit_manage | `qbitmanage_last_run` (time and summary counts, from its log) |
 | Transmission | `transmission_transfer` (speeds, totals, limits, alternative speeds, counts and the free bytes of the download folder, which `session-get` names and which is never returned), `transmission_torrents` (as qBittorrent's, with the same download code, with all its labels as the category and its error; tracker host only), `transmission_categories` (its labels); four RPC methods only, `session-get`, `session-stats`, `torrent-get` and `free-space`, each with its whole body pinned |
 | FlareSolverr | `flaresolverr_health` (`GET /health`; never `POST /v1`, which runs browser requests) |
@@ -132,7 +132,19 @@ Each must be proven by a test.
   rename nor another way of writing the address frees it (#166). Every process reads it before
   logging in, until the credential changes, because qBittorrent bans an address after repeated
   failed logins. It errs towards not logging in: another instance given the same credential is not
-  logged in with it either. Logins with one credential are sent one at a time by every process
+  logged in with it either. Only an acceptance is kept per app: once an app has accepted a
+  credential, later calls to that app wait for no login to another app with the same credential,
+  since a password that is right for one app says nothing of another and a ban belongs to one app.
+  The acceptance is held in memory for the pair of credential and address, and ends with any
+  rejection of the credential, a changed credential or a restart (#515). Everything else of a login
+  still holds for an accepted app: its pause after a failed login, the stored rejection, one login at
+  a time to it in this process, and a lease for it in the database, so the server and a `--stdio`
+  process send one try, not two, after a password changed, whichever of them has accepted the
+  credential: a login to an app that has not takes the credential's lease and then the app's, one
+  that has takes the app's alone, so a holder of the app's never waits for the credential's, and
+  both are given back whichever way a login ends. A call that waits for
+  another instance's login and runs out of time ends as `waited`, naming that instance, not as
+  `timed out`. Logins with one credential are sent one at a time by every process
   that shares the database, the server and any `--stdio` process alike (#286): a process takes a
   lease on the credential in the database before it sends one and gives it back once the login's
   outcome is stored. Another process waits for it, or is withheld at once if the credential is
@@ -142,7 +154,7 @@ Each must be proven by a test.
   is left of a lease (an NTP step, a resumed virtual machine, `docker pause`) ends it early, and
   another process can then log in before the first has stored its answer. A waiting process polls
   the lease every 0.1 seconds and holds no place in a queue: behind a steady run of logins by
-  another process it can wait out its own time limit and fail with a timeout, sending no login.
+  another process it can wait out its own time limit and fail as `waited`, sending no login.
   Once sent, a login is not cut off by a cancel or by the call's time limit: it runs until
   it is answered, or until one request timeout past that limit, so a rejection that arrives is
   stored (`test_a_login_cancelled_before_its_answer_waits_for_it_and_stores_a_rejection`,

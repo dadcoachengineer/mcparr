@@ -245,6 +245,10 @@ async def run_probe(
         result = result if result is not None else read.probe
         if result is None:
             state, detail, reason = "unreachable", "timed out", reasons.TIMED_OUT
+            # Its own end comes before the client's: ask whether it was still waiting for another
+            # instance's login, in which case this app was never asked (#515).
+            if (waited := client.waiting_error()) is not None:
+                state, detail, reason = "error", waited.reason, reasons.WAITED
     except ServiceError as error:
         # A withheld or paused login, or an account that cannot log in as it is, is a known state
         # of the instance, not a failure to reach it.

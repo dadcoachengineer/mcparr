@@ -683,9 +683,11 @@ async def test_every_kind_gives_the_same_code_for_the_same_id(
     wanted = download_code.code(identifier)
     assert wanted in {row["download"] for row in _rows(out)}
     blob = json.dumps(out.model_dump()) + out.text()
-    # A hash is never shown; SABnzbd's job id is shown as `id`, as before, and is no hash.
-    if identifier == HASH:
-        assert identifier.lower() not in blob.lower()
+    # No client's own id is in any answer: not a hash, not SABnzbd's job id (#516), not an arr's
+    # `downloadId`. NZBGet's `id` is its own short number (its NZBID, such as 412), which is not
+    # what a code is made of (the `drone` parameter is) and is no secret, so it stays; this checks
+    # the id the code is made of.
+    assert identifier.lower() not in blob.lower()
     if narrowed:
         found, _ = await call(
             kind, tool, answers(identifier), {"download": wanted}, credentials=_credentials(kind)
@@ -922,13 +924,13 @@ async def _sab_find(count: int, at: int, tool: str = "sabnzbd_history") -> tuple
 async def test_a_job_on_the_third_page_of_a_history_is_found() -> None:
     out, fake = await _sab_find(1300, 1100)
     [item] = _rows(out)
-    assert (item["id"], out.total) == (NZO, 1)
+    assert (item["download"], out.total) == (download_code.code(NZO), 1)
     assert sum(1 for f in fake.seen if f.get("mode") == "history") == 3
 
 
 async def test_a_recent_job_is_found_in_a_history_of_over_10000_jobs() -> None:
     out, fake = await _sab_find(10_001, 3)
-    assert [i["id"] for i in _rows(out)] == [NZO]
+    assert [i["download"] for i in _rows(out)] == [download_code.code(NZO)]
     assert sum(1 for f in fake.seen if f.get("mode") == "history") == 1
 
 
@@ -938,7 +940,7 @@ async def test_a_job_past_10000_is_refused_and_one_that_is_not_there_is_empty() 
     with pytest.raises(TooLarge, match="first 10000 jobs"):
         await _sab_find(10_001, 10_000)
     out, _ = await _sab_find(300, 5)
-    assert _rows(out)[0]["id"] == NZO
+    assert _rows(out)[0]["download"] == download_code.code(NZO)
     from sabnzbd_fixtures import FakeSab, hist
 
     none, _ = await call(
@@ -948,3 +950,38 @@ async def test_a_job_past_10000_is_refused_and_one_that_is_not_there_is_empty() 
         {"download": download_code.code(NZO)},
     )
     assert _rows(none) == []
+
+
+async def test_sabnzbd_has_no_id_field_and_a_name_or_message_with_an_id_shows_the_code() -> None:
+    from sabnzbd_fixtures import FakeSab, hist, recent, slot
+
+    other = "SABnzbd_nzo_zz99yy88"
+    queue = [slot(1, nzo_id=NZO, filename=f"Pack {NZO} extra")]
+    history = [
+        hist(1, nzo_id=NZO, name=f"Done {NZO}", status="Failed", fail_message=f"{NZO} and {other}")
+    ]
+    warned = [recent(f"Job {other} was paused"), recent(f"Job {NZO.upper()} again")]
+    fake = FakeSab(queue=queue, history=history, warnings=warned)
+    outs = [
+        (await call(SABNZBD, name, {"/api": fake}))[0]
+        for name in ("sabnzbd_queue", "sabnzbd_history", "sabnzbd_warnings")
+    ]
+    for out in outs:
+        shown = (json.dumps(out.model_dump()) + out.text()).lower()
+        assert NZO.lower() not in shown
+        assert other.lower() not in shown
+        for row in _rows(out):
+            assert "id" not in row
+    assert str(download_code.code(NZO)) in json.dumps(outs[0].model_dump())
+    assert str(download_code.code(other)) in json.dumps(outs[2].model_dump())
+
+
+async def test_a_job_with_a_short_id_has_no_code_and_no_id() -> None:
+    from sabnzbd_fixtures import FakeSab, slot
+
+    queue = [slot(1, nzo_id="12", filename="Same.Name"), slot(2, nzo_id="13", filename="Same.Name")]
+    out, _ = await call(SABNZBD, "sabnzbd_queue", {"/api": FakeSab(queue=queue)})
+    rows = _rows(out)
+    assert [r["download"] for r in rows] == [None, None]
+    assert all("id" not in r for r in rows)
+    assert "12" not in out.model_dump()["items"][0]["name"].replace("Same.Name", "")
