@@ -771,7 +771,9 @@ async def test_a_call_waits_for_another_process_login_no_longer_than_its_deadlin
     with pytest.raises(ServiceError) as raised:
         await c.send("status")
     await c.aclose()
-    assert raised.value.reason == "timed out"
+    # Not "timed out": the app was never asked, and the text says what the call waited for (#515).
+    assert raised.value.reason.startswith("waited for another instance with the same login")
+    assert raised.value.code == "waited"
     assert net.requests == []
     assert leases(tmp_path) == 1
 
@@ -831,3 +833,230 @@ async def test_the_gate_of_a_persons_test_ignores_the_pause_and_a_tool_call_keep
     assert test is not None
     assert (tool.honor_pause, test.honor_pause) == (True, False)
     assert tool.sessions is test.sessions is locks.sessions
+
+
+# --- instances that share a login (#515) ----------------------------------------------------------
+
+
+class Fleet:
+    """Apps that share one credential, in one process: one database, one set of locks. Each app has
+    its own fake network and its own address. An app in ``hung`` does not answer its login: it
+    waits ``HANG`` seconds of the loop's clock, then times out as a real one does."""
+
+    HANG = 10.0
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.db = Database(tmp_path / "mcparr.db")
+        self.file = open_credential_file(tmp_path, create=True)
+        self.locks = LoginLocks()
+        self.sent: list[tuple[str, str]] = []
+        self.hung: set[str] = set()
+        self.rejecting: set[str] = set()
+
+    def address(self, name: str) -> str:
+        return f"http://192.0.2.{10 + sorted({'a', 'b', 'c', 'd', 'e', name}).index(name)}:8080"
+
+    async def answer(self, request: httpx.Request) -> httpx.Response:
+        host = request.url.host
+        self.sent.append((host, request.url.path))
+        if request.url.path == "/login":
+            if host in self.hung:
+                await anyio.sleep(self.HANG)
+                raise httpx.ReadTimeout("no answer")
+            if host in self.rejecting:
+                return httpx.Response(401)
+            return ok(request)
+        return httpx.Response(200, json={"version": "1.0"})
+
+    def client(self, name: str, base: str, *, deadline: float = 30.0) -> ServiceClient:
+        gate = login_gate(kind(), name, CREDENTIALS, self.db, self.file, self.locks)
+        return ServiceClient(
+            name,
+            base,
+            REQUESTS,
+            transport=httpx.MockTransport(self.answer),
+            timeout=min(deadline, 10.0),
+            deadline=deadline,
+            login=gate,
+        )
+
+    def logins(self, host: str | None = None) -> int:
+        return sum(1 for h, p in self.sent if p == "/login" and host in (None, h))
+
+
+APPS = {name: f"http://192.0.2.{n}:8080" for n, name in enumerate("abcde", start=11)}
+
+
+async def settle(fleet: Fleet, host: str | None = None) -> None:
+    """Let every task run until it waits: until ``host`` was sent its login, if one is named."""
+    for _ in range(200):
+        await anyio.lowlevel.checkpoint()
+        if host is not None and (host, "/login") in fleet.sent:
+            break
+    for _ in range(20):
+        await anyio.lowlevel.checkpoint()
+
+
+async def one_call(c: ServiceClient, results: dict[str, str], key: str) -> None:
+    try:
+        await c.send("status")
+        results[key] = "ok"
+    except ServiceError as error:
+        results[key] = f"{error.code}: {error.reason}"
+    finally:
+        await c.aclose()
+
+
+async def test_an_accepted_login_does_not_wait_for_another_app_that_hangs(tmp_path: Path) -> None:
+    fleet = Fleet(tmp_path)
+    first = fleet.client("a", APPS["a"])
+    await first.send("status")  # app a accepts the credential
+    await first.aclose()
+    fleet.hung.add("192.0.2.12")  # app b: its login does not answer
+    results: dict[str, str] = {}
+    with loop_clock() as clock:
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(one_call, fleet.client("b", APPS["b"]), results, "b")
+            await settle(fleet, "192.0.2.12")
+            # A new call to app a, while b's login is unanswered: it is answered at once.
+            await one_call(fleet.client("a", APPS["a"]), results, "a")
+            assert results == {"a": "ok"}
+            await clock.forward(Fleet.HANG)
+    assert results["a"] == "ok"
+    assert results["b"].startswith("timed out")  # only the app that did not answer
+    assert fleet.logins("192.0.2.11") == 2  # a's own, once for each call
+
+
+async def test_an_acceptance_is_for_one_app_not_for_every_app_with_the_login(
+    tmp_path: Path,
+) -> None:
+    fleet = Fleet(tmp_path)
+    first = fleet.client("a", APPS["a"])
+    await first.send("status")
+    await first.aclose()
+    fleet.hung.add("192.0.2.12")
+    results: dict[str, str] = {}
+    with loop_clock() as clock:
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(one_call, fleet.client("b", APPS["b"]), results, "b")
+            await settle(fleet, "192.0.2.12")
+            # App c has not accepted it: its login waits for b's, and none is sent to it yet.
+            tg.start_soon(one_call, fleet.client("c", APPS["c"]), results, "c")
+            await anyio.lowlevel.checkpoint()
+            await settle(fleet)
+            assert fleet.logins("192.0.2.13") == 0
+            await clock.forward(Fleet.HANG)
+    assert results["c"] == "ok"
+    assert results["b"].startswith("timed out")
+
+
+async def test_a_call_that_waited_is_not_called_timed_out_and_names_who_it_waited_for(
+    tmp_path: Path,
+) -> None:
+    fleet = Fleet(tmp_path)
+    fleet.hung.add("192.0.2.12")
+    results: dict[str, str] = {}
+    with loop_clock() as clock:
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(one_call, fleet.client("b", APPS["b"], deadline=30.0), results, "b")
+            await settle(fleet, "192.0.2.12")
+            # c's own deadline is shorter than the hanging login: it ends while it waits.
+            tg.start_soon(one_call, fleet.client("c", APPS["c"], deadline=5.0), results, "c")
+            await settle(fleet)
+            await clock.forward(5.5)
+            await settle(fleet)
+            assert results["c"].startswith("waited: waited for another instance")
+            assert "(b)" in results["c"]
+            assert "timed out" not in results["c"]
+            await clock.forward(Fleet.HANG)
+    assert results["b"].startswith("timed out: timed out")
+    assert fleet.logins("192.0.2.13") == 0  # c's app was never asked
+
+
+async def test_five_apps_with_one_login_and_one_hanging_wait_together_and_none_is_broken(
+    tmp_path: Path,
+) -> None:
+    fleet = Fleet(tmp_path)
+    fleet.hung.add("192.0.2.11")
+    results: dict[str, str] = {}
+    with loop_clock() as clock:
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(one_call, fleet.client("a", APPS["a"]), results, "a")
+            await settle(fleet, "192.0.2.11")
+            for name in "bcde":
+                tg.start_soon(one_call, fleet.client(name, APPS[name]), results, name)
+            await settle(fleet)
+            # One wait of one login's timeout for all four together, not one each.
+            await clock.forward(Fleet.HANG)
+            ahead = clock.ahead
+    assert ahead == Fleet.HANG
+    assert results["a"].startswith("timed out")
+    assert {results[n] for n in "bcde"} == {"ok"}
+    assert fleet.logins() == 5  # a's that did not answer, then one for each of the others
+
+
+async def test_twenty_calls_at_once_with_a_new_wrong_login_send_exactly_one(
+    tmp_path: Path,
+) -> None:
+    fleet = Fleet(tmp_path)
+    fleet.rejecting.update({"192.0.2.11", "192.0.2.12"})
+    results: dict[str, str] = {}
+    async with anyio.create_task_group() as tg:
+        for n in range(20):
+            name = "ab"[n % 2]
+            tg.start_soon(one_call, fleet.client(name, APPS[name]), results, f"{name}{n}")
+    assert fleet.logins() == 1
+    assert sum(1 for r in results.values() if r.endswith("login rejected")) == 1
+    assert sum(1 for r in results.values() if "change the credential" in r) == 19
+
+
+async def test_a_rejection_ends_what_was_accepted_at_every_app(tmp_path: Path) -> None:
+    fleet = Fleet(tmp_path)
+    for name in "ab":
+        c = fleet.client(name, APPS[name])
+        await c.send("status")
+        await c.aclose()
+    # App a's password changes: the next login there is rejected, and is stored.
+    fleet.rejecting.add("192.0.2.11")
+    results: dict[str, str] = {}
+    await one_call(fleet.client("a", APPS["a"]), results, "a")
+    assert results["a"].endswith("login rejected")
+    # The acceptance of app b is ended too, not only a's.
+    address_b = ServiceClient(
+        "b",
+        APPS["b"],
+        REQUESTS,
+        login=login_gate(kind(), "b", CREDENTIALS, fleet.db, fleet.file, fleet.locks),
+    )
+    gate_b = address_b._login
+    assert gate_b is not None
+    key_b = address_b._address_key(gate_b)
+    assert key_b is not None
+    assert not fleet.locks.standing.is_accepted(key_b)
+    await address_b.aclose()
+    before = fleet.logins()
+    # App b accepted before, but the credential is now stored as rejected: none is sent to it.
+    await one_call(fleet.client("b", APPS["b"]), results, "b")
+    assert "change the credential" in results["b"]
+    assert fleet.logins() == before
+
+
+async def test_a_changed_credential_is_not_accepted_anywhere_yet(tmp_path: Path) -> None:
+    fleet = Fleet(tmp_path)
+    c = fleet.client("a", APPS["a"])
+    await c.send("status")
+    await c.aclose()
+    other = {"username": "fake-user", "password": "another-password-1"}
+    changed = login_gate(kind(), "a", other, fleet.db, fleet.file, fleet.locks)
+    assert changed is not None
+    again = ServiceClient(
+        "a", APPS["a"], REQUESTS, transport=httpx.MockTransport(fleet.answer), login=changed
+    )
+    address = again._address_key(changed)
+    assert address is not None
+    assert not changed.standing.is_accepted(address)
+    # And a restart: a new set of locks knows no acceptance.
+    fresh = login_gate(kind(), "a", CREDENTIALS, fleet.db, fleet.file, LoginLocks())
+    assert fresh is not None
+    assert not fresh.standing.is_accepted(address)
+    await again.aclose()

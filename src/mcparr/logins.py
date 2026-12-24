@@ -13,7 +13,7 @@ import anyio
 from mcparr.credentials import CredentialFile
 from mcparr.db import Database, DatabaseError, LoginRetryClaim
 from mcparr.kinds.base import ServiceKind
-from mcparr.outbound.login import LoginGate, SessionCache
+from mcparr.outbound.login import LoginGate, LoginStanding, SessionCache
 
 _log = logging.getLogger("mcparr.logins")
 
@@ -28,6 +28,8 @@ class LoginLocks:
         self._locks: dict[str, anyio.Lock] = {}
         # The sessions of the kinds whose login gives a token with an end time, in memory only.
         self.sessions = SessionCache()
+        # Which pairs of a credential and an app were accepted, and who holds a credential's turn.
+        self.standing = LoginStanding()
 
     def __call__(self, digest: str) -> anyio.Lock:
         return self._locks.setdefault(digest, anyio.Lock())
@@ -91,6 +93,11 @@ def login_gate(
     def take_lease(seconds: float) -> bool:
         return db.take_login_lease(digest, holder, now=time.time(), seconds=seconds)
 
+    def record_rejection() -> None:
+        db.record_login_rejection(instance, digest)
+        # A rejection ends every acceptance of the credential, at every app (#515).
+        locks.standing.forget(digest)
+
     def release_lease() -> None:
         try:
             db.release_login_lease(digest, holder)
@@ -104,7 +111,7 @@ def login_gate(
         form=kind.login,
         credentials=dict(credentials),
         is_rejected=is_rejected,
-        record_rejection=lambda: db.record_login_rejection(instance, digest),
+        record_rejection=record_rejection,
         lock=locks(digest),
         on_success=on_success,
         take_lease=take_lease,
@@ -114,6 +121,7 @@ def login_gate(
         session_key=digest,
         use_sessions=retry is None,
         honor_pause=not testing,
+        standing=locks.standing,
     )
 
 

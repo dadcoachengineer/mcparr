@@ -5,6 +5,14 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Instances with the same login no longer hold each other up
+  ([#515](https://github.com/dadcoachengineer/mcparr/issues/515)):** once an app has accepted a
+  login, a later call to that app does not wait for a login to another app that shares the
+  credential, since a ban belongs to one app. The acceptance is kept in memory for the credential
+  and the app's address, and ends with a rejection, a changed credential or a restart. Until it is
+  known, calls still wait their turn, so a wrong login is sent once. A call whose time runs out
+  while it waits now ends as `waited` (`waited for another instance with the same login (<name>),
+  which hasn't answered`), a new reason, and not as `timed out`.
 - **`stack_find` follows a title from app to app (#498):** each match gives `tmdb_id`, `tvdb_id` and
   `imdb_id`, null where the app stores none (an Emby item may have none), and a book gives `asin`.
   They come from Sonarr's and Radarr's libraries, Plex's `Guid` list, which its title and album

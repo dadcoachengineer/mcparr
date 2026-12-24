@@ -239,6 +239,13 @@ FORBIDDEN_HEADERS: Final = frozenset(
 )
 
 
+@dataclass(frozen=True)
+class _Waiting:
+    """Who a call is waiting for: the instance whose login holds the turn, or a process."""
+
+    holder: str | None
+
+
 class ServiceClient:
     """Sends the requests of one service instance, by rule name, through its own guarded client.
 
@@ -291,6 +298,10 @@ class ServiceClient:
         # A token from the login, in memory only, for a kind whose login gives one (Threadfin).
         self._token: str | None = None
         self._session_value: str | None = None
+        # Set while this client waits for another instance's login with the same credential, and
+        # until the wait ends (#515): a call whose deadline passes meanwhile was not answered
+        # slowly by its own app, and is not called timed out.
+        self._waiting: _Waiting | None = None
 
     @property
     def signed_in(self) -> bool:
@@ -370,7 +381,7 @@ class ServiceClient:
                     code=reasons.REFUSED,
                 )
             return response
-        raise ServiceError(self.kind, self.instance, "timed out", code=reasons.TIMED_OUT)
+        raise self._deadline_error()
 
     def _forget(self, gate: LoginGate) -> None:
         """End this client's session and the one the process holds for its credential."""
@@ -488,45 +499,104 @@ class ServiceClient:
                     code=reasons.UNEXPECTED_ANSWER,
                 )
             return answer.headers
-        raise ServiceError(self.kind, self.instance, "timed out", code=reasons.TIMED_OUT)
+        raise self._deadline_error()
+
+    def _deadline_error(self) -> ServiceError:
+        """The error of a call whose deadline passed: its own app's, unless it was still waiting
+        for another instance's login with the same credential, which is said as that."""
+        waiting = self._waiting
+        if waiting is None:
+            return ServiceError(self.kind, self.instance, "timed out", code=reasons.TIMED_OUT)
+        who = f" ({waiting.holder})" if waiting.holder else ""
+        return ServiceError(
+            self.kind,
+            self.instance,
+            f"waited for another instance with the same login{who}, which hasn't answered; "
+            "this app was not asked",
+            code=reasons.WAITED,
+        )
 
     async def _log_in(self, gate: LoginGate) -> None:
         """Log in once, unless this credential's login was rejected before (R1).
+
+        A login that an app accepted with this credential is known to be right for that app: a
+        later call to it waits for no login to another app (#515). Any other login waits its turn.
 
         While another process holds the credential's login lease, wait for it (#286): its login's
         outcome is stored before it gives the lease back. A lease whose process ended expires. A
         credential already rejected is withheld at once, not after the wait.
         """
-        async with gate.lock:
+        address = self._address_key(gate)
+        if gate.use_sessions and address is not None and gate.standing.is_accepted(address):
+            # Right for this app: one login at a time to it, and none behind another app's.
+            async with gate.standing.own_lock(address):
+                if self._logged_in or self._from_memory(gate):
+                    return
+                await self._send_login(gate)
+            return
+        digest = gate.session_key
+        waiting = _Waiting(gate.standing.holder(digest) if digest else None)
+        if gate.lock.locked():
+            self._waiting = waiting
+        # A cancel while waiting leaves ``_waiting`` set, for the error the deadline gives.
+        await gate.lock.acquire()
+        self._waiting = None
+        if digest:
+            gate.standing.hold(digest, self.instance)
+        try:
             if self._logged_in:
                 return
-            key = self._session_key(gate)
-            if key is not None and gate.sessions is not None:
-                kept = gate.sessions.get(key)
-                if kept is not None:
-                    self._headers[gate.form.header] = self._session_value = kept.value
-                    self._logged_in = True
-                    return
-                paused = gate.sessions.blocked(key) if gate.honor_pause else 0.0
-                if paused > 0:
-                    # A login refused since then, a person's Test, is what there is to say.
-                    if await anyio.to_thread.run_sync(gate.rejected_meanwhile):
-                        raise LoginWithheld(self.kind, self.instance)
-                    raise LoginPaused(self.kind, self.instance, paused)
+            if self._from_memory(gate):
+                return
+            if (paused := self._paused(gate)) > 0:
+                # A login refused since then, a person's Test, is what there is to say.
+                if await anyio.to_thread.run_sync(gate.rejected_meanwhile):
+                    raise LoginWithheld(self.kind, self.instance)
+                raise LoginPaused(self.kind, self.instance, paused)
             # The login can outlast this call's deadline by one timeout (see _send_login).
             seconds = self._deadline + self._timeout + LOGIN_LEASE_MARGIN_SECONDS
             try:
                 while not await anyio.to_thread.run_sync(gate.take_lease, seconds):
                     if await anyio.to_thread.run_sync(gate.rejected_meanwhile):
                         raise LoginWithheld(self.kind, self.instance)
+                    # Another process holds the lease: it is waited for, and said so if the
+                    # deadline passes meanwhile.
+                    self._waiting = _Waiting("another MCParr process")
                     await anyio.sleep(LOGIN_LEASE_POLL_SECONDS)
+                self._waiting = None
                 await self._send_login(gate)
             finally:
                 with anyio.CancelScope(shield=True):
                     await anyio.to_thread.run_sync(gate.release_lease)
+        finally:
+            if digest:
+                gate.standing.release(digest, self.instance)
+            gate.lock.release()
+
+    def _from_memory(self, gate: LoginGate) -> bool:
+        """Take the session this process holds for the credential at this address, if one is
+        still good."""
+        key = self._session_key(gate)
+        if key is not None and gate.sessions is not None:
+            kept = gate.sessions.get(key)
+            if kept is not None:
+                self._headers[gate.form.header] = self._session_value = kept.value
+                self._logged_in = True
+                return True
+        return False
+
+    def _paused(self, gate: LoginGate) -> float:
+        """Seconds before a login may be sent, after one that ended in an error that was no
+        rejection."""
+        key = self._session_key(gate)
+        if key is None or gate.sessions is None or not gate.honor_pause:
+            return 0.0
+        return gate.sessions.blocked(key)
 
     async def _send_login(self, gate: LoginGate) -> None:
         if await anyio.to_thread.run_sync(gate.is_rejected):
+            # Another process stored a rejection: no acceptance of the credential stands here.
+            gate.standing.forget(gate.session_key)
             raise LoginWithheld(self.kind, self.instance)
         request = build_request(
             self._request_list,
@@ -641,12 +711,15 @@ class ServiceClient:
         with anyio.CancelScope(shield=True):
             await anyio.to_thread.run_sync(gate.on_success)
         # And no pause is left from an earlier one, whoever sent this login, a person's Test too.
-        paused = self._address_key(gate)
-        if paused is not None and gate.sessions is not None:
-            gate.sessions.unblock(paused)
+        address = self._address_key(gate)
+        if address is not None and gate.sessions is not None:
+            gate.sessions.unblock(address)
         if isinstance(session, Session) and key is not None and gate.sessions is not None:
             gate.sessions.put(key, session)
         self._logged_in = True
+        # This app accepted the credential: later calls to it wait for no other app's login.
+        if address is not None:
+            gate.standing.accept(address)
 
     def _session_key(self, gate: LoginGate) -> SessionKey | None:
         """Where this instance's session is kept: its credential and its address, so a token is

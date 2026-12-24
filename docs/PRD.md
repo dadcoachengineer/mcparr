@@ -132,7 +132,13 @@ Each must be proven by a test.
   rename nor another way of writing the address frees it (#166). Every process reads it before
   logging in, until the credential changes, because qBittorrent bans an address after repeated
   failed logins. It errs towards not logging in: another instance given the same credential is not
-  logged in with it either. Logins with one credential are sent one at a time by every process
+  logged in with it either. Only an acceptance is kept per app: once an app has accepted a
+  credential, later calls to that app wait for no login to another app with the same credential,
+  since a password that is right for one app says nothing of another and a ban belongs to one app.
+  The acceptance is held in memory for the pair of credential and address, and ends with any
+  rejection of the credential, a changed credential or a restart (#515). A call that waits for
+  another instance's login and runs out of time ends as `waited`, naming that instance, not as
+  `timed out`. Logins with one credential are sent one at a time by every process
   that shares the database, the server and any `--stdio` process alike (#286): a process takes a
   lease on the credential in the database before it sends one and gives it back once the login's
   outcome is stored. Another process waits for it, or is withheld at once if the credential is
@@ -142,7 +148,7 @@ Each must be proven by a test.
   is left of a lease (an NTP step, a resumed virtual machine, `docker pause`) ends it early, and
   another process can then log in before the first has stored its answer. A waiting process polls
   the lease every 0.1 seconds and holds no place in a queue: behind a steady run of logins by
-  another process it can wait out its own time limit and fail with a timeout, sending no login.
+  another process it can wait out its own time limit and fail as `waited`, sending no login.
   Once sent, a login is not cut off by a cancel or by the call's time limit: it runs until
   it is answered, or until one request timeout past that limit, so a rejection that arrives is
   stored (`test_a_login_cancelled_before_its_answer_waits_for_it_and_stores_a_rejection`,
