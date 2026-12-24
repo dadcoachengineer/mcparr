@@ -1749,7 +1749,7 @@ async def test_a_dashed_id_of_any_job_read_is_hidden_in_every_name_and_message()
         shown = dumped(out).lower()
         assert GUID_A not in shown
         assert GUID_B not in shown
-        assert str(download_code.code(GUID_B)) in dumped(out)
+        assert str(download_code.code(GUID_B)) in dumped(out)  # a job this call read: its code
 
 
 async def test_a_guid_in_a_warning_shows_its_code_and_a_uuid_look_alike_in_a_name_is_left() -> None:
@@ -1757,5 +1757,38 @@ async def test_a_guid_in_a_warning_shows_its_code_and_a_uuid_look_alike_in_a_nam
         "sabnzbd_warnings", FakeSab(warnings=[recent(f"Job {GUID_C} failed in {GUID_C[:13]}")])
     )
     assert GUID_C not in dumped(out)
-    assert str(download_code.code(GUID_C)) in dumped(out)
+    assert str(download_code.code(GUID_C)) not in dumped(out)  # no job was read: no code leads
+    assert "Job [id] failed" in dumped(out)
     assert GUID_C[:13] in dumped(out)  # a part of one is no id
+
+
+async def test_a_guid_of_a_job_the_call_did_not_read_is_id_and_not_a_code() -> None:
+    history = [hist(1, nzo_id=GUID_A, name="One", status="Failed", fail_message=f"see {GUID_C}")]
+    out, _ = await run("sabnzbd_history", FakeSab(history=history))
+    assert out.items[0].error == "<<untrusted:sabnzbd.job.error>>see [id]<</>>"
+
+
+async def test_the_ids_are_those_the_call_read_and_not_only_those_it_shows() -> None:
+    # Two jobs read, one shown (limit 1): the shown job's message names the other, which is
+    # hidden as its code all the same.
+    history = [
+        hist(1, nzo_id=GUID_A, name="One", status="Failed", fail_message=f"same as {GUID_B}"),
+        hist(2, nzo_id=GUID_B, name="Two", status="Failed", fail_message="x"),
+    ]
+    out, _ = await run("sabnzbd_history", FakeSab(history=history), {"limit": 1})
+    assert len(out.items) == 1
+    assert out.items[0].error == (
+        f"<<untrusted:sabnzbd.job.error>>same as {download_code.code(GUID_B)}<</>>"
+    )
+
+
+def test_the_longest_id_is_read_first_and_a_guid_has_no_other_guid_stuck_to_it() -> None:
+    short = "SABnzbd_nzo_abcdefgh"
+    longer = f"{short}-extra"
+    ids = sab.JobIds([{"nzo_id": short}, {"nzo_id": longer}])
+    assert sab.without_ids(f"a {longer} b", ids) == f"a {download_code.code(longer)} b"
+    assert sab.without_ids(f"a {short} b", ids) == f"a {download_code.code(short)} b"
+    # Only a whole GUID is one: not one with a hexadecimal digit or a dash before or after it.
+    assert sab._guids_hidden(f"a {GUID_C} b") == "a [id] b"
+    for stuck in (f"f{GUID_C}", f"-{GUID_C}", f"{GUID_C}0", f"{GUID_C}-1"):
+        assert sab._guids_hidden(stuck) == stuck

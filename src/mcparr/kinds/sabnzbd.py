@@ -612,9 +612,10 @@ def without_ids(value: object, ids: JobIds | None = None) -> object:
 
 
 def _guids_hidden(value: str) -> str:
-    """``value`` with each GUID in it as its download code: no GUID in a message is of use to a
-    person, and one is a job's id."""
-    return _GUID.sub(lambda m: download_code.code(m.group()) or "[id]", value)
+    """``value`` with each GUID in it as ``[id]``: no GUID in a message is of use to a person, and
+    one is a job's id. The id of a job this call read is already its code (see :class:`JobIds`):
+    any GUID left is of a job it did not read, and a code made of it would lead nowhere."""
+    return _GUID.sub("[id]", value)
 
 
 def _message(
