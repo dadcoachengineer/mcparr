@@ -191,7 +191,7 @@ def test_a_value_that_is_not_text_is_unknown(value: object) -> None:
 
 def test_text_one_character_past_four_mebibytes_is_unknown_and_exactly_that_is_read() -> None:
     limit = 4 * 1024 * 1024
-    assert npm_config.MAX_CHARS == limit
+    assert limit == npm_config.MAX_CHARS
     tail = "deny all;"
     exact = " " * (limit - len(tail)) + tail
     assert len(exact) == limit
