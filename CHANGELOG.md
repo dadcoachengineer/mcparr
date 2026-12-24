@@ -9,26 +9,33 @@ heading to the next, as the notes of that version's GitHub Release.
   ([#411](https://github.com/dadcoachengineer/mcparr/issues/411)):** a download added to the client
   by hand, or a release the app could not match to a series or movie, used to be left out, and the
   tool said `0 of 0 queued`. Each now shows with `unknown` true and the app's own messages, and the
-  result has `known_total` and `unknown_total`, so a count says how many are which. The tools ask the
-  app with `includeUnknownSeriesItems=true` (Sonarr) or `includeUnknownMovieItems=true` (Radarr), which
-  only stop the app dropping those entries from its in-memory queue. When a page is shorter than the
-  queue, one more request, for a single record, counts the recognized ones.
+  result has `known_total` and `unknown_total`, so a count says how many rows are which (a season pack
+  is a row for each episode). The tools ask the app with `includeUnknownSeriesItems=true` (Sonarr) or
+  `includeUnknownMovieItems=true` (Radarr), which only stop the app dropping those entries from its
+  in-memory queue, and read up to 500 rows in one request: the counts are of those rows, and are null
+  when more are queued.
 - **Paging and filters for the arrs' history and missing lists
   ([#362](https://github.com/dadcoachengineer/mcparr/issues/362) item 4):** `sonarr_missing` and
   `radarr_missing` take `offset` to read the next page (the result has `total`, so a client knows when
   to stop), and `series_id` or `movie_id` and `title` to keep one series' or movie's entries (the apps
   have no such filter on that route, so MCParr reads every page, up to 10,000 records, and filters).
   `sonarr_history` and `radarr_history` take `offset`, `since` (an ISO date or time) and
-  `series_id` or `movie_id`. A call without the new arguments gives the answer it gave.
+  `series_id` or `movie_id`: one page of the app's paged history, newest first, with older rows
+  dropped. With `since`, `total` is exact when the page reached an older row or the end, and null
+  otherwise. An app too old to filter by id (Radarr before 5.2) is named. A call without the new
+  arguments gives the answer it gave.
 - **`sonarr_storage` and `radarr_storage`: how full is the disk
   ([#362](https://github.com/dadcoachengineer/mcparr/issues/362) item 1):** percent used, used, free
-  and size of each disk the app sees, the fullest first, and each root folder's state, from the app's
+  and size of each disk the app sees (mounts of one file system are one disk), the disk that holds the
+  media first, and each root folder's state, from the app's
   `/api/v3/diskspace` and `/api/v3/rootfolder`: no mount is added to MCParr's container. They are
   tools of their own, and not a part of the status tools, so a status call stays a health check and
   the root folders' listing is read only when asked for. The figures are what the app sees for its
   folders' disk, also over a network share, and say nothing of snapshots or a recycle bin behind
   it. Paths follow the file path setting, and each disk has a number so two can be told apart when
-  paths are hidden. The tools count goes from 67 to 69.
+  paths are hidden. Sonarr lists fixed drives only, so a network share has no size in
+  `sonarr_storage` (its root folder's free space is shown, and Radarr's tool may have the size);
+  Radarr lists network drives too. The tools count goes from 67 to 69.
 
 ## 0.5.0
 

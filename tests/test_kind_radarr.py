@@ -102,8 +102,6 @@ async def test_the_request_list_is_exactly_these_reads() -> None:
         ("GET", "/api/v3/health"),
         ("GET", "/api/v3/queue"),
         ("GET", "/api/v3/history"),
-        ("GET", "/api/v3/history/since"),
-        ("GET", "/api/v3/history/movie"),
         ("GET", "/api/v3/wanted/missing"),
         ("GET", "/api/v3/calendar"),
         ("GET", "/api/v3/diskspace"),
@@ -125,8 +123,10 @@ async def test_the_request_list_is_exactly_these_reads() -> None:
         ("GET", "/api/v3/release?movieId=11"),
         ("POST", "/api/v3/queue/grab/1"),
         ("POST", "/api/v3/history/failed/1"),
-        ("GET", "/api/v3/history/since?date=2026-12-01&includeMovie=false"),
-        ("GET", "/api/v3/history/movie?movieId=11&x=1"),
+        ("GET", "/api/v3/history/since"),
+        ("GET", "/api/v3/history/since?date=2026-12-01"),
+        ("GET", "/api/v3/history/movie?movieId=11"),
+        ("GET", "/api/v3/history?movieIds=11&downloadId=x"),
         ("GET", "/api/v3/wanted/cutoff"),
         ("GET", "/api/v3/calendar?tags=1"),
         ("GET", "/api/v3/movie?tmdbId=1"),
@@ -152,7 +152,7 @@ async def test_queue_projects_each_download_without_ids_or_paths() -> None:
     output, context = await call(RADARR, "radarr_queue", {"/api/v3/queue": QUEUE}, {"limit": 5})
     assert dict(context.sent[0].url.params) == {
         "page": "1",
-        "pageSize": "5",
+        "pageSize": "500",
         "includeMovie": "true",
         "includeUnknownMovieItems": "true",
     }
@@ -298,15 +298,6 @@ UNKNOWN_DOWNLOAD = {
 }
 
 
-def _queue_answers(whole: dict[str, Any], recognized: int) -> Any:
-    def answer(request: httpx.Request) -> httpx.Response:
-        if request.url.params["includeUnknownMovieItems"] == "true":
-            return httpx.Response(200, json=whole)
-        return httpx.Response(200, json={"totalRecords": recognized, "records": []})
-
-    return answer
-
-
 async def test_downloads_the_app_does_not_recognize_are_listed_and_marked() -> None:
     whole = {"totalRecords": 2, "records": [QUEUE["records"][0], UNKNOWN_DOWNLOAD]}
     output, context = await call(RADARR, "radarr_queue", {"/api/v3/queue": whole})
@@ -334,22 +325,6 @@ async def test_a_queue_with_none_of_them_says_nothing_of_them() -> None:
     data = output.model_dump()
     assert (data["known_total"], data["unknown_total"]) == (1, 0)
     assert output.text().splitlines()[0] == "radarr main: 1 of 1 queued"
-
-
-async def test_a_page_short_of_the_queue_asks_for_the_others_alone_to_count_them() -> None:
-    whole = {"totalRecords": 7, "records": [UNKNOWN_DOWNLOAD, QUEUE["records"][0]]}
-    output, context = await call(
-        RADARR, "radarr_queue", {"/api/v3/queue": _queue_answers(whole, 4)}, {"limit": 2}
-    )
-    asked = [dict(r.url.params) for r in context.sent]
-    assert [(a["pageSize"], a["includeUnknownMovieItems"]) for a in asked] == [
-        ("2", "true"),
-        ("1", "false"),
-    ]
-    data = output.model_dump()
-    assert (data["total"], data["returned"], data["truncated"]) == (7, 2, True)
-    assert (data["known_total"], data["unknown_total"]) == (4, 3)
-    assert [i["unknown"] for i in data["items"]] == [True, False]
 
 
 async def test_the_flag_that_lists_them_is_a_read_of_the_queue_and_nothing_else() -> None:
@@ -469,62 +444,6 @@ async def test_history_pages_by_offset_newest_first() -> None:
     )
 
 
-def _dated(count: int) -> list[dict[str, Any]]:
-    """History records from the oldest, as ``/history/since`` answers, a day apart."""
-    return [
-        {
-            **HISTORY["records"][0],
-            "id": n,
-            "movieId": 11,
-            "date": f"2026-12-{n:02d}T07:00:00Z",
-            "sourceTitle": f"Example.Film.{n:02d}",
-        }
-        for n in range(1, count + 1)
-    ]
-
-
-async def test_since_reads_the_apps_list_from_a_time_and_pages_it_newest_first() -> None:
-    output, context = await call(
-        RADARR,
-        "radarr_history",
-        {"/api/v3/history/since": _dated(20)},
-        {"since": "2026-12-05", "limit": 3, "offset": 2, "event": "downloadFailed"},
-    )
-    [sent] = context.sent
-    assert dict(sent.url.params) == {
-        "date": "2026-12-05T00:00:00Z",
-        "includeMovie": "true",
-        "eventType": "4",
-    }
-    data = output.model_dump()
-    assert (data["total"], data["returned"], data["truncated"], data["offset"]) == (16, 3, True, 2)
-    assert [i["date"][:10] for i in data["items"]] == ["2026-12-18", "2026-12-17", "2026-12-16"]
-    assert data["items"][0]["movie"]["year"] == 2019
-
-
-async def test_a_movie_id_reads_that_movie_and_a_since_cuts_it_in_mcparr() -> None:
-    answers = {"/api/v3/history/movie": _dated(20)}
-    output, context = await call(RADARR, "radarr_history", answers, {"movie_id": 11, "limit": 500})
-    [sent] = context.sent
-    assert sent.url.path == "/api/v3/history/movie"
-    assert dict(sent.url.params) == {"movieId": "11", "includeMovie": "true"}
-    assert output.model_dump()["total"] == 20
-    cut, _ = await call(
-        RADARR, "radarr_history", answers, {"movie_id": 11, "since": "2026-12-18T12:00:00Z"}
-    )
-    assert [i["date"][:10] for i in cut.model_dump()["items"]] == ["2026-12-20", "2026-12-19"]
-    assert cut.model_dump()["total"] == 2
-
-
-async def test_a_streamed_history_never_returns_a_records_data() -> None:
-    output, _ = await call(
-        RADARR, "radarr_history", {"/api/v3/history/since": _dated(3)}, {"since": "2026-12-01"}
-    )
-    body = dumped(output)
-    for leaked in ("indexer.example.com", "fake-api-key", "fake-passkey", "fake-download-id"):
-        assert leaked not in body
-
-
 DISKSPACE = [
     {
         "path": "/movies",
@@ -543,30 +462,6 @@ ROOTFOLDERS = [
         "unmappedFolders": [{"name": "Secret Folder", "path": "/movies/all/Secret Folder"}],
     },
 ]
-
-
-async def test_storage_reads_the_disks_and_root_folders_and_nothing_else() -> None:
-    answers = {"/api/v3/diskspace": DISKSPACE, "/api/v3/rootfolder": ROOTFOLDERS}
-    output, context = await call(RADARR, "radarr_storage", answers)
-    assert sorted((r.method, r.url.path) for r in context.sent) == [
-        ("GET", "/api/v3/diskspace"),
-        ("GET", "/api/v3/rootfolder"),
-    ]
-    data = output.model_dump()
-    assert [(d["disk"], d["percent_used"]) for d in data["disks"]] == [(2, 80.0), (1, 60.0)]
-    # Radarr's root folder has no total: the disk it is on has one.
-    [root] = data["root_folders"]
-    assert (root["disk"], root["size_bytes"], root["percent_used"], root["free"]) == (
-        1,
-        None,
-        None,
-        "3.6 TiB",
-    )
-    assert "Secret Folder" not in dumped(output)
-    lines = output.text().splitlines()
-    assert lines[0] == "main: 2 disks, the fullest is 80.0% used (disk 2)"
-    assert "do not add them up" in lines[1]
-    assert lines[-1].endswith("on disk 1: 3.6 TiB free")
 
 
 async def test_two_disks_are_told_apart_when_paths_are_hidden() -> None:
@@ -616,3 +511,166 @@ async def test_storage_text_is_masked_like_any_text_from_outside() -> None:
     for leaked in ("192.0.2.77", "user@example.com", "fake-api-key-5555"):
         assert leaked not in body
     assert "<<untrusted:radarr.disk.label>>" in body
+
+
+async def test_the_queue_is_one_request_and_its_counts_are_of_the_rows_it_read() -> None:
+    rows = [UNKNOWN_DOWNLOAD, QUEUE["records"][0], UNKNOWN_DOWNLOAD, UNKNOWN_DOWNLOAD]
+    whole = {"totalRecords": 4, "records": rows}
+    output, context = await call(RADARR, "radarr_queue", {"/api/v3/queue": whole}, {"limit": 2})
+    assert len(context.sent) == 1
+    data = output.model_dump()
+    assert [i["unknown"] for i in data["items"]] == [True, False]
+    assert (data["total"], data["known_total"], data["unknown_total"]) == (4, 1, 3)
+
+
+async def test_a_queue_of_more_rows_than_one_request_reads_does_not_claim_a_count() -> None:
+    whole = {"totalRecords": 501, "records": [UNKNOWN_DOWNLOAD] * 500}
+    output, context = await call(RADARR, "radarr_queue", {"/api/v3/queue": whole}, {"limit": 5})
+    assert len(context.sent) == 1
+    data = output.model_dump()
+    assert (data["known_total"], data["unknown_total"]) == (None, None)
+    assert "not counted: more than 500 rows are queued" in output.text()
+
+
+async def test_an_unknown_row_with_no_title_still_reads_as_one() -> None:
+    row = {"status": "completed", "trackedDownloadState": "importBlocked"}
+    output, _ = await call(
+        RADARR, "radarr_queue", {"/api/v3/queue": {"totalRecords": 1, "records": [row]}}
+    )
+    assert output.model_dump()["items"][0]["unknown"] is True
+    assert "not recognized by Radarr: (no title)" in output.text()
+
+
+def _history_rows(count: int, movie_id: int = 11) -> list[dict[str, Any]]:
+    """Rows newest first, a day apart (the 20th down), ids 1000 down."""
+    return [
+        {
+            **HISTORY["records"][0],
+            "id": 1000 - n,
+            "movieId": movie_id,
+            "date": f"2026-12-{20 - n:02d}T07:00:00Z",
+        }
+        for n in range(count)
+    ]
+
+
+async def test_history_for_a_movie_is_one_page_of_the_paged_list() -> None:
+    answers = {"/api/v3/history": _paged(_history_rows(30))}
+    output, context = await call(
+        RADARR, "radarr_history", answers, {"movie_id": 11, "event": "grabbed", "limit": 10}
+    )
+    [sent] = context.sent
+    assert dict(sent.url.params) == {
+        "page": "1",
+        "pageSize": "10",
+        "includeMovie": "true",
+        "sortKey": "date",
+        "sortDirection": "descending",
+        "eventType": "1",
+        "movieIds": "11",
+    }
+    data = output.model_dump()
+    assert (data["total"], data["returned"], data["truncated"]) == (30, 10, True)
+
+
+async def test_since_drops_older_rows_and_the_total_is_exact_when_the_page_reached_one() -> None:
+    answers = {"/api/v3/history": _paged(_history_rows(15))}
+    output, context = await call(
+        RADARR, "radarr_history", answers, {"since": "2026-12-16", "limit": 10}
+    )
+    assert len(context.sent) == 1
+    data = output.model_dump()
+    assert len(data["items"]) == 5
+    assert (data["total"], data["truncated"]) == (5, False)
+
+
+async def test_since_with_a_full_page_of_newer_rows_does_not_count() -> None:
+    answers = {"/api/v3/history": _paged(_history_rows(15))}
+    output, _ = await call(RADARR, "radarr_history", answers, {"since": "2026-12-01", "limit": 5})
+    data = output.model_dump()
+    assert (data["total"], data["returned"], data["truncated"]) == (None, 5, True)
+    assert "5 of more than 5 history events" in output.text()
+
+
+async def test_an_app_that_ignores_the_movie_filter_is_named_and_not_believed() -> None:
+    answers = {"/api/v3/history": _paged([*_history_rows(2), *_history_rows(1, movie_id=9)])}
+    with pytest.raises(ToolError, match=r"Radarr 5\.2 and later can filter its history by movie"):
+        await call(RADARR, "radarr_history", answers, {"movie_id": 11})
+
+
+DISKSPACE = [
+    {"path": "/", "label": "", "freeSpace": 50_000_000_000, "totalSpace": 100_000_000_000},
+    {"path": "/config", "label": "", "freeSpace": 50_000_000_000, "totalSpace": 100_000_000_000},
+    {
+        "path": "/movies",
+        "label": "",
+        "freeSpace": 4_000_000_000_000,
+        "totalSpace": 10_000_000_000_000,
+    },
+]
+ROOTFOLDERS = [
+    {
+        "id": 1,
+        "path": "/movies/all",
+        "accessible": True,
+        "freeSpace": 4_000_000_000_000,
+        "unmappedFolders": [{"name": "Secret Folder", "path": "/movies/all/Secret Folder"}],
+    },
+]
+
+
+async def test_storage_reads_the_two_routes_and_groups_mounts_of_one_file_system() -> None:
+    answers = {"/api/v3/diskspace": DISKSPACE, "/api/v3/rootfolder": ROOTFOLDERS}
+    output, context = await call(RADARR, "radarr_storage", answers)
+    assert sorted((r.method, r.url.path) for r in context.sent) == [
+        ("GET", "/api/v3/diskspace"),
+        ("GET", "/api/v3/rootfolder"),
+    ]
+    data = output.model_dump()
+    assert [(d["disk"], d["mounts"], d["percent_used"]) for d in data["disks"]] == [
+        (2, 1, 60.0),
+        (1, 2, 50.0),
+    ]
+    [root] = data["root_folders"]
+    assert (root["disk"], root["free"], "size_bytes" in root) == (2, "3.6 TiB", False)
+    assert "Secret Folder" not in dumped(output)
+
+
+async def test_the_media_on_a_share_that_is_90_percent_full_leads_the_answer() -> None:
+    # Radarr lists fixed and network drives (DiskSpaceService.cs), so the share has its size.
+    answers = {
+        "/api/v3/diskspace": [
+            {"path": "/", "label": "", "freeSpace": 90_000_000_000, "totalSpace": 100_000_000_000},
+            {"path": "/share", "label": "", "freeSpace": 10**12, "totalSpace": 10**13},
+        ],
+        "/api/v3/rootfolder": [
+            {"id": 1, "path": "/share/movies", "accessible": True, "freeSpace": 10**12},
+        ],
+    }
+    output, _ = await call(RADARR, "radarr_storage", answers)
+    first = output.text().splitlines()[0]
+    assert first.startswith("main: 90.0% used on disk 2, which holds the media")
+    assert "fixed and network drives" in tool(RADARR, "radarr_storage").description
+
+
+async def test_a_root_folder_on_no_listed_disk_says_so() -> None:
+    answers = {
+        "/api/v3/diskspace": DISKSPACE[:1],
+        "/api/v3/rootfolder": [{"id": 3, "path": "/elsewhere", "accessible": True, "freeSpace": 9}],
+    }
+    output, _ = await call(RADARR, "radarr_storage", answers)
+    lines = output.text().splitlines()
+    assert "root folder 3 has 9 B free, its size is not known" in lines[0]
+    assert "none of the disks Radarr lists" in lines[1]
+
+
+async def test_a_near_name_is_not_the_same_mount() -> None:
+    answers = {
+        "/api/v3/diskspace": [
+            {"path": "/tv", "freeSpace": 1, "totalSpace": 10},
+            {"path": "/tv2", "freeSpace": 2, "totalSpace": 10},
+        ],
+        "/api/v3/rootfolder": [{"id": 1, "path": "/tv2/x", "accessible": True, "freeSpace": 2}],
+    }
+    output, _ = await call(RADARR, "radarr_storage", answers)
+    assert output.model_dump()["root_folders"][0]["disk"] == 2

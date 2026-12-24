@@ -128,8 +128,6 @@ async def test_the_request_list_is_exactly_these_reads() -> None:
         ("GET", "/api/v3/health"),
         ("GET", "/api/v3/queue"),
         ("GET", "/api/v3/history"),
-        ("GET", "/api/v3/history/since"),
-        ("GET", "/api/v3/history/series"),
         ("GET", "/api/v3/wanted/missing"),
         ("GET", "/api/v3/calendar"),
         ("GET", "/api/v3/diskspace"),
@@ -151,8 +149,10 @@ async def test_the_request_list_is_exactly_these_reads() -> None:
         ("POST", "/api/v3/system/restart"),
         ("POST", "/api/v3/history/failed/1"),
         ("GET", "/api/v3/queue/details"),
-        ("GET", "/api/v3/history/since?date=2026-12-01&includeSeries=false"),
-        ("GET", "/api/v3/history/series?seriesId=7&seasonNumber=1"),
+        ("GET", "/api/v3/history/since"),
+        ("GET", "/api/v3/history/since?date=2026-12-01"),
+        ("GET", "/api/v3/history/series?seriesId=7"),
+        ("GET", "/api/v3/history?seriesIds=7&episodeId=3"),
         ("GET", "/api/v3/history/episode?episodeId=7"),
         ("GET", "/api/v3/series/7/extra"),
         ("GET", "/api/v3/calendar?tags=1&start=x&end=y"),
@@ -184,32 +184,21 @@ async def test_status_shows_the_version_and_redacted_fenced_health() -> None:
     assert issue["message"].startswith("<<untrusted:sonarr.health.message>>")
 
 
-def _queue_answers(whole: dict[str, Any], recognized: int) -> Any:
-    """The queue as Sonarr answers it: the whole of it with ``includeUnknownSeriesItems=true``,
-    and only ``recognized`` records' worth of total without."""
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        if request.url.params["includeUnknownSeriesItems"] == "true":
-            return httpx.Response(200, json=whole)
-        return httpx.Response(200, json={"totalRecords": recognized, "records": []})
-
-    return answer
-
-
 async def test_queue_projects_each_download_without_ids_or_paths() -> None:
-    output, context = await call(
-        SONARR, "sonarr_queue", {"/api/v3/queue": _queue_answers(QUEUE, 2)}, {"limit": 2}
-    )
+    output, context = await call(SONARR, "sonarr_queue", {"/api/v3/queue": QUEUE}, {"limit": 2})
     first_sent = context.sent[0]
     assert dict(first_sent.url.params) == {
         "page": "1",
-        "pageSize": "2",
+        "pageSize": "500",
         "includeSeries": "true",
         "includeEpisode": "true",
         "includeUnknownSeriesItems": "true",
     }
     data = output.model_dump()
     assert (data["total"], data["returned"], data["truncated"]) == (3, 2, True)
+    assert len(context.sent) == 1
+    # Three are queued and two came back: nothing is claimed of how many are which.
+    assert (data["known_total"], data["unknown_total"]) == (None, None)
     first = data["items"][0]
     assert first["unknown"] is False
     assert (first["item"]["season"], first["item"]["episode"]) == (2, 5)
@@ -442,24 +431,6 @@ async def test_a_queue_with_none_of_them_says_nothing_of_them() -> None:
     assert output.text().splitlines()[0] == "sonarr main: 1 of 1 queued"
 
 
-async def test_a_page_short_of_the_queue_asks_for_the_others_alone_to_count_them() -> None:
-    whole = {"totalRecords": 7, "records": [UNKNOWN_DOWNLOAD, QUEUE["records"][0]]}
-    output, context = await call(
-        SONARR, "sonarr_queue", {"/api/v3/queue": _queue_answers(whole, 4)}, {"limit": 2}
-    )
-    asked = [dict(r.url.params) for r in context.sent]
-    assert [(a["pageSize"], a["includeUnknownSeriesItems"]) for a in asked] == [
-        ("2", "true"),
-        ("1", "false"),
-    ]
-    data = output.model_dump()
-    assert (data["total"], data["returned"], data["truncated"]) == (7, 2, True)
-    assert (data["known_total"], data["unknown_total"]) == (4, 3)
-    # One unknown among the two shown, three in all.
-    assert [i["unknown"] for i in data["items"]] == [True, False]
-    assert "3 not recognized by it" in output.text()
-
-
 async def test_the_flag_that_lists_them_is_a_read_of_the_queue_and_nothing_else() -> None:
     rule = next(r for r in REQUESTS.rules if r.name == "queue")
     assert (rule.method, rule.path) == ("GET", "/api/v3/queue")
@@ -594,76 +565,6 @@ async def test_history_pages_by_offset_newest_first() -> None:
     )
 
 
-def _dated(count: int, series_id: int = 7) -> list[dict[str, Any]]:
-    """History records from the oldest, as ``/history/since`` answers, a day apart."""
-    return [
-        {
-            **HISTORY["records"][0],
-            "id": n,
-            "seriesId": series_id,
-            "date": f"2026-12-{n:02d}T07:00:00Z",
-            "sourceTitle": f"Example.Show.S01E{n:02d}",
-        }
-        for n in range(1, 21)
-    ]
-
-
-async def test_since_reads_the_apps_list_from_a_time_and_pages_it_newest_first() -> None:
-    answers = {"/api/v3/history/since": _dated(20)}
-    output, context = await call(
-        SONARR, "sonarr_history", answers, {"since": "2026-12-05", "limit": 3, "offset": 2}
-    )
-    [sent] = context.sent
-    assert dict(sent.url.params) == {
-        "date": "2026-12-05T00:00:00Z",
-        "includeSeries": "true",
-        "includeEpisode": "true",
-    }
-    data = output.model_dump()
-    assert (data["total"], data["returned"], data["truncated"], data["offset"]) == (16, 3, True, 2)
-    assert [i["date"][:10] for i in data["items"]] == ["2026-12-18", "2026-12-17", "2026-12-16"]
-    assert data["items"][0]["item"]["series"].endswith("Example Show<</>>")
-
-
-async def test_since_with_an_event_passes_the_event_number() -> None:
-    _, context = await call(
-        SONARR,
-        "sonarr_history",
-        {"/api/v3/history/since": []},
-        {"since": "2026-12-05T08:00:00+02:00", "event": "downloadFailed"},
-    )
-    assert dict(context.sent[0].url.params)["eventType"] == "4"
-    assert context.sent[0].url.params["date"] == "2026-12-05T06:00:00Z"
-
-
-async def test_a_series_id_reads_that_series_and_a_since_cuts_it_in_mcparr() -> None:
-    answers = {"/api/v3/history/series": _dated(20)}
-    output, context = await call(SONARR, "sonarr_history", answers, {"series_id": 7, "limit": 500})
-    [sent] = context.sent
-    assert sent.url.path == "/api/v3/history/series"
-    assert dict(sent.url.params) == {
-        "seriesId": "7",
-        "includeSeries": "true",
-        "includeEpisode": "true",
-    }
-    assert output.model_dump()["total"] == 20
-    cut, _ = await call(
-        SONARR, "sonarr_history", answers, {"series_id": 7, "since": "2026-12-18T12:00:00Z"}
-    )
-    data = cut.model_dump()
-    assert data["total"] == 2
-    assert [i["date"][:10] for i in data["items"]] == ["2026-12-20", "2026-12-19"]
-
-
-async def test_a_streamed_history_never_returns_a_records_data() -> None:
-    output, _ = await call(
-        SONARR, "sonarr_history", {"/api/v3/history/since": _dated(3)}, {"since": "2026-12-01"}
-    )
-    body = dumped(output)
-    for leaked in ("indexer.example.com", "fake-api-key-2222", "fake-passkey-3333", "ABCDEF01"):
-        assert leaked not in body
-
-
 DISKSPACE = [
     {"path": "/tv", "label": "", "freeSpace": 4_000_000_000_000, "totalSpace": 10_000_000_000_000},
     {"path": "/", "label": "root", "freeSpace": 20_000_000_000, "totalSpace": 100_000_000_000},
@@ -680,46 +581,6 @@ ROOTFOLDERS = [
     },
     {"id": 2, "path": "/gone/tv", "accessible": False, "freeSpace": None},
 ]
-
-
-async def test_storage_reads_the_disks_and_root_folders_and_nothing_else() -> None:
-    answers = {"/api/v3/diskspace": DISKSPACE, "/api/v3/rootfolder": ROOTFOLDERS}
-    output, context = await call(SONARR, "sonarr_storage", answers)
-    assert sorted((r.method, r.url.path) for r in context.sent) == [
-        ("GET", "/api/v3/diskspace"),
-        ("GET", "/api/v3/rootfolder"),
-    ]
-    data = output.model_dump()
-    # The fullest first, each keeping its place in the app's own list; no size is last.
-    assert [(d["disk"], d["percent_used"]) for d in data["disks"]] == [
-        (2, 80.0),
-        (1, 60.0),
-        (3, None),
-    ]
-    tv = data["disks"][1]
-    assert (tv["size_bytes"], tv["used_bytes"], tv["free_bytes"]) == (
-        10_000_000_000_000,
-        6_000_000_000_000,
-        4_000_000_000_000,
-    )
-    assert (tv["size"], tv["used"], tv["free"]) == ("9.1 TiB", "5.5 TiB", "3.6 TiB")
-    # A root folder says which disk it is on (the longest path that holds it).
-    assert [(r["id"], r["disk"], r["accessible"]) for r in data["root_folders"]] == [
-        (1, 1, True),
-        (2, 2, False),
-    ]
-    assert "Secret Folder" not in dumped(output)
-
-
-async def test_the_text_leads_with_the_fullest_disk_and_warns_against_adding_up() -> None:
-    answers = {"/api/v3/diskspace": DISKSPACE, "/api/v3/rootfolder": ROOTFOLDERS}
-    output, _ = await call(SONARR, "sonarr_storage", answers)
-    lines = output.text().splitlines()
-    assert lines[0] == "main: 3 disks, the fullest is 80.0% used (disk 2)"
-    assert "do not add them up" in lines[1]
-    assert lines[2].startswith("80.0% used: disk 2 <<untrusted:sonarr.disk.path>>/<</>>")
-    assert "74.5 GiB used, 18.6 GiB free of 93.1 GiB" in lines[2]
-    assert any("root folder 2" in line and "not accessible" in line for line in lines)
 
 
 async def test_two_disks_are_told_apart_when_paths_are_hidden() -> None:
@@ -762,20 +623,6 @@ async def test_the_storage_requests_are_reads_of_the_two_routes() -> None:
             REQUESTS.match(refused)
 
 
-async def test_odd_storage_values_are_dropped() -> None:
-    odd = {
-        "/api/v3/diskspace": [{"path": 5, "freeSpace": "x", "totalSpace": float("nan")}, "no"],
-        "/api/v3/rootfolder": [{"id": "1", "accessible": "yes"}],
-    }
-    output, _ = await call(
-        SONARR, "sonarr_storage", {k: json.dumps(v).encode() for k, v in odd.items()}
-    )
-    [disk] = output.model_dump()["disks"]
-    assert (disk["path"], disk["size_bytes"], disk["percent_used"]) == (None, None, None)
-    [root] = output.model_dump()["root_folders"]
-    assert (root["id"], root["accessible"], root["disk"]) == (None, None, None)
-
-
 async def test_storage_text_is_masked_like_any_text_from_outside() -> None:
     leaky = "share on 192.0.2.77 for user@example.com http://203.0.113.5/x?apikey=fake-api-key-5555"
     answers = {
@@ -787,3 +634,252 @@ async def test_storage_text_is_masked_like_any_text_from_outside() -> None:
     for leaked in ("192.0.2.77", "user@example.com", "fake-api-key-5555"):
         assert leaked not in body
     assert "<<untrusted:sonarr.disk.label>>" in body
+
+
+async def test_the_queue_is_one_request_and_its_counts_are_of_the_rows_it_read() -> None:
+    rows = [UNKNOWN_DOWNLOAD, QUEUE["records"][0], UNKNOWN_DOWNLOAD, UNKNOWN_DOWNLOAD]
+    whole = {"totalRecords": 4, "records": rows}
+    output, context = await call(SONARR, "sonarr_queue", {"/api/v3/queue": whole}, {"limit": 2})
+    assert len(context.sent) == 1
+    data = output.model_dump()
+    assert [i["unknown"] for i in data["items"]] == [True, False]
+    # Counted over the four rows read, not the two shown, and they agree with the total.
+    assert (data["total"], data["known_total"], data["unknown_total"]) == (4, 1, 3)
+    assert data["truncated"] is True
+
+
+async def test_a_queue_of_more_rows_than_one_request_reads_does_not_claim_a_count() -> None:
+    whole = {"totalRecords": 501, "records": [UNKNOWN_DOWNLOAD] * 500}
+    output, context = await call(SONARR, "sonarr_queue", {"/api/v3/queue": whole}, {"limit": 5})
+    assert len(context.sent) == 1
+    data = output.model_dump()
+    assert (data["total"], data["known_total"], data["unknown_total"]) == (501, None, None)
+    assert "not counted: more than 500 rows are queued" in output.text()
+
+
+async def test_an_unknown_row_with_no_title_still_reads_as_one() -> None:
+    row = {"status": "completed", "trackedDownloadState": "importBlocked"}
+    output, _ = await call(
+        SONARR, "sonarr_queue", {"/api/v3/queue": {"totalRecords": 1, "records": [row]}}
+    )
+    assert output.model_dump()["items"][0]["unknown"] is True
+    assert "not recognized by Sonarr: (no title)" in output.text()
+
+
+def test_the_queue_description_says_a_row_is_an_episode() -> None:
+    assert "season pack gives a row for each episode" in tool(SONARR, "sonarr_queue").description
+
+
+def _history_rows(count: int, series_id: int = 7) -> list[dict[str, Any]]:
+    """Rows newest first, a day apart (the 20th down), ids 1000 down."""
+    return [
+        {
+            **HISTORY["records"][0],
+            "id": 1000 - n,
+            "seriesId": series_id,
+            "date": f"2026-12-{20 - n:02d}T07:00:00Z",
+        }
+        for n in range(count)
+    ]
+
+
+async def test_history_for_a_series_is_one_page_of_the_paged_list() -> None:
+    answers = {"/api/v3/history": _paged(_history_rows(30))}
+    output, context = await call(
+        SONARR, "sonarr_history", answers, {"series_id": 7, "event": "grabbed", "limit": 10}
+    )
+    [sent] = context.sent
+    assert dict(sent.url.params) == {
+        "page": "1",
+        "pageSize": "10",
+        "includeSeries": "true",
+        "includeEpisode": "true",
+        "sortKey": "date",
+        "sortDirection": "descending",
+        "eventType": "1",
+        "seriesIds": "7",
+    }
+    data = output.model_dump()
+    assert (data["total"], data["returned"], data["truncated"]) == (30, 10, True)
+
+
+async def test_since_drops_older_rows_and_the_total_is_exact_when_the_page_reached_one() -> None:
+    answers = {"/api/v3/history": _paged(_history_rows(15))}
+    output, context = await call(
+        SONARR, "sonarr_history", answers, {"since": "2026-12-16", "limit": 10}
+    )
+    assert len(context.sent) == 1
+    data = output.model_dump()
+    assert [i["date"][:10] for i in data["items"]] == [f"2026-12-{d}" for d in (20, 19, 18, 17, 16)]
+    assert (data["total"], data["truncated"]) == (5, False)
+    # The next page starts past them all: nothing, and the same total.
+    later, _ = await call(
+        SONARR, "sonarr_history", answers, {"since": "2026-12-16", "limit": 5, "offset": 10}
+    )
+    assert (later.model_dump()["total"], later.model_dump()["items"]) == (10, [])
+
+
+async def test_since_with_a_full_page_of_newer_rows_does_not_count() -> None:
+    answers = {"/api/v3/history": _paged(_history_rows(15))}
+    output, _ = await call(SONARR, "sonarr_history", answers, {"since": "2026-12-01", "limit": 5})
+    data = output.model_dump()
+    assert (data["total"], data["returned"], data["truncated"]) == (None, 5, True)
+    assert "5 of more than 5 history events" in output.text()
+    whole, _ = await call(SONARR, "sonarr_history", answers, {"since": "2026-12-01", "limit": 50})
+    assert (whole.model_dump()["total"], whole.model_dump()["truncated"]) == (15, False)
+
+
+async def test_an_app_that_ignores_the_series_filter_is_named_and_not_believed() -> None:
+    answers = {"/api/v3/history": _paged([*_history_rows(2), *_history_rows(1, series_id=9)])}
+    with pytest.raises(ToolError, match=r"Sonarr 4\.0 and later can filter its history by series"):
+        await call(SONARR, "sonarr_history", answers, {"series_id": 7})
+    # With no id asked for, rows of any series are as expected.
+    output, _ = await call(SONARR, "sonarr_history", answers)
+    assert output.model_dump()["total"] == 3
+
+
+DISKSPACE = [
+    {"path": "/", "label": "", "freeSpace": 50_000_000_000, "totalSpace": 100_000_000_000},
+    {"path": "/config", "label": "", "freeSpace": 50_000_000_000, "totalSpace": 100_000_000_000},
+    {"path": "/tv", "label": "", "freeSpace": 4_000_000_000_000, "totalSpace": 10_000_000_000_000},
+    {"path": "/tv2", "label": "", "freeSpace": 1, "totalSpace": 0},
+    {"path": "/odd", "label": "", "freeSpace": 5, "totalSpace": 2},
+]
+ROOTFOLDERS = [
+    {
+        "id": 1,
+        "path": "/tv/shows",
+        "accessible": True,
+        "freeSpace": 4_000_000_000_000,
+        "unmappedFolders": [{"name": "Secret Folder", "path": "/tv/shows/Secret Folder"}],
+    },
+    {"id": 2, "path": "/tv2/more", "accessible": False, "freeSpace": None},
+]
+
+
+async def test_storage_reads_the_two_routes_and_nothing_else() -> None:
+    answers = {"/api/v3/diskspace": DISKSPACE, "/api/v3/rootfolder": ROOTFOLDERS}
+    output, context = await call(SONARR, "sonarr_storage", answers)
+    assert sorted((r.method, r.url.path) for r in context.sent) == [
+        ("GET", "/api/v3/diskspace"),
+        ("GET", "/api/v3/rootfolder"),
+    ]
+    assert "Secret Folder" not in dumped(output)
+
+
+async def test_mounts_of_one_file_system_are_one_disk_and_the_media_disk_leads() -> None:
+    answers = {"/api/v3/diskspace": DISKSPACE, "/api/v3/rootfolder": ROOTFOLDERS}
+    output, _ = await call(SONARR, "sonarr_storage", answers)
+    disks = output.model_dump()["disks"]
+    # "/" and "/config" are one file system; the one that holds /tv/shows leads although the
+    # system disk is fuller; a size of 0 and free space past the size give no percent.
+    assert [(d["disk"], d["mounts"], d["holds_root_folder"]) for d in disks] == [
+        (2, 1, True),
+        (3, 1, True),
+        (1, 2, False),
+        (4, 1, False),
+    ]
+    assert [d["percent_used"] for d in disks] == [60.0, None, 50.0, 0.0]
+    assert (disks[0]["size"], disks[0]["used"], disks[0]["free"]) == (
+        "9.1 TiB",
+        "5.5 TiB",
+        "3.6 TiB",
+    )
+    assert len(disks[2]["paths"]) == 2
+    # Free space past the size reads as nothing used, never a negative figure.
+    assert disks[3]["used_bytes"] == 0.0
+    assert disks[1]["size_bytes"] == 0.0
+    lines = output.text().splitlines()
+    assert lines[0].startswith("main: 60.0% used on disk 2, which holds the media")
+    assert any("2 folders on one file system" in line for line in lines)
+
+
+async def test_a_root_folder_is_on_the_longest_mount_at_a_separator_and_never_on_a_near_name() -> (
+    None
+):
+    answers = {"/api/v3/diskspace": DISKSPACE, "/api/v3/rootfolder": ROOTFOLDERS}
+    output, _ = await call(SONARR, "sonarr_storage", answers)
+    first, second = output.model_dump()["root_folders"]
+    # /tv/shows is on /tv (disk 2), and not on "/" ; /tv2/more is on /tv2 (disk 3), not on /tv.
+    assert (first["id"], first["disk"]) == (1, 2)
+    assert (second["id"], second["disk"], second["accessible"]) == (2, 3, False)
+    assert "size_bytes" not in first
+    assert "not accessible, or no answer in time" in output.text()
+
+
+async def test_a_root_folder_on_slash_alone_with_other_free_space_is_on_no_disk() -> None:
+    answers = {
+        "/api/v3/diskspace": DISKSPACE[:1],
+        "/api/v3/rootfolder": [{"id": 1, "path": "/media/tv", "accessible": True, "freeSpace": 7}],
+    }
+    output, _ = await call(SONARR, "sonarr_storage", answers)
+    assert output.model_dump()["root_folders"][0]["disk"] is None
+    same = {
+        "/api/v3/diskspace": DISKSPACE[:1],
+        "/api/v3/rootfolder": [
+            {"id": 1, "path": "/media/tv", "accessible": True, "freeSpace": 50_000_000_000}
+        ],
+    }
+    output, _ = await call(SONARR, "sonarr_storage", same)
+    assert output.model_dump()["root_folders"][0]["disk"] == 1
+
+
+async def test_the_case_of_a_path_matters() -> None:
+    answers = {
+        "/api/v3/diskspace": [
+            {"path": "/Data", "freeSpace": 1, "totalSpace": 10},
+            {"path": "/", "freeSpace": 5, "totalSpace": 10},
+        ],
+        "/api/v3/rootfolder": [{"id": 1, "path": "/data/tv", "accessible": True, "freeSpace": 1}],
+    }
+    output, _ = await call(SONARR, "sonarr_storage", answers)
+    assert output.model_dump()["root_folders"][0]["disk"] is None
+
+
+async def test_the_media_on_a_share_that_is_90_percent_full_is_what_sonarr_can_say_of_it() -> None:
+    # Sonarr lists fixed drives only (DiskSpaceService.cs): the share is not in its list, and its
+    # root folder has only a free space. The system disk is not the headline.
+    answers = {
+        "/api/v3/diskspace": [
+            {"path": "/", "label": "", "freeSpace": 90_000_000_000, "totalSpace": 100_000_000_000},
+        ],
+        "/api/v3/rootfolder": [
+            {"id": 1, "path": "/share/tv", "accessible": True, "freeSpace": 1_000_000_000_000},
+        ],
+    }
+    output, _ = await call(SONARR, "sonarr_storage", answers)
+    lines = output.text().splitlines()
+    assert "1 has 931.3 GiB free" in lines[0]
+    assert "size is not known" in lines[0]
+    assert "another arr's storage tool" in lines[1]
+    assert "10.0% used" not in lines[0]
+    assert "fixed drives only" in tool(SONARR, "sonarr_storage").description
+
+
+async def test_the_fullest_disk_leads_when_there_is_no_root_folder() -> None:
+    answers = {"/api/v3/diskspace": DISKSPACE[:3], "/api/v3/rootfolder": []}
+    output, _ = await call(SONARR, "sonarr_storage", answers)
+    assert output.text().splitlines()[0] == "main: the fullest disk is 60.0% used (disk 2)"
+
+
+async def test_the_lists_of_disks_and_root_folders_are_cut_and_say_so() -> None:
+    disks = [{"path": f"/m{n}", "freeSpace": n, "totalSpace": 1000} for n in range(70)]
+    folders = [{"id": n, "path": f"/m{n}/x", "accessible": True, "freeSpace": n} for n in range(70)]
+    answers = {"/api/v3/diskspace": disks, "/api/v3/rootfolder": folders}
+    output, _ = await call(SONARR, "sonarr_storage", answers)
+    data = output.model_dump()
+    assert (len(data["disks"]), len(data["root_folders"]), data["truncated"]) == (64, 64, True)
+    assert "Only the first 64 of each list are shown." in output.text()
+
+
+@pytest.mark.parametrize(
+    ("size", "free", "percent"),
+    [(3, 1, 66.7), (1000, 1, 99.9), (1000, 999, 0.1), (7, 0, 100.0), (100, 100, 0.0)],
+)
+async def test_percent_used_is_rounded_to_a_tenth(size: int, free: int, percent: float) -> None:
+    answers = {
+        "/api/v3/diskspace": [{"path": "/x", "freeSpace": free, "totalSpace": size}],
+        "/api/v3/rootfolder": [],
+    }
+    output, _ = await call(SONARR, "sonarr_storage", answers)
+    assert output.model_dump()["disks"][0]["percent_used"] == percent
