@@ -140,8 +140,8 @@ only what it was given, so read what it lists.
    "partly fixed" first and finish each line, or say in the PR why not. Add a missing input to
    `tests/safety/shapes.py`.
 2. `uv run pytest tests/safety/test_hyp_*.py`. Hypothesis makes up texts and shrinks a failure. A
-   new form of link, encoding or value needs a strategy in `tests/safety/hyp_gen.py`. Once, run it
-   long: `MCPARR_HYPOTHESIS_EXAMPLES=100000`.
+   new form of link, encoding or value needs a strategy in `tests/safety/hyp_gen.py` (a secret
+   that nothing holds: `hyp_unheld.py`). Once, run it long: `MCPARR_HYPOTHESIS_EXAMPLES=100000`.
 3. `uv run python scripts/break_changed_lines.py`. Read each break that no test noticed: a test
    you lack, or a break that changes nothing.
 
