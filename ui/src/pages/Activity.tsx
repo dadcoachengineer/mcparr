@@ -2,8 +2,8 @@ import { RefreshCw } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { type ActivityEntry, type ActivityFilter, activity, describeError } from "../api";
+import { Ago } from "../components/Ago";
 import { ErrorNote, PageToolbar } from "../components/Layout";
-import { formatTime } from "../hooks";
 
 // The Activity page (PRD section 7): every tool call, newest first. Results are not kept; the
 // arguments are redacted by the server and shown as text.
@@ -112,7 +112,13 @@ export function ActivityPage(): ReactNode {
       </PageToolbar>
       <ErrorNote message={error} />
       <section className="card">
-        {entries.length === 0 && error === null && <p>No tool calls yet.</p>}
+        {entries.length === 0 && error === null && !loading && (
+          <p>
+            {Object.keys(filters).some((key) => (filters[key as ActivityFilter] ?? "") !== "")
+              ? "No call matches these filters."
+              : "No tool calls yet. Every call your assistant makes is listed here, newest first, with its arguments and how it ended. To make the first one, connect an assistant from Home."}
+          </p>
+        )}
         {entries.length > 0 && (
           <table className="table activity">
             <thead>
@@ -131,7 +137,7 @@ export function ActivityPage(): ReactNode {
             <tbody>
               {entries.map((entry) => (
                 <tr key={entry.id}>
-                  <td className="nowrap" data-label="Time">{formatTime(entry.time)}</td>
+                  <td className="nowrap" data-label="Time"><Ago time={entry.time} /></td>
                   <td data-label="Tool">
                     <code>{entry.tool}</code>
                   </td>

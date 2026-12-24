@@ -847,7 +847,7 @@ def test_an_answer_with_more_than_was_asked_is_cut_to_the_keys_asked_for() -> No
     cut = dl._cut(answer, "main")
     assert len(cut) == 3
     for item in cut:
-        assert set(item) <= set(dl.TORRENT_KEYS)
+        assert set(item) <= {*dl.TORRENT_KEYS, "download"}
         for never in ("message", "tracker_status", "files", "peers", "comment", "save_path"):
             assert never not in item
     assert not any("0000000000000000000000000000000000000000" in repr(item) for item in cut)

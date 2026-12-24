@@ -19,7 +19,8 @@ import { InstancesPage } from "./pages/Instances";
 import { LoggingSettingsPage } from "./pages/Logging";
 import { LookupPage } from "./pages/Lookup";
 import { GeneralSettingsPage, UiSettingsPage } from "./pages/Settings";
-import { LogsPage, StatusPage } from "./pages/System";
+import { HomePage } from "./pages/Home";
+import { LogsPage } from "./pages/System";
 
 type Gate =
   | { kind: "loading" }
@@ -55,7 +56,7 @@ export function App(): ReactNode {
       }
     } catch {
       // A failure that is not a 401 (a 503, or no answer during a restart) keeps a logged-in page
-      // as it is: the status poll goes on, and the Status page shows the error (#17).
+      // as it is: the status poll goes on, and Home shows the error (#17).
       setGate((current) => (current.kind === "in" ? current : { kind: "unreachable" }));
     }
   }, []);
@@ -179,10 +180,10 @@ export function App(): ReactNode {
           ) : route === "/system/logs" ? (
             <LogsPage />
           ) : (
-            <StatusPage
+            <HomePage
               status={status}
-              error={statusError}
-              onRefresh={() => void refreshStatus()}
+              statusError={statusError}
+              onRefreshStatus={() => void refreshStatus()}
             />
           )}
         </Layout>

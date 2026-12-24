@@ -30,9 +30,118 @@ trusted proxy. Without that setting the header is ignored, because any client ca
 Refused logins are written to MCParr's log at most once a minute, with a count of the ones in
 between (#12).
 
+## Home
+
+**Home** is the first page and the one that opens after signing in. The address of the old Status
+page, `#/system/status`, opens it too: Home took in its health messages and its version, running
+since and data directory, so Status is gone from the sidebar.
+
+- **A row of figures** at the top: the apps that answer, the warnings and from which apps, the calls
+  of the last 24 hours and how many failed, and the tools that are on. A figure that needs attention
+  has a warning-colored edge and says why in words; the others stay plain. Each leads to its page.
+- **Needs attention** lists one row for each problem: MCParr's own health messages, an app that
+  can't be reached, refused its login or has an address not yet confirmed, and the warnings an app
+  gives of itself, three for each app and then one line for the rest, inside a list that scrolls so a noisy
+  app cannot push the others away. Each row has the severity, the app, a short name for the check, the sentence, and
+  a link to the page where it is fixed. The section is gone when there is nothing.
+  A tool that is switched on and cannot be used until an option of its instance is filled in
+  (#479) is listed last, labeled *Setup*, with the sentence `stack_health` gives (`incomplete`)
+  and a link that opens the instance. It is no error and no warning of the app: the Warnings figure
+  does not count it, the app stays *Working*, and when it is all there is, the page reads as fine
+  and the section is called *What is missing*.
+- **Nothing is called fine that is not known.** An app that has not answered this run is never
+  counted as answering: its row says *Checking*, with its old result beside it as old and how long
+  ago, and after the last try (20 asks, 1.5 seconds apart) *Didn't answer in time*, which counts
+  with the apps that do not answer, and the Warnings figure says *not known for* that many. The first two figures say *Checking* until every app has
+  answered and MCParr's own status has come.
+- **Apps** is a table grouped as the app picker groups them, by name inside a group, with each
+  app's version, how long it took to answer and its state: *Working*, *Can't be reached*, *Login
+  refused*, *Problem*, *Address not confirmed*, *Switched off*, *Reads files*, or *Checking* while
+  its answer is still on the way. A state is a word, an icon and a color, never a color alone.
+- **Connect an assistant** has the address of `/mcp` as this browser reaches it, with a copy button,
+  whether a token is set, and the button that makes one. Making a token opens a dialog that goes
+  all the way to a connected assistant:
+  1. The token is shown once, with a copy button and the sentence that it is not shown again.
+     Closing the dialog (Escape, the close button or Done) asks first if the token was neither
+     copied nor marked as saved, and so do Back, a link to another page, a reload and closing the
+     tab. If another session makes a newer token meanwhile, the dialog says that this one no longer
+     works (the page compares the first characters of the token's hash, `token_tag`). When a token
+     is set, the first step says that replacing it ends
+     the old one.
+  2. "Which client do you use?" offers Claude Code, Codex, Open WebUI, another client and Claude
+     Desktop on the same machine, and shows the setup for the choice with the address filled in
+     and the token in it, to copy in one go. ChatGPT and the connectors of Claude on the web or in
+     Claude Desktop get one sentence instead of a command: they connect from the provider's
+     servers, which cannot reach an address on a home network, so they do not work with MCParr on a
+     home network with a token.
+  3. "Recommended instructions" is a short text for the client's system or project prompt, folded.
+     MCParr sends the main points to a client by itself when it connects. The text is kept in one
+     place (`web/assistant.py`), and a test checks that every tool it names exists.
+  4. "Does it work?" says when a call has come in since the token was made, read from the same
+     activity as the Activity page, or how to try one.
+
+  The token lives only in the dialog: it is never in an address, in the browser's storage or in a
+  log. The same choice of client is on Home without a token, with `<token>` where it goes, because
+  the token can't be shown again. The commands for Claude Code, Claude Desktop and other clients
+  are those of the README. Codex's are from its own documentation, which has the server's address
+  in `config.toml` and the token in an environment variable
+  ([Codex MCP documentation](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)). Open WebUI's
+  are the steps of its documentation: Settings, Integrations, the + beside Connectors under Tools,
+  a connection of the type MCP (Streamable HTTP) with the Bearer auth and the token as its key
+  ([Open WebUI MCP documentation](https://docs.openwebui.com/features/tools/mcp)). The addresses
+  in the commands are quoted for a shell, and the one in Codex's file for TOML; Codex's setup is
+  two blocks, the `export` line and the config file.
+- **What was it asked lately** counts the calls and failed calls of the last 24 hours, names the
+  last clients seen and lists the latest failures with their reason.
+- **What may it see** says how many tools are on and which apps show more than their defaults.
+- **System** has the version, how long MCParr has run, the state of log export and the data
+  directory.
+
+On an install with no app, Home shows three first steps instead of the figures and the table: add
+an app, make a token, connect an assistant. The page is there at once, and the states fill in.
+
+**The states of the apps** come from one route, `GET /api/v1/states`, that Home and Instances both
+read. It sends the probes of `stack_health` (never the app's own connection test) through the same
+clients, confirmed addresses and login gate as a tool call, so an address that isn't confirmed gets
+no credential, and a login an app rejected is not sent again. The answer is kept for 60 seconds and
+shared: pages that ask meanwhile get it, askers who come while a run is under way wait for that run,
+and **Refresh** (`?refresh=1`) asks anew, unless a run began less than 5 seconds ago. Nothing is
+sent unless someone asks. A request waits at most 3 seconds, then answers with `checking` for the
+apps that haven't answered, and the page asks again; the run goes on without the request that began
+it. The answer holds `complete`, `checked_at`, one row for each instance (`state`, `version`, `ms`,
+`detail`, the app's name, icon and group) and `warnings`, a list that may be empty, of what the
+apps say about themselves (#450, #467), and `setup`, a list that may be empty, of the tools that
+cannot be used yet for want of an option (#479, from the configuration alone, no request). It is read by the function `stack_health` uses, beside each
+app's status request and in the same run, so an app that keeps such a list is asked twice per run
+and no more often than before (Test sends no more). Each entry has the instance, the check's name,
+`error` or `warning`, the text and the tool that shows the whole list. The text is masked as
+`stack_health` masks it, and shown as text, never as markup. An app lists at most five, then one
+entry for the rest. A list that can't be read, or that takes more than 3 seconds after the status
+answer, is one entry saying the app is not fully checked, and an app that is down lists none. A
+row's `detail` is masked as the application log is.
+
+`GET /api/v1/home` holds the rest of what Home shows. It is made from MCParr's own data and sends no
+request to an app.
+
+**Apps' names and icons.** Every page names an app as the app picker does (`Calibre-Web`, not
+`calibreweb`), from one list on the server (`KIND_LABELS`). The same list names a neutral icon for
+each app, from the Lucide set, saying what it does. No brand's logo is used; an app with no icon
+gets a plain box.
+
 ## Instances
 
 The Instances page edits `config.yaml` and the credential file for you.
+
+- **Cards** are sorted by name, without regard to case and with numbers in their natural order
+  (`radarr2` before `radarr10`). That is the page's order, not `config.yaml`'s. Each card has the
+  app's icon, its name, the app's proper name where that says more than the name does, its address
+  (or *Reads files* for an app that has none), its state in words and its version. The states are
+  those of Home, from the same kept answer, so opening the page sends no request of its own. From 12
+  instances on there is a search box.
+- **A name** has 1 to 32 characters: lowercase letters, digits and hyphens, starting and ending with
+  a letter or a digit. The form says so under the field. A name that doesn't fit is refused in those
+  words (not as a pattern), the field is marked, and the nearest allowed name (`Radarr 4K` gives
+  `radarr-4k`) is offered to take or leave. The words and the suggestion come from the server.
 
 - **Add instance** lists the apps MCParr reads, in groups (Arr apps, Downloads, Media, Books,
   System). Type to filter. An app is also found by the other names it covers (Overseerr and
@@ -313,8 +422,9 @@ numbers.
 
 ## Settings
 
-**General** edits the `server` section of `config.yaml`, makes the HTTP transport's bearer token,
-and changes the administrator's login. Only changing the username or the password asks for your
+**General** edits the `server` section of `config.yaml` and changes the administrator's login. The
+HTTP transport's bearer token is made on Home. A page with unsaved changes asks before it is left
+by a link, the back button or a reload. Only changing the username or the password asks for your
 password again. Every other change applies when you save it, except replacing a bearer token that
 is already set: that asks once more in place, with no password, since it disconnects every client.
 

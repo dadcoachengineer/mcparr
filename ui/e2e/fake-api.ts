@@ -22,6 +22,7 @@ export interface Call {
 export const KIND = {
   name: "fakearr",
   title: "fakearr",
+  icon: "box",
   group: "Other",
   group_rank: 5,
   also: [] as string[],
@@ -114,7 +115,11 @@ export class FakeInstances {
       return [200, { kinds: [this.kind, ...this.moreKinds] }, {}];
     }
     if (call.method === "GET" && call.path === "instances") {
-      return [200, { revision: this.revision, instances: this.instances }, {}];
+      return [
+        200,
+        { revision: this.revision, instances: this.instances.map((i) => ({ app: "fakearr", ...i })) },
+        {},
+      ];
     }
     if (call.body !== null && "password" in call.body) {
       return [400, { error: "the body must not carry a password" }, {}];
@@ -197,5 +202,5 @@ export async function logIn(page: Page): Promise<void> {
   await page.getByLabel("Username").fill("admin");
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "Log in" }).click();
-  await page.getByRole("heading", { name: "Status" }).waitFor();
+  await page.getByRole("heading", { name: "Home" }).waitFor();
 }

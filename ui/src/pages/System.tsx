@@ -1,74 +1,9 @@
 import { RefreshCw } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
-import { type LogLevel, type LogRecord, type SystemStatus, systemLogs } from "../api";
+import { type LogLevel, type LogRecord, systemLogs } from "../api";
+import { Ago } from "../components/Ago";
 import { ErrorNote, PageToolbar } from "../components/Layout";
-import { formatTime } from "../hooks";
-
-interface StatusProps {
-  status: SystemStatus | null;
-  error: string | null;
-  onRefresh: () => void;
-}
-
-export function StatusPage({ status, error, onRefresh }: StatusProps): ReactNode {
-  return (
-    <>
-      <PageToolbar title="Status">
-        <button type="button" onClick={onRefresh}>
-          <RefreshCw size={16} aria-hidden />
-          Refresh
-        </button>
-      </PageToolbar>
-      <ErrorNote message={error} />
-      <section className="card">
-        <h2>Health</h2>
-        {status !== null && status.health.length === 0 && (
-          <p className="ok">No issues with your configuration.</p>
-        )}
-        {status !== null && status.health.length > 0 && (
-          <table className="table">
-            <thead>
-              <tr>
-                <th scope="col">Severity</th>
-                <th scope="col">Message</th>
-              </tr>
-            </thead>
-            <tbody>
-              {status.health.map((message) => (
-                <tr key={message.key}>
-                  <td>
-                    <span className={`level level-${message.severity}`}>{message.severity}</span>
-                  </td>
-                  <td>{message.message}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
-      {status !== null && (
-        <section className="card">
-          <h2>About</h2>
-          <dl className="about">
-            <dt>Version</dt>
-            <dd>{status.version}</dd>
-            <dt>Python</dt>
-            <dd>{status.python}</dd>
-            <dt>Platform</dt>
-            <dd>{status.platform}</dd>
-            <dt>Data directory</dt>
-            <dd>
-              <code>{status.data_directory}</code>
-            </dd>
-            <dt>Started</dt>
-            <dd>{formatTime(status.started_at)}</dd>
-          </dl>
-        </section>
-      )}
-    </>
-  );
-}
 
 const LEVELS: readonly LogLevel[] = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"];
 
@@ -142,7 +77,7 @@ export function LogsPage(): ReactNode {
       </PageToolbar>
       <ErrorNote message={error} />
       <section className="card">
-        {records.length === 0 && error === null && <p>No log records at this level.</p>}
+        {records.length === 0 && error === null && <p>No log records at this level. MCParr writes its own log here as it runs; lower the level to see more of it.</p>}
         {records.length > 0 && (
           <table className="table logs">
             <thead>
@@ -157,7 +92,7 @@ export function LogsPage(): ReactNode {
             <tbody>
               {records.map((record) => (
                 <tr key={record.id}>
-                  <td className="nowrap">{formatTime(record.time)}</td>
+                  <td className="nowrap"><Ago time={record.time} /></td>
                   <td>
                     <span className={`level ${levelClass(record.level)}`}>
                       {record.level.toLowerCase()}
