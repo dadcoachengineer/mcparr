@@ -691,9 +691,9 @@ function AppDrawerView(props: DrawerProps): ReactNode {
       <div className="drawer-body" role="group" aria-labelledby={headingId}>
         {app.kind === SHARED_KIND && (
           <p className="hint measure">
-            These tools read several apps at once. What they show of an app is hidden if either the
-            defaults or that app&apos;s setting hide it, so they never show more than the defaults,
-            and never more than that app&apos;s own setting.
+            These tools read several apps at once and never show more than the defaults, whatever an
+            app shows in its own tools. The warnings of an app in stack_health are also hidden where
+            that app&apos;s setting hides them.
           </p>
         )}
         {matches !== null && shown.length < app.tools.length && (

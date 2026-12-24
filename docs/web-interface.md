@@ -115,9 +115,9 @@ you haven't saved says how many. Open, a drawer has two parts:
   **Masked** or **Shown**, with the default beside it.
 
 The tools that read several apps at once, `stack_find` and `stack_health`, belong to no app. They
-have their own drawer, **Across apps**. What they show of an app is hidden if either the defaults
-or that app's setting hide it, so they never show more than the defaults, and never more than that
-app's own setting.
+have their own drawer, **Across apps**. They never show more than the defaults, whatever an app
+shows in its own tools. The warnings of an app in `stack_health` are also hidden where that app's
+setting hides them.
 
 **New tools** (on or off) is what a tool does when you haven't set it yourself, and so what a tool
 added by a later release does. A tool you have set yourself keeps its setting when New tools

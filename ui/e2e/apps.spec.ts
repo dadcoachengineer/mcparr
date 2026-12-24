@@ -484,13 +484,13 @@ test.describe("the page with made-up apps", () => {
     await expect(row).toContainText("page=…");
   });
 
-  test("stack_find and stack_health have a place, with the sentence that they never show more than the defaults or the app", async ({
+  test("stack_find and stack_health have a place, with the sentence that they never show more than the defaults", async ({
     page,
   }) => {
     await fake(page, 23);
     const shared = await openDrawer(page, "Across apps");
     await expect(shared.getByText("never show more than the defaults")).toBeVisible();
-    await expect(shared.getByText("never more than that app's own setting")).toBeVisible();
+    await expect(shared.getByText("also hidden where that app's setting hides them")).toBeVisible();
     await expect(shared.getByRole("switch", { name: "Offer stack_find" })).toBeVisible();
     await expect(shared.getByRole("switch", { name: "Offer stack_health" })).toBeVisible();
     await expect(shared.getByRole("heading", { name: "What the assistant sees" })).toHaveCount(0);
