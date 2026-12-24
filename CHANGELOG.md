@@ -15,8 +15,8 @@ tools, and MCParr is still read-only.
 **Before you upgrade:**
 
 - Release 0.5.0 opens the data directory of 0.4.4 and adds to its database. The defaults hide what
-  0.4.4 hid, except the names of films and episodes in autobrr's errors and the codec and group in a
-  release's name. In your compose file, change the image's tag from `0.4` to `0.5`. If you run
+  0.4.4 hid, except the file names of films and episodes in autobrr's errors and the codec and group
+  in a release's name. In your compose file, change the image's tag from `0.4` to `0.5`. If you run
   MCParr more than once on one data directory (the server and a `--stdio` client), upgrade all of
   them together, and reconnect every client.
 - **Going back:** the database works in 0.4.4 too, but 0.4.4 refuses a `config.yaml` with a
@@ -90,11 +90,12 @@ through one shared filter.
 
 **Easier to read:**
 
-- **autobrr's errors show the name of a film or an episode**
+- **autobrr's errors show the file name of a film or an episode**
   ([#384](https://github.com/dadcoachengineer/mcparr/issues/384)), such as
-  `Some.Movie.2023.1080p.WEB-DL.mkv`, and still hide the host and the key around it. Music, books
-  and games, and names with unusual labels, stay hidden. An IRC network with a thousand values and
-  an error of 1 MB took MCParr 12 seconds to read, and now takes less than one
+  `Some.Movie.2023.1080p.WEB-DL.mkv`, and still hide the host around it. Music, books and games, and
+  names with unusual labels, stay hidden, and a release's name without a file extension is still cut
+  ([#443](https://github.com/dadcoachengineer/mcparr/issues/443)). An IRC network with a thousand
+  values and an error of 1 MB took MCParr 12 seconds to read, and now takes less than one
   ([#336](https://github.com/dadcoachengineer/mcparr/issues/336)).
 - **A release's codec and group stay**
   ([#383](https://github.com/dadcoachengineer/mcparr/issues/383)): `WEB.H265-LongExampleGr0up` read
@@ -114,13 +115,18 @@ through one shared filter.
   within a few seconds.
 - `tdarr_failed` and `tdarr_job` say why a plugin failed a file, where they gave an empty heading
   before ([#439](https://github.com/dadcoachengineer/mcparr/issues/439)).
+- A `config.yaml` that an editor was still writing while MCParr read it could stay half read, with
+  instances missing, until the next change or a restart. MCParr now reads it again
+  ([#445](https://github.com/dadcoachengineer/mcparr/issues/445)).
 - On a phone, the buttons of an instance's dialog no longer run past its edge
   ([#385](https://github.com/dadcoachengineer/mcparr/issues/385)).
 - The Status page says what a password of fewer than 5 characters really hides.
 
-Known problems that this release doesn't fix: an image tag with a four-part version is hidden as an
-address ([#410](https://github.com/dadcoachengineer/mcparr/issues/410)), downloads that Sonarr or
-Radarr doesn't recognize are missing from their queue
+Known problems that this release doesn't fix: a passkey in the path of a tracker's download link
+shows if it is short, or has only small letters and digits and isn't hex, as in 0.4.4
+([#444](https://github.com/dadcoachengineer/mcparr/issues/444)), an image tag with a four-part
+version is hidden as an address ([#410](https://github.com/dadcoachengineer/mcparr/issues/410)),
+downloads that Sonarr or Radarr doesn't recognize are missing from their queue
 ([#411](https://github.com/dadcoachengineer/mcparr/issues/411)), and Activity doesn't say why a call
 failed ([#421](https://github.com/dadcoachengineer/mcparr/issues/421)).
 
