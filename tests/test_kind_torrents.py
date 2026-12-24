@@ -194,3 +194,23 @@ def test_a_magnet_link_gives_each_tracker_and_reads_no_other_parameter() -> None
 )
 def test_only_the_host_of_a_tracker_url_is_shown(value: object, host: str | None) -> None:
     assert tq.host_of(value) == host
+
+
+@pytest.mark.parametrize(
+    ("seconds", "shown"),
+    [
+        (1765000000, "2025-12-06T05:46:40Z"),
+        (0, None),
+        (-1, None),
+        (946684799, None),
+        (4102444801, None),
+        (1765000000.5, None),
+        (True, None),
+        ("1765000000", None),
+        (None, None),
+    ],
+)
+def test_a_unix_time_is_iso_in_utc_and_never_or_unreal_is_null(
+    seconds: object, shown: str | None
+) -> None:
+    assert tq.unix_time(seconds) == shown
