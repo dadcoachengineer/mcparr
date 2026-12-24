@@ -65,7 +65,6 @@ from mcparr.kinds.servarr import (
     Status,
     Storage,
     Unmatched,
-    declare_indexers,
     file_name,
     filtered_window,
     headers,
@@ -74,6 +73,7 @@ from mcparr.kinds.servarr import (
     narrow_queue,
     probe,
     quality,
+    queue_rows,
     read_status,
     read_storage,
     read_warnings,
@@ -88,7 +88,6 @@ from mcparr.kinds.servarr import (
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceError
 from mcparr.outbound.rules import RequestList, RequestRule
-from mcparr.safety.shown import declare
 from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_STRING_LENGTH,
@@ -339,7 +338,7 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
         # 3.0.10.1567, read at the tags). An older one ignores the parameter, so the rows are
         # checked below as well.
         query["seriesIds"] = arguments.series_id
-    items, total = records(await read(context, instance, "queue", query=query), KIND, instance)
+    items, total = await queue_rows(context, instance, KIND, query)
     keep = _wanted(arguments)
     items, total, partial = narrow_queue(
         items,
@@ -347,7 +346,6 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
         keep,
         app_filters=arguments.episode_id is None and arguments.season is None,
     )
-    declare(ValueKind.TRACKER_NAME, (item.get("indexer") for item in items))
     projected = [
         QueueItem(
             release=text(
@@ -483,7 +481,6 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         cannot_filter="Sonarr 4.0 and later can filter its history by series; this one answered "
         "for other seriess too",
     )
-    declare_indexers(items)
     projected = [
         HistoryItem(
             date=when(item.get("date")),
@@ -870,10 +867,10 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
                     found.append(entry)
 
         await read_each(context, instance, "library", take)
-    projected = [_series(s) for s in found]
     page: SeasonEpisodes | None = None
     note: str | None = None
     if arguments.episodes:
+        # Before any text is made: the queue it reads declares the indexer names of its rows.
         if matched == 1 and len(found) == 1:
             page = await _season_page(context, instance, found[0], arguments)
         elif matched > 1:
@@ -881,6 +878,7 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
                 f"{matched} series match: give the id of one of them, with episodes, to list "
                 "its episodes"
             )
+    projected = [_series(s) for s in found]
     return Items(
         instance=instance,
         total=matched,
@@ -955,10 +953,13 @@ def _season_episode(record: Mapping[str, Any]) -> SeasonEpisode:
 
 def _trouble(row: Mapping[str, Any]) -> int:
     """How much a queue row needs a look: an error first, then a warning, then the rest."""
-    status = row.get("trackedDownloadStatus")
-    if status == "error" or row.get("errorMessage"):
+    tracked = row.get("trackedDownloadStatus")
+    broken = row.get("status") == "failed" or row.get("trackedDownloadState") == (
+        "downloadClientUnavailable"
+    )
+    if tracked == "error" or broken or row.get("errorMessage"):
         return 0
-    return 1 if status == "warning" else 2
+    return 1 if tracked == "warning" else 2
 
 
 QUEUE_UNREAD: Final = "the queue could not be read, so the queue fields of these episodes are empty"
@@ -967,21 +968,29 @@ QUEUE_PARTIAL: Final = (
 )
 
 
-async def _queued(
-    context: ToolContext, instance: str, series_id: int, shown: list[SeasonEpisode]
-) -> tuple[list[SeasonEpisode], str | None]:
-    """The shown episodes that have no file, with the state and download code of their queued
-    download: one more read, of this series' queue only, and none when every episode has a file.
-    It saves a person two calls (the whole queue, then the client's list). If the read fails the
-    episodes are returned as they are, with a note: the list never depended on it."""
-    wanted = {e.id for e in shown if e.has_file is False and e.id is not None}
-    if not wanted:
-        return shown, None
+async def _read_queue(
+    context: ToolContext, instance: str, series_id: int, window: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]] | None, int, str | None]:
+    """The queue rows of this series, read before any text of the answer is made so that the
+    indexer names in them are declared first: one more read, and none when every episode of the
+    page has a file. If the read fails the answer goes on without it, with a note: the list never
+    depended on it."""
+    if not any(flag(r.get("hasFile")) is False and whole(r.get("id")) is not None for r in window):
+        return None, 0, None
     query: dict[str, str | int] = {"pageSize": QUEUE_ROWS, "seriesIds": series_id}
     try:
-        rows, total = records(await read(context, instance, "queue", query=query), KIND, instance)
+        rows, total = await queue_rows(context, instance, KIND, query)
     except (ServiceError, ToolError):
-        return shown, QUEUE_UNREAD
+        return None, 0, QUEUE_UNREAD
+    return rows, total, None
+
+
+def _queued(
+    series_id: int, shown: list[SeasonEpisode], rows: list[dict[str, Any]], total: int
+) -> tuple[list[SeasonEpisode], str | None]:
+    """The shown episodes that have no file, with the state and download code of their queued
+    download. It saves a person two calls (the whole queue, then the client's list)."""
+    wanted = {e.id for e in shown if e.has_file is False and e.id is not None}
     queued: dict[int, list[Mapping[str, Any]]] = {}
     for row in rows:
         episode = whole(row.get("episodeId"))
@@ -1045,6 +1054,7 @@ async def _season_page(
         )
     )
     window = kept[arguments.offset : arguments.offset + arguments.limit]
+    queue_read, queue_total, queue_unread = await _read_queue(context, instance, series_id, window)
     shown: list[SeasonEpisode] = []
     budget = EPISODE_BUDGET
     for record in window:
@@ -1054,7 +1064,11 @@ async def _season_page(
             break
         budget -= cost
         shown.append(row)
-    shown, queue_note = await _queued(context, instance, series_id, shown)
+    shown, queue_note = (
+        _queued(series_id, shown, queue_read, queue_total)
+        if queue_read is not None
+        else (shown, queue_unread)
+    )
     end = arguments.offset + len(shown)
     return SeasonEpisodes(
         season=season,

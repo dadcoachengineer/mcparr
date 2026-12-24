@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import itertools
 import re
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from datetime import datetime
 from typing import Annotated, Any, Final, Literal
 
@@ -190,18 +190,51 @@ _REASON_KEYS: Final = {"downloadfailed": "message", "downloadignored": "message"
 _DELETED_SUFFIX: Final = "filedeleted"
 
 
-def declare_indexers(rows: list[dict[str, Any]]) -> None:
-    """The indexer names a history row's ``data`` holds, which are never returned as they are:
-    declared as tracker names, they are hidden wherever a text (a ``reason``) says them, when the
-    owner hides tracker names."""
+# A bare name is declared as well as one that ends in a group in parentheses ("X (Prowlarr)", the
+# name Prowlarr gives an indexer it syncs), and only if what is left is this long: a shorter one
+# would hide an ordinary word. A name of fewer characters than WHOLE_WORD_BELOW is hidden only as a
+# whole word anyway.
+MIN_BARE_NAME: Final = 3
+_TRAILING_GROUP: Final = re.compile(r"(.+?)\s*\([^()]*\)\s*")
+
+
+def tracker_names(values: Iterable[object]) -> list[str]:
+    """The names to declare for these indexer names: each as it is, and without a trailing group
+    in parentheses where that leaves a name of at least MIN_BARE_NAME characters."""
+    out: list[str] = []
+    for value in values:
+        if not isinstance(value, str):
+            continue
+        out.append(value)
+        found = _TRAILING_GROUP.fullmatch(value)
+        if found is not None and len(bare := found.group(1).strip()) >= MIN_BARE_NAME:
+            out.append(bare)
+    return out
+
+
+def declare_indexers(rows: Iterable[Mapping[str, Any]]) -> None:
+    """The indexer names of queue and history rows (a queue row's ``indexer``, a history row's
+    ``data.indexer``), declared as tracker names so that any text of the answer that says one hides
+    it when the owner hides tracker names. Every read of rows goes through :func:`queue_rows` or
+    :func:`history_window`, which call this, so a tool cannot forget it."""
     names: list[object] = []
     for row in rows:
+        names.append(row.get("indexer"))
         data = row.get("data")
         if isinstance(data, dict):
             names.extend(
                 v for k, v in data.items() if isinstance(k, str) and k.casefold() == "indexer"
             )
-    declare(ValueKind.TRACKER_NAME, names)
+    declare(ValueKind.TRACKER_NAME, tracker_names(names))
+
+
+async def queue_rows(
+    context: ToolContext, instance: str, kind: str, query: Mapping[str, str | int]
+) -> tuple[list[dict[str, Any]], int]:
+    """The rows of an app's queue and the app's count, with their indexers declared."""
+    rows, total = records(await read(context, instance, "queue", query=query), kind, instance)
+    declare_indexers(rows)
+    return rows, total
 
 
 def reason(kind: str, record: Mapping[str, Any]) -> str | None:
@@ -496,6 +529,7 @@ async def history_window(
     parameter that filters by it answers for every title, and then ``cannot_filter`` is the
     error's message."""
     rows, total = await read_window(fetch, offset, limit)
+    declare_indexers(rows)
     if holds is not None and not all(holds(row) for row in rows):
         raise UnexpectedAnswer(cannot_filter)
     if since is None:

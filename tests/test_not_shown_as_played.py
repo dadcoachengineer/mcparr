@@ -70,7 +70,10 @@ def test_maintainerr_says_what_its_lists_do_not_prove(name: str) -> None:
     assert SCHEDULED_NOT_UNWATCHED in spec.description
 
 
-@pytest.mark.parametrize(("kind", "name"), [("radarr", "radarr_item"), ("sonarr", "sonarr_item")])
+@pytest.mark.parametrize(
+    ("kind", "name"),
+    [("radarr", "radarr_item"), ("sonarr", "sonarr_item"), ("lidarr", "lidarr_item")],
+)
 def test_the_arr_item_tools_say_they_know_nothing_about_plays(kind: str, name: str) -> None:
     [spec] = [t for t in KINDS[kind].tools if t.name == name]
     assert NO_PLAY_DATA in spec.description

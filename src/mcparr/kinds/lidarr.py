@@ -55,13 +55,13 @@ from mcparr.kinds.common import (
 )
 from mcparr.kinds.servarr import (
     PARTIAL_NOTE,
+    PLAYS_ELSEWHERE,
     REASON_DESCRIPTION,
     OffsetInput,
     SinceInput,
     Status,
     Storage,
     Unmatched,
-    declare_indexers,
     filtered_window,
     headers,
     history_window,
@@ -69,6 +69,7 @@ from mcparr.kinds.servarr import (
     narrow_queue,
     probe,
     quality,
+    queue_rows,
     read_status,
     read_storage,
     read_warnings,
@@ -82,7 +83,6 @@ from mcparr.kinds.servarr import (
 )
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.rules import RequestList, RequestRule
-from mcparr.safety.shown import declare
 from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_STRING_LENGTH,
@@ -305,11 +305,9 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
         # 2.0.7.3711, read at the tags). An older one ignores the parameter, so the rows are
         # checked below as well.
         query["artistIds"] = arguments.artist_id
-    data = await read(context, instance, "queue", query=query)
-    items, total = records(data, KIND, instance)
+    items, total = await queue_rows(context, instance, KIND, query)
     keep = _wanted(arguments)
     items, total, partial = narrow_queue(items, total, keep, app_filters=arguments.album_id is None)
-    declare(ValueKind.TRACKER_NAME, (item.get("indexer") for item in items))
     projected = [
         QueueItem(
             release=text(
@@ -480,7 +478,6 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         cannot_filter="Lidarr did not filter its history by artist: it answered for other "
         "artists too",
     )
-    declare_indexers(rows)
     projected = [_history_item(row) for row in rows[: arguments.limit]]
     return History(
         instance=instance,
@@ -962,7 +959,7 @@ TOOLS: Final = (
             "One artist by Lidarr's id, or artists whose name holds the given text, matched in "
             "Lidarr's own library (never a metadata search). With the id, albums true also "
             "lists the artist's albums. A name search reads the whole library, so on a very "
-            "large one (over 128 MiB of JSON) use the id instead."
+            "large one (over 128 MiB of JSON) use the id instead. " + PLAYS_ELSEWHERE
         ),
         service=KIND,
         input_model=ItemInput,

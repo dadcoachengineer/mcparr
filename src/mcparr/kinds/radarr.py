@@ -54,7 +54,6 @@ from mcparr.kinds.servarr import (
     Status,
     Storage,
     Unmatched,
-    declare_indexers,
     file_name,
     filtered_window,
     headers,
@@ -63,6 +62,7 @@ from mcparr.kinds.servarr import (
     narrow_queue,
     probe,
     quality,
+    queue_rows,
     read_status,
     read_storage,
     read_warnings,
@@ -76,7 +76,6 @@ from mcparr.kinds.servarr import (
 )
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.rules import RequestList, RequestRule
-from mcparr.safety.shown import declare
 from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_STRING_LENGTH,
@@ -261,10 +260,9 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
         # 5.1.0.8172, read at the tags). An older one ignores the parameter, so the rows are
         # checked below as well.
         query["movieIds"] = arguments.movie_id
-    items, total = records(await read(context, instance, "queue", query=query), KIND, instance)
+    items, total = await queue_rows(context, instance, KIND, query)
     keep = _wanted(arguments)
     items, total, partial = narrow_queue(items, total, keep, app_filters=True)
-    declare(ValueKind.TRACKER_NAME, (item.get("indexer") for item in items))
     projected = [
         QueueItem(
             release=text(
@@ -408,7 +406,6 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         cannot_filter="Radarr 5.2 and later can filter its history by movie; this one answered "
         "for other movies too",
     )
-    declare_indexers(items)
     projected = [
         HistoryItem(
             date=when(item.get("date")),

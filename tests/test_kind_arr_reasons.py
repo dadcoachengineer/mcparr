@@ -609,3 +609,137 @@ async def test_a_filter_the_app_ignored_marks_radarr_s_list_as_cut() -> None:
     data = output.model_dump()
     assert (data["total"], data["returned"], data["truncated"]) == (1, 1, True)
     assert "note" in data
+
+
+# --- an indexer's name, in every text of every tool that reads queue or history rows -------------
+
+NAME = "Quirkytracker"
+SYNCED = f"{NAME} (Prowlarr)"
+TEXT_KEYS = frozenset(
+    {
+        "title",
+        "sourceTitle",
+        "errorMessage",
+        "downloadClient",
+        "message",
+        "messages",
+        "artistName",
+    }
+)
+
+
+def taint(value: Any, key: str = "") -> Any:
+    """``value`` with the name said in every free text of it (the keys that hold the app's text)."""
+    if isinstance(value, dict):
+        return {k: taint(v, k) for k, v in value.items()}
+    if isinstance(value, list):
+        return [taint(v, key) for v in value]
+    if isinstance(value, str) and key in TEXT_KEYS:
+        return f"{value} via {NAME} again"
+    return value
+
+
+def _sonarr_rows() -> list[dict[str, Any]]:
+    row = sonarr_row(7, 701, indexer=SYNCED)
+    row["series"] = {"title": "Series", "id": 7}
+    row["episode"] = {"title": "Ep", "seasonNumber": 1, "episodeNumber": 1}
+    row["statusMessages"] = [{"title": "One", "messages": ["Blocked"]}]
+    return [row]
+
+
+def _history_rows(**extra: Any) -> list[dict[str, Any]]:
+    return [
+        record(
+            "downloadFailed",
+            {"message": "Failed", "indexer": SYNCED},
+            series={"title": "Series"},
+            episode={"title": "Ep", "seasonNumber": 1, "episodeNumber": 1},
+            movie={"title": "Movie", "year": 2020},
+            artist={"artistName": "Artist"},
+            album={"id": 10, "title": "Album"},
+            track={"title": "Track"},
+            **extra,
+        )
+    ]
+
+
+def _cases() -> list[tuple[Any, str, dict[str, Any], dict[str, Any]]]:
+    queue_row = {"status": "downloading", "downloadId": ID, "indexer": SYNCED}
+    movie_row = {**radarr_row(3), "movie": {"title": "Movie", "year": 2020}, **queue_row}
+    album_row = {**lidarr_row(1, 10), **queue_row}
+    sonarr_item_answers = {
+        "/api/v3/series/7": SERIES,
+        "/api/v3/episode": [episode(1, False)],
+        "/api/v3/queue": queue([{**_sonarr_rows()[0], "episodeId": 701}]),
+    }
+    return [
+        (SONARR, "sonarr_queue", {"/api/v3/queue": queue(_sonarr_rows())}, {}),
+        (SONARR, "sonarr_history", {"/api/v3/history": history(_history_rows())}, {}),
+        (SONARR, "sonarr_item", sonarr_item_answers, {"id": 7, "episodes": True}),
+        (RADARR, "radarr_queue", {"/api/v3/queue": queue([movie_row])}, {}),
+        (RADARR, "radarr_history", {"/api/v3/history": history(_history_rows())}, {}),
+        (LIDARR, "lidarr_queue", {"/api/v1/queue": queue([album_row])}, {}),
+        (LIDARR, "lidarr_history", {"/api/v1/history": history(_history_rows())}, {}),
+    ]
+
+
+def test_every_tool_that_reads_queue_or_history_rows_is_in_the_indexer_test() -> None:
+    from mcparr.kinds import KINDS
+
+    reading = {
+        t.name
+        for kind in ("sonarr", "radarr", "lidarr")
+        for t in KINDS[kind].tools
+        if {"queue", "history"} & set(t.requests)
+    }
+    assert reading == {name for _, name, _, _ in _cases()}
+
+
+@pytest.mark.parametrize("index", range(7))
+async def test_a_hidden_indexer_name_is_hidden_in_every_text_of_the_answer(index: int) -> None:
+    from mcparr.masking_policy import MaskPolicy
+    from mcparr.masking_policy import ValueKind as V
+    from mcparr.safety import shown
+
+    kind, name, answers, arguments = _cases()[index]
+    app = name.split("_")[0]
+    answers = {path: taint(body) for path, body in answers.items()}
+    offered = frozenset({V.ADDRESS, V.EMAIL, V.USER_NAME, V.FILE_PATH, V.TRACKER_NAME})
+    with shown.calling(MaskPolicy({app: offered}, {app: offered}), app):
+        visible, _ = await call(kind, name, answers, arguments)
+    # The name reaches the answer, so the next half proves something.
+    assert NAME in dumped(visible)
+    with shown.calling(MaskPolicy({app: offered - {V.TRACKER_NAME}}, {app: offered}), app):
+        hidden, _ = await call(kind, name, answers, arguments)
+    assert NAME not in dumped(hidden)
+    assert NAME not in hidden.text()
+
+
+def test_a_name_with_a_trailing_group_is_declared_bare_as_well() -> None:
+    from mcparr.kinds.servarr import tracker_names
+
+    assert tracker_names(["Example Tracker (Prowlarr)", "Plain"]) == [
+        "Example Tracker (Prowlarr)",
+        "Example Tracker",
+        "Plain",
+    ]
+    # By the rule, not a list: any one trailing group.
+    assert tracker_names(["Foo Bar (x) "]) == ["Foo Bar (x) ", "Foo Bar"]
+    # Too little is left of it, or nothing, or it is not a name: only the name as it is.
+    assert tracker_names(["X (Prowlarr)", "ab (y)", "(Prowlarr)", None, 5, ""]) == [
+        "X (Prowlarr)",
+        "ab (y)",
+        "(Prowlarr)",
+        "",
+    ]
+    # A group in the middle, or two nested, are not trailing groups.
+    assert tracker_names(["A (b) c", "Name (a (b))"]) == ["A (b) c", "Name (a (b))"]
+
+
+def test_the_worst_queue_row_counts_a_failed_status_and_an_unavailable_client() -> None:
+    from mcparr.kinds.sonarr import _trouble
+
+    assert _trouble({"status": "failed"}) == 0
+    assert _trouble({"trackedDownloadState": "downloadClientUnavailable"}) == 0
+    assert _trouble({"trackedDownloadStatus": "warning"}) == 1
+    assert _trouble({"status": "downloading", "trackedDownloadState": "downloading"}) == 2

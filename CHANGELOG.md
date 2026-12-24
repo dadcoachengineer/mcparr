@@ -21,7 +21,10 @@ heading to the next, as the notes of that version's GitHub Release.
   such a list never holds, or that it could not read it. If the queue of an episode list can't be
   read, the episodes are given with a note, and several downloads of one episode give their
   number and the one with a problem. An indexer's name in a `reason` is hidden with the other
-  tracker names. `sonarr_item` and `radarr_item` say they have no play data.
+  tracker names, also one a text says without the " (Prowlarr)" that Prowlarr adds, and every
+  read of queue or history rows declares them in one place. `sonarr_item`, `radarr_item` and
+  `lidarr_item` say they have no play data. A health text that names an indexer shows it as the
+  app wrote it.
   Old answers are as they were, plus these fields.
 - **A friendly name for an instance (#468):** an optional `friendly_name` on an instance (letters of
   any language, spaces and common signs, up to 60 characters, one line), the first field in the
