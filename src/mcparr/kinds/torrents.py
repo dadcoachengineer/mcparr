@@ -48,6 +48,7 @@ from urllib.parse import unquote, urlsplit
 from pydantic import Field
 
 from mcparr import download_code
+from mcparr.kinds import standing as words
 from mcparr.kinds.common import check_cancelled, number, redacted, text, whole
 from mcparr.masking_policy import ValueKind
 from mcparr.safety import masker
@@ -72,6 +73,7 @@ class Torrent(ToolItem):
     download: str | None = Field(default=None, description=download_code.DESCRIPTION)
     category: str | None
     state: str | None
+    standing: words.Standing | None = Field(default=None, description=words.STANDING_DESCRIPTION)
     progress: float | None
     ratio: float | None
     size: int | None
