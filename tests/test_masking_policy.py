@@ -409,22 +409,23 @@ def test_the_kinds_only_some_services_have() -> None:
     assert having[V.DISPLAY_NAME] == {"plex", "jellyfin", "emby", "tautulli", "tracearr", "seerr"}
     assert having[V.FILE_PATH] == {
         "sonarr", "radarr", "prowlarr", "bazarr", "tdarr", "calibreweb", "docker", "kometa",
-        "recyclarr", "openaudible",
+        "recyclarr", "openaudible", "transmission",
     }  # fmt: skip
     assert having[V.TRACKER_NAME] == {
-        "sonarr", "radarr", "prowlarr", "qbittorrent", "autobrr",
+        "sonarr", "radarr", "prowlarr", "qbittorrent", "deluge", "autobrr", "transmission",
     }  # fmt: skip
 
 
 DOC_NAMES = {
     "Sonarr": "sonarr", "Radarr": "radarr", "Prowlarr": "prowlarr", "Bazarr": "bazarr",
     "Plex": "plex", "Jellyfin": "jellyfin", "Emby": "emby", "Tautulli": "tautulli",
-    "Seerr": "seerr", "qBittorrent": "qbittorrent",
+    "Seerr": "seerr", "qBittorrent": "qbittorrent", "Deluge": "deluge",
     "autobrr": "autobrr", "Tdarr": "tdarr", "Calibre-Web": "calibreweb", "Docker": "docker",
     "Kometa": "kometa", "Recyclarr": "recyclarr", "OpenAudible": "openaudible",
     "qBit Manage": "qbitmanage", "Maintainerr": "maintainerr", "Uptime Kuma": "kuma",
     "ReadMeABook": "readmeabook", "FlareSolverr": "flaresolverr", "MouseHole": "mousehole",
     "Shelfmark": "shelfmark", "Nginx Proxy Manager": "npm", "Threadfin": "threadfin",
+    "Transmission": "transmission",
     "Tracearr": "tracearr",
 }  # fmt: skip
 
