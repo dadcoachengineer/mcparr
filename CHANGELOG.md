@@ -20,6 +20,9 @@ heading to the next, as the notes of that version's GitHub Release.
   `download` as an argument. A client's list narrowed by `download` is read whole as a stream, so
   qBittorrent's `total` is the number of torrents that have the code. Answers have the new fields
   and no other change.
+  NZBGet's queue and history have it too, from the job's `drone` parameter (the only parameter
+  read), and take it as an argument; a job with no `drone` (none added by an arr) has `null`, since
+  NZBGet's own job number is a small number the same in every NZBGet.
 - **NZBGet, read-only:** `nzbget_queue`, `nzbget_history`, `nzbget_transfer`, `nzbget_messages` and
   `nzbget_categories`, through its JSON-RPC API with HTTP Basic authentication. Every request is one
   `POST /jsonrpc` whose whole body is pinned, so none can reach `config`, which gives the news

@@ -28,15 +28,17 @@ is the only way to a code. A kind that lists downloads gives its own id to :func
   job, and not its ``NZBID``;
 - Lidarr's ``downloadId``, as the other arrs'.
 
-What an NZBGet kind needs, in three lines (its list answer has each group's ``Parameters``):
+NZBGet's kind reads ``drone`` (:func:`mcparr.kinds.nzbget._drone`), and only that one name of a
+job's ``Parameters``, which may also hold an archive's password. In a test installation the arrs'
+``downloadId`` was NZBGet's ``drone`` value for 35 of 35 jobs. Made of the ``NZBID`` (a small
+number such as ``412``) a code would never equal the one an arr shows, and would be the same in
+every NZBGet. So a job with no ``drone``, or one under 16 characters, has no code.
 
-1. Read the ``drone`` entry of the job's ``Parameters`` (``{"Name": "drone", "Value": ...}``).
-2. Give its value to :func:`code`, and :func:`hide` it in the name if the name holds it.
-3. With no ``drone`` (a job added by hand) show no code, never one made of the ``NZBID``.
-
-It is ``drone``: in a test installation the arrs' ``downloadId`` was NZBGet's ``drone`` value for
-35 of 35 jobs. Made of the ``NZBID`` (a small number such as ``412``) a code would never equal the
-one an arr shows for the same job, and the two would look like two downloads.
+A code names an id, not an app. The same torrent in two clients has the same code, which is right.
+Two installations of one app could in principle hold the same id (an NZBGet's ``drone`` is a GUID
+and a torrent's hash is 160 bits, so only a deliberate copy; SABnzbd's ``nzo_id`` is six random
+characters, so a chance match is possible but very unlikely). An answer that matters should be
+checked against the client's name, which the arrs' queue rows give as ``download_client``.
 
 The id itself is never returned, logged or recorded: a kind passes it to :func:`code` and keeps
 nothing of it.

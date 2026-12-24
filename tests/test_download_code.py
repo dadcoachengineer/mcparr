@@ -31,6 +31,7 @@ from mcparr.health import Health
 from mcparr.kinds import KINDS as ALL_KINDS
 from mcparr.kinds.deluge import DELUGE
 from mcparr.kinds.lidarr import LIDARR
+from mcparr.kinds.nzbget import NZBGET
 from mcparr.kinds.qbittorrent import QBITTORRENT
 from mcparr.kinds.radarr import RADARR
 from mcparr.kinds.sabnzbd import SABNZBD
@@ -587,17 +588,70 @@ def _sab_history(identifier: str) -> dict[str, Any]:
     return {"/api": FakeSab(history=[hist(1), hist(2, nzo_id=identifier)])}
 
 
+DRONE = "5f3c9a0e1b7d4c2f8a6e0d9b3c1a7f42"
+
+
+def _nzbget_answers(method: str, row: Any) -> Any:
+    def make(identifier: str) -> dict[str, Any]:
+        from test_kind_nzbget import RESULTS, nz, server
+
+        parameters = [
+            {"Name": "*Unpack:Password", "Value": "job-unpack-pw-77"},
+            {"Name": "drone", "Value": identifier},
+        ]
+        rows = [
+            row(1, "Other.Show", parameters=[{"Name": "drone", "Value": "0" * 32}]),
+            row(2, "Show", parameters=parameters),
+        ]
+        return {nz.PATH: server({**RESULTS, method: rows})}
+
+    return make
+
+
+def _queue_row(nzbid: int, name: str, parameters: list[dict[str, str]]) -> dict[str, Any]:
+    from test_kind_nzbget import group
+
+    return group(nzbid, name, "QUEUED", Parameters=parameters)
+
+
+def _history_row(nzbid: int, name: str, parameters: list[dict[str, str]]) -> dict[str, Any]:
+    from test_kind_nzbget import entry
+
+    return entry(nzbid, name, "SUCCESS/ALL", 1766400000, Parameters=parameters)
+
+
+ARR_IDS = (HASH, NZO, DRONE)  # what an arr can hold as `downloadId`
 # (kind, tool, answers for an id, ids it is given, narrowed by `download`)
 TABLE: list[tuple[Any, str, Any, tuple[str, ...], bool]] = [
-    (SONARR, "sonarr_queue", _arr_answers("/api/v3/queue", _sonarr_row), (HASH, NZO), False),
-    (SONARR, "sonarr_history", _arr_answers("/api/v3/history", _sonarr_row), (HASH, NZO), False),
-    (RADARR, "radarr_queue", _arr_answers("/api/v3/queue", _radarr_row), (HASH, NZO), False),
-    (RADARR, "radarr_history", _arr_answers("/api/v3/history", _radarr_row), (HASH, NZO), False),
-    (LIDARR, "lidarr_queue", _arr_answers("/api/v1/queue", _lidarr_row), (HASH, NZO), False),
-    (LIDARR, "lidarr_history", _arr_answers("/api/v1/history", _lidarr_row), (HASH, NZO), False),
+    (SONARR, "sonarr_queue", _arr_answers("/api/v3/queue", _sonarr_row), ARR_IDS, False),
+    (
+        SONARR,
+        "sonarr_history",
+        _arr_answers("/api/v3/history", _sonarr_row),
+        (HASH, NZO, DRONE),
+        False,
+    ),
+    (RADARR, "radarr_queue", _arr_answers("/api/v3/queue", _radarr_row), ARR_IDS, False),
+    (
+        RADARR,
+        "radarr_history",
+        _arr_answers("/api/v3/history", _radarr_row),
+        (HASH, NZO, DRONE),
+        False,
+    ),
+    (LIDARR, "lidarr_queue", _arr_answers("/api/v1/queue", _lidarr_row), ARR_IDS, False),
+    (
+        LIDARR,
+        "lidarr_history",
+        _arr_answers("/api/v1/history", _lidarr_row),
+        (HASH, NZO, DRONE),
+        False,
+    ),
     (QBITTORRENT, "qbittorrent_torrents", _qb_answers, (HASH,), True),
     (TRANSMISSION, "transmission_torrents", _tr_answers, (HASH,), True),
     (DELUGE, "deluge_torrents", _deluge_answers, (HASH,), True),
+    (NZBGET, "nzbget_queue", _nzbget_answers("listgroups", _queue_row), (DRONE,), True),
+    (NZBGET, "nzbget_history", _nzbget_answers("history", _history_row), (DRONE,), True),
     (SABNZBD, "sabnzbd_queue", _sab_queue, (NZO,), True),
     (SABNZBD, "sabnzbd_history", _sab_history, (NZO,), True),
 ]
@@ -606,6 +660,12 @@ CASES = [
     for kind, tool, answers, ids, narrowed in TABLE
     for identifier in ids
 ]
+
+
+def _credentials(kind: Any) -> dict[str, str] | None:
+    from test_kind_nzbget import CREDENTIALS
+
+    return CREDENTIALS if kind is NZBGET else None
 
 
 def _rows(out: Any) -> list[dict[str, Any]]:
@@ -618,7 +678,7 @@ def _rows(out: Any) -> list[dict[str, Any]]:
 async def test_every_kind_gives_the_same_code_for_the_same_id(
     kind: Any, tool: str, answers: Any, identifier: str, narrowed: bool
 ) -> None:
-    out, _ = await call(kind, tool, answers(identifier))
+    out, _ = await call(kind, tool, answers(identifier), credentials=_credentials(kind))
     wanted = download_code.code(identifier)
     assert wanted in {row["download"] for row in _rows(out)}
     blob = json.dumps(out.model_dump()) + out.text()
@@ -626,7 +686,9 @@ async def test_every_kind_gives_the_same_code_for_the_same_id(
     if identifier == HASH:
         assert identifier.lower() not in blob.lower()
     if narrowed:
-        found, _ = await call(kind, tool, answers(identifier), {"download": wanted})
+        found, _ = await call(
+            kind, tool, answers(identifier), {"download": wanted}, credentials=_credentials(kind)
+        )
         [only] = _rows(found)
         assert only["download"] == wanted
         assert found.model_dump()["total"] == 1
@@ -669,3 +731,77 @@ def test_no_kind_that_lists_downloads_is_missing_from_the_table() -> None:
         if "items" in spec.output_model.model_fields and "download" in _item_fields(spec)
     }
     assert named == covered, f"add to DOWNLOAD_LISTS and TABLE: {sorted(named - covered)}"
+
+
+# --- NZBGet: only `drone`, and no code from the job's own number ----------------------------------
+
+
+async def _nzbget(method: str, rows: list[dict[str, Any]], tool: str, **arguments: Any) -> Any:
+    from test_kind_nzbget import CREDENTIALS, RESULTS, nz, server
+
+    out, _ = await call(
+        NZBGET,
+        tool,
+        {nz.PATH: server({**RESULTS, method: rows})},
+        arguments,
+        credentials=CREDENTIALS,
+    )
+    return out
+
+
+async def test_a_job_with_no_drone_has_no_code_not_one_made_of_its_number() -> None:
+    from test_kind_nzbget import group
+
+    rows = [
+        group(412, "By.Hand"),
+        group(413, "Short", Parameters=[{"Name": "drone", "Value": "412"}]),
+        group(414, "Other.Name", Parameters=[{"Name": "Drone", "Value": DRONE}]),
+        group(415, "Not.A.Text", Parameters=[{"Name": "drone", "Value": 99999999999999999}]),
+        group(416, "Arr", Parameters=[{"Name": "drone", "Value": DRONE}]),
+    ]
+    out = await _nzbget("listgroups", rows, "nzbget_queue")
+    codes = {i["id"]: i["download"] for i in _rows(out)}
+    assert codes == {
+        412: None,
+        413: None,
+        414: None,
+        415: None,
+        416: download_code.code(DRONE),
+    }
+    # A code of the job's number would be the same in every NZBGet: none is made of it.
+    assert download_code.code("412") not in codes.values()
+
+
+async def test_only_the_drone_parameter_is_read_and_nothing_else_of_parameters_is_shown() -> None:
+    from test_kind_nzbget import JOB_PASSWORD, group
+
+    parameters = [
+        {"Name": "*Unpack:Password", "Value": JOB_PASSWORD},
+        {"Name": "Indexer:Username", "Value": "indexer-login-x"},
+        {"Name": "drone", "Value": DRONE},
+        {"Name": "category-note", "Value": "a" * 40},
+    ]
+    seen: list[Any] = []
+    real = download_code.code
+
+    def spy(identifier: object) -> str | None:
+        seen.append(identifier)
+        return real(identifier)
+
+    try:
+        download_code.code = spy  # type: ignore[assignment]
+        out = await _nzbget("listgroups", [group(5, "Show", Parameters=parameters)], "nzbget_queue")
+    finally:
+        download_code.code = real  # type: ignore[assignment]
+    assert seen == [DRONE]
+    blob = json.dumps(out.model_dump()) + out.text()
+    for secret in (JOB_PASSWORD, "indexer-login-x", DRONE, "a" * 40):
+        assert secret not in blob
+    # And it is the drone that finds a job, not another parameter's value.
+    found = await _nzbget(
+        "listgroups",
+        [group(5, "Show", Parameters=parameters)],
+        "nzbget_queue",
+        download=download_code.code("a" * 40),
+    )
+    assert _rows(found) == []
