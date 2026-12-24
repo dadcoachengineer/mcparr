@@ -21,6 +21,16 @@ heading to the next, as the notes of that version's GitHub Release.
   instance it does not show (`not_shown_well`, `not_shown_with_problem`), and takes `instance` and
   `kind` to read one. The lines of a log, report or feed in one answer share 24 KiB, not 160 KiB
   or more. Nothing changes for an answer that fits.
+- **Docker: choose the containers for logs with checkboxes (#503):** on the Instances page the
+  option "Containers whose logs may be read" lists the containers by name, each with a checkbox,
+  read from Docker with the request `docker_containers` already sends (no new permission on the
+  socket proxy). A line says all containers on the host are listed, not only media services. They
+  are in three groups with their counts: Checked, Media services (containers that run an app MCParr
+  knows, found by image, Compose service and name, whole names only) and Other containers, folded
+  when there are more than ten and open when a search finds some. A stopped container is marked.
+  Nothing is checked in advance and there is no "select all". A checked container Docker no longer
+  lists stays, marked *not found*, until it is unchecked. Where the names can't be read, a name can
+  be typed. With Show advanced the JSON field stays. `config.yaml` is the same.
 - **An answer that can't be read is no longer shown as an empty list
   ([#540](https://github.com/dadcoachengineer/mcparr/issues/540)):** when an app answered with JSON
   in another form (a list of rows that aren't objects, or an object where a list belongs), 23 tools
