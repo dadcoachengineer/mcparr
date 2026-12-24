@@ -78,11 +78,11 @@ async def test_a_new_value_is_measured_with_the_number_it_will_get(tmp_path: Pat
     for name in ("a", "b"):
         (tmp_path / name).mkdir()
     probe = ms.make(tmp_path / "a")
-    probe.markers._next["IP"] = 8
+    probe.markers._counters._values["IP"] = 8
     first = await ms.call(probe, ms.Case(texts=["192.0.2.1", "192.0.2.2"]))
     each = len(json.dumps(structured_of(first)["items"][1])) + 2  # [REDACTED-IP-10]
     service = ms.make(tmp_path / "b")
-    service.markers._next["IP"] = 8
+    service.markers._counters._values["IP"] = 8
     count = (MAX_RESULT_BYTES - 120) // each + 50
     result = await ms.call(service, ms.Case(texts=["192.0.2.1"] + ["192.0.2.2"] * count))
     out = structured_of(result)
@@ -99,7 +99,7 @@ async def test_a_number_that_is_wider_than_the_table_gave_when_measured_is_never
     of two digits where one was measured makes each marker longer by one. A result that would then
     be over the limit is returned as it is without numbers, which is never longer."""
     service = ms.make(tmp_path)
-    service.markers._next["IP"] = 3
+    service.markers._counters._values["IP"] = 3
     one = await ms.call(service, ms.Case(texts=["192.0.2.1"]))
     each = len(json.dumps(structured_of(one)["items"][0])) + 2
     fits = (MAX_RESULT_BYTES - 400) // each
@@ -108,12 +108,14 @@ async def test_a_number_that_is_wider_than_the_table_gave_when_measured_is_never
     def measured(self: markers.Finisher, value: Any) -> Any:
         done = tree(self, value)
         if self._dry and isinstance(value, dict):  # the whole result, not a part of it
-            self._call.table._next["IP"] = 49  # taken by another call, after the size was measured
+            self._call.table._counters._values["IP"] = (
+                49  # taken by another call, after the size was measured
+            )
         return done
 
     (tmp_path / "other").mkdir()
     other = ms.make(tmp_path / "other")
-    other.markers._next["IP"] = 3
+    other.markers._counters._values["IP"] = 3
     monkeypatch.setattr(markers.Finisher, "tree", measured)
     result = await ms.call(other, ms.Case(texts=["192.0.2.2"] * fits))
     assert not result.is_error
@@ -308,7 +310,9 @@ async def test_a_reload_that_cannot_clear_the_table_stops_numbers_says_so_and_tr
     assert NUMBERING_HEALTH_KEY not in [m.key for m in service._health.messages()]
     assert service.markers is not old
     back = snapshot(await ms.call(service, case))
-    assert "[REDACTED-IP-1]" in back  # a new table: the numbers begin again
+    # A new table goes on from the numbers given: the value is new to it, and 1 is not given again.
+    assert "[REDACTED-IP-2]" in back
+    assert "[REDACTED-IP-1]" not in back
 
 
 def test_the_map_keys_of_a_result_without_numbers_are_read_as_text_too() -> None:

@@ -89,6 +89,8 @@ SHORT_CREDENTIAL_HEALTH_PREFIX: Final = "short-credential:"
 SHORT_UNSAVED_HEALTH_PREFIX: Final = "short-unsaved-credential:"
 # The health message that numbered markers have stopped (#333).
 NUMBERING_HEALTH_KEY: Final = "numbered-markers"
+# The health message that the numbers cannot be kept in the database (#420).
+NUMBERS_KEPT_HEALTH_KEY: Final = "numbers-kept"
 # A held value shorter than this, such as a 4-digit PIN, masks every whole word equal to it, a
 # year say (#134).
 SHORT_CREDENTIAL_BELOW: Final = 5
@@ -947,6 +949,7 @@ class McpService:
         db: Database,
         health: Health,
         transport: httpx.AsyncBaseTransport | None = None,
+        keep_numbers: bool = True,
     ) -> None:
         self.runtime = runtime
         self._held_from: Runtime | None = None
@@ -963,7 +966,19 @@ class McpService:
         self._health = health
         self._transport = transport
         # What each number of a numbered marker stands for, in memory, for this process (#333).
-        self.markers = markers.Table()
+        # Their counters go on from the highest numbers the database has (#420); a process that
+        # serves stdio gives no numbers and neither reads nor writes them.
+        self._keep_numbers = keep_numbers
+        self._stored = dict.fromkeys(markers.KINDS, 0)
+        # Whether what an earlier run stored could not be read: then no later write mends it.
+        self._lost_read = False
+        self._not_kept = False
+        # One set of counters for the process: every table, the one a reload builds as well,
+        # takes its numbers from it, so that a call that began on an old table cannot give a
+        # number the new one gives too.
+        self._counters = markers.Counters(self._read_highs())
+        self.markers = markers.Table(counters=self._counters)
+        self.markers.kept = not self._not_kept
         # Set where the table cannot be cleaned of a value that is a credential now: no number is
         # written again in this process (see _hold_for_log).
         self._numbering_off = False
@@ -1135,10 +1150,55 @@ class McpService:
             "forgetting held values", self._renew_numbering, self._stop_numbering, held
         )
 
+    def _read_highs(self) -> dict[str, int]:
+        """The highest number of each kind that an earlier run of the server gave. If the
+        database cannot be read, the numbers begin at 1 and may repeat those of before: said in
+        Health, and on the Lookup page."""
+        if not self._keep_numbers:
+            return {}
+        try:
+            found = self._db.marker_highs()
+        except (DatabaseError, sqlite3.Error):
+            _log.exception("the highest numbers of numbered markers could not be read")
+            self._numbers_not_kept(read=True)
+            return {}
+        self._stored.update({k: v for k, v in found.items() if k in self._stored})
+        return dict(self._stored)
+
+    def _numbers_not_kept(self, *, read: bool) -> None:
+        """The numbers cannot be stored, or what an earlier run stored cannot be read: they go on
+        in memory, and after the next start they may begin again."""
+        self._lost_read = self._lost_read or read
+        self._health.set(
+            NUMBERS_KEPT_HEALTH_KEY,
+            Severity.WARNING,
+            "numbered markers cannot be kept in the database"
+            + (
+                ": the numbers of before this start could not be read, so a number may stand "
+                "for another value than it did in an earlier chat"
+                if self._lost_read
+                else ": they go on in memory, and after the next start they may begin again"
+            ),
+        )
+        self._not_kept = True
+        table = getattr(self, "markers", None)
+        if table is not None:
+            table.kept = False
+
+    def _new_highs(self) -> dict[str, int]:
+        """The counters that have grown beyond what the database holds, for the row of a call
+        over HTTP; none where numbers are not kept."""
+        if not self._keep_numbers:
+            return {}
+        counters = self._counters.all()
+        return {kind: n for kind, n in counters.items() if n > self._stored[kind]}
+
     def _renew_numbering(self, held: HeldSecrets) -> None:
         if self._numbering_off:
-            # An earlier reload failed: try again with a new table, whose numbers begin again.
-            self.markers = markers.Table()
+            # An earlier reload failed: try again with a new table, which goes on from the
+            # numbers given so far.
+            self.markers = markers.Table(counters=self._counters)
+            self.markers.kept = not self._not_kept
         self.markers.drop_equal(markers.credentials_of(held))
         if self._numbering_off:
             self._numbering_off = False
@@ -1246,12 +1306,14 @@ class McpService:
         # The settings of the whole call, taken once: a save in the middle of it is for the next
         # call, so no result shows half its text by the new settings and half by the old.
         policy = self.runtime.policy
+        over_http = isinstance(ctx.request, HTTPConnection)
+        highs: dict[str, int] | None = None
         try:
             # Numbered markers are for a result a client reads over HTTP: a stdio process has
             # numbers of its own, which no page of the server could look up (#333).
             with marker_guard.contained(
                 (lambda: markers.numbering(self.markers, tool))
-                if isinstance(ctx.request, HTTPConnection) and not self._numbering_off
+                if over_http and not self._numbering_off
                 else None
             ) as numbered:
                 if spec is None:
@@ -1266,12 +1328,17 @@ class McpService:
                     result, outcome, result_bytes = await self._run(spec, arguments, used, policy)
                 if numbered is not None:
                     result, result_bytes = _numbered(numbered, result, result_bytes)
-                elif isinstance(ctx.request, HTTPConnection):
+                elif over_http:
                     # A call over HTTP without numbers (off, or failed to start): text from
                     # outside that is written like a numbered marker still reads as text, as a
                     # client that has seen numbers would take it for ours. Over stdio no number
                     # was ever given, so nothing there can be taken for one.
                     result, result_bytes = _unnumbered(result, result_bytes)
+                # What the call gave is read inside its failure state, so that one failure of the
+                # numbering is one warning (see marker_guard).
+                highs = marker_guard.attempt(
+                    "reading the highest numbers", self._new_highs, lambda: {}
+                )
             return result
         except anyio.get_cancelled_exc_class():
             outcome = "cancelled"
@@ -1301,8 +1368,15 @@ class McpService:
             )
             # The arguments, a validation error and log lines are noted too (#300).
             self._note_user_names(self._held, self.runtime)
+            # The highest numbers go in the same transaction, so they are stored before this
+            # function returns, and a client has no number the database does not hold. The scope
+            # is shielded: a call that is cancelled writes its row and its numbers too.
+            if highs is None:  # a call that raised or was cancelled gave numbers too
+                highs = marker_guard.attempt_apart(
+                    "reading the highest numbers", self._new_highs, lambda: {}
+                )
             with anyio.CancelScope(shield=True):
-                await self._record(entry)
+                await self._record(entry, highs if over_http else None)
 
     def _allowed(self, spec: ToolSpec) -> dict[str, frozenset[str]]:
         return allowed_for(spec, self._kinds)
@@ -1442,8 +1516,25 @@ class McpService:
             size,
         )
 
-    async def _record(self, entry: ActivityEntry) -> None:
+    async def _record(self, entry: ActivityEntry, highs: Mapping[str, int] | None = None) -> None:
         try:
-            await anyio.to_thread.run_sync(self._db.add_activity, entry)
+            stored = await anyio.to_thread.run_sync(self._db.add_activity, entry, highs)
         except (DatabaseError, sqlite3.Error):
             _log.exception("activity entry not recorded")
+            if highs:
+                self._numbers_not_kept(read=False)
+            return
+        if highs:
+            for kind, high in highs.items():
+                self._stored[kind] = max(self._stored[kind], high)
+            # Another server on the same folder may have stored a higher count: go on from it,
+            # so that the numbers still to be given are not its numbers (those given already
+            # cannot be taken back).
+            for kind, high in (stored or {}).items():
+                if kind in self._stored:
+                    self._stored[kind] = max(self._stored[kind], high)
+                    self._counters.raise_to(kind, high)
+            if not self._lost_read:
+                self._health.clear(NUMBERS_KEPT_HEALTH_KEY)
+                self._not_kept = False
+                self.markers.kept = True

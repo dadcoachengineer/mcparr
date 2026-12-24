@@ -32,8 +32,14 @@ that is written like a marker is made to read as text (:data:`LOOKALIKE`).
 A number holds for as long as the process runs and its value stays in the table. The table keeps
 at most :data:`TABLE_CAP` values of a kind and drops the one seen longest ago, so someone who can
 put many distinct addresses into results (text from outside, 16 new ones a call) can push an older
-value out; it then gets a new number when it comes back, never an old one. Do not rely on a
-number across many calls without checking the value is still the same one.
+value out; it then gets a new number when it comes back, never an old one.
+
+A number is never given to a second value, also after a restart: the server stores the highest
+number of each kind (a count, never a value, a tag or a key, see
+:meth:`mcparr.db.Database.marker_highs`) in the transaction that records the call, so a client has
+no number the database does not hold, and a new table goes on from there. After a restart a number
+from before it stands for nothing the table knows. Where the database cannot be written or read,
+the numbers go on in memory and may begin again after the next start (:attr:`Table.kept`).
 """
 
 from __future__ import annotations
@@ -79,6 +85,10 @@ CAP_NOTE: Final = (
     "Those after the first 16 have no number and read [REDACTED-IP], [REDACTED-EMAIL] or "
     "[REDACTED]."
 )
+# The largest number given: nine digits, which is as many as the Lookup page reads. A kind whose
+# counter is there gives no more numbers, and its markers read as they do without. Even with 16 new
+# values of the kind in every call, that is more than 62 million calls.
+MAX_NUMBER: Final = 999_999_999
 # A value longer than this is not numbered (the longest email address is 254 characters).
 MAX_KEY: Final = 320
 # A tool name kept with a number.
@@ -280,12 +290,44 @@ class Entry:
         return f"Entry(number={self.number})"
 
 
+class Counters:
+    """The highest number given of each kind, one object for the whole process: every
+    :class:`Table` of it takes its numbers here, the one a reload builds as well as the one a slow
+    call began on, so no two tables give one number to two values (#420). Thread safe."""
+
+    def __init__(self, first: Mapping[str, int] | None = None) -> None:
+        self._lock = threading.Lock()
+        self._values = {k: max(0, min(MAX_NUMBER, (first or {}).get(k, 0))) for k in KINDS}
+
+    def take(self, kind: str) -> int:
+        """The next number of ``kind``."""
+        with self._lock:
+            self._values[kind] += 1
+            return self._values[kind]
+
+    def value(self, kind: str) -> int:
+        with self._lock:
+            return self._values[kind]
+
+    def raise_to(self, kind: str, number: int) -> None:
+        """Go on from ``number`` if it is higher: another process stored a higher count."""
+        with self._lock:
+            self._values[kind] = max(self._values[kind], min(MAX_NUMBER, number))
+
+    def all(self) -> dict[str, int]:
+        with self._lock:
+            return dict(self._values)
+
+
 class Table:
     """The numbers of one process: ``(kind, normalized value) -> number``, in memory only.
 
     A kind's counter only goes up, so a number is never given to a second value, also after the
     table was full. Past ``cap`` entries of a kind the one seen longest ago leaves; its value gets
-    a new number if it comes back. Lost at a restart, which is why no number is stored anywhere.
+    a new number if it comes back. The values are lost at a restart and no value is stored. A
+    table made with ``first`` goes on from those counters, which are the highest numbers given
+    before it (the server keeps them, see :meth:`mcparr.db.Database.marker_highs`): every number
+    up to ``base`` is from before this table and stands for nothing it knows.
     """
 
     def __init__(
@@ -293,12 +335,19 @@ class Table:
         cap: int = TABLE_CAP,
         clock: Callable[[], float] = time.time,
         started: float | None = None,
+        first: Mapping[str, int] | None = None,
+        counters: Counters | None = None,
     ) -> None:
         self._cap = cap
         self._clock = clock
         self._lock = threading.Lock()
         self._entries: dict[str, OrderedDict[str, Entry]] = {k: OrderedDict() for k in KINDS}
-        self._next = dict.fromkeys(KINDS, 0)
+        self._counters = counters if counters is not None else Counters(first)
+        # Every number up to this, at the time the table began, is from before it.
+        self.base = self._counters.all()
+        # Whether the counters are kept where a restart finds them: False once they could not be
+        # read or written, when the numbers may begin again after the next start.
+        self.kept = True
         self.evicted = 0
         # When this table, which is this process's numbers, began: every number is from after it.
         self.started = time.time() if started is None else started
@@ -327,8 +376,7 @@ class Table:
             entries = self._entries[kind]
             entry = entries.get(key)
             if entry is None:
-                self._next[kind] += 1
-                entry = entries[key] = Entry(self._next[kind], key)
+                entry = entries[key] = Entry(self._counters.take(kind), key)
                 entry.given = now
                 entry.given_by = tool
                 entry.written = written or key
@@ -351,7 +399,7 @@ class Table:
     def counter(self, kind: str) -> int:
         """How many numbers of ``kind`` have been given: the next one is this plus one."""
         with self._lock:
-            return self._next[kind]
+            return self._counters.value(kind)
 
     def forget(self, kind: str, number: int) -> bool:
         """Drop the entry for ``number``: its value is a credential now."""
@@ -758,7 +806,9 @@ class Finisher:
             return None
         kind, key, plain = found
         if (kind, key) not in self._given:
-            if self._count[kind] >= self._cap:
+            if self._call.table.counter(kind) >= MAX_NUMBER and not self._dry:
+                self._given[(kind, key)] = None
+            elif self._count[kind] >= self._cap:
                 self._given[(kind, key)] = None
                 self.capped = True
             else:
@@ -766,7 +816,7 @@ class Finisher:
                 self._given[(kind, key)] = self._number(kind, key)
         number = self._given[(kind, key)]
         # Room was kept for ``width`` digits in a text with a limit: a wider number is not written.
-        if number is None or len(str(number)) > self._call.width[kind]:
+        if number is None or number > MAX_NUMBER or len(str(number)) > self._call.width[kind]:
             return plain
         return f"[REDACTED-{kind}-{number}]"
 

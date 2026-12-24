@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 
 import { logIn } from "./fake-api";
 
@@ -18,7 +18,7 @@ test.describe("lookup", () => {
     await box.fill("The assistant said [REDACTED-IP-3] refuses connections");
     await expect(page.getByRole("heading", { name: /\[REDACTED-IP-3\]/ })).toBeVisible();
     await expect(page.getByText("not given", { exact: true })).toBeVisible();
-    await expect(page.getByText("Numbers are lost at a restart")).toBeVisible();
+    await expect(page.getByText("probably ran against another MCParr server")).toBeVisible();
     await box.fill("ip 4");
     await expect(page.getByRole("heading", { name: /\[REDACTED-IP-4\]/ })).toBeVisible();
     await box.fill("hello");
@@ -146,4 +146,119 @@ test.describe("lookup", () => {
     await expect(page.getByRole("heading", { name: /\[REDACTED-HOST-2\]/ })).toBeVisible();
     await expect(page.getByText("not given", { exact: true })).toBeVisible();
   });
+
+  // The sentences that promise a number is never used for another value hold only where the
+  // highest numbers were stored (`kept`).
+  const NEVER = "never used for another value";
+  const NEVER_GIVEN = "never given to another value";
+
+  async function lookupAs(
+    page: Page,
+    kept: boolean,
+    status: "found" | "before" | "gone",
+  ): Promise<void> {
+    const marker = {
+      marker: "[REDACTED-IP-1]",
+      kind: "IP",
+      kind_label: "IP address",
+      number: 1,
+    };
+    const result =
+      status === "found"
+        ? {
+            ...marker,
+            status,
+            value: "192.0.2.1",
+            services: ["qbittorrent"],
+            given_at: 1_700_000_100,
+            given_by: "qbittorrent_torrents",
+            last_seen: 1_700_000_200,
+            last_seen_by: "qbittorrent_torrents",
+          }
+        : { ...marker, status };
+    await page.route(/\/api\/v1\/lookup$/, async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          available: true,
+          started_at: 1_700_000_000,
+          counts: { IP: 1 },
+          given: { IP: 1 },
+          before: { IP: 0 },
+          kept,
+          limits: { per_kind: 4096, length: 320, markers: 20, text: 4000 },
+          kinds: { IP: "IP address" },
+          more: 0,
+          plain: false,
+          internal: false,
+          foreign: false,
+          asked: 1,
+          results: [result],
+        }),
+      });
+    });
+    await logIn(page);
+    await page.getByRole("link", { name: "Lookup" }).click();
+    await page.getByLabel("Marker, or a sentence that holds one").fill("ip 1");
+  }
+
+  test("where the numbers are kept, the page says a number is never used for another value", async ({
+    page,
+  }) => {
+    await lookupAs(page, true, "found");
+    await expect(page.getByText("192.0.2.1")).toBeVisible();
+    await expect(page.getByText(NEVER)).toBeVisible();
+    await page.getByText("How the numbers work").click();
+    await expect(page.getByText(NEVER_GIVEN)).toBeVisible();
+    await expect(page.getByText("could not be stored or read")).toHaveCount(0);
+  });
+
+  test("where the numbers could not be kept, the page makes no such promise and warns", async ({
+    page,
+  }) => {
+    await lookupAs(page, false, "found");
+    await expect(page.getByText("192.0.2.1")).toBeVisible();
+    await expect(page.getByText("could not be stored or read")).toBeVisible();
+    await expect(page.getByText(NEVER)).toHaveCount(0);
+    await expect(page.getByText(NEVER_GIVEN)).toHaveCount(0);
+  });
+
+  test("a number from before a restart is no longer known, and promises only where kept", async ({
+    page,
+  }) => {
+    await lookupAs(page, true, "before");
+    const before = page.locator("p", {
+      hasText: "It does not keep values over a restart",
+    });
+    await expect(before).toBeVisible();
+    await expect(before).toContainText(NEVER_GIVEN);
+  });
+
+  test("a number from before a restart, where the numbers could not be kept, has no promise", async ({
+    page,
+  }) => {
+    await lookupAs(page, false, "before");
+    const before = page.locator("p", {
+      hasText: "It does not keep values over a restart",
+    });
+    await expect(before).toBeVisible();
+    await expect(before).not.toContainText(NEVER_GIVEN);
+  });
+
+  for (const kept of [true, false]) {
+    test(`a value that is no longer held ${kept ? "has" : "has no"} promise`, async ({ page }) => {
+      await lookupAs(page, kept, "gone");
+      const gone = page.locator("p", { hasText: "but no longer holds its value" });
+      await expect(gone).toBeVisible();
+      if (kept) {
+        await expect(gone).toContainText(NEVER);
+      } else {
+        await expect(gone).not.toContainText(NEVER);
+      }
+    });
+  }
 });

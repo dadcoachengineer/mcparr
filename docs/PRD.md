@@ -281,9 +281,18 @@ Each must be proven by a test.
   written like a numbered marker is made to read as text (its brackets become parentheses). Over
   stdio, in the log, in Activity and in the log export a marker has no number. The table behind
   the numbers is in memory, keeps at most 4,096 values of a kind, and forgets a value that a
-  credential comes to equal. A value pushed out (someone who can put many distinct addresses
-  into results can do it, 16 new ones a call) gets a new number when it returns, never an old one,
-  so check a number across calls before relying on it. A result with a value past the 16th ends
+  credential comes to equal. Within one running server, a number is never given to a second value, also after a restart or
+  a reload that builds a new table: the highest number of each kind (a count, never a value) is
+  stored with the row of the call, before the client has the result, and the numbers go on from
+  there. A number from before a restart is no longer known to the Lookup page. If the database
+  cannot be written or read, no call fails: the numbers go on in memory, may begin again after the
+  next start, and Health and the Lookup page say so. A database restored from an older backup
+  has lower counts, which MCParr cannot notice: numbers given since the backup can be given
+  again. One data folder belongs to one running server. Two servers on one folder are not supported:
+  they can give the same number to different values, and MCParr does not detect or warn about it.
+  The counters stop at 999,999,999 of a kind, past which a marker reads without a number.
+  A value pushed out (someone who can put many distinct addresses into results can do it, 16 new
+  ones a call) gets a new number when it returns, never an old one. A result with a value past the 16th ends
   its text with a line that says those have no number.
 - R5. **Untrusted text is data.** Every free-text value from a service (titles, release names, torrent
   names, announces, log lines) is fenced as `<<untrusted:SERVICE.FIELD>>…<</>>`, its own angle brackets

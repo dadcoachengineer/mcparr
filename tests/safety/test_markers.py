@@ -547,7 +547,7 @@ def test_a_number_wider_than_the_room_kept_for_it_is_not_written() -> None:
         table.number("EMAIL", f"x{n}@example.com")
     with markers.numbering(table) as call:
         token = call.token("EMAIL", "a@example.com", "[REDACTED-EMAIL]", "svc")
-        table._next["EMAIL"] = 10**20  # taken by other calls while this one ran
+        table._counters._values["EMAIL"] = 10**20  # taken by other calls while this one ran
         out = markers.Finisher(call).rewrite(f"[REDACTED-EMAIL~{token}]")
     assert out == "[REDACTED-EMAIL]"
 

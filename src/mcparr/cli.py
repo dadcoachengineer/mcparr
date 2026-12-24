@@ -351,7 +351,7 @@ async def serve_stdio(
         drop_unconfigured_memory(db, runtime.config)
     except (DatabaseError, sqlite3.Error):
         log.exception("tool memory not pruned")
-    service = McpService(runtime=runtime, kinds=kinds, db=db, health=health)
+    service = McpService(runtime=runtime, kinds=kinds, db=db, health=health, keep_numbers=False)
     reloader = process_reloader(service, data_dir, kinds, env, health, audit=logged_reload(changes))
     if not logged:
         reloader.retry()

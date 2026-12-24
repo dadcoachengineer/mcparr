@@ -81,7 +81,8 @@ heading to the next, as the notes of that version's GitHub Release.
   the web interface has a Lookup page: paste `[REDACTED-IP-3]`, or a sentence that holds one, to see
   the value, the services whose results held it, and when and by which tool the number was first
   given and last seen. Only a signed-in person sees it (the MCP token opens nothing there). The
-  numbers stay in the server's memory, at most 4,096 values of a kind, and are lost at a restart.
+  values stay in the server's memory, at most 4,096 of a kind, and are lost at a restart; a number from
+  before it is shown as no longer known.
   A credential, or a value that has become one, is never kept or shown. A masked tracker name now
   reads `[REDACTED-TRACKER-1]` and a masked person's name `[REDACTED-NAME-1]` over HTTP, with the
   same rules as the other numbered markers.
@@ -104,7 +105,8 @@ heading to the next, as the notes of that version's GitHub Release.
   the shared masker, `[REDACTED-IP-1]` in one result and in another is the same address, and
   `[REDACTED-IP-2]` another, so an assistant can tell that two services name one machine without
   seeing it. It can also tell in which order values were first seen, and how many there were. The
-  numbers start again when MCParr restarts and are not stored: stdio, the log, Activity and the
+  numbers go on where they were after a restart, so a number is not given to a second value by one server: the
+  database keeps the highest number of each kind, never a value. A reload, even while a slow call is running, never gives a number twice. Stdio, the log, Activity and the
   log export keep `[REDACTED-IP]`. At most 16 values of a kind are numbered in one call. If the
   numbering fails, the call answers without numbers and logs one warning. Text from a service
   that is written like a numbered marker now reads as text
