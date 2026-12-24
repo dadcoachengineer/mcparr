@@ -158,8 +158,22 @@ def person_rows(field_name: str, names: Callable[[Any], str]) -> Callable[..., l
 # --- the ends ----------------------------------------------------------------------------------
 
 SEERR_TITLES = End(
-    "seerr_requests: tmdb_id, tvdb_id, title", one_call("seerr_requests", limit=50), request_title
+    "seerr_requests: tmdb_id, tvdb_id, rating_key, jellyfin_media_id, title",
+    one_call("seerr_requests", limit=50),
+    request_title,
 )
+
+
+def _lookup_calls(world: World) -> list[Call]:
+    asked = {r.title for r in world.requests}
+    return [
+        ("seerr_requests", {"tmdb_id": t.tmdb, "limit": 50})
+        for t in world.titles
+        if t.tmdb is not None and t.key in asked
+    ]
+
+
+SEERR_LOOKUP = End("seerr_requests (tmdb_id asked): tmdb_id, title", _lookup_calls, request_title)
 SEERR_PEOPLE = End(
     "seerr_requests: requester", one_call("seerr_requests", limit=50), request_person
 )
@@ -176,7 +190,7 @@ def _plex_calls(world: World) -> list[Call]:
     return [
         ("plex_item", {"rating_key": plex_key(world, r)})
         for r in library_rows(world)
-        if r.title.kind == "movie" or r.episode == (2, 5)
+        if r.title.kind == "movie" or r.episode is not None
     ]
 
 
@@ -449,6 +463,34 @@ LINKS: list[Link] = [
     Link("seerr-radarr", "request to library", SEERR_TITLES, RADARR_HD, "id", "tmdb_id", ""),
     Link("seerr-sonarr", "request to library", SEERR_TITLES, SONARR, "id", "tvdb_id", ""),
     Link(
+        "radarr-seerr-lookup",
+        "library to request",
+        RADARR_HD,
+        SEERR_LOOKUP,
+        "id",
+        "tmdb_id: seerr_requests takes it as an argument and finds the title's requests",
+        "",
+    ),
+    Link(
+        "seerr-plex",
+        "request to library item",
+        SEERR_TITLES,
+        PLEX_ITEM,
+        {"glass": "id", "lantern": "id", "paper": "name"},
+        "rating_key for a film; for a show Seerr holds the show's key, and plex_item is asked "
+        "for an episode, which has a key of its own",
+        "return the show's key (grandparent_rating_key) in plex_item for an episode",
+    ),
+    Link(
+        "seerr-jellyfin",
+        "request to library item",
+        SEERR_TITLES,
+        JELLYFIN_ITEM,
+        "id",
+        "jellyfin_media_id",
+        "",
+    ),
+    Link(
         "seerr-plex-user",
         "request to viewer",
         SEERR_PEOPLE,
@@ -671,9 +713,9 @@ LINKS: list[Link] = [
         "library to viewer",
         RADARR_HD,
         TRACEARR_HISTORY,
-        "id",
-        "tmdb and imdb ids",
-        "",
+        {"glass": "id", "hard": "name", "lantern": "id"},
+        "tmdb and imdb ids; Tracearr gave none for the film it could not match, so only its name",
+        "follow the play's rating_key to plex_item or jellyfin_item, whose ids join Radarr",
     ),
     Link(
         "sonarr-tracearr",
@@ -689,9 +731,10 @@ LINKS: list[Link] = [
         "library to viewer",
         PLEX_ITEM,
         TRACEARR_HISTORY,
-        {"glass": "id", "hard": "id", "lantern": "id", "paper": "name"},
-        "tmdb and imdb ids for a film; a show only by name (Plex's episode ids are not the show's)",
-        "return the show's ids in plex_item for an episode",
+        {"glass": "id", "hard": "name", "lantern": "id", "paper": "id"},
+        "tmdb and imdb ids for a film, and rating_key for an episode (the show's key is "
+        "grandparent_rating_key); the film Hard was played on Jellyfin, so Plex joins it by name",
+        "none for a play on another server: follow its rating_key to that server's item tool",
     ),
     Link(
         "jellyfin-tracearr",

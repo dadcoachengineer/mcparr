@@ -36,8 +36,11 @@ an id. The table is written by `links.py`, and a test fails if this copy is not 
 
 | Step | From | To | Join | What joins them | The smallest addition |
 | --- | --- | --- | --- | --- | --- |
-| request to library | `seerr_requests: tmdb_id, tvdb_id, title` | `radarr_item (hd): tmdb_id, imdb_id, title` | **id** | tmdb_id | none needed |
-| request to library | `seerr_requests: tmdb_id, tvdb_id, title` | `sonarr_item: tvdb_id, imdb_id, title` | **id** | tvdb_id | none needed |
+| request to library | `seerr_requests: tmdb_id, tvdb_id, rating_key, jellyfin_media_id, title` | `radarr_item (hd): tmdb_id, imdb_id, title` | **id** | tmdb_id | none needed |
+| request to library | `seerr_requests: tmdb_id, tvdb_id, rating_key, jellyfin_media_id, title` | `sonarr_item: tvdb_id, imdb_id, title` | **id** | tvdb_id | none needed |
+| library to request | `radarr_item (hd): tmdb_id, imdb_id, title` | `seerr_requests (tmdb_id asked): tmdb_id, title` | **id** | tmdb_id: seerr_requests takes it as an argument and finds the title's requests | none needed |
+| request to library item | `seerr_requests: tmdb_id, tvdb_id, rating_key, jellyfin_media_id, title` | `plex_item: external_ids, title, show` | **id**: glass, lantern; **name**: paper | rating_key for a film; for a show Seerr holds the show's key, and plex_item is asked for an episode, which has a key of its own | return the show's key (grandparent_rating_key) in plex_item for an episode |
+| request to library item | `seerr_requests: tmdb_id, tvdb_id, rating_key, jellyfin_media_id, title` | `jellyfin_item: external_ids, title` | **id** | jellyfin_media_id | none needed |
 | request to viewer | `seerr_requests: requester` | `plex_sessions: user` | **name**: ben, cleo; **none**: anna, dara | the display name; Seerr shows a person's email when they have no display name, and MCParr hides emails | return the account id Seerr holds for the person (plexId or jellyfinUserId, not secret) and the id of the media server's own user in Tautulli, Tracearr and the session lists |
 | request to viewer | `seerr_requests: requester` | `tautulli_history: user` | **name**: ben, cleo; **none**: anna | the display name; Seerr shows a person's email when they have no display name, and MCParr hides emails | return the account id Seerr holds for the person (plexId or jellyfinUserId, not secret) and the id of the media server's own user in Tautulli, Tracearr and the session lists |
 | request to viewer | `seerr_requests: requester` | `tracearr_history: user` | **name**: ben, cleo; **none**: anna | the display name; Seerr shows a person's email when they have no display name, and MCParr hides emails | return the account id Seerr holds for the person (plexId or jellyfinUserId, not secret) and the id of the media server's own user in Tautulli, Tracearr and the session lists |
@@ -62,9 +65,9 @@ an id. The table is written by `links.py`, and a test fails if this copy is not 
 | import to library | `radarr_item (hd): tmdb_id, imdb_id, title` | `emby_item: external_ids, title` | **id** | tmdb and imdb ids | none needed |
 | two versions | `radarr_item (hd): tmdb_id, imdb_id, title` | `radarr_item (uhd): tmdb_id, imdb_id, title` | **id** | tmdb and imdb ids: the same film, not which copy | none needed |
 | two versions | `radarr_item (hd and uhd): tmdb_id, imdb_id` | `plex_item: media[] (two versions)` | **none** | nothing says which of Plex's versions is which Radarr copy | return the arr instance's file id or quality name next to each of Plex's versions |
-| library to viewer | `radarr_item (hd): tmdb_id, imdb_id, title` | `tracearr_history: tmdb_id, imdb_id, tvdb_id, title` | **id** | tmdb and imdb ids | none needed |
+| library to viewer | `radarr_item (hd): tmdb_id, imdb_id, title` | `tracearr_history: tmdb_id, imdb_id, tvdb_id, title` | **id**: glass, lantern; **name**: hard | tmdb and imdb ids; Tracearr gave none for the film it could not match, so only its name | follow the play's rating_key to plex_item or jellyfin_item, whose ids join Radarr |
 | library to viewer | `sonarr_item: tvdb_id, imdb_id, title` | `tracearr_history: tmdb_id, imdb_id, tvdb_id, title` | **id** | tvdb and imdb ids | none needed |
-| library to viewer | `plex_item: external_ids, title, show` | `tracearr_history: tmdb_id, imdb_id, tvdb_id, title` | **id**: glass, hard, lantern; **name**: paper | tmdb and imdb ids for a film; a show only by name (Plex's episode ids are not the show's) | return the show's ids in plex_item for an episode |
+| library to viewer | `plex_item: external_ids, title, show` | `tracearr_history: tmdb_id, imdb_id, tvdb_id, title` | **id**: glass, lantern, paper; **name**: hard | tmdb and imdb ids for a film, and rating_key for an episode (the show's key is grandparent_rating_key); the film Hard was played on Jellyfin, so Plex joins it by name | none for a play on another server: follow its rating_key to that server's item tool |
 | library to viewer | `jellyfin_item: external_ids, title` | `tracearr_history: tmdb_id, imdb_id, tvdb_id, title` | **id** | tmdb and imdb ids | none needed |
 | library to viewer | `radarr_item (hd): tmdb_id, imdb_id, title` | `tautulli_history: title` | **name** | title; tautulli_history returns no id of the media | return Plex's rating key (and the guids) in tautulli_history |
 | library to viewer | `sonarr_item: tvdb_id, imdb_id, title` | `tautulli_history: title` | **name** | the show's name inside the play's title | return Plex's rating key (and the guids) in tautulli_history |
@@ -79,6 +82,21 @@ an id. The table is written by `links.py`, and a test fails if this copy is not 
 
 When a tool improves a join, the test fails until the table says so. That is the point: a better
 join has to be written down, and a worse one is caught.
+
+## Fields nobody listed
+
+The table above holds the joins somebody wrote down. A second test reads every tool of the
+made-up stack and finds the rest by itself. `tests/scenarios/test_discovery.py` keeps two lists in
+`tests/scenarios/snapshots/`:
+
+* `shared_fields.txt`: fields of different tools that hold an equal value for something, like a
+  rating key in Plex, Tracearr and Seerr. A new field that another tool also holds shows up as a
+  changed line, whether or not the table knows it. Add a `Link` for it.
+* `never_filled.txt`: fields that no made-up app fills. A field a tool returns but the made-up app
+  does not send cannot be measured, so it is listed here until the app sends it.
+
+When a line changes and the change is right, rewrite both files with
+`PYTHONPATH=tests uv run python -m scenarios.discover --write` and read the diff.
 
 ## Add a question in five steps
 

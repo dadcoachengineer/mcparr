@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 
 from scenarios.apps_base import missing, ok, page_of, route
+from scenarios.apps_media import JELLYFIN, library_key
 from scenarios.world import (
     HD,
     MUSIC,
@@ -545,6 +546,21 @@ _REQUEST_STATUS = {"pending": 1, "approved": 2, "declined": 3, "available": 2}
 _MEDIA_STATUS = {"pending": 2, "approved": 3, "declined": 1, "available": 5}
 
 
+def _library_keys(world: World, request: Any) -> dict[str, Any]:
+    """The ids Plex and Jellyfin give the requested title, which Seerr keeps once it is there."""
+    if request.status != "available":
+        return {}
+    plex = library_key(world, "plex", request.title)
+    jellyfin = library_key(world, "jellyfin", request.title)
+    has_jellyfin = world.title(request.title).key in JELLYFIN.only
+    return {
+        "ratingKey": plex,
+        "ratingKey4k": plex if request.is4k else None,
+        "jellyfinMediaId": jellyfin if has_jellyfin else None,
+        "jellyfinMediaId4k": jellyfin if has_jellyfin and request.is4k else None,
+    }
+
+
 def _requests(world: World) -> list[dict[str, Any]]:
     out = []
     for request in world.requests:
@@ -575,6 +591,7 @@ def _requests(world: World) -> list[dict[str, Any]]:
                     if request.is4k and request.status == "approved"
                     else _MEDIA_STATUS[request.status],
                     "status4k": 5 if request.is4k and request.status == "available" else 1,
+                    **_library_keys(world, request),
                 },
                 "seasons": [{"id": 1, "seasonNumber": 1, "status": 1}]
                 if title.kind == "show"

@@ -1,0 +1,20 @@
+autobrr_releases.client == deluge_torrents.category == deluge_torrents.state == docker_containers.compose_service == docker_containers.name == emby_item.video_codec == jellyfin_item.video_codec == kuma_status.name == plex_item.video_codec == plex_libraries.title == prowlarr_history.source == qbittorrent_categories.categories == qbittorrent_categories.name == qbittorrent_torrents.category == stack_health.instance == stack_health.kind == tdarr_stats.name == tracearr_history.server == tracearr_history.server_type == tracearr_streams.server == tracearr_streams.server_type
+autobrr_releases.indexer == prowlarr_history.indexer == prowlarr_indexers.name
+autobrr_releases.name == deluge_torrents.name == emby_item.title == emby_recent.title == jellyfin_item.title == jellyfin_recent.title == plex_item.title == plex_recent.show == plex_recent.title == prowlarr_history.release == qbittorrent_torrents.name == radarr_history.release == radarr_history.title == radarr_item.title == seerr_requests.title == sonarr_history.release == sonarr_history.title == sonarr_queue.title == tautulli_history.title == tracearr_history.title == tracearr_streams.title == tracearr_watched.title == transmission_torrents.name
+emby_item.external_ids == jellyfin_item.external_ids == plex_item.external_ids == radarr_item.imdb_id == radarr_item.tmdb_id == seerr_requests.tmdb_id == tracearr_history.imdb_id == tracearr_history.tmdb_id == tracearr_watched.imdb_id == tracearr_watched.tmdb_id
+emby_item.height == jellyfin_item.height == plex_item.height
+emby_item.item_id == emby_recent.item_id == seerr_requests.request_id
+emby_item.width == jellyfin_item.width == plex_item.width
+emby_item.year == emby_recent.year == jellyfin_item.year == jellyfin_recent.year == plex_item.year == plex_recent.year == radarr_history.year == radarr_item.year == tautulli_history.year == tracearr_history.year == tracearr_watched.year
+jellyfin_history.user == seerr_requests.requester == tautulli_history.user == tracearr_history.user == tracearr_streams.user
+jellyfin_item.item_id == jellyfin_recent.item_id == plex_item.rating_key == plex_recent.rating_key == seerr_requests.jellyfin_media_id == seerr_requests.rating_key == tracearr_history.rating_key == tracearr_streams.rating_key
+jellyfin_recent.type == plex_item.type == plex_libraries.type == plex_recent.type == tautulli_history.media_type == tautulli_libraries.type == tracearr_history.media_type
+lidarr_history.event == radarr_history.event == sonarr_history.event
+lidarr_storage.free == radarr_storage.free == sonarr_storage.free
+lidarr_storage.label == radarr_storage.label == sonarr_storage.label
+lidarr_storage.size == radarr_storage.size == sonarr_storage.size
+lidarr_storage.used == radarr_storage.used == sonarr_storage.used
+npm_certificates.domain_names == npm_certificates.nice_name == npm_proxy_hosts.domain_names
+stack_health.version == tracearr_status.version
+tautulli_history.transcode_decision == tracearr_history.transcode_decision == tracearr_streams.transcode_decision == tracearr_streams.video_decision
+tdarr_queue.library_id == tdarr_stats.library_id

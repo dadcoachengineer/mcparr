@@ -12,6 +12,7 @@ import httpx
 from scenarios.apps_base import missing, ok, route
 from scenarios.world import (
     GLASS,
+    HARD,
     HD,
     LANTERN,
     UHD,
@@ -270,6 +271,9 @@ class Dialect:
     version: str
     only: frozenset[str]  # the titles this server has scanned
     ident: Callable[[int], str]
+    # Emby 4.10 leaves ProductionYear, IndexNumber and SeriesName out of an item unless the
+    # ``Fields`` of the request name them (#496).
+    only_if_asked: bool = False
 
 
 def _hex(number: int) -> str:
@@ -283,7 +287,37 @@ JELLYFIN = Dialect(
     frozenset({"lantern", "glass", "hard", "paper"}),
     lambda n: _hex(0xA000 + n),
 )
-EMBY = Dialect("emby", "/emby", "4.9.1.80", frozenset({"lantern", "glass"}), lambda n: str(100 + n))
+EMBY = Dialect(
+    "emby",
+    "/emby",
+    "4.9.1.80",
+    frozenset({"lantern", "glass"}),
+    lambda n: str(100 + n),
+    only_if_asked=True,
+)
+LEFT_OUT = ("ProductionYear", "IndexNumber", "SeriesName")
+
+
+SERVERS = {"jellyfin": JELLYFIN, "emby": EMBY}
+
+
+def library_key(
+    world: World, server: str, title: str, episode: tuple[int, int] | None = None
+) -> str:
+    """The id the media server itself gives an item: a Plex rating key, a Jellyfin or Emby id."""
+    index = [t.key for t in world.titles].index(title) + 1
+    if server == "plex":
+        if episode is not None:
+            return str(6000 + episode[1])
+        return str(PLEX_KEYS.get(title, 1000 + index))
+    return SERVERS[server].ident(50 + episode[1] if episode else index)
+
+
+def show_key(world: World, server: str, title: str) -> str:
+    """The id the media server gives the show an episode belongs to."""
+    if server == "plex":
+        return str(PLEX_KEYS[title])
+    return SERVERS[server].ident([t.key for t in world.titles].index(title) + 1)
 
 
 def _param(request: httpx.Request, name: str) -> str | None:
@@ -293,7 +327,9 @@ def _param(request: httpx.Request, name: str) -> str | None:
     return None
 
 
-def _mb_item(world: World, d: Dialect, row: Row, *, detail: bool) -> dict[str, Any]:
+def _mb_item(
+    world: World, d: Dialect, row: Row, *, detail: bool, asked: str = "ProductionYear"
+) -> dict[str, Any]:
     index = world.titles.index(row.title) + 1
     ident = d.ident(index if not row.episode else 50 + row.episode[1])
     item: dict[str, Any] = {
@@ -315,6 +351,10 @@ def _mb_item(world: World, d: Dialect, row: Row, *, detail: bool) -> dict[str, A
             ParentIndexNumber=row.episode[0],
             IndexNumber=row.episode[1],
         )
+    if d.only_if_asked:
+        for name in LEFT_OUT:
+            if name not in asked:
+                item.pop(name, None)
     if detail:
         item["ProviderIds"] = {
             k: str(v)
@@ -357,8 +397,9 @@ def mediabrowser(d: Dialect) -> Callable[[World, httpx.Request], httpx.Response]
             types = _param(request, "includeItemTypes")
             term = _param(request, "searchTerm")
             parent = _param(request, "parentId")
-            detail = "ProviderIds" in (_param(request, "fields") or "")
-            built = [_mb_item(world, d, r, detail=detail) for r in found]
+            asked = _param(request, "fields") or ""
+            detail = "ProviderIds" in asked
+            built = [_mb_item(world, d, r, detail=detail, asked=asked) for r in found]
             if ids is not None:
                 built = [i for i in built if i["Id"] in ids.split(",")]
             if types is not None:
@@ -623,7 +664,15 @@ def tracearr(world: World, request: httpx.Request) -> httpx.Response:
         }
 
     def ids(title: Title) -> dict[str, Any]:
+        if title.key == HARD:  # Tracearr could not match this film: no ids, only the server's key
+            return {"imdb_id": None, "tmdb_id": None, "tvdb_id": None}
         return {"imdb_id": title.imdb, "tmdb_id": title.tmdb, "tvdb_id": title.tvdb}
+
+    def keys(server: str, title: str, episode: tuple[int, int] | None) -> dict[str, Any]:
+        return {
+            "rating_key": library_key(world, server, title, episode),
+            "grandparent_rating_key": show_key(world, server, title) if episode else None,
+        }
 
     def history() -> httpx.Response:
         plays = sorted(world.plays, key=lambda p: p.when, reverse=True)
@@ -653,6 +702,7 @@ def tracearr(world: World, request: httpx.Request) -> httpx.Response:
                     "video_decision": "transcode" if play.version == "uhd" else "directplay",
                     "audio_decision": "directplay",
                     **ids(title),
+                    **keys(play.server, play.title, play.episode),
                     "user": user(play.person),
                 }
             )
@@ -696,6 +746,7 @@ def tracearr(world: World, request: httpx.Request) -> httpx.Response:
                     if stream.transcode and stream.reason
                     else None,
                     **ids(title),
+                    **keys(stream.server, stream.title, None),
                 }
             )
         total = len(data)

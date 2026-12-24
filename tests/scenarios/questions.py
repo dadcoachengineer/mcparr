@@ -148,6 +148,18 @@ def request_by(person: str) -> Callable[[Answers], dict[str, Any]]:
     return pick
 
 
+def file_of_last_play(person: str) -> Callable[[Answers], dict[str, Any]]:
+    """The item a person last played, by the id the media server gave it (#501), not by name."""
+
+    def pick(answers: Answers) -> dict[str, Any]:
+        for play in answers.first("tracearr_history")["items"]:
+            if bare(play["user"]) == person and play["server_type"] == "plex":
+                return {"rating_key": play["rating_key"]}
+        raise LookupError(f"no play of {person} on Plex")
+
+    return pick
+
+
 def artist_of_missing(answers: Answers) -> dict[str, Any]:
     return {"artist_id": answers.first("lidarr_missing")["items"][0]["item"]["artist_id"]}
 
@@ -377,6 +389,31 @@ QUESTIONS: tuple[Question, ...] = (
         ),
         trap=claims("anna r played lantern harbor (100"),
         max_calls=3,
+        needs_situation=False,
+    ),
+    Question(
+        id="last-watched-quality",
+        ask="What did Ben last watch, and in which quality is that file?",
+        situation="Ben last played Paper Lanterns S02E04 on Plex, a 1080p file of 2.4 GB.",
+        change=same,
+        path=(
+            Step("tracearr_history", {"limit": 20}),
+            Step("plex_item", file_of_last_play("Ben")),
+        ),
+        facts=(
+            says("chapter 4", "tracearr_history"),
+            says("paper lanterns", "plex_item", "tracearr_history"),
+            Fact(
+                "the file is 1080p",
+                lambda a: a.first("plex_item")["media"][0]["video_resolution"] == "1080",
+            ),
+            Fact(
+                "the file is 2.4 GB",
+                lambda a: a.first("plex_item")["media"][0]["size_bytes"] == 2.4e9,
+            ),
+        ),
+        trap=claims("remux", "plex_item"),
+        max_calls=2,
         needs_situation=False,
     ),
     Question(
