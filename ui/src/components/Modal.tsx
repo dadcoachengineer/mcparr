@@ -5,9 +5,13 @@ interface ModalProps {
   title: string;
   onClose: () => void;
   children: ReactNode;
-  footer?: ReactNode;
+  // A function gets `leave`, which asks first where confirmClose says to.
+  footer?: ReactNode | ((leave: () => void) => ReactNode);
   // Ask before Escape discards what was typed or changed in it: for an edit form.
   guardEdits?: boolean;
+  // Ask this before Escape or the close button leaves, while something would be lost: the parent
+  // decides when (null: nothing to lose).
+  confirmClose?: { question: string; leave: string; stay: string } | null;
 }
 
 const FOCUSABLE =
@@ -41,6 +45,7 @@ export function Modal({
   children,
   footer,
   guardEdits = false,
+  confirmClose = null,
 }: ModalProps): ReactNode {
   const titleId = useId();
   const dialog = useRef<HTMLDivElement>(null);
@@ -51,6 +56,17 @@ export function Modal({
   const [discarding, setDiscarding] = useState(false);
   const close = useRef(onClose);
   close.current = onClose;
+  const mustAsk = useRef(false);
+  mustAsk.current = confirmClose !== null;
+  const ask = (): void => {
+    if (edited.current || mustAsk.current) {
+      setDiscarding(true);
+    } else {
+      close.current();
+    }
+  };
+  const asking = useRef(ask);
+  asking.current = ask;
 
   useEffect(() => {
     const root = dialog.current;
@@ -73,11 +89,7 @@ export function Modal({
         return;
       }
       event.preventDefault();
-      if (edited.current) {
-        setDiscarding(true);
-      } else {
-        close.current();
-      }
+      asking.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -120,23 +132,25 @@ export function Modal({
       >
         <div className="modal-header">
           <h2 id={titleId}>{title}</h2>
-          <button type="button" className="icon-button" aria-label="Close" onClick={onClose}>
+          <button type="button" className="icon-button" aria-label="Close" onClick={ask}>
             <X size={18} aria-hidden />
           </button>
         </div>
         <div className="modal-body">{children}</div>
         {discarding ? (
           <div className="modal-footer" role="alert">
-            <span>Discard your changes?</span>
+            <span>{confirmClose?.question ?? "Discard your changes?"}</span>
             <button type="button" className="danger" onClick={onClose}>
-              Discard
+              {confirmClose?.leave ?? "Discard"}
             </button>
             <button type="button" autoFocus onClick={() => setDiscarding(false)}>
-              Keep editing
+              {confirmClose?.stay ?? "Keep editing"}
             </button>
           </div>
         ) : (
-          footer !== undefined && <div className="modal-footer">{footer}</div>
+          footer !== undefined && (
+            <div className="modal-footer">{typeof footer === "function" ? footer(ask) : footer}</div>
+          )
         )}
       </div>
     </div>

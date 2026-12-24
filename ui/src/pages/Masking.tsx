@@ -9,7 +9,7 @@ import type {
   MaskingValue,
   MaskState,
 } from "../api";
-import { timeAgo } from "../ago";
+import { ago } from "../hooks";
 import { formatTime } from "../hooks";
 
 // The masking half of an app's drawer on the Tools and Masking page (#333, #461): which kinds of
@@ -262,7 +262,7 @@ function ChangeRow({ change }: { change: MaskingChange }): ReactNode {
     <tr>
       <td data-label="Time" className="nowrap">
         <time dateTime={new Date(change.time * 1000).toISOString()} title={exact}>
-          {timeAgo(change.time)}
+          {ago(change.time)}
           <span className="visually-hidden">, {exact}</span>
         </time>
       </td>

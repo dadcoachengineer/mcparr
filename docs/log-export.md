@@ -48,7 +48,7 @@ log_export:
   and over UDP or a connection the collector drops at the moment of sending, a record can be lost.
 - A destination that fails reconnects with backoff, from 1 second up to 1 minute, and catches up.
   Failing, falling more than 5 minutes behind, and records that retention removed before they were
-  sent show as health messages on System, Status.
+  sent show as health messages on Home, under Needs attention.
 - Only the server process exports, and only one at a time per data directory: it holds a lease in
   the database, so a second server (an overlapping container replacement) waits. An install that
   only ever runs `mcparr --stdio` exports nothing, but the server exports what stdio processes

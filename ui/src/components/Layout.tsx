@@ -1,7 +1,8 @@
 import {
   Boxes,
-  HeartPulse,
+  ExternalLink,
   History,
+  House,
   Laptop,
   LogOut,
   Moon,
@@ -27,6 +28,7 @@ interface NavItem {
 }
 
 const TOP: readonly NavItem[] = [
+  { route: "/home", label: "Home", icon: <House size={16} aria-hidden /> },
   { route: "/activity", label: "Activity", icon: <History size={16} aria-hidden /> },
   { route: "/instances", label: "Instances", icon: <Boxes size={16} aria-hidden /> },
   { route: "/tools", label: "Tools and Masking", icon: <Wrench size={16} aria-hidden /> },
@@ -44,9 +46,11 @@ const SETTINGS: readonly NavItem[] = [
 ];
 
 const SYSTEM: readonly NavItem[] = [
-  { route: "/system/status", label: "Status", icon: <HeartPulse size={16} aria-hidden /> },
   { route: "/system/logs", label: "Logs", icon: <ScrollText size={16} aria-hidden /> },
 ];
+
+// Plain links that open in a new tab: nothing is loaded from there.
+const PROJECT_URL = "https://github.com/dadcoachengineer/mcparr";
 
 // The old address of the Masking page leads to the same page as /tools.
 function here(item: NavItem, route: Route): boolean {
@@ -77,7 +81,7 @@ export function Layout(props: LayoutProps): ReactNode {
   return (
     <div className="app">
       <header className="header">
-        <a className="brand" href="#/system/status">
+        <a className="brand" href="#/home">
           <Brand />
         </a>
         <div className="header-actions">
@@ -113,6 +117,12 @@ export function Layout(props: LayoutProps): ReactNode {
             >
               {item.icon}
               {item.label}
+              {item.route === "/home" && healthCount > 0 && (
+                <span className="badge" title={`${healthCount} health messages`}>
+                  {healthCount}
+                  <span className="visually-hidden"> health messages</span>
+                </span>
+              )}
             </a>
           ))}
         </div>
@@ -137,11 +147,6 @@ export function Layout(props: LayoutProps): ReactNode {
           <span className="nav-heading">
             <Server size={16} aria-hidden />
             System
-            {healthCount > 0 && (
-              <span className="badge" title={`${healthCount} health messages`}>
-                {healthCount}
-              </span>
-            )}
           </span>
           {SYSTEM.map((item) => (
             <a
@@ -154,6 +159,18 @@ export function Layout(props: LayoutProps): ReactNode {
               {item.label}
             </a>
           ))}
+        </div>
+        <div className="nav-foot">
+          <a href={PROJECT_URL} target="_blank" rel="noopener noreferrer">
+            MCParr on GitHub
+            <ExternalLink size={12} aria-hidden />
+            <span className="visually-hidden"> (opens in a new tab)</span>
+          </a>
+          <a href={`${PROJECT_URL}/issues/new/choose`} target="_blank" rel="noopener noreferrer">
+            Report a problem
+            <ExternalLink size={12} aria-hidden />
+            <span className="visually-hidden"> (opens in a new tab)</span>
+          </a>
         </div>
       </nav>
       <main className="content">
