@@ -42,7 +42,10 @@ repeat a URL: it is masked with those values and fenced.
 (``make_labels``). ``category`` is all of them, joined with ``", "``; the ``category`` argument
 matches one of them exactly.
 
-Never requested: ``peers``, ``files``, ``downloadDir``, ``torrentFile``, ``hashString``,
+``hashString`` is requested to make the torrent's download code (:mod:`mcparr.download_code`) and
+to find it by that code, and is never returned.
+
+Never requested: ``peers``, ``files``, ``downloadDir``, ``torrentFile``,
 ``magnetLink``, ``comment``, ``creator``, ``trackerList`` and ``trackerStats``, and, from
 ``session-get``, the folders, script names, ``blocklist-url``, ``default-trackers`` and every proxy
 setting (it is asked for the named fields below only).
@@ -59,12 +62,12 @@ from typing import Any, Final
 import anyio
 from pydantic import Field
 
+from mcparr import download_code
 from mcparr.config import KindSchema
 from mcparr.kinds import torrents as tq
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
     InstanceInput,
-    PagedInput,
     as_dict,
     as_list,
     choose_instance,
@@ -116,6 +119,7 @@ SCHEMA: Final = KindSchema(
 # torrent's own limit (#453); no tool returns them yet.
 TORRENT_FIELDS: Final = (
     "name",
+    "hashString",
     "status",
     "percentDone",
     "uploadRatio",
@@ -399,7 +403,7 @@ class TorrentFilter(StrEnum):
     ERRORED = "errored"
 
 
-class TorrentsInput(PagedInput):
+class TorrentsInput(tq.DownloadInput):
     filter: TorrentFilter = Field(default=TorrentFilter.ALL, description="Which torrents")
     category: str | None = Field(
         default=None,
@@ -498,7 +502,13 @@ def _torrent(item: Mapping[str, Any], declared: masker.Declared | None) -> Torre
     # a fact about the torrent, so both are null.
     no_size = whole(item.get("sizeWhenDone")) == 0
     return Torrent(
-        name=tq.field(KIND, "torrent.name", item.get("name"), declared),
+        name=tq.field(
+            KIND,
+            "torrent.name",
+            download_code.hide(item.get("name"), item.get("hashString")),
+            declared,
+        ),
+        download=download_code.code(item.get("hashString")),
         category=tq.field(KIND, "torrent.category", labels, declared),
         state=_state(item.get("status")),
         progress=None if no_size else _fraction(item.get("percentDone")),
@@ -540,6 +550,10 @@ def _matches(item: Mapping[str, Any], arguments: TorrentsInput) -> bool:
         wanted = arguments.filter is TorrentFilter.ALL or _state(item.get("status")) == (
             arguments.filter.value
         )
+    if arguments.download is not None and not download_code.is_for(
+        arguments.download, item.get("hashString")
+    ):
+        return False
     return wanted and (arguments.category is None or arguments.category in _labels(item))
 
 
@@ -643,7 +657,10 @@ TOOLS: Final = (
         description=(
             "Torrents, newest first: name, labels (as category), state, progress, ratio, size, "
             "seeding time, times, the tracker's host and the error Transmission reports. The total "
-            "is exact. Never a tracker URL, magnet link, hash or peer. The error can name a folder "
+            "is exact. `download` is a code for the torrent (not its hash): the same code in a "
+            "queue or history of Sonarr or Radarr means the same download, and the `download` "
+            "argument lists that one. Never a tracker URL, magnet link, hash or peer. The error "
+            "can name a folder "
             "or file, unless the owner hides file paths. An answer that is more than one call can "
             "mask (many or long tracker values, a name or URL that is too long, or over 10 "
             "seconds of work) hides every name, category, error and host, and "

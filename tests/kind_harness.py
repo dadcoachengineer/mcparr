@@ -19,6 +19,7 @@ from typing import Any
 import httpx
 from pydantic import BaseModel
 
+from mcparr import download_code
 from mcparr.kinds.base import ServiceKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.login import LoginGate, SessionCache
@@ -34,6 +35,8 @@ from mcparr.tools.registry import (
     result_text,
 )
 
+# The installation secret a call derives download codes from (mcparr.download_code).
+TEST_SECRET = bytes(range(32))
 BASE_URL = "http://192.0.2.10:8989"
 FAKE_KEY = "fake-api-key-0000"
 FAKE_USER = "fake-user"
@@ -241,7 +244,8 @@ async def call(
     )
     # As the server does: arguments arrive as JSON and are validated as JSON.
     model: BaseModel = spec.input_model.model_validate_json(json.dumps(dict(arguments or {})))
-    output = await spec.run(context, model)
+    with download_code.deriving(TEST_SECRET):
+        output = await spec.run(context, model)
     assert isinstance(output, spec.output_model)
     # The text form is built without failing, and the result is JSON as the server sends it. The
     # text block holds the text form, then every field of the structured result (#104).

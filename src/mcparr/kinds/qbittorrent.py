@@ -53,12 +53,12 @@ from typing import Any, Final
 import anyio
 from pydantic import Field
 
+from mcparr import download_code
 from mcparr.config import KindSchema
 from mcparr.kinds import torrents as tq
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
     InstanceInput,
-    PagedInput,
     as_dict,
     as_list,
     choose_instance,
@@ -241,7 +241,7 @@ class TorrentFilter(StrEnum):
     ERRORED = "errored"
 
 
-class TorrentsInput(PagedInput):
+class TorrentsInput(tq.DownloadInput):
     filter: TorrentFilter = Field(default=TorrentFilter.ALL, description="Which torrents")
     category: str | None = Field(
         default=None,
@@ -287,7 +287,10 @@ def _torrent(item: Mapping[str, Any], declared: masker.Declared | None) -> Torre
     """One torrent; with no ``declared`` (the answer was over the cap), its name, category and
     tracker host are the redaction marker."""
     return Torrent(
-        name=_text("torrent.name", item.get("name"), declared),
+        name=_text(
+            "torrent.name", download_code.hide(item.get("name"), item.get("hash")), declared
+        ),
+        download=download_code.code(item.get("hash")),
         category=_text("torrent.category", item.get("category"), declared),
         state=word(item.get("state")),
         progress=number(item.get("progress")),
@@ -300,6 +303,10 @@ def _torrent(item: Mapping[str, Any], declared: masker.Declared | None) -> Torre
         tracker=tq.tracker_host(KIND, item.get("tracker"), declared),
         private=flag(item.get("private")),
     )
+
+
+def _hash(item: object) -> object:
+    return item.get("hash") if isinstance(item, dict) else None
 
 
 def _text(field: str, value: object, declared: masker.Declared | None) -> str | None:
@@ -322,16 +329,26 @@ def _project(listed: list[Any], limit: int) -> tuple[list[Torrent], str | None]:
 async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
     instance = choose_instance(context, KIND, arguments.instance)
     # One more than asked for tells whether some were left, without reading every torrent.
-    query: dict[str, str | int] = {"filter": arguments.filter.value, "limit": arguments.limit + 1}
+    query: dict[str, str | int] = {"filter": arguments.filter.value}
+    if arguments.download is None:
+        query["limit"] = arguments.limit + 1
     if arguments.category is not None:
         query["category"] = arguments.category
-    unfiltered = arguments.filter is TorrentFilter.ALL and arguments.category is None
+    unfiltered = (
+        arguments.filter is TorrentFilter.ALL
+        and arguments.category is None
+        and arguments.download is None
+    )
     client = context.client(instance)  # one client, so one login, for both reads
     try:
         listed = as_list(await get_json(client, "torrents", query=query), KIND, instance)
         counted = await get_json(client, "count") if unfiltered else None
     finally:
         await client.aclose()
+    if arguments.download is not None:
+        # A code can't be turned back into a hash, so the torrents are read and each one's code is
+        # compared: the one that has it is the answer.
+        listed = [t for t in listed if download_code.is_for(arguments.download, _hash(t))]
     # The thread runs in a copy of this task's context, so it sees the values held for the call,
     # and a user name it notes is noted in the same set (#300).
     projected, note = await masking(POOL, _project, listed, arguments.limit)
@@ -378,7 +395,10 @@ TOOLS: Final = (
         title="qBittorrent torrents",
         description=(
             "Torrents, newest first: name, category, state, progress, ratio, size, seeding time, "
-            "times and the tracker's host. The total is given only without a filter or category. "
+            "times and the tracker's host. The total is given only without a filter, category or "
+            "download. `download` is a code for the torrent (not its hash): the same code in a "
+            "queue or history of Sonarr or Radarr means the same download, and the `download` "
+            "argument lists that one. "
             "Never a tracker URL, magnet link, hash or path. An answer that is more than one call "
             "can mask (many or long tracker values, a name or URL that is too long, or over 10 "
             "seconds of work) hides every name, category and host, and says so in `note`."

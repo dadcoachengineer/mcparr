@@ -44,7 +44,8 @@ The reads, each from a ``POST /json``:
   names (Deluge keeps answering ``label.get_labels`` with the old names after the plugin is turned
   off, so the enabled plugins decide).
 
-Never returned: a torrent's hash (the key of Deluge's answer), tracker URLs (which carry passkeys:
+Never returned: a torrent's hash (the key of Deluge's answer, read to make its download code,
+:mod:`mcparr.download_code`), tracker URLs (which carry passkeys:
 ``trackers`` is read only to declare them, and ``tracker_host`` is shown as a tracker name),
 ``message`` and ``tracker_status`` (free text that can quote a URL), paths, ``files``, ``peers`` and
 the external address. Text in a torrent list goes through the shared masker by the code the torrent
@@ -66,13 +67,12 @@ from typing import Any, Final
 import anyio
 from pydantic import Field
 
-from mcparr import reasons
+from mcparr import download_code, reasons
 from mcparr.config import KindSchema
 from mcparr.kinds import torrents as tq
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
     InstanceInput,
-    PagedInput,
     as_dict,
     as_list,
     choose_instance,
@@ -481,7 +481,7 @@ class TorrentState(StrEnum):
     MOVING = "Moving"
 
 
-class TorrentsInput(PagedInput):
+class TorrentsInput(tq.DownloadInput):
     offset: int = Field(default=0, ge=0, le=1_000_000, description="How many torrents to skip")
     state: TorrentState = Field(default=TorrentState.ALL, description="Which torrents")
     category: str | None = Field(
@@ -556,6 +556,7 @@ def _torrent(item: Mapping[str, Any], declared: masker.Declared | None, now: flo
     seeding = whole(item.get("seeding_time"))
     return Torrent(
         name=_text("torrent.name", item.get("name"), declared),
+        download=item.get("download"),
         category=_text("torrent.category", item.get("label"), declared),
         state=word(item.get("state")),
         progress=_progress(item),
@@ -596,12 +597,21 @@ def _keep(item: Mapping[str, Any]) -> dict[str, Any]:
     return kept
 
 
+def _identified(item: dict[str, Any], key: str) -> dict[str, Any]:
+    """``item`` with its download code, and its name without the hash (its key in Deluge's answer),
+    which a torrent has as a name until Deluge has its metadata."""
+    item["download"] = download_code.code(key)
+    if "name" in item:
+        item["name"] = download_code.hide(item["name"], key)
+    return item
+
+
 def _cut(listed: object, instance: str) -> list[dict[str, Any]]:
     """The torrents of Deluge's answer (its hash is the key and is dropped), newest first, each cut
     to the keys asked for."""
     found = as_dict(listed, KIND, instance)
     items = [
-        (number(v.get("time_added")) or 0.0, k, _keep(v))
+        (number(v.get("time_added")) or 0.0, k, _identified(_keep(v), k))
         for k, v in found.items()
         if isinstance(v, dict)
     ]
@@ -630,7 +640,12 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
     finally:
         await client.aclose()
     now = _now()
-    matching = [i for i in listed if _has_label(i, arguments.category, arguments.state)]
+    matching = [
+        i
+        for i in listed
+        if _has_label(i, arguments.category, arguments.state)
+        and (arguments.download is None or i.get("download") == arguments.download)
+    ]
     page = matching[arguments.offset : arguments.offset + arguments.limit]
     # Every torrent declares its tracker URLs' values, the page's first, since a name on the page
     # can quote a tracker of one that is not.
@@ -701,7 +716,10 @@ TOOLS: Final = (
         title="Deluge torrents",
         description=(
             "Torrents, newest first: name, label, state, progress, ratio, size, seeding time, "
-            "times and the tracker's host. The total is exact. Never a tracker URL, hash, path or "
+            "times and the tracker's host. The total is exact. `download` is a code for the "
+            "torrent (not its hash): the same code in a queue or history of Sonarr or Radarr means"
+            " the same download, and the `download` argument lists that one. Never a tracker URL, "
+            "hash, path or "
             "message. An answer that is more than one call can mask (many or long tracker values, "
             "a name or URL that is too long, or over 10 seconds of work) hides every name, label "
             "and host, and says so in `note`."

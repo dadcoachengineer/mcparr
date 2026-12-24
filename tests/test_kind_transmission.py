@@ -31,7 +31,7 @@ from fake_transmission import (
 from kind_harness import FakeContext, call, dumped, tool
 from pydantic import ValidationError
 
-from mcparr import reasons
+from mcparr import download_code, reasons
 from mcparr.kinds import torrents as tq
 from mcparr.kinds import transmission as tr
 from mcparr.kinds.transmission import (
@@ -133,7 +133,6 @@ def test_no_field_that_holds_a_passkey_a_path_or_a_peer_is_asked_for() -> None:
         "fileStats",
         "downloadDir",
         "torrentFile",
-        "hashString",
         "comment",
         "creator",
         "webseeds",
@@ -167,6 +166,7 @@ def test_no_method_that_changes_or_reaches_out_is_on_the_list(method: str) -> No
     [
         # torrent-get: any change of its fields, an id filter, the table form, a tag
         {"method": "torrent-get", "arguments": {"fields": ["name", "hashString"]}},
+        {"method": "torrent-get", "arguments": {"fields": [*tr.TORRENT_FIELDS, "magnetLink"]}},
         {"method": "torrent-get", "arguments": {"fields": ["labels"], "ids": [1]}},
         {"method": "torrent-get", "arguments": {"fields": ["labels"], "format": "table"}},
         {"method": "torrent-get", "arguments": {"fields": ["labels"]}, "tag": 1},
@@ -584,6 +584,7 @@ async def test_one_torrent_is_every_field() -> None:
         "tracker": "<<untrusted:transmission.torrent.tracker>>tracker.example.org<</>>",
         "private": False,
         "error": None,
+        "download": download_code.code("8c212779b4abde7c6bc608063a0d008b7e40ce32"),
     }
 
 
@@ -771,7 +772,9 @@ def _path(rule: Any) -> dict[str, str] | None:
 def test_no_tool_takes_a_path_a_hash_or_an_id() -> None:
     for spec in TRANSMISSION.tools:
         properties = set(spec.input_schema.get("properties", {}))
-        assert properties <= {"instance", "limit", "offset", "filter", "category"}, spec.name
+        assert properties <= {"instance", "limit", "offset", "filter", "category", "download"}, (
+            spec.name
+        )
         assert spec.input_schema.get("additionalProperties") is False
 
 

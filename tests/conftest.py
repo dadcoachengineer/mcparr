@@ -23,6 +23,18 @@ def tools() -> frozenset[str]:
 
 
 @pytest.fixture(autouse=True)
+def _download_key() -> Iterator[None]:
+    """A test that runs a kind's code without the service (a projection called on its own) has the
+    installation key a call has, so it derives download codes as a call does."""
+    from kind_harness import TEST_SECRET
+
+    from mcparr import download_code
+
+    with download_code.deriving(TEST_SECRET):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _no_process_held_values() -> None:
     """Each test starts with no values held for the process log: a service another test built
     sets them (#134)."""

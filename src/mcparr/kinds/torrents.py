@@ -43,7 +43,10 @@ from datetime import UTC, datetime
 from typing import Any, ClassVar, Final
 from urllib.parse import unquote, urlsplit
 
-from mcparr.kinds.common import check_cancelled, redacted, text, whole
+from pydantic import Field, field_validator
+
+from mcparr import download_code
+from mcparr.kinds.common import PagedInput, check_cancelled, redacted, text, whole
 from mcparr.masking_policy import ValueKind
 from mcparr.safety import masker
 from mcparr.safety.redact import current_held
@@ -62,8 +65,37 @@ type TextsOf = Callable[[Mapping[str, Any]], Iterable[object]]
 # --- the output models ----------------------------------------------------------------------------
 
 
+class DownloadInput(PagedInput):
+    """A list of torrents that can be narrowed to one download by its code."""
+
+    download: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=download_code.LENGTH + len(download_code.PREFIX),
+        pattern=download_code.PATTERN.pattern,
+        description="Only this download, by its code (the `download` field of a queue or history "
+        "of Sonarr or Radarr, or of a list of another client). The same code is the same download "
+        "in every app.",
+    )
+
+    @field_validator("download", mode="before")
+    @classmethod
+    def _is_a_code(cls, value: object) -> object:
+        if value is not None and not download_code.is_code(value):
+            raise ValueError(
+                "download: not a download code. Give a `download` value an app returned: "
+                f"{download_code.PREFIX} and {download_code.LENGTH} letters or digits"
+            )
+        return value
+
+
 class Torrent(ToolItem):
     name: str | None
+    download: str | None = Field(
+        default=None,
+        description="A code for this download, the same in every app that has it: the same code in"
+        " a queue or history of Sonarr or Radarr means the same download. Not the torrent's hash.",
+    )
     category: str | None
     state: str | None
     progress: float | None

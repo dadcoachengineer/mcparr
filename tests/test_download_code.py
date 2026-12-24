@@ -1,0 +1,513 @@
+"""A code for a download, the same in every app that lists it (#498): the module, its use by the
+arrs and the torrent clients, and the real service, with the hash never in an answer, an error,
+Activity or the log."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import logging
+import re
+from pathlib import Path
+from typing import Any
+
+import httpx
+import mcp_types as types
+import pytest
+import yaml
+from deluge_server import Deluge
+from deluge_server import torrent as deluge_torrent
+from fake_transmission import FakeTransmission
+from fake_transmission import torrent as transmission_torrent
+from kind_harness import TEST_SECRET, call
+from mcp import Client
+from pydantic import ValidationError
+
+from mcparr import download_code
+from mcparr.cli import tool_names
+from mcparr.db import Database
+from mcparr.health import Health
+from mcparr.kinds.deluge import DELUGE
+from mcparr.kinds.qbittorrent import QBITTORRENT
+from mcparr.kinds.radarr import RADARR
+from mcparr.kinds.sonarr import SONARR
+from mcparr.kinds.transmission import TRANSMISSION
+from mcparr.runtime import load_runtime
+from mcparr.service import McpService
+
+pytestmark = pytest.mark.anyio
+
+HASH = "8c212779b4abde7c6bc608063a0d008b7e40ce32"
+OTHER = "0123456789abcdef0123456789abcdef01234567"
+THIRD = "fedcba9876543210fedcba9876543210fedcba98"
+
+
+# --- the module -----------------------------------------------------------------------------------
+
+
+def test_a_code_has_the_form_and_no_look_alike_letters() -> None:
+    found = download_code.code(HASH)
+    assert found is not None
+    assert re.fullmatch(r"dl-[a-hj-km-np-z2-9]{9}", found)
+    assert download_code.is_code(found)
+    assert not set("il01o") & set(found[3:])
+    assert not download_code.is_code("dl-0il1ooooo")
+    assert not download_code.is_code("dl-abc")
+    assert not download_code.is_code("DL-ABCDEFGHJ")
+    assert not download_code.is_code(None)
+
+
+def test_the_case_and_the_space_around_an_id_do_not_matter() -> None:
+    assert (
+        download_code.code(HASH)
+        == download_code.code(HASH.upper())
+        == download_code.code(f"  {HASH}\n")
+    )
+    assert download_code.code(HASH) != download_code.code(OTHER)
+    assert download_code.is_for(download_code.code(HASH) or "", HASH.upper())
+    assert not download_code.is_for(download_code.code(HASH) or "", OTHER)
+
+
+@pytest.mark.parametrize("bad", [None, "", "   ", 5, 1.5, ["a"], b"abc", True])
+def test_an_id_that_is_not_a_string_has_no_code(bad: object) -> None:
+    assert download_code.code(bad) is None
+
+
+def test_the_same_secret_gives_the_same_code_and_another_secret_another() -> None:
+    with download_code.deriving(b"a" * 32):
+        first = download_code.code(HASH)
+    with download_code.deriving(b"a" * 32):  # a restart: the same secret again
+        again = download_code.code(HASH)
+    with download_code.deriving(b"b" * 32):  # another installation
+        other = download_code.code(HASH)
+    assert first == again
+    assert first != other
+
+
+def test_the_code_is_not_the_credential_fingerprint_of_the_secret() -> None:
+    """Domain separation: the HMAC every other use of the secret makes, of the same id, is not a
+    code, and no code is made without the label."""
+    plain = hmac.new(TEST_SECRET, HASH.encode(), hashlib.sha256).digest()
+    naive = int.from_bytes(plain[:16], "big")
+    letters = []
+    for _ in range(download_code.LENGTH):
+        naive, index = divmod(naive, len(download_code.ALPHABET))
+        letters.append(download_code.ALPHABET[index])
+    assert download_code.code(HASH) != download_code.PREFIX + "".join(letters)
+
+
+def test_a_call_outside_the_service_has_no_key() -> None:
+    token = download_code._KEY.set(None)
+    try:
+        with pytest.raises(RuntimeError, match="inside a tool call"):
+            download_code.code(HASH)
+    finally:
+        download_code._KEY.reset(token)
+
+
+def test_the_key_ends_with_the_call() -> None:
+    token = download_code._KEY.set(None)
+    try:
+        with download_code.deriving(b"c" * 32):
+            assert download_code.code(HASH) is not None
+        with pytest.raises(RuntimeError):
+            download_code.code(HASH)
+    finally:
+        download_code._KEY.reset(token)
+
+
+def test_a_name_that_is_the_hash_shows_the_code_in_its_place() -> None:
+    found = download_code.code(HASH)
+    assert download_code.hide(HASH.upper(), HASH) == found
+    assert download_code.hide(f"Show [{HASH}] 1080p", HASH) == f"Show [{found}] 1080p"
+    assert download_code.hide("Show 1080p", HASH) == "Show 1080p"
+    assert download_code.hide(None, HASH) is None
+    assert download_code.hide("Show", None) == "Show"
+
+
+# --- the arrs -------------------------------------------------------------------------------------
+
+
+def _sonarr_row(download_id: str | None, **extra: Any) -> dict[str, Any]:
+    return {
+        "title": "Example.Show.S02E05.1080p",
+        "seriesId": 7,
+        "episodeId": 71,
+        "series": {"title": "Example Show", "id": 7},
+        "episode": {"seasonNumber": 2, "episodeNumber": 5, "title": "Five", "id": 71},
+        "downloadId": download_id,
+        "status": "downloading",
+        **extra,
+    }
+
+
+async def test_sonarr_queue_and_history_give_the_code_and_the_ids() -> None:
+    queue = {"page": 1, "pageSize": 500, "totalRecords": 1, "records": [_sonarr_row(HASH.upper())]}
+    out, _ = await call(SONARR, "sonarr_queue", {"/api/v3/queue": queue})
+    [item] = out.model_dump()["items"]
+    assert item["download"] == download_code.code(HASH)
+    assert (item["series_id"], item["episode_id"]) == (7, 71)
+    history = {
+        "sortKey": "date",
+        "sortDirection": "descending",
+        "totalRecords": 1,
+        "records": [
+            _sonarr_row(HASH.upper(), eventType="grabbed", date="2026-12-20T07:00:00Z", id=5)
+        ],
+    }
+    out, _ = await call(SONARR, "sonarr_history", {"/api/v3/history": history})
+    [event] = out.model_dump()["items"]
+    assert event["download"] == download_code.code(HASH)
+    assert (event["series_id"], event["episode_id"]) == (7, 71)
+
+
+async def test_a_queue_row_without_ids_or_a_download_id_has_none() -> None:
+    row = {"title": "Stray.Release", "status": "queued", "series": None, "downloadId": None}
+    queue = {"page": 1, "pageSize": 500, "totalRecords": 1, "records": [row]}
+    out, _ = await call(SONARR, "sonarr_queue", {"/api/v3/queue": queue})
+    [item] = out.model_dump()["items"]
+    assert (item["download"], item["series_id"], item["episode_id"]) == (None, None, None)
+
+
+async def test_radarr_queue_and_history_give_the_code_and_the_movie_id() -> None:
+    row = {
+        "title": "Example.Movie.2024.2160p",
+        "movieId": 11,
+        "movie": {"title": "Example Movie", "year": 2024, "id": 11},
+        "downloadId": HASH.upper(),
+        "status": "downloading",
+    }
+    queue = {"page": 1, "pageSize": 500, "totalRecords": 1, "records": [row]}
+    out, _ = await call(RADARR, "radarr_queue", {"/api/v3/queue": queue})
+    [item] = out.model_dump()["items"]
+    assert (item["download"], item["movie_id"]) == (download_code.code(HASH), 11)
+    history = {
+        "sortKey": "date",
+        "sortDirection": "descending",
+        "totalRecords": 1,
+        "records": [{**row, "eventType": "grabbed", "date": "2026-12-20T07:00:00Z", "id": 5}],
+    }
+    out, _ = await call(RADARR, "radarr_history", {"/api/v3/history": history})
+    [event] = out.model_dump()["items"]
+    assert (event["download"], event["movie_id"]) == (download_code.code(HASH), 11)
+
+
+async def test_a_release_named_by_its_hash_shows_the_code_and_never_the_hash() -> None:
+    row = _sonarr_row(HASH.upper(), title=HASH)
+    queue = {"page": 1, "pageSize": 500, "totalRecords": 1, "records": [row]}
+    out, _ = await call(SONARR, "sonarr_queue", {"/api/v3/queue": queue})
+    blob = json.dumps(out.model_dump(mode="json")) + out.text()
+    assert HASH not in blob.lower()
+
+
+# --- the torrent clients --------------------------------------------------------------------------
+
+
+def _qb(name: str, hash_: str) -> dict[str, Any]:
+    return {
+        "name": name,
+        "hash": hash_,
+        "magnet_uri": f"magnet:?xt=urn:btih:{hash_}&dn=x",
+        "category": "tv",
+        "state": "stalledUP",
+        "progress": 1,
+        "ratio": 1.5,
+        "size": 1000,
+        "added_on": 1765000000,
+        "tracker": "https://tracker.example.org/announce",
+    }
+
+
+async def _qb_list(rows: list[dict[str, Any]], arguments: dict[str, Any] | None = None) -> Any:
+    answers = {"/api/v2/torrents/info": rows, "/api/v2/torrents/count": b"3"}
+    out, context = await call(QBITTORRENT, "qbittorrent_torrents", answers, arguments)
+    return out, context
+
+
+async def test_qbittorrent_gives_the_same_code_as_the_arr_for_a_hash_in_lower_case() -> None:
+    queue = {
+        "page": 1,
+        "pageSize": 500,
+        "totalRecords": 1,
+        "records": [_sonarr_row(HASH.upper())],
+    }
+    arr, _ = await call(SONARR, "sonarr_queue", {"/api/v3/queue": queue})
+    client, _ = await _qb_list([_qb("Other", OTHER), _qb("Show", HASH)])
+    wanted = arr.model_dump()["items"][0]["download"]
+    by_name = {t["name"].split(">>")[1].split("<<")[0]: t for t in client.model_dump()["items"]}
+    assert by_name["Show"]["download"] == wanted
+    assert by_name["Other"]["download"] != wanted
+    assert HASH not in json.dumps(client.model_dump()) + client.text()
+
+
+async def test_qbittorrent_finds_one_download_by_its_code_among_many() -> None:
+    rows = [_qb(f"T{n}", f"{n:040x}") for n in range(1, 400)]
+    rows.append(_qb("Show", HASH))
+    out, context = await _qb_list(rows, {"download": download_code.code(HASH)})
+    [item] = out.model_dump()["items"]
+    assert item["download"] == download_code.code(HASH)
+    # The whole list was read, with no limit, since a code can't be turned back into a hash.
+    info = next(r for r in context.sent if r.url.path.endswith("/torrents/info"))
+    assert "limit" not in info.url.params
+    assert (out.returned, out.truncated, out.total) == (1, False, None)
+    none, _ = await _qb_list(rows, {"download": "dl-" + "a" * 9})
+    assert none.model_dump()["items"] == []
+
+
+@pytest.mark.parametrize(
+    "bad", ["abc", HASH, "dl-", "dl-ABCDEFGHJ", "dl-0123456789", "dl-abcdefghjk", ""]
+)
+def test_a_download_that_is_not_a_code_is_refused_in_plain_words(bad: str) -> None:
+    for kind, name in (
+        (QBITTORRENT, "qbittorrent_torrents"),
+        (TRANSMISSION, "transmission_torrents"),
+        (DELUGE, "deluge_torrents"),
+    ):
+        spec = next(t for t in kind.tools if t.name == name)
+        with pytest.raises(ValidationError, match="not a download code") as raised:
+            spec.input_model.model_validate_json(json.dumps({"download": bad}))
+        assert HASH not in str(raised.value) or bad == HASH
+
+
+async def test_a_torrent_named_by_its_hash_shows_the_code_instead() -> None:
+    out, _ = await _qb_list([_qb(HASH, HASH)])
+    assert HASH not in json.dumps(out.model_dump()) + out.text()
+    assert str(download_code.code(HASH)) in json.dumps(out.model_dump())
+
+
+RPC = "/transmission/rpc"
+
+
+async def test_transmission_asks_for_the_hash_and_never_returns_it() -> None:
+    rows = [
+        transmission_torrent(0, hashString=HASH.upper(), name="Show"),
+        transmission_torrent(1, hashString=OTHER, name="Other"),
+    ]
+    out, _ = await call(TRANSMISSION, "transmission_torrents", {RPC: FakeTransmission(rows)})
+    codes = {i["download"] for i in out.model_dump()["items"]}
+    assert codes == {download_code.code(HASH), download_code.code(OTHER)}
+    assert HASH not in (json.dumps(out.model_dump()) + out.text()).lower()
+    found, context = await call(
+        TRANSMISSION,
+        "transmission_torrents",
+        {RPC: FakeTransmission(rows)},
+        {"download": download_code.code(HASH)},
+    )
+    [item] = found.model_dump()["items"]
+    assert item["download"] == download_code.code(HASH)
+    assert found.model_dump()["total"] == 1
+    asked = [json.loads(r.content) for r in context.sent if r.content]
+    assert any("hashString" in a.get("arguments", {}).get("fields", []) for a in asked)
+
+
+async def test_deluge_gives_the_code_of_the_key_and_filters_by_it() -> None:
+    server = Deluge(
+        {
+            HASH.upper(): deluge_torrent("Show", time_added=1_765_000_300),
+            OTHER: deluge_torrent("Other", time_added=1_765_000_200),
+            THIRD: deluge_torrent(HASH, time_added=1_765_000_100),
+        }
+    )
+    out, _ = await call(DELUGE, "deluge_torrents", {"/json": server})
+    items = out.model_dump()["items"]
+    assert items[0]["download"] == download_code.code(HASH)
+    assert {i["download"] for i in items} == {
+        download_code.code(HASH),
+        download_code.code(OTHER),
+        download_code.code(THIRD),
+    }
+    assert HASH not in (json.dumps(out.model_dump()) + out.text()).lower()
+    server = Deluge({HASH: deluge_torrent("Show"), OTHER: deluge_torrent("Other")})
+    found, _ = await call(
+        DELUGE, "deluge_torrents", {"/json": server}, {"download": download_code.code(OTHER)}
+    )
+    [only] = found.model_dump()["items"]
+    assert only["download"] == download_code.code(OTHER)
+    assert found.model_dump()["total"] == 1
+
+
+async def test_all_three_clients_and_both_arrs_give_one_code_for_one_hash() -> None:
+    queue = {"page": 1, "pageSize": 500, "totalRecords": 1, "records": [_sonarr_row(HASH.upper())]}
+    sonarr, _ = await call(SONARR, "sonarr_queue", {"/api/v3/queue": queue})
+    radarr_row = {"title": "M", "movieId": 3, "downloadId": HASH.upper(), "movie": {"title": "M"}}
+    radarr_queue = {"page": 1, "pageSize": 500, "totalRecords": 1, "records": [radarr_row]}
+    radarr, _ = await call(RADARR, "radarr_queue", {"/api/v3/queue": radarr_queue})
+    qb, _ = await _qb_list([_qb("Show", HASH)])
+    tr_, _ = await call(
+        TRANSMISSION,
+        "transmission_torrents",
+        {RPC: FakeTransmission([transmission_torrent(0, hashString=HASH.upper())])},
+    )
+    dl, _ = await call(
+        DELUGE, "deluge_torrents", {"/json": Deluge({HASH.upper(): deluge_torrent("Show")})}
+    )
+    codes = {
+        sonarr.model_dump()["items"][0]["download"],
+        radarr.model_dump()["items"][0]["download"],
+        qb.model_dump()["items"][0]["download"],
+        tr_.model_dump()["items"][0]["download"],
+        dl.model_dump()["items"][0]["download"],
+    }
+    assert codes == {download_code.code(HASH)}
+
+
+# --- the real service, two kinds ------------------------------------------------------------------
+
+SONARR_URL = "http://192.0.2.10:8989"
+QB_URL = "http://192.0.2.20:8080"
+
+
+def _handler(hash_for_arr: str, hash_for_client: str) -> Any:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "192.0.2.10":
+            if request.url.path == "/api/v3/queue":
+                row = _sonarr_row(hash_for_arr.upper())
+                body = {"page": 1, "pageSize": 500, "totalRecords": 1, "records": [row]}
+                return httpx.Response(200, json=body)
+            return httpx.Response(404)
+        if request.url.path == "/api/v2/auth/login":
+            return httpx.Response(200, text="Ok.", headers={"set-cookie": "SID=fake-session-0000"})
+        if request.url.path == "/api/v2/torrents/info":
+            rows = [_qb("Other", OTHER), _qb(f"Show {hash_for_client}", hash_for_client)]
+            return httpx.Response(200, json=rows)
+        if request.url.path == "/api/v2/torrents/count":
+            return httpx.Response(200, text="2")
+        return httpx.Response(404)
+
+    return handle
+
+
+KINDS = {"sonarr": SONARR, "qbittorrent": QBITTORRENT}
+INSTANCES = [
+    {
+        "kind": "sonarr",
+        "name": "tv",
+        "url": SONARR_URL,
+        "credential": {"api_key": {"env": "SONARR_KEY"}},
+    },
+    {
+        "kind": "qbittorrent",
+        "name": "dl",
+        "url": QB_URL,
+        "credential": {"username": {"env": "QB_USER"}, "password": {"env": "QB_PASS"}},
+    },
+]
+
+
+def serve(data_dir: Path, handler: Any) -> McpService:
+    (data_dir / "config.yaml").write_text(
+        yaml.safe_dump(json.loads(json.dumps({"instances": INSTANCES}))), encoding="utf-8"
+    )
+    db = Database(data_dir / "mcparr.db")
+    db.confirm_binding("env:SONARR_KEY", SONARR_URL)
+    db.confirm_binding("env:QB_USER", QB_URL)
+    db.confirm_binding("env:QB_PASS", QB_URL)
+    runtime = load_runtime(
+        data_dir,
+        kinds={k: v.schema for k, v in KINDS.items()},
+        tools=tool_names(KINDS),
+        env={
+            "SONARR_KEY": "fake-api-key-0000",
+            "QB_USER": "fake-user",
+            "QB_PASS": "fake-pass-0000",
+        },
+        create_credentials=True,
+    )
+    return McpService(
+        runtime=runtime,
+        kinds=KINDS,
+        db=db,
+        health=Health(),
+        transport=httpx.MockTransport(handler),
+    )
+
+
+async def ask(service: McpService, tool: str, arguments: dict[str, Any]) -> types.CallToolResult:
+    async with Client(service.server, mode="legacy") as client:
+        return await client.call_tool(tool, arguments)
+
+
+def said(result: types.CallToolResult) -> str:
+    return "\n".join(c.text for c in result.content if isinstance(c, types.TextContent))
+
+
+async def test_the_queue_and_the_client_give_one_code_and_the_hash_goes_nowhere(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    service = serve(tmp_path, _handler(HASH, HASH))
+    queue = await ask(service, "sonarr_queue", {})
+    listed = await ask(service, "qbittorrent_torrents", {})
+    assert not queue.is_error
+    assert not listed.is_error
+    assert queue.structured_content is not None
+    assert listed.structured_content is not None
+    wanted = queue.structured_content["items"][0]["download"]
+    assert re.fullmatch(r"dl-[a-hj-km-np-z2-9]{9}", wanted)
+    # Not taken for a key: the masker leaves it as it is, in the text and in the structure.
+    assert wanted in said(queue)
+    assert wanted in said(listed)
+    codes = [t["download"] for t in listed.structured_content["items"]]
+    assert wanted in codes
+    # One download found by its code in the client.
+    found = await ask(service, "qbittorrent_torrents", {"download": wanted})
+    assert found.structured_content is not None
+    assert [t["download"] for t in found.structured_content["items"]] == [wanted]
+    # A code that is not one is refused, and says so.
+    bad = await ask(service, "qbittorrent_torrents", {"download": "nonsense"})
+    assert bad.is_error
+    assert "not a download code" in said(bad)
+    # A hash passed as a code is refused and not echoed.
+    hashed = await ask(service, "qbittorrent_torrents", {"download": HASH})
+    assert hashed.is_error
+    assert "not a download code" in said(hashed)
+    # The hash is in no answer, no error, no Activity row and no log line.
+    everything = [
+        said(r) + json.dumps(r.structured_content) for r in (queue, listed, found, bad, hashed)
+    ]
+    activity = [repr(entry) for entry in service._db.recent_activity()]
+    logged = [record.getMessage() for record in caplog.records]
+    for blob in (*everything, *activity, *logged):
+        assert HASH not in blob.lower()
+        assert HASH.upper() not in blob
+    assert activity  # the calls were recorded
+
+
+async def test_another_installation_gives_another_code_and_a_restart_the_same(
+    tmp_path: Path,
+) -> None:
+    first_dir, second_dir = tmp_path / "one", tmp_path / "two"
+    first_dir.mkdir()
+    second_dir.mkdir()
+
+    async def code_of(directory: Path) -> str:
+        service = serve(directory, _handler(HASH, HASH))
+        result = await ask(service, "sonarr_queue", {})
+        assert result.structured_content is not None
+        return str(result.structured_content["items"][0]["download"])
+
+    one = await code_of(first_dir)
+    assert await code_of(first_dir) == one  # a restart: the credential file is the same
+    assert await code_of(second_dir) != one
+
+
+async def test_text_from_an_app_that_looks_like_a_code_is_fenced_and_is_no_code(
+    tmp_path: Path,
+) -> None:
+    forged = download_code.code(OTHER) or ""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v3/queue":
+            row = _sonarr_row(HASH.upper(), title=f"Show {forged}")
+            body = {"page": 1, "pageSize": 500, "totalRecords": 1, "records": [row]}
+            return httpx.Response(200, json=body)
+        return httpx.Response(404)
+
+    service = serve(tmp_path, handle)
+    result = await ask(service, "sonarr_queue", {})
+    assert result.structured_content is not None
+    [item] = result.structured_content["items"]
+    assert item["download"] != forged
+    assert item["release"].startswith("<<untrusted:sonarr.queue.title>>")
+    assert forged in item["release"]

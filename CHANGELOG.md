@@ -5,6 +5,17 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A code for each download, the same in every app
+  ([#498](https://github.com/dadcoachengineer/mcparr/issues/498), part 1):** the queue and the history
+  of Sonarr and Radarr, and the torrents of qBittorrent, Transmission and Deluge, have a `download`
+  field: `dl-` and nine letters and digits, made from the download's id (a torrent's hash, in either
+  case) with a key derived from the installation's secret. The same download has the same code in every
+  app, so an assistant that sees a stuck episode in `sonarr_queue` finds it in the client by an equal
+  field, and the clients take `download` as an argument. The hash is never returned, and a torrent
+  named by its hash shows the code in the name's place. Without the secret, nobody can check a hash
+  against a code, and another installation gives other codes. The queue and the history also give
+  `series_id` and `episode_id` (Sonarr) and `movie_id` (Radarr). Transmission is asked for one more
+  field, `hashString`. Answers have the new fields and no other change.
 - **Deluge:** `deluge_transfer`, `deluge_torrents` and `deluge_categories`, read-only, through the Web UI's JSON-RPC (Deluge 2.0 to 2.2). The password gives an administrator's session, so only MCParr's request list keeps it to reads. MCParr asks first whether the Web UI has a daemon and never connects one.
 - **`sonarr_queue` and `radarr_queue` list downloads the app doesn't recognize
   ([#411](https://github.com/dadcoachengineer/mcparr/issues/411)):** a download added to the client

@@ -10,6 +10,7 @@ import pytest
 from kind_harness import FAKE_PASSWORD, FAKE_SESSION, FAKE_USER, FakeContext, call, dumped, tool
 from pydantic import ValidationError
 
+from mcparr import download_code
 from mcparr.kinds import KINDS
 from mcparr.kinds import qbittorrent as qb
 from mcparr.kinds.common import InstanceInput
@@ -460,6 +461,7 @@ async def test_torrents_project_each_field() -> None:
         "last_activity": "2025-12-07T06:46:40Z",
         "tracker": "<<untrusted:qbittorrent.torrent.tracker>>tracker.example.org<</>>",
         "private": True,
+        "download": download_code.code("8c212779b4abde7c6bc608063a0d008b7e40ce32"),
     }
     # An empty category, a time of -1 (never), no tracker yet, and private unknown (4.6, or no
     # metadata yet).
