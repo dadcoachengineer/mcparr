@@ -1578,6 +1578,10 @@ async def test_the_error_of_a_job_that_a_plugin_failed_says_why() -> None:
         ('{"error": true, "message": "no such encoder"}', True),
         ("Conversion failed!", True),
         ("[-error-]: x", True),
+        # A message before the mark is one, whatever Tdarr writes behind it.
+        ("Conversion failed! [-error-]", True),
+        ("ffmpeg exited with code 1: Conversion failed! [-error-]:", True),
+        ('Plugin said "error": true', True),
     ],
 )
 async def test_a_line_that_says_only_that_there_was_an_error_is_not_the_error(
@@ -1590,8 +1594,17 @@ async def test_a_line_that_says_only_that_there_was_an_error_is_not_the_error(
     assert ("the first error" not in (output.files[0].error or "")) is says
 
 
+async def test_a_hidden_line_with_a_message_before_the_mark_is_the_error() -> None:
+    text = "the first error is here\nError in /data/My fake/key-0000/x could not be read [-error-]:"
+    answers_ = failed_answers(**{report_path("job-new"): report("job-new", text=text)})
+    with holding(HeldSecrets(["fake/key-0000"])):
+        output, _ = await call(TDARR, "tdarr_failed", answers_, {"check": "transcode", "limit": 1})
+    assert isinstance(output, td.Failed)
+    assert output.files[0].error == fenced("report.error", "[REDACTED]")
+
+
 async def test_a_heading_with_a_hidden_name_before_it_is_not_the_error_either() -> None:
-    text = "the first error is here\n/My fake/key-0000/x [-error-]:"
+    text = "the first error is here\n/My fake/key-0000/x:Worker config [-error-]:"
     answers_ = failed_answers(**{report_path("job-new"): report("job-new", text=text)})
     with holding(HeldSecrets(["fake/key-0000"])):
         output, _ = await call(TDARR, "tdarr_failed", answers_, {"check": "transcode", "limit": 1})
