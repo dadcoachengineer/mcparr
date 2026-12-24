@@ -126,6 +126,17 @@ def test_an_unclosed_quote_stops_at_the_end_of_its_json_string() -> None:
     assert '"b": "after"' in line
 
 
+@pytest.mark.parametrize("line", ['{"token":"', "{'token':'", '{\\"token\\":\\"'])
+@pytest.mark.parametrize("left", [1, 12, 23, 24])
+def test_a_text_cut_inside_a_quoted_value_still_says_that_it_was_cut(line: str, left: int) -> None:
+    secret = "HpFr7FGG1YwQ4D55DwKU6JUD"
+    before = "a b c " + line
+    out = redact(f'{before}{secret}" and more', max_length=len(before) + left)
+    assert out.endswith("[REDACTED]…[truncated before redaction]")
+    assert out.startswith("a b c ")
+    assert secret[:3] not in out
+
+
 def test_an_unclosed_quote_cut_by_the_length_still_hides() -> None:
     line = service._for_record(f'{{"q": "password=\\"{SECRET}', lines=True, max_length=40)
     assert SECRET not in line
