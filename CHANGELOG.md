@@ -5,6 +5,56 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Follow a title from Tracearr or Seerr to the media server
+  ([#498](https://github.com/dadcoachengineer/mcparr/issues/498), part 3):** `tracearr_history`,
+  `tracearr_streams` and `seerr_requests` give the media server's own id of the title (a Plex rating
+  key, or a Jellyfin or Emby item id), and `plex_item`, `jellyfin_item` or `emby_item` takes it as it
+  is: `plex_item` and `plex_collection` now accept a rating key as a number or as text. Tracearr's
+  tools also give `server_id`, the same as `tracearr_status`, and `tracearr_history` can be asked for
+  one item by `rating_key` and `server_id`, which finds a play Tracearr could not match to a title.
+  `seerr_requests` can be asked for one title by `tmdb_id`; Seerr cannot filter by it, so MCParr
+  searches the newest 250 requests and says how many it searched. Fields added; none removed.
+- **SABnzbd:** its queue, history, speed, pause and why, free space, quota, news servers' traffic
+  and connections, warnings and categories, read-only. SABnzbd has no key that only reads, so MCParr
+  sends only these reads with the API key in the request body, and no link, key or password of a
+  job or server is shown.
+- **A stop tells the client what it cut off
+  ([#491](https://github.com/dadcoachengineer/mcparr/issues/491),
+  [#492](https://github.com/dadcoachengineer/mcparr/issues/492),
+  [#493](https://github.com/dadcoachengineer/mcparr/issues/493)):** a tool call still running when
+  MCParr stops is ended with an error result, which Activity records with the new reason `stopped`,
+  and the log line names the tool. A request cut off before it was answered gets HTTP 503 with
+  `Connection: close`, not 500. A `mcparr --stdio` process now answers every request it read before
+  its input closed, for up to 3 seconds, where it used to drop all but the first few; what is still
+  open then is cut off, with one log line that says how many.
+- **`qbittorrent_categories` and `qbittorrent_torrents` say how far torrents are from their goal
+  (#453):** `qbittorrent_categories` keeps its names and adds, for all torrents and for each
+  category ("no category" its own entry), how many torrents there are and their size in bytes,
+  split into goal reached, not reached yet, no goal and still downloading (plus not checked, for a
+  torrent that is checking, moving or in error), and how many share files. Sizes are an upper
+  bound, and the answer says so: hard-linked and cross-seeded files count each time, and
+  snapshots or a recycle bin keep space. `qbittorrent_torrents` gives each torrent a `goal`: its
+  ratio, seeding time and inactive time limits (no limit told from not known), the share of the
+  goal reached, and the nearest limit. `past_goal` shows only torrents past their goal. A torrent
+  that qbit_manage holds at no limit has no goal in qBittorrent and counts as that. Everything
+  comes from `torrents/info`, which was already read: no request was added, and nothing changes,
+  stops or removes a torrent. `docs/services.md` has the facts read from qBittorrent's source.
+  A goal is called reached only where qBittorrent itself would act: a torrent never active (its
+  `last_activity` is its added time), a time past a year on 4.x, a ratio of -1 and an inactive
+  time with no `Date` header to measure from are left unmeasured, each with its reason. A goal is
+  only the limits set in qBittorrent, not a tracker's own rules, and reaching it may only stop the
+  torrent: the torrents past their goal are split by what qBittorrent 5.x does there. A torrent
+  with no size is counted and flagged. The `Date` is trusted only within 2 minutes of MCParr's clock (a proxy writes its own), and a mode of `Default` still gives an answer where it cannot matter. `qbittorrent_categories` reads the list as it arrives, so
+  a library over 16 MiB (about 9,000 torrents) is counted, and past 128 MiB it gives the names and
+  says the sizes were not read.
+- **Lidarr** (read-only): `lidarr_status`, `lidarr_storage`, `lidarr_queue` (downloads Lidarr
+  cannot match to an artist are listed, marked `unknown`, with `known_total` and `unknown_total`),
+  `lidarr_history` (`since`, an event and `artist_id` narrow it, read on with `offset`; at most
+  250 events a page, and none of a deleted artist or album),
+  `lidarr_missing` (read on with `offset`; `artist_id` or `name` keep one artist's albums),
+  `lidarr_calendar` and `lidarr_item`, Lidarr's own warnings in `stack_health`, and artists in
+  `stack_find`. They are named and work as Sonarr's and Radarr's do. With Lidarr that makes 30
+  apps and 103 tools.
 - **A Tracearr API key is hidden by its prefix.** A key that starts `trr_pub_` and has 20 or more
   letters, digits, `_` or `-` after it is hidden, as is the front of one a cut text ends in. Of
   20,000 made-up keys of 43 characters, 233 showed in part before and none now. Only that prefix
@@ -229,7 +279,6 @@ heading to the next, as the notes of that version's GitHub Release.
   No hash, magnet link or tracker URL is returned, and no folder but in a torrent's error text,
   which the Masking page's `file_path` setting hides. A wrong user name or password is sent once
   and never again until it changes.
-
 - **autobrr's errors show the release's name**
   ([#443](https://github.com/dadcoachengineer/mcparr/issues/443)). The error of a failed push repeats the release's name, and the first part of a name with no file
   extension read `[REDACTED-HOST]` (`The.General.1926.2160p.AMZN.WEB-DL.DDP2.0.H.265-TESTGRP` read
