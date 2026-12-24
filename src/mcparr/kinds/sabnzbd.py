@@ -66,7 +66,6 @@ from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
     InstanceInput,
     PagedInput,
-    app_version,
     as_list,
     check_cancelled,
     choose_instance,
@@ -75,6 +74,7 @@ from mcparr.kinds.common import (
     masking,
     redacted,
     text,
+    unexpected,
     whole,
     word,
 )
@@ -1384,9 +1384,11 @@ async def categories(context: ToolContext, arguments: InstanceInput) -> Categori
 
 async def probe(client: ServiceClient) -> Probe:
     """The version, then a read that needs the key: ``version`` answers without one."""
-    version = app_version(
-        (await _post(client, "version", client.instance)).get("version"), KIND, client.instance
-    )
+    # ``__version__`` is a number, or the branch name in a build from a branch (version.py): any
+    # version-shaped text, but the key must be there.
+    version = clean_version((await _post(client, "version", client.instance)).get("version"))
+    if version is None:
+        raise unexpected(KIND, client.instance)
     try:
         await _post(client, "queue", client.instance, {"limit": 1})
     except ToolError as error:

@@ -44,7 +44,7 @@ from mcparr.tools.registry import (
     ToolError,
     UnknownInstance,
 )
-from mcparr.tools.stack import run_probe
+from mcparr.tools.stack import NOT_THE_APPS, run_probe
 
 pytestmark = pytest.mark.anyio
 
@@ -462,7 +462,7 @@ async def test_a_probe_gives_the_word_of_what_failed() -> None:
     result = await probing(UnexpectedAnswerForTest("the answer is not Uptime Kuma's metrics"))
     assert (result.state, result.detail, result.reason) == (
         "error",
-        "the answer is not in the expected shape",
+        NOT_THE_APPS,
         "unexpected answer",
     )
     assert (await probing(RuntimeError("boom"))).reason == "internal"

@@ -205,12 +205,19 @@ def as_app_dict(value: object, kind: str, instance: str, *keys: str) -> dict[str
     return data
 
 
-def app_version(value: object, kind: str, instance: str) -> str:
-    """A version that looks like one (it has a digit), or the answer is not the app's (#506)."""
-    version = clean_version(value)
-    if version is None or not any(char.isdigit() for char in version):
+_DIGIT_VERSION: Final = re.compile(r"v?[0-9][ -~]{0,63}")
+
+
+def app_version(value: object, kind: str, instance: str) -> str | None:
+    """The version of an app whose own version text always starts with a digit, after an optional
+    ``v`` (qBittorrent's ``QBT_VERSION`` is ``v`` and the number, a build or status suffix
+    after it; Maintainerr's is its package version, ``0.0.0`` without one), whatever follows:
+    ``5.3.0.1``, ``v4.6.7``, ``4.6.7rc1``. Any other text is not the app's (#506), and nothing
+    printable is turned away for what follows the number. The result is the version as it is
+    shown, None where it is too odd to show."""
+    if not isinstance(value, str) or not _DIGIT_VERSION.fullmatch(value) or "<" in value:
         raise unexpected(kind, instance)
-    return version
+    return clean_version(value)
 
 
 def as_list(value: object, kind: str, instance: str) -> list[Any]:

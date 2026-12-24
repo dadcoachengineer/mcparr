@@ -10,8 +10,9 @@ heading to the next, as the notes of that version's GitHub Release.
   Lidarr said `ok` for any JSON, such as a list, and qBittorrent for any text, so a page of another
   service at the address passed. The status check of every kind now needs a key the app always
   sends (its version, or the one its tools read), or, for qBittorrent and Maintainerr, a version
-  with a digit. Anything else is `error`, "the answer is not in the expected shape", as the app's
-  own tools say. An entry of the health list that is not one of the app's checks is no warning
+  that starts with a digit. Anything else is `error`, "the answer is not in the expected shape"
+  as the app's own tools say, and asks whether the address is right or a login page or proxy is in
+  front of the app. An entry of the health list that is not one of the app's checks is no warning
   any more. Before, `{}` also passed for autobrr, Bazarr, Calibre-Web, Docker, Emby, FlareSolverr,
   Jellyfin, MouseHole, ReadMeABook, SABnzbd, Seerr, Shelfmark and Tdarr.
 - **A name from one answer works in the next tool

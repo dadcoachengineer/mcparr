@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 
 import httpx
@@ -10,7 +11,7 @@ import pytest
 from mcparr.kinds import KINDS
 from mcparr.kinds.base import ServiceKind
 from mcparr.outbound.client import ServiceClient
-from mcparr.tools.stack import ProbeResult, run_probe
+from mcparr.tools.stack import NOT_THE_APPS, ProbeResult, run_probe
 
 pytestmark = pytest.mark.anyio
 
@@ -74,7 +75,8 @@ async def test_a_wrong_answer_is_said_in_the_words_the_tools_use(name: str) -> N
     assert result.state in {"error", "unreachable"}
     assert result.reason is not None
     if result.reason == "unexpected answer":
-        assert result.detail == "the answer is not in the expected shape"
+        assert result.detail == NOT_THE_APPS
+        assert "login page" in result.detail
 
 
 @pytest.mark.parametrize("name", ["sonarr", "radarr", "prowlarr", "lidarr"])
@@ -130,3 +132,61 @@ async def test_a_bazarr_issue_that_is_not_the_apps_is_no_warning() -> None:
 
     found = await kind.warnings(client_for(kind, handler))
     assert [(w.source, w.text) for w in found] == [("/tv", "unreachable")]
+
+
+# --- the other side: a real app is never called broken for how it writes its version or answers
+
+
+@pytest.mark.parametrize("name", ["qbittorrent", "maintainerr"])
+@pytest.mark.parametrize(
+    "version", ["5.3.0.1", "v4.6.7", "4.6.7rc1", "v5.4.0alpha1", "0.0.0", "5.0.2+custom build 7"]
+)
+async def test_a_version_that_starts_with_a_number_is_accepted_whatever_follows(
+    name: str, version: str
+) -> None:
+    result = await probed(name, "text/plain", version.encode())
+    assert result.state == "ok", result
+
+
+@pytest.mark.parametrize("name", ["qbittorrent", "maintainerr"])
+@pytest.mark.parametrize("version", ["nightly", "develop", "", "OK", "<html>5.0</html>", "v"])
+async def test_text_that_does_not_start_with_a_number_is_not_these_apps(
+    name: str, version: str
+) -> None:
+    # Both apps build their version text from a number (QBT_VERSION, npm_package_version).
+    assert (await probed(name, "text/plain", version.encode())).state == "error"
+
+
+async def test_sabnzbd_accepts_a_branch_name_as_its_version() -> None:
+    kind = KINDS["sabnzbd"]
+    for version in ("4.0.0", "5.3.0-dev", "my-branch", "develop"):
+
+        def handler(_: httpx.Request, version: str = version) -> httpx.Response:
+            return httpx.Response(200, json={"version": version})
+
+        result = await run_probe(kind, client_for(kind, handler), "main")
+        assert result.state == "ok", version
+
+
+@pytest.mark.parametrize(
+    ("name", "body"),
+    [
+        ("mousehole", {"lastMamContactResult": "ok"}),
+        ("mousehole", {"ok": True, "isOnline": True}),  # v0.4.0 and before
+        ("readmeabook", {"version": "v1.4.0"}),
+        ("readmeabook", {"fullVersion": "1.4.0", "version": "v1.4.0", "success": True}),
+        ("nzbget", {"version": "1.1", "result": "24.5"}),
+        ("nzbget", {"version": "1.1", "result": "testing-r2145"}),
+        ("emby", {"ServerName": "x", "Version": "4.8.0.0", "Id": "abc"}),
+        ("jellyfin", {"Id": "abc"}),
+        ("tdarr", {"status": "good", "version": "2.87.01"}),
+    ],
+)
+async def test_the_answers_of_older_and_odd_builds_still_pass_the_key_check(
+    name: str, body: dict[str, object]
+) -> None:
+    # One body answers every request of the probe: it holds what each of them needs.
+    both: dict[str, object] = {"requests": []} if name == "readmeabook" else {}
+    content = json.dumps({**body, **both}).encode()
+    result = await probed(name, "application/json", content)
+    assert result.state == "ok", result

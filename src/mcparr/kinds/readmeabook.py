@@ -76,9 +76,15 @@ def headers(credentials: Mapping[str, str]) -> Mapping[str, str]:
 
 
 async def probe(client: ServiceClient) -> Probe:
-    version = as_app_dict(await get_json(client, "version"), KIND, client.instance, "fullVersion")
+    version = as_app_dict(
+        await get_json(client, "version"), KIND, client.instance, "fullVersion", "version"
+    )
     as_app_dict(
-        await get_json(client, "requests", query={"take": 1}), KIND, client.instance, "requests"
+        await get_json(client, "requests", query={"take": 1}),
+        KIND,
+        client.instance,
+        "requests",
+        "success",
     )
     found = version.get("fullVersion")
     return Probe(version=clean_version(found) if found != "unknown" else None)

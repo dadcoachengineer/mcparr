@@ -56,7 +56,14 @@ REQUESTS: Final = RequestList(
 
 
 async def probe(client: ServiceClient) -> Probe:
-    as_app_dict(await get_json(client, "health"), KIND, client.instance, "lastMamContactResult")
+    as_app_dict(
+        await get_json(client, "health"),
+        KIND,
+        client.instance,
+        "lastMamContactResult",
+        "ok",
+        "isOnline",
+    )
     return Probe(version=None)
 
 
