@@ -424,7 +424,7 @@ class Torrent(tq.Torrent):
         description="Transmission's own text for a tracker warning, a tracker error or a local "
         "error, with every secret hidden; null when the torrent has none. A local error can name "
         "a folder or file: those paths are hidden where the owner masks file paths for "
-        "Transmission (Settings, Masking), and shown otherwise, as the default does."
+        "Transmission (Tools and Masking), and shown otherwise, as the default does."
     )
 
 

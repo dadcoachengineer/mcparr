@@ -44,7 +44,7 @@ async function collector(): Promise<Collector> {
 
 async function logging(page: Page): Promise<void> {
   await logIn(page);
-  await page.getByRole("link", { name: "Logging" }).click();
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Logging" }).click();
   await expect(page.getByRole("heading", { name: "Logging" })).toBeVisible();
 }
 

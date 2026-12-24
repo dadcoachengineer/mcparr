@@ -64,7 +64,7 @@ from typing import Any, Final
 from urllib.parse import unquote
 
 from mcparr.safety.fence import one_line, strip_invisible, strip_invisible_map
-from mcparr.safety.masker import _MARKER, Category, Declared, Span, _lay
+from mcparr.safety.masker import _MARKER, Category, Declared, Span, _lay, held_masker
 from mcparr.safety.redact import (
     REDACTED,
     REDACTED_EMAIL,
@@ -758,9 +758,16 @@ def mark_runs_within(
             elif found[0] == REDACTED_EMAIL:
                 key = normalize_email(line[start:end])
                 kind_key = ("EMAIL", key) if key is not None else None
-            elif found[0] == REDACTED and declared is not None:
+            elif found[0] == REDACTED:
+                # A call whose kind declares nothing holds values all the same: a held user name
+                # is numbered there as it is where a kind declares (#514).
                 if spans is None or known is None:
-                    spans = _Spans(declared.masker(frozenset(), held).spans(line))
+                    masker = (
+                        held_masker(held)
+                        if declared is None
+                        else declared.masker(frozenset(), held)
+                    )
+                    spans = _Spans(masker.spans(line))
                     known = _known(declared, held)
                 kind_key = _own_marker_run(line[start:end], start, end, spans, known)
         if kind_key is not None and room is not None:
