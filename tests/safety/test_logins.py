@@ -32,6 +32,10 @@ HIDDEN = {
     "json in json": r"http:\\/\\/tv.example.net\\/live\\/{u}\\/{p}\\/1.ts",
     "in a quote": '{{"url": "http://tv.example.net:8080/live/{u}/{p}/1.ts"}}',
     "in a link": "https://r.example/go?u=http://tv.example.net/live/{u}/{p}/1.ts",
+    "ipv6 host": "http://[2001:db8::1]:8080/live/{u}/{p}/1.ts",
+    "trailing slash": "http://tv.example.net/live/{u}/{p}/1.ts/",
+    "trailing slashes": "http://tv.example.net/live/{u}/{p}/1.ts//",
+    "no extension, dot": "http://tv.example.net/live/{u}/{p}/12345.",
     "in a link, encoded": "https://r.ex/go?u=http%3A%2F%2Ftv.example.net%2Flive%2F{u}%2F{p}%2F1",
 }
 QUERIES = {
@@ -42,6 +46,14 @@ QUERIES = {
     "user": "http://tv.example.net/api?user={u}&pass={p}",
     "login": "http://tv.example.net/api?login={u}&pwd={p}",
     "html": "http://tv.example.net/get.php?username={u}&amp;password={p}",
+    "encoded equals": "http://tv.example.net/get.php?username%3D{u}%26password%3D{p}",
+    "single letters": "http://tv.example.net/get.php?u={u}&p={p}",
+    "array": "http://tv.example.net/get.php?user[]={u}&password[]={p}",
+    "key": "http://tv.example.net/api?user={u}&key={p}",
+    "token": "http://tv.example.net/api?user={u}&token={p}",
+    "secret": "http://tv.example.net/api?username={u}&secret={p}",
+    "no host": "/get.php?username={u}&password={p}",
+    "no host, xmltv": "/xmltv.php?username={u}&password={p}",
     "percent separator": "http://tv.example.net/get.php?username={u}%26password={p}",
     "json separator": r"http://tv.example.net/get.php?username={u}\u0026password={p}",
     "encoded names": "http://tv.example.net/get.php?user%6Eame={u}&pass%77ord={p}",
@@ -195,3 +207,66 @@ def test_the_cut_slid_over_a_link_in_a_link_never_shows_the_login() -> None:
         found = redact(text, max_length=length).replace("[REDACTED]", "")
         assert USER[:2] not in found.split("live/")[-1], (length, found)
         assert PASSWORD[:2] not in found.split("live/")[-1], (length, found)
+
+
+AFTER = [".", ",", ":", ";", "!", "...", "|", "*", "&quot;", "&gt;", "&#39;", "%0A", "%22", "&z=1"]
+
+
+@pytest.mark.parametrize("after", AFTER)
+@pytest.mark.parametrize("form", ["live", "timeshift", "in a link", "request"])
+def test_a_sign_after_the_link_does_not_keep_the_login_from_being_hidden(
+    form: str, after: str
+) -> None:
+    line = HIDDEN[form].format(u=USER, p=PASSWORD)
+    if form == "in a link":
+        line += after
+    else:
+        line = line.replace(" HTTP/1.1", "") + after
+    found = redact(line)
+    assert not shows(found, USER, PASSWORD), found
+
+
+def test_the_login_is_hidden_in_a_link_that_ends_the_text_in_a_letter_run() -> None:
+    # A number with letters after it is not a number: ``1abc`` is not a stream's number.
+    line = f"http://tv.example.net/live/{USER}/{PASSWORD}/12345abc"
+    assert redact(line) == line
+
+
+def test_a_query_cut_before_its_password_has_its_user_name_hidden_at_every_length() -> None:
+    for plain in (
+        f"see http://tv.example.net/get.php?username={USER}&password={PASSWORD} and more",
+        rf"see http:\/\/tv.example.net\/get.php?username={USER}&password={PASSWORD} and more",
+        f"see GET /get.php?username={USER}&password={PASSWORD} HTTP/1.1",
+    ):
+        for length in range(10, len(plain)):
+            found = redact(plain, max_length=length)
+            assert USER[:2] not in found.split("username=")[-1], (length, found)
+
+
+def test_a_cut_in_the_query_does_not_hide_a_path_that_is_not_a_stream() -> None:
+    line = "https://r.example/live/a/b/c/1.ts?x=abcdefgh and more text after it"
+    found = redact(line, max_length=len("https://r.example/live/a/b/c/1.ts?x=abc"))
+    assert found.startswith("https://r.example/live/a/b/c/1.ts?x=")
+
+
+def test_the_passes_for_text_with_a_held_value_s_mark_hide_a_login_too() -> None:
+    from mcparr.safety.redact import HELD_MARK, _redact_marked
+
+    line = (
+        f"{HELD_MARK} http://tv.example.net/live/{USER}/{PASSWORD}/1.ts"
+        f" and http://tv.example.net/get.php?username={USER}&password=x"
+    )
+    found = _redact_marked(line, keep_marks=False)
+    assert not shows(found, USER, PASSWORD), found
+
+
+def test_a_path_of_many_words_is_read_in_time_that_grows_with_its_length() -> None:
+    def run(units: int) -> float:
+        text = "http://tv.example.net/" + "live/" * units
+        start = time.perf_counter()
+        redact(text)
+        return time.perf_counter() - start
+
+    run(1000)
+    small, large = run(4_000), run(32_000)
+    assert large < max(small, 0.005) * 30

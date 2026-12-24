@@ -55,12 +55,14 @@ _MARKER: Final = r"\[REDACTED[A-Za-z0-9-]*\]"
 _HOST: Final = (
     # The host: up to the first slash, the end of the address (a quote, a bracket, a "?" or a "#")
     # or white space. A bracketed address and a marker are part of it.
-    rf"(?:{_MARKER}|\[[0-9A-Fa-f:.]*\]|(?!{_SEP})[^\s\\?#\"'<>()\[\]{{}}`])*+"
+    rf"(?:{_MARKER}|\[(?:{_MARKER})\]|\[[0-9A-Fa-f:.]*\]|(?!{_SEP})[^\s\\?#\"'<>()\[\]{{}}`])*+"
 )
 # The path: one or more slashes and what follows each, up to the next slash.
 _PATH: Final = rf"((?:{_SEP}(?:{_MARKER}|(?!{_SEP})[^\s\\?#\"'<>()\[\]{{}}`])*+)++)"
 # What follows it: a query or a fragment, read for keys as the path is.
-_TAIL: Final = rf"((?:[?#](?:{_MARKER}|\\+(?=/|u00[0-9A-Fa-f]{{2}})|[^\s\\\"'<>()\[\]{{}}`])*+)*+)"
+_TAIL: Final = (
+    rf"((?:[?#](?:{_MARKER}|\[\]|\\+(?=/|u00[0-9A-Fa-f]{{2}})|[^\s\\\"'<>()\[\]{{}}`])*+)*+)"
+)
 _SCHEME: Final = rf"(?<![A-Za-z0-9])(?i:https?){_COLON}{_SEP}{{2}}"
 # A link with a scheme: autobrr hides the path of such a link whole.
 _LINK: Final = re.compile(_SCHEME + _HOST + _PATH)

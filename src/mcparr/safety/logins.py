@@ -30,7 +30,7 @@ import re
 from typing import Final
 from urllib.parse import unquote
 
-from mcparr.safety.links import _BARE_HOST, _HOST, _PATH, _SCHEME, _SEP, _SEPARATOR, _TAIL
+from mcparr.safety.links import _BARE_HOST, _HOST, _MARKER, _PATH, _SCHEME, _SEP, _SEPARATOR, _TAIL
 
 __all__ = ["hide_logins"]
 
@@ -40,20 +40,29 @@ _METHOD: Final = (
     r"(?i:(?<=GET )|(?<=POST )|(?<=HEAD )|(?<=PUT )|(?<=DELETE )|(?<=PATCH )|(?<=OPTIONS ))"
 )
 _NO_SCHEME: Final = rf"(?<![A-Za-z0-9:.]){_SEP}{{2}}{_HOST}"
+# A path alone (``/get.php?username=U&password=P``) has only its query read: a path in a file
+# system looks the same, so its parts are not.
+_BARE_PATH: Final = rf"(?P<bare>)(?<![A-Za-z0-9.@_:/\\%-])(?={_SEP})"
 _LINK: Final = re.compile(
-    rf"(?:{_SCHEME}{_HOST}|{_NO_SCHEME}|{_BARE_HOST}|{_METHOD})" + _PATH + _TAIL
+    rf"(?:{_SCHEME}{_HOST}|{_NO_SCHEME}|{_BARE_HOST}|{_METHOD}|{_BARE_PATH})" + _PATH + _TAIL
 )
 _WORDS: Final = frozenset({"live", "movie", "series", "timeshift"})
 # A stream's number, with or without an extension; the start of a timeshift.
-_STREAM: Final = re.compile(r"[0-9]+(?:\.[A-Za-z0-9]{1,5})?")
-_MINUTES: Final = re.compile(r"[0-9]+")
-_START: Final = re.compile(r"(?=[^0-9]*[0-9])[0-9A-Za-z:_-]{4,32}")
+# The number and its extension are the start of the last part: what follows them, if it does not
+# go on the run of letters and digits (``1.ts.``, ``1.ts,``, ``1.ts:``, ``1.ts&quot;``), does not
+# matter.
+_STREAM: Final = re.compile(rf"(?:[0-9]+(?:\.[A-Za-z0-9]{{1,5}})?|{_MARKER})(?![A-Za-z0-9])")
+_MINUTES: Final = re.compile(r"[0-9]+(?![A-Za-z0-9])")
+_START: Final = re.compile(r"(?=[^0-9]*[0-9])[0-9A-Za-z:_-]{4,32}(?![0-9A-Za-z:_-])")
 _MARKER_ONLY: Final = re.compile(r"\[REDACTED[A-Za-z0-9-]*\]")
 
 _QUERY_SEPARATOR: Final = re.compile(r"(&amp;|&|%26|\\+u0026|;)", re.IGNORECASE)
-_PASSWORD_NAME: Final = re.compile(r"(?:^|[_.\-\[])(?:pass|password|passwd|pwd)\]?$")
+# A secret's name, as the masker reads one: a password, a key, a token (``p=``, ``password[]=``).
+_PASSWORD_NAME: Final = re.compile(
+    r"(?:^|[_.\-\[])(?:p|pass|password|passwd|pwd|secret|key|apikey|api_key|token|auth)(?:\[\])?\]?$"
+)
 _USER_NAME: Final = re.compile(
-    r"(?:^|[_.\-\[])(?:user|username|user_?name|login|uname|usr|account)\]?$|^u$"
+    r"(?:^|[_.\-\[])(?:user|username|user_?name|login|uname|usr|account)(?:\[\])?\]?$|^u$"
 )
 _EQUALS: Final = re.compile(r"=|%3D", re.IGNORECASE)
 
@@ -80,49 +89,57 @@ def _scan(text: str, mark: str, at_cut: bool, depth: int) -> str:
 
 
 def _login(link: re.Match[str], mark: str, at_cut: bool, end: int, depth: int) -> str:
-    path, tail = link.group(1), link.group(2)
-    front = link.group(0)[: link.start(1) - link.start()]
+    # The groups: the empty one that marks a bare path, then the path, then the query.
+    path, tail = link.group(2), link.group(3)
+    front = link.group(0)[: link.start(2) - link.start()]
+    bare = link.group("bare") is not None
     cut = at_cut and link.end() == end
     if depth >= _MOST_NESTED and tail:
-        return front + _hide_in_path(path, mark, cut=False) + tail[0] + mark
+        shown = path if bare else _hide_in_path(path, mark, cut=False)
+        return front + shown + tail[0] + mark
     inner = _scan(tail, mark, cut, depth + 1) if tail else tail
-    return front + _hide_in_path(path, mark, cut=cut and not tail) + _hide_in_query(inner, mark)
+    shown = path if bare else _hide_in_path(path, mark, cut=cut and not tail)
+    return front + shown + _hide_in_query(inner, mark, cut=cut)
 
 
 def _hide_in_path(path: str, mark: str, *, cut: bool) -> str:
     pieces = _SEPARATOR.split(path)
-    parts = pieces[2::2]
-    for at, part in enumerate(parts):
-        word = part.lower()
+    # The parts are the even pieces; a path may end in separators (``1.ts/``), which are not parts.
+    count = len(pieces) // 2 + 1
+    while count > 1 and pieces[2 * (count - 1)] == "":
+        count -= 1
+    for at in range(1, count):
+        word = pieces[2 * at].lower()
         if word not in _WORDS:
             continue
-        after = parts[at + 1 :]
+        after = count - at - 1
         whole = 5 if word == "timeshift" else 3
-        whole_shape = len(after) == whole and _is_stream(word, after)
-        if whole_shape or cut:
+        if (after == whole and _is_stream(word, pieces, at)) or cut:
             for offset in (1, 2):
-                if offset <= len(after):
-                    pieces[2 * (at + offset) + 2] = mark
+                if offset <= after:
+                    pieces[2 * (at + offset)] = mark
             break
     return "".join(pieces)
 
 
-def _is_stream(word: str, after: list[str]) -> bool:
+def _is_stream(word: str, pieces: list[str], at: int) -> bool:
+    """Whether the parts after ``pieces[2 * at]`` are the end of a stream's path."""
     if word != "timeshift":
-        return _STREAM.fullmatch(after[2]) is not None
+        return _STREAM.match(pieces[2 * (at + 3)]) is not None
     return (
-        _MINUTES.fullmatch(after[2]) is not None
-        and _START.fullmatch(after[3]) is not None
-        and _STREAM.fullmatch(after[4]) is not None
+        _MINUTES.match(pieces[2 * (at + 3)]) is not None
+        and _START.match(pieces[2 * (at + 4)]) is not None
+        and _STREAM.match(pieces[2 * (at + 5)]) is not None
     )
 
 
-def _hide_in_query(tail: str, mark: str) -> str:
+def _hide_in_query(tail: str, mark: str, *, cut: bool) -> str:
     if not tail.startswith("?"):
         return tail
     items = _QUERY_SEPARATOR.split(tail[1:])
     names = [_name(item) for item in items[::2]]
-    if not any(_PASSWORD_NAME.search(name) for name in names):
+    # A query cut in this link may be cut before the password: the user name is hidden as it is.
+    if not cut and not any(_PASSWORD_NAME.search(name) for name in names):
         return tail
     for at, name in enumerate(names):
         if _USER_NAME.search(name) or _PASSWORD_NAME.search(name):
