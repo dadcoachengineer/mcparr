@@ -19,7 +19,7 @@ import pytest
 from loop_clock import LoopClock, loop_clock
 
 from mcparr import logins
-from mcparr.credentials import open_credential_file
+from mcparr.credentials import CredentialFile, open_credential_file
 from mcparr.db import Database, DatabaseError
 from mcparr.kinds.base import Probe, ServiceKind
 from mcparr.logins import LoginLocks, credential_hmac, is_login_withheld, login_gate
@@ -845,13 +845,23 @@ class Fleet:
 
     HANG = 10.0
 
-    def __init__(self, tmp_path: Path) -> None:
-        self.db = Database(tmp_path / "mcparr.db")
-        self.file = open_credential_file(tmp_path, create=True)
+    def __init__(
+        self, tmp_path: Path, *, like: Fleet | None = None, form: LoginForm = FORM
+    ) -> None:
+        # ``like``: another process on the same data folder and the same apps, with locks of its
+        # own, sharing the database and what the apps have seen.
+        self.db: Database = like.db if like else Database(tmp_path / "mcparr.db")
+        self.file: CredentialFile = (
+            like.file if like else open_credential_file(tmp_path, create=True)
+        )
         self.locks = LoginLocks()
-        self.sent: list[tuple[str, str]] = []
-        self.hung: set[str] = set()
-        self.rejecting: set[str] = set()
+        self.sent: list[tuple[str, str]] = like.sent if like else []
+        self.hung: set[str] = like.hung if like else set()
+        self.rejecting: set[str] = like.rejecting if like else set()
+        self.erroring: set[str] = like.erroring if like else set()  # login answers HTTP 503
+        self.slow_reads: set[str] = like.slow_reads if like else set()
+        self.slow_reject: list[bool] = like.slow_reject if like else [False]
+        self.form = form
 
     def address(self, name: str) -> str:
         return f"http://192.0.2.{10 + sorted({'a', 'b', 'c', 'd', 'e', name}).index(name)}:8080"
@@ -863,13 +873,20 @@ class Fleet:
             if host in self.hung:
                 await anyio.sleep(self.HANG)
                 raise httpx.ReadTimeout("no answer")
+            if host in self.erroring:
+                return httpx.Response(503)
             if host in self.rejecting:
+                if self.slow_reject[0]:
+                    for _ in range(5):
+                        await anyio.lowlevel.checkpoint()
                 return httpx.Response(401)
             return ok(request)
+        if host in self.slow_reads:
+            await anyio.sleep(self.HANG)
         return httpx.Response(200, json={"version": "1.0"})
 
     def client(self, name: str, base: str, *, deadline: float = 30.0) -> ServiceClient:
-        gate = login_gate(kind(), name, CREDENTIALS, self.db, self.file, self.locks)
+        gate = login_gate(kind(login=self.form), name, CREDENTIALS, self.db, self.file, self.locks)
         return ServiceClient(
             name,
             base,
@@ -888,13 +905,14 @@ APPS = {name: f"http://192.0.2.{n}:8080" for n, name in enumerate("abcde", start
 
 
 async def settle(fleet: Fleet, host: str | None = None) -> None:
-    """Let every task run until it waits: until ``host`` was sent its login, if one is named."""
-    for _ in range(200):
-        await anyio.lowlevel.checkpoint()
+    """Let every task run until it waits (a login's database reads run in threads, so a moment of
+    real time passes): until ``host`` was sent its login, if one is named."""
+    for _ in range(100):
+        await anyio.sleep(0.001)
         if host is not None and (host, "/login") in fleet.sent:
             break
     for _ in range(20):
-        await anyio.lowlevel.checkpoint()
+        await anyio.sleep(0.001)
 
 
 async def one_call(c: ServiceClient, results: dict[str, str], key: str) -> None:
@@ -1060,3 +1078,188 @@ async def test_a_changed_credential_is_not_accepted_anywhere_yet(tmp_path: Path)
     assert fresh is not None
     assert not fresh.standing.is_accepted(address)
     await again.aclose()
+
+
+# --- what an accepted app still keeps (#515) ------------------------------------------------------
+
+PAUSING = dataclasses.replace(FORM, backoff_seconds=60.0)
+
+
+async def accepted(fleet: Fleet, name: str) -> None:
+    c = fleet.client(name, APPS[name])
+    await c.send("status")
+    await c.aclose()
+
+
+async def test_an_accepted_app_that_answers_a_login_with_an_error_is_paused_not_hammered(
+    tmp_path: Path,
+) -> None:
+    fleet = Fleet(tmp_path, form=PAUSING)
+    await accepted(fleet, "a")
+    fleet.erroring.add("192.0.2.11")
+    results: dict[str, str] = {}
+    for n in range(5):
+        await one_call(fleet.client("a", APPS["a"]), results, f"a{n}")
+    assert fleet.logins("192.0.2.11") == 2  # the first, accepted, and one that got the 503
+    assert sum(1 for r in results.values() if "503" in r or "HTTP" in r) <= 1
+    assert sum(1 for r in results.values() if "none is sent" in r) == 4
+
+
+async def test_twenty_calls_after_a_password_changed_send_one_login(tmp_path: Path) -> None:
+    fleet = Fleet(tmp_path)
+    await accepted(fleet, "a")
+    fleet.rejecting.add("192.0.2.11")
+    fleet.slow_reject[0] = True
+    results: dict[str, str] = {}
+    async with anyio.create_task_group() as tg:
+        for n in range(20):
+            tg.start_soon(one_call, fleet.client("a", APPS["a"]), results, f"a{n}")
+    assert fleet.logins("192.0.2.11") == 2  # the accepted one, and one that was rejected
+
+
+async def test_two_processes_send_one_login_after_a_password_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcparr.outbound import client as outbound
+
+    monkeypatch.setattr(outbound, "LOGIN_LEASE_POLL_SECONDS", 0.001)
+    server = Fleet(tmp_path)
+    stdio = Fleet(tmp_path, like=server)
+    await accepted(server, "a")
+    await accepted(stdio, "a")
+    fleet_logins = server.logins("192.0.2.11")
+    server.rejecting.add("192.0.2.11")
+    server.slow_reject[0] = True
+    results: dict[str, str] = {}
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(one_call, server.client("a", APPS["a"]), results, "server")
+        tg.start_soon(one_call, stdio.client("a", APPS["a"]), results, "stdio")
+    assert server.logins("192.0.2.11") == fleet_logins + 1
+    assert sorted(
+        r.endswith("login rejected") or "change the credential" in r for r in results.values()
+    ) == [True, True]
+
+
+async def test_a_retry_does_not_take_the_accepted_way(tmp_path: Path) -> None:
+    fleet = Fleet(tmp_path)
+    await accepted(fleet, "a")
+    fleet.hung.add("192.0.2.12")
+    results: dict[str, str] = {}
+    gate = login_gate(
+        kind(),
+        "a",
+        CREDENTIALS,
+        fleet.db,
+        fleet.file,
+        fleet.locks,
+        retry=fleet.db.login_rejection_mark(),
+    )
+    assert gate is not None
+    retry = ServiceClient(
+        "a",
+        APPS["a"],
+        REQUESTS,
+        transport=httpx.MockTransport(fleet.answer),
+        login=gate,
+    )
+    before = fleet.logins("192.0.2.11")
+    with loop_clock() as clock:
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(one_call, fleet.client("b", APPS["b"]), results, "b")
+            await settle(fleet, "192.0.2.12")
+            tg.start_soon(one_call, retry, results, "retry")
+            await settle(fleet)
+            # b's login holds the credential's turn: a retry of app a waits for it.
+            assert fleet.logins("192.0.2.11") == before
+            await clock.forward(Fleet.HANG)
+    assert results["retry"] == "ok"
+
+
+async def test_a_call_that_got_its_turn_and_then_ran_out_of_time_reading_is_timed_out(
+    tmp_path: Path,
+) -> None:
+    fleet = Fleet(tmp_path)
+    fleet.hung.add("192.0.2.12")
+    fleet.slow_reads.add("192.0.2.13")
+    results: dict[str, str] = {}
+    with loop_clock() as clock:
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(one_call, fleet.client("b", APPS["b"]), results, "b")
+            await settle(fleet, "192.0.2.12")
+            tg.start_soon(one_call, fleet.client("c", APPS["c"], deadline=12.0), results, "c")
+            await settle(fleet)
+            await clock.forward(Fleet.HANG)  # b gives up, c has its turn, logs in, reads slowly
+            await settle(fleet)
+            await clock.forward(3.0)  # c's own time (12 s) is over
+            await settle(fleet)
+    assert results["c"].startswith("timed out: timed out")
+
+
+async def test_an_acceptance_ends_when_another_process_stored_a_rejection(
+    tmp_path: Path,
+) -> None:
+    fleet = Fleet(tmp_path)
+    await accepted(fleet, "a")
+    c = fleet.client("a", APPS["a"])
+    gate = c._login
+    assert gate is not None
+    address = c._address_key(gate)
+    assert address is not None
+    assert fleet.locks.standing.is_accepted(address)
+    digest = credential_hmac(fleet.file, CREDENTIALS)
+    fleet.db.record_login_rejection("elsewhere", digest)  # a process that is not this one
+    with pytest.raises(LoginWithheld):
+        await c.send("status")
+    await c.aclose()
+    assert not fleet.locks.standing.is_accepted(address)
+
+
+async def test_the_wait_names_whoever_holds_the_turn_at_the_end(tmp_path: Path) -> None:
+    fleet = Fleet(tmp_path)
+    fleet.hung.update({"192.0.2.12", "192.0.2.13"})
+    results: dict[str, str] = {}
+    with loop_clock() as clock:
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(one_call, fleet.client("b", APPS["b"]), results, "b")
+            await settle(fleet, "192.0.2.12")
+            tg.start_soon(one_call, fleet.client("c", APPS["c"]), results, "c")
+            await settle(fleet)
+            tg.start_soon(one_call, fleet.client("d", APPS["d"], deadline=12.0), results, "d")
+            await settle(fleet)  # d waits for b, who holds the turn
+            await clock.forward(Fleet.HANG)  # b gives up, and c takes the turn
+            await settle(fleet)
+            await clock.forward(2.5)  # d's time (12 s) is over, while c holds the turn
+            await settle(fleet)
+            assert "(c)" in results["d"]
+            assert "(b)" not in results["d"]
+            await clock.forward(Fleet.HANG)
+
+
+async def test_stack_health_says_waited_when_its_own_end_comes_first(tmp_path: Path) -> None:
+    from mcparr.tools.stack import PROBE_DEADLINE_SECONDS, run_probe
+
+    fleet = Fleet(tmp_path)
+    fleet.hung.update({"192.0.2.11", "192.0.2.12"})
+    results: dict[str, str] = {}
+    out: list[object] = []
+
+    async def probe_c() -> None:
+        out.append(await run_probe(kind(), fleet.client("c", APPS["c"]), "c"))
+
+    with loop_clock() as clock:
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(one_call, fleet.client("a", APPS["a"]), results, "a")
+            await settle(fleet, "192.0.2.11")
+            tg.start_soon(one_call, fleet.client("b", APPS["b"]), results, "b")
+            await settle(fleet)
+            tg.start_soon(probe_c)
+            await settle(fleet)
+            await clock.forward(PROBE_DEADLINE_SECONDS + 0.5)
+            await settle(fleet)
+            await clock.forward(Fleet.HANG)
+            await settle(fleet)
+            await clock.forward(Fleet.HANG)
+    [result] = out
+    assert getattr(result, "reason", None) == "waited"
+    assert "this app was not asked" in str(getattr(result, "detail", ""))
+    assert fleet.logins("192.0.2.13") == 0
