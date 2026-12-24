@@ -351,7 +351,8 @@ TOOLS: Final = (
         name="bazarr_status",
         title="Bazarr status",
         description=(
-            "Bazarr's health issues: root folders it cannot reach, languages profile problems. "
+            "Bazarr's health issues, the warnings it reports about itself: root folders it cannot "
+            "reach, languages profile problems; where to look when asked why Bazarr is red. "
             "Bazarr's version is not read, because its status request asks Sonarr and Radarr."
         ),
         service=KIND,

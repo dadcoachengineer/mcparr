@@ -275,7 +275,11 @@ TOOLS: Final = (
     ToolSpec(
         name="prowlarr_status",
         title="Prowlarr status",
-        description="Prowlarr's version and the results of its last health checks.",
+        description=(
+            "Prowlarr's version and the warnings and errors it reports about itself (an update "
+            "available, an indexer failing, a missing folder): where to look when asked why "
+            "the app is red or whether it is healthy."
+        ),
         service=KIND,
         input_model=InstanceInput,
         output_model=Status,
