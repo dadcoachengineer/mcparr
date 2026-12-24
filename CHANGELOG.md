@@ -5,6 +5,11 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Over HTTP, one held user name has one numbered marker in every app
+  ([#514](https://github.com/dadcoachengineer/mcparr/issues/514)).** A user name that MCParr holds
+  read `[REDACTED-USER-1]` in Tracearr but plain `[REDACTED]` in Jellyfin, Emby and any other app
+  whose tool declared nothing for the call. Now every app gives it the same number, so two apps can
+  be joined by person; a value that is also held as a password stays plain, and stdio is unchanged.
 - **`stack_find` follows a title from app to app (#498):** each match gives `tmdb_id`, `tvdb_id` and
   `imdb_id`, null where the app stores none (an Emby item may have none), and a book gives `asin`.
   They come from Sonarr's and Radarr's libraries, Plex's `Guid` list, which its title and album
