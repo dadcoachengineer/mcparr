@@ -878,9 +878,7 @@ def test_a_hard_link_to_an_own_file_is_refused(tmp_path: Path) -> None:
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root lists every directory")
 def test_an_own_file_is_refused_where_the_data_directory_cannot_be_listed(tmp_path: Path) -> None:
-    data = tmp_path / "data"
-    data.mkdir()
-    save_credential_file(data / "credentials.json", CredentialFile())
+    data = _data_dir(tmp_path)
     os.link(data / "credentials.json", tmp_path / "linked")
     (tmp_path / "key").write_text("fake-api-key-0000")
     data.chmod(0o300)
