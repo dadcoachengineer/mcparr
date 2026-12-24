@@ -21,6 +21,12 @@ async function masking(page: Page): Promise<void> {
   await page.getByRole("link", { name: "Masking" }).click();
   await expect(page.getByRole("heading", { name: "Masking" })).toBeVisible();
   await expect(page.getByLabel("qBittorrent addresses")).toBeVisible();
+  await loaded(page);
+}
+
+// The page does one thing at a time: Save and Refresh are off until its list of changes is there.
+async function loaded(page: Page): Promise<void> {
+  await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
 }
 
 function changesSent(page: Page): Request[] {
@@ -81,6 +87,7 @@ test.describe("masking", () => {
     expect(sent).toHaveLength(0);
     expect(configText()).toBe(original);
 
+    await expect(save).toBeEnabled();
     await save.focus();
     await page.keyboard.press("Enter");
     await expect.poll(configText).toMatch(/masking:\s+services:\s+qbittorrent:\s+address: show/);
@@ -93,6 +100,7 @@ test.describe("masking", () => {
     );
     await expect(reminder).toBeVisible();
     await page.getByRole("button", { name: "Refresh" }).click();
+    await loaded(page);
     await expect(reminder).toBeVisible();
     await expect(page.getByText("More than the default")).toHaveCount(1);
     expect(sent).toHaveLength(1);
@@ -108,6 +116,7 @@ test.describe("masking", () => {
     await select.focus();
     await page.keyboard.press("m");
     await expect(page.getByText("Once saved, the assistant will see")).toHaveCount(0);
+    await expect(save).toBeEnabled();
     await save.focus();
     await page.keyboard.press("Enter");
     await expect.poll(configText).not.toMatch(/masking/);
