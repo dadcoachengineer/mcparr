@@ -882,11 +882,12 @@ async def test_an_episode_with_a_problem_is_not_the_one_cut_without_a_word() -> 
         one["title"] = "\u2603" * 250
         many.append(one)
     last = sonarr_row(7, 700 + 100, trackedDownloadStatus="warning")
+    fine_hidden = sonarr_row(7, 700 + 99, trackedDownloadStatus="ok", errorMessage=None)
     fine = sonarr_row(7, 700 + 1, trackedDownloadStatus="ok", errorMessage=None)
     answers = {
         "/api/v3/series/7": SERIES,
         "/api/v3/episode": many,
-        "/api/v3/queue": queue([fine, last]),
+        "/api/v3/queue": queue([fine, fine_hidden, last]),
     }
     output, _ = await call(
         SONARR, "sonarr_item", answers, {"id": 7, "episodes": True, "limit": 100}
@@ -905,3 +906,16 @@ async def test_an_episode_with_a_problem_is_not_the_one_cut_without_a_word() -> 
         {"id": 7, "episodes": True},
     )
     assert "problems_not_shown" not in few.model_dump()["season_episodes"]
+
+
+async def test_each_queue_says_where_its_page_starts() -> None:
+    cases = (
+        (SONARR, "sonarr_queue", "/api/v3/queue", [sonarr_row(7, n) for n in range(1, 5)]),
+        (RADARR, "radarr_queue", "/api/v3/queue", [radarr_row(n) for n in range(1, 5)]),
+        (LIDARR, "lidarr_queue", "/api/v1/queue", [lidarr_row(1, n) for n in range(1, 5)]),
+    )
+    for kind, name, path, rows in cases:
+        output, _ = await call(kind, name, {path: queue(rows)}, {"limit": 2, "offset": 1})
+        data = output.model_dump()
+        assert (data["offset"], data["returned"], data["total"]) == (1, 2, 4)
+        assert "(items 2 to 3)" in output.text()
