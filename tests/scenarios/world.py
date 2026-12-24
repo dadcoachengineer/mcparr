@@ -11,6 +11,7 @@ see it reads it in ``apps.py``; if a new way to join two apps appears, add a row
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
@@ -249,6 +250,21 @@ class ProxyHost:
 
 
 @dataclass(frozen=True)
+class Trouble:
+    """What is wrong with a usenet client as a whole, not with one job in it. A pause is ``no``,
+    ``timer`` (it resumes by itself) or ``hand`` (no timer)."""
+
+    sab_paused: str = "no"
+    sab_servers: str = (
+        "on"  # on, none (no news server switched on), blocked, unreadable (a read fails)
+    )
+    sab_disk: str = "free"  # free, full, unreadable (free 0 of a disk of size 0)
+    nzbget_paused: str = "no"
+    nzbget_servers: str = "on"  # on, none
+    nzbget_disk: str = "free"  # free, full, unreadable
+
+
+@dataclass(frozen=True)
 class World:
     people: tuple[Person, ...] = ()
     titles: tuple[Title, ...] = ()
@@ -288,6 +304,7 @@ class World:
     subtitles_missing: tuple[Subtitle, ...] = ()
     subtitles_found: tuple[Subtitle, ...] = ()
     leaving: tuple[Leaving, ...] = ()
+    trouble: Trouble = Trouble()
 
     def person(self, key: str) -> Person:
         return next(p for p in self.people if p.key == key)
@@ -785,6 +802,44 @@ def nzbget_history_filled(world: World) -> World:
         ago(days=2), "d2" * 20, error="Health 40 percent",
     )  # fmt: skip
     return replace(world, downloads=(*world.downloads, done, failed))
+
+
+STUCK_SHOW = "Stuck.Show.S01.1080p.WEB-DL-EXAMPLE"
+STUCK_FILM = "Stuck.Film.2018.1080p.WEB-DL-EXAMPLE"
+
+
+def downloads_everywhere(world: World) -> World:
+    """A job in SABnzbd and one in NZBGet that are downloading, and one torrent stalled in
+    qBittorrent and the same in Deluge. None belongs to a title the arrs know."""
+    jobs = (
+        Download(
+            "Quiet.Docs.S01.1080p.WEB-DL-EXAMPLE", "", "sabnzbd", "downloading", 0.2, 4.0, "tv",
+            ago(hours=5), "SABnzbd_nzo_quiet0001",
+        ),
+        Download(
+            "Plain.Film.2017.1080p.WEB-DL-EXAMPLE", "", "nzbget", "downloading", 0.6, 9.0,
+            "movies", ago(hours=3), "e3" * 20,
+        ),
+        Download(STUCK_SHOW, "", "qbittorrent", "stalled", 0.15, 6.0, "tv", ago(days=2), "e1" * 20),
+        Download(STUCK_FILM, "", "deluge", "stalled", 0.15, 8.0, "movies", ago(days=2), "e2" * 20),
+    )  # fmt: skip
+    return replace(world, downloads=(*world.downloads, *jobs))
+
+
+def in_trouble(**changes: str) -> Callable[[World], World]:
+    """The downloads of ``downloads_everywhere``, and the usenet clients in the trouble given."""
+
+    def setup(world: World) -> World:
+        world = downloads_everywhere(world)
+        return replace(world, trouble=replace(world.trouble, **changes))
+
+    return setup
+
+
+def nothing_downloads(world: World) -> World:
+    """SABnzbd has no news server switched on, NZBGet is paused for a time, a torrent is stalled
+    in qBittorrent, and the same one in Deluge, which cannot tell."""
+    return in_trouble(sab_servers="none", nzbget_paused="timer")(world)
 
 
 def album_searched(world: World) -> World:

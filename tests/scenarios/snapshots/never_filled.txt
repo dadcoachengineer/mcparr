@@ -92,13 +92,12 @@ nzbget_history.url_status
 nzbget_messages.items
 nzbget_queue.activity
 nzbget_queue.failed_articles
+nzbget_queue.not_moving_unchecked
 nzbget_queue.note
 nzbget_transfer.articles_failed
 nzbget_transfer.articles_success
 nzbget_transfer.downloaded_total
 nzbget_transfer.name
-nzbget_transfer.paused_because
-nzbget_transfer.resume_at
 plex_collections.collections
 plex_item.agent
 plex_item.library
@@ -142,7 +141,9 @@ radarr_queue.movie_id
 radarr_status.health
 sabnzbd_history.note
 sabnzbd_queue.labels
+sabnzbd_queue.not_moving_unchecked
 sabnzbd_queue.note
+sabnzbd_queue.resumes_in_seconds
 sabnzbd_status.note
 sabnzbd_transfer.download_limit
 sabnzbd_transfer.note

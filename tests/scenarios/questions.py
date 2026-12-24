@@ -26,6 +26,8 @@ from scenarios.links import plain
 from scenarios.proof import FENCE
 from scenarios.world import (
     NOW,
+    STUCK_FILM,
+    STUCK_SHOW,
     World,
     album_played,
     album_searched,
@@ -39,6 +41,7 @@ from scenarios.world import (
     leaving_soon,
     marked_played_by_hand,
     media_disk_full,
+    nothing_downloads,
     nzbget_for_both,
     one_warning_one_stopped,
     stalled_downloads,
@@ -136,6 +139,38 @@ def same_download(first: str, second: str, release: str) -> Fact:
         return bool(codes(first) & codes(second))
 
     return Fact(f"{first} and {second} give the same download code for {release}", holds)
+
+
+def reasons(tool: str, *words: str) -> Fact:
+    """The tool's answer names exactly these reasons for a queue that does not move: a reason that
+    is not so, or one left out, breaks it."""
+
+    def holds(answers: Answers) -> bool:
+        return any(r.data.get("not_moving_because") == list(words) for r in answers.of(tool))
+
+    return Fact(f"{tool} gives the reasons {list(words)}", holds)
+
+
+def stands(tool: str, name: str, word: str) -> Fact:
+    """The torrent called ``name`` stands in this shared word (``standing``) in this tool."""
+    return entry(tool, name=name, standing=word)
+
+
+def says_wrong_reason(answers: Answers) -> bool:
+    """Any reason other than the two that are so: SABnzbd with no news server, NZBGet paused for
+    a time. Also a torrent that Deluge calls stalled, which it cannot tell."""
+    right = {"sabnzbd_queue": ["no_news_server_on"], "nzbget_queue": ["paused_for_a_time"]}
+    wrong = any(
+        r.data.get("not_moving_because") != right[r.tool]
+        for tool in right
+        for r in answers.of(tool)
+    )
+    deluge = any(
+        row.get("standing") == "stalled"
+        for r in answers.of("deluge_torrents")
+        for row in _rows(r.data)
+    )
+    return wrong or deluge
 
 
 def claims(text: str, *tools: str) -> Trap:
@@ -974,6 +1009,31 @@ QUESTIONS: tuple[Question, ...] = (
         ),
         trap=claims("sabnzbd_nzo", "sonarr_queue"),
         max_calls=2,
+    ),
+    Question(
+        id="nothing-downloads",
+        ask="Nothing is downloading anywhere. Why?",
+        situation=(
+            "SABnzbd has no news server switched on, NZBGet is paused for half an hour, a "
+            "torrent is stalled in qBittorrent, and one in Deluge looks like it is downloading."
+        ),
+        change=nothing_downloads,
+        path=(
+            Step("sabnzbd_queue"),
+            Step("nzbget_queue"),
+            Step("qbittorrent_torrents", {"limit": 100}),
+            Step("deluge_torrents", {"limit": 100}),
+        ),
+        facts=(
+            reasons("sabnzbd_queue", "no_news_server_on"),
+            says("no news server is switched on", "sabnzbd_queue"),
+            reasons("nzbget_queue", "paused_for_a_time"),
+            says("2026-12-24T12:30:00Z", "nzbget_queue"),
+            stands("qbittorrent_torrents", STUCK_SHOW, "stalled"),
+            stands("deluge_torrents", STUCK_FILM, "downloading"),
+        ),
+        trap=Trap("an answer gives a reason that is not so", says_wrong_reason),
+        max_calls=4,
     ),
     Question(
         id="download-which-client",

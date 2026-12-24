@@ -20,8 +20,18 @@ from pathlib import Path
 
 import pytest
 
+from mcparr.kinds import KINDS
 from scenarios.conftest import Survey
-from scenarios.discover import NOT_CALLED, SNAPSHOTS, describe, survey, uncalled
+from scenarios.discover import (
+    NOT_CALLED,
+    SNAPSHOTS,
+    closed_fields,
+    describe,
+    names_a_thing,
+    shared_groups,
+    survey,
+    uncalled,
+)
 
 
 @pytest.fixture(scope="module")
@@ -74,3 +84,45 @@ def test_no_tool_is_left_out_without_a_reason(surveyed_all: Survey) -> None:
     left_out, offered = uncalled(surveyed_all)
     assert left_out == sorted(NOT_CALLED), "a tool is not asked, or is asked and needs no reason"
     assert set(NOT_CALLED) <= set(offered), "NOT_CALLED names a tool the service does not offer"
+
+
+def test_a_word_from_a_closed_list_is_not_a_join() -> None:
+    """``standing`` holds the same words in every download client, and ``state`` is a client's
+    own word that can equal one: two tools that both say "paused" are no link."""
+    answers = {
+        "deluge_torrents": [{"items": [{"standing": "paused", "state": "Paused"}]}],
+        "nzbget_queue": [{"items": [{"standing": "paused", "state": "paused"}]}],
+        "qbittorrent_torrents": [{"items": [{"standing": "queued", "state": "queued"}]}],
+    }
+    groups = shared_groups(answers)
+    assert all("standing" not in line for line in groups), groups
+
+
+def test_an_open_field_that_holds_an_equal_value_is_still_a_join() -> None:
+    """The rule hides only closed lists: the states of two clients that say the same still show."""
+    answers = {
+        "deluge_torrents": [{"items": [{"state": "paused"}, {"state": "queued"}]}],
+        "nzbget_queue": [{"items": [{"state": "paused"}, {"state": "queued"}]}],
+    }
+    assert shared_groups(answers) == ["deluge_torrents.state == nzbget_queue.state"]
+
+
+def test_a_field_that_names_a_thing_is_never_closed() -> None:
+    """A closed list tells a state: an id or a name is open. If one were closed, a real join would
+    be hidden, so no tool may have one."""
+    wrong = [
+        f"{spec.name}.{name}"
+        for kind in KINDS.values()
+        for spec in kind.tools
+        for name in closed_fields(spec.name)
+        if names_a_thing(name)
+    ]
+    assert not wrong, f"fields that name a thing are closed lists: {wrong}"
+
+
+def test_the_shared_words_of_the_download_clients_are_closed() -> None:
+    for tool in ("qbittorrent_torrents", "transmission_torrents", "deluge_torrents"):
+        assert "standing" in closed_fields(tool), tool
+    for tool in ("sabnzbd_queue", "nzbget_queue"):
+        assert {"standing", "not_moving_because", "not_moving_unchecked"} <= closed_fields(tool)
+    assert "state" not in closed_fields("deluge_torrents"), "a client's own word is open"

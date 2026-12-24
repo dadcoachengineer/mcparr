@@ -55,3 +55,52 @@ async def test_each_torrent_is_in_the_state_the_world_gives_it(tool: str, tmp_pa
         if found.get(name) != word:
             wrong.append(f"{state}: the client says {word!r}, MCParr says {found.get(name)!r}")
     assert not wrong, f"{tool}: {wrong}"
+
+
+# The shared word (``standing``) for each state of the world, by tool: the same word for the same
+# thing in every client, except that Deluge never says stalled (a torrent that downloads and one
+# that has stalled are both Downloading there) and a finished torrent with nobody to upload to
+# (qBittorrent's stalledUP, which the world calls seeding) is seeding, not stalled.
+STANDING = {
+    "qbittorrent_torrents": {
+        "seeding": "seeding",
+        "downloading": "downloading",
+        "stalled": "stalled",
+        "queued": "queued",
+        "paused": "paused",
+        "error": "failed",
+    },
+    "transmission_torrents": {
+        "seeding": "seeding",
+        "downloading": "downloading",
+        "stalled": "stalled",
+        "queued": "queued",
+        "paused": "paused",
+        "error": "failed",
+    },
+    "deluge_torrents": {
+        "seeding": "seeding",
+        "downloading": "downloading",
+        "stalled": "downloading",
+        "queued": "queued",
+        "paused": "paused",
+        "error": "failed",
+    },
+}
+
+
+@pytest.mark.parametrize("tool", sorted(STANDING))
+async def test_each_torrent_stands_in_the_shared_word_of_its_state(
+    tool: str, tmp_path: Path
+) -> None:
+    stack = Stack.build(tmp_path, every_state(build_world()))
+    reply = await stack.call(tool, limit=100)
+    assert not reply.error, reply.text[:200]
+    found = {bare(row["name"]): row["standing"] for row in reply.data["items"]}
+    client = tool.split("_")[0]
+    wrong = []
+    for state, word in STANDING[tool].items():
+        name = f"State.Test.{client}.{state}-EXAMPLE"
+        if found.get(name) != word:
+            wrong.append(f"{state}: should stand {word!r}, MCParr says {found.get(name)!r}")
+    assert not wrong, f"{tool}: {wrong}"

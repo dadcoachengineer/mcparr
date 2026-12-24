@@ -135,6 +135,7 @@ def _transmission_row(index: int, d: Any) -> dict[str, Any]:
         hashString=d.hash,
         error=3 if d.state == "error" else 0,
         errorString=d.error,
+        isStalled=d.state == "stalled",
         secondsSeeding=86400 if d.state == "seeding" else 0,
     )
 

@@ -7,7 +7,7 @@ import json
 from typing import Any
 
 import httpx
-from sabnzbd_fixtures import FakeSab, hist, slot
+from sabnzbd_fixtures import FULLSTATUS_SERVERS, FakeSab, hist, slot
 
 from scenarios.world import NOW, World, epoch
 
@@ -48,13 +48,49 @@ def _hist(index: int, d: Any) -> dict[str, Any]:
     )
 
 
+class _Sab(FakeSab):
+    """SABnzbd, with a disk that can be unreadable and a read of its servers that can fail."""
+
+    def __init__(self, *, disk: str, servers_fail: bool, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.disk = disk
+        self.servers_fail = servers_fail
+
+    def _header(self) -> dict[str, Any]:
+        header = super()._header()
+        if self.disk == "unreadable":
+            header["diskspace1"] = "0.00"
+            header["diskspacetotal1"] = "0.00"
+        return header
+
+    def _fullstatus(self, fields: Any) -> dict[str, Any]:
+        if self.servers_fail:
+            return {"status": False, "error": "not available"}
+        return super()._fullstatus(fields)
+
+
 def sabnzbd(world: World) -> FakeSab:
     mine = [d for d in world.downloads if d.client == "sabnzbd"]
     live = [d for d in mine if d.state in STATUS]
     done = sorted((d for d in mine if d.state not in STATUS), key=lambda d: d.added, reverse=True)
-    return FakeSab(
+    trouble = world.trouble
+    # Nothing arrives where the client is paused, has nowhere to download from, or has no room.
+    still = trouble.sab_paused != "no" or trouble.sab_servers != "on" or trouble.sab_disk != "free"
+    blocked = [{**FULLSTATUS_SERVERS[0], "serveractive": False}]
+    return _Sab(
         queue=[_slot(n, d) for n, d in enumerate(live, 1)],
         history=[_hist(n, d) for n, d in enumerate(done, 1)],
+        paused=trouble.sab_paused != "no",
+        pause_int="30:00" if trouble.sab_paused == "timer" else "0",
+        full=[]
+        if trouble.sab_servers == "none"
+        else blocked
+        if trouble.sab_servers == "blocked"
+        else None,
+        free="0.00" if trouble.sab_disk == "full" else "812.40",
+        kb_per_sec="0.00" if still else "2048.00",
+        disk=trouble.sab_disk,
+        servers_fail=trouble.sab_servers == "unreadable",
     )
 
 
@@ -119,15 +155,18 @@ def nzbget(world: World, request: httpx.Request) -> httpx.Response:
     mine = [d for d in world.downloads if d.client == "nzbget"]
     live = [d for d in mine if d.state in NZBGET_STATUS]
     done = sorted((d for d in mine if d.state not in NZBGET_STATUS), key=lambda d: d.added)
+    trouble = world.trouble
+    paused = trouble.nzbget_paused != "no"
+    still = paused or trouble.nzbget_servers != "on" or trouble.nzbget_disk != "free"
     status = {
         **_halves("RemainingSize", sum(int(d.size_gb * 10**9 * (1 - d.progress)) for d in live)),
         **_halves("DownloadedSize", 0),
         **_halves("MonthSize", 90 * 10**9),
         **_halves("DaySize", 4 * 10**9),
-        **_halves("FreeDiskSpace", 3 * 10**12),
-        **_halves("TotalDiskSpace", 8 * 10**12),
-        "DownloadRate": 5_000_000,
-        "DownloadRateLo": 5_000_000,
+        **_halves("FreeDiskSpace", 0 if trouble.nzbget_disk != "free" else 3 * 10**12),
+        **_halves("TotalDiskSpace", 0 if trouble.nzbget_disk == "unreadable" else 8 * 10**12),
+        "DownloadRate": 0 if still else 5_000_000,
+        "DownloadRateLo": 0 if still else 5_000_000,
         "DownloadRateHi": 0,
         "AverageDownloadRate": 3_000_000,
         "AverageDownloadRateLo": 3_000_000,
@@ -138,14 +177,14 @@ def nzbget(world: World, request: httpx.Request) -> httpx.Response:
         "UrlCount": 0,
         "UpTimeSec": 86400,
         "DownloadTimeSec": 40000,
-        "DownloadPaused": False,
+        "DownloadPaused": paused,
         "ServerStandBy": False,
         "PostPaused": False,
         "ScanPaused": False,
         "QuotaReached": False,
         "ServerTime": epoch(NOW),
-        "ResumeTime": 0,
-        "NewsServers": [{"ID": 1, "Active": True}],
+        "ResumeTime": epoch(NOW) + 1800 if trouble.nzbget_paused == "timer" else 0,
+        "NewsServers": [{"ID": 1, "Active": trouble.nzbget_servers == "on"}],
     }
     results: dict[str, Any] = {
         "version": "26.3",

@@ -35,6 +35,11 @@ What is in it:
 - `test_values.py` and `test_usenet_history.py`: values a wrong reading can be told from (a search
   time, a proxy host that is off, what NZBGet's status of a finished job means). Bazarr and
   Maintainerr are in the world, with the questions `has-subtitles` and `leaving-soon-watched`.
+- `test_standing.py` and `test_states.py`: why a whole download client does not move (#541). Each
+  case gives SABnzbd or NZBGet one trouble (no news server, blocked servers, a full disk, a disk
+  that could not be read, a pause with and without a timer, a failed read) and expects exactly the
+  reasons MCParr names, no more and no fewer. The same shared `standing` word is read for every
+  state of every torrent client. The question `nothing-downloads` walks the case.
 - `test_clock.py`: one frozen clock for the whole world (`harness.world_clock`). The survey gives
   the same answers a year later and in another time zone. A new kind that reads the real clock
   fails there.
@@ -129,6 +134,11 @@ from an earlier answer, as an assistant would. A tool it cannot ask is named in 
 Ids and names count whatever their value, so each app of the world keeps its ids in a range of
 its own (Emby 7001 and up, Tdarr and Plex theirs). If two apps' ids meet, change the world, not the
 rule.
+
+A field that holds a word from a closed list (a `Literal` in the tool's answer, like `standing` or
+`not_moving_because`) is left out of `shared_fields.txt`: the same word in two tools says nothing
+about which thing it belongs to. A test checks that no field that names a thing is ever closed, so
+the rule cannot hide an id. A client's own word (`state`) is open and still counts.
 
 When one of these lists changes, do it in this order:
 

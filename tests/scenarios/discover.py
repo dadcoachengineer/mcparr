@@ -26,6 +26,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from mcparr.kinds import KINDS
 from mcparr.tools.registry import ToolSpec
 from scenarios import links
 from scenarios.apps import ALL_APPS
@@ -40,6 +41,7 @@ from scenarios.world import (
     busy_evening,
     crowded,
     leaving_soon,
+    nothing_downloads,
     nzbget_for_both,
     nzbget_history_filled,
     one_host_off,
@@ -65,6 +67,36 @@ def leaves(node: Any, field: str = "") -> Iterator[tuple[str, Any]]:
             yield from leaves(child, field)
     else:
         yield field, node
+
+
+def _closed(prop: Any, defs: dict[str, Any]) -> bool:
+    """Whether a property of a tool's schema holds a word from a closed list: an enum (a Literal),
+    alone, or maybe null, or a list of them."""
+    if not isinstance(prop, dict):
+        return False
+    if "$ref" in prop:
+        return _closed(defs.get(str(prop["$ref"]).rsplit("/", 1)[-1]), defs)
+    if "enum" in prop or "const" in prop:
+        return True
+    if "items" in prop:
+        return _closed(prop["items"], defs)
+    options = [o for o in prop.get("anyOf", []) if o.get("type") != "null"]
+    return bool(options) and all(_closed(o, defs) for o in options)
+
+
+def closed_fields(tool: str) -> frozenset[str]:
+    """The fields of a tool's answer that hold a word from a closed list (``standing``,
+    ``not_moving_because``), by the name the survey gives them. Such a word is the same in every
+    tool that uses the list, and tells nothing about which thing it belongs to: it is a state,
+    never an id. A name counts only if every field of that name in the tool's answer is closed."""
+    spec = next(s for kind in KINDS.values() for s in kind.tools if s.name == tool)
+    schema = dict(spec.output_schema)
+    defs = dict(schema.get("$defs", {}))
+    seen: dict[str, bool] = {}
+    for model in (schema, *defs.values()):
+        for name, prop in model.get("properties", {}).items():
+            seen[name] = seen.get(name, True) and _closed(prop, defs)
+    return frozenset(name for name, closed in seen.items() if closed)
 
 
 def names_a_thing(key: str) -> bool:
@@ -225,14 +257,18 @@ async def read_everything(
     return answers, {tool for tool in asked if answers.get(tool)}
 
 
+OFFERED = frozenset(spec.name for kind in KINDS.values() for spec in kind.tools)
+
+
 def shared_groups(answers: dict[str, list[dict[str, Any]]]) -> list[str]:
     """Groups of ``tool.field`` that hold an equal telling value, one line for each group."""
     values: dict[tuple[str, str], set[str]] = defaultdict(set)
     for tool, replies in answers.items():
+        closed = closed_fields(tool) if tool in OFFERED else frozenset()
         for data in replies:
             for field, leaf in leaves(data):
                 found = telling(field, leaf)
-                if found is not None:
+                if found is not None and field not in closed:
                     values[(tool, field)].add(found)
     holders: dict[str, set[tuple[str, str]]] = defaultdict(set)
     for node, held in values.items():
@@ -280,7 +316,7 @@ def survey_worlds() -> list[World]:
     return [
         nzbget_history_filled(busy_evening(nzbget_for_both(crowded(build_world())))),
         leaving_soon(subtitles_missing(album_searched(usenet_for_both(crowded(build_world()))))),
-        one_host_off(stalled_downloads(crowded(build_world()))),
+        nothing_downloads(one_host_off(stalled_downloads(crowded(build_world())))),
     ]
 
 
