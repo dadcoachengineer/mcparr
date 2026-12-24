@@ -110,6 +110,7 @@ from typing import Any, Final, Literal
 import anyio
 from pydantic import Field
 
+from mcparr import left_out
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
@@ -117,13 +118,14 @@ from mcparr.kinds.common import (
     Paged,
     PagedInput,
     as_dict,
-    as_list,
     check_cancelled,
     choose_instance,
     flag,
     get_json,
     masking,
+    read_rows,
     text,
+    unexpected,
     when,
     whole,
     word,
@@ -323,9 +325,10 @@ async def probe(client: ServiceClient) -> Probe:
 
 async def _list(
     context: ToolContext, instance: str, rule: str, query: Mapping[str, str] | None = None
-) -> tuple[list[Any], tuple[str, ...]]:
-    """The array a list route answers, and the login's token, which the caller declares so that it
-    is masked wherever it stands. The client is closed first."""
+) -> tuple[list[dict[str, Any]], tuple[str, ...]]:
+    """The rows of the array a list route answers (each holds ``id``), and the login's token,
+    which the caller declares so that it is masked wherever it stands. The client is closed
+    first."""
     client = context.client(instance)
     try:
         data = await get_json(client, rule, query=query)
@@ -334,7 +337,7 @@ async def _list(
         raise _refused(instance, error) from None
     finally:
         await client.aclose()
-    return as_list(data, KIND, instance), (token,) if token else ()
+    return read_rows(data, KIND, instance, "id"), (token,) if token else ()
 
 
 def _refused(instance: str, error: ServiceError) -> ServiceError | ToolError:
@@ -393,6 +396,7 @@ _SEARCH: Final = r"^[^\x00-\x1f\x7f%\\]+$"
 
 
 class HostsInput(PagedInput):
+    narrows = ("search",)
     search: str | None = Field(
         default=None,
         min_length=1,
@@ -750,6 +754,7 @@ Usage = Literal["used", "unused", "unknown"]
 
 
 class CertificatesInput(PagedInput):
+    narrows = ("only_unused",)
     only_unused: bool = Field(
         default=False,
         description="Only the certificates that no host uses. One whose use could not be read is "
@@ -923,15 +928,19 @@ async def _attempt(
     client: ServiceClient, rule: str
 ) -> tuple[list[dict[str, Any]], int, tuple[str, ...]]:
     kept: list[dict[str, Any]] = []
-    seen = 0
+    seen = readable = 0
 
     def take(element: Any) -> None:
-        nonlocal seen
+        nonlocal seen, readable
         seen += 1
+        readable += isinstance(element, dict) and "id" in element
         if seen <= MAX_ROWS and isinstance(element, dict):
             kept.append(_kept(element))
 
     await client.send_each(rule, take, max_element_chars=MAX_CERTIFICATE_CHARS)
+    if seen and not readable:  # not one row of the app's: never "no certificates" (#540)
+        raise unexpected(client.kind, client.instance)
+    left_out.note(seen - readable)
     token = (client.session_value or "").removeprefix("Bearer ")
     return kept, seen, (token,) if token else ()
 

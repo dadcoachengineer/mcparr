@@ -86,6 +86,7 @@ READS: Final = (
 
 
 class FindInput(ToolInput):
+    narrows = ("title",)
     title: Annotated[
         str,
         Field(
@@ -164,7 +165,7 @@ class StackFind(ToolOutput):
     sources: list[Source] = Field(description="Every instance read, and how it went")
 
     def text(self) -> str:
-        lines = [f"stack_find: {len(self.matches)} matches"]
+        lines = [f"stack_find: {len(self.whole().matches)} matches"]
         for m in self.matches:
             year = f" ({m.year})" if m.year is not None else ""
             lines.append(

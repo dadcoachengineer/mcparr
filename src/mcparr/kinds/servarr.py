@@ -17,7 +17,7 @@ from typing import Annotated, Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from mcparr import download_code
+from mcparr import download_code, left_out
 from mcparr.config import KindSchema
 from mcparr.kinds.base import AppWarning, Probe, clean_version
 from mcparr.kinds.common import (
@@ -34,6 +34,7 @@ from mcparr.kinds.common import (
     message,
     number,
     read,
+    read_rows,
     records,
     text,
     when,
@@ -86,6 +87,7 @@ async def read_warnings(client: ServiceClient) -> list[AppWarning]:
     warnings, and ``ok`` is nothing."""
     checks = as_list(await get_json(client, "health"), client.kind, client.instance)
     found: list[AppWarning] = []
+    left_out.note(sum(not isinstance(check, dict) for check in checks))
     for check in checks:
         # An entry of the app's own has a type and a message (Sonarr, Radarr, Prowlarr and Lidarr's
         # ``HealthResource``): anything else is not one of its checks, and no warning (#506).
@@ -124,7 +126,7 @@ class Status(ToolOutput):
     def text(self) -> str:
         lines = [
             f"{self.instance}: version {self.version or 'unknown'}, "
-            f"{len(self.health)} health issues"
+            f"{len(self.whole().health)} health issues"
         ]
         lines.extend(f"{h.type or 'issue'}: {h.message or ''}" for h in self.health)
         return "\n".join(lines)
@@ -139,6 +141,7 @@ async def read_status(context: ToolContext, kind: str, arguments: InstanceInput)
         checks = as_list(await get_json(client, "health"), kind, instance)
     finally:
         await client.aclose()
+    left_out.note(sum(not isinstance(check, dict) for check in checks))
     return Status(
         instance=instance,
         version=clean_version(system.get("version")),
@@ -367,6 +370,7 @@ Offset = Annotated[
 
 
 class OffsetInput(PagedInput):
+    pages_by = "offset"
     offset: Offset = 0
 
 
@@ -766,9 +770,8 @@ async def read_storage(
     is on the disk of the longest mount point that holds it (and not on ``/`` where the free space
     differs). ``unlisted`` is what the answer says when a root folder is on no listed disk."""
     instance = choose_instance(context, kind, arguments.instance)
-    spaces = as_list(await read(context, instance, "diskspace"), kind, instance)
-    folders = as_list(await read(context, instance, "rootfolder"), kind, instance)
-    rows = [d for d in spaces if isinstance(d, dict)]
+    rows = read_rows(await read(context, instance, "diskspace"), kind, instance, "path")
+    folders = read_rows(await read(context, instance, "rootfolder"), kind, instance, "path")
     groups: list[list[dict[str, Any]]] = []
     where: dict[tuple[float, float], int] = {}
     for row in rows:
@@ -781,7 +784,7 @@ async def read_storage(
             where[key] = len(groups)
         groups.append([row])
     roots: list[tuple[dict[str, Any], int | None]] = []
-    for entry in [f for f in folders if isinstance(f, dict)]:
+    for entry in folders:
         path, free = entry.get("path"), number(entry.get("freeSpace"))
         best: tuple[int, int] | None = None
         for index, group in enumerate(groups):

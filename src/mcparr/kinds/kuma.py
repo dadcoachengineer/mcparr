@@ -185,6 +185,7 @@ class MonitorStatus(StrEnum):
 
 
 class MonitorsInput(PagedInput):
+    narrows = ("status",)
     status: MonitorStatus | None = Field(default=None, description="Only monitors in this status")
 
 

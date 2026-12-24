@@ -288,7 +288,7 @@ async def test_a_state_filter_and_a_limit() -> None:
 async def test_odd_containers_are_kept_with_unknown_fields() -> None:
     odd = [
         {"Names": "web", "State": "zombie", "Created": "yesterday", "Ports": "80", "Labels": []},
-        {"Ports": [{"PrivatePort": 0}, {"PrivatePort": 80, "PublicPort": 70000}, "x"]},
+        {"Id": "b", "Ports": [{"PrivatePort": 0}, {"PrivatePort": 80, "PublicPort": 70000}, "x"]},
         "not a container",
     ]
     output, _ = await call(DOCKER, "docker_containers", {LIST: odd})
@@ -506,7 +506,7 @@ async def test_only_the_last_lines_asked_for_and_within_the_budget() -> None:
     assert 0 < len(output.lines) < 500
     assert "line 499" in str(output.lines[-1].text)
     assert len(dumped(output)) <= 256 * 1024
-    assert "(older lines left out)" in output.text()
+    assert "(older lines not shown)" in output.text()
     output, _ = await call(
         DOCKER,
         "docker_logs",

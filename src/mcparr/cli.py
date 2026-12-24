@@ -491,6 +491,7 @@ def web_state(
         kinds=kinds,
         tools=tool_names(kinds),
         env=env,
+        choices=service.choices_context,
         states=StateBoard(
             lambda: service.runtime.config.instances,
             kinds,

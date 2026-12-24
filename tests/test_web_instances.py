@@ -9,7 +9,7 @@ import logging
 import os
 import threading
 import time
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -58,8 +58,12 @@ class Net:
     def __init__(self) -> None:
         self.requests: list[httpx.Request] = []
 
+    reply: Callable[[httpx.Request], httpx.Response] | None = None
+
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
+        if self.reply is not None:
+            return self.reply(request)
         return httpx.Response(200, json={"version": "4.0.1.0", "appName": "Fake"})
 
 
@@ -86,7 +90,14 @@ class Site:
             transport=httpx.MockTransport(self.net.handler),
         )
         runtime = self.runtime()
-        service = McpService(runtime=runtime, kinds=kinds, db=self.db, health=Health())
+        service = McpService(
+            runtime=runtime,
+            kinds=kinds,
+            db=self.db,
+            health=Health(),
+            transport=httpx.MockTransport(self.net.handler),
+        )
+        self.state.choices = service.choices_context
         self.app = HttpApp(service.server, lambda: runtime, build_api(self.state))
         auth.create_admin(self.db, data_dir, "admin", PASSWORD)
 

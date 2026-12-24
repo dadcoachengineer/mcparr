@@ -34,6 +34,7 @@ import {
 import { ErrorNote, PageToolbar } from "../components/Layout";
 import { Modal } from "../components/Modal";
 import { AppIcon } from "../components/AppIcon";
+import { NameChoices } from "../components/NameChoices";
 import { StateLabel } from "../components/StateLabel";
 import { useAdvanced, useStates } from "../hooks";
 import {
@@ -879,6 +880,15 @@ function InstanceEditor({
                 key={field.name}
                 field={field}
                 value={values[field.name] ?? ""}
+                names={
+                  kind.choices?.includes(field.name) === true
+                    ? {
+                        instance: original,
+                        advanced,
+                        addressChanged: original !== null && url.trim() !== (instance?.url ?? ""),
+                      }
+                    : undefined
+                }
                 onChange={(value) => {
                   setTouched((current) => new Set(current).add(field.name));
                   setValues((current) => ({ ...current, [field.name]: value }));
@@ -936,6 +946,9 @@ interface OptionProps {
   field: Field;
   value: FieldValue;
   onChange: (value: FieldValue) => void;
+  // Set where the option is a list of names the app can list (#503): the saved instance to read
+  // them from (null for a new one), and whether the advanced setting is on.
+  names?: { instance: string | null; advanced: boolean; addressChanged: boolean } | undefined;
 }
 
 // A credential part in Basic mode: one field for a value MCParr stores. A part that comes from an
@@ -987,10 +1000,27 @@ function BasicPart({
   );
 }
 
-function OptionField({ field, value, onChange }: OptionProps): ReactNode {
+function OptionField({ field, value, onChange, names }: OptionProps): ReactNode {
   const label = `${field.label}${field.required ? "" : " (optional)"}`;
   const hint =
     field.description === null ? null : <span className="hint">{field.description}</span>;
+  if (names !== undefined && field.type === "json") {
+    return (
+      <NameChoices
+        label={field.label}
+        noun="container"
+        nouns="containers"
+        intro="All containers on this Docker host are listed below, not only media services. Check only the ones whose logs MCParr may read. A log can hold more than you expect."
+        introTyped="Type the name of each container whose logs MCParr may read. A log can hold more than you expect."
+        option={field.name}
+        instance={names.instance}
+        value={value}
+        onChange={onChange}
+        advanced={names.advanced}
+        addressChanged={names.addressChanged}
+      />
+    );
+  }
   const unset =
     field.required && !field.nullable
       ? null

@@ -294,7 +294,7 @@ class Libraries(ToolOutput):
     more_libraries: bool
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {len(self.libraries)} libraries"]
+        lines = [f"{KIND} {self.instance}: {len(self.whole().libraries)} libraries"]
         lines.extend(
             f"{lib.section_id}: {lib.title or '?'} ({lib.type or '?'}, {lib.agent or '?'})"
             for lib in self.libraries
@@ -399,6 +399,7 @@ async def find_titles(
 
 
 class RecentInput(PagedInput):
+    narrows = ("section_id",)
     section_id: int | None = Field(
         default=None, ge=1, le=999_999, description="Only this library (from plex_libraries)"
     )
@@ -575,6 +576,7 @@ async def item(context: ToolContext, arguments: ItemInput) -> ItemDetail:
 
 
 class CollectionsInput(PagedInput):
+    narrows = ("section_id",)
     section_id: int = Field(ge=1, le=999_999, description="The library (from plex_libraries)")
 
 
